@@ -1,0 +1,63 @@
+# Architecture
+
+```
+            CLI (clap)                     Web UI (vanilla ES modules, embedded)
+                |                                        |
+                v                                        v
+           +----------+      HTTP/JSON      +------------------------+
+           |   repo   | <------------------ |  server (axum, auth)   |
+           +----------+                     +------------------------+
+             |      |                          |            |
+   +---------+      +--------+                 v            v
+   v                         v           preview workers   file/zip streaming
+ingest (walk, NFC,        db (SQLite,         |  (ffmpeg, image)    |
+ validate, ignore)        WAL, migrations)    +----------+----------+
+   |                                                     v
+   +-----------------> store (BlobStore trait, LooseFileStore, FastCDC) <--- model (hash, manifest, snapshot, canonical JSON)
+```
+
+## Layers
+
+| Module | Responsibility |
+|---|---|
+| `model` | `Hash` (BLAKE3), `Manifest`, `Snapshot`, canonical JSON encoding. Pure, no I/O. Format spec: `encoding.md`. |
+| `store` | `BlobStore` trait (`has/get/put/delete/list/stat`), `LooseFileStore` (atomic writes), streaming FastCDC chunker and reassembly. `get` can return `Missing` so a future lazy/remote backend slots in. |
+| `db` | SQLite schema as an append-only migration list (`PRAGMA user_version`), WAL, `synchronous=FULL`. |
+| `repo` | Operations spanning store + db: projects, lines, commit, fork, resolve refs, checkout, verify, gc, users/sessions/preview index, the data-dir layout and `LOCK`. |
+| `ingest` | Folder walk, NFC normalization, collision and Windows-name validation, ignore rules. Validates before reading any content. |
+| `preview` | Worker pool, thumbnails, waveform, AAC proxy, ffmpeg discovery. |
+| `server` | axum routes, sessions + CSRF, rate limiting, Range/zip streaming, embedded assets. |
+| `cli` | clap commands; thin. |
+
+## Data model
+
+* **Chunk**: raw bytes, `id = blake3(bytes)`. Files < 256 KiB are one chunk; an empty file has zero chunks.
+* **Manifest**: sorted list of `{path, size, executable, file_hash, chunks}`; id is the hash of its canonical JSON.
+* **Snapshot**: `{manifest_id, parents[], author, timestamp(seconds), message}`; id is the hash of its canonical JSON.
+* **SQLite** holds only mutable pointers and indexes (projects, lines, snapshot index, users, sessions, preview status). Snapshot rows
+  can be rebuilt from snapshot objects. Lost `previews/` is harmless.
+
+Objects are immutable and idempotent to write, which is what makes forks free and what Phase 2 sync will rely on.
+
+## Safety properties
+
+* **Atomic writes**: temp file in `tmp/`, `fsync`, `rename`. A pulled cable cannot leave a torn object at its final path.
+* **No silent store creation**: only `init` creates a data dir.
+* **gc is conservative**: every snapshot of every project keeps its objects; dry-run by default; exclusive lock; a one-hour grace period for
+  objects not yet attached to a snapshot; aborts if the index and store disagree or any manifest is unreadable.
+* **Path handling**: file access is always object id or a manifest-path *lookup*; user strings are never joined onto filesystem paths
+  (checkout additionally rejects `..`/absolute manifest paths).
+* **Serving files**: HTML/JS/XML are served as `text/plain`, SVG with a sandbox CSP, unknown types as attachments, everything with `nosniff`.
+* **Auth**: argon2id; 256-bit random session tokens stored hashed; `HttpOnly; SameSite=Lax` cookies (`Secure` behind HTTPS); CSRF token
+  (derived from the session) required on every write; login rate limiting and an Origin check.
+
+## Previews
+
+Keyed by `(file content hash, kind)`: `thumb256`, `thumb1024`, `waveform`, `audio`. A request returns 200 (data), 202 (queued, poll), 424 (failed,
+recorded, never retried automatically; `?retry=1` forces it) or 404 (unsupported here). Two worker threads, queue depth 256, output published atomically.
+Waveform peaks are normalized so the loudest is 1.0. Browser-friendly audio (mp3/m4a/aac/ogg/opus) gets a waveform but no proxy.
+
+## Tests
+
+`cargo test` runs unit tests beside the code, `tests/cli.rs` (end-to-end CLI), and in-process HTTP tests of the whole server (`src/server/tests.rs`).
+ffmpeg-dependent tests skip themselves when ffmpeg is absent. See `acceptance.md` for the mapping to the eight acceptance tests.

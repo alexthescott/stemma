@@ -1,7 +1,84 @@
 # Stemma (working title)
 
-A self-hostable, cross-platform collaborative file hub for creatives. Content-addressed,
-versioned storage with nearly free forks, and a web UI for browsing and previewing media.
+A self-hostable, cross-platform file hub for creatives (musicians first). Files live in a
+content-addressed, versioned store; the web UI gives you waveform playback, image
+thumbnails, version history and cheap forks. One binary, no cloud, no telemetry.
 
-Status: Phase 1 in progress. See `docs/BUILD_PLAN.md` for the milestone checklist and
-`CLAUDE.md` for the full design.
+* **Versions** are snapshots in a DAG (like git, but for big binaries and non-programmers).
+* **Forks** are nearly free: a new project or line pointing at an existing snapshot. No data is copied.
+* **Dedup**: files are split into content-defined chunks; unchanged chunks are stored once across versions, forks and projects.
+
+Status: Phase 1 (single node). See `docs/BUILD_PLAN.md` for the checklist, `docs/architecture.md`
+for how it fits together and `CLAUDE.md` for the full design.
+
+## Build
+
+```sh
+cargo build --release          # binary: target/release/stemma
+cargo test                     # unit + integration tests
+cargo test --release -- --ignored   # also streams a 5 GiB file through the store
+```
+
+Optional, for previews: `brew install ffmpeg` (waveforms, audio proxies, TIFF/HEIC thumbnails).
+Without ffmpeg everything else works and the UI shows a banner.
+
+## Quick start
+
+```sh
+stemma init --data-dir /Volumes/MyDrive/stemma          # prompts for the admin password
+stemma project create album
+stemma snapshot album --dir ~/Music/album-session -m "first take"
+stemma log album
+stemma fork-project album --from main --name album-remix   # zero bytes copied
+stemma checkout album main --to ~/Desktop/restore           # real files on disk (empty dir only)
+stemma verify                                               # rehash everything
+stemma gc                                                   # dry run; add --delete to remove garbage
+stemma serve                                                # http://127.0.0.1:8080
+```
+
+### Choosing the data directory
+
+In order of precedence: `--data-dir`, the `STEMMA_DATA_DIR` environment variable, then
+`data_dir = "..."` in `~/.config/stemma/config.toml`. If the directory is missing or not an
+initialized store (for example the USB drive is unplugged), Stemma stops with an error; it never
+creates a fresh store on the boot volume. Only `stemma init` creates one.
+
+### What gets ingested
+
+* Paths are stored relative, `/`-separated and Unicode NFC.
+* Default ignores: `.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`, `*.tmp`, Ableton `Backup/`, and
+  Finder's `Icon\r`. Extend per project with `stemma project ignore <name> --add '<pattern>'`
+  (basename globs; a trailing `/` matches directories only).
+* Symlinks are skipped with a warning, never followed.
+* A folder is **rejected whole** (nothing is written) when it contains names that cannot exist on
+  every platform: case-only collisions (`Kick.wav` vs `kick.wav`), Windows-reserved names (`CON`, `NUL`, ...),
+  trailing dots/spaces, `<>:"|?*`, control characters, or non-UTF-8 names. The error lists every
+  offender. Rename them, or ignore them on purpose.
+* Empty directories are not preserved (the manifest lists files).
+
+## Running the server
+
+```sh
+caffeinate -s stemma serve          # keep a Mac Mini awake while serving
+```
+
+* Binds `127.0.0.1:8080` by default. A non-loopback address requires `--allow-remote` and prints a warning.
+* The app speaks plain HTTP. For access from other machines use **Tailscale** (recommended) or put a
+  TLS-terminating reverse proxy in front; then pass `--secure-cookies` (or send `X-Forwarded-Proto: https`).
+* `serve` and `gc` take an exclusive lock on `LOCK`, so they can't run at the same time.
+  `snapshot`, `fork`, `checkout`, `verify` work while the server is up.
+* Login attempts are rate limited (5 failures / 5 min per address and per user name).
+
+## Operating notes (Mac Mini + external drive)
+
+* Format the drive **APFS** (or Mac OS Extended); avoid exFAT/FAT for the store.
+* A single drive is a single point of failure. Run `stemma verify`, then copy `<data_dir>` to a
+  second drive or offsite (`rsync -a --delete`). Previews (`previews/`) can be skipped; they regenerate.
+* To start at login use a `launchd` plist (not provided yet).
+
+## Known limits
+
+* DAW projects that reference samples by absolute path will not relink on another machine (see CLAUDE.md §9).
+* Windows paths longer than 260 characters are untested.
+* One admin user in the UI today (the schema supports many); no permissions, comments or sharing yet.
+* Phase 2 (sync between nodes) is designed for but not built.

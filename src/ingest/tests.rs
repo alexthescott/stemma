@@ -148,6 +148,9 @@ fn executable_bit_is_recorded() {
     assert_eq!(exec, [("plain.txt", false), ("run.sh", true)]);
 }
 
+// Windows itself can't create these names, so this end-to-end case only runs elsewhere
+// (path.rs unit tests cover the rules on every platform).
+#[cfg(not(windows))]
 #[test]
 fn windows_invalid_names_reject_everything_and_write_nothing() {
     let f = fixture();

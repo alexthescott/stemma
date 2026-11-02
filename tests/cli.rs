@@ -214,6 +214,8 @@ fn refuses_to_run_against_missing_store() {
     assert!(!missing.exists(), "must not create a fresh store");
 }
 
+// Windows cannot create a file named CON.txt to set the test up.
+#[cfg(not(windows))]
 #[test]
 fn rejects_unusable_folder_with_clear_message_and_stores_nothing() {
     let tmp = tempfile::tempdir().unwrap();
