@@ -112,7 +112,7 @@ function browserPanel(name, tree, ref, path, snapParam, line, go) {
     grid.append(h('li', null, h('a', { class: 'file-item', href: hashFor(name, { line, snap, path: dir ? `${dir}/${d.name}` : d.name }) },
       h('span', { class: 'thumb' }, icon('dir')),
       h('span', { class: 'fname' }, d.name),
-      h('span', { class: 'muted' }, `${d.count} files · ${fmtBytes(d.size)}`))));
+      h('span', { class: 'muted' }, `${d.count} file${d.count === 1 ? '' : 's'} · ${fmtBytes(d.size)}`))));
   }
   for (const f of files) {
     const thumb = h('span', { class: 'thumb' }, icon(f.kind));
