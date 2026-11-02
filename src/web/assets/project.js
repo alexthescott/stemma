@@ -3,6 +3,7 @@ import { h, clear, fmtBytes, fmtDate, shortId } from './dom.js';
 import { get, post, urls, ApiError } from './api.js';
 import { icon, renderViewer } from './viewer.js';
 import { loadThumbnail } from './previews.js';
+import { openUploadDialog, setUploadContext } from './upload.js';
 
 export function hashFor(project, { line, snap, path } = {}) {
   const p = new URLSearchParams();
@@ -57,16 +58,24 @@ export async function projectView(root, name, params) {
   const currentSnap = tree?.snapshot;
   const go = (next) => { location.hash = hashFor(name, { line, ...next }); };
 
+  const onDone = () => {
+    // Go to the latest version of this line and re-render even if the URL is unchanged.
+    const target = hashFor(name, { line });
+    if (location.hash === target) window.dispatchEvent(new HashChangeEvent('hashchange'));
+    else location.hash = target;
+  };
+  setUploadContext({ project: name, line, onDone });
+
   clear(root);
   root.append(
-    header(name, detail, line, lineNames, ref, currentSnap, go),
+    header(name, detail, line, lineNames, ref, currentSnap, go, onDone),
     h('div', { class: 'project-layout' },
       h('section', { class: 'browser panel' }, browserPanel(name, tree, ref, params.path || '', snapParam, line, go)),
       h('aside', { class: 'history panel' }, historyPanel(name, log.snapshots, headsAt, currentSnap, snapParam, go))),
   );
 }
 
-function header(name, detail, line, lineNames, ref, currentSnap, go) {
+function header(name, detail, line, lineNames, ref, currentSnap, go, onDone) {
   const picker = h('select', {
     'aria-label': 'Line',
     onchange: (e) => { location.hash = hashFor(name, { line: e.target.value }); },
@@ -83,12 +92,13 @@ function header(name, detail, line, lineNames, ref, currentSnap, go) {
         ` @ ${shortId(forkedFrom.snapshot)}`)),
     h('div', { class: 'toolbar' },
       h('label', { class: 'picker' }, 'Line ', picker),
+      h('button', { class: 'button', onclick: () => openUploadDialog({ project: name, line, onDone }) }, 'Upload new version'),
       currentSnap && h('a', { class: 'button', href: urls.zip(name, currentSnap), download: '' }, 'Download version as zip'),
       currentSnap && h('button', { class: 'button primary', onclick: () => forkDialog(name, currentSnap, line) }, 'Fork from this version')));
 }
 
 function browserPanel(name, tree, ref, path, snapParam, line, go) {
-  if (!tree) return h('div', { class: 'empty' }, h('p', null, 'No versions yet.'), h('p', { class: 'muted' }, 'Create the first one with: stemma snapshot <project> --dir <folder> -m "message"'));
+  if (!tree) return h('div', { class: 'empty' }, h('p', null, 'No versions yet.'), h('p', { class: 'muted' }, 'Drop a folder, files or a .zip anywhere on this page, or use "Upload new version". From a terminal: stemma snapshot <project> --dir <folder> -m "message"'));
 
   const file = tree.entries.find((e) => e.path === path);
   const dir = file ? file.path.split('/').slice(0, -1).join('/') : path;

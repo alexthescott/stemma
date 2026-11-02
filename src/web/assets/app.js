@@ -3,6 +3,7 @@ import { h, clear } from './dom.js';
 import { get, post, restoreSession, setUnauthorizedHandler, ApiError } from './api.js';
 import { loginView, projectsView } from './views.js';
 import { projectView } from './project.js';
+import { installGlobalDrop, setUploadContext } from './upload.js';
 
 const app = document.getElementById('app');
 let user = null;
@@ -45,6 +46,7 @@ function shell(content) {
 
 async function render() {
   const route = parseHash();
+  setUploadContext(null); // only project pages accept drops (the project view sets it again)
   if (route.view === 'login') { loginView(app, () => { location.hash = '#/'; }); return; }
   if (!user) {
     try { user = (await restoreSession()).user; } catch { location.hash = '#/login'; return; }
@@ -62,6 +64,7 @@ async function render() {
   }
 }
 
+installGlobalDrop();
 setUnauthorizedHandler(() => { user = null; location.hash = '#/login'; });
 window.addEventListener('hashchange', render);
 render();

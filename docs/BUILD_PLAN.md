@@ -110,7 +110,7 @@ Greenfield repo (only `CLAUDE.md` exists, no git, no `cargo` installed; `ffmpeg`
 - [x] Manual run-through on a real library (SCOTTY_MUSIC, 1,125 files / 10.4 GB): snapshot, dedup, forks, verify, checkout diff, Range, thumbnails, 30-min waveform, streamed zip
 
 ### M11 — Stretch (only after M10)
-- [ ] Browser drag-and-drop folder/zip upload → snapshot
+- [x] Browser drag-and-drop folder/zip upload → snapshot (staging session, summary/diff, merge or replace, zip unpack with zip-slip protection; 15-check headless-browser test + 1 GiB streaming test)
 
 ---
 

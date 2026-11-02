@@ -37,6 +37,17 @@ impl IgnoreRules {
         &self.patterns
     }
 
+    /// Whether a relative `/`-separated file path hits a rule at any level
+    /// (every component but the last is a directory).
+    pub fn is_path_ignored(&self, path: &str) -> bool {
+        let comps: Vec<&str> = path.split('/').collect();
+        let last = comps.len().saturating_sub(1);
+        comps
+            .iter()
+            .enumerate()
+            .any(|(i, c)| self.is_ignored(c, i != last))
+    }
+
     pub fn is_ignored(&self, name: &str, is_dir: bool) -> bool {
         self.patterns.iter().any(|p| match p.strip_suffix('/') {
             Some(dir_pat) => is_dir && glob_match(dir_pat, name),
@@ -81,6 +92,21 @@ mod tests {
         assert!(!glob_match("*.tmp", "a.tmpx"));
         assert!(!glob_match("._*", "foo._bar"));
         assert!(glob_match("a*b*c", "aXXbYYc"));
+    }
+
+    #[test]
+    fn path_level_matching() {
+        let r = IgnoreRules::default();
+        assert!(r.is_path_ignored("a/b/.DS_Store"));
+        assert!(
+            r.is_path_ignored("Set/Backup/old.als"),
+            "ignored directory anywhere in the path"
+        );
+        assert!(
+            !r.is_path_ignored("Set/Backup"),
+            "Backup/ only matches directories; as the last component it is a file"
+        );
+        assert!(!r.is_path_ignored("Set/live.als"));
     }
 
     #[test]

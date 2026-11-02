@@ -58,6 +58,8 @@ pub struct Req<'a> {
     pub csrf: Option<&'a str>,
     pub json: Option<Value>,
     pub extra: Vec<(&'static str, String)>,
+    /// Raw request body (uploads); sent as application/octet-stream.
+    pub raw: Option<Vec<u8>>,
 }
 
 pub async fn send(app: &Router, method: Method, uri: &str, req: Req<'_>) -> Reply {
@@ -74,12 +76,16 @@ pub async fn send(app: &Router, method: Method, uri: &str, req: Req<'_>) -> Repl
     for (k, v) in &req.extra {
         b = b.header(*k, v);
     }
-    let body = match req.json {
-        Some(j) => {
+    let body = match (req.json, req.raw) {
+        (Some(j), _) => {
             b = b.header("content-type", "application/json");
             Body::from(j.to_string())
         }
-        None => Body::empty(),
+        (None, Some(raw)) => {
+            b = b.header("content-type", "application/octet-stream");
+            Body::from(raw)
+        }
+        (None, None) => Body::empty(),
     };
     let res = app.clone().oneshot(b.body(body).unwrap()).await.unwrap();
     let (parts, body) = res.into_parts();

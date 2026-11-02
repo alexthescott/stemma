@@ -44,6 +44,29 @@ pub fn nfc(s: &str) -> String {
     s.nfc().collect()
 }
 
+/// Normalizes a client-supplied relative path (`a/b/c.wav`) to the stored form:
+/// NFC, `/`-separated, no empty/`.`/`..` components, no control characters.
+/// Windows-validity and collisions are checked separately.
+pub fn normalize_relative(raw: &str) -> Result<String, String> {
+    if raw.is_empty() || raw.len() > 4096 {
+        return Err("path is empty or too long".into());
+    }
+    if raw.starts_with('/') {
+        return Err("path must be relative".into());
+    }
+    let mut parts = Vec::new();
+    for comp in raw.split('/') {
+        if comp.is_empty() || comp == "." || comp == ".." {
+            return Err(format!("path {raw:?} has an empty, '.' or '..' component"));
+        }
+        if comp.chars().any(|c| (c as u32) < 32 || c == '\u{7f}') {
+            return Err(format!("path {raw:?} contains control characters"));
+        }
+        parts.push(nfc(comp));
+    }
+    Ok(parts.join("/"))
+}
+
 /// One path component to NFC UTF-8, or the lossy display form on failure.
 pub fn component_to_nfc(c: &OsStr) -> Result<String, String> {
     match c.to_str() {
@@ -132,6 +155,25 @@ mod tests {
         assert_ne!(nfd, nfc_form);
         assert_eq!(nfc(nfd), nfc_form);
         assert_eq!(nfc(nfc_form), nfc_form);
+    }
+
+    #[test]
+    fn normalize_relative_rules() {
+        assert_eq!(normalize_relative("a/b.wav").unwrap(), "a/b.wav");
+        assert_eq!(normalize_relative("e\u{301}/x").unwrap(), "\u{e9}/x");
+        for bad in [
+            "",
+            "/abs",
+            "a//b",
+            "a/./b",
+            "../x",
+            "a/../b",
+            "a/b/",
+            "tab\tname",
+            "nul\0",
+        ] {
+            assert!(normalize_relative(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

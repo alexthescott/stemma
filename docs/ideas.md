@@ -1,6 +1,7 @@
 # Ideas (post-Phase 1)
 
-* Browser upload (drag-and-drop folder/zip -> snapshot), the Phase 1 stretch goal.
+* Resumable uploads and skipping unchanged files client-side (needs a hash exchange before sending bytes).
+* Upload progress that survives a page reload; per-file retry in the upload dialog.
 * Preserve empty directories (an optional manifest field).
 * An option to *store with a mapped name* for Windows-invalid names instead of rejecting the folder (needs a format decision).
 * Windows long-path (`\\?\`) handling in ingest and checkout.

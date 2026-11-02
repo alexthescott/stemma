@@ -7,7 +7,7 @@ mod ignore;
 mod path;
 
 pub use ignore::IgnoreRules;
-pub use path::Problem;
+pub use path::{normalize_relative, validate_paths, windows_problem, Problem};
 
 use crate::model::{Manifest, ManifestEntry, ModelError};
 use crate::store::{ingest_reader, BlobStore, StoreError};

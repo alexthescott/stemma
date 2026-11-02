@@ -51,6 +51,14 @@ Objects are immutable and idempotent to write, which is what makes forks free an
 * **Auth**: argon2id; 256-bit random session tokens stored hashed; `HttpOnly; SameSite=Lax` cookies (`Secure` behind HTTPS); CSRF token
   (derived from the session) required on every write; login rate limiting and an Origin check.
 
+## Uploads
+
+`POST /projects/{p}/uploads` opens a staging session (in memory, per user, expires after 12 h). Each file is `PUT` as a raw body
+and chunked straight into the store through a bounded channel (no buffering); a zip is spooled to `tmp/` and unpacked entry by
+entry. Staged files are unreferenced objects (gc's grace period protects them) until `commit`, which builds a manifest from the
+staged files (replace) or overlays them on the line's head manifest (merge), re-validates every path, refuses a no-op, and
+calls the normal `Repo::commit`. Path rules are shared with folder ingest (`ingest::path`).
+
 ## Previews
 
 Keyed by `(file content hash, kind)`: `thumb256`, `thumb1024`, `waveform`, `audio`. A request returns 200 (data), 202 (queued, poll), 424 (failed,

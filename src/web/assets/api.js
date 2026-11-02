@@ -59,3 +59,36 @@ export const urls = {
   forkProject: (project) => `${proj(project)}/fork-project`,
   forkLine: (project) => `${proj(project)}/fork-line`,
 };
+
+// ---- uploads ----
+
+/** PUT/POST a raw file body with progress callbacks (fetch can't report upload progress). */
+export function sendFile(method, url, file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, url);
+    xhr.setRequestHeader('x-csrf-token', csrf);
+    xhr.setRequestHeader('content-type', 'application/octet-stream');
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(e.loaded); };
+    xhr.onload = () => {
+      let body = null;
+      try { body = JSON.parse(xhr.responseText); } catch { /* not json */ }
+      if (xhr.status === 401) { onUnauthorized(); reject(new ApiError(401, 'Please log in')); }
+      else if (xhr.status >= 200 && xhr.status < 300) resolve(body);
+      else reject(new ApiError(xhr.status, body?.error || xhr.statusText));
+    };
+    xhr.onerror = () => reject(new ApiError(0, 'Network error during upload'));
+    xhr.send(file);
+  });
+}
+
+export const del = (url) => request('DELETE', url);
+
+export const uploadUrls = {
+  create: (project) => `${proj(project)}/uploads`,
+  file: (id, path) => `/api/uploads/${id}/file?${q({ path })}`,
+  zip: (id) => `/api/uploads/${id}/zip`,
+  summary: (id, mode) => `/api/uploads/${id}?${q({ mode })}`,
+  commit: (id) => `/api/uploads/${id}/commit`,
+  abort: (id) => `/api/uploads/${id}`,
+};

@@ -6,15 +6,17 @@ pub mod auth;
 mod error;
 mod files;
 mod session;
+mod upload;
 
 use crate::model::{Hash, Manifest};
 use crate::preview::{ffmpeg::MediaTools, PreviewService};
 use crate::repo::{DataDir, Repo, RepoError};
 use crate::store::LooseFileStore;
+use axum::extract::DefaultBodyLimit;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{middleware, Extension, Json, Router};
 use error::{ApiError, ApiResult};
 use serde::Deserialize;
@@ -43,6 +45,8 @@ struct Inner {
     opts: ServeOptions,
     /// Decoded manifests by snapshot id (immutable, so never stale). Small LRU.
     manifests: Mutex<Vec<(Hash, Arc<Manifest>)>>,
+    uploads: upload::Uploads,
+    tmp_dir: std::path::PathBuf,
 }
 
 impl AppState {
@@ -68,6 +72,8 @@ impl AppState {
             dummy_hash: auth::hash_password("not a real password").expect("argon2 works"),
             opts,
             manifests: Mutex::new(Vec::new()),
+            uploads: upload::Uploads::default(),
+            tmp_dir: dd.tmp_dir(),
         })))
     }
 
@@ -133,7 +139,19 @@ impl AppState {
 
 pub fn router(state: AppState) -> Router {
     let public = Router::new().route("/api/login", post(login));
+    // Upload bodies are streamed to disk, never buffered, so no size cap applies.
+    let streaming = Router::new()
+        .route("/api/uploads/{id}/file", put(upload::put_file))
+        .route("/api/uploads/{id}/zip", post(upload::zip))
+        .layer(DefaultBodyLimit::disable());
     let private = Router::new()
+        .merge(streaming)
+        .route("/api/projects/{project}/uploads", post(upload::create))
+        .route(
+            "/api/uploads/{id}",
+            get(upload::summary).delete(upload::abort),
+        )
+        .route("/api/uploads/{id}/commit", post(upload::commit))
         .route("/api/me", get(me))
         .route("/api/logout", post(logout))
         .route("/api/status", get(status))
@@ -295,3 +313,5 @@ pub async fn serve(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod upload_tests;

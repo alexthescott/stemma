@@ -56,6 +56,22 @@ creates a fresh store on the boot volume. Only `stemma init` creates one.
   offender. Rename them, or ignore them on purpose.
 * Empty directories are not preserved (the manifest lists files).
 
+## Uploading from the browser
+
+On a project page, click **Upload new version** or just drag a **folder, files or a `.zip`** onto the page.
+Nothing changes until you press **Save version**:
+
+1. Files stream to the server one at a time (multi-GB files are fine; the server's memory stays flat).
+2. A summary shows what is new, changed, unchanged or removed compared with the current version.
+3. Choose how it applies: **Add or overwrite only these files** (default, keeps everything else) or
+   **Replace the whole version** (the new version is exactly what you uploaded; older versions keep the rest).
+4. Add an optional message and save. The new snapshot lands on the line you are viewing.
+
+The same rules as `stemma snapshot` apply: junk files are skipped, the folder you dropped (or the one a zip was made
+from) is not part of the paths, and names that can't exist on every platform or that collide by case are listed and
+block saving until you rename them. Zips may be deflate-compressed; entries that try to escape the project
+(`../x`) are rejected. A version identical to the current one is refused rather than saved empty.
+
 ## Running the server
 
 ```sh
