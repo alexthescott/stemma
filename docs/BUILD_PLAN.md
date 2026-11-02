@@ -104,12 +104,13 @@ Greenfield repo (only `CLAUDE.md` exists, no git, no `cargo` installed; `ffmpeg`
 
 ### M10 — Hardening & docs
 - [x] `docs/architecture.md`, README (Tailscale/reverse-proxy note, Mac Mini ops from §13)
-- [x] Windows/Linux CI green; long-path + >4 GB handling reviewed
+- [ ] Windows/Linux CI green (repo is private; not verifiable from the build machine, check the Actions tab)
+- [x] >4 GB handling reviewed and tested (5 GiB streaming test; zip64 verified with a 10.4 GB zip). Windows long paths documented as untested (README, ideas.md)
 - [x] Full acceptance-test checklist (tests 1–8) confirmed passing
-- [x] Manual run-through on a real Ableton-style folder
+- [x] Manual run-through on a real library (SCOTTY_MUSIC, 1,125 files / 10.4 GB): snapshot, dedup, forks, verify, checkout diff, Range, thumbnails, 30-min waveform, streamed zip
 
 ### M11 — Stretch (only after M10)
-- [x] Browser drag-and-drop folder/zip upload → snapshot
+- [ ] Browser drag-and-drop folder/zip upload → snapshot
 
 ---
 
