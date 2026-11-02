@@ -1,7 +1,7 @@
 //! Command-line interface (`clap` derive). Thin: parsing, prompts and printing
 //! only; all behaviour lives in `repo`, `ingest` and `store`.
 
-use crate::ingest::ingest_dir;
+use crate::ingest::{ingest_dir, IgnoreRules};
 use crate::repo::{
     checkout, gc_execute, gc_plan, resolve_data_dir, verify, DataDir, Repo, DATA_DIR_ENV, MAIN_LINE,
 };
@@ -103,8 +103,17 @@ enum Command {
 
 #[derive(Subcommand)]
 enum ProjectCommand {
-    Create { name: String },
+    Create {
+        name: String,
+    },
     List,
+    /// Show or extend a project's ignore patterns (basename globs; trailing / = directories only).
+    Ignore {
+        name: String,
+        /// Pattern to add to the current list. Repeatable.
+        #[arg(long = "add")]
+        add: Vec<String>,
+    },
 }
 
 pub fn run() -> CliResult {
@@ -142,6 +151,17 @@ fn run_with(cli: Cli) -> CliResult {
                 ProjectCommand::Create { name } => {
                     repo.create_project(&name)?;
                     println!("created project {name:?} with line {MAIN_LINE:?}");
+                }
+                ProjectCommand::Ignore { name, add } => {
+                    let pid = repo.project_id(&name)?;
+                    let mut patterns = repo.ignore_rules(pid)?.patterns().to_vec();
+                    if !add.is_empty() {
+                        patterns.extend(add);
+                        repo.set_ignore_rules(pid, &IgnoreRules::new(patterns.clone()))?;
+                    }
+                    for p in repo.ignore_rules(pid)?.patterns() {
+                        println!("{}", p.escape_debug());
+                    }
                 }
                 ProjectCommand::List => {
                     for p in repo.projects()? {

@@ -537,7 +537,7 @@ impl Repo {
         match stored {
             None => Err(RepoError::NotFound(format!("project id {project}"))),
             Some(None) => Ok(IgnoreRules::default()),
-            Some(Some(text)) => Ok(IgnoreRules::new(text.lines().map(str::to_owned))),
+            Some(Some(text)) => Ok(IgnoreRules::new(text.split('\n').map(str::to_owned))),
         }
     }
 

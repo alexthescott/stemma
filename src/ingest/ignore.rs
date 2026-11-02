@@ -7,6 +7,7 @@ pub const DEFAULT_PATTERNS: &[&str] = &[
     "._*",
     "*.tmp",
     "Backup/", // Ableton autosave folder
+    "Icon\r",  // Finder custom-folder-icon file; its name ends in a carriage return
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,7 +26,8 @@ impl IgnoreRules {
         Self {
             patterns: patterns
                 .into_iter()
-                .map(|p| p.trim().to_owned())
+                // Only strip spaces/newlines: a trailing '\r' can be part of the name ("Icon\r").
+                .map(|p| p.trim_matches([' ', '\t', '\n']).to_owned())
                 .filter(|p| !p.is_empty())
                 .collect(),
         }
@@ -84,7 +86,14 @@ mod tests {
     #[test]
     fn default_rules() {
         let r = IgnoreRules::default();
-        for n in [".DS_Store", "Thumbs.db", "desktop.ini", "._x", "x.tmp"] {
+        for n in [
+            ".DS_Store",
+            "Thumbs.db",
+            "desktop.ini",
+            "._x",
+            "x.tmp",
+            "Icon\r",
+        ] {
             assert!(r.is_ignored(n, false), "{n}");
         }
         assert!(r.is_ignored("Backup", true));
@@ -93,5 +102,9 @@ mod tests {
             "Backup/ only matches directories"
         );
         assert!(!r.is_ignored("kick.wav", false));
+        assert!(
+            !r.is_ignored("Icon", false),
+            "only the carriage-return variant is Finder junk"
+        );
     }
 }

@@ -207,7 +207,7 @@ fn ignore_rules_default_then_custom() {
     let (_d, mut r) = repo();
     let p = r.create_project("album").unwrap();
     assert_eq!(r.ignore_rules(p).unwrap(), IgnoreRules::default());
-    let custom = IgnoreRules::new(["*.bak".to_owned(), "cache/".to_owned()]);
+    let custom = IgnoreRules::new(["*.bak".to_owned(), "cache/".to_owned(), "Icon\r".to_owned()]);
     r.set_ignore_rules(p, &custom).unwrap();
     assert_eq!(r.ignore_rules(p).unwrap(), custom);
 }
