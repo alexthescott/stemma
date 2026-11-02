@@ -56,13 +56,13 @@ Greenfield repo (only `CLAUDE.md` exists, no git, no `cargo` installed; `ffmpeg`
 - [x] **Test 2:** same folder twice → identical manifest/snapshot IDs (injectable clock)
 
 ### M4 — Ingest (§8)
-- [ ] Folder walker (no symlink following, skip + record warnings)
-- [ ] Path normalization: relative, `/`, NFC; reject non-UTF-8
-- [ ] Case-insensitive collision detection with clear message
-- [ ] Windows-invalid name checks (reserved, trailing dot/space, `<>:"|?*`)
-- [ ] Default ignore list (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`, `*.tmp`, Ableton `Backup/`), per-project config, always exclude data dir
-- [ ] Executable bit capture; streaming ingest of large files
-- [ ] **Test 8:** normalization & collision tests (NFC/NFD, case clash, reserved names, symlinks)
+- [x] Folder walker (no symlink following, skip + record warnings)
+- [x] Path normalization: relative, `/`, NFC; reject non-UTF-8
+- [x] Case-insensitive collision detection with clear message
+- [x] Windows-invalid name checks (reserved, trailing dot/space, `<>:"|?*`)
+- [x] Default ignore list (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`, `*.tmp`, Ableton `Backup/`), per-project config, always exclude data dir
+- [x] Executable bit capture; streaming ingest of large files
+- [x] **Test 8:** normalization & collision tests (NFC/NFD, case clash, reserved names, symlinks)
 
 ### M5 — CLI (§7)
 - [ ] `clap` skeleton; `init` (interactive admin password via argon2id)

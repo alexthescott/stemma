@@ -8,6 +8,7 @@ mod datadir;
 pub use datadir::{resolve_data_dir, DataDir, DataDirError, StoreConfig, DATA_DIR_ENV};
 
 use crate::db::{self, DbError};
+use crate::ingest::IgnoreRules;
 use crate::model::{Hash, Manifest, ModelError, Snapshot};
 use crate::store::{BlobStore, LooseFileStore, StoreError};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -403,6 +404,34 @@ impl Repo {
         let info = self.snapshot(snapshot)?;
         let bytes = self.blobs.get(&info.snapshot.manifest_id)?;
         Ok(Manifest::decode(&bytes)?)
+    }
+
+    /// Per-project ignore rules; the built-in defaults until customized.
+    pub fn ignore_rules(&self, project: ProjectId) -> Result<IgnoreRules> {
+        let stored: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT ignore_patterns FROM projects WHERE id = ?1",
+                [project],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match stored {
+            None => Err(RepoError::NotFound(format!("project id {project}"))),
+            Some(None) => Ok(IgnoreRules::default()),
+            Some(Some(text)) => Ok(IgnoreRules::new(text.lines().map(str::to_owned))),
+        }
+    }
+
+    pub fn set_ignore_rules(&mut self, project: ProjectId, rules: &IgnoreRules) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE projects SET ignore_patterns = ?1 WHERE id = ?2",
+            params![rules.patterns().join("\n"), project],
+        )?;
+        if changed == 0 {
+            return Err(RepoError::NotFound(format!("project id {project}")));
+        }
+        Ok(())
     }
 
     /// Ownership of the project row, for display.

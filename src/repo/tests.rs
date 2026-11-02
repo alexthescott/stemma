@@ -1,4 +1,5 @@
 use super::*;
+use crate::ingest::IgnoreRules;
 use crate::model::ManifestEntry;
 use crate::store::ingest_reader;
 use tempfile::TempDir;
@@ -199,4 +200,14 @@ fn state_persists_across_reopen() {
     let p = r.project_id("album").unwrap();
     assert_eq!(r.line_head(p, MAIN_LINE).unwrap(), Some(head));
     assert!(object_count(&r) >= 3);
+}
+
+#[test]
+fn ignore_rules_default_then_custom() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    assert_eq!(r.ignore_rules(p).unwrap(), IgnoreRules::default());
+    let custom = IgnoreRules::new(["*.bak".to_owned(), "cache/".to_owned()]);
+    r.set_ignore_rules(p, &custom).unwrap();
+    assert_eq!(r.ignore_rules(p).unwrap(), custom);
 }

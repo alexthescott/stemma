@@ -7,7 +7,8 @@ use std::path::Path;
 
 /// Append-only. Each entry migrates from version `index` to `index + 1`,
 /// tracked in `PRAGMA user_version`. Never edit an entry that has shipped.
-const MIGRATIONS: &[&str] = &[r#"
+const MIGRATIONS: &[&str] = &[
+    r#"
 CREATE TABLE projects (
     id                    INTEGER PRIMARY KEY,
     name                  TEXT NOT NULL UNIQUE,
@@ -63,7 +64,10 @@ CREATE TABLE previews (
     created_at   INTEGER NOT NULL,
     PRIMARY KEY (content_hash, kind)
 );
-"#];
+"#,
+    // v2: per-project ignore patterns, newline separated; NULL means the defaults.
+    "ALTER TABLE projects ADD COLUMN ignore_patterns TEXT;",
+];
 
 #[derive(Debug)]
 pub enum DbError {

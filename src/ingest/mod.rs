@@ -1,1 +1,242 @@
-//! ingest module (placeholder).
+//! Folder ingest: walk, normalize, validate, then chunk into the store.
+//!
+//! Validation happens before any content is read, so a rejected folder writes
+//! nothing. Symlinks are never followed.
+
+mod ignore;
+mod path;
+
+pub use ignore::IgnoreRules;
+pub use path::Problem;
+
+use crate::model::{Manifest, ManifestEntry, ModelError};
+use crate::store::{ingest_reader, BlobStore, StoreError};
+use std::collections::BTreeMap;
+use std::fmt;
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// Directory names that are never ingested, wherever they appear.
+const ALWAYS_EXCLUDED_DIRS: &[&str] = &[".stemma"];
+
+#[derive(Debug)]
+pub enum IngestError {
+    /// The folder can't be stored as-is; nothing was written. Lists every problem.
+    Rejected(Vec<Problem>),
+    NotADirectory(PathBuf),
+    Store(StoreError),
+    Model(ModelError),
+    Io(io::Error),
+}
+
+impl fmt::Display for IngestError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Rejected(problems) => {
+                writeln!(
+                    f,
+                    "cannot snapshot this folder ({} problem(s)):",
+                    problems.len()
+                )?;
+                for p in problems {
+                    writeln!(f, "  - {p}")?;
+                }
+                Ok(())
+            }
+            Self::NotADirectory(p) => write!(f, "{} is not a directory", p.display()),
+            Self::Store(e) => e.fmt(f),
+            Self::Model(e) => e.fmt(f),
+            Self::Io(e) => write!(f, "I/O error: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for IngestError {}
+
+impl From<io::Error> for IngestError {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+impl From<StoreError> for IngestError {
+    fn from(e: StoreError) -> Self {
+        Self::Store(e)
+    }
+}
+impl From<ModelError> for IngestError {
+    fn from(e: ModelError) -> Self {
+        Self::Model(e)
+    }
+}
+
+/// Something skipped on purpose; reported to the user, never fatal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Warning {
+    SkippedSymlink(String),
+    SkippedSpecial(String),
+}
+
+impl fmt::Display for Warning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SkippedSymlink(p) => write!(f, "skipped symlink (never followed): {p}"),
+            Self::SkippedSpecial(p) => write!(f, "skipped non-regular file: {p}"),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct IngestOutput {
+    pub manifest: Manifest,
+    pub warnings: Vec<Warning>,
+    pub files: usize,
+    pub bytes: u64,
+}
+
+struct Found {
+    abs: PathBuf,
+    rel: String,
+    executable: bool,
+}
+
+/// Ingests `root` into `blobs`. `exclude` lists directories (e.g. the data dir)
+/// that must be skipped if they sit inside `root`.
+pub fn ingest_dir(
+    blobs: &dyn BlobStore,
+    root: &Path,
+    rules: &IgnoreRules,
+    exclude: &[PathBuf],
+) -> Result<IngestOutput, IngestError> {
+    if !root.is_dir() {
+        return Err(IngestError::NotADirectory(root.to_owned()));
+    }
+    let exclude: Vec<PathBuf> = exclude
+        .iter()
+        .filter_map(|p| p.canonicalize().ok())
+        .collect();
+
+    let mut warnings = Vec::new();
+    let mut problems = Vec::new();
+    let mut found = Vec::new();
+    walk(
+        root,
+        "",
+        rules,
+        &exclude,
+        &mut found,
+        &mut warnings,
+        &mut problems,
+    )?;
+
+    let mut seen: BTreeMap<&str, ()> = BTreeMap::new();
+    for f in &found {
+        if seen.insert(&f.rel, ()).is_some() {
+            problems.push(Problem::NormalizationCollision {
+                path: f.rel.clone(),
+            });
+        }
+    }
+    problems.extend(path::validate_paths(
+        &found.iter().map(|f| f.rel.clone()).collect::<Vec<_>>(),
+    ));
+    if !problems.is_empty() {
+        return Err(IngestError::Rejected(problems));
+    }
+
+    let mut entries = Vec::with_capacity(found.len());
+    let mut bytes = 0;
+    for f in &found {
+        let rec = ingest_reader(blobs, File::open(&f.abs)?)?;
+        bytes += rec.size;
+        entries.push(ManifestEntry {
+            path: f.rel.clone(),
+            size: rec.size,
+            executable: f.executable,
+            file_hash: rec.file_hash,
+            chunks: rec.chunks,
+        });
+    }
+    Ok(IngestOutput {
+        files: entries.len(),
+        manifest: Manifest::new(entries)?,
+        warnings,
+        bytes,
+    })
+}
+
+fn walk(
+    dir: &Path,
+    rel_prefix: &str,
+    rules: &IgnoreRules,
+    exclude: &[PathBuf],
+    found: &mut Vec<Found>,
+    warnings: &mut Vec<Warning>,
+    problems: &mut Vec<Problem>,
+) -> Result<(), IngestError> {
+    let mut children: Vec<_> = fs::read_dir(dir)?.collect::<io::Result<_>>()?;
+    children.sort_by_key(|e| e.file_name());
+
+    for entry in children {
+        let name = match path::component_to_nfc(&entry.file_name()) {
+            Ok(n) => n,
+            Err(display) => {
+                problems.push(Problem::NonUtf8 {
+                    display: format!("{}{display}", rel_prefix),
+                });
+                continue;
+            }
+        };
+        let rel = format!("{rel_prefix}{name}");
+        // file_type() does not follow symlinks.
+        let ft = entry.file_type()?;
+
+        if ft.is_symlink() {
+            warnings.push(Warning::SkippedSymlink(rel));
+        } else if ft.is_dir() {
+            if rules.is_ignored(&name, true) || ALWAYS_EXCLUDED_DIRS.contains(&name.as_str()) {
+                continue;
+            }
+            if let Ok(canon) = entry.path().canonicalize() {
+                if exclude.contains(&canon) {
+                    continue;
+                }
+            }
+            walk(
+                &entry.path(),
+                &format!("{rel}/"),
+                rules,
+                exclude,
+                found,
+                warnings,
+                problems,
+            )?;
+        } else if ft.is_file() {
+            if rules.is_ignored(&name, false) {
+                continue;
+            }
+            found.push(Found {
+                executable: is_executable(&entry.metadata()?),
+                abs: entry.path(),
+                rel,
+            });
+        } else {
+            warnings.push(Warning::SkippedSpecial(rel));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn is_executable(meta: &fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o100 != 0
+}
+
+#[cfg(not(unix))]
+fn is_executable(_: &fs::Metadata) -> bool {
+    false
+}
+
+#[cfg(test)]
+mod tests;
