@@ -83,16 +83,16 @@ Greenfield repo (only `CLAUDE.md` exists, no git, no `cargo` installed; `ffmpeg`
 - [x] Auth middleware; tests for unauthenticated access, CSRF, rate limit
 
 ### M7 — Read-only web UI & file serving (§7)
-- [ ] JSON API: projects, lines, snapshots, tree for a snapshot
-- [ ] File streaming endpoint through manifest paths + `BlobStore` (never joins user paths), correct `Content-Type`/`Content-Disposition`, **HTTP Range** support, SVG served as image/sandboxed only
-- [ ] Zip-version download (streamed)
-- [ ] Frontend (vanilla ES modules, dark-mode friendly): login, project list with fork-origin badge, project page (file tree, history, line picker), text/markdown viewer (sanitized), download button
-- [ ] Range-request tests
+- [x] JSON API: projects, lines, snapshots, tree for a snapshot
+- [x] File streaming endpoint through manifest paths + `BlobStore` (never joins user paths), correct `Content-Type`/`Content-Disposition`, **HTTP Range** support, SVG served as image/sandboxed only
+- [x] Zip-version download (streamed)
+- [x] Frontend (vanilla ES modules, dark-mode friendly): login, project list with fork-origin badge, project page (file tree, history, line picker), text/markdown viewer (sanitized), download button
+- [x] Range-request tests
 
 ### M8 — Write actions in UI
-- [ ] "Fork from this version" (project fork default; line fork secondary — confirm default w/ owner, §15 Q3)
-- [ ] Simple line/history view
-- [ ] Create project from UI
+- [x] "Fork from this version" (project fork default; line fork secondary — confirm default w/ owner, §15 Q3)
+- [x] Simple line/history view
+- [x] Create project from UI
 
 ### M9 — Previews (§6)
 - [ ] `ffmpeg`/`ffprobe` detection at startup + UI banner when missing

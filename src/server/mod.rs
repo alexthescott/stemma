@@ -1,10 +1,13 @@
 //! Web server: axum routes, auth, file streaming.
 
+mod api;
 mod assets;
 pub mod auth;
 mod error;
+mod files;
 mod session;
 
+use crate::model::{Hash, Manifest};
 use crate::repo::{DataDir, Repo, RepoError};
 use crate::store::LooseFileStore;
 use axum::extract::State;
@@ -36,6 +39,8 @@ struct Inner {
     /// Verified against for unknown users so login timing doesn't reveal them.
     dummy_hash: String,
     opts: ServeOptions,
+    /// Decoded manifests by snapshot id (immutable, so never stale). Small LRU.
+    manifests: Mutex<Vec<(Hash, Arc<Manifest>)>>,
 }
 
 impl AppState {
@@ -50,6 +55,7 @@ impl AppState {
             limiter: Mutex::new(RateLimiter::default()),
             dummy_hash: auth::hash_password("not a real password").expect("argon2 works"),
             opts,
+            manifests: Mutex::new(Vec::new()),
         })))
     }
 
@@ -69,6 +75,37 @@ impl AppState {
         .map_err(ApiError::from)
     }
 
+    /// Resolves `reference` (line or snapshot id) in `project` and returns its manifest.
+    pub async fn resolve_manifest(
+        &self,
+        project: String,
+        reference: String,
+    ) -> ApiResult<(Hash, Arc<Manifest>)> {
+        let inner = self.0.clone();
+        self.with_repo(move |r| {
+            let pid = r.project_id(&project)?;
+            let snap = r.resolve(pid, &reference)?;
+            let cached = {
+                let cache = inner.manifests.lock().unwrap_or_else(|e| e.into_inner());
+                cache
+                    .iter()
+                    .find(|(h, _)| *h == snap)
+                    .map(|(_, m)| m.clone())
+            };
+            if let Some(m) = cached {
+                return Ok((snap, m));
+            }
+            let manifest = Arc::new(r.manifest_of(&snap)?);
+            let mut cache = inner.manifests.lock().unwrap_or_else(|e| e.into_inner());
+            if cache.len() >= 8 {
+                cache.remove(0);
+            }
+            cache.push((snap, manifest.clone()));
+            Ok((snap, manifest))
+        })
+        .await
+    }
+
     pub fn blobs(&self) -> &LooseFileStore {
         &self.0.blobs
     }
@@ -84,6 +121,20 @@ pub fn router(state: AppState) -> Router {
         .route("/api/me", get(me))
         .route("/api/logout", post(logout))
         .route("/api/status", get(status))
+        .route(
+            "/api/projects",
+            get(api::list_projects).post(api::create_project),
+        )
+        .route("/api/projects/{project}", get(api::project_detail))
+        .route("/api/projects/{project}/log", get(api::log))
+        .route("/api/projects/{project}/tree", get(api::tree))
+        .route("/api/projects/{project}/file", get(api::file))
+        .route("/api/projects/{project}/zip", get(api::zip))
+        .route(
+            "/api/projects/{project}/fork-project",
+            post(api::fork_project),
+        )
+        .route("/api/projects/{project}/fork-line", post(api::fork_line))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             session::require_auth,

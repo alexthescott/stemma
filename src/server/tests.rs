@@ -333,3 +333,415 @@ async fn secure_cookie_behind_https_proxy() {
     .await;
     assert!(r.header("set-cookie").contains("; Secure"));
 }
+
+// ---- M7: API, file serving, zip ----
+
+use crate::model::ManifestEntry;
+use crate::repo::MAIN_LINE;
+use crate::store::{ingest_reader, BlobStore};
+
+pub fn pseudo_random(len: usize, mut seed: u64) -> Vec<u8> {
+    let mut v = Vec::with_capacity(len + 8);
+    while v.len() < len {
+        seed ^= seed >> 12;
+        seed ^= seed << 25;
+        seed ^= seed >> 27;
+        v.extend_from_slice(&seed.wrapping_mul(0x2545F4914F6CDD1D).to_le_bytes());
+    }
+    v.truncate(len);
+    v
+}
+
+pub fn sample_files() -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        ("song.wav", pseudo_random(3 * 1024 * 1024 + 123, 7)),
+        ("notes.txt", b"hello notes".to_vec()),
+        ("evil.html", b"<script>alert(1)</script>".to_vec()),
+        (
+            "logo.svg",
+            b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>".to_vec(),
+        ),
+        ("empty.bin", Vec::new()),
+        ("dir/\u{fc}n\u{ef}.txt", b"unicode name".to_vec()),
+        ("session.als", b"project file".to_vec()),
+    ]
+}
+
+/// Project "album" with one committed version of `sample_files()`.
+pub fn commit_samples(repo: &mut Repo, project: &str, files: &[(&str, Vec<u8>)]) {
+    let entries = files
+        .iter()
+        .map(|(path, data)| {
+            let rec = ingest_reader(repo.blobs(), &data[..]).unwrap();
+            ManifestEntry {
+                path: (*path).into(),
+                size: rec.size,
+                executable: false,
+                file_hash: rec.file_hash,
+                chunks: rec.chunks,
+            }
+        })
+        .collect();
+    let m = Manifest::new(entries).unwrap();
+    let pid = repo.create_project(project).unwrap();
+    repo.commit(pid, MAIN_LINE, &m, "Alex", "first take")
+        .unwrap();
+}
+
+fn album_env() -> Env {
+    env_with(|r| commit_samples(r, "album", &sample_files()))
+}
+
+fn file_url(path: &str) -> String {
+    format!(
+        "/api/projects/album/file?path={}",
+        path.replace('/', "%2F").replace(' ', "%20")
+    )
+}
+
+fn expected(path: &str) -> Vec<u8> {
+    sample_files()
+        .into_iter()
+        .find(|(p, _)| *p == path)
+        .unwrap()
+        .1
+}
+
+#[tokio::test]
+async fn project_endpoints_list_detail_log_tree() {
+    let e = album_env();
+    let (tok, _) = login(&e.app).await;
+
+    let list = get(&e.app, "/api/projects", &tok).await.json();
+    assert_eq!(list["projects"][0]["name"], "album");
+    assert!(list["projects"][0]["forked_from"].is_null());
+
+    let detail = get(&e.app, "/api/projects/album", &tok).await.json();
+    assert_eq!(detail["lines"][0]["name"], "main");
+    let head = detail["lines"][0]["head"].as_str().unwrap().to_owned();
+
+    let log = get(&e.app, "/api/projects/album/log", &tok).await.json();
+    assert_eq!(log["snapshots"][0]["id"], head.as_str());
+    assert_eq!(log["snapshots"][0]["message"], "first take");
+
+    let tree = get(&e.app, "/api/projects/album/tree?ref=main", &tok)
+        .await
+        .json();
+    assert_eq!(tree["snapshot"], head.as_str());
+    let entries = tree["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), sample_files().len());
+    let wav = entries.iter().find(|e| e["path"] == "song.wav").unwrap();
+    assert_eq!(
+        (wav["kind"].as_str(), wav["size"].as_u64()),
+        (Some("audio"), Some(3 * 1024 * 1024 + 123))
+    );
+
+    // snapshot id prefixes resolve too
+    let by_id = get(
+        &e.app,
+        &format!("/api/projects/album/tree?ref={}", &head[..10]),
+        &tok,
+    )
+    .await;
+    assert_eq!(by_id.status, StatusCode::OK);
+    assert_eq!(
+        get(&e.app, "/api/projects/nope", &tok).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        get(&e.app, "/api/projects/album/tree?ref=zzzzzz", &tok)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn file_download_is_byte_exact_with_safe_headers() {
+    let e = album_env();
+    let (tok, _) = login(&e.app).await;
+    for (path, data) in sample_files() {
+        let r = get(&e.app, &file_url(path), &tok).await;
+        assert_eq!(r.status, StatusCode::OK, "{path}");
+        assert!(r.body == data, "{path}: body differs");
+        assert_eq!(r.header("content-length"), data.len().to_string());
+        assert_eq!(r.header("accept-ranges"), "bytes");
+        assert_eq!(r.header("x-content-type-options"), "nosniff");
+        assert!(r.header("content-security-policy").contains("sandbox"));
+    }
+}
+
+#[tokio::test]
+async fn content_types_and_dispositions() {
+    let e = album_env();
+    let (tok, _) = login(&e.app).await;
+    let wav = get(&e.app, &file_url("song.wav"), &tok).await;
+    assert_eq!(wav.header("content-type"), "audio/wav");
+    assert!(wav.header("content-disposition").starts_with("inline;"));
+
+    // Active content is never served as HTML/script.
+    let html = get(&e.app, &file_url("evil.html"), &tok).await;
+    assert_eq!(html.header("content-type"), "text/plain; charset=utf-8");
+    let svg = get(&e.app, &file_url("logo.svg"), &tok).await;
+    assert_eq!(svg.header("content-type"), "image/svg+xml");
+    assert!(svg.header("content-security-policy").contains("sandbox"));
+
+    // Unknown types are attachments; ?download=1 forces it for anything.
+    assert!(get(&e.app, &file_url("session.als"), &tok)
+        .await
+        .header("content-disposition")
+        .starts_with("attachment;"));
+    let forced = get(
+        &e.app,
+        &format!("{}&download=1", file_url("notes.txt")),
+        &tok,
+    )
+    .await;
+    assert!(forced
+        .header("content-disposition")
+        .starts_with("attachment;"));
+    let uni = get(&e.app, &file_url("dir/\u{fc}n\u{ef}.txt"), &tok).await;
+    assert!(uni
+        .header("content-disposition")
+        .contains("filename*=UTF-8''%C3%BCn%C3%AF.txt"));
+}
+
+#[tokio::test]
+async fn range_requests_slice_across_chunk_boundaries() {
+    let e = album_env();
+    let (tok, _) = login(&e.app).await;
+    let data = expected("song.wav");
+    let n = data.len() as u64;
+    let cases: Vec<(String, u64, u64)> = vec![
+        ("bytes=0-0".into(), 0, 0),
+        ("bytes=0-99".into(), 0, 99),
+        ("bytes=100-199".into(), 100, 199),
+        ("bytes=1000000-2500000".into(), 1_000_000, 2_500_000), // spans several chunks
+        ("bytes=3000000-".into(), 3_000_000, n - 1),
+        ("bytes=-500".into(), n - 500, n - 1),
+        (format!("bytes={}-{}", n - 1, n + 1000), n - 1, n - 1),
+    ];
+    for (header, a, b) in cases {
+        let r = send(
+            &e.app,
+            Method::GET,
+            &file_url("song.wav"),
+            Req {
+                cookie: Some(&tok),
+                extra: vec![("range", header.clone())],
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::PARTIAL_CONTENT, "{header}");
+        assert_eq!(
+            r.header("content-range"),
+            format!("bytes {a}-{b}/{n}"),
+            "{header}"
+        );
+        assert_eq!(r.header("content-length"), (b - a + 1).to_string());
+        assert!(
+            r.body == data[a as usize..=b as usize],
+            "{header}: wrong bytes"
+        );
+    }
+}
+
+#[tokio::test]
+async fn unsatisfiable_range_is_416() {
+    let e = album_env();
+    let (tok, _) = login(&e.app).await;
+    let n = expected("song.wav").len();
+    let r = send(
+        &e.app,
+        Method::GET,
+        &file_url("song.wav"),
+        Req {
+            cookie: Some(&tok),
+            extra: vec![("range", format!("bytes={n}-"))],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(r.header("content-range"), format!("bytes */{n}"));
+}
+
+#[tokio::test]
+async fn etag_gives_304() {
+    let e = album_env();
+    let (tok, _) = login(&e.app).await;
+    let first = get(&e.app, &file_url("notes.txt"), &tok).await;
+    let etag = first.header("etag").to_owned();
+    assert!(!etag.is_empty());
+    let again = send(
+        &e.app,
+        Method::GET,
+        &file_url("notes.txt"),
+        Req {
+            cookie: Some(&tok),
+            extra: vec![("if-none-match", etag)],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::NOT_MODIFIED);
+    assert!(again.body.is_empty());
+}
+
+#[tokio::test]
+async fn paths_are_manifest_lookups_never_filesystem_paths() {
+    let e = album_env();
+    let (tok, _) = login(&e.app).await;
+    for bad in [
+        "../meta.db",
+        "..%2F..%2Fmeta.db",
+        "/etc/passwd",
+        "dir/../notes.txt",
+        "nope.txt",
+        "",
+    ] {
+        let r = get(
+            &e.app,
+            &format!("/api/projects/album/file?path={bad}"),
+            &tok,
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{bad:?}");
+    }
+}
+
+#[tokio::test]
+async fn missing_chunk_is_503_not_a_crash() {
+    let e = album_env();
+    let (tok, _) = login(&e.app).await;
+    let repo = Repo::open(&e.dd).unwrap();
+    let pid = repo.project_id("album").unwrap();
+    let snap = repo.resolve(pid, "main").unwrap();
+    let chunk = repo
+        .manifest_of(&snap)
+        .unwrap()
+        .entries()
+        .iter()
+        .find(|x| x.path == "notes.txt")
+        .unwrap()
+        .chunks[0];
+    repo.blobs().delete(&chunk).unwrap();
+    let r = get(&e.app, &file_url("notes.txt"), &tok).await;
+    assert_eq!(r.status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn zip_contains_every_file_byte_exact() {
+    use std::io::Read;
+    let e = album_env();
+    let (tok, _) = login(&e.app).await;
+    let r = get(&e.app, "/api/projects/album/zip?ref=main", &tok).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.header("content-type"), "application/zip");
+    assert!(r.header("content-disposition").starts_with("attachment;"));
+
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(r.body)).unwrap();
+    assert_eq!(archive.len(), sample_files().len());
+    for (path, data) in sample_files() {
+        let mut f = archive
+            .by_name(path)
+            .unwrap_or_else(|_| panic!("{path} missing from zip"));
+        let mut got = Vec::new();
+        f.read_to_end(&mut got).unwrap();
+        assert!(got == data, "{path} differs in zip");
+    }
+}
+
+#[tokio::test]
+async fn write_endpoints_need_csrf_and_work_with_it() {
+    let e = album_env();
+    let (tok, csrf) = login(&e.app).await;
+
+    let no_csrf = send(
+        &e.app,
+        Method::POST,
+        "/api/projects/album/fork-project",
+        Req {
+            cookie: Some(&tok),
+            json: Some(json!({"from": "main", "name": "remix"})),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(no_csrf.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        get(&e.app, "/api/projects/remix", &tok).await.status,
+        StatusCode::NOT_FOUND
+    );
+
+    let before = Repo::open(&e.dd).unwrap().blobs().list().unwrap().len();
+    let ok = post(
+        &e.app,
+        "/api/projects/album/fork-project",
+        &tok,
+        &csrf,
+        json!({"from": "main", "name": "remix"}),
+    )
+    .await;
+    assert_eq!(
+        ok.status,
+        StatusCode::OK,
+        "{:?}",
+        String::from_utf8_lossy(&ok.body)
+    );
+    assert_eq!(
+        Repo::open(&e.dd).unwrap().blobs().list().unwrap().len(),
+        before,
+        "fork copies nothing"
+    );
+
+    let detail = get(&e.app, "/api/projects/remix", &tok).await.json();
+    assert_eq!(detail["forked_from"]["project"], "album");
+    let dup = post(
+        &e.app,
+        "/api/projects/album/fork-project",
+        &tok,
+        &csrf,
+        json!({"from": "main", "name": "remix"}),
+    )
+    .await;
+    assert_eq!(dup.status, StatusCode::CONFLICT);
+
+    let line = post(
+        &e.app,
+        "/api/projects/album/fork-line",
+        &tok,
+        &csrf,
+        json!({"from": "main", "line": "alt"}),
+    )
+    .await;
+    assert_eq!(line.status, StatusCode::OK);
+    let detail = get(&e.app, "/api/projects/album", &tok).await.json();
+    assert_eq!(detail["lines"].as_array().unwrap().len(), 2);
+
+    let created = post(
+        &e.app,
+        "/api/projects",
+        &tok,
+        &csrf,
+        json!({"name": "new one"}),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::OK);
+    let bad = post(&e.app, "/api/projects", &tok, &csrf, json!({"name": " "})).await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn file_endpoints_require_login() {
+    let e = album_env();
+    for uri in [
+        file_url("notes.txt"),
+        "/api/projects/album/zip".to_owned(),
+        "/api/projects".to_owned(),
+    ] {
+        let r = send(&e.app, Method::GET, &uri, Req::default()).await;
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{uri}");
+    }
+}

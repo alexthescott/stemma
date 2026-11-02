@@ -1,0 +1,98 @@
+// File viewer: image, audio (waveform), video, text/markdown, or a download card.
+import { h, clear, fmtBytes, shortId } from './dom.js';
+import { urls } from './api.js';
+import { fetchPreview } from './previews.js';
+import { renderMarkdown } from './markdown.js';
+import { waveformPlayer } from './waveform.js';
+
+const TEXT_PREVIEW_LIMIT = 1024 * 1024;
+const BROWSER_IMAGES = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif']);
+const ext = (path) => (path.includes('.') ? path.split('.').pop().toLowerCase() : '');
+
+export function icon(entryOrKind) {
+  switch (entryOrKind) {
+    case 'dir': return '\u{1F4C1}';
+    case 'image': return '\u{1F5BC}️';
+    case 'audio': return '\u{1F3B5}';
+    case 'video': return '\u{1F3AC}';
+    case 'text': return '\u{1F4C4}';
+    default: return '\u{1F4E6}';
+  }
+}
+
+export function renderViewer(container, { project, ref, entry }) {
+  clear(container);
+  const name = entry.path.split('/').pop();
+  const body = h('div', { class: 'viewer-body' });
+  container.append(
+    h('div', { class: 'viewer-head' },
+      h('h2', null, name),
+      h('div', { class: 'muted' }, `${fmtBytes(entry.size)} · ${shortId(entry.file_hash)}`),
+      h('a', { class: 'button primary', href: urls.file(project, ref, entry.path, true) }, 'Download')),
+    body);
+
+  const fileUrl = urls.file(project, ref, entry.path);
+  const e = ext(entry.path);
+  if (entry.kind === 'image') showImage(body, project, ref, entry, fileUrl, e);
+  else if (entry.kind === 'audio') showAudio(body, project, ref, entry, fileUrl);
+  else if (entry.kind === 'video') body.append(h('video', { controls: true, preload: 'metadata', src: fileUrl, class: 'media' }));
+  else if (entry.kind === 'text') showText(body, entry, fileUrl, e);
+  else body.append(h('div', { class: 'placeholder big' }, icon('other'), h('p', null, 'No preview for this file type.')));
+}
+
+function pendingNote(text) {
+  return h('p', { class: 'muted status-note' }, text);
+}
+
+async function showImage(body, project, ref, entry, fileUrl, e) {
+  if (BROWSER_IMAGES.has(e)) {
+    body.append(h('img', { class: 'media image', src: fileUrl, alt: entry.path }));
+    return;
+  }
+  const note = pendingNote('Preparing preview…');
+  const img = h('img', { class: 'media image', alt: entry.path, hidden: true });
+  body.append(note, img);
+  const { state, res } = await fetchPreview(urls.preview(project, ref, entry.path, 'thumb1024'));
+  if (state === 'ready') {
+    img.src = URL.createObjectURL(await res.blob());
+    img.hidden = false;
+    note.remove();
+  } else {
+    note.textContent = state === 'failed' ? 'Preview failed. You can still download the file.' : 'No preview available.';
+  }
+}
+
+async function showAudio(body, project, ref, entry, fileUrl) {
+  const holder = h('div');
+  const note = pendingNote('Generating waveform…');
+  body.append(note, holder);
+  const wave = await fetchPreview(urls.preview(project, ref, entry.path, 'waveform'));
+  let src = fileUrl;
+  if (wave.state === 'ready') {
+    // Use the compressed proxy for playback if it is already built; the original otherwise.
+    const proxy = await fetch(urls.preview(project, ref, entry.path, 'audio'), { credentials: 'same-origin', method: 'HEAD' }).catch(() => null);
+    if (proxy && proxy.status === 200) src = urls.preview(project, ref, entry.path, 'audio');
+    const data = await wave.res.json();
+    note.remove();
+    holder.append(waveformPlayer({ src, peaks: data.peaks, duration: data.duration }));
+    return;
+  }
+  note.textContent = wave.state === 'failed' ? 'Waveform unavailable (preview failed).' : 'Waveform unavailable.';
+  holder.append(h('audio', { controls: true, preload: 'metadata', src, class: 'media' }));
+}
+
+async function showText(body, entry, fileUrl, e) {
+  const pre = h('pre', { class: 'text-preview' }, 'Loading…');
+  body.append(pre);
+  try {
+    const res = await fetch(fileUrl, { credentials: 'same-origin', headers: { range: `bytes=0-${TEXT_PREVIEW_LIMIT - 1}` } });
+    if (!res.ok) throw new Error(String(res.status));
+    const text = await res.text();
+    const truncated = entry.size > TEXT_PREVIEW_LIMIT;
+    const view = (e === 'md' || e === 'markdown') ? renderMarkdown(text) : (pre.textContent = text, pre);
+    if (view !== pre) pre.replaceWith(view);
+    if (truncated) body.append(pendingNote(`Showing the first ${fmtBytes(TEXT_PREVIEW_LIMIT)}.`));
+  } catch {
+    pre.textContent = 'Could not load this file.';
+  }
+}

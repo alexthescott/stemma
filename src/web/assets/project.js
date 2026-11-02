@@ -1,0 +1,210 @@
+// Project page: file browser / viewer for one version, line picker, history, forks.
+import { h, clear, fmtBytes, fmtDate, shortId } from './dom.js';
+import { get, post, urls, ApiError } from './api.js';
+import { icon, renderViewer } from './viewer.js';
+import { loadThumbnail } from './previews.js';
+
+export function hashFor(project, { line, snap, path } = {}) {
+  const p = new URLSearchParams();
+  if (line) p.set('line', line);
+  if (snap) p.set('snap', snap);
+  if (path) p.set('path', path);
+  const qs = p.toString();
+  return `#/p/${encodeURIComponent(project)}${qs ? `?${qs}` : ''}`;
+}
+
+function listDir(entries, dir) {
+  const prefix = dir ? `${dir}/` : '';
+  const dirs = new Map();
+  const files = [];
+  for (const e of entries) {
+    if (!e.path.startsWith(prefix)) continue;
+    const rest = e.path.slice(prefix.length);
+    const slash = rest.indexOf('/');
+    if (slash === -1) files.push(e);
+    else {
+      const name = rest.slice(0, slash);
+      const d = dirs.get(name) || { name, count: 0, size: 0 };
+      d.count++; d.size += e.size;
+      dirs.set(name, d);
+    }
+  }
+  const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
+  return {
+    dirs: [...dirs.values()].sort(byName),
+    files: files.map((f) => ({ ...f, name: f.path.slice(prefix.length) })).sort(byName),
+  };
+}
+
+export async function projectView(root, name, params) {
+  const detail = await get(urls.detail(name));
+  const lineNames = detail.lines.map((l) => l.name);
+  const line = lineNames.includes(params.line) ? params.line : (lineNames.includes('main') ? 'main' : lineNames[0]);
+  const head = detail.lines.find((l) => l.name === line)?.head;
+  const snapParam = params.snap || '';
+  const ref = snapParam || line;
+  const [log, tree] = await Promise.all([
+    get(urls.log(name, line)),
+    head || snapParam ? get(urls.tree(name, ref)) : Promise.resolve(null),
+  ]);
+
+  const headsAt = new Map();
+  for (const l of detail.lines) {
+    if (!l.head) continue;
+    if (!headsAt.has(l.head)) headsAt.set(l.head, []);
+    headsAt.get(l.head).push(l.name);
+  }
+  const currentSnap = tree?.snapshot;
+  const go = (next) => { location.hash = hashFor(name, { line, ...next }); };
+
+  clear(root);
+  root.append(
+    header(name, detail, line, lineNames, ref, currentSnap, go),
+    h('div', { class: 'project-layout' },
+      h('section', { class: 'browser panel' }, browserPanel(name, tree, ref, params.path || '', snapParam, line, go)),
+      h('aside', { class: 'history panel' }, historyPanel(name, log.snapshots, headsAt, currentSnap, snapParam, go))),
+  );
+}
+
+function header(name, detail, line, lineNames, ref, currentSnap, go) {
+  const picker = h('select', {
+    'aria-label': 'Line',
+    onchange: (e) => { location.hash = hashFor(name, { line: e.target.value }); },
+  }, lineNames.map((n) => h('option', { value: n, selected: n === line }, n)));
+
+  const forkedFrom = detail.forked_from;
+  return h('div', { class: 'project-head' },
+    h('div', null,
+      h('a', { href: '#/', class: 'crumb' }, 'Projects'), ' / ',
+      h('h1', { class: 'inline' }, name),
+      forkedFrom && h('span', { class: 'badge fork' },
+        'forked from ',
+        forkedFrom.project ? h('a', { href: hashFor(forkedFrom.project, { snap: forkedFrom.snapshot }) }, forkedFrom.project) : 'unknown',
+        ` @ ${shortId(forkedFrom.snapshot)}`)),
+    h('div', { class: 'toolbar' },
+      h('label', { class: 'picker' }, 'Line ', picker),
+      currentSnap && h('a', { class: 'button', href: urls.zip(name, currentSnap), download: '' }, 'Download version as zip'),
+      currentSnap && h('button', { class: 'button primary', onclick: () => forkDialog(name, currentSnap, line) }, 'Fork from this version')));
+}
+
+function browserPanel(name, tree, ref, path, snapParam, line, go) {
+  if (!tree) return h('div', { class: 'empty' }, h('p', null, 'No versions yet.'), h('p', { class: 'muted' }, 'Create the first one with: stemma snapshot <project> --dir <folder> -m "message"'));
+
+  const file = tree.entries.find((e) => e.path === path);
+  const dir = file ? file.path.split('/').slice(0, -1).join('/') : path;
+  const snap = snapParam;
+  const nav = (p) => { location.hash = hashFor(name, { line, snap, path: p }); };
+
+  const crumbs = h('nav', { class: 'crumbs' }, h('a', { href: hashFor(name, { line, snap }) }, 'root'));
+  let acc = '';
+  for (const part of dir ? dir.split('/') : []) {
+    acc = acc ? `${acc}/${part}` : part;
+    const target = acc;
+    crumbs.append(' / ', h('a', { href: hashFor(name, { line, snap, path: target }) }, part));
+  }
+
+  const out = [crumbs];
+  if (snapParam) out.push(h('p', { class: 'badge note' }, `Viewing snapshot ${shortId(tree.snapshot)}`, ' ', h('a', { href: hashFor(name, { line }) }, 'back to latest on this line')));
+
+  const { dirs, files } = listDir(tree.entries, dir);
+  const grid = h('ul', { class: 'file-list' });
+  for (const d of dirs) {
+    grid.append(h('li', null, h('a', { class: 'file-item', href: hashFor(name, { line, snap, path: dir ? `${dir}/${d.name}` : d.name }) },
+      h('span', { class: 'thumb' }, icon('dir')),
+      h('span', { class: 'fname' }, d.name),
+      h('span', { class: 'muted' }, `${d.count} files · ${fmtBytes(d.size)}`))));
+  }
+  for (const f of files) {
+    const thumb = h('span', { class: 'thumb' }, icon(f.kind));
+    grid.append(h('li', null, h('a', { class: `file-item${f.path === path ? ' selected' : ''}`, href: hashFor(name, { line, snap, path: f.path }) },
+      thumb, h('span', { class: 'fname' }, f.name), h('span', { class: 'muted' }, fmtBytes(f.size)))));
+    if (f.kind === 'image') lazyThumbnail(thumb, urls.preview(name, tree.snapshot, f.path, 'thumb256'), f.kind);
+  }
+  out.push(grid);
+  if (!dirs.length && !files.length) out.push(h('p', { class: 'muted' }, 'This folder is empty.'));
+
+  const viewer = h('div', { class: 'viewer' });
+  if (file) {
+    renderViewer(viewer, { project: name, ref: tree.snapshot, entry: file });
+    out.push(viewer);
+  }
+  return out;
+}
+
+function lazyThumbnail(thumb, url, kind) {
+  const observer = new IntersectionObserver((items) => {
+    if (!items.some((i) => i.isIntersecting)) return;
+    observer.disconnect();
+    const img = h('img', { alt: '', class: 'thumb-img' });
+    loadThumbnail(img, url, (state) => {
+      if (state === 'ready') { clear(thumb); thumb.append(img); }
+      else if (state === 'pending') thumb.classList.add('pending');
+      else { thumb.classList.remove('pending'); if (state === 'failed') thumb.classList.add('failed'); }
+    });
+  });
+  observer.observe(thumb);
+}
+
+function historyPanel(name, snapshots, headsAt, currentSnap, snapParam, go) {
+  const list = h('ol', { class: 'history-list' });
+  if (!snapshots.length) return [h('h2', null, 'History'), h('p', { class: 'muted' }, 'Nothing here yet.')];
+  const lookup = new Set(snapshots.map((s) => s.id));
+  for (const s of snapshots) {
+    const lines = headsAt.get(s.id) || [];
+    const isCurrent = s.id === currentSnap;
+    list.append(h('li', { class: `snap${isCurrent ? ' current' : ''}` },
+      h('span', { class: 'dot', 'aria-hidden': 'true' }),
+      h('div', { class: 'snap-body' },
+        h('div', { class: 'snap-msg' }, s.message || '(no message)'),
+        h('div', { class: 'muted' }, `${s.author} · ${fmtDate(s.timestamp)} · `, h('code', null, shortId(s.id))),
+        h('div', { class: 'badges' },
+          lines.map((l) => h('span', { class: 'badge line' }, l)),
+          s.parents.length > 1 && h('span', { class: 'badge' }, 'merge'),
+          s.parents.length === 1 && !lookup.has(s.parents[0]) && h('span', { class: 'badge' }, 'forked here')),
+        h('div', { class: 'snap-actions' },
+          h('button', { class: 'button small', onclick: () => go({ snap: s.id }) }, isCurrent && snapParam ? 'Viewing' : 'Browse'),
+          h('button', { class: 'button small', onclick: () => forkDialog(name, s.id, null) }, 'Fork from this version')))));
+  }
+  return [h('h2', null, 'History'), list];
+}
+
+function forkDialog(project, snapshotId, currentLine) {
+  const nameInput = h('input', { type: 'text', required: true, name: 'name', autocomplete: 'off', placeholder: `${project}-fork` });
+  const error = h('p', { class: 'error', role: 'alert' });
+  const mode = (value, label, hint, checked) => h('label', { class: 'radio' },
+    h('input', { type: 'radio', name: 'mode', value, checked }), h('span', null, h('strong', null, label), h('br'), h('span', { class: 'muted' }, hint)));
+  const dialog = h('dialog', null,
+    h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
+      e.preventDefault();
+      const mode = new FormData(e.target).get('mode');
+      const name = nameInput.value.trim();
+      error.textContent = '';
+      try {
+        if (mode === 'project') {
+          await post(urls.forkProject(project), { from: snapshotId, name });
+          dialog.close();
+          location.hash = hashFor(name);
+        } else {
+          await post(urls.forkLine(project), { from: snapshotId, line: name });
+          dialog.close();
+          location.hash = hashFor(project, { line: name });
+          if (location.hash === hashFor(project, { line: name })) location.reload();
+        }
+      } catch (err) {
+        error.textContent = err instanceof ApiError ? err.message : 'Something went wrong';
+      }
+    } },
+      h('h2', null, `Fork from ${shortId(snapshotId)}`),
+      h('p', { class: 'muted' }, 'Nothing is copied: the fork shares all data with the original.'),
+      mode('project', 'New project', 'Carry on in a new direction with its own history.', true),
+      mode('line', 'New line in this project', 'A named branch next to the others (advanced).', false),
+      h('label', null, 'Name', nameInput),
+      error,
+      h('div', { class: 'row end' },
+        h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'Cancel'),
+        h('button', { type: 'submit', class: 'button primary' }, 'Fork'))));
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+  nameInput.focus();
+}
