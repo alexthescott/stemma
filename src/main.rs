@@ -1,5 +1,7 @@
 //! Stemma CLI entry point.
 
+#![allow(dead_code)] // scaffolding: modules are wired up milestone by milestone
+
 mod cli;
 mod db;
 mod ingest;

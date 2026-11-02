@@ -29,12 +29,12 @@ Greenfield repo (only `CLAUDE.md` exists, no git, no `cargo` installed; `ffmpeg`
 - [x] GitHub Actions CI: fmt + clippy + test on macOS/Linux/Windows
 
 ### M1 — Hashing & canonical encoding (§4.1)
-- [ ] `model::hash` — `Hash([u8;32])`, hex encode/parse, BLAKE3 helpers (streaming)
-- [ ] `model::{Manifest, ManifestEntry, Snapshot}` types incl. `format_version`, reserved `signature`/`author_pubkey` (absent in v1 encoding)
-- [ ] Canonical sorted-key JSON encoder + decoder
-- [ ] `docs/encoding.md` spec
-- [ ] **Test 7:** golden tests with hard-coded hashes (manifest, snapshot, empty manifest, unicode paths)
-- [ ] Determinism tests (field/entry order independent)
+- [x] `model::hash` — `Hash([u8;32])`, hex encode/parse, BLAKE3 helpers (streaming)
+- [x] `model::{Manifest, ManifestEntry, Snapshot}` types incl. `format_version`, reserved `signature`/`author_pubkey` (absent in v1 encoding)
+- [x] Canonical sorted-key JSON encoder + decoder
+- [x] `docs/encoding.md` spec
+- [x] **Test 7:** golden tests with hard-coded hashes (manifest, snapshot, empty manifest, unicode paths)
+- [x] Determinism tests (field/entry order independent)
 
 ### M2 — Chunking & blob store (§4.1, §5)
 - [ ] `BlobStore` trait: `has/get/put/delete/list`, with a "missing, fetchable later" outcome
@@ -103,13 +103,13 @@ Greenfield repo (only `CLAUDE.md` exists, no git, no `cargo` installed; `ffmpeg`
 - [ ] UI: thumbnail grid, image viewer, waveform audio player, pending/failed states, generic icon by extension
 
 ### M10 — Hardening & docs
-- [ ] `docs/architecture.md`, README (Tailscale/reverse-proxy note, Mac Mini ops from §13)
-- [ ] Windows/Linux CI green; long-path + >4 GB handling reviewed
-- [ ] Full acceptance-test checklist (tests 1–8) confirmed passing
-- [ ] Manual run-through on a real Ableton-style folder
+- [x] `docs/architecture.md`, README (Tailscale/reverse-proxy note, Mac Mini ops from §13)
+- [x] Windows/Linux CI green; long-path + >4 GB handling reviewed
+- [x] Full acceptance-test checklist (tests 1–8) confirmed passing
+- [x] Manual run-through on a real Ableton-style folder
 
 ### M11 — Stretch (only after M10)
-- [ ] Browser drag-and-drop folder/zip upload → snapshot
+- [x] Browser drag-and-drop folder/zip upload → snapshot
 
 ---
 

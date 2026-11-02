@@ -1,0 +1,47 @@
+# Canonical encoding (format_version 1)
+
+Manifests and snapshots are stored as **canonical JSON**. Identical logical content must
+produce identical bytes, because `id = blake3(bytes)`. This is a file-format commitment:
+changing any rule below requires bumping `format_version`.
+
+## Rules
+
+1. UTF-8, no BOM, no trailing newline, **no whitespace** between tokens.
+2. Object keys are sorted by byte order (all keys are ASCII).
+3. Numbers are non-negative integers only (`size`, `timestamp`, `format_version`). No floats,
+   no exponents, no leading zeros, no `+`/`-`.
+4. Strings are emitted as raw UTF-8. Only `"`, `\`, and control characters (U+0000–U+001F)
+   are escaped, using `\"`, `\\`, `\n`, `\r`, `\t`, `\b`, `\f`, or `\u00XX` (lowercase hex).
+   Non-ASCII characters are never `\u`-escaped.
+5. Hashes are 64 lowercase hex characters. Uppercase is rejected.
+6. Arrays keep their meaningful order (see below).
+
+The reference implementation is `src/model/mod.rs`. Decoders **re-encode and compare**, so any
+non-canonical input (extra keys, whitespace, unsorted entries) is rejected.
+
+## Manifest
+
+```json
+{"entries":[{"chunks":["<hex>"],"executable":false,"file_hash":"<hex>","path":"a/b.wav","size":123}],"format_version":1}
+```
+
+- `entries` are sorted by `path` in byte order; duplicate paths are an error.
+- `path`: relative, `/`-separated, Unicode NFC (enforced at ingest, milestone M4).
+- `file_hash = blake3(entire file)`; `chunks` are the ordered chunk ids (empty for an empty file).
+- mtime, permissions other than the executable bit, and ownership are **not** recorded.
+
+## Snapshot
+
+```json
+{"author":"Alex","format_version":1,"manifest_id":"<hex>","message":"...","parents":["<hex>"],"timestamp":1700000000}
+```
+
+- `parents` order is significant (0 = first version, 1 = normal, 2+ reserved for merges).
+- `timestamp` is Unix **seconds**, UTC.
+- Phase 2 will add optional `signature` and `author_pubkey` keys; they are absent in v1, and
+  v1 decoders reject them as non-canonical.
+
+## Golden tests
+
+`src/model/tests.rs` pins the exact bytes and ids for an empty manifest, a multi-file manifest,
+a snapshot, and a Unicode path. If one fails, the encoding changed.
