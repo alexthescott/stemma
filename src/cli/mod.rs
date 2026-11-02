@@ -181,6 +181,24 @@ enum UserCommand {
     Remove {
         name: String,
     },
+    /// Manage the derived-preview cache (thumbnails, waveforms, audio proxies).
+    Previews {
+        #[command(subcommand)]
+        command: PreviewsCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum PreviewsCommand {
+    /// Shrink previews/ to a size budget, oldest files first. Dry run unless --delete.
+    Prune {
+        /// Keep at most this many megabytes of previews.
+        #[arg(long, value_name = "MB")]
+        max_mb: u64,
+        /// Actually delete. Without this flag prune only reports.
+        #[arg(long)]
+        delete: bool,
+    },
     /// Change an account's role: admin or member.
     Role {
         name: String,
@@ -596,6 +614,30 @@ fn user_command(repo: &mut Repo, command: UserCommand) -> CliResult {
         UserCommand::Remove { name } => {
             repo.remove_user(&name)?;
             println!("removed {name}");
+        Command::Previews {
+            command: PreviewsCommand::Prune { max_mb, delete },
+        } => {
+            let dd = DataDir::open(&root)?;
+            // Exclusive: the server's preview workers must not be writing meanwhile.
+            let _lock = dd.lock_exclusive()?;
+            let mut repo = Repo::open(&dd)?;
+            let plan =
+                crate::preview::prune::plan(&dd.previews_dir(), max_mb.saturating_mul(1 << 20));
+            println!(
+                "{} preview files ({} bytes); {} to evict ({} bytes)",
+                plan.total_files,
+                plan.total_bytes,
+                plan.evict.len(),
+                plan.evict_bytes()
+            );
+            if !delete {
+                println!("dry run: nothing deleted (pass --delete to evict them)");
+            } else {
+                let n = crate::preview::prune::execute(&mut repo, &plan)?;
+                println!("deleted {n} files; they will be regenerated when next viewed");
+            }
+            Ok(())
+        }
         }
         UserCommand::Role { name, role } => {
             repo.set_role(&name, Role::try_parse(&role)?)?;

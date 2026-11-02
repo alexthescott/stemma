@@ -7,6 +7,7 @@
 
 pub mod audio;
 pub mod ffmpeg;
+pub mod prune;
 pub mod thumbs;
 
 use crate::model::Hash;

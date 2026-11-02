@@ -5,7 +5,6 @@
 * Preserve empty directories (an optional manifest field).
 * An option to *store with a mapped name* for Windows-invalid names instead of rejecting the folder (needs a format decision).
 * Windows long-path (`\\?\`) handling in ingest and checkout.
-* Retention for `previews/` (LRU by size) and a `stemma previews prune` command.
 * Per-DAW "collect all and save" helpers and path-rewrite adapters (CLAUDE.md §9).
 * Debounced file-watcher auto-snapshots.
 * Richer DAG view in the UI (SVG graph with merge edges).
