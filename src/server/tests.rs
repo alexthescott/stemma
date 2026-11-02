@@ -745,3 +745,237 @@ async fn file_endpoints_require_login() {
         assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{uri}");
     }
 }
+
+// ---- M9: previews ----
+
+use std::time::Duration;
+
+/// Polls a preview URL until it stops answering 202 (pending).
+async fn settled(app: &Router, uri: &str, tok: &str) -> Reply {
+    for _ in 0..200 {
+        let r = get(app, uri, tok).await;
+        if r.status != StatusCode::ACCEPTED {
+            return r;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("preview never settled: {uri}");
+}
+
+fn preview_url(path: &str, kind: &str) -> String {
+    format!("/api/projects/media/preview?path={path}&kind={kind}")
+}
+
+fn png_bytes(w: u32, h: u32) -> Vec<u8> {
+    let img = image::RgbImage::from_fn(w, h, |x, y| {
+        image::Rgb([(x % 251) as u8, (y % 241) as u8, 128])
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+fn media_env(extra: Vec<(&'static str, Vec<u8>)>) -> Env {
+    let mut files = vec![
+        ("cover.png", png_bytes(1200, 600)),
+        ("bad.png", b"this is not a png".to_vec()),
+        ("notes.txt", b"hello".to_vec()),
+        ("session.als", b"als".to_vec()),
+    ];
+    files.extend(extra);
+    env_with(move |r| commit_samples(r, "media", &files))
+}
+
+#[tokio::test]
+async fn image_thumbnails_are_generated_cached_and_regenerated() {
+    let e = media_env(vec![]);
+    let (tok, _) = login(&e.app).await;
+
+    let t256 = settled(&e.app, &preview_url("cover.png", "thumb256"), &tok).await;
+    assert_eq!(t256.status, StatusCode::OK);
+    assert_eq!(t256.header("content-type"), "image/jpeg");
+    let img = image::load_from_memory(&t256.body).unwrap();
+    assert_eq!((img.width(), img.height()), (256, 128));
+
+    let t1024 = settled(&e.app, &preview_url("cover.png", "thumb1024"), &tok).await;
+    let img = image::load_from_memory(&t1024.body).unwrap();
+    assert_eq!((img.width(), img.height()), (1024, 512));
+
+    // Recorded in the DB, served immediately from cache, and Range-capable.
+    let repo = Repo::open(&e.dd).unwrap();
+    let pid = repo.project_id("media").unwrap();
+    let snap = repo.resolve(pid, "main").unwrap();
+    let hash = repo
+        .manifest_of(&snap)
+        .unwrap()
+        .entries()
+        .iter()
+        .find(|x| x.path == "cover.png")
+        .unwrap()
+        .file_hash;
+    assert_eq!(
+        repo.preview_get(&hash, "thumb256").unwrap().unwrap().0,
+        "ok"
+    );
+    let again = get(&e.app, &preview_url("cover.png", "thumb256"), &tok).await;
+    assert_eq!(again.status, StatusCode::OK);
+    let part = send(
+        &e.app,
+        Method::GET,
+        &preview_url("cover.png", "thumb256"),
+        Req {
+            cookie: Some(&tok),
+            extra: vec![("range", "bytes=0-9".into())],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(part.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(part.body, t256.body[..10]);
+
+    // previews/ is disposable: wipe it and the next request regenerates.
+    std::fs::remove_dir_all(e.dd.previews_dir()).unwrap();
+    std::fs::create_dir_all(e.dd.previews_dir()).unwrap();
+    let regenerated = settled(&e.app, &preview_url("cover.png", "thumb256"), &tok).await;
+    assert_eq!(regenerated.status, StatusCode::OK);
+    assert_eq!(regenerated.body, t256.body);
+}
+
+#[tokio::test]
+async fn failed_previews_are_recorded_and_not_retried_automatically() {
+    let e = media_env(vec![]);
+    let (tok, _) = login(&e.app).await;
+    let url = preview_url("bad.png", "thumb256");
+
+    let first = settled(&e.app, &url, &tok).await;
+    assert_eq!(first.status, StatusCode::FAILED_DEPENDENCY);
+    assert_eq!(first.json()["status"], "failed");
+
+    // Subsequent polls answer immediately with failure; nothing is queued again.
+    for _ in 0..3 {
+        let r = get(&e.app, &url, &tok).await;
+        assert_eq!(r.status, StatusCode::FAILED_DEPENDENCY);
+    }
+    let repo = Repo::open(&e.dd).unwrap();
+    let pid = repo.project_id("media").unwrap();
+    let snap = repo.resolve(pid, "main").unwrap();
+    let hash = repo
+        .manifest_of(&snap)
+        .unwrap()
+        .entries()
+        .iter()
+        .find(|x| x.path == "bad.png")
+        .unwrap()
+        .file_hash;
+    assert_eq!(
+        repo.preview_get(&hash, "thumb256").unwrap().unwrap().0,
+        "failed"
+    );
+
+    // An explicit user retry is allowed (and fails again for this file).
+    let retry = get(&e.app, &format!("{url}&retry=1"), &tok).await;
+    assert_eq!(retry.status, StatusCode::ACCEPTED);
+    assert_eq!(
+        settled(&e.app, &url, &tok).await.status,
+        StatusCode::FAILED_DEPENDENCY
+    );
+}
+
+#[tokio::test]
+async fn unsupported_and_invalid_preview_requests() {
+    let e = media_env(vec![]);
+    let (tok, _) = login(&e.app).await;
+    for (path, kind) in [
+        ("notes.txt", "thumb256"),
+        ("session.als", "waveform"),
+        ("cover.png", "waveform"),
+        ("notes.txt", "audio"),
+    ] {
+        let r = get(&e.app, &preview_url(path, kind), &tok).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{path} {kind}");
+        assert_eq!(r.json()["status"], "unsupported");
+    }
+    assert_eq!(
+        get(&e.app, &preview_url("cover.png", "bogus"), &tok)
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        get(&e.app, &preview_url("missing.png", "thumb256"), &tok)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    let anon = send(
+        &e.app,
+        Method::GET,
+        &preview_url("cover.png", "thumb256"),
+        Req::default(),
+    )
+    .await;
+    assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn status_reports_ffmpeg_availability() {
+    let e = env();
+    let (tok, _) = login(&e.app).await;
+    let s = get(&e.app, "/api/status", &tok).await.json();
+    assert!(s["ffmpeg"].is_boolean() && s["ffprobe"].is_boolean());
+    assert_eq!(
+        s["ffmpeg"],
+        crate::preview::ffmpeg::MediaTools::detect()
+            .ffmpeg
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn audio_waveform_and_proxy_end_to_end() {
+    use crate::preview::ffmpeg::{self, MediaTools};
+    let Some(bin) = MediaTools::detect().ffmpeg else {
+        return;
+    };
+    let dir = TempDir::new().unwrap();
+    let wav = dir.path().join("tone.wav");
+    ffmpeg::run(
+        &bin,
+        &[
+            std::ffi::OsStr::new("-f"),
+            std::ffi::OsStr::new("lavfi"),
+            std::ffi::OsStr::new("-i"),
+            std::ffi::OsStr::new("sine=frequency=220:duration=3"),
+            wav.as_os_str(),
+        ],
+        Duration::from_secs(30),
+    )
+    .unwrap();
+    let e = media_env(vec![
+        ("stems/tone.wav", std::fs::read(&wav).unwrap()),
+        ("loop.mp3", b"not really mp3".to_vec()),
+    ]);
+    let (tok, _) = login(&e.app).await;
+
+    let wave = settled(&e.app, &preview_url("stems%2Ftone.wav", "waveform"), &tok).await;
+    assert_eq!(
+        wave.status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&wave.body)
+    );
+    assert_eq!(wave.header("content-type"), "application/json");
+    let v = wave.json();
+    assert!((v["duration"].as_f64().unwrap() - 3.0).abs() < 0.1);
+    assert!(!v["peaks"].as_array().unwrap().is_empty());
+
+    let proxy = settled(&e.app, &preview_url("stems%2Ftone.wav", "audio"), &tok).await;
+    assert_eq!(proxy.status, StatusCode::OK);
+    assert_eq!(proxy.header("content-type"), "audio/mp4");
+    assert!(proxy.body.len() > 1000);
+    assert_eq!(&proxy.body[4..8], b"ftyp", "valid MP4 container");
+
+    // Browser-friendly formats get a waveform but no proxy.
+    let r = get(&e.app, &preview_url("loop.mp3", "audio"), &tok).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+}

@@ -314,3 +314,93 @@ pub async fn fork_line(
         .await?;
     Ok(Json(json!({ "ok": true, "line": line })))
 }
+
+#[derive(Deserialize)]
+pub struct PreviewQuery {
+    #[serde(rename = "ref")]
+    reference: Option<String>,
+    path: String,
+    kind: String,
+    /// User-initiated retry of a failed preview.
+    retry: Option<String>,
+}
+
+fn status_reply(code: axum::http::StatusCode, status: &str) -> Response {
+    use axum::response::IntoResponse;
+    (code, Json(json!({ "status": status }))).into_response()
+}
+
+/// 200 = ready (the data), 202 = being generated (poll), 424 = generation failed
+/// (not retried automatically), 404 = this server can't make that preview.
+pub async fn preview(
+    State(state): State<AppState>,
+    Path(project): Path<String>,
+    Query(q): Query<PreviewQuery>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    use axum::http::StatusCode;
+    let class = crate::preview::class_of(&q.kind)
+        .ok_or_else(|| ApiError::bad_request("unknown preview kind"))?;
+    let reference = q
+        .reference
+        .clone()
+        .unwrap_or_else(|| DEFAULT_REF.to_owned());
+    let (_, manifest) = state.resolve_manifest(project, reference).await?;
+    let entry = find_entry(&manifest, &q.path)?;
+    let ext = files::extension(&q.path);
+    if !state.previews().supports(&q.kind, &ext) {
+        return Ok(status_reply(StatusCode::NOT_FOUND, "unsupported"));
+    }
+
+    let (content, kind) = (entry.file_hash, q.kind.clone());
+    let mut recorded = state
+        .with_repo({
+            let kind = kind.clone();
+            move |r| r.preview_get(&content, &kind)
+        })
+        .await?;
+    if recorded.as_ref().is_some_and(|(s, _)| s == "failed") && q.retry.is_some() {
+        let kind = kind.clone();
+        state
+            .with_repo(move |r| r.preview_clear(&content, &kind))
+            .await?;
+        recorded = None;
+    }
+    match recorded {
+        Some((status, Some(rel))) if status == "ok" => {
+            if let Some(path) = state.previews().resolve(&rel) {
+                let size = std::fs::metadata(&path).map_err(ApiError::internal)?.len();
+                let meta = FileMeta {
+                    content_type: crate::preview::content_type_for(&rel).to_owned(),
+                    disposition: files::content_disposition(
+                        true,
+                        &format!("{kind}.{}", rel.rsplit('.').next().unwrap_or("bin")),
+                    ),
+                    etag: format!("{}-{kind}", hex(&content)),
+                };
+                return Ok(files::respond(
+                    &state,
+                    &headers,
+                    files::Source::File(path),
+                    size,
+                    meta,
+                ));
+            }
+            // The cache file was deleted (it is disposable); fall through and regenerate.
+        }
+        Some((status, _)) if status == "failed" => {
+            return Ok(status_reply(StatusCode::FAILED_DEPENDENCY, "failed"))
+        }
+        _ => {}
+    }
+
+    // Make sure the data is local before queueing (a missing chunk answers 503 here).
+    files::chunk_source(&state, &entry.chunks, entry.size).await?;
+    state.previews().enqueue(crate::preview::Job {
+        content,
+        class,
+        ext,
+        chunks: entry.chunks.clone(),
+    });
+    Ok(status_reply(StatusCode::ACCEPTED, "pending"))
+}

@@ -95,12 +95,12 @@ Greenfield repo (only `CLAUDE.md` exists, no git, no `cargo` installed; `ffmpeg`
 - [x] Create project from UI
 
 ### M9 — Previews (§6)
-- [ ] `ffmpeg`/`ffprobe` detection at startup + UI banner when missing
-- [ ] `previews` table + content-hash-keyed cache under `previews/`
-- [ ] Bounded background worker pool; failed → `status=failed`, no hot-loop retry
-- [ ] Image thumbnails 256/1024 (`image` crate; ffmpeg fallback else icon)
-- [ ] Audio: ~2000-peak waveform JSON via ffmpeg mono PCM; streaming proxy (Opus/AAC) for WAV/AIFF/FLAC
-- [ ] UI: thumbnail grid, image viewer, waveform audio player, pending/failed states, generic icon by extension
+- [x] `ffmpeg`/`ffprobe` detection at startup + UI banner when missing
+- [x] `previews` table + content-hash-keyed cache under `previews/`
+- [x] Bounded background worker pool; failed → `status=failed`, no hot-loop retry
+- [x] Image thumbnails 256/1024 (`image` crate; ffmpeg fallback else icon)
+- [x] Audio: ~2000-peak waveform JSON via ffmpeg mono PCM; streaming proxy (Opus/AAC) for WAV/AIFF/FLAC
+- [x] UI: thumbnail grid, image viewer, waveform audio player, pending/failed states, generic icon by extension
 
 ### M10 — Hardening & docs
 - [x] `docs/architecture.md`, README (Tailscale/reverse-proxy note, Mac Mini ops from §13)

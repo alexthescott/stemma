@@ -1,1 +1,330 @@
-//! preview module (placeholder).
+//! Derived previews (CLAUDE.md §6): thumbnails, waveforms, audio proxies.
+//!
+//! Keyed by *content hash* + kind, so versions, forks and (later) nodes share
+//! them. Everything under `previews/` is regenerable and safe to delete. A
+//! bounded pool of worker threads does the work; failures are recorded and
+//! never retried automatically.
+
+pub mod audio;
+pub mod ffmpeg;
+pub mod thumbs;
+
+use crate::model::Hash;
+use crate::repo::Repo;
+use crate::store::{write_file, LooseFileStore};
+use ffmpeg::MediaTools;
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::BufWriter;
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex};
+
+pub const KINDS: [&str; 4] = ["thumb256", "thumb1024", "waveform", "audio"];
+const QUEUE_DEPTH: usize = 256;
+const WORKERS: usize = 2;
+/// Skip absurdly large inputs rather than risk exhausting memory in the image decoder.
+const MAX_NATIVE_IMAGE_BYTES: u64 = 512 * 1024 * 1024;
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Class {
+    Image,
+    Audio,
+}
+
+pub fn class_of(kind: &str) -> Option<Class> {
+    match kind {
+        "thumb256" | "thumb1024" => Some(Class::Image),
+        "waveform" | "audio" => Some(Class::Audio),
+        _ => None,
+    }
+}
+
+pub fn content_type_for(rel_path: &str) -> &'static str {
+    match rel_path.rsplit('.').next().unwrap_or("") {
+        "jpg" => "image/jpeg",
+        "png" => "image/png",
+        "json" => "application/json",
+        "m4a" => "audio/mp4",
+        _ => "application/octet-stream",
+    }
+}
+
+pub struct Job {
+    pub content: Hash,
+    pub class: Class,
+    pub ext: String,
+    pub chunks: Vec<Hash>,
+}
+
+struct Shared {
+    tools: MediaTools,
+    dir: PathBuf,
+    tmp: PathBuf,
+    blobs: Arc<LooseFileStore>,
+    repo: Arc<Mutex<Repo>>,
+    inflight: Mutex<HashSet<(Hash, Class)>>,
+}
+
+pub struct PreviewService {
+    shared: Arc<Shared>,
+    tx: SyncSender<Job>,
+}
+
+impl PreviewService {
+    pub fn start(
+        tools: MediaTools,
+        dir: PathBuf,
+        tmp: PathBuf,
+        blobs: Arc<LooseFileStore>,
+        repo: Arc<Mutex<Repo>>,
+    ) -> Self {
+        let shared = Arc::new(Shared {
+            tools,
+            dir,
+            tmp,
+            blobs,
+            repo,
+            inflight: Mutex::new(HashSet::new()),
+        });
+        let (tx, rx) = sync_channel::<Job>(QUEUE_DEPTH);
+        let rx = Arc::new(Mutex::new(rx));
+        for i in 0..WORKERS {
+            let (shared, rx) = (shared.clone(), rx.clone());
+            std::thread::Builder::new()
+                .name(format!("preview-{i}"))
+                .spawn(move || worker(&shared, &rx))
+                .expect("spawn preview worker");
+        }
+        Self { shared, tx }
+    }
+
+    pub fn tools(&self) -> &MediaTools {
+        &self.shared.tools
+    }
+
+    /// Can this kind be produced for a file with this extension on this server?
+    pub fn supports(&self, kind: &str, ext: &str) -> bool {
+        let ffmpeg = self.shared.tools.has_ffmpeg();
+        match kind {
+            "thumb256" | "thumb1024" => {
+                thumbs::decodable_natively(ext)
+                    || (ffmpeg && matches!(ext, "tif" | "tiff" | "heic" | "heif" | "avif"))
+            }
+            "waveform" => ffmpeg && audio::is_audio_ext(ext),
+            "audio" => ffmpeg && audio::is_audio_ext(ext) && !audio::browser_friendly(ext),
+            _ => false,
+        }
+    }
+
+    /// Absolute path of a recorded preview, or `None` if the file is gone or the
+    /// stored path looks wrong (the cache is disposable, so we just regenerate).
+    pub fn resolve(&self, rel: &str) -> Option<PathBuf> {
+        let rel = Path::new(rel);
+        if !rel.components().all(|c| matches!(c, Component::Normal(_))) {
+            return None;
+        }
+        let full = self.shared.dir.join(rel);
+        full.is_file().then_some(full)
+    }
+
+    /// Queues generation unless it is already running. `false` = queue full (caller retries on next poll).
+    pub fn enqueue(&self, job: Job) -> bool {
+        let key = (job.content, job.class);
+        if !self
+            .shared
+            .inflight
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key)
+        {
+            return true;
+        }
+        match self.tx.try_send(job) {
+            Ok(()) => true,
+            Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
+                self.shared
+                    .inflight
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&key);
+                false
+            }
+        }
+    }
+}
+
+fn worker(shared: &Shared, rx: &Mutex<Receiver<Job>>) {
+    loop {
+        let job = {
+            let guard = rx.lock().unwrap_or_else(|e| e.into_inner());
+            match guard.recv() {
+                Ok(j) => j,
+                Err(_) => return,
+            }
+        };
+        let outcome =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| process(shared, &job)));
+        if outcome.is_err() {
+            for kind in kinds_for(job.class, &job.ext) {
+                record(
+                    shared,
+                    &job.content,
+                    kind,
+                    Err("preview worker panicked".into()),
+                );
+            }
+        }
+        shared
+            .inflight
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&(job.content, job.class));
+    }
+}
+
+fn kinds_for(class: Class, ext: &str) -> Vec<&'static str> {
+    match class {
+        Class::Image => vec!["thumb256", "thumb1024"],
+        Class::Audio if audio::browser_friendly(ext) => vec!["waveform"],
+        Class::Audio => vec!["waveform", "audio"],
+    }
+}
+
+fn record(shared: &Shared, content: &Hash, kind: &str, result: Result<String, String>) {
+    if let Err(msg) = &result {
+        eprintln!("preview {kind} for {content} failed: {msg}");
+    }
+    let mut repo = shared.repo.lock().unwrap_or_else(|e| e.into_inner());
+    let outcome = match &result {
+        Ok(rel) => repo.preview_set(content, kind, "ok", Some(rel)),
+        Err(_) => repo.preview_set(content, kind, "failed", None),
+    };
+    if let Err(e) = outcome {
+        eprintln!("could not record preview status: {e}");
+    }
+}
+
+/// Extension we are willing to put on a temp file name (ffmpeg sniffs by content anyway).
+fn safe_ext(ext: &str) -> &str {
+    if !ext.is_empty() && ext.len() <= 8 && ext.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        ext
+    } else {
+        "bin"
+    }
+}
+
+fn final_path(shared: &Shared, content: &Hash, kind: &str, ext: &str) -> (String, PathBuf) {
+    let hex = content.to_hex();
+    let rel = format!("{}/{hex}.{kind}.{ext}", &hex[..2]);
+    let full = shared.dir.join(&rel);
+    (rel, full)
+}
+
+/// Atomic publish: derived files are written under tmp/ first.
+fn publish(
+    shared: &Shared,
+    content: &Hash,
+    kind: &str,
+    produced: &Path,
+    ext: &str,
+) -> Result<String, String> {
+    let (rel, full) = final_path(shared, content, kind, ext);
+    fs::create_dir_all(full.parent().expect("shard dir")).map_err(|e| e.to_string())?;
+    fs::rename(produced, &full).map_err(|e| e.to_string())?;
+    Ok(rel)
+}
+
+fn process(shared: &Shared, job: &Job) {
+    let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let stem = format!("pv-{}-{n}", &job.content.to_hex()[..16]);
+    let input = shared.tmp.join(format!("{stem}.{}", safe_ext(&job.ext)));
+
+    let materialize = || -> Result<(), String> {
+        let file = File::create(&input).map_err(|e| e.to_string())?;
+        write_file(&*shared.blobs, &job.chunks, BufWriter::new(file)).map_err(|e| e.to_string())?;
+        Ok(())
+    };
+    if let Err(msg) = materialize() {
+        let _ = fs::remove_file(&input);
+        for kind in kinds_for(job.class, &job.ext) {
+            record(shared, &job.content, kind, Err(msg.clone()));
+        }
+        return;
+    }
+
+    match job.class {
+        Class::Image => {
+            for (kind, size) in thumbs::SIZES {
+                let result = make_thumb(
+                    shared,
+                    job,
+                    &input,
+                    &shared.tmp.join(format!("{stem}-{kind}")),
+                    size,
+                )
+                .and_then(|(produced, ext)| publish(shared, &job.content, kind, &produced, ext));
+                record(shared, &job.content, kind, result);
+            }
+        }
+        Class::Audio => {
+            let Some(bin) = shared.tools.ffmpeg.clone() else {
+                for kind in kinds_for(job.class, &job.ext) {
+                    record(
+                        shared,
+                        &job.content,
+                        kind,
+                        Err("ffmpeg is not installed".into()),
+                    );
+                }
+                let _ = fs::remove_file(&input);
+                return;
+            };
+            let wave = audio::waveform_json(&bin, &input).and_then(|json| {
+                let produced = shared.tmp.join(format!("{stem}-wave.json"));
+                fs::write(&produced, json).map_err(|e| e.to_string())?;
+                publish(shared, &job.content, "waveform", &produced, "json")
+            });
+            record(shared, &job.content, "waveform", wave);
+            if !audio::browser_friendly(&job.ext) {
+                let produced = shared.tmp.join(format!("{stem}-proxy.m4a"));
+                let proxy = audio::make_proxy(&bin, &input, &produced)
+                    .and_then(|()| publish(shared, &job.content, "audio", &produced, "m4a"));
+                if proxy.is_err() {
+                    let _ = fs::remove_file(&produced);
+                }
+                record(shared, &job.content, "audio", proxy);
+            }
+        }
+    }
+    let _ = fs::remove_file(&input);
+}
+
+/// Returns the produced file and its extension.
+fn make_thumb(
+    shared: &Shared,
+    job: &Job,
+    input: &Path,
+    stem: &Path,
+    size: u32,
+) -> Result<(PathBuf, &'static str), String> {
+    let native = thumbs::decodable_natively(&job.ext);
+    let ext = if native {
+        let len = fs::metadata(input).map_err(|e| e.to_string())?.len();
+        if len > MAX_NATIVE_IMAGE_BYTES {
+            return Err(format!("image is too large to thumbnail ({len} bytes)"));
+        }
+        thumbs::thumbnail_native(input, stem, size)?
+    } else {
+        let bin = shared
+            .tools
+            .ffmpeg
+            .as_ref()
+            .ok_or("ffmpeg is not installed")?;
+        thumbs::thumbnail_ffmpeg(bin, input, stem, size)?
+    };
+    Ok((stem.with_extension(ext), ext))
+}

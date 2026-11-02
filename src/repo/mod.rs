@@ -612,6 +612,14 @@ impl Repo {
         Ok(())
     }
 
+    pub fn preview_clear(&mut self, content: &Hash, kind: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM previews WHERE content_hash = ?1 AND kind = ?2",
+            params![content.to_hex(), kind],
+        )?;
+        Ok(())
+    }
+
     /// Per-project ignore rules; the built-in defaults until customized.
     pub fn ignore_rules(&self, project: ProjectId) -> Result<IgnoreRules> {
         let stored: Option<Option<String>> = self

@@ -8,6 +8,7 @@ mod files;
 mod session;
 
 use crate::model::{Hash, Manifest};
+use crate::preview::{ffmpeg::MediaTools, PreviewService};
 use crate::repo::{DataDir, Repo, RepoError};
 use crate::store::LooseFileStore;
 use axum::extract::State;
@@ -33,8 +34,9 @@ pub struct ServeOptions {
 pub struct AppState(Arc<Inner>);
 
 struct Inner {
-    repo: Mutex<Repo>,
-    blobs: LooseFileStore,
+    repo: Arc<Mutex<Repo>>,
+    blobs: Arc<LooseFileStore>,
+    previews: PreviewService,
     limiter: Mutex<RateLimiter>,
     /// Verified against for unknown users so login timing doesn't reveal them.
     dummy_hash: String,
@@ -45,13 +47,23 @@ struct Inner {
 
 impl AppState {
     pub fn new(dd: &DataDir, opts: ServeOptions) -> Result<Self, RepoError> {
-        let repo = Repo::open(dd)?;
-        let blobs = LooseFileStore::new(dd.objects_dir(), dd.tmp_dir())
-            .map_err(crate::store::StoreError::from)?
-            .with_verify_on_read(dd.config.verify_on_read);
+        let repo = Arc::new(Mutex::new(Repo::open(dd)?));
+        let blobs = Arc::new(
+            LooseFileStore::new(dd.objects_dir(), dd.tmp_dir())
+                .map_err(crate::store::StoreError::from)?
+                .with_verify_on_read(dd.config.verify_on_read),
+        );
+        let previews = PreviewService::start(
+            MediaTools::detect(),
+            dd.previews_dir(),
+            dd.tmp_dir(),
+            blobs.clone(),
+            repo.clone(),
+        );
         Ok(Self(Arc::new(Inner {
-            repo: Mutex::new(repo),
+            repo,
             blobs,
+            previews,
             limiter: Mutex::new(RateLimiter::default()),
             dummy_hash: auth::hash_password("not a real password").expect("argon2 works"),
             opts,
@@ -110,6 +122,10 @@ impl AppState {
         &self.0.blobs
     }
 
+    pub fn previews(&self) -> &PreviewService {
+        &self.0.previews
+    }
+
     fn limiter(&self) -> std::sync::MutexGuard<'_, RateLimiter> {
         self.0.limiter.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -130,6 +146,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/projects/{project}/tree", get(api::tree))
         .route("/api/projects/{project}/file", get(api::file))
         .route("/api/projects/{project}/zip", get(api::zip))
+        .route("/api/projects/{project}/preview", get(api::preview))
         .route(
             "/api/projects/{project}/fork-project",
             post(api::fork_project),
@@ -246,8 +263,13 @@ async fn me(Extension(s): Extension<Session>) -> Json<serde_json::Value> {
     Json(json!({ "user": s.name, "csrf": s.csrf }))
 }
 
-async fn status() -> Json<serde_json::Value> {
-    Json(json!({ "version": env!("CARGO_PKG_VERSION") }))
+async fn status(State(state): State<AppState>) -> Json<serde_json::Value> {
+    let tools = state.previews().tools();
+    Json(json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "ffmpeg": tools.ffmpeg.is_some(),
+        "ffprobe": tools.ffprobe.is_some(),
+    }))
 }
 
 /// Binds and serves until Ctrl-C. The caller holds the data-dir lock.
