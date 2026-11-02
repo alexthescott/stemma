@@ -388,6 +388,32 @@ impl Repo {
         Ok(snap)
     }
 
+    /// A line with no versions yet (a sync client's first upload into a project whose `main`
+    /// is still empty has nothing to start from).
+    pub fn create_empty_line(&mut self, project: ProjectId, name: &str) -> Result<()> {
+        validate_name("line", name)?;
+        let now = (self.clock)() as i64;
+        let tx = self.conn.transaction()?;
+        let exists = tx
+            .query_row(
+                "SELECT 1 FROM lines WHERE project_id = ?1 AND name = ?2",
+                params![project, name],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if exists {
+            return Err(RepoError::AlreadyExists(format!("line {name:?}")));
+        }
+        tx.execute(
+            "INSERT INTO lines (project_id, name, head_snapshot_id, created_at, forked_from_snapshot)
+             VALUES (?1, ?2, NULL, ?3, NULL)",
+            params![project, name, now],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// New project whose `main` line starts at the chosen snapshot. Lineage is
     /// recorded; no objects are written, so no chunk is copied.
     pub fn fork_project(

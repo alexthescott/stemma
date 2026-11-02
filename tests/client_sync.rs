@@ -1,0 +1,576 @@
+//! End to end: link a real folder to a project on a real server and sync it, with the real client.
+
+mod common;
+use common::*;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+struct World {
+    tmp: tempfile::TempDir,
+    client_dir: PathBuf,
+    server: Server,
+    url: String,
+    folder: PathBuf,
+}
+
+impl World {
+    fn store(&self) -> PathBuf {
+        self.tmp.path().join("store")
+    }
+
+    fn client(&self, args: &[&str]) -> std::process::Output {
+        run(args, &self.client_dir, None)
+    }
+
+    /// Runs a client command that must succeed; returns stdout + stderr.
+    fn ok(&self, args: &[&str]) -> String {
+        let out = self.client(args);
+        assert!(
+            out.status.success(),
+            "stemma {args:?} failed:\n{}",
+            text(&out)
+        );
+        text(&out)
+    }
+
+    /// Runs a client command that must fail; returns stdout + stderr.
+    fn fails(&self, args: &[&str]) -> String {
+        let out = self.client(args);
+        assert!(
+            !out.status.success(),
+            "stemma {args:?} should have failed:\n{}",
+            text(&out)
+        );
+        text(&out)
+    }
+
+    /// Runs a server-side (local store) command.
+    fn store_cmd(&self, args: &[&str]) -> std::process::Output {
+        let store = self.store();
+        let mut full = vec!["--data-dir", store.to_str().unwrap()];
+        full.extend_from_slice(args);
+        run(&full, &self.client_dir, None)
+    }
+
+    fn store_ok(&self, args: &[&str]) -> String {
+        let out = self.store_cmd(args);
+        assert!(
+            out.status.success(),
+            "stemma {args:?} failed:\n{}",
+            text(&out)
+        );
+        text(&out)
+    }
+
+    fn login(&self) {
+        let out = run(
+            &[
+                "login",
+                &self.url,
+                "--user",
+                "admin",
+                "--password-stdin",
+                "--device",
+                "ci",
+            ],
+            &self.client_dir,
+            Some(&format!("{PASSWORD}\n")),
+        );
+        assert!(out.status.success(), "{}", text(&out));
+    }
+
+    fn link(&self, project: &str) -> String {
+        self.ok(&[
+            "link",
+            project,
+            "--dir",
+            self.folder.to_str().unwrap(),
+            "--create",
+        ])
+    }
+
+    fn put(&self, rel: &str, data: &[u8]) {
+        let p = self.folder.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, data).unwrap();
+    }
+
+    /// What the server holds for a line, checked out into a fresh directory.
+    fn server_tree(&self, project: &str, line: &str) -> BTreeMap<String, Vec<u8>> {
+        let out = self.tmp.path().join(format!("checkout-{}", rand_suffix()));
+        self.store_ok(&["checkout", project, line, "--to", out.to_str().unwrap()]);
+        tree(&out)
+    }
+
+    fn versions(&self, project: &str, line: &str) -> usize {
+        let out = self.store_cmd(&["log", project, "--line", line]);
+        text(&out)
+            .lines()
+            .filter(|l| l.starts_with("snapshot "))
+            .count()
+    }
+}
+
+fn rand_suffix() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    N.fetch_add(1, Ordering::SeqCst)
+}
+
+fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
+    fn rec(base: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+        for e in fs::read_dir(dir).unwrap() {
+            let e = e.unwrap();
+            if e.file_type().unwrap().is_dir() {
+                rec(base, &e.path(), out);
+            } else {
+                let rel = e
+                    .path()
+                    .strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.insert(rel, fs::read(e.path()).unwrap());
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    rec(root, root, &mut out);
+    out
+}
+
+fn start_world() -> World {
+    let (tmp, client_dir, server) = start();
+    let url = format!("http://127.0.0.1:{}", server.port);
+    let folder = tmp.path().join("music");
+    fs::create_dir_all(&folder).unwrap();
+    World {
+        tmp,
+        client_dir,
+        server,
+        url,
+        folder,
+    }
+}
+
+fn signed_in_world() -> World {
+    let w = start_world();
+    w.login();
+    w
+}
+
+fn pattern(len: usize, seed: usize) -> Vec<u8> {
+    (0..len).map(|i| ((i * 31 + seed) % 251) as u8).collect()
+}
+
+const LINE: &str = "admin@ci";
+
+#[test]
+fn first_sync_no_op_resync_then_edits_renames_and_deletes() {
+    let w = signed_in_world();
+    w.put("song.als", b"project file v1");
+    w.put("Samples/kick.wav", &pattern(3 * 1024 * 1024, 1));
+    w.put("docs/readme.md", b"# my album\n");
+    w.put(".DS_Store", b"junk");
+    w.put("Backup/old.als", b"autosave");
+    #[cfg(unix)]
+    {
+        w.put("bad|name.txt", b"windows cannot have this");
+        std::os::unix::fs::symlink("/etc/hosts", w.folder.join("link-to-hosts")).unwrap();
+    }
+
+    let linked = w.link("music");
+    assert!(
+        linked.contains("Created project") && linked.contains(LINE),
+        "{linked}"
+    );
+
+    // First sync: everything real goes up; junk, the bad name and the symlink do not, with warnings.
+    let out = w.ok(&["sync"]);
+    assert!(out.contains("Synced") && out.contains("3 new"), "{out}");
+    #[cfg(unix)]
+    {
+        assert!(
+            out.contains("bad|name.txt") && out.contains("Windows"),
+            "{out}"
+        );
+        assert!(out.contains("symlink"), "{out}");
+    }
+    let expect: BTreeMap<String, Vec<u8>> = [
+        ("song.als", b"project file v1".to_vec()),
+        ("Samples/kick.wav", pattern(3 * 1024 * 1024, 1)),
+        ("docs/readme.md", b"# my album\n".to_vec()),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v))
+    .collect();
+    assert!(
+        w.server_tree("music", LINE) == expect,
+        "server content differs from the folder"
+    );
+    assert_eq!(w.versions("music", LINE), 1);
+    assert_eq!(w.versions("music", "main"), 0, "main is untouched");
+    assert!(text(&w.store_cmd(&["verify"])).contains("all OK"));
+
+    // Nothing changed: nothing is sent and no version is made.
+    let out = w.ok(&["sync"]);
+    assert!(out.contains("Up to date"), "{out}");
+    assert_eq!(w.versions("music", LINE), 1);
+
+    // Edit one file, add one, rename one, delete one.
+    let mut kick = pattern(3 * 1024 * 1024, 1);
+    kick[1_000_000] ^= 0xff;
+    w.put("Samples/kick.wav", &kick);
+    w.put("new.txt", b"brand new");
+    fs::rename(
+        w.folder.join("docs/readme.md"),
+        w.folder.join("docs/README-final.md"),
+    )
+    .unwrap();
+    fs::remove_file(w.folder.join("song.als")).unwrap();
+    let out = w.ok(&["sync"]);
+    assert!(
+        out.contains("2 new") && out.contains("1 changed") && out.contains("2 removed"),
+        "{out}"
+    );
+    assert!(
+        out.contains("sent 2 files"),
+        "only the edited and the new file travel; the rename is free: {out}"
+    );
+    let expect: BTreeMap<String, Vec<u8>> = [
+        ("Samples/kick.wav", kick),
+        ("new.txt", b"brand new".to_vec()),
+        ("docs/README-final.md", b"# my album\n".to_vec()),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v))
+    .collect();
+    assert!(
+        w.server_tree("music", LINE) == expect,
+        "server content differs after the edits"
+    );
+    assert_eq!(
+        w.versions("music", LINE),
+        2,
+        "history keeps the old version"
+    );
+    // Syncing never touches the local folder.
+    assert!(w.folder.join("Backup/old.als").exists() && w.folder.join(".DS_Store").exists());
+    assert!(text(&w.store_cmd(&["verify"])).contains("all OK"));
+}
+
+#[test]
+fn big_files_go_up_in_pieces_byte_for_byte() {
+    let w = signed_in_world();
+    let big = pattern(40 * 1024 * 1024 + 12_345, 7); // over the piece threshold, not a multiple of the piece size
+    w.put("mix/final.wav", &big);
+    w.put("tiny.txt", b"t");
+    w.link("big");
+    let out = w.ok(&["sync"]);
+    assert!(out.contains("Synced") && out.contains("2 new"), "{out}");
+    let t = w.server_tree("big", LINE);
+    assert!(t["mix/final.wav"] == big, "40 MB file differs");
+    assert_eq!(t["tiny.txt"], b"t");
+    // And a second round costs nothing.
+    assert!(w.ok(&["sync"]).contains("Up to date"));
+}
+
+#[test]
+fn an_emptied_folder_is_refused_until_forced() {
+    let w = signed_in_world();
+    for i in 0..30 {
+        w.put(
+            &format!("takes/take-{i:02}.wav"),
+            format!("take {i}").as_bytes(),
+        );
+    }
+    w.link("takes");
+    w.ok(&["sync"]);
+    assert_eq!(w.versions("takes", LINE), 1);
+
+    // Small deletions are normal.
+    for i in 0..5 {
+        fs::remove_file(w.folder.join(format!("takes/take-{i:02}.wav"))).unwrap();
+    }
+    assert!(w.ok(&["sync"]).contains("5 removed"));
+    assert_eq!(w.versions("takes", LINE), 2);
+
+    // Most of the folder vanishing (an unplugged drive, a wrong path) is not.
+    for i in 5..28 {
+        fs::remove_file(w.folder.join(format!("takes/take-{i:02}.wav"))).unwrap();
+    }
+    let err = w.fails(&["sync"]);
+    assert!(
+        err.contains("--force") && err.contains("unplugged"),
+        "{err}"
+    );
+    assert_eq!(w.versions("takes", LINE), 2, "nothing was saved");
+    assert_eq!(
+        w.server_tree("takes", LINE).len(),
+        25,
+        "the server still has everything"
+    );
+
+    // Even removing every file is refused, and --force is the explicit way through.
+    for i in 28..30 {
+        fs::remove_file(w.folder.join(format!("takes/take-{i:02}.wav"))).unwrap();
+    }
+    assert!(w.fails(&["sync"]).contains("--force"));
+    let out = w.ok(&["sync", "--force"]);
+    assert!(out.contains("25 removed"), "{out}");
+    assert_eq!(w.versions("takes", LINE), 3);
+}
+
+#[test]
+fn a_line_that_moved_on_the_server_is_branched_never_overwritten() {
+    let w = signed_in_world();
+    w.put("song.als", b"v1");
+    w.put("keep.txt", b"keep");
+    w.link("shared");
+    w.ok(&["sync"]);
+
+    // Someone else adds a version on our line while we are away.
+    let other = w.tmp.path().join("other");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("theirs.txt"), b"their work").unwrap();
+    w.store_ok(&[
+        "snapshot",
+        "shared",
+        "--dir",
+        other.to_str().unwrap(),
+        "--line",
+        LINE,
+        "-m",
+        "someone else",
+    ]);
+    assert_eq!(w.versions("shared", LINE), 2);
+
+    w.put("song.als", b"v2 from the laptop");
+    let out = w.ok(&["sync"]);
+    assert!(
+        out.contains("own line") && out.contains("diverged"),
+        "{out}"
+    );
+    // Their version is the tip of our old line, untouched.
+    assert_eq!(
+        w.server_tree("shared", LINE).keys().collect::<Vec<_>>(),
+        vec!["theirs.txt"]
+    );
+    assert_eq!(w.versions("shared", LINE), 2);
+
+    // The link follows the new line, which holds our work and grows from where we started.
+    let links = w.ok(&["links"]);
+    let new_line = links
+        .split('"')
+        .find(|s| s.starts_with(&format!("{LINE}-diverged-")))
+        .unwrap_or_else(|| panic!("no diverged line in: {links}"))
+        .to_owned();
+    let t = w.server_tree("shared", &new_line);
+    assert_eq!(t["song.als"], b"v2 from the laptop");
+    assert_eq!(t["keep.txt"], b"keep");
+    assert!(!t.contains_key("theirs.txt"));
+    assert_eq!(w.versions("shared", &new_line), 2, "v1 then our v2");
+
+    // From here syncing is smooth again: no more branching.
+    w.put("more.txt", b"more");
+    let out = w.ok(&["sync"]);
+    assert!(!out.contains("own line"), "{out}");
+    assert_eq!(w.versions("shared", &new_line), 3);
+    assert_eq!(w.versions("shared", LINE), 2);
+}
+
+#[test]
+fn a_populated_main_gives_a_new_device_line_a_free_start() {
+    let w = signed_in_world();
+    let seed = w.tmp.path().join("seed");
+    fs::create_dir_all(seed.join("Samples")).unwrap();
+    fs::write(seed.join("song.als"), b"on the server already").unwrap();
+    fs::write(seed.join("Samples/kick.wav"), pattern(2 * 1024 * 1024, 3)).unwrap();
+    w.store_ok(&["project", "create", "album"]);
+    w.store_ok(&[
+        "snapshot",
+        "album",
+        "--dir",
+        seed.to_str().unwrap(),
+        "-m",
+        "first",
+    ]);
+
+    // The laptop's folder is the same content (say it was downloaded earlier).
+    w.put("song.als", b"on the server already");
+    w.put("Samples/kick.wav", &pattern(2 * 1024 * 1024, 3));
+    w.ok(&["link", "album", "--dir", w.folder.to_str().unwrap()]);
+    let out = w.ok(&["sync"]);
+    assert!(
+        out.contains("Up to date"),
+        "identical content needs no new version: {out}"
+    );
+
+    // A change goes on the device line, started from main's version; main never moves.
+    w.put("demo.txt", b"a new demo");
+    let out = w.ok(&["sync"]);
+    assert!(
+        out.contains("1 new") && out.contains("sent 1 file"),
+        "{out}"
+    );
+    assert_eq!(w.versions("album", "main"), 1);
+    assert_eq!(w.versions("album", LINE), 2, "main's version, then ours");
+    let t = w.server_tree("album", LINE);
+    assert_eq!(t.len(), 3);
+    assert_eq!(t["demo.txt"], b"a new demo");
+}
+
+#[test]
+fn linking_has_sensible_rules() {
+    let w = start_world();
+    // Not signed in yet.
+    let err = w.fails(&["link", "music", "--dir", w.folder.to_str().unwrap()]);
+    assert!(err.contains("not signed in"), "{err}");
+    w.login();
+    // No such project, and no folder.
+    let err = w.fails(&["link", "ghost", "--dir", w.folder.to_str().unwrap()]);
+    assert!(err.contains("--create"), "{err}");
+    let err = w.fails(&[
+        "link",
+        "music",
+        "--dir",
+        w.tmp.path().join("nope").to_str().unwrap(),
+        "--create",
+    ]);
+    assert!(err.contains("cannot use"), "{err}");
+    // Nothing linked means nothing to sync.
+    assert!(w.fails(&["sync"]).contains("no folders are linked"));
+
+    w.put("a.txt", b"a");
+    w.link("music");
+    // The same folder, or one inside it, can't be linked a second time.
+    let again = w.fails(&[
+        "link",
+        "other",
+        "--dir",
+        w.folder.to_str().unwrap(),
+        "--create",
+    ]);
+    assert!(again.contains("already linked"), "{again}");
+    let inner = w.folder.join("inner");
+    fs::create_dir_all(&inner).unwrap();
+    let nested = w.fails(&[
+        "link",
+        "inner",
+        "--dir",
+        inner.to_str().unwrap(),
+        "--create",
+    ]);
+    assert!(nested.contains("overlaps"), "{nested}");
+    assert!(w.ok(&["links"]).contains("music"));
+
+    // Sync, then unlink: nothing is deleted anywhere.
+    w.ok(&["sync"]);
+    let out = w.ok(&["unlink", "music"]);
+    assert!(out.contains("Nothing was deleted"), "{out}");
+    assert!(w.folder.join("a.txt").exists());
+    assert_eq!(w.versions("music", LINE), 1, "the server keeps its history");
+    assert!(w.ok(&["links"]).contains("No folders are linked"));
+    assert!(w.fails(&["unlink", "music"]).contains("no linked folder"));
+    // And it can be linked again later, picking up where the server is.
+    w.ok(&["link", "music", "--dir", w.folder.to_str().unwrap()]);
+    assert!(w.ok(&["sync"]).contains("Up to date"));
+}
+
+#[test]
+fn a_viewer_cannot_link_or_sync_a_folder_up() {
+    let w = signed_in_world();
+    w.store_ok(&["project", "create", "private-album"]);
+    let out = run(
+        &[
+            "--data-dir",
+            w.store().to_str().unwrap(),
+            "user",
+            "add",
+            "vera",
+        ],
+        &w.client_dir,
+        None,
+    );
+    assert!(out.status.success(), "{}", text(&out));
+    let out = run(
+        &[
+            "--data-dir",
+            w.store().to_str().unwrap(),
+            "user",
+            "passwd",
+            "vera",
+            "--password-stdin",
+        ],
+        &w.client_dir,
+        Some("vera-long-password\n"),
+    );
+    assert!(out.status.success(), "{}", text(&out));
+    w.store_ok(&[
+        "project",
+        "share",
+        "private-album",
+        "vera",
+        "--access",
+        "viewer",
+    ]);
+
+    let vera_dir = w.tmp.path().join("vera-config");
+    let out = run(
+        &[
+            "login",
+            &w.url,
+            "--user",
+            "vera",
+            "--password-stdin",
+            "--device",
+            "vera-pc",
+        ],
+        &vera_dir,
+        Some("vera-long-password\n"),
+    );
+    assert!(out.status.success(), "{}", text(&out));
+    let err = run(
+        &["link", "private-album", "--dir", w.folder.to_str().unwrap()],
+        &vera_dir,
+        None,
+    );
+    assert!(!err.status.success());
+    assert!(text(&err).contains("view access"), "{}", text(&err));
+    // A project she cannot see at all looks like it does not exist.
+    w.store_ok(&["project", "create", "hidden"]);
+    let err = run(
+        &["link", "hidden", "--dir", w.folder.to_str().unwrap()],
+        &vera_dir,
+        None,
+    );
+    assert!(!err.status.success());
+    assert!(text(&err).contains("no project"), "{}", text(&err));
+}
+
+#[test]
+fn sync_tells_you_when_you_are_signed_out_or_the_token_was_revoked() {
+    let w = signed_in_world();
+    w.put("a.txt", b"a");
+    w.link("music");
+    w.ok(&["sync"]);
+
+    // Revoked on the server (say from the Devices page).
+    let token = stored_token(&w.client_dir);
+    assert_eq!(
+        raw(w.server.port, "DELETE", "/api/tokens/current", Some(&token)).0,
+        200
+    );
+    let err = w.fails(&["sync"]);
+    assert!(
+        err.contains("no longer valid") && err.contains("stemma login"),
+        "{err}"
+    );
+
+    // Signed out entirely.
+    w.login();
+    w.ok(&["logout"]);
+    let err = w.fails(&["sync"]);
+    assert!(err.contains("not signed in"), "{err}");
+}

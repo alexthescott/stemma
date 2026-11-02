@@ -183,6 +183,7 @@ pub fn router(state: AppState) -> Router {
             "/api/uploads/{id}",
             get(upload::summary).delete(upload::abort),
         )
+        .route("/api/uploads/{id}/declare", post(upload::declare))
         .route("/api/uploads/{id}/commit", post(upload::commit))
         .route("/api/uploads/{id}/parts", post(upload::part_create))
         .route(
@@ -411,6 +412,8 @@ mod account_tests;
 mod merge_tests;
 #[cfg(test)]
 mod security_tests;
+#[cfg(test)]
+mod sync_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

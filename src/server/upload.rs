@@ -11,7 +11,7 @@ use super::AppState;
 use crate::ingest::{normalize_relative, validate_paths, windows_problem, IgnoreRules};
 use crate::model::{Hash, Manifest, ManifestEntry};
 use crate::repo::{Access, RepoError};
-use crate::store::{ingest_reader, LooseFileStore, StoreError};
+use crate::store::{ingest_reader, BlobStore, LooseFileStore, StoreError};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::StatusCode;
@@ -349,6 +349,8 @@ pub struct CreateBody {
     /// If `line` doesn't exist yet, start it from this line or snapshot (an editor's
     /// own line is created from `main` the first time they upload).
     create_from: Option<String>,
+    /// If `line` doesn't exist and there is nothing to start it from, make it empty.
+    create_empty: Option<bool>,
 }
 
 pub async fn create(
@@ -360,8 +362,9 @@ pub async fn create(
     let line = body.line.unwrap_or_else(|| "main".to_owned());
     let (p, l) = (project.clone(), line.clone());
     let create_from = body.create_from.clone();
+    let create_empty = body.create_empty.unwrap_or(false);
     let (uid, role) = (sess.user_id, sess.role);
-    let (rules, has_versions) = state
+    let (rules, head) = state
         .with_repo(move |r| {
             let pid = r.require(&p, uid, role, Access::Editor)?;
             let exists = r.lines(pid)?.iter().any(|(n, _)| *n == l);
@@ -370,11 +373,12 @@ pub async fn create(
                     Some(from) => {
                         r.fork_line(pid, from, &l)?;
                     }
+                    None if create_empty => r.create_empty_line(pid, &l)?,
                     None => return Err(RepoError::NotFound(format!("line {l:?}"))),
                 }
             }
             let head = r.line_head(pid, &l)?;
-            Ok((r.ignore_rules(pid)?, head.is_some()))
+            Ok((r.ignore_rules(pid)?, head))
         })
         .await?;
 
@@ -402,9 +406,152 @@ pub async fn create(
             created: Instant::now(),
         },
     );
-    Ok(Json(
-        json!({ "id": id, "line": line, "has_versions": has_versions }),
-    ))
+    // `head` is what the line stood at when this upload began: a sync client sends it back as
+    // `base` when committing, so a line that moved in the meantime is noticed.
+    Ok(Json(json!({
+        "id": id,
+        "line": line,
+        "has_versions": head.is_some(),
+        "head": head.map(|h| h.to_hex()),
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct DeclaredFile {
+    path: String,
+    size: u64,
+    file_hash: String,
+}
+
+#[derive(Deserialize)]
+pub struct DeclareBody {
+    files: Vec<DeclaredFile>,
+}
+
+/// Most files one `declare` call may carry (keeps requests small; clients send batches).
+const MAX_DECLARED_PER_CALL: usize = 5_000;
+
+/// A sync client says what its folder holds (`path`, `size`, `file_hash`) before sending any
+/// bytes. Files this project already has, at the head of the upload's line or of `main`, are
+/// adopted into the upload on the spot (renames included, since matching is by content); the
+/// answer lists only the files whose bytes the server still needs.
+///
+/// Only this project's own latest versions are consulted, so a hash can never be used to pull
+/// in a file from a project the caller can't see.
+pub async fn declare(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(id): Path<String>,
+    Json(body): Json<DeclareBody>,
+) -> ApiResult<Json<Value>> {
+    if body.files.len() > MAX_DECLARED_PER_CALL {
+        return Err(ApiError::bad_request(format!(
+            "declare at most {MAX_DECLARED_PER_CALL} files per request"
+        )));
+    }
+    let up = snapshot_of(&state, &id, sess.user_id)?;
+    let (uid, role) = (sess.user_id, sess.role);
+
+    struct Decision {
+        adopted: Vec<(String, Staged)>,
+        need: Vec<String>,
+        skipped: usize,
+        rejected: Vec<String>,
+    }
+    let rules = up.rules.clone();
+    let (project, line) = (up.project.clone(), up.line.clone());
+    let files = body.files;
+    let d = state
+        .with_repo(move |r| {
+            let pid = r.require(&project, uid, role, Access::Editor)?;
+            // What this project already has: `main` first, then the upload's own line on top.
+            let mut known: HashMap<Hash, ManifestEntry> = HashMap::new();
+            let mut heads = Vec::new();
+            if let Some(h) = r.line_head(pid, "main").ok().flatten() {
+                heads.push(h);
+            }
+            if let Some(h) = r.line_head(pid, &line)? {
+                heads.push(h);
+            }
+            for head in heads {
+                for e in r.manifest_of(&head)?.entries() {
+                    known.insert(e.file_hash, e.clone());
+                }
+            }
+            let mut d = Decision {
+                adopted: Vec::new(),
+                need: Vec::new(),
+                skipped: 0,
+                rejected: Vec::new(),
+            };
+            for f in files {
+                let norm = match classify(&rules, &f.path) {
+                    Verdict::Ignored => {
+                        d.skipped += 1;
+                        continue;
+                    }
+                    Verdict::Bad(msg) => {
+                        d.rejected.push(msg);
+                        continue;
+                    }
+                    Verdict::Keep(n) => n,
+                };
+                let Ok(hash) = f.file_hash.parse::<Hash>() else {
+                    return Err(RepoError::Invalid(format!(
+                        "{:?}: file_hash must be 64 lowercase hex characters",
+                        f.path
+                    )));
+                };
+                let usable = known.get(&hash).filter(|e| {
+                    e.size == f.size && e.chunks.iter().all(|c| r.blobs().has(c).unwrap_or(false))
+                });
+                match usable {
+                    Some(e) => d.adopted.push((
+                        norm,
+                        Staged {
+                            size: e.size,
+                            file_hash: e.file_hash,
+                            chunks: e.chunks.clone(),
+                        },
+                    )),
+                    None => d.need.push(norm),
+                }
+            }
+            Ok(d)
+        })
+        .await?;
+
+    let (have, have_bytes) = (
+        d.adopted.len(),
+        d.adopted.iter().map(|(_, s)| s.size).sum::<u64>(),
+    );
+    with_upload(&state, &id, sess.user_id, move |u| {
+        let new = d
+            .adopted
+            .iter()
+            .filter(|(p, _)| !u.files.contains_key(p))
+            .count()
+            + d.need.iter().filter(|p| !u.files.contains_key(*p)).count();
+        if u.files.len() + new > MAX_FILES_PER_UPLOAD {
+            return Err(ApiError::bad_request("too many files in one upload"));
+        }
+        u.skipped += d.skipped;
+        u.problems.extend(d.rejected.iter().cloned());
+        // A file declared again as changed must not keep an earlier adoption of its old content.
+        for p in &d.need {
+            u.files.remove(p);
+        }
+        for (p, staged) in d.adopted {
+            u.files.insert(p, staged);
+        }
+        Ok(Json(json!({
+            "have": have,
+            "have_bytes": have_bytes,
+            "need": d.need,
+            "skipped": d.skipped,
+            "rejected": d.rejected,
+        })))
+    })
 }
 
 #[derive(Deserialize)]
@@ -442,6 +589,7 @@ pub async fn put_file(
         Verdict::Keep(path) => {
             let staged = ingest_stream(&state, body).await?;
             let size = staged.size;
+            let file_hash = staged.file_hash.to_hex();
             let p = path.clone();
             with_upload(&state, &id, sess.user_id, move |u| {
                 if u.files.len() >= MAX_FILES_PER_UPLOAD && !u.files.contains_key(&p) {
@@ -450,7 +598,10 @@ pub async fn put_file(
                 u.files.insert(p, staged);
                 Ok(())
             })?;
-            Ok(Json(json!({ "path": path, "size": size })))
+            // The hash lets a sync client notice that a file changed while it was being sent.
+            Ok(Json(
+                json!({ "path": path, "size": size, "file_hash": file_hash }),
+            ))
         }
     }
 }
@@ -661,12 +812,26 @@ pub async fn abort(
 pub struct CommitBody {
     message: Option<String>,
     mode: Option<String>,
+    /// The version the line stood at when the client worked out its changes (`head` from
+    /// creating the upload; empty if the line had no versions). If the line has moved since,
+    /// replacing it would silently drop someone else's work, so the commit is refused (409) or,
+    /// with `on_mismatch: "branch"`, saved on a new line that starts from `base`. Without
+    /// `base` there is no check (a browser upload to the line being looked at).
+    base: Option<String>,
+    on_mismatch: Option<String>,
 }
 
 enum Outcome {
     Problems(Vec<String>),
     NoChanges,
-    Done { snapshot: Hash, diff: Diff },
+    /// The line moved: its head now (None if the client thought it had versions and it has none).
+    Moved(Option<Hash>),
+    Done {
+        snapshot: Hash,
+        diff: Diff,
+        line: String,
+        branched: bool,
+    },
 }
 
 pub async fn commit(
@@ -680,6 +845,23 @@ pub async fn commit(
     if message.len() > 10_000 {
         return Err(ApiError::bad_request("message is too long"));
     }
+    let branch_on_mismatch = match body.on_mismatch.as_deref() {
+        None | Some("fail") => false,
+        Some("branch") => true,
+        Some(other) => {
+            return Err(ApiError::bad_request(format!(
+                "on_mismatch must be \"fail\" or \"branch\", not {other:?}"
+            )))
+        }
+    };
+    // `None`: no check. `Some(None)`: the client saw an empty line. `Some(Some(h))`: it saw `h`.
+    let expected: Option<Option<Hash>> = match body.base.as_deref() {
+        None => None,
+        Some("") => Some(None),
+        Some(hex) => Some(Some(hex.parse::<Hash>().map_err(|_| {
+            ApiError::bad_request("base must be a full snapshot id (64 lowercase hex characters)")
+        })?)),
+    };
 
     // Claim the session so a double-click can't commit twice; put it back unless it succeeded.
     let up = {
@@ -696,7 +878,37 @@ pub async fn commit(
         .with_repo(move |r| {
             // Access may have changed since the upload began.
             let pid = r.require(&up2.project, uid, role, Access::Editor)?;
-            let base = match r.line_head(pid, &up2.line)? {
+            let head = r.line_head(pid, &up2.line)?;
+            let mut target = up2.line.clone();
+            let mut branched = false;
+            let mut based_on = head;
+            if let Some(exp) = expected {
+                if exp != head {
+                    // The line moved since the client looked. Never write over the newer work.
+                    let (true, Some(from)) = (branch_on_mismatch, exp) else {
+                        return Ok(Outcome::Moved(head));
+                    };
+                    // `resolve_in` also proves `from` belongs to this project's history.
+                    let from = r.resolve_in(pid, &from.to_hex())?;
+                    let existing: Vec<String> = r.lines(pid)?.into_iter().map(|(n, _)| n).collect();
+                    let stem = format!("{}-diverged-{}", up2.line, &from.to_hex()[..8]);
+                    let name = (1..)
+                        .map(|n| {
+                            if n == 1 {
+                                stem.clone()
+                            } else {
+                                format!("{stem}-{n}")
+                            }
+                        })
+                        .find(|c| !existing.contains(c))
+                        .expect("an unused name exists");
+                    r.fork_line(pid, &from.to_hex(), &name)?;
+                    target = name;
+                    branched = true;
+                    based_on = Some(from);
+                }
+            }
+            let base = match based_on {
                 Some(head) => Some(r.manifest_of(&head)?),
                 None => None,
             };
@@ -717,10 +929,12 @@ pub async fn commit(
                 message
             };
             let manifest = Manifest::new(p.entries).map_err(RepoError::from)?;
-            let snapshot = r.commit(pid, &up2.line, &manifest, &author, &message)?;
+            let snapshot = r.commit(pid, &target, &manifest, &author, &message)?;
             Ok(Outcome::Done {
                 snapshot,
                 diff: p.diff,
+                line: target,
+                branched,
             })
         })
         .await;
@@ -750,8 +964,26 @@ pub async fn commit(
                 "no changes: this upload matches the current version",
             ))
         }
-        Ok(Outcome::Done { snapshot, diff }) => Ok(Json(json!({
+        Ok(Outcome::Moved(head)) => {
+            restore(&state, &id, up);
+            Ok((
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "error": "the line has changed since this upload started; nothing was saved",
+                    "head": head.map(|h| h.to_hex()),
+                })),
+            )
+                .into_response())
+        }
+        Ok(Outcome::Done {
+            snapshot,
+            diff,
+            line,
+            branched,
+        }) => Ok(Json(json!({
             "snapshot": snapshot.to_hex(),
+            "line": line,
+            "branched": branched,
             "added": diff.added.len(),
             "modified": diff.modified.len(),
             "removed": diff.removed.len(),
@@ -957,7 +1189,7 @@ pub async fn part_finish(
         file_hash: rec.file_hash,
         chunks: rec.chunks,
     };
-    let (path, size) = (p.path.clone(), staged.size);
+    let (path, size, file_hash) = (p.path.clone(), staged.size, staged.file_hash.to_hex());
     with_upload(&state, &id, sess.user_id, move |u| {
         if u.files.len() >= MAX_FILES_PER_UPLOAD && !u.files.contains_key(&path) {
             return Err(ApiError::bad_request("too many files in one upload"));
@@ -966,7 +1198,7 @@ pub async fn part_finish(
         u.parts.remove(&part); // the temp file goes with the last reference
         Ok(())
     })?;
-    Ok(Json(json!({ "path": p.path, "size": size })).into_response())
+    Ok(Json(json!({ "path": p.path, "size": size, "file_hash": file_hash })).into_response())
 }
 
 pub async fn part_abort(

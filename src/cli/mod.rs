@@ -64,6 +64,39 @@ enum Command {
     },
     /// Show who you are signed in as.
     Whoami { url: Option<String> },
+    /// Tie a folder on this computer to a project on a server (then `stemma sync` sends it up).
+    Link {
+        /// The project's name on the server.
+        project: String,
+        /// The folder to sync. Link a subfolder to sync just that part of a bigger folder.
+        #[arg(long)]
+        dir: PathBuf,
+        /// Which server (optional when you are signed in to only one).
+        #[arg(long)]
+        server: Option<String>,
+        /// The line this folder syncs to (default: `<you>@<this computer>`).
+        #[arg(long)]
+        line: Option<String>,
+        /// Create the project if it does not exist yet.
+        #[arg(long)]
+        create: bool,
+    },
+    /// List the folders linked to projects.
+    Links,
+    /// Stop syncing a folder. Nothing is deleted, locally or on the server.
+    Unlink {
+        /// The folder path, or the project name.
+        target: String,
+    },
+    /// Send changes in linked folders up to their projects.
+    Sync {
+        /// Which link (folder path or project name); all of them if omitted.
+        target: Option<String>,
+        /// Allow a version that removes most of the files (normally refused: it usually
+        /// means a drive is unplugged or the path is wrong).
+        #[arg(long)]
+        force: bool,
+    },
     /// Manage accounts (invite people, reset passwords).
     User {
         #[command(subcommand)]
@@ -148,6 +181,24 @@ enum Command {
         #[arg(long, default_value_t = 3600)]
         grace_secs: u64,
     },
+    /// Manage the derived-preview cache (thumbnails, waveforms, audio proxies).
+    Previews {
+        #[command(subcommand)]
+        command: PreviewsCommand,
+    },
+}
+
+#[derive(Subcommand)]
+enum PreviewsCommand {
+    /// Shrink previews/ to a size budget, oldest files first. Dry run unless --delete.
+    Prune {
+        /// Keep at most this many megabytes of previews.
+        #[arg(long, value_name = "MB")]
+        max_mb: u64,
+        /// Actually delete. Without this flag prune only reports.
+        #[arg(long)]
+        delete: bool,
+    },
 }
 
 const DEFAULT_BASE_URL: &str = "http://127.0.0.1:8080";
@@ -180,24 +231,6 @@ enum UserCommand {
     },
     Remove {
         name: String,
-    },
-    /// Manage the derived-preview cache (thumbnails, waveforms, audio proxies).
-    Previews {
-        #[command(subcommand)]
-        command: PreviewsCommand,
-    },
-}
-
-#[derive(Subcommand)]
-enum PreviewsCommand {
-    /// Shrink previews/ to a size budget, oldest files first. Dry run unless --delete.
-    Prune {
-        /// Keep at most this many megabytes of previews.
-        #[arg(long, value_name = "MB")]
-        max_mb: u64,
-        /// Actually delete. Without this flag prune only reports.
-        #[arg(long)]
-        delete: bool,
     },
     /// Change an account's role: admin or member.
     Role {
@@ -297,11 +330,46 @@ fn run_with(cli: Cli) -> CliResult {
         Command::Whoami { url } => {
             return crate::client::whoami(url.as_deref(), &crate::client::creds::config_dir()?);
         }
+        Command::Link {
+            project,
+            dir,
+            server,
+            line,
+            create,
+        } => {
+            return crate::client::link(
+                crate::client::LinkRequest {
+                    project,
+                    dir,
+                    server,
+                    line,
+                    create,
+                },
+                &crate::client::creds::config_dir()?,
+            );
+        }
+        Command::Links => return crate::client::list_links(&crate::client::creds::config_dir()?),
+        Command::Unlink { target } => {
+            return crate::client::unlink(&target, &crate::client::creds::config_dir()?);
+        }
+        Command::Sync { target, force } => {
+            return crate::client::sync_links(
+                target.as_deref(),
+                force,
+                &crate::client::creds::config_dir()?,
+            );
+        }
         other => other,
     };
     let root = data_root(cli.data_dir)?;
     match command {
-        Command::Login { .. } | Command::Logout { .. } | Command::Whoami { .. } => {
+        Command::Login { .. }
+        | Command::Logout { .. }
+        | Command::Whoami { .. }
+        | Command::Link { .. }
+        | Command::Links
+        | Command::Unlink { .. }
+        | Command::Sync { .. } => {
             unreachable!("client commands return before a data directory is resolved")
         }
         Command::Init {
@@ -546,6 +614,30 @@ fn run_with(cli: Cli) -> CliResult {
             }
             Ok(())
         }
+        Command::Previews {
+            command: PreviewsCommand::Prune { max_mb, delete },
+        } => {
+            let dd = DataDir::open(&root)?;
+            // Exclusive: the server's preview workers must not be writing meanwhile.
+            let _lock = dd.lock_exclusive()?;
+            let mut repo = Repo::open(&dd)?;
+            let plan =
+                crate::preview::prune::plan(&dd.previews_dir(), max_mb.saturating_mul(1 << 20));
+            println!(
+                "{} preview files ({} bytes); {} to evict ({} bytes)",
+                plan.total_files,
+                plan.total_bytes,
+                plan.evict.len(),
+                plan.evict_bytes()
+            );
+            if !delete {
+                println!("dry run: nothing deleted (pass --delete to evict them)");
+            } else {
+                let n = crate::preview::prune::execute(&mut repo, &plan)?;
+                println!("deleted {n} files; they will be regenerated when next viewed");
+            }
+            Ok(())
+        }
     }
 }
 
@@ -614,30 +706,6 @@ fn user_command(repo: &mut Repo, command: UserCommand) -> CliResult {
         UserCommand::Remove { name } => {
             repo.remove_user(&name)?;
             println!("removed {name}");
-        Command::Previews {
-            command: PreviewsCommand::Prune { max_mb, delete },
-        } => {
-            let dd = DataDir::open(&root)?;
-            // Exclusive: the server's preview workers must not be writing meanwhile.
-            let _lock = dd.lock_exclusive()?;
-            let mut repo = Repo::open(&dd)?;
-            let plan =
-                crate::preview::prune::plan(&dd.previews_dir(), max_mb.saturating_mul(1 << 20));
-            println!(
-                "{} preview files ({} bytes); {} to evict ({} bytes)",
-                plan.total_files,
-                plan.total_bytes,
-                plan.evict.len(),
-                plan.evict_bytes()
-            );
-            if !delete {
-                println!("dry run: nothing deleted (pass --delete to evict them)");
-            } else {
-                let n = crate::preview::prune::execute(&mut repo, &plan)?;
-                println!("deleted {n} files; they will be regenerated when next viewed");
-            }
-            Ok(())
-        }
         }
         UserCommand::Role { name, role } => {
             repo.set_role(&name, Role::try_parse(&role)?)?;

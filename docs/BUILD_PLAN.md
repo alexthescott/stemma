@@ -170,14 +170,18 @@ objects and `name@peer` lines locally; it never moves your own lines. Divergence
 ## Part D: thin client (laptop folder sync)
 
 ### M18: Sync handshake (server)
-- [ ] `POST /api/projects/{p}/sync/plan`: which files does the server lack (by size + file hash)
-- [ ] Commit with `base`: a moved line head sends the commit to the caller's own line, never over `main`
-- [ ] Tests: role matrix rows, stale base, unchanged files need zero bytes
+- [x] `POST /api/uploads/{id}/declare` (session-scoped, so adoption is tied to an upload the caller owns and an access check): the client sends `path/size/file_hash` in batches of up to 5000; files this project already has at the head of the upload's line or of `main` (matched by content, so renames are free) are adopted into the upload, and only the files whose bytes are needed come back. Adoption is scoped to the project (a hash can't pull in a file from a project you can't see), requires size to match and every chunk to be present on disk, and applies the same ignore/Windows-name rules as an upload
+- [x] Commit with `base` (the line head the client diffed against; `""` = empty line): a moved line is refused with 409 and the new head, or with `on_mismatch: "branch"` saved on a new line `<line>-diverged-<base8>` that starts from `base`, never over the newer work. Create-upload now also returns `head`
+- [x] Tests: first sync, no-op re-sync (zero bytes), one changed file, rename, device line from `main`, cross-project isolation, bad names, size mismatch, missing chunk, permissions/CSRF/lost access, stale base, branching, base validation
 
 ### M19: Sync client (`stemma link` / `stemma sync`)
-- [ ] `src/client/`: HTTP client, scanner (ignore rules, Windows names reported and skipped), local hash cache, resumable upload, commit
-- [ ] Subfolder or whole-folder links; link state in the user's config dir, never in the folder
-- [ ] Tests: in-process server + client over temp folders (initial, no-op re-sync uploads nothing, changed file, delete, bad names, resume)
+- [x] `src/client/`: HTTP client (`ureq` + rustls), scanner (default ignore rules, symlinks never followed, Windows-invalid names reported and skipped, case collisions refused), hash cache keyed by size + mtime with a "racily clean" guard, link state in the user's config dir (never in the folder)
+- [x] `stemma link <project> --dir <folder> [--create]`, `links`, `unlink`, `sync [target] [--force]`; subfolder or whole-folder links; overlapping links refused
+- [x] Sync = declare -> upload only what the server lacks (whole files, or resumable 8 MB pieces for files over 32 MB) -> summary check -> commit `replace` on the device's own line, `base` = last synced version
+- [x] Safety: nothing local is ever changed; a file changing mid-sync aborts the round; a folder that loses most of its files is refused without `--force`; a line that moved on the server is branched, never overwritten (the link then follows its own line)
+- [x] Server additions: upload replies carry `file_hash`; `create_empty` for a first line in an empty project
+- [x] Tests: unit (scan, cache, links, names/URL rules) and end-to-end against the real server binary (first sync, no-op, edit/rename/delete, 40 MB piece upload, deletion guard, branching, free start from a populated `main`, viewer refused, revoked token); verified on a real 4.2 GB / 914-file folder: 30 s first sync, 0.06 s re-sync, byte-identical checkout
+- Known gap: empty folders are not recorded (docs/ideas.md), so a checkout lacks e.g. Logic's empty `Media` folders
 
 ### M20: Watch mode
 - [ ] `stemma watch`: file events, quiet-period debounce, still-changing guard, periodic rescan, backoff

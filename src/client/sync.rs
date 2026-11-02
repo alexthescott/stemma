@@ -1,0 +1,576 @@
+//! One round of syncing a linked folder up to the server.
+//!
+//! scan -> hash (cached) -> `declare` (the server adopts what it already has) -> upload only
+//! what it still needs -> check the summary -> commit "exactly this folder" on the device's
+//! own line, based on the version we last synced.
+//!
+//! Safety rules this module is built around:
+//! * Nothing local is ever modified or deleted.
+//! * A file that changed while being read or sent aborts the round; leaving it out would make
+//!   the new version look like the file had been deleted.
+//! * A folder that suddenly has far fewer files (an unplugged drive, a wrong path) is refused
+//!   unless `--force` says it is intended.
+//! * If the line moved on the server since our last sync, the commit goes to a new line
+//!   instead of replacing the newer work.
+
+use super::creds;
+use super::host::{check_transport, parse_server_url};
+use super::http::{enc, Http};
+use super::links::{link_id, Link};
+use super::scan::{self, Hashed};
+use crate::ingest::IgnoreRules;
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
+
+const DECLARE_BATCH: usize = 2_000;
+/// Files at least this big go up in pieces so a dropped connection resumes instead of restarting.
+const PIECE_THRESHOLD: u64 = 32 * 1024 * 1024;
+const PIECE_SIZE: u64 = 8 * 1024 * 1024;
+const MAX_RETRIES: u32 = 6;
+const UPLOAD_THREADS: usize = 3;
+/// Removing at least this many files, and more than half of them, looks like a mistake.
+const BIG_REMOVAL: u64 = 20;
+
+#[derive(Default)]
+pub struct Options {
+    /// Allow a version that removes most of the files.
+    pub force: bool,
+    pub quiet: bool,
+}
+
+#[derive(Debug, Default)]
+pub struct Report {
+    pub up_to_date: bool,
+    pub snapshot: Option<String>,
+    pub line: String,
+    /// The line had moved, so this was saved to a new line (which the link now follows).
+    pub branched: bool,
+    pub files: usize,
+    pub uploaded_files: usize,
+    pub uploaded_bytes: u64,
+    pub reused_bytes: u64,
+    pub added: u64,
+    pub modified: u64,
+    pub removed: u64,
+    pub unchanged: u64,
+    pub warnings: Vec<String>,
+}
+
+fn field_u64(v: &Value, k: &str) -> u64 {
+    v.get(k).and_then(Value::as_u64).unwrap_or(0)
+}
+
+fn strings(v: &Value, k: &str) -> Vec<String> {
+    v.get(k)
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|s| s.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Aborts the server-side upload when dropped, unless it was committed.
+struct Session<'a> {
+    http: &'a Http,
+    id: String,
+    done: bool,
+}
+
+impl Drop for Session<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            let _ = self.http.delete(&format!("/api/uploads/{}", self.id));
+        }
+    }
+}
+
+/// Only one sync of a folder at a time (a manual run while `watch` is going, say).
+fn lock_link(cfg: &Path, id: &str) -> Result<File, String> {
+    fs::create_dir_all(cfg).map_err(|e| format!("cannot create {}: {e}", cfg.display()))?;
+    let f = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(cfg.join(format!("link-{id}.lock")))
+        .map_err(|e| format!("cannot open the sync lock: {e}"))?;
+    match f.try_lock() {
+        Ok(()) => Ok(f),
+        Err(fs::TryLockError::WouldBlock) => {
+            Err("another sync of this folder is already running".into())
+        }
+        Err(fs::TryLockError::Error(e)) => Err(format!("cannot lock this folder's sync: {e}")),
+    }
+}
+
+pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> Result<Report, String> {
+    let say = |msg: String| {
+        if !opts.quiet {
+            eprintln!("{msg}");
+        }
+    };
+    let id = link_id(&link.dir);
+    let _lock = lock_link(cfg, &id)?;
+
+    let creds = creds::load(cfg)?;
+    let entry = creds.servers.get(&link.server).ok_or_else(|| {
+        format!(
+            "not signed in to {}; run: stemma login {}",
+            link.server, link.server
+        )
+    })?;
+    let server = parse_server_url(&link.server)?;
+    check_transport(&server, false)?;
+    let http = Http::new(&server, Some(entry.token.clone()));
+    let project_url = format!("/api/projects/{}", enc(&link.project));
+
+    // The project must exist and we must be allowed to write to it.
+    let detail = http.get(&project_url)?;
+    match detail.status {
+        401 => {
+            return Err(format!(
+                "the token for {} is no longer valid; run: stemma login {}",
+                link.server, link.server
+            ))
+        }
+        404 => {
+            return Err(format!(
+                "project {:?} does not exist on {} (or you no longer have access to it)",
+                link.project, link.server
+            ))
+        }
+        _ if !detail.ok() => return Err(detail.error_message()),
+        _ => {}
+    }
+    let access = detail.body["access"].as_str().unwrap_or("");
+    if access != "editor" && access != "owner" {
+        return Err(format!(
+            "you only have view access to {:?}, so this folder can't be synced up to it",
+            link.project
+        ));
+    }
+    let lines: Vec<(String, Option<String>)> = detail.body["lines"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|l| {
+                    (
+                        l["name"].as_str().unwrap_or("").to_owned(),
+                        l["head"].as_str().map(str::to_owned),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    // What is in the folder.
+    let root = Path::new(&link.dir);
+    let started = SystemTime::now();
+    say(format!("Scanning {} ...", link.dir));
+    let sc = scan::scan(root, &IgnoreRules::default())?;
+    let mut cache = scan::load_cache(cfg, &id);
+    let total = sc.files.len();
+    let hashed = scan::hash_files(&sc.files, &mut cache, started, |i, n| {
+        if i > 0 && i % 500 == 0 {
+            say(format!("  hashed {i} of {n} files"));
+        }
+    })?;
+    // Even if the rest fails, the hashes are still right.
+    let _ = scan::save_cache(cfg, &id, &cache);
+    let mut report = Report {
+        files: total,
+        line: link.line.clone(),
+        warnings: sc.warnings.clone(),
+        ..Default::default()
+    };
+
+    // Open an upload on our line (creating the line the first time).
+    let line_exists = lines.iter().any(|(n, _)| *n == link.line);
+    let main_has_versions = lines.iter().any(|(n, h)| n == "main" && h.is_some());
+    let mut body = json!({ "line": link.line });
+    if !line_exists {
+        if main_has_versions && link.line != "main" {
+            body["create_from"] = json!("main");
+        } else {
+            body["create_empty"] = json!(true);
+        }
+    }
+    let r = http.post_json(&format!("{project_url}/uploads"), &body)?;
+    if !r.ok() {
+        return Err(r.error_message());
+    }
+    let mut session = Session {
+        http: &http,
+        id: r.body["id"]
+            .as_str()
+            .ok_or("the server gave no upload id")?
+            .to_owned(),
+        done: false,
+    };
+    let line_head = r.body["head"].as_str().map(str::to_owned);
+    // What we believe the line looked like. If it differs from the server's idea, it moved.
+    let base = link
+        .last_synced
+        .clone()
+        .or_else(|| line_head.clone())
+        .unwrap_or_default();
+
+    // Tell the server what we have; it adopts what it already holds and names what it lacks.
+    let mut need: HashSet<String> = HashSet::new();
+    for batch in hashed.chunks(DECLARE_BATCH) {
+        let files: Vec<Value> = batch
+            .iter()
+            .map(|h| json!({ "path": h.rel, "size": h.size, "file_hash": h.hash }))
+            .collect();
+        let r = http.post_json(
+            &format!("/api/uploads/{}/declare", session.id),
+            &json!({ "files": files }),
+        )?;
+        if !r.ok() {
+            return Err(r.error_message());
+        }
+        let rejected = strings(&r.body, "rejected");
+        if !rejected.is_empty() {
+            return Err(format!(
+                "the server refused some names:\n  {}",
+                rejected.join("\n  ")
+            ));
+        }
+        report.reused_bytes += field_u64(&r.body, "have_bytes");
+        need.extend(strings(&r.body, "need"));
+    }
+    let to_send: Vec<&Hashed> = hashed.iter().filter(|h| need.contains(&h.rel)).collect();
+    let send_bytes: u64 = to_send.iter().map(|h| h.size).sum();
+    if !to_send.is_empty() {
+        say(format!(
+            "Uploading {} file{} ({}) ...",
+            to_send.len(),
+            if to_send.len() == 1 { "" } else { "s" },
+            human(send_bytes)
+        ));
+    }
+    upload_all(&http, &session.id, &to_send, opts.quiet)?;
+    report.uploaded_files = to_send.len();
+    report.uploaded_bytes = send_bytes;
+
+    // What would the version look like, and is that sane?
+    let sum = http.get(&format!("/api/uploads/{}?mode=replace", session.id))?;
+    if !sum.ok() {
+        return Err(sum.error_message());
+    }
+    let problems = strings(&sum.body, "problems");
+    if !problems.is_empty() {
+        return Err(format!(
+            "this folder can't be saved yet:\n  {}",
+            problems.join("\n  ")
+        ));
+    }
+    report.added = field_u64(&sum.body, "added");
+    report.modified = field_u64(&sum.body, "modified");
+    report.removed = field_u64(&sum.body, "removed");
+    report.unchanged = field_u64(&sum.body, "unchanged");
+    if sum.body["can_commit"] != json!(true) {
+        report.up_to_date = true;
+        if link.last_synced.is_none() {
+            link.last_synced = line_head;
+        }
+        return Ok(report);
+    }
+    let before = report.unchanged + report.modified + report.removed;
+    if !opts.force
+        && report.removed > 0
+        && (hashed.is_empty() || (report.removed >= BIG_REMOVAL && report.removed * 2 > before))
+    {
+        return Err(format!(
+            "this would remove {} of {before} files from the synced version. That looks like a missing or \
+             emptied folder (is a drive unplugged, or is the folder path wrong?). Nothing was changed. \
+             If it is really what you want, run again with --force.",
+            report.removed
+        ));
+    }
+
+    let message = format!(
+        "sync: {} new, {} changed, {} removed ({})",
+        report.added, report.modified, report.removed, entry.device
+    );
+    let r = http.post_json(
+        &format!("/api/uploads/{}/commit", session.id),
+        &json!({ "mode": "replace", "base": base, "on_mismatch": "branch", "message": message }),
+    )?;
+    if r.status == 409
+        && r.body["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("no changes"))
+    {
+        report.up_to_date = true;
+        return Ok(report);
+    }
+    if !r.ok() {
+        return Err(r.error_message());
+    }
+    session.done = true;
+    let snapshot = r.body["snapshot"].as_str().map(str::to_owned);
+    let line = r.body["line"].as_str().unwrap_or(&link.line).to_owned();
+    report.branched = r.body["branched"] == json!(true);
+    if report.branched {
+        // The line had moved on. From here this folder follows its own new line, so the other
+        // work stays exactly where it is and the next sync's base matches again.
+        link.line = line.clone();
+    }
+    report.line = line;
+    link.last_synced = snapshot.clone();
+    report.snapshot = snapshot;
+    Ok(report)
+}
+
+fn human(bytes: u64) -> String {
+    let mut v = bytes as f64;
+    for unit in ["B", "KB", "MB", "GB", "TB"] {
+        if v < 1024.0 || unit == "TB" {
+            return if unit == "B" {
+                format!("{bytes} B")
+            } else {
+                format!("{v:.1} {unit}")
+            };
+        }
+        v /= 1024.0;
+    }
+    unreachable!()
+}
+
+pub fn human_bytes(bytes: u64) -> String {
+    human(bytes)
+}
+
+fn backoff(attempt: u32) -> Duration {
+    Duration::from_millis((500u64 << attempt.min(5)).min(15_000))
+}
+
+fn upload_all(http: &Http, sid: &str, files: &[&Hashed], quiet: bool) -> Result<(), String> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let next = AtomicUsize::new(0);
+    let done = AtomicUsize::new(0);
+    let sent = AtomicU64::new(0);
+    let errors: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let failed =
+        |errs: &Mutex<Vec<String>>| !errs.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+    std::thread::scope(|s| {
+        for _ in 0..UPLOAD_THREADS.min(files.len()) {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::SeqCst);
+                if i >= files.len() || failed(&errors) {
+                    break;
+                }
+                let f = files[i];
+                match upload_one(http, sid, f) {
+                    Ok(()) => {
+                        sent.fetch_add(f.size, Ordering::Relaxed);
+                        let n = done.fetch_add(1, Ordering::SeqCst) + 1;
+                        if !quiet
+                            && (n.is_multiple_of(25)
+                                || f.size >= PIECE_THRESHOLD
+                                || n == files.len())
+                        {
+                            eprintln!(
+                                "  {n} of {} files sent ({})",
+                                files.len(),
+                                human(sent.load(Ordering::Relaxed))
+                            );
+                        }
+                    }
+                    Err(e) => errors.lock().unwrap_or_else(|e| e.into_inner()).push(e),
+                }
+            });
+        }
+    });
+    let errs = errors.into_inner().unwrap_or_else(|e| e.into_inner());
+    if errs.is_empty() {
+        Ok(())
+    } else {
+        Err(errs.join("\n"))
+    }
+}
+
+enum Sent {
+    /// The server's project rules ignore this file.
+    Skipped,
+    /// The hash the server computed, if the reply that carried it arrived.
+    Hash(Option<String>),
+}
+
+fn changed(rel: &str) -> String {
+    format!("{rel} changed while it was being synced; it will be picked up next time (nothing was saved)")
+}
+
+fn unchanged_since_hashing(f: &Hashed) -> Result<(), String> {
+    let meta = fs::metadata(&f.abs).map_err(|e| format!("cannot read {}: {e}", f.rel))?;
+    if meta.len() != f.size || scan::mtime_ns(&meta) != f.mtime_ns {
+        return Err(changed(&f.rel));
+    }
+    Ok(())
+}
+
+fn upload_one(http: &Http, sid: &str, f: &Hashed) -> Result<(), String> {
+    unchanged_since_hashing(f)?;
+    let sent = if f.size >= PIECE_THRESHOLD {
+        upload_in_pieces(http, sid, f)?
+    } else {
+        upload_whole(http, sid, f)?
+    };
+    // Neither the bytes the server counted nor the file on disk may differ from what we hashed.
+    match sent {
+        Sent::Skipped => return Ok(()),
+        Sent::Hash(Some(h)) if h != f.hash => return Err(changed(&f.rel)),
+        Sent::Hash(_) => {}
+    }
+    unchanged_since_hashing(f)
+}
+
+fn retryable(status: u16) -> bool {
+    status >= 500 || status == 408 || status == 429
+}
+
+fn upload_whole(http: &Http, sid: &str, f: &Hashed) -> Result<Sent, String> {
+    let url = format!("/api/uploads/{sid}/file?path={}", enc(&f.rel));
+    let mut failures = 0;
+    loop {
+        let file = File::open(&f.abs).map_err(|e| format!("cannot read {}: {e}", f.rel))?;
+        let outcome = http.put_file(&url, &file);
+        match outcome {
+            Ok(r) if r.ok() => {
+                if r.body["skipped"] == json!(true) {
+                    return Ok(Sent::Skipped);
+                }
+                return Ok(Sent::Hash(r.body["file_hash"].as_str().map(str::to_owned)));
+            }
+            Ok(r) if !retryable(r.status) => {
+                return Err(format!("{}: {}", f.rel, r.error_message()))
+            }
+            Ok(r) => {
+                failures += 1;
+                if failures > MAX_RETRIES {
+                    return Err(format!("{}: {}", f.rel, r.error_message()));
+                }
+            }
+            Err(e) => {
+                failures += 1;
+                if failures > MAX_RETRIES {
+                    return Err(format!("{}: {e}", f.rel));
+                }
+            }
+        }
+        std::thread::sleep(backoff(failures));
+    }
+}
+
+/// Appends the file piece by piece; after a failure asks the server how much it has and carries on.
+fn upload_in_pieces(http: &Http, sid: &str, f: &Hashed) -> Result<Sent, String> {
+    let r = http.post_json(
+        &format!("/api/uploads/{sid}/parts"),
+        &json!({ "path": f.rel, "size": f.size }),
+    )?;
+    if !r.ok() {
+        return Err(format!("{}: {}", f.rel, r.error_message()));
+    }
+    if r.body["skipped"] == json!(true) {
+        return Ok(Sent::Skipped);
+    }
+    let part = r.body["part"]
+        .as_str()
+        .ok_or("the server gave no part id")?
+        .to_owned();
+    let mut offset = field_u64(&r.body, "offset");
+    let mut file = File::open(&f.abs).map_err(|e| format!("cannot read {}: {e}", f.rel))?;
+    let mut failures = 0;
+    while offset < f.size {
+        let end = (offset + PIECE_SIZE).min(f.size);
+        let mut buf = vec![0u8; usize::try_from(end - offset).map_err(|e| e.to_string())?];
+        file.seek(SeekFrom::Start(offset))
+            .and_then(|_| file.read_exact(&mut buf))
+            .map_err(|e| format!("cannot read {}: {e}", f.rel))?;
+        let url = format!("/api/uploads/{sid}/parts/{part}?offset={offset}");
+        match http.patch_bytes(&url, &buf) {
+            Ok(r) if r.ok() => {
+                offset = r.body["offset"].as_u64().unwrap_or(end);
+                failures = 0;
+                continue;
+            }
+            // The server knows better where we are (a retry after a lost reply).
+            Ok(r) if r.status == 409 && r.body["offset"].is_u64() => {
+                offset = field_u64(&r.body, "offset");
+                continue;
+            }
+            Ok(r) if !retryable(r.status) => {
+                return Err(format!("{}: {}", f.rel, r.error_message()))
+            }
+            _ => {}
+        }
+        failures += 1;
+        if failures > MAX_RETRIES {
+            return Err(format!("{}: the connection keeps failing", f.rel));
+        }
+        std::thread::sleep(backoff(failures));
+        if let Ok(s) = http.get(&format!("/api/uploads/{sid}/parts/{part}")) {
+            if s.ok() {
+                offset = field_u64(&s.body, "offset");
+            }
+        }
+    }
+    finish_part(http, sid, &part, &f.rel)
+}
+
+/// Safe to repeat: if an earlier attempt succeeded and only its reply was lost, the part is gone
+/// (404), which means it is done.
+fn finish_part(http: &Http, sid: &str, part: &str, rel: &str) -> Result<Sent, String> {
+    let mut failures = 0;
+    loop {
+        match http.post_json(
+            &format!("/api/uploads/{sid}/parts/{part}/finish"),
+            &json!({}),
+        ) {
+            Ok(r) if r.ok() => {
+                return Ok(Sent::Hash(r.body["file_hash"].as_str().map(str::to_owned)))
+            }
+            Ok(r) if r.status == 404 && failures > 0 => return Ok(Sent::Hash(None)),
+            Ok(r) if !retryable(r.status) => return Err(format!("{rel}: {}", r.error_message())),
+            _ => {}
+        }
+        failures += 1;
+        if failures > MAX_RETRIES {
+            return Err(format!("{rel}: could not finish the upload"));
+        }
+        std::thread::sleep(backoff(failures));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_read_naturally() {
+        assert_eq!(human(0), "0 B");
+        assert_eq!(human(1023), "1023 B");
+        assert_eq!(human(1024), "1.0 KB");
+        assert_eq!(human(5 * 1024 * 1024 + 512 * 1024), "5.5 MB");
+        assert_eq!(human(3 * 1024 * 1024 * 1024), "3.0 GB");
+    }
+
+    #[test]
+    fn retries_back_off_but_never_wait_long() {
+        let waits: Vec<_> = (1..10).map(|n| backoff(n).as_millis()).collect();
+        assert!(waits.windows(2).all(|w| w[0] <= w[1]));
+        assert_eq!(*waits.last().unwrap(), 15_000);
+        assert!(retryable(500) && retryable(503) && retryable(429) && retryable(408));
+        assert!(!retryable(400) && !retryable(404) && !retryable(409) && !retryable(422));
+    }
+}

@@ -120,7 +120,32 @@ stemma logout                                         # forget the token and rev
   or being removed signs every device out.
 * The client refuses plain `http://` to a host on the public internet (so your password and token never cross it in
   cleartext). LAN names, `*.local`, loopback and Tailscale addresses are fine; `--insecure` overrides.
-* Folder sync (`stemma link` / `watch`) builds on this and is next on the [build plan](docs/BUILD_PLAN.md).
+* To sync a folder, see the next section.
+
+## Syncing a folder from your computer
+
+Point a folder (the whole thing, or just one subfolder) at a project and send it up without the web UI:
+
+```sh
+stemma login https://files.example.com --user sam
+stemma link MYMusic --dir ~/Music/SCOTTY_MUSIC/MYMusic --create    # --create makes the project if it is new
+stemma sync                                                        # sends what changed; run it whenever you like
+stemma links                                                       # what is linked
+stemma unlink MYMusic                                              # stop syncing (nothing is deleted anywhere)
+```
+
+* Each computer syncs to **its own line** (`<you>@<computer>`), so two machines never fight over `main`; you review and merge
+  from the web UI. If the project's `main` already has your files, the first sync costs nothing.
+* Only changes travel. Unchanged files are recognised by content (a rename sends no bytes) and a hash cache makes a re-sync of a
+  large folder near-instant. Big files go up in resumable pieces.
+* **Syncing never changes or deletes anything on your computer.** It reads the folder and makes a new version that is exactly
+  what is in it. Old versions keep deleted files.
+* Safety checks: a folder that suddenly has far fewer files (an unplugged drive, a wrong path) is refused unless you pass
+  `--force`; a file that changes while it is being sent aborts that round; and if the line was changed on the server since your
+  last sync, your work is saved on a new line (`...-diverged-<id>`) instead of overwriting theirs.
+* Skipped with a warning (never renamed): symlinks, names Windows can't have, non-UTF-8 names. Junk (`.DS_Store`, `Backup/`, ...)
+  is ignored. Empty folders aren't recorded yet.
+* Only uploading is implemented so far; downloading changes back down is the next milestone.
 
 ## Running the server
 

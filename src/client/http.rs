@@ -36,7 +36,10 @@ impl Http {
     pub fn new(server: &ServerUrl, token: Option<String>) -> Self {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(30)))
+            // No overall cap: a multi-GB file takes as long as it takes. The server answering a
+            // finished upload can itself take minutes (it hashes and stores the whole file).
+            .timeout_connect(Some(Duration::from_secs(15)))
+            .timeout_recv_response(Some(Duration::from_secs(30 * 60)))
             .user_agent(format!("stemma/{}", env!("CARGO_PKG_VERSION")))
             .build()
             .into();
@@ -71,6 +74,30 @@ impl Http {
         finish(req.call(), &self.base)
     }
 
+    /// PUT a whole file as the request body (streamed from disk, never held in memory).
+    pub fn put_file(&self, path: &str, file: &std::fs::File) -> Result<Reply, String> {
+        let mut req = self
+            .agent
+            .put(self.url(path))
+            .content_type("application/octet-stream");
+        if let Some(a) = self.auth() {
+            req = req.header("authorization", a);
+        }
+        finish(req.send(file), &self.base)
+    }
+
+    /// PATCH a slice of a file (one piece of a resumable upload).
+    pub fn patch_bytes(&self, path: &str, bytes: &[u8]) -> Result<Reply, String> {
+        let mut req = self
+            .agent
+            .patch(self.url(path))
+            .content_type("application/octet-stream");
+        if let Some(a) = self.auth() {
+            req = req.header("authorization", a);
+        }
+        finish(req.send(bytes), &self.base)
+    }
+
     pub fn post_json(&self, path: &str, body: &Value) -> Result<Reply, String> {
         let mut req = self.agent.post(self.url(path));
         if let Some(a) = self.auth() {
@@ -97,4 +124,31 @@ fn finish(
         retry_after,
         body,
     })
+}
+
+/// Percent-encodes a value for use in a URL path segment or query value.
+pub fn enc(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::enc;
+
+    #[test]
+    fn encodes_everything_but_unreserved_characters() {
+        assert_eq!(enc("Song 1/final.wav"), "Song%201%2Ffinal.wav");
+        assert_eq!(enc("alex@laptop"), "alex%40laptop");
+        assert_eq!(enc("a-b_c.d~e"), "a-b_c.d~e");
+        assert_eq!(enc("日本"), "%E6%97%A5%E6%9C%AC");
+        assert_eq!(enc("?&=#%"), "%3F%26%3D%23%25");
+    }
 }

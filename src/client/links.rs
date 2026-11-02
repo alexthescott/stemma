@@ -1,0 +1,156 @@
+//! Which local folders are linked to which project on which server.
+//!
+//! Link state lives in the user's config directory, never inside the music folder, so it can't
+//! end up in a version and can't be broken by the folder being moved or synced elsewhere.
+
+use super::creds;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+const FILE: &str = "links.toml";
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    /// Absolute path of the local folder.
+    pub dir: String,
+    /// Server base URL, as keyed in the credentials file.
+    pub server: String,
+    pub project: String,
+    /// The line this folder syncs to (by default one per device, e.g. `alex@laptop`).
+    pub line: String,
+    /// The version this folder last matched on the server. A different head on the line later
+    /// means someone else changed it, and the next sync branches instead of overwriting.
+    #[serde(default)]
+    pub last_synced: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Default, Debug, PartialEq, Eq)]
+pub struct Links {
+    #[serde(default)]
+    pub links: Vec<Link>,
+}
+
+pub fn load(dir: &Path) -> Result<Links, String> {
+    let path = dir.join(FILE);
+    match std::fs::read_to_string(&path) {
+        Ok(t) => toml::from_str(&t).map_err(|e| format!("{} is not valid: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Links::default()),
+        Err(e) => Err(format!("cannot read {}: {e}", path.display())),
+    }
+}
+
+pub fn save(dir: &Path, links: &Links) -> Result<(), String> {
+    let text = toml::to_string_pretty(links).map_err(|e| e.to_string())?;
+    creds::write_private(dir, FILE, &text)
+}
+
+/// A short stable id for a folder, used to name its cache and lock files.
+pub fn link_id(dir: &str) -> String {
+    blake3::hash(dir.as_bytes()).to_hex()[..16].to_owned()
+}
+
+/// True when one folder is the same as, or inside, the other.
+pub fn overlaps(a: &Path, b: &Path) -> bool {
+    a.starts_with(b) || b.starts_with(a)
+}
+
+impl Links {
+    /// Adds a link, refusing a folder that is already linked or that nests with a linked one
+    /// (two links covering the same files would fight each other).
+    pub fn add(&mut self, link: Link) -> Result<(), String> {
+        let new = PathBuf::from(&link.dir);
+        for l in &self.links {
+            let old = Path::new(&l.dir);
+            if old == new {
+                return Err(format!(
+                    "{} is already linked to {:?} on {}; unlink it first",
+                    l.dir, l.project, l.server
+                ));
+            }
+            if overlaps(old, &new) {
+                return Err(format!(
+                    "{} overlaps {}, which is already linked to {:?}; linked folders may not contain each other",
+                    link.dir, l.dir, l.project
+                ));
+            }
+        }
+        self.links.push(link);
+        Ok(())
+    }
+
+    /// Links matching a folder path or a project name.
+    pub fn select(&self, what: &str) -> Vec<usize> {
+        let as_path = std::fs::canonicalize(what).ok();
+        self.links
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| {
+                l.project == what
+                    || l.dir == what
+                    || as_path.as_deref().is_some_and(|p| p == Path::new(&l.dir))
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link(dir: &str, project: &str) -> Link {
+        Link {
+            dir: dir.into(),
+            server: "http://stemma.local:8090".into(),
+            project: project.into(),
+            line: "alex@laptop".into(),
+            last_synced: None,
+        }
+    }
+
+    #[test]
+    fn overlapping_folders_cannot_both_be_linked() {
+        let mut l = Links::default();
+        l.add(link("/music/SCOTTY", "scotty")).unwrap();
+        assert!(l
+            .add(link("/music/SCOTTY", "again"))
+            .unwrap_err()
+            .contains("already linked"));
+        assert!(l
+            .add(link("/music/SCOTTY/MYMusic", "sub"))
+            .unwrap_err()
+            .contains("overlaps"));
+        assert!(l
+            .add(link("/music", "parent"))
+            .unwrap_err()
+            .contains("overlaps"));
+        // A sibling whose name merely starts the same is fine (path components, not prefixes).
+        l.add(link("/music/SCOTTY2", "sibling")).unwrap();
+        assert_eq!(l.links.len(), 2);
+    }
+
+    #[test]
+    fn selecting_by_project_or_folder() {
+        let mut l = Links::default();
+        l.add(link("/a/one", "p1")).unwrap();
+        l.add(link("/b/two", "p2")).unwrap();
+        assert_eq!(l.select("p2"), vec![1]);
+        assert_eq!(l.select("/a/one"), vec![0]);
+        assert!(l.select("nothing").is_empty());
+    }
+
+    #[test]
+    fn round_trips_and_ids_are_stable() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(load(dir.path()).unwrap(), Links::default());
+        let mut l = Links::default();
+        let mut one = link("/a/one", "p1");
+        one.last_synced = Some("ab".repeat(32));
+        l.add(one).unwrap();
+        save(dir.path(), &l).unwrap();
+        assert_eq!(load(dir.path()).unwrap(), l);
+        assert_eq!(link_id("/a/one"), link_id("/a/one"));
+        assert_ne!(link_id("/a/one"), link_id("/a/two"));
+        assert_eq!(link_id("/a/one").len(), 16);
+    }
+}

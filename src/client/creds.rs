@@ -68,16 +68,21 @@ fn warn_if_shared(path: &Path) {
 fn warn_if_shared(_path: &Path) {}
 
 pub fn save(dir: &Path, creds: &Credentials) -> Result<(), String> {
+    let text = toml::to_string_pretty(creds).map_err(|e| e.to_string())?;
+    write_private(dir, FILE, &text)
+}
+
+/// Writes `dir/name` atomically (temp file, fsync, rename) with owner-only permissions.
+pub fn write_private(dir: &Path, name: &str, text: &str) -> Result<(), String> {
     let io = |what: &str, e: std::io::Error| format!("{what}: {e}");
     create_private_dir(dir).map_err(|e| io("cannot create the config directory", e))?;
-    let text = toml::to_string_pretty(creds).map_err(|e| e.to_string())?;
-    let tmp = dir.join(format!("{FILE}.tmp"));
-    let mut file = private_file(&tmp).map_err(|e| io("cannot write credentials", e))?;
+    let tmp = dir.join(format!("{name}.tmp"));
+    let mut file = private_file(&tmp).map_err(|e| io(&format!("cannot write {name}"), e))?;
     file.write_all(text.as_bytes())
         .and_then(|()| file.sync_all())
-        .map_err(|e| io("cannot write credentials", e))?;
+        .map_err(|e| io(&format!("cannot write {name}"), e))?;
     drop(file);
-    std::fs::rename(&tmp, dir.join(FILE)).map_err(|e| io("cannot save credentials", e))
+    std::fs::rename(&tmp, dir.join(name)).map_err(|e| io(&format!("cannot save {name}"), e))
 }
 
 #[cfg(unix)]

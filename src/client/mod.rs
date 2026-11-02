@@ -4,9 +4,12 @@
 pub mod creds;
 pub mod host;
 pub mod http;
+pub mod links;
+pub mod scan;
+pub mod sync;
 
 use host::{check_transport, parse_server_url, ServerUrl};
-use http::Http;
+use http::{enc, Http};
 use serde_json::json;
 use std::error::Error;
 use std::io::{BufRead, Write};
@@ -214,5 +217,219 @@ pub fn whoami(url: Option<&str>, dir: &Path) -> CliResult {
         .and_then(|v| v.as_str())
         .unwrap_or("?");
     println!("{name} ({role}) at {}", server.base);
+    Ok(())
+}
+
+/// What `stemma link` was asked to do.
+pub struct LinkRequest {
+    pub project: String,
+    pub dir: std::path::PathBuf,
+    pub server: Option<String>,
+    pub line: Option<String>,
+    pub create: bool,
+}
+
+fn not_signed_in_hint(server: &ServerUrl) -> String {
+    format!(
+        "the token for {} is no longer valid; run: stemma login {}",
+        server.base, server.base
+    )
+}
+
+/// Ties a local folder to a project on a server. Nothing is uploaded until `stemma sync`.
+pub fn link(req: LinkRequest, dir: &Path) -> CliResult {
+    let creds = creds::load(dir)?;
+    let (server, entry) = pick_server(&creds, req.server.as_deref())?;
+    let folder = std::fs::canonicalize(&req.dir)
+        .map_err(|e| format!("cannot use {}: {e}", req.dir.display()))?;
+    if !folder.is_dir() {
+        return Err(format!("{} is not a folder", folder.display()).into());
+    }
+    let folder_str = folder
+        .to_str()
+        .ok_or("the folder's path is not valid UTF-8")?
+        .to_owned();
+    let line = req
+        .line
+        .unwrap_or_else(|| format!("{}@{}", entry.user, entry.device));
+    if line.trim().is_empty() || line.chars().any(char::is_control) {
+        return Err("the line name must be non-empty with no control characters".into());
+    }
+
+    let http = Http::new(&server, Some(entry.token.clone()));
+    let url = format!("/api/projects/{}", enc(&req.project));
+    let mut detail = http.get(&url)?;
+    if detail.status == 401 {
+        return Err(not_signed_in_hint(&server).into());
+    }
+    if detail.status == 404 {
+        if !req.create {
+            return Err(format!(
+                "there is no project {:?} on {} (or you can't see it). Add --create to make it.",
+                req.project, server.base
+            )
+            .into());
+        }
+        let made = http.post_json("/api/projects", &json!({ "name": req.project }))?;
+        if !made.ok() {
+            return Err(made.error_message().into());
+        }
+        println!("Created project {:?} on {}.", req.project, server.base);
+        detail = http.get(&url)?;
+    }
+    if !detail.ok() {
+        return Err(detail.error_message().into());
+    }
+    let access = detail.body["access"].as_str().unwrap_or("");
+    if access != "editor" && access != "owner" {
+        return Err(format!(
+            "you only have view access to {:?}; ask its owner for editor access to sync a folder up",
+            req.project
+        )
+        .into());
+    }
+
+    let mut all = links::load(dir)?;
+    all.add(links::Link {
+        dir: folder_str.clone(),
+        server: server.base.clone(),
+        project: req.project.clone(),
+        line: line.clone(),
+        last_synced: None,
+    })?;
+    links::save(dir, &all)?;
+    println!(
+        "Linked {folder_str}\n  -> {:?} on {} (line {line:?}).\nRun `stemma sync` to send it up. Nothing on this computer is ever changed or deleted by syncing.",
+        req.project, server.base
+    );
+    Ok(())
+}
+
+pub fn list_links(dir: &Path) -> CliResult {
+    let all = links::load(dir)?;
+    if all.links.is_empty() {
+        println!("No folders are linked. Use: stemma link <project> --dir <folder>");
+    }
+    for l in &all.links {
+        let synced = l
+            .last_synced
+            .as_deref()
+            .map_or("never synced".to_owned(), |h| {
+                format!("last synced version {}", &h[..h.len().min(12)])
+            });
+        println!(
+            "{}\n  -> {:?} on {} (line {:?}), {synced}",
+            l.dir, l.project, l.server, l.line
+        );
+    }
+    Ok(())
+}
+
+pub fn unlink(target: &str, dir: &Path) -> CliResult {
+    let mut all = links::load(dir)?;
+    let hits = all.select(target);
+    match hits.len() {
+        0 => {
+            return Err(format!(
+                "no linked folder or project matches {target:?}; see: stemma links"
+            )
+            .into())
+        }
+        1 => {}
+        _ => {
+            let list: Vec<_> = hits.iter().map(|&i| all.links[i].dir.as_str()).collect();
+            return Err(format!(
+                "{target:?} matches several folders ({}); give the folder path",
+                list.join(", ")
+            )
+            .into());
+        }
+    }
+    let gone = all.links.remove(hits[0]);
+    links::save(dir, &all)?;
+    let id = links::link_id(&gone.dir);
+    let _ = std::fs::remove_file(dir.join(format!("cache-{id}.json")));
+    let _ = std::fs::remove_file(dir.join(format!("link-{id}.lock")));
+    println!(
+        "Unlinked {}. Nothing was deleted: the folder and everything already on the server stay as they are.",
+        gone.dir
+    );
+    Ok(())
+}
+
+fn print_report(link: &links::Link, r: &sync::Report) {
+    for w in &r.warnings {
+        eprintln!("warning: {w}");
+    }
+    if r.up_to_date {
+        println!(
+            "Up to date: {} ({} file{}, nothing to send)",
+            link.dir,
+            r.files,
+            if r.files == 1 { "" } else { "s" }
+        );
+    } else {
+        println!(
+            "Synced {} -> {:?}/{}: {} new, {} changed, {} removed; sent {} file{} ({}), {} already on the server.",
+            link.dir,
+            link.project,
+            r.line,
+            r.added,
+            r.modified,
+            r.removed,
+            r.uploaded_files,
+            if r.uploaded_files == 1 { "" } else { "s" },
+            sync::human_bytes(r.uploaded_bytes),
+            sync::human_bytes(r.reused_bytes),
+        );
+    }
+    if r.branched {
+        println!(
+            "Note: the line had changed on the server since the last sync, so nothing was overwritten. \
+             This folder now follows its own line {:?}; merge it from the web UI when you want it in.",
+            r.line
+        );
+    }
+}
+
+/// Syncs the named link (folder or project), or every link if none is named.
+pub fn sync_links(target: Option<&str>, force: bool, dir: &Path) -> CliResult {
+    let mut all = links::load(dir)?;
+    let picked: Vec<usize> = match target {
+        Some(t) => {
+            let hits = all.select(t);
+            if hits.is_empty() {
+                return Err(format!(
+                    "no linked folder or project matches {t:?}; see: stemma links"
+                )
+                .into());
+            }
+            hits
+        }
+        None => (0..all.links.len()).collect(),
+    };
+    if picked.is_empty() {
+        return Err("no folders are linked; use: stemma link <project> --dir <folder>".into());
+    }
+    let mut failed = 0;
+    for &i in &picked {
+        let opts = sync::Options {
+            force,
+            quiet: false,
+        };
+        match sync::sync_once(&mut all.links[i], dir, &opts) {
+            Ok(report) => {
+                print_report(&all.links[i], &report);
+                links::save(dir, &all)?;
+            }
+            Err(e) => {
+                failed += 1;
+                eprintln!("error: {}: {e}", all.links[i].dir);
+            }
+        }
+    }
+    if failed > 0 {
+        return Err(format!("{failed} of {} syncs failed", picked.len()).into());
+    }
     Ok(())
 }
