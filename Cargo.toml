@@ -1,0 +1,8 @@
+[package]
+name = "stemma"
+version = "0.1.0"
+edition = "2021"
+description = "Self-hostable collaborative file hub for creatives, with versioning and cheap forks"
+publish = false
+
+[dependencies]
