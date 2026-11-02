@@ -20,10 +20,11 @@ use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{self, BufReader, Read};
 use std::path::Path as FsPath;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
@@ -40,6 +41,41 @@ struct Staged {
     chunks: Vec<Hash>,
 }
 
+/// A big file being uploaded in pieces. Lives in `tmp/`; the file is removed when the
+/// last reference goes away (upload committed, cancelled, expired, or server restarted).
+struct PartFile {
+    file: std::path::PathBuf,
+    /// Normalized project path this will become.
+    path: String,
+    declared: u64,
+    len: AtomicU64,
+    busy: AtomicBool,
+}
+
+impl Drop for PartFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.file);
+    }
+}
+
+/// Only one request at a time may append to a part.
+struct PartGuard(Arc<PartFile>);
+
+impl PartGuard {
+    fn acquire(part: &Arc<PartFile>) -> Option<Self> {
+        part.busy
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| Self(part.clone()))
+    }
+}
+
+impl Drop for PartGuard {
+    fn drop(&mut self) {
+        self.0.busy.store(false, Ordering::Release);
+    }
+}
+
 #[derive(Clone)]
 pub struct Upload {
     user_id: i64,
@@ -51,6 +87,7 @@ pub struct Upload {
     warnings: Vec<String>,
     skipped: usize,
     stripped_root: Option<String>,
+    parts: HashMap<String, Arc<PartFile>>,
     created: Instant,
 }
 
@@ -361,6 +398,7 @@ pub async fn create(
             warnings: Vec::new(),
             skipped: 0,
             stripped_root: None,
+            parts: HashMap::new(),
             created: Instant::now(),
         },
     );
@@ -720,5 +758,240 @@ pub async fn commit(
             "unchanged": diff.unchanged,
         }))
         .into_response()),
+    }
+}
+
+// ---- resumable uploads: a big file arrives in pieces and survives dropped connections ----
+
+#[derive(Deserialize)]
+pub struct PartInit {
+    path: String,
+    size: u64,
+}
+
+pub async fn part_create(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(id): Path<String>,
+    Json(body): Json<PartInit>,
+) -> ApiResult<Json<Value>> {
+    let rules = with_upload(&state, &id, sess.user_id, |u| Ok(u.rules.clone()))?;
+    match classify(&rules, &body.path) {
+        Verdict::Ignored => {
+            with_upload(&state, &id, sess.user_id, |u| {
+                u.skipped += 1;
+                Ok(())
+            })?;
+            Ok(Json(json!({ "skipped": true })))
+        }
+        Verdict::Bad(msg) => {
+            let m = msg.clone();
+            with_upload(&state, &id, sess.user_id, move |u| {
+                u.problems.push(m);
+                Ok(())
+            })?;
+            Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, msg))
+        }
+        Verdict::Keep(path) => {
+            let part_id = super::session::generate_token()[..24].to_owned();
+            let file = state.0.tmp_dir.join(format!("up-{part_id}.part"));
+            File::create(&file).map_err(ApiError::internal)?;
+            let part = Arc::new(PartFile {
+                file,
+                path: path.clone(),
+                declared: body.size,
+                len: AtomicU64::new(0),
+                busy: AtomicBool::new(false),
+            });
+            let pid = part_id.clone();
+            with_upload(&state, &id, sess.user_id, move |u| {
+                if u.parts.len() >= 64 {
+                    return Err(ApiError::bad_request(
+                        "too many unfinished files in this upload",
+                    ));
+                }
+                u.parts.insert(pid, part);
+                Ok(())
+            })?;
+            Ok(Json(json!({ "part": part_id, "offset": 0, "path": path })))
+        }
+    }
+}
+
+fn find_part(state: &AppState, id: &str, user: i64, part: &str) -> ApiResult<Arc<PartFile>> {
+    with_upload(state, id, user, |u| {
+        u.parts
+            .get(part)
+            .cloned()
+            .ok_or_else(|| ApiError::not_found("no such partial upload"))
+    })
+}
+
+pub async fn part_status(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path((id, part)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    let p = find_part(&state, &id, sess.user_id, &part)?;
+    Ok(Json(
+        json!({ "offset": p.len.load(Ordering::Acquire), "size": p.declared }),
+    ))
+}
+
+#[derive(Deserialize)]
+pub struct AppendParams {
+    offset: u64,
+}
+
+fn out_of_step(offset: u64, message: &str) -> Response {
+    (
+        StatusCode::CONFLICT,
+        Json(json!({ "error": message, "offset": offset })),
+    )
+        .into_response()
+}
+
+/// Appends the request body at `offset`. If the client's idea of the offset is stale
+/// (a retry after a dropped connection), the answer says where to resume from.
+pub async fn part_append(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path((id, part)): Path<(String, String)>,
+    Query(q): Query<AppendParams>,
+    req: Request,
+) -> ApiResult<Response> {
+    let p = find_part(&state, &id, sess.user_id, &part)?;
+    let Some(_guard) = PartGuard::acquire(&p) else {
+        return Ok(out_of_step(
+            p.len.load(Ordering::Acquire),
+            "another request is still writing this file",
+        ));
+    };
+    let start = p.len.load(Ordering::Acquire);
+    if q.offset != start {
+        return Ok(out_of_step(
+            start,
+            "offset does not match what the server has",
+        ));
+    }
+
+    let (tx, rx) = mpsc::channel::<Bytes>(4);
+    let part_file = p.clone();
+    let worker = tokio::task::spawn_blocking(move || -> io::Result<u64> {
+        let mut f = OpenOptions::new().append(true).open(&part_file.file)?;
+        let mut reader = ChannelReader {
+            rx,
+            cur: Bytes::new(),
+        };
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut written = 0u64;
+        loop {
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            if start + written + n as u64 > part_file.declared {
+                // Undo this request's bytes so a corrected retry starts clean.
+                f.set_len(start)?;
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "more data than the declared file size",
+                ));
+            }
+            io::Write::write_all(&mut f, &buf[..n])?;
+            written += n as u64;
+        }
+        Ok(written)
+    });
+    let pumped = pump(req.into_body(), tx).await;
+    let written = worker.await.map_err(ApiError::internal)?;
+    let written = match written {
+        Ok(n) => n,
+        Err(e) if e.kind() == io::ErrorKind::InvalidData => {
+            return Err(ApiError::bad_request(e.to_string()))
+        }
+        Err(e) if e.kind() == io::ErrorKind::StorageFull => {
+            return Err(ApiError::new(
+                StatusCode::INSUFFICIENT_STORAGE,
+                "the server's disk is full",
+            ))
+        }
+        Err(e) => return Err(ApiError::internal(e)),
+    };
+    if let Err(e) = pumped {
+        // The connection dropped mid-request: keep what arrived, tell nobody (nobody is listening).
+        p.len.fetch_add(written, Ordering::AcqRel);
+        return Err(e);
+    }
+    let new_len = p.len.fetch_add(written, Ordering::AcqRel) + written;
+    Ok(Json(json!({ "offset": new_len })).into_response())
+}
+
+pub async fn part_finish(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path((id, part)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    let p = find_part(&state, &id, sess.user_id, &part)?;
+    let Some(_guard) = PartGuard::acquire(&p) else {
+        return Ok(out_of_step(
+            p.len.load(Ordering::Acquire),
+            "another request is still writing this file",
+        ));
+    };
+    let have = p.len.load(Ordering::Acquire);
+    if have != p.declared {
+        return Ok(out_of_step(have, "the file is not complete yet"));
+    }
+    let st = state.clone();
+    let part_file = p.clone();
+    let rec = tokio::task::spawn_blocking(move || {
+        let f = File::open(&part_file.file).map_err(ApiError::internal)?;
+        ingest_reader(st.blobs(), BufReader::new(f)).map_err(ApiError::from)
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(|e: ApiError| e)?;
+    let staged = Staged {
+        size: rec.size,
+        file_hash: rec.file_hash,
+        chunks: rec.chunks,
+    };
+    let (path, size) = (p.path.clone(), staged.size);
+    with_upload(&state, &id, sess.user_id, move |u| {
+        if u.files.len() >= MAX_FILES_PER_UPLOAD && !u.files.contains_key(&path) {
+            return Err(ApiError::bad_request("too many files in one upload"));
+        }
+        u.files.insert(path.clone(), staged);
+        u.parts.remove(&part); // the temp file goes with the last reference
+        Ok(())
+    })?;
+    Ok(Json(json!({ "path": p.path, "size": size })).into_response())
+}
+
+pub async fn part_abort(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path((id, part)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    with_upload(&state, &id, sess.user_id, |u| {
+        u.parts.remove(&part);
+        Ok(())
+    })?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Temp files from uploads that were in flight when the server last stopped. Sessions
+/// live in memory only, so nothing can still refer to them.
+pub fn clean_stale_temp_files(tmp: &FsPath) {
+    let Ok(entries) = std::fs::read_dir(tmp) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("up-") || name.starts_with("upload-") || name.starts_with("pv-") {
+            let _ = std::fs::remove_file(e.path());
+        }
     }
 }

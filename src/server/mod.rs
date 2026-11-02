@@ -52,6 +52,7 @@ struct Inner {
 
 impl AppState {
     pub fn new(dd: &DataDir, opts: ServeOptions) -> Result<Self, RepoError> {
+        upload::clean_stale_temp_files(&dd.tmp_dir());
         let repo = Arc::new(Mutex::new(Repo::open(dd)?));
         let blobs = Arc::new(
             LooseFileStore::new(dd.objects_dir(), dd.tmp_dir())
@@ -148,6 +149,10 @@ pub fn router(state: AppState) -> Router {
     let streaming = Router::new()
         .route("/api/uploads/{id}/file", put(upload::put_file))
         .route("/api/uploads/{id}/zip", post(upload::zip))
+        .route(
+            "/api/uploads/{id}/parts/{part}",
+            axum::routing::patch(upload::part_append),
+        )
         .layer(DefaultBodyLimit::disable());
     let private = Router::new()
         .merge(streaming)
@@ -157,6 +162,15 @@ pub fn router(state: AppState) -> Router {
             get(upload::summary).delete(upload::abort),
         )
         .route("/api/uploads/{id}/commit", post(upload::commit))
+        .route("/api/uploads/{id}/parts", post(upload::part_create))
+        .route(
+            "/api/uploads/{id}/parts/{part}",
+            get(upload::part_status).delete(upload::part_abort),
+        )
+        .route(
+            "/api/uploads/{id}/parts/{part}/finish",
+            post(upload::part_finish),
+        )
         .route("/api/me", get(me))
         .route("/api/logout", post(logout))
         .route("/api/me/password", post(accounts::change_password))

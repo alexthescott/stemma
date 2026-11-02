@@ -678,3 +678,355 @@ async fn uploading_to_a_specific_line_leaves_main_alone() {
         .json();
     assert!(alt_tree["entries"].to_string().contains("alt-only.txt"));
 }
+
+// ---- M15: resumable (piecewise) uploads ----
+
+impl Ctx {
+    async fn part_create(&self, id: &str, path: &str, size: usize) -> Reply {
+        post(
+            &self.e.app,
+            &format!("/api/uploads/{id}/parts"),
+            &self.tok,
+            &self.csrf,
+            json!({"path": path, "size": size}),
+        )
+        .await
+    }
+
+    async fn part_patch(&self, id: &str, part: &str, offset: u64, data: &[u8]) -> Reply {
+        send(
+            &self.e.app,
+            Method::PATCH,
+            &format!("/api/uploads/{id}/parts/{part}?offset={offset}"),
+            Req {
+                cookie: Some(&self.tok),
+                csrf: Some(&self.csrf),
+                raw: Some(data.to_vec()),
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    async fn part_status(&self, id: &str, part: &str) -> Reply {
+        get(
+            &self.e.app,
+            &format!("/api/uploads/{id}/parts/{part}"),
+            &self.tok,
+        )
+        .await
+    }
+
+    async fn part_finish(&self, id: &str, part: &str) -> Reply {
+        post(
+            &self.e.app,
+            &format!("/api/uploads/{id}/parts/{part}/finish"),
+            &self.tok,
+            &self.csrf,
+            json!({}),
+        )
+        .await
+    }
+
+    fn part_files(&self) -> usize {
+        std::fs::read_dir(self.e.dd.tmp_dir())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with("up-"))
+            .count()
+    }
+}
+
+async fn new_part(c: &Ctx, id: &str, path: &str, size: usize) -> String {
+    let r = c.part_create(id, path, size).await;
+    assert_eq!(
+        r.status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+    assert_eq!(r.json()["offset"], 0);
+    r.json()["part"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn upload_in_pieces_is_byte_exact_and_commits() {
+    let c = ctx(|r| {
+        r.create_project("p").unwrap();
+    })
+    .await;
+    let id = c.create("p").await;
+    let data = pseudo_random(5 * 1024 * 1024 + 321, 11);
+    let part = new_part(&c, &id, "Bounces/big.wav", data.len()).await;
+
+    let mut offset = 0usize;
+    for piece in data.chunks(1_500_000) {
+        let r = c.part_patch(&id, &part, offset as u64, piece).await;
+        assert_eq!(
+            r.status,
+            StatusCode::OK,
+            "{}",
+            String::from_utf8_lossy(&r.body)
+        );
+        offset += piece.len();
+        assert_eq!(r.json()["offset"], offset);
+    }
+    assert_eq!(c.part_status(&id, &part).await.json()["offset"], data.len());
+    assert_eq!(c.part_files(), 1);
+
+    let done = c.part_finish(&id, &part).await;
+    assert_eq!(
+        done.status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&done.body)
+    );
+    assert_eq!(done.json()["size"], data.len());
+    assert_eq!(
+        c.part_files(),
+        0,
+        "the temp file is gone once the file is staged"
+    );
+
+    assert_eq!(
+        c.commit(&id, "big one", "replace").await.status,
+        StatusCode::OK
+    );
+    assert!(
+        c.download("p", "Bounces/big.wav").await == data,
+        "content differs"
+    );
+    // Finishing twice isn't possible.
+    assert_eq!(
+        c.part_finish(&id, &part).await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn a_stale_offset_tells_the_client_where_to_resume() {
+    let c = ctx(|r| {
+        r.create_project("p").unwrap();
+    })
+    .await;
+    let id = c.create("p").await;
+    let data = pseudo_random(3_000_000, 4);
+    let part = new_part(&c, &id, "a.bin", data.len()).await;
+    assert_eq!(
+        c.part_patch(&id, &part, 0, &data[..1_000_000]).await.status,
+        StatusCode::OK
+    );
+
+    // The connection "dropped" and the client retries the first piece: the server says where it is.
+    let retry = c.part_patch(&id, &part, 0, &data[..1_000_000]).await;
+    assert_eq!(retry.status, StatusCode::CONFLICT);
+    assert_eq!(retry.json()["offset"], 1_000_000);
+    let ahead = c
+        .part_patch(&id, &part, 2_000_000, &data[2_000_000..])
+        .await;
+    assert_eq!(ahead.status, StatusCode::CONFLICT, "can't skip ahead");
+    assert_eq!(ahead.json()["offset"], 1_000_000);
+
+    // Resume from the reported offset and finish.
+    assert_eq!(
+        c.part_patch(&id, &part, 1_000_000, &data[1_000_000..])
+            .await
+            .status,
+        StatusCode::OK
+    );
+    assert_eq!(c.part_finish(&id, &part).await.status, StatusCode::OK);
+    c.commit(&id, "x", "replace").await;
+    assert!(c.download("p", "a.bin").await == data);
+}
+
+#[tokio::test]
+async fn pieces_cannot_exceed_the_declared_size_and_incomplete_files_cannot_finish() {
+    let c = ctx(|r| {
+        r.create_project("p").unwrap();
+    })
+    .await;
+    let id = c.create("p").await;
+    let part = new_part(&c, &id, "a.bin", 100).await;
+    assert_eq!(
+        c.part_patch(&id, &part, 0, &[1u8; 60]).await.status,
+        StatusCode::OK
+    );
+
+    let too_much = c.part_patch(&id, &part, 60, &[2u8; 60]).await;
+    assert_eq!(too_much.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        c.part_status(&id, &part).await.json()["offset"],
+        60,
+        "the rejected bytes were rolled back"
+    );
+
+    let early = c.part_finish(&id, &part).await;
+    assert_eq!(early.status, StatusCode::CONFLICT);
+    assert_eq!(early.json()["offset"], 60);
+
+    assert_eq!(
+        c.part_patch(&id, &part, 60, &[3u8; 40]).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(c.part_finish(&id, &part).await.status, StatusCode::OK);
+    c.commit(&id, "x", "replace").await;
+    let mut want = vec![1u8; 60];
+    want.extend([3u8; 40]);
+    assert_eq!(c.download("p", "a.bin").await, want);
+}
+
+#[tokio::test]
+async fn pieces_follow_the_same_path_rules_as_other_uploads() {
+    let c = ctx(|r| {
+        r.create_project("p").unwrap();
+    })
+    .await;
+    let id = c.create("p").await;
+    let ignored = c.part_create(&id, ".DS_Store", 10).await;
+    assert_eq!(ignored.status, StatusCode::OK);
+    assert_eq!(ignored.json()["skipped"], true);
+    for bad in ["../x.bin", "CON.wav", "a//b"] {
+        assert_eq!(
+            c.part_create(&id, bad, 10).await.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{bad}"
+        );
+    }
+    assert_eq!(c.part_files(), 0, "no temp file for refused paths");
+    let s = c.summary(&id, "merge").await;
+    assert_eq!(
+        (
+            s["skipped"].as_u64(),
+            s["problems"].as_array().unwrap().len()
+        ),
+        (Some(1), 3)
+    );
+}
+
+#[tokio::test]
+async fn temp_files_do_not_outlive_the_upload() {
+    let c = ctx(|r| {
+        r.create_project("p").unwrap();
+    })
+    .await;
+    // Aborting one piece removes its file.
+    let id = c.create("p").await;
+    let part = new_part(&c, &id, "a.bin", 50).await;
+    c.part_patch(&id, &part, 0, &[1u8; 10]).await;
+    assert_eq!(c.part_files(), 1);
+    let del = send(
+        &c.e.app,
+        Method::DELETE,
+        &format!("/api/uploads/{id}/parts/{part}"),
+        Req {
+            cookie: Some(&c.tok),
+            csrf: Some(&c.csrf),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(del.status, StatusCode::OK);
+    assert_eq!(c.part_files(), 0);
+
+    // Cancelling the whole upload removes pieces still in flight.
+    let p1 = new_part(&c, &id, "b.bin", 50).await;
+    let _p2 = new_part(&c, &id, "c.bin", 50).await;
+    c.part_patch(&id, &p1, 0, &[1u8; 10]).await;
+    assert_eq!(c.part_files(), 2);
+    let abort = send(
+        &c.e.app,
+        Method::DELETE,
+        &format!("/api/uploads/{id}"),
+        Req {
+            cookie: Some(&c.tok),
+            csrf: Some(&c.csrf),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(abort.status, StatusCode::OK);
+    assert_eq!(c.part_files(), 0);
+
+    // Committing without finishing a piece drops it too.
+    let id = c.create("p").await;
+    c.put(&id, "real.txt", b"x".to_vec()).await;
+    let _dangling = new_part(&c, &id, "never-finished.bin", 50).await;
+    assert_eq!(c.part_files(), 1);
+    assert_eq!(c.commit(&id, "x", "replace").await.status, StatusCode::OK);
+    assert_eq!(c.part_files(), 0);
+    assert_eq!(
+        c.tree_paths("p").await,
+        ["real.txt"],
+        "the unfinished file isn't in the version"
+    );
+}
+
+#[tokio::test]
+async fn stale_temp_files_are_swept_at_startup() {
+    let e = env();
+    let tmp = e.dd.tmp_dir();
+    for name in [
+        "up-abc.part",
+        "upload-xyz.zip",
+        "pv-123-0.png",
+        "keep-me.txt",
+    ] {
+        std::fs::write(tmp.join(name), b"x").unwrap();
+    }
+    let _again = super::AppState::new(&e.dd, super::ServeOptions::default()).unwrap();
+    let mut left: Vec<String> = std::fs::read_dir(&tmp)
+        .unwrap()
+        .map(|f| f.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["keep-me.txt"]);
+}
+
+#[tokio::test]
+async fn piece_endpoints_are_protected() {
+    let c = ctx(|r| {
+        r.create_project("p").unwrap();
+    })
+    .await;
+    let id = c.create("p").await;
+    let part = new_part(&c, &id, "a.bin", 10).await;
+
+    let no_csrf = send(
+        &c.e.app,
+        Method::PATCH,
+        &format!("/api/uploads/{id}/parts/{part}?offset=0"),
+        Req {
+            cookie: Some(&c.tok),
+            raw: Some(vec![1]),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(no_csrf.status, StatusCode::FORBIDDEN);
+    let anon = send(
+        &c.e.app,
+        Method::PATCH,
+        &format!("/api/uploads/{id}/parts/{part}?offset=0"),
+        Req {
+            raw: Some(vec![1]),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        c.part_status(&id, "nonexistent").await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        c.part_patch("0123456789abcdef0123456789abcdef", &part, 0, b"x")
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        c.part_status(&id, &part).await.json()["offset"],
+        0,
+        "nothing was written by the refused requests"
+    );
+}

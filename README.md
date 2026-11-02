@@ -67,6 +67,10 @@ Nothing changes until you press **Save version**:
    **Replace the whole version** (the new version is exactly what you uploaded; older versions keep the rest).
 4. Add an optional message and save. The new snapshot lands on the line you are viewing.
 
+Files of 32 MB or more upload in 8 MB pieces and **resume after a dropped connection** (the dialog shows
+"Connection problem, retrying"; the server tells the client where to carry on). A `.zip` is sent in one request, so very large
+zips are better unpacked first. Closing the page abandons an upload in progress; unfinished uploads expire after 12 hours.
+
 The same rules as `stemma snapshot` apply: junk files are skipped, the folder you dropped (or the one a zip was made
 from) is not part of the paths, and names that can't exist on every platform or that collide by case are listed and
 block saving until you rename them. Zips may be deflate-compressed; entries that try to escape the project

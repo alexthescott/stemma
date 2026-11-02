@@ -79,6 +79,11 @@ entry. Staged files are unreferenced objects (gc's grace period protects them) u
 staged files (replace) or overlays them on the line's head manifest (merge), re-validates every path, refuses a no-op, and
 calls the normal `Repo::commit`. Path rules are shared with folder ingest (`ingest::path`).
 
+Large files use a resumable variant: `POST .../parts` declares `{path, size}` and returns a part id; `PATCH .../parts/{id}?offset=N`
+appends the body at `N` (a mismatch answers `409 {offset}` so a retrying client learns where to resume; writes past the declared size are
+rolled back); `POST .../finish` verifies the length and chunks the finished file into the store. Pieces live in `tmp/up-*.part`, owned by
+reference-counted handles so they disappear with the session; leftovers from a crash are swept at startup.
+
 ## Previews
 
 Keyed by `(file content hash, kind)`: `thumb256`, `thumb1024`, `waveform`, `audio`. A request returns 200 (data), 202 (queued, poll), 424 (failed,

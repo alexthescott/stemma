@@ -75,7 +75,11 @@ export function sendFile(method, url, file, onProgress) {
       try { body = JSON.parse(xhr.responseText); } catch { /* not json */ }
       if (xhr.status === 401) { onUnauthorized(); reject(new ApiError(401, 'Please log in')); }
       else if (xhr.status >= 200 && xhr.status < 300) resolve(body);
-      else reject(new ApiError(xhr.status, body?.error || xhr.statusText));
+      else {
+        const err = new ApiError(xhr.status, body?.error || xhr.statusText);
+        err.body = body; // e.g. {offset} when a piece arrives out of step
+        reject(err);
+      }
     };
     xhr.onerror = () => reject(new ApiError(0, 'Network error during upload'));
     xhr.send(file);
@@ -91,6 +95,10 @@ export const uploadUrls = {
   summary: (id, mode) => `/api/uploads/${id}?${q({ mode })}`,
   commit: (id) => `/api/uploads/${id}/commit`,
   abort: (id) => `/api/uploads/${id}`,
+  parts: (id) => `/api/uploads/${id}/parts`,
+  part: (id, part, offset) => `/api/uploads/${id}/parts/${part}?offset=${offset}`,
+  partStatus: (id, part) => `/api/uploads/${id}/parts/${part}`,
+  partFinish: (id, part) => `/api/uploads/${id}/parts/${part}/finish`,
 };
 
 export const accountUrls = {

@@ -145,9 +145,9 @@ objects and `name@peer` lines locally; it never moves your own lines. Divergence
 - [x] Tests incl. diamond histories and `verify`/`gc` treating 2-parent snapshots correctly
 
 ### M15: Resumable uploads
-- [ ] Offset-based part upload (HEAD for the committed offset, append at offset), staged under `tmp/`, ingested on completion
-- [ ] Client retry with backoff and resume; stale partials cleaned up
-- [ ] Tests: interrupted upload resumes, wrong offset rejected, partials expire
+- [x] Offset-based part upload (HEAD for the committed offset, append at offset), staged under `tmp/`, ingested on completion
+- [x] Client retry with backoff and resume; stale partials cleaned up
+- [x] Tests: interrupted upload resumes, wrong offset rejected, partials expire
 
 ## Part B: sync between nodes
 

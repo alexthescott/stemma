@@ -3,6 +3,11 @@ import { h, clear, fmtBytes } from './dom.js';
 import { get, post, del, sendFile, uploadUrls, ApiError } from './api.js';
 
 const CONCURRENCY = 3;
+// Big files go up in pieces so a dropped connection resumes instead of starting over.
+const PIECE_SIZE = 8 * 1024 * 1024;
+const PIECE_THRESHOLD = 32 * 1024 * 1024;
+const MAX_RETRIES = 6;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- collecting what the user dropped or picked ----
 
@@ -226,7 +231,8 @@ export function openUploadDialog({ project, line, createFrom = null, onDone, ite
           tick([...inflight.values()].reduce((a, b) => a + b, 0), item.file.size);
         };
         try {
-          await sendFile('PUT', uploadUrls.file(id, item.path), item.file, report);
+          if (item.file.size >= PIECE_THRESHOLD) await uploadInPieces(id, item, report);
+          else await sendFile('PUT', uploadUrls.file(id, item.path), item.file, report);
         } catch (err) {
           // Name problems are shown in the summary; anything else is a failed transfer.
           if (!(err instanceof ApiError && err.status === 422)) state.failures.push(`${item.path}: ${err.message}`);
@@ -237,6 +243,49 @@ export function openUploadDialog({ project, line, createFrom = null, onDone, ite
       }
     };
     await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+  }
+
+  /** Appends the file piece by piece; after a failure asks the server how much it has and carries on. */
+  async function uploadInPieces(id, item, report) {
+    const size = item.file.size;
+    const created = await post(uploadUrls.parts(id), { path: item.path, size });
+    if (created.skipped) return;
+    const part = created.part;
+    let offset = created.offset;
+    let failures = 0;
+    while (offset < size && !aborted) {
+      const end = Math.min(size, offset + PIECE_SIZE);
+      try {
+        const r = await sendFile('PATCH', uploadUrls.part(id, part, offset), item.file.slice(offset, end), (loaded) => report(offset + loaded));
+        offset = r.offset;
+        failures = 0;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409 && typeof err.body?.offset === 'number') { offset = err.body.offset; continue; }
+        const retryable = !(err instanceof ApiError) || err.status === 0 || err.status >= 500 || err.status === 408 || err.status === 429;
+        if (!retryable || ++failures > MAX_RETRIES) throw err;
+        progressText.textContent = `Connection problem, retrying (${failures}/${MAX_RETRIES})\u2026`;
+        await sleep(Math.min(15000, 500 * 2 ** failures));
+        try { offset = (await get(uploadUrls.partStatus(id, part))).offset; } catch { /* the loop tries again */ }
+      }
+    }
+    if (!aborted) await finishPart(id, part);
+  }
+
+  /** Safe to repeat: if an earlier attempt succeeded and only its reply was lost, the part is gone (404) and that means done. */
+  async function finishPart(id, part) {
+    let failures = 0;
+    for (;;) {
+      try {
+        await post(uploadUrls.partFinish(id, part));
+        return;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404 && failures > 0) return;
+        const retryable = !(err instanceof ApiError) || err.status === 0 || err.status >= 500;
+        if (!retryable || ++failures > MAX_RETRIES) throw err;
+        progressText.textContent = `Connection problem, retrying (${failures}/${MAX_RETRIES})\u2026`;
+        await sleep(Math.min(15000, 500 * 2 ** failures));
+      }
+    }
   }
 
   async function refresh() {
