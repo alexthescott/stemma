@@ -11,4 +11,3 @@
 * `launchd` plist and `stemma install-service`.
 * Signed snapshots (ed25519) and Phase 2 sync over Tailscale/iroh.
 * Video poster frames and proxies.
-* ffprobe-based metadata (duration, sample rate, tags) in the file viewer.

@@ -981,6 +981,14 @@ async fn audio_waveform_and_proxy_end_to_end() {
     assert!(proxy.body.len() > 1000);
     assert_eq!(&proxy.body[4..8], b"ftyp", "valid MP4 container");
 
+    if MediaTools::detect().ffprobe.is_some() {
+        let meta = settled(&e.app, &preview_url("stems%2Ftone.wav", "meta"), &tok).await;
+        assert_eq!(meta.status, StatusCode::OK);
+        let m = meta.json();
+        assert!((m["duration"].as_f64().unwrap() - 3.0).abs() < 0.1);
+        assert!(m["sample_rate"].as_f64().unwrap() > 0.0);
+    }
+
     // Browser-friendly formats get a waveform but no proxy.
     let r = get(&e.app, &preview_url("loop.mp3", "audio"), &tok).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);

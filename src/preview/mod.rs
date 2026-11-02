@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 
-pub const KINDS: [&str; 4] = ["thumb256", "thumb1024", "waveform", "audio"];
+pub const KINDS: [&str; 5] = ["thumb256", "thumb1024", "waveform", "audio", "meta"];
 const QUEUE_DEPTH: usize = 256;
 const WORKERS: usize = 2;
 /// Skip absurdly large inputs rather than risk exhausting memory in the image decoder.
@@ -39,7 +39,7 @@ pub enum Class {
 pub fn class_of(kind: &str) -> Option<Class> {
     match kind {
         "thumb256" | "thumb1024" => Some(Class::Image),
-        "waveform" | "audio" => Some(Class::Audio),
+        "waveform" | "audio" | "meta" => Some(Class::Audio),
         _ => None,
     }
 }
@@ -117,6 +117,7 @@ impl PreviewService {
             }
             "waveform" => ffmpeg && audio::is_audio_ext(ext),
             "audio" => ffmpeg && audio::is_audio_ext(ext) && !audio::browser_friendly(ext),
+            "meta" => self.shared.tools.ffprobe.is_some() && audio::is_audio_ext(ext),
             _ => false,
         }
     }
@@ -190,8 +191,8 @@ fn worker(shared: &Shared, rx: &Mutex<Receiver<Job>>) {
 fn kinds_for(class: Class, ext: &str) -> Vec<&'static str> {
     match class {
         Class::Image => vec!["thumb256", "thumb1024"],
-        Class::Audio if audio::browser_friendly(ext) => vec!["waveform"],
-        Class::Audio => vec!["waveform", "audio"],
+        Class::Audio if audio::browser_friendly(ext) => vec!["waveform", "meta"],
+        Class::Audio => vec!["waveform", "audio", "meta"],
     }
 }
 
@@ -272,6 +273,15 @@ fn process(shared: &Shared, job: &Job) {
             }
         }
         Class::Audio => {
+            // Metadata is independent of the waveform: either can fail without the other.
+            if let Some(probe) = shared.tools.ffprobe.as_deref() {
+                let meta = audio::probe_json(probe, &input).and_then(|json| {
+                    let produced = shared.tmp.join(format!("{stem}-meta.json"));
+                    fs::write(&produced, json).map_err(|e| e.to_string())?;
+                    publish(shared, &job.content, "meta", &produced, "json")
+                });
+                record(shared, &job.content, "meta", meta);
+            }
             let Some(bin) = shared.tools.ffmpeg.clone() else {
                 for kind in kinds_for(job.class, &job.ext) {
                     record(

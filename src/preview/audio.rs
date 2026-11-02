@@ -127,6 +127,74 @@ pub fn waveform_json(ffmpeg_bin: &Path, src: &Path) -> Result<String, String> {
     .to_string())
 }
 
+/// Longest tag value we keep (tags are untrusted text from inside the file).
+const MAX_TAG_LEN: usize = 200;
+
+/// Pulls the interesting fields out of `ffprobe -print_format json` output.
+pub fn summarize_probe(raw: &[u8]) -> Result<String, String> {
+    let v: serde_json::Value = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
+    let streams = v["streams"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let a = streams
+        .iter()
+        .find(|s| s["codec_type"] == "audio")
+        .ok_or("no audio stream found")?;
+    let num = |x: &serde_json::Value| -> Option<f64> {
+        x.as_str()
+            .and_then(|t| t.parse::<f64>().ok())
+            .or_else(|| x.as_f64())
+    };
+    let fmt = &v["format"];
+    let mut tags = serde_json::Map::new();
+    for (key, val) in fmt["tags"].as_object().into_iter().flatten() {
+        let key = key.to_lowercase();
+        if matches!(
+            key.as_str(),
+            "title" | "artist" | "album" | "date" | "genre" | "comment" | "track"
+        ) {
+            if let Some(t) = val.as_str() {
+                let t: String = t.chars().take(MAX_TAG_LEN).collect();
+                tags.insert(key, json!(t));
+            }
+        }
+    }
+    Ok(json!({
+        "version": 1,
+        "format": fmt["format_name"],
+        "codec": a["codec_name"],
+        "duration": num(&fmt["duration"]).or_else(|| num(&a["duration"])),
+        "sample_rate": num(&a["sample_rate"]),
+        "channels": a["channels"],
+        "bits_per_sample": num(&a["bits_per_raw_sample"])
+            .or_else(|| num(&a["bits_per_sample"]))
+            .filter(|b| *b > 0.0),
+        "bit_rate": num(&fmt["bit_rate"]).or_else(|| num(&a["bit_rate"])),
+        "tags": tags,
+    })
+    .to_string())
+}
+
+/// Runs ffprobe on `src` and returns the metadata JSON text.
+pub fn probe_json(ffprobe_bin: &Path, src: &Path) -> Result<String, String> {
+    let out = Command::new(ffprobe_bin)
+        .args([
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+        ])
+        .arg(src)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| format!("could not start ffprobe: {e}"))?;
+    if !out.status.success() {
+        return Err("ffprobe could not read this file".into());
+    }
+    summarize_probe(&out.stdout)
+}
+
 /// AAC in an MP4 container with the index up front, so playback starts immediately and seeks work.
 pub fn make_proxy(ffmpeg_bin: &Path, src: &Path, dest: &Path) -> Result<(), String> {
     ffmpeg::run(
@@ -218,6 +286,42 @@ mod tests {
         let junk = dir.path().join("junk.wav");
         std::fs::write(&junk, b"not audio at all").unwrap();
         assert!(waveform_json(&bin, &junk).is_err());
+    }
+
+    #[test]
+    fn probe_summary_picks_audio_fields_and_trims_tags() {
+        let raw = serde_json::json!({
+            "streams": [
+                {"codec_type": "video", "codec_name": "mjpeg"},
+                {"codec_type": "audio", "codec_name": "pcm_s24le", "sample_rate": "48000",
+                 "channels": 2, "bits_per_raw_sample": "24"}
+            ],
+            "format": {"format_name": "wav", "duration": "12.5", "bit_rate": "2304000",
+                "tags": {"TITLE": "x".repeat(500), "encoder": "ignored", "Artist": "Me"}}
+        });
+        let v: serde_json::Value =
+            serde_json::from_str(&summarize_probe(raw.to_string().as_bytes()).unwrap()).unwrap();
+        assert_eq!(v["codec"], "pcm_s24le");
+        assert_eq!(v["sample_rate"], 48000.0);
+        assert_eq!(v["bits_per_sample"], 24.0);
+        assert_eq!(v["duration"], 12.5);
+        assert_eq!(v["tags"]["title"].as_str().unwrap().len(), MAX_TAG_LEN);
+        assert_eq!(v["tags"]["artist"], "Me");
+        assert!(v["tags"].get("encoder").is_none());
+        assert!(summarize_probe(br#"{"streams":[],"format":{}}"#).is_err());
+    }
+
+    #[test]
+    fn probe_of_a_real_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let tools = ffmpeg::MediaTools::detect();
+        let (Some(probe), Some((_, wav))) = (tools.ffprobe, sine(dir.path(), 2)) else {
+            return;
+        };
+        let v: serde_json::Value =
+            serde_json::from_str(&probe_json(&probe, &wav).unwrap()).unwrap();
+        assert!((v["duration"].as_f64().unwrap() - 2.0).abs() < 0.1);
+        assert!(v["sample_rate"].as_f64().unwrap() > 0.0);
     }
 
     #[test]

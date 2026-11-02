@@ -62,10 +62,31 @@ async function showImage(body, project, ref, entry, fileUrl, e) {
   }
 }
 
+// One line of facts from ffprobe, plus any tags. Everything goes in via textContent.
+function audioDetails(m) {
+  const bits = [];
+  if (m.codec) bits.push(String(m.codec).toUpperCase());
+  if (m.sample_rate) bits.push(`${+(m.sample_rate / 1000).toFixed(1)} kHz`);
+  if (m.bits_per_sample) bits.push(`${m.bits_per_sample}-bit`);
+  if (m.channels) bits.push(m.channels === 1 ? 'mono' : m.channels === 2 ? 'stereo' : `${m.channels} ch`);
+  if (m.bit_rate) bits.push(`${Math.round(m.bit_rate / 1000)} kbps`);
+  const tags = Object.entries(m.tags || {}).map(([k, v]) => `${k}: ${v}`);
+  const box = h('div', { class: 'audio-details' });
+  if (bits.length) box.append(h('p', { class: 'muted' }, bits.join(' · ')));
+  if (tags.length) box.append(h('p', { class: 'muted' }, tags.join(' · ')));
+  return box.childNodes.length ? box : null;
+}
+
 async function showAudio(body, project, ref, entry, fileUrl) {
   const holder = h('div');
   const note = pendingNote('Generating waveform…');
   body.append(note, holder);
+  // Metadata arrives on its own schedule; it never blocks or breaks the player.
+  fetchPreview(urls.preview(project, ref, entry.path, 'meta')).then(async (r) => {
+    if (r.state !== 'ready') return;
+    const box = audioDetails(await r.res.json());
+    if (box) body.append(box);
+  }).catch(() => {});
   const wave = await fetchPreview(urls.preview(project, ref, entry.path, 'waveform'));
   let src = fileUrl;
   if (wave.state === 'ready') {
