@@ -114,6 +114,71 @@ Greenfield repo (only `CLAUDE.md` exists, no git, no `cargo` installed; `ffmpeg`
 
 ---
 
+# Phase 1.5 and 2: accounts, sharing and sync
+
+Decisions taken (change them before M16 if you disagree): permissions are **viewer / editor per project** plus a global admin
+(no separate audit log; every snapshot already records its author). Snapshot **signatures are detached** (a signature over the
+snapshot id, stored beside it), so adding signing never changes an existing id. Sync is **pull-based**: a node only ever *adds*
+objects and `name@peer` lines locally; it never moves your own lines. Divergence is surfaced, never auto-merged.
+
+## Part A: accounts (your friend uploads to your node)
+
+### M12: User management and invites
+- [ ] Migration v3: `users.role` (admin/member), `users.disabled`, `invites` table (hashed one-time token, 7-day expiry)
+- [ ] Repo: create pending user, invites (create/consume/regenerate), list/remove users, set password (revokes sessions), last-admin protection
+- [ ] CLI: `stemma user add|invite|list|passwd|remove|role`
+- [ ] API + UI: accept-invite page (choose own password, auto login), admin Users page, change-password dialog
+- [ ] Tests: invite expiry and single use, pending users can't log in, removed user's sessions die, non-admins get 403
+
+### M13: Per-project access (viewer / editor)
+- [ ] Migration v4: `project_members(project_id, user_id, role)`, project owner
+- [ ] Enforce on every project/file/zip/preview/upload/fork route; lists and detail hide projects you can't see (404, not 403)
+- [ ] Forking a project makes the forker its owner; creating a project makes you owner; admins see everything
+- [ ] CLI `stemma project share|unshare|members`; UI Share dialog (owner/admin)
+- [ ] Role x endpoint test matrix
+
+### M14: Per-user lines and merging lines
+- [ ] Editors upload to a line named after them by default (created from the head of `main` on first upload)
+- [ ] Common-ancestor computation and file-level three-way diff between two lines
+- [ ] Merge snapshot with two parents (per file: take theirs / keep ours / keep both under a new name); API + "Merge into main" UI
+- [ ] Fast-forward when one head is an ancestor of the other
+- [ ] Tests incl. diamond histories and `verify`/`gc` treating 2-parent snapshots correctly
+
+### M15: Resumable uploads
+- [ ] Offset-based part upload (HEAD for the committed offset, append at offset), staged under `tmp/`, ingested on completion
+- [ ] Client retry with backoff and resume; stale partials cleaned up
+- [ ] Tests: interrupted upload resumes, wrong offset rejected, partials expire
+
+## Part B: sync between nodes
+
+### M16: Node identity and pairing
+- [ ] Migration v5: stable `projects.uid`, `peers`, `peer_projects`
+- [ ] ed25519 node key in the data dir (mode 0600); `stemma node show`
+- [ ] Pairing: `peer invite` (one-time code) and `peer add <url> --code` exchange public keys
+- [ ] Signed, replay-protected peer requests; `peer allow|deny <peer> <project>`
+- [ ] Tests: wrong key, replayed or stale request, unpaired peer all rejected
+
+### M17: Pull sync protocol
+- [ ] Peer API: shared project list, snapshot graph since known heads, object download (streamed, Range)
+- [ ] Puller: walk unknown snapshots, verify every object against its hash, fetch missing chunks (parallel, idempotent, resumable)
+- [ ] Remote lines stored as `main@peer`; nothing local is ever moved or overwritten
+- [ ] Two-node integration tests over real HTTP: initial clone, incremental pull, interrupted pull resumes, corrupt object rejected
+
+### M18: Reconciliation
+- [ ] Per-line state vs local: in sync / fast-forward available / ahead / diverged
+- [ ] `stemma sync <peer>`, `sync status`; UI "Sync now", `@peer` badges, Fast-forward and Merge actions (reusing M14)
+- [ ] Tests: both sides edit the same line (diverge), only one side edits (fast-forward), same file uploaded on both (dedups, no conflict)
+
+### M19: Signed snapshots
+- [ ] Detached node signatures over snapshot ids; verify on pull; unsigned or unknown signers flagged, never silently trusted
+- [ ] `docs/encoding.md` and `docs/architecture.md` updated; golden tests unchanged (ids must not change)
+
+### M20: Hardening and docs
+- [ ] `docs/sync.md` (protocol, trust model, failure modes), README sections for inviting a friend and for pairing nodes
+- [ ] Two-node end-to-end run with real data over HTTP; gc safety with synced objects
+
+---
+
 ## Verification
 - Per milestone: `cargo fmt --check && cargo clippy -- -D warnings && cargo test`.
 - After M5: scripted CLI e2e (init → snapshot → fork → checkout → `diff -r`).
