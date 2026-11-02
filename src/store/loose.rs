@@ -1,6 +1,6 @@
 //! One file per object at `objects/ab/cdef…`, written atomically.
 
-use super::{BlobStore, Put, StoreError};
+use super::{BlobStore, ObjectStat, Put, StoreError};
 use crate::model::Hash;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -111,6 +111,17 @@ impl BlobStore for LooseFileStore {
         match fs::remove_file(self.path_for(id)) {
             Ok(()) => Ok(true),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    fn stat(&self, id: &Hash) -> Result<ObjectStat, StoreError> {
+        match fs::metadata(self.path_for(id)) {
+            Ok(m) => Ok(ObjectStat {
+                size: m.len(),
+                modified: m.modified()?,
+            }),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Err(StoreError::Missing(*id)),
             Err(e) => Err(e.into()),
         }
     }

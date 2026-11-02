@@ -49,6 +49,13 @@ pub struct Put {
     pub created: bool,
 }
 
+/// Size and last-modified time of a stored object (gc uses these).
+#[derive(Clone, Copy, Debug)]
+pub struct ObjectStat {
+    pub size: u64,
+    pub modified: std::time::SystemTime,
+}
+
 /// Content-addressed blob storage. Callers never see paths, only ids, so a
 /// pack-file or S3 backend can slot in behind this trait.
 pub trait BlobStore {
@@ -59,6 +66,7 @@ pub trait BlobStore {
     /// Returns whether an object was removed. Only gc may call this.
     fn delete(&self, id: &Hash) -> Result<bool, StoreError>;
     fn list(&self) -> Result<Vec<Hash>, StoreError>;
+    fn stat(&self, id: &Hash) -> Result<ObjectStat, StoreError>;
 }
 
 #[cfg(test)]

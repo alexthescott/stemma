@@ -65,13 +65,13 @@ Greenfield repo (only `CLAUDE.md` exists, no git, no `cargo` installed; `ffmpeg`
 - [x] **Test 8:** normalization & collision tests (NFC/NFD, case clash, reserved names, symlinks)
 
 ### M5 — CLI (§7)
-- [ ] `clap` skeleton; `init` (interactive admin password via argon2id)
-- [ ] `project create`, `snapshot`, `log`
-- [ ] `fork`, `fork-project`
-- [ ] `checkout` (empty target dir only, restores exec bit, streaming)
-- [ ] `verify [--project]` — **Test 5:** detects corrupted + deleted chunk
-- [ ] `gc [--dry-run default]` with explicit `--delete`-style confirm flag; reachability from all snapshots/heads/forks across projects — **Test 6:** property-style random fork/snapshot graphs
-- [ ] End-to-end CLI integration test (init → snapshot → fork → checkout → byte-compare)
+- [x] `clap` skeleton; `init` (interactive admin password via argon2id)
+- [x] `project create`, `snapshot`, `log`
+- [x] `fork`, `fork-project`
+- [x] `checkout` (empty target dir only, restores exec bit, streaming)
+- [x] `verify [--project]` — **Test 5:** detects corrupted + deleted chunk
+- [x] `gc [--dry-run default]` with explicit `--delete`-style confirm flag; reachability from all snapshots/heads/forks across projects — **Test 6:** property-style random fork/snapshot graphs
+- [x] End-to-end CLI integration test (init → snapshot → fork → checkout → byte-compare)
 
 **Checkpoint:** core is solid; review with owner before touching the server.
 

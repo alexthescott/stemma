@@ -211,3 +211,404 @@ fn ignore_rules_default_then_custom() {
     r.set_ignore_rules(p, &custom).unwrap();
     assert_eq!(r.ignore_rules(p).unwrap(), custom);
 }
+
+// ---- verify, checkout, gc ----
+
+use crate::ingest::ingest_dir;
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+fn object_path(repo_dir: &TempDir, id: &Hash) -> PathBuf {
+    let hex = id.to_hex();
+    repo_dir
+        .path()
+        .join("store/objects")
+        .join(&hex[..2])
+        .join(&hex[2..])
+}
+
+/// A project with one committed version containing two files.
+fn committed() -> (TempDir, Repo, ProjectId, Hash, Manifest) {
+    let (d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    let big: Vec<u8> = (0..700_000u32)
+        .map(|i| (i.wrapping_mul(2654435761) >> 13) as u8)
+        .collect();
+    let m = manifest(&r, &[("big.bin", &big), ("small.txt", b"hello")]);
+    let s = r.commit(p, MAIN_LINE, &m, "A", "v1").unwrap();
+    (d, r, p, s, m)
+}
+
+#[test]
+fn verify_clean_store_is_ok() {
+    let (_d, r, _p, _s, _m) = committed();
+    let report = verify(&r, None).unwrap();
+    assert!(report.is_ok(), "{:?}", report.issues);
+    assert_eq!(report.snapshots, 1);
+    assert!(report.chunks_checked >= 2);
+}
+
+/// Acceptance test 5: detects a corrupted chunk and a deleted chunk.
+#[test]
+fn verify_detects_corrupted_chunk() {
+    let (d, r, _p, _s, m) = committed();
+    let chunk = m.entries()[0].chunks[0];
+    fs::write(object_path(&d, &chunk), b"bit rot").unwrap();
+    let report = verify(&r, None).unwrap();
+    assert!(
+        report
+            .issues
+            .iter()
+            .any(|i| matches!(i, Issue::CorruptChunk { chunk: c, .. } if *c == chunk)),
+        "{:?}",
+        report.issues
+    );
+}
+
+#[test]
+fn verify_detects_deleted_chunk() {
+    let (d, r, _p, _s, m) = committed();
+    let chunk = m.entries()[1].chunks[0];
+    fs::remove_file(object_path(&d, &chunk)).unwrap();
+    let report = verify(&r, None).unwrap();
+    assert!(report.issues.iter().any(|i| matches!(i, Issue::MissingChunk { chunk: c, path, .. } if *c == chunk && path == "small.txt")), "{:?}", report.issues);
+}
+
+#[test]
+fn verify_detects_damaged_manifest_and_snapshot_objects() {
+    let (d, r, p, s, _m) = committed();
+    let mid = r.snapshot(&s).unwrap().snapshot.manifest_id;
+    fs::write(object_path(&d, &mid), b"{}").unwrap();
+    assert!(verify(&r, Some(p))
+        .unwrap()
+        .issues
+        .iter()
+        .any(|i| matches!(i, Issue::CorruptManifest { .. })));
+    fs::remove_file(object_path(&d, &s)).unwrap();
+    assert!(verify(&r, Some(p))
+        .unwrap()
+        .issues
+        .iter()
+        .any(|i| matches!(i, Issue::MissingSnapshotObject(_))));
+}
+
+#[test]
+fn verify_project_scope_ignores_other_projects() {
+    let (d, mut r, _p, _s, m) = committed();
+    let other = r.create_project("other").unwrap();
+    let m2 = manifest(&r, &[("x.txt", b"unrelated")]);
+    r.commit(other, MAIN_LINE, &m2, "A", "v1").unwrap();
+    fs::remove_file(object_path(&d, &m.entries()[1].chunks[0])).unwrap();
+    assert!(verify(&r, Some(other)).unwrap().is_ok());
+    assert!(!verify(&r, None).unwrap().is_ok());
+}
+
+fn tree(root: &Path) -> Vec<(String, Vec<u8>)> {
+    fn rec(base: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+        for e in fs::read_dir(dir).unwrap() {
+            let e = e.unwrap();
+            if e.file_type().unwrap().is_dir() {
+                rec(base, &e.path(), out);
+            } else {
+                let rel = e
+                    .path()
+                    .strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.push((rel, fs::read(e.path()).unwrap()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    rec(root, root, &mut out);
+    out.sort();
+    out
+}
+
+#[test]
+fn checkout_restores_ingested_folder_byte_for_byte() {
+    let (d, mut r) = repo();
+    let src = d.path().join("src");
+    fs::create_dir_all(src.join("sub/deeper")).unwrap();
+    fs::write(src.join("a.txt"), b"alpha").unwrap();
+    fs::write(src.join("empty"), b"").unwrap();
+    fs::write(src.join("sub/deeper/big.bin"), vec![9u8; 5 * 1024 * 1024]).unwrap();
+    let out = ingest_dir(r.blobs(), &src, &IgnoreRules::default(), &[]).unwrap();
+    let p = r.create_project("p").unwrap();
+    let s = r.commit(p, MAIN_LINE, &out.manifest, "A", "v1").unwrap();
+
+    let dest = d.path().join("restored");
+    let report = checkout(&r, &s, &dest).unwrap();
+    assert_eq!(report.files, 3);
+    assert_eq!(tree(&src), tree(&dest));
+}
+
+#[cfg(unix)]
+#[test]
+fn checkout_restores_executable_bit() {
+    use std::os::unix::fs::PermissionsExt;
+    let (d, mut r) = repo();
+    let src = d.path().join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("run.sh"), b"#!/bin/sh").unwrap();
+    fs::set_permissions(src.join("run.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    let out = ingest_dir(r.blobs(), &src, &IgnoreRules::default(), &[]).unwrap();
+    let p = r.create_project("p").unwrap();
+    let s = r.commit(p, MAIN_LINE, &out.manifest, "A", "v1").unwrap();
+    let dest = d.path().join("out");
+    checkout(&r, &s, &dest).unwrap();
+    assert_ne!(
+        fs::metadata(dest.join("run.sh"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o100,
+        0
+    );
+}
+
+#[test]
+fn checkout_refuses_non_empty_destination() {
+    let (d, r, _p, s, _m) = committed();
+    let dest = d.path().join("occupied");
+    fs::create_dir(&dest).unwrap();
+    fs::write(dest.join("existing"), b"keep me").unwrap();
+    assert!(matches!(
+        checkout(&r, &s, &dest),
+        Err(RepoError::Invalid(_))
+    ));
+    assert_eq!(fs::read(dest.join("existing")).unwrap(), b"keep me");
+}
+
+#[test]
+fn checkout_reports_missing_chunk() {
+    let (d, r, _p, s, m) = committed();
+    fs::remove_file(object_path(&d, &m.entries()[0].chunks[0])).unwrap();
+    let err = checkout(&r, &s, &d.path().join("out")).unwrap_err();
+    assert!(
+        matches!(err, RepoError::Store(StoreError::Missing(_))),
+        "{err}"
+    );
+}
+
+#[test]
+fn checkout_rejects_path_escape_in_manifest() {
+    let (d, mut r) = repo();
+    let rec = ingest_reader(r.blobs(), &b"x"[..]).unwrap();
+    let evil = Manifest::new(vec![ManifestEntry {
+        path: "../escape.txt".into(),
+        size: rec.size,
+        executable: false,
+        file_hash: rec.file_hash,
+        chunks: rec.chunks,
+    }])
+    .unwrap();
+    let p = r.create_project("p").unwrap();
+    let s = r.commit(p, MAIN_LINE, &evil, "A", "evil").unwrap();
+    let dest = d.path().join("out");
+    assert!(matches!(
+        checkout(&r, &s, &dest),
+        Err(RepoError::Invalid(_))
+    ));
+    assert!(!d.path().join("escape.txt").exists());
+}
+
+#[test]
+fn gc_finds_orphans_and_keeps_reachable() {
+    let (_d, mut r, _p, _s, _m) = committed();
+    let before = r.blobs().list().unwrap();
+    let orphan = r.blobs().put(b"nobody references me").unwrap().id;
+
+    let plan = gc_plan(&r, Duration::ZERO).unwrap();
+    assert_eq!(
+        plan.garbage.iter().map(|(h, _)| *h).collect::<Vec<_>>(),
+        vec![orphan]
+    );
+    assert_eq!(plan.reachable, before.len());
+    // dry run touched nothing
+    assert!(r.blobs().has(&orphan).unwrap());
+
+    assert_eq!(gc_execute(&r, &plan).unwrap(), 1);
+    assert!(!r.blobs().has(&orphan).unwrap());
+    assert_eq!(r.blobs().list().unwrap(), before);
+    assert!(verify(&r, None).unwrap().is_ok());
+    let _ = &mut r;
+}
+
+#[test]
+fn gc_grace_period_protects_young_objects() {
+    let (_d, r, _p, _s, _m) = committed();
+    r.blobs()
+        .put(b"just written, snapshot not committed yet")
+        .unwrap();
+    let plan = gc_plan(&r, Duration::from_secs(3600)).unwrap();
+    assert!(plan.garbage.is_empty());
+    assert_eq!(plan.too_young, 1);
+}
+
+#[test]
+fn gc_refuses_when_index_is_empty_but_store_is_not() {
+    let (d, _r, _p, _s, _m) = committed();
+    // Simulate pointing a fresh meta.db at an existing object store.
+    let fresh = TempDir::new().unwrap();
+    let dd = DataDir::init(&fresh.path().join("store")).unwrap();
+    let r2 = Repo::open(&dd).unwrap();
+    for entry in walk_files(&d.path().join("store/objects")) {
+        r2.blobs().put(&fs::read(entry).unwrap()).unwrap();
+    }
+    assert!(matches!(
+        gc_plan(&r2, Duration::ZERO),
+        Err(RepoError::Invalid(_))
+    ));
+}
+
+#[test]
+fn gc_aborts_if_a_manifest_is_unreadable() {
+    let (d, r, _p, s, _m) = committed();
+    let mid = r.snapshot(&s).unwrap().snapshot.manifest_id;
+    fs::remove_file(object_path(&d, &mid)).unwrap();
+    assert!(matches!(
+        gc_plan(&r, Duration::ZERO),
+        Err(RepoError::Invalid(_))
+    ));
+}
+
+fn walk_files(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for e in fs::read_dir(dir).unwrap() {
+        let e = e.unwrap();
+        if e.file_type().unwrap().is_dir() {
+            out.extend(walk_files(&e.path()));
+        } else {
+            out.push(e.path());
+        }
+    }
+    out
+}
+
+/// Tiny deterministic PRNG so the property test needs no extra crate.
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+fn random_bytes(rng: &mut Rng, len: usize) -> Vec<u8> {
+    (0..len).map(|_| rng.next() as u8).collect()
+}
+
+/// Acceptance test 6: across random fork/snapshot graphs, gc never reports a
+/// reachable object as garbage, finds every planted orphan, and leaves every
+/// snapshot fully restorable afterwards.
+#[test]
+fn gc_property_random_fork_graphs() {
+    for seed in 1..=25u64 {
+        let mut rng = Rng(seed.wrapping_mul(0x9E3779B97F4A7C15) | 1);
+        let (_d, mut r) = repo();
+        let mut projects = vec![r.create_project("p0").unwrap()];
+        // A small shared pool makes chunk dedup across versions/forks likely.
+        let mut pool: Vec<Vec<u8>> = (0..6)
+            .map(|i| random_bytes(&mut rng, 100 + i * 700))
+            .collect();
+        pool.push(random_bytes(&mut rng, 600_000)); // multi-chunk file
+
+        for step in 0..30 {
+            let pid = projects[rng.below(projects.len())];
+            let lines: Vec<String> = r.lines(pid).unwrap().into_iter().map(|(n, _)| n).collect();
+            let line = lines[rng.below(lines.len())].clone();
+            match rng.below(5) {
+                0..=2 => {
+                    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+                    for f in 0..1 + rng.below(4) {
+                        let mut data = pool[rng.below(pool.len())].clone();
+                        if rng.below(3) == 0 {
+                            let extra = 1 + rng.below(50);
+                            data.extend(random_bytes(&mut rng, extra));
+                        }
+                        files.push((format!("f{f}.bin"), data));
+                    }
+                    let refs: Vec<(&str, &[u8])> = files
+                        .iter()
+                        .map(|(n, d)| (n.as_str(), d.as_slice()))
+                        .collect();
+                    let m = manifest(&r, &refs);
+                    r.commit(pid, &line, &m, "A", &format!("step {step}"))
+                        .unwrap();
+                }
+                3 => {
+                    if let Ok(Some(_)) = r.line_head(pid, &line) {
+                        let _ = r.fork_line(pid, &line, &format!("l{step}"));
+                    }
+                }
+                _ => {
+                    if let Ok(Some(_)) = r.line_head(pid, &line) {
+                        if let Ok(np) = r.fork_project(pid, &line, &format!("fork{step}")) {
+                            projects.push(np);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Independent reachability: walk every project's lines through the public API.
+        let mut expected: BTreeSet<Hash> = BTreeSet::new();
+        for &pid in &projects {
+            for (line, head) in r.lines(pid).unwrap() {
+                if head.is_none() {
+                    continue;
+                }
+                for info in r.log(pid, &line).unwrap() {
+                    expected.insert(info.id);
+                    expected.insert(info.snapshot.manifest_id);
+                    for e in r.manifest_of(&info.id).unwrap().entries() {
+                        expected.extend(e.chunks.iter().copied());
+                    }
+                }
+            }
+        }
+        let live = r.blobs().list().unwrap();
+        assert_eq!(
+            live.iter().copied().collect::<BTreeSet<_>>(),
+            expected,
+            "seed {seed}: store has only reachable objects before orphans"
+        );
+
+        let mut orphans = BTreeSet::new();
+        for _ in 0..1 + rng.below(5) {
+            let len = 10 + rng.below(2000);
+            let bytes = random_bytes(&mut rng, len);
+            orphans.insert(r.blobs().put(&bytes).unwrap().id);
+        }
+
+        let plan = gc_plan(&r, Duration::ZERO).unwrap();
+        let garbage: BTreeSet<Hash> = plan.garbage.iter().map(|(h, _)| *h).collect();
+        assert!(
+            garbage.is_disjoint(&expected),
+            "seed {seed}: gc flagged a reachable object"
+        );
+        assert_eq!(
+            garbage, orphans,
+            "seed {seed}: gc must find exactly the planted orphans"
+        );
+
+        gc_execute(&r, &plan).unwrap();
+        assert!(
+            verify(&r, None).unwrap().is_ok(),
+            "seed {seed}: store damaged by gc"
+        );
+        for id in r.all_snapshot_ids().unwrap() {
+            let dest = _d.path().join(format!("restore-{}", id.to_hex()));
+            checkout(&r, &id, &dest).unwrap();
+        }
+    }
+}

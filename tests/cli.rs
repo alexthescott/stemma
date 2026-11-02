@@ -1,0 +1,248 @@
+//! End-to-end CLI test: init -> project -> snapshot -> fork -> checkout -> verify -> gc.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+fn stemma(data: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_stemma"))
+        .arg("--data-dir")
+        .arg(data)
+        .args(args)
+        .env_remove("STEMMA_DATA_DIR")
+        .output()
+        .unwrap()
+}
+
+fn ok(data: &Path, args: &[&str]) -> String {
+    let out = stemma(data, args);
+    assert!(
+        out.status.success(),
+        "stemma {args:?} failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn tree(root: &Path) -> Vec<(String, Vec<u8>)> {
+    fn rec(base: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+        for e in fs::read_dir(dir).unwrap() {
+            let e = e.unwrap();
+            if e.file_type().unwrap().is_dir() {
+                rec(base, &e.path(), out);
+            } else {
+                let rel = e
+                    .path()
+                    .strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.push((rel, fs::read(e.path()).unwrap()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    rec(root, root, &mut out);
+    out.sort();
+    out
+}
+
+#[test]
+fn full_workflow() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data: PathBuf = tmp.path().join("store");
+    let src = tmp.path().join("session");
+    fs::create_dir_all(src.join("Samples")).unwrap();
+    fs::write(src.join("song.als"), b"project file v1").unwrap();
+    fs::write(src.join("Samples/kick.wav"), vec![1u8; 2 * 1024 * 1024]).unwrap();
+    fs::write(src.join(".DS_Store"), b"junk").unwrap();
+
+    // init (password via stdin)
+    let mut child = Command::new(env!("CARGO_BIN_EXE_stemma"))
+        .arg("--data-dir")
+        .arg(&data)
+        .args(["init", "--password-stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"correct horse battery\n")
+        .unwrap();
+    assert!(child.wait_with_output().unwrap().status.success());
+    // a second init must refuse
+    let again = Command::new(env!("CARGO_BIN_EXE_stemma"))
+        .arg("--data-dir")
+        .arg(&data)
+        .args(["init", "--password-stdin"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!again.status.success());
+
+    ok(&data, &["project", "create", "album"]);
+    let snap1 = ok(
+        &data,
+        &[
+            "snapshot",
+            "album",
+            "--dir",
+            src.to_str().unwrap(),
+            "-m",
+            "first",
+            "--author",
+            "Alex",
+        ],
+    );
+    let id1 = snap1.split_whitespace().next().unwrap().to_owned();
+    assert_eq!(id1.len(), 64);
+    assert!(snap1.contains("2 files"), "{snap1}");
+
+    // second version
+    fs::write(src.join("song.als"), b"project file v2").unwrap();
+    ok(
+        &data,
+        &[
+            "snapshot",
+            "album",
+            "--dir",
+            src.to_str().unwrap(),
+            "-m",
+            "second",
+            "--author",
+            "Alex",
+        ],
+    );
+    let log = ok(&data, &["log", "album"]);
+    assert!(log.contains("first") && log.contains("second"));
+
+    // fork a line from v1 and a whole project from v1
+    ok(
+        &data,
+        &["fork", "album", "--from", &id1[..12], "--line", "alt"],
+    );
+    ok(
+        &data,
+        &[
+            "fork-project",
+            "album",
+            "--from",
+            "alt",
+            "--name",
+            "album-remix",
+        ],
+    );
+    let projects = ok(&data, &["project", "list"]);
+    assert!(
+        projects.contains("album-remix") && projects.contains("forked from"),
+        "{projects}"
+    );
+
+    // checkout v1 and the current main; compare against the sources
+    let out1 = tmp.path().join("out1");
+    ok(
+        &data,
+        &["checkout", "album", &id1, "--to", out1.to_str().unwrap()],
+    );
+    let t = tree(&out1);
+    assert_eq!(t.len(), 2);
+    assert_eq!(
+        t[0],
+        ("Samples/kick.wav".to_owned(), vec![1u8; 2 * 1024 * 1024])
+    );
+    assert_eq!(t[1], ("song.als".to_owned(), b"project file v1".to_vec()));
+
+    let out2 = tmp.path().join("out2");
+    ok(
+        &data,
+        &["checkout", "album", "main", "--to", out2.to_str().unwrap()],
+    );
+    assert_eq!(tree(&out2)[1].1, b"project file v2");
+
+    // checkout into a non-empty dir is refused
+    assert!(!stemma(
+        &data,
+        &["checkout", "album", "main", "--to", out2.to_str().unwrap()]
+    )
+    .status
+    .success());
+
+    // verify clean, then gc dry-run finds nothing and deletes nothing
+    assert!(ok(&data, &["verify"]).contains("all OK"));
+    let gc = ok(&data, &["gc", "--grace-secs", "0"]);
+    assert!(
+        gc.contains("0 unreachable") && gc.contains("dry run"),
+        "{gc}"
+    );
+
+    // corrupt a chunk: verify must fail and name the problem
+    let victim = walk(&data.join("objects"))
+        .into_iter()
+        .max_by_key(|p| fs::metadata(p).unwrap().len())
+        .unwrap();
+    fs::write(&victim, b"corrupted").unwrap();
+    let v = stemma(&data, &["verify"]);
+    assert!(!v.status.success());
+    assert!(String::from_utf8_lossy(&v.stdout).contains("PROBLEM"));
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for e in fs::read_dir(dir).unwrap() {
+        let e = e.unwrap();
+        if e.file_type().unwrap().is_dir() {
+            out.extend(walk(&e.path()));
+        } else {
+            out.push(e.path());
+        }
+    }
+    out
+}
+
+#[test]
+fn refuses_to_run_against_missing_store() {
+    let tmp = tempfile::tempdir().unwrap();
+    let missing = tmp.path().join("unplugged-drive/stemma");
+    let out = stemma(&missing, &["project", "list"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not an initialized"));
+    assert!(!missing.exists(), "must not create a fresh store");
+}
+
+#[test]
+fn rejects_unusable_folder_with_clear_message_and_stores_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("store");
+    let src = tmp.path().join("bad");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("CON.txt"), b"x").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_stemma"))
+        .arg("--data-dir")
+        .arg(&data)
+        .args(["init", "--password-stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"longenoughpw\n")
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    ok(&data, &["project", "create", "p"]);
+    let out = stemma(
+        &data,
+        &["snapshot", "p", "--dir", src.to_str().unwrap(), "-m", "x"],
+    );
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("CON.txt") && err.contains("reserved"), "{err}");
+    assert!(walk(&data.join("objects")).is_empty());
+}

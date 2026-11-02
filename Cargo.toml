@@ -6,8 +6,11 @@ description = "Self-hostable collaborative file hub for creatives, with versioni
 publish = false
 
 [dependencies]
+argon2 = "0.6.0"
 blake3 = "1"
+clap = { version = "4.6.7", features = ["derive"] }
 fastcdc = "3"
+rpassword = "7.5.4"
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

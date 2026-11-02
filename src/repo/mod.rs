@@ -2,10 +2,24 @@
 //! projects, lines, snapshots and forks. No I/O policy lives here beyond that;
 //! ingest (folder walking) and the CLI/server sit on top.
 
+mod checkout;
 mod datadir;
+mod gc;
+mod verify;
 
-#[allow(unused_imports)] // consumed by the CLI from M5 onward
-pub use datadir::{resolve_data_dir, DataDir, DataDirError, StoreConfig, DATA_DIR_ENV};
+pub use checkout::checkout;
+pub use datadir::{resolve_data_dir, DataDir, DATA_DIR_ENV};
+pub use gc::{gc_execute, gc_plan};
+pub use verify::verify;
+
+// Public API surface that the server (M6+) and tests consume rather than the CLI.
+#[allow(unused_imports)]
+pub use {
+    checkout::CheckoutReport,
+    datadir::DataDirError,
+    gc::GcPlan,
+    verify::{Issue, VerifyReport},
+};
 
 use crate::db::{self, DbError};
 use crate::ingest::IgnoreRules;
@@ -68,6 +82,23 @@ impl From<ModelError> for RepoError {
 }
 
 type Result<T> = std::result::Result<T, RepoError>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectInfo {
+    pub id: ProjectId,
+    pub name: String,
+    /// `(source project, snapshot)` when this project was forked.
+    pub forked_from: Option<(ProjectId, Hash)>,
+}
+
+fn validate_user_name(name: &str) -> Result<()> {
+    if name.is_empty() || name.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(RepoError::Invalid(
+            "user name must be non-empty with no whitespace".into(),
+        ));
+    }
+    Ok(())
+}
 
 /// A snapshot together with its id, as read back from the index.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -404,6 +435,93 @@ impl Repo {
         let info = self.snapshot(snapshot)?;
         let bytes = self.blobs.get(&info.snapshot.manifest_id)?;
         Ok(Manifest::decode(&bytes)?)
+    }
+
+    pub fn projects(&self) -> Result<Vec<ProjectInfo>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, forked_from_project, forked_from_snapshot FROM projects ORDER BY name",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<i64>>(2)?,
+                r.get::<_, Option<String>>(3)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, name, from_project, from_snapshot) = row?;
+            let forked_from = match (from_project, from_snapshot) {
+                (Some(p), Some(s)) => Some((p, hash_col(s)?)),
+                _ => None,
+            };
+            out.push(ProjectInfo {
+                id,
+                name,
+                forked_from,
+            });
+        }
+        Ok(out)
+    }
+
+    /// `(name, head)` for every line of the project; head is `None` while empty.
+    pub fn lines(&self, project: ProjectId) -> Result<Vec<(String, Option<Hash>)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT name, head_snapshot_id FROM lines WHERE project_id = ?1 ORDER BY name",
+        )?;
+        let rows = stmt.query_map([project], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (name, head) = row?;
+            out.push((name, head.map(hash_col).transpose()?));
+        }
+        Ok(out)
+    }
+
+    /// Every snapshot in the index, across all projects.
+    pub fn all_snapshot_ids(&self) -> Result<Vec<Hash>> {
+        let mut stmt = self.conn.prepare("SELECT id FROM snapshots ORDER BY id")?;
+        let rows = stmt.query_map([], |r| hash_col(r.get(0)?))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Snapshots reachable from any line head of `project` (its whole history,
+    /// including ancestors that came from a fork).
+    pub fn project_snapshot_ids(&self, project: ProjectId) -> Result<Vec<Hash>> {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut stack: Vec<Hash> = self
+            .lines(project)?
+            .into_iter()
+            .filter_map(|(_, h)| h)
+            .collect();
+        while let Some(id) = stack.pop() {
+            if seen.insert(id) {
+                stack.extend(self.snapshot(&id)?.snapshot.parents);
+            }
+        }
+        Ok(seen.into_iter().collect())
+    }
+
+    pub fn create_user(&mut self, name: &str, password_hash: &str) -> Result<()> {
+        validate_user_name(name)?;
+        let now = (self.clock)() as i64;
+        let n = self.conn.execute(
+            "INSERT OR IGNORE INTO users (name, password_hash, created_at) VALUES (?1, ?2, ?3)",
+            params![name, password_hash, now],
+        )?;
+        if n == 0 {
+            return Err(RepoError::AlreadyExists(format!("user {name:?}")));
+        }
+        Ok(())
+    }
+
+    pub fn user_count(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?)
     }
 
     /// Per-project ignore rules; the built-in defaults until customized.

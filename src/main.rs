@@ -16,5 +16,8 @@ mod web;
 pub const APP_NAME: &str = "stemma";
 
 fn main() {
-    println!("{APP_NAME} {}", env!("CARGO_PKG_VERSION"));
+    if let Err(e) = cli::run() {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    }
 }
