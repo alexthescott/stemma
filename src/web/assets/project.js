@@ -166,25 +166,47 @@ function lazyThumbnail(thumb, url, kind) {
   observer.observe(thumb);
 }
 
+const AUTO_PREFIX = 'auto: ';
+
 function historyPanel(name, snapshots, headsAt, currentSnap, snapParam, go, canEdit) {
   const list = h('ol', { class: 'history-list' });
   if (!snapshots.length) return [h('h2', null, 'History'), h('p', { class: 'muted' }, 'Nothing here yet.')];
   const lookup = new Set(snapshots.map((s) => s.id));
-  for (const s of snapshots) {
+  const item = (s) => {
     const lines = headsAt.get(s.id) || [];
     const isCurrent = s.id === currentSnap;
-    list.append(h('li', { class: `snap${isCurrent ? ' current' : ''}` },
+    return h('li', { class: `snap${isCurrent ? ' current' : ''}` },
       h('span', { class: 'dot', 'aria-hidden': 'true' }),
       h('div', { class: 'snap-body' },
         h('div', { class: 'snap-msg' }, s.message || '(no message)'),
-        h('div', { class: 'muted' }, `${s.author} · ${fmtDate(s.timestamp)} · `, h('code', null, shortId(s.id))),
+        h('div', { class: 'muted' }, `${s.author} \u00b7 ${fmtDate(s.timestamp)} \u00b7 `, h('code', null, shortId(s.id))),
         h('div', { class: 'badges' },
           lines.map((l) => h('span', { class: 'badge line' }, l)),
           s.parents.length > 1 && h('span', { class: 'badge' }, 'merge'),
           s.parents.length === 1 && !lookup.has(s.parents[0]) && h('span', { class: 'badge' }, 'forked here')),
         h('div', { class: 'snap-actions' },
           h('button', { class: 'button small', onclick: () => go({ snap: s.id }) }, isCurrent && snapParam ? 'Viewing' : 'Browse'),
-          h('button', { class: 'button small', onclick: () => forkDialog(name, s.id, null, canEdit) }, 'Fork from this version')))));
+          h('button', { class: 'button small', onclick: () => forkDialog(name, s.id, null, canEdit) }, 'Fork from this version'))));
+  };
+  // Versions made by `stemma watch` pile up; fold consecutive runs of them. A version that is
+  // a line's head stays visible on its own, so nothing a person would look for is hidden.
+  const foldable = (s) => (s.message || '').startsWith(AUTO_PREFIX) && !(headsAt.get(s.id) || []).length;
+  for (let i = 0; i < snapshots.length;) {
+    let j = i;
+    while (j < snapshots.length && foldable(snapshots[j])) j++;
+    if (j - i >= 2) {
+      const run = snapshots.slice(i, j);
+      const open = run.some((s) => s.id === currentSnap);
+      const inner = h('ol', { class: 'history-list folded' }, run.map(item));
+      list.append(h('li', { class: 'snap-fold' },
+        h('details', open ? { open: '' } : null,
+          h('summary', null, `${run.length} automatic versions`),
+          inner)));
+      i = j;
+    } else {
+      list.append(item(snapshots[i]));
+      i++;
+    }
   }
   return [h('h2', null, 'History'), list];
 }

@@ -97,6 +97,21 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Keep linked folders synced automatically: a change is sent up once the folder has been
+    /// quiet for a while. Versions it makes are marked "auto:" and folded in the history.
+    Watch {
+        /// Which link (folder path or project name); all of them if omitted.
+        target: Option<String>,
+        /// Seconds without further edits before a change is synced.
+        #[arg(long, default_value_t = 30)]
+        quiet: u64,
+        /// Seconds between checks for changes.
+        #[arg(long, default_value_t = 5)]
+        interval: u64,
+        /// Print a macOS launchd agent that runs this at login, then exit.
+        #[arg(long)]
+        print_launchd: bool,
+    },
     /// Manage accounts (invite people, reset passwords).
     User {
         #[command(subcommand)]
@@ -359,6 +374,38 @@ fn run_with(cli: Cli) -> CliResult {
                 &crate::client::creds::config_dir()?,
             );
         }
+        Command::Watch {
+            target,
+            quiet,
+            interval,
+            print_launchd,
+        } => {
+            if print_launchd {
+                let exe = std::env::current_exe()?.to_string_lossy().into_owned();
+                let log = std::env::var("HOME")
+                    .map(|h| format!("{h}/Library/Logs/stemma-watch.log"))
+                    .unwrap_or_else(|_| "/tmp/stemma-watch.log".into());
+                print!(
+                    "{}",
+                    crate::client::watch::launchd_plist(&exe, target.as_deref(), &log)
+                );
+                eprintln!(
+                    "Save this as ~/Library/LaunchAgents/app.stemma.watch.plist, then run:\n  \
+                     launchctl load ~/Library/LaunchAgents/app.stemma.watch.plist"
+                );
+                return Ok(());
+            }
+            let cfg = crate::client::watch::Config {
+                interval: std::time::Duration::from_secs(interval.max(1)),
+                quiet: std::time::Duration::from_secs(quiet),
+                ..Default::default()
+            };
+            return crate::client::watch::watch(
+                target.as_deref(),
+                &cfg,
+                &crate::client::creds::config_dir()?,
+            );
+        }
         other => other,
     };
     let root = data_root(cli.data_dir)?;
@@ -369,7 +416,8 @@ fn run_with(cli: Cli) -> CliResult {
         | Command::Link { .. }
         | Command::Links
         | Command::Unlink { .. }
-        | Command::Sync { .. } => {
+        | Command::Sync { .. }
+        | Command::Watch { .. } => {
             unreachable!("client commands return before a data directory is resolved")
         }
         Command::Init {

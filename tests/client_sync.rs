@@ -574,3 +574,69 @@ fn sync_tells_you_when_you_are_signed_out_or_the_token_was_revoked() {
     let err = w.fails(&["sync"]);
     assert!(err.contains("not signed in"), "{err}");
 }
+
+/// `stemma watch` as a real process: it syncs after the quiet period, marks its versions as
+/// automatic, and stays idle (no new versions) when nothing changes.
+#[test]
+fn watch_syncs_after_quiet_and_marks_versions_automatic() {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let w = signed_in_world();
+    w.put("song.als", b"v1");
+    w.link("music");
+
+    struct Kill(std::process::Child);
+    impl Drop for Kill {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let _guard = Kill(
+        Command::new(BIN)
+            .args(["watch", "--quiet", "2", "--interval", "1"])
+            .env("STEMMA_CLIENT_DIR", &w.client_dir)
+            .env_remove("STEMMA_DATA_DIR")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+
+    let wait_for = |n: usize| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while w.versions("music", LINE) < n {
+            assert!(Instant::now() < deadline, "watch never made version {n}");
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    };
+    wait_for(1);
+    w.put("song.als", b"v2 with more");
+    w.put("take2.wav", &pattern(200_000, 3));
+    wait_for(2);
+    // Idle: give it several cycles and make sure it adds nothing.
+    std::thread::sleep(Duration::from_secs(5));
+    assert_eq!(
+        w.versions("music", LINE),
+        2,
+        "an unchanged folder makes no versions"
+    );
+
+    let log = text(&w.store_cmd(&["log", "music", "--line", LINE]));
+    assert!(
+        log.matches("auto: sync:").count() == 2,
+        "both versions are marked automatic:\n{log}"
+    );
+    let expect: BTreeMap<String, Vec<u8>> = [
+        ("song.als", b"v2 with more".to_vec()),
+        ("take2.wav", pattern(200_000, 3)),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v))
+    .collect();
+    assert!(w.server_tree("music", LINE) == expect);
+    // A manual sync afterwards finds nothing to do.
+    assert!(w.ok(&["sync"]).contains("Up to date"));
+}

@@ -147,6 +147,19 @@ stemma unlink MYMusic                                              # stop syncin
   is ignored. Empty folders aren't recorded yet.
 * Only uploading is implemented so far; downloading changes back down is the next milestone.
 
+### Automatic syncing (opt-in)
+
+```sh
+stemma watch                 # leave it running; Ctrl-C stops it
+stemma watch --print-launchd # a macOS launch agent that starts it at login (instructions are printed to stderr)
+```
+
+Nothing is automatic unless you start `stemma watch`. It syncs a folder once it has been **quiet for 30 seconds**
+(`--quiet`), so a DAW that is still writing a bounce isn't sent half-finished. Each version it makes starts with `auto:`, and the
+web history folds runs of them into one "N automatic versions" row (the head of a line is never hidden). If the server or a
+drive is unavailable it retries with a growing delay. It uses the same safety checks as `stemma sync`; its refusals (such as
+a folder that lost most of its files) are logged and need a manual `stemma sync --force` to override.
+
 ## Running the server
 
 ```sh

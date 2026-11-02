@@ -184,8 +184,10 @@ objects and `name@peer` lines locally; it never moves your own lines. Divergence
 - Known gap: empty folders are not recorded (docs/ideas.md), so a checkout lacks e.g. Logic's empty `Media` folders
 
 ### M20: Watch mode
-- [ ] `stemma watch`: file events, quiet-period debounce, still-changing guard, periodic rescan, backoff
-- [ ] Auto versions marked in the message; history UI folds runs of them; launchd plist
+- [x] `stemma watch [target] [--quiet 30] [--interval 5]`: opt-in (nothing runs unless started). A stat-only scan every few seconds, no extra crate and identical on every OS, instead of OS file events; the hash cache makes a re-sync of an unchanged folder ~0.06 s, so polling is cheap. A change syncs only after the folder has been quiet for `--quiet` seconds (debounce + still-changing guard); an edit made during a sync is caught by the next scan; a sync at least every 15 min regardless; per-link exponential backoff (cap 10 min) so an unplugged drive or offline server never hot-loops. Uses the same sync round as `stemma sync`, so the deletion guard, mid-sync abort and branch-never-overwrite rules all apply (there is deliberately no `--force` in watch)
+- [x] Versions are marked with an `auto: ` message prefix; the history UI folds runs of two or more into "N automatic versions" (a line head is never folded; the run containing the viewed version opens)
+- [x] `stemma watch --print-launchd` prints a launchd agent (RunAtLoad, KeepAlive, log in `~/Library/Logs`)
+- [x] Tests: tracker state machine (quiet period, restarts, recheck, edit during sync, backoff and reset), fingerprint, plist escaping, and a real `stemma watch` process against the real server (syncs after quiet, versions marked auto, idle makes nothing)
 
 ### M21: Safe download
 - [ ] Opt-in `--down`: apply only onto a clean folder, temp + fsync + rename, crash-safe journal, never delete unknown local files

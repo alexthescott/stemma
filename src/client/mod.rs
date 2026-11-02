@@ -7,6 +7,7 @@ pub mod http;
 pub mod links;
 pub mod scan;
 pub mod sync;
+pub mod watch;
 
 use host::{check_transport, parse_server_url, ServerUrl};
 use http::{enc, Http};
@@ -416,6 +417,7 @@ pub fn sync_links(target: Option<&str>, force: bool, dir: &Path) -> CliResult {
         let opts = sync::Options {
             force,
             quiet: false,
+            auto: false,
         };
         match sync::sync_once(&mut all.links[i], dir, &opts) {
             Ok(report) => {

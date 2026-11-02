@@ -131,6 +131,9 @@ video.media { width: 100%; max-height: 75vh; }
 .snap:last-child::before { display: none; }
 .dot { flex: none; width: 14px; height: 14px; margin-top: 5px; border-radius: 50%; background: var(--panel); border: 2px solid var(--muted); z-index: 1; }
 .snap.current .dot { border-color: var(--accent); background: var(--accent); }
+.snap-fold { padding-bottom: 1rem; }
+.snap-fold summary { cursor: pointer; color: var(--muted, inherit); padding: .4rem 0; }
+.history-list.folded { margin-left: .5rem; padding-top: .5rem; }
 .snap-msg { font-weight: 600; overflow-wrap: anywhere; }
 .badges { margin: .2rem 0; }
 .snap-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .3rem; }
