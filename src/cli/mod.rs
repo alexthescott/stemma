@@ -36,6 +36,11 @@ enum Command {
         #[arg(long)]
         password_stdin: bool,
     },
+    /// Manage accounts (invite people, reset passwords).
+    User {
+        #[command(subcommand)]
+        command: UserCommand,
+    },
     /// Manage projects.
     Project {
         #[command(subcommand)]
@@ -113,6 +118,44 @@ enum Command {
     },
 }
 
+const DEFAULT_BASE_URL: &str = "http://127.0.0.1:8080";
+
+#[derive(Subcommand)]
+enum UserCommand {
+    /// Create an account and print a one-time invite link (valid 7 days).
+    Add {
+        name: String,
+        /// Give the account admin rights (sees every project, manages users).
+        #[arg(long)]
+        admin: bool,
+        /// Address people use to reach this server; only used to print the link.
+        #[arg(long, default_value = DEFAULT_BASE_URL)]
+        base_url: String,
+    },
+    /// Print a fresh invite link for an existing account (also resets a forgotten password).
+    Invite {
+        name: String,
+        #[arg(long, default_value = DEFAULT_BASE_URL)]
+        base_url: String,
+    },
+    List,
+    /// Set a password directly.
+    Passwd {
+        name: String,
+        /// Read the password from the first line of stdin instead of prompting.
+        #[arg(long)]
+        password_stdin: bool,
+    },
+    Remove {
+        name: String,
+    },
+    /// Change an account's role: admin or member.
+    Role {
+        name: String,
+        role: String,
+    },
+}
+
 #[derive(Subcommand)]
 enum ProjectCommand {
     Create {
@@ -157,6 +200,10 @@ fn run_with(cli: Cli) -> CliResult {
             admin_name,
             password_stdin,
         } => init(&root, &admin_name, password_stdin),
+        Command::User { command } => {
+            let (_dd, mut repo) = open_repo(&root)?;
+            user_command(&mut repo, command)
+        }
         Command::Project { command } => {
             let (_dd, mut repo) = open_repo(&root)?;
             match command {
@@ -343,21 +390,82 @@ fn run_with(cli: Cli) -> CliResult {
     }
 }
 
-fn init(root: &Path, admin_name: &str, password_stdin: bool) -> CliResult {
-    let password = if password_stdin {
+/// Password from stdin or an echo-free prompt (asked twice), checked against the policy.
+fn read_new_password(from_stdin: bool, who: &str) -> Result<String, Box<dyn Error>> {
+    let password = if from_stdin {
         let mut line = String::new();
         std::io::stdin().lock().read_line(&mut line)?;
         line.trim_end_matches(['\r', '\n']).to_owned()
     } else {
-        let first = rpassword::prompt_password("Admin password: ")?;
+        let first = rpassword::prompt_password(format!("{who} password: "))?;
         if first != rpassword::prompt_password("Repeat password: ")? {
             return Err("passwords do not match".into());
         }
         first
     };
-    if password.len() < 8 {
-        return Err("password must be at least 8 characters".into());
+    crate::server::auth::check_password_policy(&password)?;
+    Ok(password)
+}
+
+fn print_invite(name: &str, token: &str, base_url: &str) {
+    println!("Send {name} this link (single use, valid 7 days):");
+    println!("  {}/#/invite/{token}", base_url.trim_end_matches('/'));
+    println!("They choose their own password; you never see it.");
+}
+
+fn user_command(repo: &mut Repo, command: UserCommand) -> CliResult {
+    use crate::repo::Role;
+    use crate::server::accounts::{new_invite, INVITE_TTL_SECS};
+    match command {
+        UserCommand::Add {
+            name,
+            admin,
+            base_url,
+        } => {
+            let role = if admin { Role::Admin } else { Role::Member };
+            let (token, hash) = new_invite();
+            repo.add_pending_user(&name, role)?;
+            repo.create_invite(&name, &hash, repo.now() + INVITE_TTL_SECS)?;
+            println!("Created {} {name:?}.", role.as_str());
+            print_invite(&name, &token, &base_url);
+        }
+        UserCommand::Invite { name, base_url } => {
+            let (token, hash) = new_invite();
+            repo.create_invite(&name, &hash, repo.now() + INVITE_TTL_SECS)?;
+            print_invite(&name, &token, &base_url);
+        }
+        UserCommand::List => {
+            for u in repo.list_users()? {
+                let note = if u.pending {
+                    "  (invited, not set up yet)"
+                } else {
+                    ""
+                };
+                println!("{:<24} {}{note}", u.name, u.role.as_str());
+            }
+        }
+        UserCommand::Passwd {
+            name,
+            password_stdin,
+        } => {
+            let password = read_new_password(password_stdin, &name)?;
+            repo.set_password(&name, &crate::server::auth::hash_password(&password)?, None)?;
+            println!("password updated; {name} was signed out everywhere");
+        }
+        UserCommand::Remove { name } => {
+            repo.remove_user(&name)?;
+            println!("removed {name}");
+        }
+        UserCommand::Role { name, role } => {
+            repo.set_role(&name, Role::try_parse(&role)?)?;
+            println!("{name} is now {role}");
+        }
     }
+    Ok(())
+}
+
+fn init(root: &Path, admin_name: &str, password_stdin: bool) -> CliResult {
+    let password = read_new_password(password_stdin, "Admin")?;
     let hash = hash_password(&password)?;
     let dd = DataDir::init(root)?;
     let mut repo = Repo::open(&dd)?;

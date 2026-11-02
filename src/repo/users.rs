@@ -1,0 +1,239 @@
+//! Accounts: roles, one-time invite links, password changes, removal.
+
+use super::{validate_user_name, Repo, RepoError};
+use rusqlite::{params, OptionalExtension};
+
+type Result<T> = std::result::Result<T, RepoError>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// Sees every project and manages users.
+    Admin,
+    /// Sees only the projects shared with them.
+    Member,
+}
+
+impl Role {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Admin => "admin",
+            Role::Member => "member",
+        }
+    }
+
+    /// Unknown strings degrade to the least-privileged role.
+    pub fn parse(s: &str) -> Self {
+        if s == "admin" {
+            Role::Admin
+        } else {
+            Role::Member
+        }
+    }
+
+    pub fn try_parse(s: &str) -> Result<Self> {
+        match s {
+            "admin" => Ok(Role::Admin),
+            "member" => Ok(Role::Member),
+            other => Err(RepoError::Invalid(format!(
+                "unknown role {other:?} (use admin or member)"
+            ))),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UserInfo {
+    pub id: i64,
+    pub name: String,
+    pub role: Role,
+    /// Invited but has not chosen a password yet.
+    pub pending: bool,
+    pub created_at: u64,
+}
+
+impl Repo {
+    /// Creates a fully set-up account with the given role (used by `init` and tests).
+    pub fn create_user_with_role(
+        &mut self,
+        name: &str,
+        password_hash: &str,
+        role: Role,
+    ) -> Result<i64> {
+        validate_user_name(name)?;
+        if password_hash.is_empty() {
+            return Err(RepoError::Invalid("password hash must not be empty".into()));
+        }
+        self.insert_user(name, password_hash, role)
+    }
+
+    /// Creates an account that can't log in until an invite is accepted.
+    pub fn add_pending_user(&mut self, name: &str, role: Role) -> Result<i64> {
+        validate_user_name(name)?;
+        self.insert_user(name, "", role)
+    }
+
+    fn insert_user(&mut self, name: &str, password_hash: &str, role: Role) -> Result<i64> {
+        let now = self.now() as i64;
+        let n = self.conn.execute(
+            "INSERT OR IGNORE INTO users (name, password_hash, created_at, role) VALUES (?1, ?2, ?3, ?4)",
+            params![name, password_hash, now, role.as_str()],
+        )?;
+        if n == 0 {
+            return Err(RepoError::AlreadyExists(format!("user {name:?}")));
+        }
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn user_by_name(&self, name: &str) -> Result<Option<UserInfo>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, name, role, password_hash = '', created_at FROM users WHERE name = ?1",
+                [name],
+                row_to_user,
+            )
+            .optional()?)
+    }
+
+    pub fn list_users(&self) -> Result<Vec<UserInfo>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, name, role, password_hash = '', created_at FROM users ORDER BY name",
+        )?;
+        let rows = stmt.query_map([], row_to_user)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn require_user(&self, name: &str) -> Result<UserInfo> {
+        self.user_by_name(name)?
+            .ok_or_else(|| RepoError::NotFound(format!("user {name:?}")))
+    }
+
+    fn admin_count_excluding(&self, id: i64) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*) FROM users WHERE role = 'admin' AND id != ?1",
+            [id],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Replaces any earlier invite for the user. Accepting it sets the password,
+    /// so it doubles as a password-reset link for an existing account.
+    pub fn create_invite(&mut self, name: &str, token_hash: &str, expires_at: u64) -> Result<()> {
+        let user = self.require_user(name)?;
+        let now = self.now() as i64;
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM invites WHERE user_id = ?1", [user.id])?;
+        tx.execute(
+            "INSERT INTO invites (token_hash, user_id, expires_at, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![token_hash, user.id, expires_at as i64, now],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The user an unexpired invite belongs to.
+    pub fn invite_user(&self, token_hash: &str) -> Result<Option<String>> {
+        let now = self.now() as i64;
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT u.name FROM invites i JOIN users u ON u.id = i.user_id
+                 WHERE i.token_hash = ?1 AND i.expires_at > ?2",
+                params![token_hash, now],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Spends an invite: sets the password, ends every existing session of that
+    /// user and returns `(user id, name)`. Single use.
+    pub fn consume_invite(
+        &mut self,
+        token_hash: &str,
+        password_hash: &str,
+    ) -> Result<(i64, String)> {
+        let now = self.now() as i64;
+        let tx = self.conn.transaction()?;
+        let found: Option<(i64, String)> = tx
+            .query_row(
+                "SELECT u.id, u.name FROM invites i JOIN users u ON u.id = i.user_id
+                 WHERE i.token_hash = ?1 AND i.expires_at > ?2",
+                params![token_hash, now],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let (id, name) = found.ok_or_else(|| {
+            RepoError::NotFound("invite (it may have expired or been used)".into())
+        })?;
+        tx.execute(
+            "UPDATE users SET password_hash = ?1 WHERE id = ?2",
+            params![password_hash, id],
+        )?;
+        tx.execute("DELETE FROM invites WHERE user_id = ?1", [id])?;
+        tx.execute("DELETE FROM sessions WHERE user_id = ?1", [id])?;
+        tx.commit()?;
+        Ok((id, name))
+    }
+
+    /// Changes a password and ends the user's other sessions (all of them when
+    /// `keep_session` is `None`).
+    pub fn set_password(
+        &mut self,
+        name: &str,
+        password_hash: &str,
+        keep_session: Option<&str>,
+    ) -> Result<()> {
+        let user = self.require_user(name)?;
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "UPDATE users SET password_hash = ?1 WHERE id = ?2",
+            params![password_hash, user.id],
+        )?;
+        tx.execute(
+            "DELETE FROM sessions WHERE user_id = ?1 AND token_hash != ?2",
+            params![user.id, keep_session.unwrap_or("")],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn set_role(&mut self, name: &str, role: Role) -> Result<()> {
+        let user = self.require_user(name)?;
+        if user.role == Role::Admin
+            && role != Role::Admin
+            && self.admin_count_excluding(user.id)? == 0
+        {
+            return Err(RepoError::Invalid(
+                "there must be at least one admin".into(),
+            ));
+        }
+        self.conn.execute(
+            "UPDATE users SET role = ?1 WHERE id = ?2",
+            params![role.as_str(), user.id],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_user(&mut self, name: &str) -> Result<()> {
+        let user = self.require_user(name)?;
+        if user.role == Role::Admin && self.admin_count_excluding(user.id)? == 0 {
+            return Err(RepoError::Invalid("can't remove the last admin".into()));
+        }
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM sessions WHERE user_id = ?1", [user.id])?;
+        tx.execute("DELETE FROM invites WHERE user_id = ?1", [user.id])?;
+        tx.execute("DELETE FROM users WHERE id = ?1", [user.id])?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+fn row_to_user(r: &rusqlite::Row<'_>) -> rusqlite::Result<UserInfo> {
+    Ok(UserInfo {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        role: Role::parse(&r.get::<_, String>(2)?),
+        pending: r.get(3)?,
+        created_at: r.get::<_, i64>(4)? as u64,
+    })
+}

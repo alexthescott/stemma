@@ -650,3 +650,126 @@ fn users_sessions_and_previews() {
         Some(("failed".into(), None))
     );
 }
+
+// ---- M12: roles, invites ----
+
+#[test]
+fn first_user_is_admin_and_invites_are_single_use() {
+    let (_d, mut r) = repo();
+    r.create_user("alex", "$argon2id$fake").unwrap();
+    assert_eq!(r.user_by_name("alex").unwrap().unwrap().role, Role::Admin);
+
+    r.add_pending_user("buddy", Role::Member).unwrap();
+    let buddy = r.user_by_name("buddy").unwrap().unwrap();
+    assert!(buddy.pending && buddy.role == Role::Member);
+    assert!(matches!(
+        r.add_pending_user("buddy", Role::Member),
+        Err(RepoError::AlreadyExists(_))
+    ));
+
+    // The test clock is fixed at 1_700_000_000.
+    r.create_invite("buddy", "tok-hash", 1_700_000_100).unwrap();
+    assert_eq!(r.invite_user("tok-hash").unwrap().as_deref(), Some("buddy"));
+    assert_eq!(r.invite_user("other").unwrap(), None);
+
+    let (_, name) = r.consume_invite("tok-hash", "$argon2id$buddy").unwrap();
+    assert_eq!(name, "buddy");
+    assert!(!r.user_by_name("buddy").unwrap().unwrap().pending);
+    assert_eq!(
+        r.user_for_login("buddy").unwrap().unwrap().1,
+        "$argon2id$buddy"
+    );
+    assert!(
+        matches!(
+            r.consume_invite("tok-hash", "x"),
+            Err(RepoError::NotFound(_))
+        ),
+        "single use"
+    );
+}
+
+#[test]
+fn expired_and_replaced_invites_do_not_work() {
+    let (_d, mut r) = repo();
+    r.add_pending_user("buddy", Role::Member).unwrap();
+    r.create_invite("buddy", "old", 1_699_999_999).unwrap();
+    assert_eq!(r.invite_user("old").unwrap(), None, "expired");
+    assert!(r.consume_invite("old", "x").is_err());
+
+    r.create_invite("buddy", "first", 1_700_000_100).unwrap();
+    r.create_invite("buddy", "second", 1_700_000_100).unwrap();
+    assert_eq!(
+        r.invite_user("first").unwrap(),
+        None,
+        "a new invite replaces the old one"
+    );
+    assert!(r.consume_invite("second", "$argon2id$x").is_ok());
+}
+
+#[test]
+fn pending_users_cannot_hold_sessions_and_password_changes_end_sessions() {
+    let (_d, mut r) = repo();
+    r.create_user("alex", "$argon2id$a").unwrap();
+    let uid = r.user_for_login("alex").unwrap().unwrap().0;
+    r.create_session(uid, "s1", 1_700_000_100).unwrap();
+    r.create_session(uid, "s2", 1_700_000_100).unwrap();
+
+    r.set_password("alex", "$argon2id$new", Some("s1")).unwrap();
+    assert!(
+        r.session_user("s1").unwrap().is_some(),
+        "the session we kept"
+    );
+    assert!(
+        r.session_user("s2").unwrap().is_none(),
+        "other sessions end"
+    );
+    r.set_password("alex", "$argon2id$newer", None).unwrap();
+    assert!(r.session_user("s1").unwrap().is_none());
+
+    // A pending account can't be logged in through a stray session row.
+    let pid = r.add_pending_user("pending", Role::Member).unwrap();
+    r.create_session(pid, "sp", 1_700_000_100).unwrap();
+    assert!(r.session_user("sp").unwrap().is_none());
+}
+
+#[test]
+fn removing_users_and_protecting_the_last_admin() {
+    let (_d, mut r) = repo();
+    r.create_user("alex", "$argon2id$a").unwrap();
+    r.add_pending_user("buddy", Role::Member).unwrap();
+    r.create_invite("buddy", "t", 1_700_000_100).unwrap();
+
+    assert!(
+        matches!(r.remove_user("alex"), Err(RepoError::Invalid(_))),
+        "last admin"
+    );
+    assert!(
+        matches!(r.set_role("alex", Role::Member), Err(RepoError::Invalid(_))),
+        "last admin"
+    );
+
+    r.set_role("buddy", Role::Admin).unwrap();
+    r.set_role("alex", Role::Member).unwrap();
+    r.create_invite("alex", "alex-reset", 1_700_000_100)
+        .unwrap();
+    assert!(r.remove_user("alex").is_ok());
+    assert_eq!(
+        r.invite_user("alex-reset").unwrap(),
+        None,
+        "invites go with the user"
+    );
+    assert_eq!(
+        r.invite_user("t").unwrap().as_deref(),
+        Some("buddy"),
+        "other invites survive"
+    );
+    assert!(
+        matches!(r.remove_user("buddy"), Err(RepoError::Invalid(_))),
+        "now buddy is the last admin"
+    );
+    assert!(matches!(
+        r.remove_user("ghost"),
+        Err(RepoError::NotFound(_))
+    ));
+    assert_eq!(r.list_users().unwrap().len(), 1);
+}

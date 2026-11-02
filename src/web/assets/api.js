@@ -92,3 +92,19 @@ export const uploadUrls = {
   commit: (id) => `/api/uploads/${id}/commit`,
   abort: (id) => `/api/uploads/${id}`,
 };
+
+export const accountUrls = {
+  users: '/api/users',
+  user: (name) => `/api/users/${encodeURIComponent(name)}`,
+  invite: (name) => `/api/users/${encodeURIComponent(name)}/invite`,
+  role: (name) => `/api/users/${encodeURIComponent(name)}/role`,
+  password: '/api/me/password',
+  invitePublic: (token) => `/api/invites/${encodeURIComponent(token)}`,
+};
+
+/** Accept an invite: sets the password and starts a session. */
+export async function acceptInvite(token, password) {
+  const r = await post(accountUrls.invitePublic(token), { password });
+  setCsrf(r.csrf);
+  return r;
+}

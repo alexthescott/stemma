@@ -5,11 +5,15 @@
 mod checkout;
 mod datadir;
 mod gc;
+mod users;
 mod verify;
 
 pub use checkout::checkout;
 pub use datadir::{resolve_data_dir, DataDir, DATA_DIR_ENV};
 pub use gc::{gc_execute, gc_plan};
+pub use users::Role;
+#[allow(unused_imports)] // used by the CLI and server
+pub use users::UserInfo;
 pub use verify::verify;
 
 // Public API surface that the server (M6+) and tests consume rather than the CLI.
@@ -91,10 +95,13 @@ pub struct ProjectInfo {
     pub forked_from: Option<(ProjectId, Hash)>,
 }
 
-fn validate_user_name(name: &str) -> Result<()> {
-    if name.is_empty() || name.chars().any(|c| c.is_control() || c.is_whitespace()) {
+pub(crate) fn validate_user_name(name: &str) -> Result<()> {
+    if name.is_empty()
+        || name.chars().count() > 64
+        || name.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
         return Err(RepoError::Invalid(
-            "user name must be non-empty with no whitespace".into(),
+            "user name must be 1-64 characters with no whitespace".into(),
         ));
     }
     Ok(())
@@ -505,17 +512,11 @@ impl Repo {
         Ok(seen.into_iter().collect())
     }
 
+    /// Creates a fully set-up **admin** (what `init` and the test fixtures need).
+    /// Use `create_user_with_role` or `add_pending_user` for anyone else.
     pub fn create_user(&mut self, name: &str, password_hash: &str) -> Result<()> {
-        validate_user_name(name)?;
-        let now = (self.clock)() as i64;
-        let n = self.conn.execute(
-            "INSERT OR IGNORE INTO users (name, password_hash, created_at) VALUES (?1, ?2, ?3)",
-            params![name, password_hash, now],
-        )?;
-        if n == 0 {
-            return Err(RepoError::AlreadyExists(format!("user {name:?}")));
-        }
-        Ok(())
+        self.create_user_with_role(name, password_hash, Role::Admin)
+            .map(|_| ())
     }
 
     pub fn user_count(&self) -> Result<i64> {
@@ -554,15 +555,15 @@ impl Repo {
     }
 
     /// `(user id, user name)` for a live (unexpired) session.
-    pub fn session_user(&self, token_hash: &str) -> Result<Option<(i64, String)>> {
+    pub fn session_user(&self, token_hash: &str) -> Result<Option<(i64, String, Role)>> {
         let now = self.now() as i64;
         Ok(self
             .conn
             .query_row(
-                "SELECT u.id, u.name FROM sessions s JOIN users u ON u.id = s.user_id
-                 WHERE s.token_hash = ?1 AND s.expires_at > ?2",
+                "SELECT u.id, u.name, u.role FROM sessions s JOIN users u ON u.id = s.user_id
+                 WHERE s.token_hash = ?1 AND s.expires_at > ?2 AND u.password_hash != ''",
                 params![token_hash, now],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, Role::parse(&r.get::<_, String>(2)?))),
             )
             .optional()?)
     }

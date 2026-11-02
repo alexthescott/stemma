@@ -3,6 +3,18 @@
 use argon2::password_hash::{phc::PasswordHash, PasswordHasher, PasswordVerifier};
 use argon2::Argon2;
 
+/// Minimum 8 characters; the upper bound keeps hashing cost bounded.
+pub fn check_password_policy(password: &str) -> Result<(), String> {
+    let n = password.chars().count();
+    if n < 8 {
+        return Err("password must be at least 8 characters".into());
+    }
+    if password.len() > 1024 {
+        return Err("password is too long".into());
+    }
+    Ok(())
+}
+
 pub fn hash_password(password: &str) -> Result<String, String> {
     Argon2::default()
         .hash_password(password.as_bytes())
@@ -31,6 +43,13 @@ mod tests {
         assert!(verify_password("correct horse", &h));
         assert!(!verify_password("wrong", &h));
         assert!(!verify_password("x", "not a phc string"));
+    }
+
+    #[test]
+    fn password_policy() {
+        assert!(check_password_policy("short").is_err());
+        assert!(check_password_policy("long enough").is_ok());
+        assert!(check_password_policy(&"x".repeat(2000)).is_err());
     }
 
     #[test]

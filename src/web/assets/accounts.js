@@ -1,0 +1,147 @@
+// Invite page, admin Users page, change-password dialog.
+import { h, clear, fmtDate } from './dom.js';
+import { get, post, del, acceptInvite, accountUrls, ApiError } from './api.js';
+
+const message = (err) => (err instanceof ApiError ? err.message : 'Something went wrong');
+
+export async function inviteView(root, token, onDone) {
+  clear(root);
+  let who;
+  try {
+    who = (await get(accountUrls.invitePublic(token))).user;
+  } catch {
+    root.append(h('main', { class: 'login' }, h('h1', null, 'Stemma'),
+      h('p', null, 'This invite link is invalid or has expired.'),
+      h('p', { class: 'muted' }, 'Ask the person who invited you for a new one.')));
+    return;
+  }
+  const error = h('p', { class: 'error', role: 'alert' });
+  const pw = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
+  const again = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
+  root.append(h('main', { class: 'login' },
+    h('h1', null, 'Stemma'),
+    h('p', null, `Welcome, ${who}. Choose a password to finish setting up your account.`),
+    h('form', { class: 'stack', onsubmit: async (e) => {
+      e.preventDefault();
+      error.textContent = '';
+      if (pw.value !== again.value) { error.textContent = 'The passwords do not match.'; return; }
+      try {
+        const r = await acceptInvite(token, pw.value);
+        onDone(r);
+      } catch (err) { error.textContent = message(err); }
+    } },
+      h('label', null, 'Password (at least 8 characters)', pw),
+      h('label', null, 'Repeat password', again),
+      error,
+      h('button', { class: 'button primary', type: 'submit' }, 'Create account'))));
+}
+
+function linkBox(token) {
+  const url = `${location.origin}/#/invite/${token}`;
+  const input = h('input', { type: 'text', readonly: true, value: url, 'aria-label': 'Invite link' });
+  const copy = h('button', { type: 'button', class: 'button small', onclick: async () => {
+    try { await navigator.clipboard.writeText(url); copy.textContent = 'Copied'; }
+    catch { input.select(); copy.textContent = 'Press Ctrl/Cmd+C'; }
+  } }, 'Copy');
+  return h('div', { class: 'link-box' }, input, copy);
+}
+
+function showInvite(name, token) {
+  const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' },
+    h('h2', null, `Invite link for ${name}`),
+    h('p', { class: 'muted' }, 'Send this to them privately. It works once and expires in 7 days. They choose their own password.'),
+    linkBox(token),
+    h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'Done'))));
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+export async function usersView(root, me, rerender) {
+  const { users } = await get(accountUrls.users);
+  clear(root);
+  const rows = h('ul', { class: 'user-list' });
+  for (const u of users) {
+    const self = u.name === me;
+    rows.append(h('li', { class: 'user-row' },
+      h('div', null,
+        h('strong', null, u.name), ' ',
+        h('span', { class: `badge${u.role === 'admin' ? ' line' : ''}` }, u.role),
+        u.pending && h('span', { class: 'badge' }, 'invited'),
+        self && h('span', { class: 'muted' }, ' (you)'),
+        h('div', { class: 'muted' }, `Added ${fmtDate(u.created_at)}`)),
+      h('div', { class: 'row' },
+        h('button', { class: 'button small', onclick: async () => {
+          try { const r = await post(accountUrls.invite(u.name)); showInvite(u.name, r.token); }
+          catch (err) { alert(message(err)); }
+        } }, u.pending ? 'New invite link' : 'Reset password link'),
+        !self && h('button', { class: 'button small', onclick: async () => {
+          try { await post(accountUrls.role(u.name), { role: u.role === 'admin' ? 'member' : 'admin' }); rerender(); }
+          catch (err) { alert(message(err)); }
+        } }, u.role === 'admin' ? 'Make member' : 'Make admin'),
+        !self && h('button', { class: 'button small danger', onclick: async () => {
+          if (!confirm(`Remove ${u.name}? They are signed out immediately. Their uploads stay in the history.`)) return;
+          try { await del(accountUrls.user(u.name)); rerender(); } catch (err) { alert(message(err)); }
+        } }, 'Remove'))));
+  }
+  root.append(
+    h('div', { class: 'page-head' }, h('h1', null, 'People'),
+      h('button', { class: 'button primary', onclick: () => addDialog(rerender) }, 'Invite someone')),
+    h('p', { class: 'muted' }, 'Members only see projects that have been shared with them. Admins see everything and manage people.'),
+    rows);
+}
+
+function addDialog(rerender) {
+  const name = h('input', { type: 'text', required: true, autocomplete: 'off', placeholder: 'e.g. sam' });
+  const role = h('select', null, h('option', { value: 'member' }, 'Member'), h('option', { value: 'admin' }, 'Admin'));
+  const error = h('p', { class: 'error', role: 'alert' });
+  const dialog = h('dialog', null, h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
+    e.preventDefault();
+    try {
+      const r = await post(accountUrls.users, { name: name.value.trim(), role: role.value });
+      dialog.close();
+      showInvite(r.user, r.token);
+      rerender();
+    } catch (err) { error.textContent = message(err); }
+  } },
+    h('h2', null, 'Invite someone'),
+    h('label', null, 'Name (no spaces)', name),
+    h('label', null, 'Role', role),
+    error,
+    h('div', { class: 'row end' },
+      h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'Cancel'),
+      h('button', { type: 'submit', class: 'button primary' }, 'Create invite'))));
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+  name.focus();
+}
+
+export function passwordDialog() {
+  const current = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+  const next = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
+  const again = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
+  const error = h('p', { class: 'error', role: 'alert' });
+  const dialog = h('dialog', null, h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
+    e.preventDefault();
+    error.textContent = '';
+    if (next.value !== again.value) { error.textContent = 'The new passwords do not match.'; return; }
+    try {
+      await post(accountUrls.password, { current: current.value, new: next.value });
+      dialog.close();
+    } catch (err) { error.textContent = message(err); }
+  } },
+    h('h2', null, 'Change password'),
+    h('p', { class: 'muted' }, 'Your other sessions are signed out.'),
+    h('label', null, 'Current password', current),
+    h('label', null, 'New password (at least 8 characters)', next),
+    h('label', null, 'Repeat new password', again),
+    error,
+    h('div', { class: 'row end' },
+      h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'Cancel'),
+      h('button', { type: 'submit', class: 'button primary' }, 'Change password'))));
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+  current.focus();
+}

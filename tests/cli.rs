@@ -248,3 +248,76 @@ fn rejects_unusable_folder_with_clear_message_and_stores_nothing() {
     assert!(err.contains("CON.txt") && err.contains("reserved"), "{err}");
     assert!(walk(&data.join("objects")).is_empty());
 }
+
+#[test]
+fn user_management_commands() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("store");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_stemma"))
+        .arg("--data-dir")
+        .arg(&data)
+        .args(["init", "--password-stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"longenoughpw\n")
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+
+    // The account created by init is an admin.
+    let list = ok(&data, &["user", "list"]);
+    assert!(list.contains("admin") && list.contains("admin "), "{list}");
+
+    let added = ok(
+        &data,
+        &["user", "add", "buddy", "--base-url", "https://hub.example"],
+    );
+    assert!(added.contains("https://hub.example/#/invite/"), "{added}");
+    let token = added
+        .split("/#/invite/")
+        .nth(1)
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap()
+        .trim();
+    assert_eq!(token.len(), 64);
+    assert!(ok(&data, &["user", "list"]).contains("invited, not set up yet"));
+    // Adding twice, or with a bad name, fails.
+    assert!(!stemma(&data, &["user", "add", "buddy"]).status.success());
+    assert!(!stemma(&data, &["user", "add", "bad name"]).status.success());
+
+    // A fresh link replaces the old one.
+    let again = ok(&data, &["user", "invite", "buddy"]);
+    assert!(!again.contains(token));
+
+    // Set a password directly, promote, then protect the last admin.
+    let mut pw = Command::new(env!("CARGO_BIN_EXE_stemma"))
+        .arg("--data-dir")
+        .arg(&data)
+        .args(["user", "passwd", "buddy", "--password-stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    pw.stdin
+        .take()
+        .unwrap()
+        .write_all(b"buddy-password\n")
+        .unwrap();
+    assert!(pw.wait_with_output().unwrap().status.success());
+    assert!(!ok(&data, &["user", "list"]).contains("not set up yet"));
+    ok(&data, &["user", "role", "buddy", "admin"]);
+    ok(&data, &["user", "role", "admin", "member"]);
+    assert!(
+        !stemma(&data, &["user", "remove", "buddy"]).status.success(),
+        "last admin"
+    );
+    ok(&data, &["user", "remove", "admin"]);
+    assert!(!ok(&data, &["user", "list"]).contains("admin   "));
+}

@@ -67,6 +67,18 @@ CREATE TABLE previews (
 "#,
     // v2: per-project ignore patterns, newline separated; NULL means the defaults.
     "ALTER TABLE projects ADD COLUMN ignore_patterns TEXT;",
+    // v3: user roles and one-time invite links. An empty password_hash means "invited, not yet set up".
+    r#"
+ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'member';
+UPDATE users SET role = 'admin';
+CREATE TABLE invites (
+    token_hash TEXT PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    expires_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX invites_user ON invites(user_id);
+"#,
 ];
 
 #[derive(Debug)]

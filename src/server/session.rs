@@ -5,6 +5,7 @@
 
 use super::error::ApiError;
 use super::AppState;
+use crate::repo::Role;
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, Method};
 use axum::middleware::Next;
@@ -21,6 +22,7 @@ const FAILURE_WINDOW: Duration = Duration::from_secs(300);
 pub struct Session {
     pub user_id: i64,
     pub name: String,
+    pub role: Role,
     pub csrf: String,
 }
 
@@ -154,7 +156,7 @@ pub async fn require_auth(
     let token = cookie_token(req.headers()).ok_or_else(ApiError::unauthorized)?;
     let hash = token_hash(&token);
     let found = state.with_repo(move |r| r.session_user(&hash)).await?;
-    let (user_id, name) = found.ok_or_else(ApiError::unauthorized)?;
+    let (user_id, name, role) = found.ok_or_else(ApiError::unauthorized)?;
     let csrf = csrf_for(&token);
 
     if !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
@@ -173,6 +175,7 @@ pub async fn require_auth(
     req.extensions_mut().insert(Session {
         user_id,
         name,
+        role,
         csrf,
     });
     Ok(next.run(req).await)

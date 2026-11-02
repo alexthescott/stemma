@@ -124,11 +124,11 @@ objects and `name@peer` lines locally; it never moves your own lines. Divergence
 ## Part A: accounts (your friend uploads to your node)
 
 ### M12: User management and invites
-- [ ] Migration v3: `users.role` (admin/member), `users.disabled`, `invites` table (hashed one-time token, 7-day expiry)
-- [ ] Repo: create pending user, invites (create/consume/regenerate), list/remove users, set password (revokes sessions), last-admin protection
-- [ ] CLI: `stemma user add|invite|list|passwd|remove|role`
-- [ ] API + UI: accept-invite page (choose own password, auto login), admin Users page, change-password dialog
-- [ ] Tests: invite expiry and single use, pending users can't log in, removed user's sessions die, non-admins get 403
+- [x] Migration v3: `users.role` (admin/member), `users.disabled`, `invites` table (hashed one-time token, 7-day expiry)
+- [x] Repo: create pending user, invites (create/consume/regenerate), list/remove users, set password (revokes sessions), last-admin protection
+- [x] CLI: `stemma user add|invite|list|passwd|remove|role`
+- [x] API + UI: accept-invite page (choose own password, auto login), admin Users page, change-password dialog
+- [x] Tests: invite expiry and single use, pending users can't log in, removed user's sessions die, non-admins get 403
 
 ### M13: Per-project access (viewer / editor)
 - [ ] Migration v4: `project_members(project_id, user_id, role)`, project owner

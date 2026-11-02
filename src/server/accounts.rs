@@ -1,0 +1,234 @@
+//! Accounts: invite links, admin user management, changing your own password.
+
+use super::error::{ApiError, ApiResult};
+use super::session::{self, ClientIp, Session};
+use super::{auth, issue_session, AppState};
+use crate::repo::Role;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
+use axum::{Extension, Json};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::time::Instant;
+
+pub const INVITE_TTL_SECS: u64 = 7 * 24 * 3600;
+
+fn require_admin(s: &Session) -> ApiResult<()> {
+    if s.role == Role::Admin {
+        Ok(())
+    } else {
+        Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "only admins can do this",
+        ))
+    }
+}
+
+/// `(token to give the user, hash to store)`. Only the hash is kept.
+pub fn new_invite() -> (String, String) {
+    let token = session::generate_token();
+    let hash = session::token_hash(&token);
+    (token, hash)
+}
+
+pub async fn list_users(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+) -> ApiResult<Json<Value>> {
+    require_admin(&s)?;
+    let users = state.with_repo(|r| r.list_users()).await?;
+    Ok(Json(json!({
+        "users": users.iter().map(|u| json!({
+            "name": u.name, "role": u.role.as_str(), "pending": u.pending, "created_at": u.created_at,
+        })).collect::<Vec<_>>()
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct NewUser {
+    name: String,
+    role: Option<String>,
+}
+
+pub async fn add_user(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+    Json(body): Json<NewUser>,
+) -> ApiResult<Json<Value>> {
+    require_admin(&s)?;
+    let role = Role::try_parse(body.role.as_deref().unwrap_or("member"))?;
+    let (token, hash) = new_invite();
+    let name = body.name.clone();
+    let expires = state
+        .with_repo(move |r| {
+            let expires = r.now() + INVITE_TTL_SECS;
+            r.add_pending_user(&name, role)?;
+            r.create_invite(&name, &hash, expires)?;
+            Ok(expires)
+        })
+        .await?;
+    Ok(Json(
+        json!({ "user": body.name, "token": token, "expires_at": expires }),
+    ))
+}
+
+pub async fn reinvite(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+    Path(name): Path<String>,
+) -> ApiResult<Json<Value>> {
+    require_admin(&s)?;
+    let (token, hash) = new_invite();
+    let n = name.clone();
+    let expires = state
+        .with_repo(move |r| {
+            let expires = r.now() + INVITE_TTL_SECS;
+            r.create_invite(&n, &hash, expires)?;
+            Ok(expires)
+        })
+        .await?;
+    Ok(Json(
+        json!({ "user": name, "token": token, "expires_at": expires }),
+    ))
+}
+
+pub async fn remove_user(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+    Path(name): Path<String>,
+) -> ApiResult<Json<Value>> {
+    require_admin(&s)?;
+    if name == s.name {
+        return Err(ApiError::bad_request(
+            "you can't remove your own account here",
+        ));
+    }
+    state.with_repo(move |r| r.remove_user(&name)).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct RoleBody {
+    role: String,
+}
+
+pub async fn set_role(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+    Path(name): Path<String>,
+    Json(body): Json<RoleBody>,
+) -> ApiResult<Json<Value>> {
+    require_admin(&s)?;
+    let role = Role::try_parse(&body.role)?;
+    state.with_repo(move |r| r.set_role(&name, role)).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct PasswordChange {
+    current: String,
+    new: String,
+}
+
+pub async fn change_password(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+    headers: HeaderMap,
+    Json(body): Json<PasswordChange>,
+) -> ApiResult<Json<Value>> {
+    auth::check_password_policy(&body.new).map_err(ApiError::bad_request)?;
+    let key = format!("pw:{}", s.user_id);
+    if let Err(wait) = state.limiter().check(&key, Instant::now()) {
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            format!("too many attempts; try again in {wait}s"),
+        ));
+    }
+    let name = s.name.clone();
+    let stored = state.with_repo(move |r| r.user_for_login(&name)).await?;
+    let Some((_, phc)) = stored else {
+        return Err(ApiError::unauthorized());
+    };
+    let current = body.current;
+    let ok = tokio::task::spawn_blocking(move || auth::verify_password(&current, &phc))
+        .await
+        .map_err(ApiError::internal)?;
+    if !ok {
+        state.limiter().record_failure(&key, Instant::now());
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "current password is wrong",
+        ));
+    }
+    state.limiter().reset(&key);
+
+    let new = body.new;
+    let hash = tokio::task::spawn_blocking(move || auth::hash_password(&new))
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(ApiError::internal)?;
+    let keep = session::cookie_token(&headers).map(|t| session::token_hash(&t));
+    let name = s.name.clone();
+    state
+        .with_repo(move |r| r.set_password(&name, &hash, keep.as_deref()))
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ---- public: accepting an invite ----
+
+pub async fn invite_info(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let hash = session::token_hash(&token);
+    let user = state.with_repo(move |r| r.invite_user(&hash)).await?;
+    match user {
+        Some(user) => Ok(Json(json!({ "user": user }))),
+        None => Err(ApiError::not_found(
+            "this invite link is invalid or has expired",
+        )),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct AcceptBody {
+    password: String,
+}
+
+pub async fn accept_invite(
+    State(state): State<AppState>,
+    Extension(ip): Extension<ClientIp>,
+    headers: HeaderMap,
+    Path(token): Path<String>,
+    Json(body): Json<AcceptBody>,
+) -> ApiResult<Response> {
+    let key = format!("invite:{}", ip.0);
+    if let Err(wait) = state.limiter().check(&key, Instant::now()) {
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            format!("too many attempts; try again in {wait}s"),
+        ));
+    }
+    auth::check_password_policy(&body.password).map_err(ApiError::bad_request)?;
+    let password = body.password;
+    let hash = tokio::task::spawn_blocking(move || auth::hash_password(&password))
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(ApiError::internal)?;
+    let token_hash = session::token_hash(&token);
+    let consumed = state
+        .with_repo(move |r| r.consume_invite(&token_hash, &hash))
+        .await;
+    match consumed {
+        Ok((user_id, name)) => {
+            state.limiter().reset(&key);
+            issue_session(&state, user_id, &name, &headers).await
+        }
+        Err(e) => {
+            state.limiter().record_failure(&key, Instant::now());
+            Err(e)
+        }
+    }
+}

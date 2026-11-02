@@ -14,8 +14,8 @@ export function loginView(root, onLoggedIn) {
       e.preventDefault();
       error.textContent = '';
       try {
-        await login(name.value, password.value);
-        onLoggedIn();
+        const r = await login(name.value, password.value);
+        onLoggedIn(r);
       } catch (err) {
         error.textContent = err instanceof ApiError ? err.message : 'Could not reach the server';
       }

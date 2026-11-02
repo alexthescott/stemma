@@ -1,11 +1,12 @@
 //! Web server: axum routes, auth, file streaming.
 
+pub(crate) mod accounts;
 mod api;
 mod assets;
 pub mod auth;
 mod error;
 mod files;
-mod session;
+pub(crate) mod session;
 mod upload;
 
 use crate::model::{Hash, Manifest};
@@ -132,13 +133,16 @@ impl AppState {
         &self.0.previews
     }
 
-    fn limiter(&self) -> std::sync::MutexGuard<'_, RateLimiter> {
+    pub(super) fn limiter(&self) -> std::sync::MutexGuard<'_, RateLimiter> {
         self.0.limiter.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
 pub fn router(state: AppState) -> Router {
-    let public = Router::new().route("/api/login", post(login));
+    let public = Router::new().route("/api/login", post(login)).route(
+        "/api/invites/{token}",
+        get(accounts::invite_info).post(accounts::accept_invite),
+    );
     // Upload bodies are streamed to disk, never buffered, so no size cap applies.
     let streaming = Router::new()
         .route("/api/uploads/{id}/file", put(upload::put_file))
@@ -154,6 +158,17 @@ pub fn router(state: AppState) -> Router {
         .route("/api/uploads/{id}/commit", post(upload::commit))
         .route("/api/me", get(me))
         .route("/api/logout", post(logout))
+        .route("/api/me/password", post(accounts::change_password))
+        .route(
+            "/api/users",
+            get(accounts::list_users).post(accounts::add_user),
+        )
+        .route(
+            "/api/users/{name}",
+            axum::routing::delete(accounts::remove_user),
+        )
+        .route("/api/users/{name}/invite", post(accounts::reinvite))
+        .route("/api/users/{name}/role", post(accounts::set_role))
         .route("/api/status", get(status))
         .route(
             "/api/projects",
@@ -246,6 +261,16 @@ async fn login(
         }
     }
 
+    issue_session(&state, user_id, &body.name, &headers).await
+}
+
+/// Starts a session for `user_id` and returns the cookie + CSRF token response.
+pub(crate) async fn issue_session(
+    state: &AppState,
+    user_id: i64,
+    name: &str,
+    headers: &HeaderMap,
+) -> ApiResult<Response> {
     let token = session::generate_token();
     let hash = session::token_hash(&token);
     state
@@ -256,10 +281,10 @@ async fn login(
         })
         .await?;
 
-    let secure = session::is_https(&headers, state.0.opts.secure_cookies);
+    let secure = session::is_https(headers, state.0.opts.secure_cookies);
     Ok((
         [(header::SET_COOKIE, session::session_cookie(&token, secure))],
-        Json(json!({ "user": body.name, "csrf": session::csrf_for(&token) })),
+        Json(json!({ "user": name, "csrf": session::csrf_for(&token) })),
     )
         .into_response())
 }
@@ -278,7 +303,7 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<
 }
 
 async fn me(Extension(s): Extension<Session>) -> Json<serde_json::Value> {
-    Json(json!({ "user": s.name, "csrf": s.csrf }))
+    Json(json!({ "user": s.name, "csrf": s.csrf, "role": s.role.as_str() }))
 }
 
 async fn status(State(state): State<AppState>) -> Json<serde_json::Value> {
@@ -311,6 +336,8 @@ pub async fn serve(
     Ok(())
 }
 
+#[cfg(test)]
+mod account_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
