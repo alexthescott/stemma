@@ -1,1 +1,65 @@
-//! store module (placeholder).
+//! Content-addressed object storage: the `BlobStore` trait, the loose-file
+//! implementation, and streaming chunking/reassembly.
+
+mod chunk;
+mod loose;
+
+#[allow(unused_imports)] // re-exports are consumed from M3 onward
+pub use chunk::{ingest_reader, write_file, FileRecord, AVG_CHUNK, MAX_CHUNK, MIN_CHUNK};
+#[allow(unused_imports)]
+pub use loose::LooseFileStore;
+
+use crate::model::Hash;
+use std::fmt;
+use std::io;
+
+#[derive(Debug)]
+pub enum StoreError {
+    /// Not present locally. With a future remote backend this means "fetchable later".
+    Missing(Hash),
+    /// Present but the bytes no longer hash to their id.
+    Corrupt(Hash),
+    Io(io::Error),
+}
+
+impl fmt::Display for StoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Missing(h) => write!(f, "object {h} is missing"),
+            Self::Corrupt(h) => {
+                write!(f, "object {h} is corrupt (content does not match its hash)")
+            }
+            Self::Io(e) => write!(f, "store I/O error: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for StoreError {}
+
+impl From<io::Error> for StoreError {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+/// Result of a `put`: the id, and whether new bytes were written (false = dedup hit).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Put {
+    pub id: Hash,
+    pub created: bool,
+}
+
+/// Content-addressed blob storage. Callers never see paths, only ids, so a
+/// pack-file or S3 backend can slot in behind this trait.
+pub trait BlobStore {
+    fn has(&self, id: &Hash) -> Result<bool, StoreError>;
+    fn get(&self, id: &Hash) -> Result<Vec<u8>, StoreError>;
+    /// Stores `bytes` under `blake3(bytes)`. Idempotent: existing objects are skipped.
+    fn put(&self, bytes: &[u8]) -> Result<Put, StoreError>;
+    /// Returns whether an object was removed. Only gc may call this.
+    fn delete(&self, id: &Hash) -> Result<bool, StoreError>;
+    fn list(&self) -> Result<Vec<Hash>, StoreError>;
+}
+
+#[cfg(test)]
+mod tests;

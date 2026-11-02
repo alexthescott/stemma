@@ -37,14 +37,14 @@ Greenfield repo (only `CLAUDE.md` exists, no git, no `cargo` installed; `ffmpeg`
 - [x] Determinism tests (field/entry order independent)
 
 ### M2 — Chunking & blob store (§4.1, §5)
-- [ ] `BlobStore` trait: `has/get/put/delete/list`, with a "missing, fetchable later" outcome
-- [ ] `LooseFileStore`: `objects/ab/cdef…`, tmp-write → fsync → rename, idempotent put
-- [ ] Optional verify-on-read
-- [ ] Streaming FastCDC chunker (min 256 KiB / avg 1 MiB / max 4 MiB as config consts), computes file_hash while streaming
-- [ ] Reassembly writer (streaming)
-- [ ] **Test 1:** round-trip incl. empty file, exact-boundary sizes, >4 GB-safe (u64 sizes; large case via sparse/ignored test)
-- [ ] **Test 3:** small edit in large file → few new chunks
-- [ ] Crash-safety test: torn tmp file never visible at final path
+- [x] `BlobStore` trait: `has/get/put/delete/list`, with a "missing, fetchable later" outcome
+- [x] `LooseFileStore`: `objects/ab/cdef…`, tmp-write → fsync → rename, idempotent put
+- [x] Optional verify-on-read
+- [x] Streaming FastCDC chunker (min 256 KiB / avg 1 MiB / max 4 MiB as config consts), computes file_hash while streaming
+- [x] Reassembly writer (streaming)
+- [x] **Test 1:** round-trip incl. empty file, exact-boundary sizes, >4 GB-safe (u64 sizes; large case via sparse/ignored test)
+- [x] **Test 3:** small edit in large file → few new chunks
+- [x] Crash-safety test: torn tmp file never visible at final path
 
 ### M3 — Data dir, SQLite & core ops (§4.2, §4.3, §5)
 - [ ] Data-dir layout, `config.toml`, `LOCK` file, refuse-to-start if uninitialized/missing
