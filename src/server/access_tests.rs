@@ -799,3 +799,147 @@ async fn invited_people_can_be_given_access_before_they_join() {
         NO
     );
 }
+
+#[tokio::test]
+async fn deleting_a_project_is_owner_only_and_must_be_confirmed() {
+    let w = world().await;
+    let del = |who: &'static str, confirm: &'static str| {
+        let uri = format!("/api/projects/shared?confirm={confirm}");
+        let w = &w;
+        async move { status(w, who, Method::DELETE, &uri, None).await }
+    };
+
+    // Hidden or read/write-only roles can't, and nothing happens.
+    assert_eq!(del("sam", "shared").await, NO);
+    assert_eq!(del("vera", "shared").await, DENIED);
+    assert_eq!(del("eddie", "shared").await, DENIED);
+    // Even an owner has to say the name: no confirmation, a wrong one, or a near miss.
+    for bad in ["", "wrong", "Shared", "shared%20", "secret"] {
+        assert_eq!(del("olga", bad).await, StatusCode::BAD_REQUEST, "{bad:?}");
+    }
+    let r = send(
+        &w.e.app,
+        Method::DELETE,
+        "/api/projects/shared",
+        Req {
+            cookie: Some(&w.olga.0),
+            csrf: Some(&w.olga.1),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "no confirm at all");
+    assert_eq!(
+        status(&w, "vera", Method::GET, "/api/projects/shared", None).await,
+        OK,
+        "still there after all those refusals"
+    );
+
+    // CSRF is required like any other write.
+    let r = send(
+        &w.e.app,
+        Method::DELETE,
+        "/api/projects/shared?confirm=shared",
+        Req {
+            cookie: Some(&w.olga.0),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+
+    // The owner can; it's gone for everyone, and other projects are untouched.
+    let r = send(
+        &w.e.app,
+        Method::DELETE,
+        "/api/projects/shared?confirm=shared",
+        Req {
+            cookie: Some(&w.olga.0),
+            csrf: Some(&w.olga.1),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(r.status, OK, "{}", String::from_utf8_lossy(&r.body));
+    assert_eq!(r.json()["deleted"], "shared");
+    for who in ["admin", "olga", "eddie", "vera", "sam"] {
+        assert_eq!(
+            status(&w, who, Method::GET, "/api/projects/shared", None).await,
+            NO,
+            "{who}"
+        );
+    }
+    assert_eq!(
+        status(&w, "admin", Method::GET, "/api/projects/secret/log", None).await,
+        OK
+    );
+    // Deleting again is a clean 404, and the name is free to reuse.
+    assert_eq!(del("olga", "shared").await, NO);
+    assert_eq!(
+        status(
+            &w,
+            "olga",
+            Method::POST,
+            "/api/projects",
+            Some(json!({"name": "shared"}))
+        )
+        .await,
+        OK
+    );
+}
+
+#[tokio::test]
+async fn admins_can_delete_any_project_and_forks_survive_their_origin() {
+    let w = world().await;
+    // Olga forks "shared"; the fork is hers.
+    let snap = get(&w.e.app, "/api/projects/shared/log", &w.olga.0)
+        .await
+        .json()["snapshots"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        status(
+            &w,
+            "olga",
+            Method::POST,
+            "/api/projects/shared/fork-project",
+            Some(json!({"from": snap, "name": "olgas-copy"}))
+        )
+        .await,
+        OK
+    );
+    // An admin (who isn't a member) deletes the origin.
+    assert_eq!(
+        status(
+            &w,
+            "admin",
+            Method::DELETE,
+            "/api/projects/shared?confirm=shared",
+            None
+        )
+        .await,
+        OK
+    );
+    // The fork still opens, lists its files and downloads them.
+    for uri in [
+        "/api/projects/olgas-copy/log",
+        "/api/projects/olgas-copy/tree",
+        "/api/projects/olgas-copy/file?path=notes.txt",
+        "/api/projects/olgas-copy/zip",
+    ] {
+        assert_eq!(
+            status(&w, "olga", Method::GET, uri, None).await,
+            OK,
+            "{uri}"
+        );
+    }
+    let listed = get(&w.e.app, "/api/projects", &w.olga.0).await.json();
+    let names: Vec<_> = listed["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(names, vec!["olgas-copy".to_string()]);
+}

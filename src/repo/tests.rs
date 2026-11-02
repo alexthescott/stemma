@@ -1398,3 +1398,193 @@ fn log_lists_children_before_parents_even_within_one_second() {
             .collect::<Vec<_>>()
     );
 }
+
+// ---- deleting projects ----
+
+fn chunk_ids(r: &Repo, m: &Manifest) -> Vec<Hash> {
+    let _ = r;
+    m.entries().iter().flat_map(|e| e.chunks.clone()).collect()
+}
+
+#[test]
+fn deleting_a_project_removes_its_history_but_never_touches_objects() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    let m1 = manifest(&r, &[("a.txt", b"one"), ("b.txt", b"shared")]);
+    r.commit(p, MAIN_LINE, &m1, "Alex", "first").unwrap();
+    let keep = r.create_project("other").unwrap();
+    let m2 = manifest(&r, &[("b.txt", b"shared")]);
+    r.commit(keep, MAIN_LINE, &m2, "Alex", "kept").unwrap();
+    let before = object_count(&r);
+
+    // The dry run changes nothing.
+    let plan = r.plan_delete_project(p).unwrap();
+    assert_eq!(plan.snapshots_removed, 1);
+    assert_eq!(r.projects().unwrap().len(), 2);
+
+    let done = r.delete_project(p).unwrap();
+    assert_eq!(done, plan, "the plan is what happens");
+    assert!(r.project_id("album").is_err());
+    assert_eq!(r.projects().unwrap().len(), 1);
+    assert_eq!(object_count(&r), before, "deleting never removes files");
+
+    // gc then reclaims exactly what only the deleted project used, and none of what is shared.
+    let gc = gc_plan(&r, Duration::ZERO).unwrap();
+    let garbage: std::collections::HashSet<Hash> = gc.garbage.iter().map(|(h, _)| *h).collect();
+    let unique = chunk_ids(&r, &m1)
+        .into_iter()
+        .filter(|c| !chunk_ids(&r, &m2).contains(c))
+        .collect::<Vec<_>>();
+    assert!(!unique.is_empty());
+    assert!(unique.iter().all(|c| garbage.contains(c)));
+    assert!(chunk_ids(&r, &m2).iter().all(|c| !garbage.contains(c)));
+    assert!(verify(&r, None).unwrap().is_ok());
+}
+
+#[test]
+fn deleting_the_origin_keeps_every_fork_whole() {
+    let (_d, mut r) = repo();
+    let a = r.create_project("origin").unwrap();
+    let m1 = manifest(&r, &[("song.wav", b"take one"), ("keep.txt", b"k")]);
+    let s1 = r.commit(a, MAIN_LINE, &m1, "Alex", "one").unwrap();
+    let m2 = manifest(&r, &[("song.wav", b"take two"), ("keep.txt", b"k")]);
+    let s2 = r.commit(a, MAIN_LINE, &m2, "Alex", "two").unwrap();
+    let m3 = manifest(&r, &[("song.wav", b"take three"), ("keep.txt", b"k")]);
+    r.commit(a, MAIN_LINE, &m3, "Alex", "three (not forked)")
+        .unwrap();
+
+    // A chain of forks: origin -> b (at s2) -> c (at b's head, after b adds its own version).
+    let b = r.fork_project(a, &s2.to_hex(), "fork-b").unwrap();
+    let mb = manifest(&r, &[("song.wav", b"b's take"), ("keep.txt", b"k")]);
+    let sb = r.commit(b, MAIN_LINE, &mb, "Bea", "b adds").unwrap();
+    let c = r.fork_project(b, &sb.to_hex(), "fork-c").unwrap();
+
+    let plan = r.delete_project(a).unwrap();
+    assert_eq!(plan.forks, vec!["fork-b".to_string()]);
+    assert_eq!(plan.snapshots_kept, 2, "s1 and s2 are history of the forks");
+    assert_eq!(plan.snapshots_removed, 1, "only the unforked 'three' goes");
+
+    // Both forks still have their entire history, down to the origin's first version.
+    let log_b: Vec<_> = r.log(b, MAIN_LINE).unwrap().iter().map(|s| s.id).collect();
+    assert_eq!(log_b, vec![sb, s2, s1]);
+    assert_eq!(r.log(c, MAIN_LINE).unwrap().len(), 3);
+    assert!(verify(&r, Some(b)).unwrap().is_ok());
+    assert!(verify(&r, Some(c)).unwrap().is_ok());
+    assert!(verify(&r, None).unwrap().is_ok());
+    assert_eq!(r.manifest_of(&s1).unwrap().entries().len(), 2);
+
+    // Nothing any fork needs is garbage; only the unforked version's own bytes are.
+    let gc = gc_plan(&r, Duration::ZERO).unwrap();
+    let garbage: std::collections::HashSet<Hash> = gc.garbage.iter().map(|(h, _)| *h).collect();
+    for m in [&m1, &m2, &mb] {
+        assert!(chunk_ids(&r, m).iter().all(|c| !garbage.contains(c)));
+    }
+    assert!(chunk_ids(&r, &m3).iter().any(|c| garbage.contains(c)));
+
+    // The remaining forks can be deleted in any order too, and the same names can come back.
+    r.delete_project(b).unwrap();
+    assert_eq!(r.log(c, MAIN_LINE).unwrap().len(), 3);
+    r.delete_project(c).unwrap();
+    assert!(r.projects().unwrap().is_empty());
+    r.create_project("origin").unwrap();
+}
+
+#[test]
+fn deleting_a_fork_leaves_its_origin_alone() {
+    let (_d, mut r) = repo();
+    let a = r.create_project("origin").unwrap();
+    let m = manifest(&r, &[("a.txt", b"x")]);
+    let s = r.commit(a, MAIN_LINE, &m, "Alex", "one").unwrap();
+    let f = r.fork_project(a, &s.to_hex(), "fork").unwrap();
+    let plan = r.delete_project(f).unwrap();
+    assert_eq!((plan.snapshots_removed, plan.snapshots_kept), (0, 0));
+    assert_eq!(r.log(a, MAIN_LINE).unwrap().len(), 1);
+    assert!(verify(&r, None).unwrap().is_ok());
+}
+
+#[test]
+fn deleting_an_empty_or_unknown_project() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("empty").unwrap();
+    let plan = r.delete_project(p).unwrap();
+    assert_eq!((plan.snapshots_removed, plan.snapshots_kept), (0, 0));
+    assert!(matches!(r.delete_project(p), Err(RepoError::NotFound(_))));
+}
+
+// ---- API tokens ----
+
+#[test]
+fn tokens_are_capped_per_user_and_expired_ones_make_room() {
+    let (_d, mut r) = repo(); // clock is fixed at 1_700_000_000
+    r.create_user("alex", "$argon2id$stub").unwrap();
+    let uid = r.user_by_name("alex").unwrap().unwrap().id;
+    let now = r.now();
+    for i in 0..crate::repo::MAX_TOKENS_PER_USER {
+        r.create_api_token(uid, &format!("hash{i}"), "laptop", now + 1000)
+            .unwrap();
+    }
+    assert!(matches!(
+        r.create_api_token(uid, "one-too-many", "laptop", now + 1000),
+        Err(RepoError::Invalid(_))
+    ));
+    assert_eq!(r.list_api_tokens(uid).unwrap().len(), 50);
+
+    // Another account has its own budget.
+    r.create_user_with_role("sam", "$argon2id$stub", Role::Member)
+        .unwrap();
+    let sam = r.user_by_name("sam").unwrap().unwrap().id;
+    r.create_api_token(sam, "sams", "phone", now + 1000)
+        .unwrap();
+
+    // Revoking frees a slot; expired tokens are swept when a new one is minted.
+    let first = r.list_api_tokens(uid).unwrap().last().unwrap().id;
+    assert!(r.revoke_api_token(uid, first).unwrap());
+    r.create_api_token(uid, "fits-now", "laptop", now + 1000)
+        .unwrap();
+    assert!(
+        !r.revoke_api_token(sam, first).unwrap(),
+        "not someone else's"
+    );
+}
+
+#[test]
+fn token_lookup_honours_expiry_and_only_touches_last_used_occasionally() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+    let clock = Arc::new(AtomicU64::new(1_700_000_000));
+    let (_d, r) = repo();
+    let c = clock.clone();
+    let mut r = r.with_clock(move || c.load(Ordering::SeqCst));
+    r.create_user("alex", "$argon2id$stub").unwrap();
+    let uid = r.user_by_name("alex").unwrap().unwrap().id;
+    r.create_api_token(uid, "h", "laptop", 1_700_000_000 + 3600)
+        .unwrap();
+
+    let owner = r.api_token_owner("h").unwrap().unwrap();
+    assert_eq!((owner.user_id, owner.user.as_str()), (uid, "alex"));
+    let used = r.list_api_tokens(uid).unwrap()[0].last_used;
+    assert_eq!(used, Some(1_700_000_000));
+
+    clock.store(1_700_000_010, Ordering::SeqCst); // within the throttle: no write
+    r.api_token_owner("h").unwrap().unwrap();
+    assert_eq!(r.list_api_tokens(uid).unwrap()[0].last_used, used);
+    clock.store(1_700_000_100, Ordering::SeqCst); // past it: updated
+    r.api_token_owner("h").unwrap().unwrap();
+    assert_eq!(
+        r.list_api_tokens(uid).unwrap()[0].last_used,
+        Some(1_700_000_100)
+    );
+
+    clock.store(1_700_000_000 + 3600, Ordering::SeqCst); // exactly at expiry: gone
+    assert!(r.api_token_owner("h").unwrap().is_none());
+    assert!(r.api_token_owner("never-existed").unwrap().is_none());
+}
+
+#[test]
+fn token_names_are_validated() {
+    assert!(crate::repo::validate_token_name("Alex's laptop").is_ok());
+    assert!(crate::repo::validate_token_name("日本語のノート").is_ok());
+    for bad in ["", "   ", "a\nb", "a\0b", &"x".repeat(81)] {
+        assert!(crate::repo::validate_token_name(bad).is_err(), "{bad:?}");
+    }
+}

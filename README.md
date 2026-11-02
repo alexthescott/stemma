@@ -32,6 +32,7 @@ stemma log album
 stemma fork-project album --from main --name album-remix   # zero bytes copied
 stemma checkout album main --to ~/Desktop/restore           # real files on disk (empty dir only)
 stemma verify                                               # rehash everything
+stemma project delete album                                 # dry run; add --yes to delete the history (files stay until gc)
 stemma gc                                                   # dry run; add --delete to remove garbage
 stemma serve                                                # http://127.0.0.1:8080
 ```
@@ -100,7 +101,26 @@ The invite link lets them choose their own password; the same mechanism resets a
   theirs is added as `name (from sam).ext`). A line that hasn't changed since the other branched simply moves forward. The
   result is a version with two parents, so history shows exactly what was combined and never re-conflicts on the same changes.
 * To reach your server from another machine use **Tailscale** (share the machine with them; no ports opened) and run
-  `stemma serve --allow-remote --secure-cookies`. Avoid exposing it directly to the internet.
+  `stemma serve --allow-remote` (add `--secure-cookies` only when the connection is HTTPS, e.g. via `tailscale serve`).
+  Avoid exposing it directly to the internet; for a public address see [docs/hosting.md](docs/hosting.md).
+
+## Signing in from another computer
+
+A computer that is not the server can sign in once and get its own revocable token (no browser needed):
+
+```sh
+stemma login https://files.example.com --user sam     # asks for the password; add --device "Sam's laptop" to name it
+stemma whoami                                         # who am I signed in as
+stemma logout                                         # forget the token and revoke it on the server
+```
+
+* The token is stored in `~/.config/stemma/credentials.toml` (mode 0600), shown nowhere, and listed (name, last used, expiry,
+  never the secret) under **Devices** in the web UI, where each one can be revoked on its own.
+* It acts as you: same role, same project access. It lasts a year by default (`--expires-days`), and changing your password
+  or being removed signs every device out.
+* The client refuses plain `http://` to a host on the public internet (so your password and token never cross it in
+  cleartext). LAN names, `*.local`, loopback and Tailscale addresses are fine; `--insecure` overrides.
+* Folder sync (`stemma link` / `watch`) builds on this and is next on the [build plan](docs/BUILD_PLAN.md).
 
 ## Running the server
 

@@ -1,6 +1,7 @@
 // Upload dialog: drop a folder, files or a .zip, review what changed, save a new version.
 import { h, clear, fmtBytes } from './dom.js';
 import { get, post, del, sendFile, uploadUrls, ApiError } from './api.js';
+import { planNames } from './names.js';
 
 const CONCURRENCY = 3;
 // Big files go up in pieces so a dropped connection resumes instead of starting over.
@@ -58,12 +59,32 @@ export function stripCommonRoot(items) {
 let context = null; // {project, line, onDone} set by the project view
 export function setUploadContext(ctx) { context = ctx; }
 
+/** A project name from what was dropped: the folder, else the .zip, else a placeholder. */
+export function suggestProjectName(items) {
+  let name = '';
+  if (items.length === 1 && /\.zip$/i.test(items[0].file.name) && !items[0].path.includes('/')) {
+    name = items[0].file.name.replace(/\.zip$/i, '');
+  } else {
+    name = stripCommonRoot(items).root || '';
+    if (!name && items.length === 1) name = items[0].file.name.replace(/\.[^.]+$/, '');
+  }
+  // Server rule: no control characters, no leading/trailing spaces.
+  // eslint-disable-next-line no-control-regex
+  name = name.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  return name.slice(0, 120) || 'New project';
+}
+
 let overlay = null;
 let depth = 0;
 function showOverlay(on) {
   if (!overlay) {
-    overlay = h('div', { class: 'drop-overlay', 'aria-hidden': 'true' }, h('div', null, 'Drop files, a folder or a .zip to upload a new version'));
+    overlay = h('div', { class: 'drop-overlay', 'aria-hidden': 'true' }, h('div', null));
     document.body.append(overlay);
+  }
+  if (on) {
+    overlay.firstChild.textContent = context?.newProject
+      ? 'Drop a folder to start a new project'
+      : 'Drop files, a folder or a .zip to upload a new version';
   }
   overlay.classList.toggle('visible', on);
 }
@@ -85,13 +106,17 @@ export function installGlobalDrop() {
 
 // ---- the dialog ----
 
-export function openUploadDialog({ project, line, createFrom = null, onDone, items = [] }) {
+export function openUploadDialog({ project = null, line = 'main', createFrom = null, onDone, items = [], newProject = false }) {
+  // With no project yet, the dialog creates one (named after the folder) when the upload starts.
+  const creating = !project;
+  let nameTouched = false;
   let sessionId = null;
   let aborted = false;
   let busy = false;
   let committed = false;
   let mode = 'merge'; // the non-destructive default: replacing removes files you didn't upload
   let zipChoice = 'unpack';
+  let nameChoice = 'rename'; // what to do with names Windows can't have: keep every file, or leave them out
   const totalBytes = () => state.queue.reduce((n, q) => n + q.file.size, 0);
   const state = { queue: [], rootNote: null, done: 0, doneBytes: 0, failures: [] };
 
@@ -103,10 +128,13 @@ export function openUploadDialog({ project, line, createFrom = null, onDone, ite
   const message = h('textarea', { rows: 2, placeholder: 'What changed? (optional)', 'aria-label': 'Version message' });
   const modeBox = h('fieldset', { class: 'modes', hidden: true });
   const zipBox = h('fieldset', { class: 'modes', hidden: true });
+  const namesBox = h('fieldset', { class: 'modes', hidden: true });
   let phase = 'save'; // 'upload' = a lone .zip waiting for the go-ahead
   const saveBtn = h('button', { type: 'button', class: 'button primary', disabled: true, onclick: () => (phase === 'upload' ? startUpload() : save()) }, 'Save version');
   const cancelBtn = h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'Cancel');
 
+  const nameInput = h('input', { type: 'text', autocomplete: 'off', maxlength: 120, oninput: () => { nameTouched = true; } });
+  const nameBox = h('label', { hidden: !creating }, 'Project name', nameInput);
   const pickFolder = h('input', { type: 'file', webkitdirectory: true, hidden: true, onchange: (e) => add(collectPicked(e.target.files)) });
   const pickFiles = h('input', { type: 'file', multiple: true, hidden: true, onchange: (e) => add(collectPicked(e.target.files)) });
   const zone = h('div', { class: 'dropzone' },
@@ -133,13 +161,46 @@ export function openUploadDialog({ project, line, createFrom = null, onDone, ite
     radio('zip', 'unpack', 'Unpack it', 'Use the files inside the zip.', true, (v) => { zipChoice = v; }),
     radio('zip', 'keep', 'Keep it as a file', 'Store the .zip itself in the project.', false, (v) => { zipChoice = v; }));
 
+  /** Offers rename-or-skip for names that can't exist on every platform. Nothing is renamed unless this is accepted. */
+  function showNameChoice(plan) {
+    clear(namesBox);
+    const n = plan.bad.length;
+    const folders = plan.renames.slice(0, 12).map((r) => h('li', null, `${r.from}`, h('br'), h('span', { class: 'muted' }, `\u2192 ${r.to}`),
+      r.files > 1 && h('span', { class: 'muted' }, ` (${r.files} files)`)));
+    namesBox.append(
+      h('legend', null, `${plan.renames.length} name${plan.renames.length === 1 ? '' : 's'} can\u2019t exist on Windows`),
+      h('p', { class: 'muted' }, `${n} file${n === 1 ? '' : 's'} affected. Projects must stay usable on every platform, so these need to change or be left out.`),
+      radio('names', 'rename', 'Rename them', 'Keeps every file. Bad characters become \u201C_\u201D and trailing dots or spaces are dropped (listed below).', nameChoice === 'rename', (v) => { nameChoice = v; }),
+      radio('names', 'skip', `Leave out these ${n} file${n === 1 ? '' : 's'}`, 'They are not uploaded. Everything else is.', nameChoice === 'skip', (v) => { nameChoice = v; }),
+      h('details', null, h('summary', null, 'Show the names'),
+        h('ul', { class: 'mini-list' }, folders, plan.renames.length > 12 && h('li', { class: 'muted' }, `\u2026and ${plan.renames.length - 12} more`))));
+    namesBox.hidden = false;
+  }
+
+  /** Applies the choice to the queue just before uploading. */
+  function applyNameChoice() {
+    const plan = state.namePlan;
+    if (!plan || !plan.bad.length) return;
+    if (nameChoice === 'skip') {
+      const drop = new Set(plan.bad.map((i) => i.path));
+      state.queue = state.queue.filter((q) => !drop.has(q.path));
+      state.nameNote = `${drop.size} file${drop.size === 1 ? '' : 's'} left out (names Windows can\u2019t have)`;
+    } else {
+      state.queue = state.queue.map((q) => (plan.fixed.has(q.path) ? { ...q, path: plan.fixed.get(q.path) } : q));
+      state.nameNote = `${plan.renames.length} name${plan.renames.length === 1 ? '' : 's'} renamed to work on Windows`;
+    }
+    state.namePlan = null;
+  }
+
   const dialog = h('dialog', { class: 'wide' },
     h('div', { class: 'stack' },
-      h('h2', null, 'Upload a new version'),
-      h('p', { class: 'muted' }, createFrom
-        ? `Goes onto your own line \u201C${line}\u201D (started from \u201C${createFrom}\u201D the first time). An owner can merge it in later. Nothing changes until you save.`
-        : `To ${project}, line ${line}. Nothing changes until you save.`),
-      zone, note, progress, progressText, zipBox, modeBox, summary, message, error,
+      h('h2', null, creating ? 'Start a new project' : 'Upload a new version'),
+      h('p', { class: 'muted' }, creating
+        ? 'Drop a folder and it becomes a project, with its first version. Nothing is created until you click Upload.'
+        : createFrom
+          ? `Goes onto your own line \u201C${line}\u201D (started from \u201C${createFrom}\u201D the first time). An owner can merge it in later. Nothing changes until you save.`
+          : `To ${project}, line ${line}. Nothing changes until you save.`),
+      zone, nameBox, note, namesBox, progress, progressText, zipBox, modeBox, summary, message, error,
       h('div', { class: 'row end' }, cancelBtn, saveBtn)));
 
   dialog.addEventListener('close', async () => {
@@ -153,9 +214,26 @@ export function openUploadDialog({ project, line, createFrom = null, onDone, ite
 
   async function ensureSession() {
     if (sessionId) return sessionId;
+    if (!project) project = await createProject(nameInput.value.trim());
     const r = await post(uploadUrls.create(project), { line, create_from: createFrom });
     sessionId = r.id;
     return sessionId;
+  }
+
+  /** Creates the project, adding " 2", " 3"... when the name is taken. */
+  async function createProject(base) {
+    if (!base) throw new ApiError(400, 'Give the project a name');
+    for (let n = 1; n <= 50; n++) {
+      const name = n === 1 ? base : `${base} ${n}`;
+      try {
+        await post('/api/projects', { name });
+        nameInput.value = name;
+        return name;
+      } catch (err) {
+        if (!(err instanceof ApiError && err.status === 409)) throw err;
+      }
+    }
+    throw new ApiError(409, 'Too many projects with that name; pick another');
   }
 
   function showError(err) {
@@ -165,13 +243,14 @@ export function openUploadDialog({ project, line, createFrom = null, onDone, ite
   async function add(newItems) {
     if (busy || !newItems.length) return;
     error.textContent = '';
+    if (creating && !nameTouched) nameInput.value = suggestProjectName(newItems);
     const single = newItems.length === 1 && /\.zip$/i.test(newItems[0].file.name) && !newItems[0].path.includes('/');
     if (single) {
       zipBox.hidden = false;
       state.queue = newItems.map((i) => ({ ...i, zip: true }));
       note.textContent = `${newItems[0].file.name} · ${fmtBytes(newItems[0].file.size)}`;
       phase = 'upload';
-      saveBtn.textContent = 'Upload';
+      saveBtn.textContent = creating ? 'Create project and upload' : 'Upload';
       saveBtn.disabled = false;
       return;
     }
@@ -180,6 +259,17 @@ export function openUploadDialog({ project, line, createFrom = null, onDone, ite
     state.rootNote = root;
     note.textContent = `${stripped.length} file${stripped.length === 1 ? '' : 's'} · ${fmtBytes(totalBytes())}` +
       (root ? ` · using the contents of “${root}”` : '');
+    state.namePlan = planNames(stripped);
+    if (state.namePlan.bad.length) showNameChoice(state.namePlan);
+    else namesBox.hidden = true;
+    if (creating || state.namePlan.bad.length) {
+      // Wait for the person: confirm the project name and/or choose what happens to bad names.
+      phase = 'upload';
+      saveBtn.textContent = creating ? 'Create project and upload' : 'Upload';
+      saveBtn.disabled = false;
+      if (creating) { nameInput.focus(); nameInput.select(); }
+      return;
+    }
     await startUpload();
   }
 
@@ -189,10 +279,15 @@ export function openUploadDialog({ project, line, createFrom = null, onDone, ite
     zone.classList.add('disabled');
     saveBtn.disabled = true;
     phase = 'save';
-    saveBtn.textContent = 'Save version';
+    saveBtn.textContent = creating ? 'Save first version' : 'Save version';
     zipBox.hidden = true;
+    namesBox.hidden = true;
+    applyNameChoice();
+    if (state.nameNote && !note.textContent.includes(state.nameNote)) note.textContent = `${note.textContent} \u00b7 ${state.nameNote}`;
     try {
+      if (!state.queue.length) throw new ApiError(400, 'Nothing left to upload');
       const id = await ensureSession();
+      nameInput.disabled = true;
       progress.hidden = false; progressText.hidden = false;
       const zipItem = state.queue.find((q) => q.zip);
       if (zipItem && zipChoice === 'unpack') {
@@ -206,6 +301,14 @@ export function openUploadDialog({ project, line, createFrom = null, onDone, ite
       await refresh();
     } catch (err) {
       showError(err);
+      nameInput.disabled = !!sessionId;
+      if (!sessionId) {
+        // Nothing was sent yet: let the person fix the problem and try again (or drop something else).
+        zone.classList.remove('disabled');
+        saveBtn.textContent = creating ? 'Create project and upload' : 'Upload';
+        phase = 'upload';
+        saveBtn.disabled = !state.queue.length;
+      }
     } finally {
       busy = false;
     }
@@ -341,7 +444,7 @@ export function openUploadDialog({ project, line, createFrom = null, onDone, ite
       await post(uploadUrls.commit(sessionId), { message: message.value, mode });
       committed = true;
       dialog.close();
-      onDone?.(line);
+      onDone?.(line, project);
     } catch (err) {
       showError(err);
       await refresh();

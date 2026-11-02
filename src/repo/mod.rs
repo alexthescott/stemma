@@ -5,8 +5,10 @@
 mod access;
 mod checkout;
 mod datadir;
+mod delete;
 mod gc;
 pub(crate) mod merge;
+mod tokens;
 mod users;
 mod verify;
 
@@ -15,12 +17,16 @@ pub use access::Access;
 pub use access::Member;
 pub use checkout::checkout;
 pub use datadir::{resolve_data_dir, DataDir, DATA_DIR_ENV};
+#[allow(unused_imports)] // used by the CLI and server
+pub use delete::DeletePlan;
 pub use gc::{gc_execute, gc_plan};
 #[allow(unused_imports)] // merge types are used by the server and tests
 pub use merge::{
     conflict_copy_name, three_way, AutoChange, AutoKind, Conflict, MergeOutcome, MergePreview,
     MergeState, Resolution,
 };
+#[allow(unused_imports)] // used by the server
+pub use tokens::{validate_token_name, TokenInfo, TokenOwner, MAX_TOKENS_PER_USER};
 pub use users::Role;
 #[allow(unused_imports)] // used by the CLI and server
 pub use users::UserInfo;

@@ -95,6 +95,17 @@ impl Repo {
             .optional()?)
     }
 
+    pub fn user_by_id(&self, id: i64) -> Result<Option<UserInfo>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, name, role, password_hash = '', created_at FROM users WHERE id = ?1",
+                [id],
+                row_to_user,
+            )
+            .optional()?)
+    }
+
     pub fn list_users(&self) -> Result<Vec<UserInfo>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, name, role, password_hash = '', created_at FROM users ORDER BY name",
@@ -193,6 +204,9 @@ impl Repo {
             "DELETE FROM sessions WHERE user_id = ?1 AND token_hash != ?2",
             params![user.id, keep_session.unwrap_or("")],
         )?;
+        // A new password also signs out every signed-in device (API token). That is the point of
+        // changing it after a laptop is lost; the person logs the client in again.
+        tx.execute("DELETE FROM api_tokens WHERE user_id = ?1", [user.id])?;
         tx.commit()?;
         Ok(())
     }
@@ -221,6 +235,7 @@ impl Repo {
         }
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM sessions WHERE user_id = ?1", [user.id])?;
+        tx.execute("DELETE FROM api_tokens WHERE user_id = ?1", [user.id])?;
         tx.execute("DELETE FROM invites WHERE user_id = ?1", [user.id])?;
         tx.execute("DELETE FROM project_members WHERE user_id = ?1", [user.id])?;
         tx.execute("DELETE FROM users WHERE id = ?1", [user.id])?;

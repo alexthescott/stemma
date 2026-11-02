@@ -1,0 +1,121 @@
+//! Deleting a project.
+//!
+//! Only index rows go: the project, its lines, memberships and the snapshots nothing else
+//! needs. Objects (chunks, manifests) are never touched here; `stemma gc` reclaims whatever
+//! no remaining snapshot reaches, behind its own dry-run default.
+//!
+//! Snapshots are content-addressed and owned by whichever project stored them first, so a
+//! fork's history can run through snapshots owned by its origin. Those are re-homed to a
+//! project that still reaches them instead of being deleted, so forks keep their full history.
+
+use super::{ProjectId, Repo, Result};
+use rusqlite::params;
+use std::collections::{BTreeSet, HashMap};
+
+/// What deleting a project would do.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct DeletePlan {
+    pub project: String,
+    /// Snapshot rows that disappear (nothing else reaches them).
+    pub snapshots_removed: usize,
+    /// Snapshot rows kept because another project's history runs through them.
+    pub snapshots_kept: usize,
+    /// Projects forked from this one; they keep working, but lose the "forked from" link.
+    pub forks: Vec<String>,
+    owned: Vec<String>,
+    rehome: Vec<(String, ProjectId)>,
+}
+
+impl Repo {
+    /// Works out what [`Repo::delete_project`] would do. Changes nothing.
+    pub fn plan_delete_project(&self, project: ProjectId) -> Result<DeletePlan> {
+        let name: String = self
+            .conn
+            .query_row("SELECT name FROM projects WHERE id = ?1", [project], |r| {
+                r.get(0)
+            })
+            .map_err(|_| super::RepoError::NotFound(format!("project id {project}")))?;
+
+        let owned: Vec<String> = {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT id FROM snapshots WHERE project_id = ?1 ORDER BY id")?;
+            let rows = stmt.query_map([project], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+
+        // For each other project, everything its lines reach. A snapshot of ours that appears
+        // there is still needed, and moves to that project.
+        let others: Vec<ProjectId> = {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT id FROM projects WHERE id != ?1 ORDER BY id")?;
+            let rows = stmt.query_map([project], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let mut rehome: HashMap<String, ProjectId> = HashMap::new();
+        let owned_set: BTreeSet<&String> = owned.iter().collect();
+        if !owned.is_empty() {
+            for q in others {
+                for id in self.project_snapshot_ids(q)? {
+                    let hex = id.to_hex();
+                    if owned_set.contains(&hex) {
+                        rehome.entry(hex).or_insert(q);
+                    }
+                }
+            }
+        }
+
+        let forks: Vec<String> = {
+            let mut stmt = self.conn.prepare(
+                "SELECT name FROM projects WHERE forked_from_project = ?1 ORDER BY name",
+            )?;
+            let rows = stmt.query_map([project], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+
+        let mut rehome: Vec<(String, ProjectId)> = rehome.into_iter().collect();
+        rehome.sort();
+        Ok(DeletePlan {
+            project: name,
+            snapshots_removed: owned.len() - rehome.len(),
+            snapshots_kept: rehome.len(),
+            forks,
+            owned,
+            rehome,
+        })
+    }
+
+    /// Deletes the project in one transaction.
+    pub fn delete_project(&mut self, project: ProjectId) -> Result<DeletePlan> {
+        let plan = self.plan_delete_project(project)?;
+        let keep: BTreeSet<&str> = plan.rehome.iter().map(|(s, _)| s.as_str()).collect();
+        let tx = self.conn.transaction()?;
+        for (snap, new_owner) in &plan.rehome {
+            tx.execute(
+                "UPDATE snapshots SET project_id = ?1 WHERE id = ?2",
+                params![new_owner, snap],
+            )?;
+        }
+        // Lines first: they point at snapshots.
+        tx.execute("DELETE FROM lines WHERE project_id = ?1", [project])?;
+        for snap in plan.owned.iter().filter(|s| !keep.contains(s.as_str())) {
+            tx.execute(
+                "DELETE FROM snapshot_parents WHERE snapshot_id = ?1",
+                [snap],
+            )?;
+            tx.execute("DELETE FROM snapshots WHERE id = ?1", [snap])?;
+        }
+        tx.execute(
+            "UPDATE projects SET forked_from_project = NULL WHERE forked_from_project = ?1",
+            [project],
+        )?;
+        tx.execute(
+            "DELETE FROM project_members WHERE project_id = ?1",
+            [project],
+        )?;
+        tx.execute("DELETE FROM projects WHERE id = ?1", [project])?;
+        tx.commit()?;
+        Ok(plan)
+    }
+}

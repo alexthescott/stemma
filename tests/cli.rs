@@ -321,3 +321,70 @@ fn user_management_commands() {
     ok(&data, &["user", "remove", "admin"]);
     assert!(!ok(&data, &["user", "list"]).contains("admin   "));
 }
+
+#[test]
+fn project_delete_is_a_dry_run_until_confirmed_and_never_removes_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data: PathBuf = tmp.path().join("store");
+    let src = tmp.path().join("session");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("song.als"), b"project file").unwrap();
+    let mut init = Command::new(env!("CARGO_BIN_EXE_stemma"))
+        .args(["init", "--password-stdin", "--data-dir"])
+        .arg(&data)
+        .env_remove("STEMMA_DATA_DIR")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    init.stdin
+        .take()
+        .unwrap()
+        .write_all(b"correct horse battery\n")
+        .unwrap();
+    assert!(init.wait().unwrap().success());
+    ok(&data, &["project", "create", "album"]);
+    ok(
+        &data,
+        &[
+            "snapshot",
+            "album",
+            "--dir",
+            src.to_str().unwrap(),
+            "-m",
+            "one",
+        ],
+    );
+    let objects = |d: &Path| walk_count(&d.join("objects"));
+    let before = objects(&data);
+
+    // Dry run by default.
+    let out = ok(&data, &["project", "delete", "album"]);
+    assert!(
+        out.contains("would delete") && out.contains("dry run"),
+        "{out}"
+    );
+    assert!(ok(&data, &["project", "list"]).contains("album"));
+
+    // --yes deletes the history but every object file stays for `gc` to decide on.
+    let out = ok(&data, &["project", "delete", "album", "--yes"]);
+    assert!(out.contains("deleted project"), "{out}");
+    assert!(!ok(&data, &["project", "list"]).contains("album"));
+    assert_eq!(objects(&data), before);
+    assert!(!stemma(&data, &["project", "delete", "album", "--yes"])
+        .status
+        .success());
+}
+
+fn walk_count(dir: &Path) -> usize {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|e| {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                walk_count(&p)
+            } else {
+                1
+            }
+        })
+        .sum()
+}

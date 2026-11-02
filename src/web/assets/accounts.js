@@ -145,3 +145,32 @@ export function passwordDialog() {
   dialog.showModal();
   current.focus();
 }
+
+/** Computers and apps signed in with `stemma login`; each can be revoked on its own. */
+export async function devicesDialog() {
+  const body = h('div', { class: 'stack' });
+  const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' },
+    h('h2', null, 'Signed-in devices'),
+    h('p', { class: 'muted' }, 'Computers that sync with this server. To add one, run ',
+      h('code', null, `stemma login ${location.origin}`), ' on it. Revoking signs that device out immediately.'),
+    body,
+    h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'Done'))));
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+
+  const when = (ts) => (ts ? fmtDate(ts) : 'never');
+  async function load() {
+    clear(body);
+    let tokens;
+    try { tokens = (await get(accountUrls.tokens)).tokens; } catch (err) { body.append(h('p', { class: 'error' }, message(err))); return; }
+    if (!tokens.length) { body.append(h('p', { class: 'muted' }, 'No devices are signed in.')); return; }
+    body.append(h('ul', { class: 'user-list' }, tokens.map((t) => h('li', { class: 'user-row' },
+      h('div', null, h('strong', null, t.name), t.current && h('span', { class: 'badge' }, 'this device'), h('br'),
+        h('span', { class: 'muted' }, `Last used ${when(t.last_used)} \u00b7 expires ${fmtDate(t.expires_at)}`)),
+      h('button', { class: 'button small danger', onclick: async () => {
+        try { await del(accountUrls.token(t.id)); await load(); } catch (err) { body.append(h('p', { class: 'error' }, message(err))); }
+      } }, 'Revoke')))));
+  }
+  await load();
+}

@@ -1,0 +1,45 @@
+# Stemma behind Caddy (automatic HTTPS).
+#
+#   1. First run only, create the store and the admin account:
+#        docker compose run --rm -T stemma init --password-stdin <<< 'choose-a-long-passphrase'
+#   2. Start everything:
+#        STEMMA_DOMAIN=files.example.com docker compose up -d
+#      (leave STEMMA_DOMAIN unset to try it locally at https://localhost)
+#   3. Invite people:
+#        docker compose exec stemma stemma user add sam --base-url https://files.example.com
+#
+# Only Caddy publishes ports. Stemma is reachable solely through it.
+
+services:
+  stemma:
+    build: .
+    image: stemma:local
+    restart: unless-stopped
+    # --trust-proxy: per-client login rate limits behind Caddy. Safe ONLY because nothing but Caddy can reach this port.
+    # --secure-cookies: Caddy always serves HTTPS.
+    command: ["serve", "--bind", "0.0.0.0:8080", "--allow-remote", "--trust-proxy", "--secure-cookies"]
+    volumes:
+      - stemma-data:/data
+    expose:
+      - "8080"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - stemma
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      STEMMA_DOMAIN: ${STEMMA_DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  stemma-data:
+  caddy-data:
+  caddy-config:

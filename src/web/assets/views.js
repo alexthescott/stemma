@@ -2,46 +2,87 @@
 import { h, clear } from './dom.js';
 import { get, post, login, ApiError } from './api.js';
 import { hashFor } from './project.js';
+import { openUploadDialog, setUploadContext, collectPicked } from './upload.js';
 
 export function loginView(root, onLoggedIn) {
   const error = h('p', { class: 'error', role: 'alert' });
   const name = h('input', { type: 'text', name: 'name', autocomplete: 'username', required: true, autofocus: true });
   const password = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
+  const submit = h('button', { class: 'button primary', type: 'submit' }, 'Log in');
   clear(root);
   root.append(h('main', { class: 'login' },
-    h('h1', null, 'Stemma'),
-    h('form', { class: 'stack', onsubmit: async (e) => {
-      e.preventDefault();
-      error.textContent = '';
-      try {
-        const r = await login(name.value, password.value);
-        onLoggedIn(r);
-      } catch (err) {
-        error.textContent = err instanceof ApiError ? err.message : 'Could not reach the server';
-      }
-    } },
-      h('label', null, 'Name', name),
-      h('label', null, 'Password', password),
-      error,
-      h('button', { class: 'button primary', type: 'submit' }, 'Log in'))));
+    h('div', { class: 'login-card' },
+      h('img', { class: 'logo', src: '/favicon.svg', alt: '', width: 56, height: 56 }),
+      h('h1', null, 'Stemma'),
+      h('p', { class: 'tagline' }, 'Every version of your work, kept. Fork any of them and carry on.'),
+      h('form', { class: 'stack', onsubmit: async (e) => {
+        e.preventDefault();
+        error.textContent = '';
+        submit.disabled = true;
+        try {
+          const r = await login(name.value, password.value);
+          onLoggedIn(r);
+        } catch (err) {
+          error.textContent = err instanceof ApiError ? err.message : 'Could not reach the server';
+          submit.disabled = false;
+        }
+      } },
+        h('label', null, 'Name', name),
+        h('label', null, 'Password', password),
+        error,
+        submit)),
+    h('p', { class: 'login-foot muted' }, 'Self-hosted \u00b7 your files stay on your own machine')));
+}
+
+// A stable colour per project name, so cards are recognisable at a glance.
+function hueOf(name) {
+  let n = 0;
+  for (const ch of name) n = (n * 31 + ch.codePointAt(0)) % 360;
+  return n;
+}
+
+function card(p) {
+  const main = p.lines.find((l) => l.name === 'main');
+  const tile = h('span', { class: 'tile', 'aria-hidden': 'true' }, [...p.name][0]?.toUpperCase() || '?');
+  tile.style.setProperty('--h', String(hueOf(p.name)));
+  const lines = `${p.lines.length} line${p.lines.length === 1 ? '' : 's'}`;
+  return h('li', null, h('a', { class: 'card project-card', href: hashFor(p.name) },
+    tile,
+    h('span', { class: 'card-body' },
+      h('span', { class: 'card-title' }, p.name),
+      h('span', { class: 'muted' }, main?.head || p.lines.some((l) => l.head) ? lines : `${lines} \u00b7 empty`),
+      h('span', { class: 'badges' },
+        p.forked_from && h('span', { class: 'badge fork' }, 'forked from ', p.forked_from.project || 'another project'),
+        p.access !== 'owner' && h('span', { class: 'badge' }, p.access === 'viewer' ? 'view only' : p.access)))));
 }
 
 export async function projectsView(root) {
   const { projects } = await get('/api/projects');
   clear(root);
-  const list = h('ul', { class: 'project-list' });
-  for (const p of projects) {
-    const main = p.lines.find((l) => l.name === 'main');
-    list.append(h('li', null, h('a', { class: 'card', href: hashFor(p.name) },
-      h('span', { class: 'card-title' }, p.name),
-      p.forked_from && h('span', { class: 'badge fork' }, 'forked from ', p.forked_from.project || 'another project'),
-      p.access !== 'owner' && h('span', { class: 'badge' }, p.access === 'viewer' ? 'view only' : p.access),
-      h('span', { class: 'muted' }, `${p.lines.length} line${p.lines.length === 1 ? '' : 's'}${main?.head ? '' : ' · empty'}`))));
-  }
+  const onDone = (_line, project) => { location.hash = hashFor(project); };
+  // Dropping a folder anywhere on this page starts a project from it.
+  setUploadContext({ newProject: true, line: 'main', onDone });
+  const start = (items) => openUploadDialog({ onDone, items });
+  const pickFolder = h('input', { type: 'file', webkitdirectory: true, hidden: true, onchange: (e) => start(collectPicked(e.target.files)) });
+  const pickFiles = h('input', { type: 'file', multiple: true, hidden: true, onchange: (e) => start(collectPicked(e.target.files)) });
+
+  const hero = h('section', { class: 'hero-drop' },
+    h('div', { class: 'hero-icon', 'aria-hidden': 'true' }, '\u2934'),
+    h('div', { class: 'hero-text' },
+      h('h2', null, projects.length ? 'Start something new' : 'Drop a folder to begin'),
+      h('p', { class: 'muted' }, 'Drag a folder (a DAW session, an album, an art set) anywhere onto this page. It becomes a project with its first version.')),
+    h('div', { class: 'row wrap' },
+      h('button', { class: 'button primary', onclick: () => pickFolder.click() }, 'Choose folder'),
+      h('button', { class: 'button', onclick: () => pickFiles.click() }, 'Files or .zip'),
+      h('button', { class: 'button', onclick: () => newProjectDialog() }, 'Empty project')),
+    pickFolder, pickFiles);
+
+  const list = h('ul', { class: 'project-list' }, projects.map(card));
   root.append(
     h('div', { class: 'page-head' }, h('h1', null, 'Projects'),
-      h('button', { class: 'button primary', onclick: () => newProjectDialog() }, 'New project')),
-    projects.length ? list : h('p', { class: 'muted' }, 'No projects yet.'));
+      projects.length > 0 && h('span', { class: 'muted' }, `${projects.length} project${projects.length === 1 ? '' : 's'}`)),
+    hero,
+    projects.length ? list : null);
 }
 
 function newProjectDialog() {

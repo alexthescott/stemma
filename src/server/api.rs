@@ -72,6 +72,38 @@ pub async fn create_project(
     Ok(Json(json!({ "ok": true, "project": body.name })))
 }
 
+#[derive(Deserialize)]
+pub struct DeleteParams {
+    confirm: Option<String>,
+}
+
+/// Deletes a project's history from the index. Files are only reclaimed later by `stemma gc`.
+/// Owner (or admin) only, and the caller must repeat the project's name.
+pub async fn delete_project(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+    Query(q): Query<DeleteParams>,
+) -> ApiResult<Json<Value>> {
+    let plan = state
+        .with_repo(move |r| {
+            let pid = r.require(&project, sess.user_id, sess.role, Access::Owner)?;
+            if q.confirm.as_deref() != Some(project.as_str()) {
+                return Err(crate::repo::RepoError::Invalid(
+                    "type the project's name to confirm deleting it".into(),
+                ));
+            }
+            r.delete_project(pid)
+        })
+        .await?;
+    Ok(Json(json!({
+        "deleted": plan.project,
+        "snapshots_removed": plan.snapshots_removed,
+        "snapshots_kept": plan.snapshots_kept,
+        "forks": plan.forks,
+    })))
+}
+
 pub async fn project_detail(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,

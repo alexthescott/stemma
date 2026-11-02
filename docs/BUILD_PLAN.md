@@ -149,31 +149,71 @@ objects and `name@peer` lines locally; it never moves your own lines. Divergence
 - [x] Client retry with backoff and resume; stale partials cleaned up
 - [x] Tests: interrupted upload resumes, wrong offset rejected, partials expire
 
-## Part B: sync between nodes
+## Part C: hosting and remote access
 
-### M16: Node identity and pairing
-- [ ] Migration v5: stable `projects.uid`, `peers`, `peer_projects`
+### M16: Hosting kit
+- [x] `Dockerfile` (multi-stage, non-root, ffmpeg, data in a volume), `docker-compose.yml` + `Caddyfile` (Caddy terminates TLS; app stays plain HTTP)
+- [x] `GET /healthz`; non-interactive `init` for containers (`STEMMA_ADMIN_PASSWORD_FILE`)
+- [x] `docs/hosting.md`: Mac Mini, Tailscale, VPS + Caddy, backups, upgrades
+- [x] Tests: healthz is public and leaks nothing; env-driven init
+- [x] `--trust-proxy` so login rate limits are per client behind Caddy (header never trusted by default)
+- [ ] Compose stack not yet run (no Docker on the dev machine): verify with `docker compose up` before relying on it
+
+### M17: API tokens
+- [x] Migration v5 `api_tokens` (hashed, per-device name, last used, optional expiry)
+- [x] `Authorization: Bearer` in `require_auth`; CSRF only for cookie auth; rate-limited failures
+- [x] `POST/GET/DELETE /api/tokens`, account UI, `stemma login` / `stemma logout`
+- [x] Tests: valid/wrong/revoked/expired, cookie-vs-bearer, CSRF only on cookies, tokens never listed in full
+- [x] Client refuses cleartext `http://` to public hosts (private LAN, loopback, Tailscale allowed) unless `--insecure`
+- [x] A new password or removing the user ends every token; at most 50 per account; default lifetime one year
+
+## Part D: thin client (laptop folder sync)
+
+### M18: Sync handshake (server)
+- [ ] `POST /api/projects/{p}/sync/plan`: which files does the server lack (by size + file hash)
+- [ ] Commit with `base`: a moved line head sends the commit to the caller's own line, never over `main`
+- [ ] Tests: role matrix rows, stale base, unchanged files need zero bytes
+
+### M19: Sync client (`stemma link` / `stemma sync`)
+- [ ] `src/client/`: HTTP client, scanner (ignore rules, Windows names reported and skipped), local hash cache, resumable upload, commit
+- [ ] Subfolder or whole-folder links; link state in the user's config dir, never in the folder
+- [ ] Tests: in-process server + client over temp folders (initial, no-op re-sync uploads nothing, changed file, delete, bad names, resume)
+
+### M20: Watch mode
+- [ ] `stemma watch`: file events, quiet-period debounce, still-changing guard, periodic rescan, backoff
+- [ ] Auto versions marked in the message; history UI folds runs of them; launchd plist
+
+### M21: Safe download
+- [ ] Opt-in `--down`: apply only onto a clean folder, temp + fsync + rename, crash-safe journal, never delete unknown local files
+- [ ] Divergence leaves the folder alone and the incoming work on its own line
+- [ ] Tests: crash mid-apply, local edit during apply, divergence
+
+## Part B: sync between nodes (renumbered; the thin client may target a paired node)
+
+### M22: Node identity and pairing
+- [ ] Migration v6: stable `projects.uid`, `peers`, `peer_projects`
 - [ ] ed25519 node key in the data dir (mode 0600); `stemma node show`
 - [ ] Pairing: `peer invite` (one-time code) and `peer add <url> --code` exchange public keys
 - [ ] Signed, replay-protected peer requests; `peer allow|deny <peer> <project>`
+- [ ] `BlobStore` made object-safe (`Arc<dyn BlobStore>`) so an S3 backend can slot in later
 - [ ] Tests: wrong key, replayed or stale request, unpaired peer all rejected
 
-### M17: Pull sync protocol
+### M23: Pull sync protocol
 - [ ] Peer API: shared project list, snapshot graph since known heads, object download (streamed, Range)
 - [ ] Puller: walk unknown snapshots, verify every object against its hash, fetch missing chunks (parallel, idempotent, resumable)
 - [ ] Remote lines stored as `main@peer`; nothing local is ever moved or overwritten
 - [ ] Two-node integration tests over real HTTP: initial clone, incremental pull, interrupted pull resumes, corrupt object rejected
 
-### M18: Reconciliation
+### M24: Reconciliation
 - [ ] Per-line state vs local: in sync / fast-forward available / ahead / diverged
 - [ ] `stemma sync <peer>`, `sync status`; UI "Sync now", `@peer` badges, Fast-forward and Merge actions (reusing M14)
 - [ ] Tests: both sides edit the same line (diverge), only one side edits (fast-forward), same file uploaded on both (dedups, no conflict)
 
-### M19: Signed snapshots
+### M25: Signed snapshots
 - [ ] Detached node signatures over snapshot ids; verify on pull; unsigned or unknown signers flagged, never silently trusted
 - [ ] `docs/encoding.md` and `docs/architecture.md` updated; golden tests unchanged (ids must not change)
 
-### M20: Hardening and docs
+### M26: Hardening and docs
 - [ ] `docs/sync.md` (protocol, trust model, failure modes), README sections for inviting a friend and for pairing nodes
 - [ ] Two-node end-to-end run with real data over HTTP; gc safety with synced objects
 

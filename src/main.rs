@@ -3,6 +3,7 @@
 #![allow(dead_code)] // scaffolding: modules are wired up milestone by milestone
 
 mod cli;
+mod client;
 mod db;
 mod ingest;
 mod model;

@@ -33,9 +33,37 @@ enum Command {
         #[arg(long, default_value = "admin")]
         admin_name: String,
         /// Read the password from the first line of stdin instead of prompting.
+        /// (Containers can instead set STEMMA_ADMIN_PASSWORD_FILE to a file holding it.)
         #[arg(long)]
         password_stdin: bool,
     },
+    /// Sign in to a Stemma server from this computer (stores a per-device token).
+    Login {
+        /// The server, e.g. https://files.example.com or http://stemma.local:8090
+        url: String,
+        /// Your account name (asked for if omitted).
+        #[arg(long)]
+        user: Option<String>,
+        /// Read the password from the first line of stdin instead of prompting.
+        #[arg(long)]
+        password_stdin: bool,
+        /// What to call this computer in the server's list of devices (default: its host name).
+        #[arg(long)]
+        device: Option<String>,
+        /// How long the sign-in lasts (default 365, at most 3650).
+        #[arg(long)]
+        expires_days: Option<u64>,
+        /// Allow plain http:// to a server on the public internet (your password would be readable).
+        #[arg(long)]
+        insecure: bool,
+    },
+    /// Sign this computer out of a server and revoke its token.
+    Logout {
+        /// Which server (optional when you are signed in to only one).
+        url: Option<String>,
+    },
+    /// Show who you are signed in as.
+    Whoami { url: Option<String> },
     /// Manage accounts (invite people, reset passwords).
     User {
         #[command(subcommand)]
@@ -101,6 +129,10 @@ enum Command {
         /// Always mark cookies Secure (when a proxy terminates HTTPS).
         #[arg(long)]
         secure_cookies: bool,
+        /// Trust the last X-Forwarded-For entry as the client address. Only behind your own
+        /// reverse proxy (e.g. Caddy); otherwise anyone could forge it and dodge rate limits.
+        #[arg(long)]
+        trust_proxy: bool,
     },
     /// Rehash stored objects and report corruption or missing data.
     Verify {
@@ -179,6 +211,14 @@ enum ProjectCommand {
     Members {
         name: String,
     },
+    /// Delete a project's history. Shows what would happen unless --yes is given.
+    /// Files are not removed here; run `stemma gc --delete` afterwards to reclaim space.
+    Delete {
+        name: String,
+        /// Actually delete (the default is a dry run).
+        #[arg(long)]
+        yes: bool,
+    },
     /// Show or extend a project's ignore patterns (basename globs; trailing / = directories only).
     Ignore {
         name: String,
@@ -211,8 +251,41 @@ fn open_repo(root: &Path) -> Result<(DataDir, Repo), Box<dyn Error>> {
 }
 
 fn run_with(cli: Cli) -> CliResult {
+    // Client commands talk to a server over HTTP and never need a local data directory.
+    let command = match cli.command {
+        Command::Login {
+            url,
+            user,
+            password_stdin,
+            device,
+            expires_days,
+            insecure,
+        } => {
+            return crate::client::login(
+                crate::client::LoginRequest {
+                    url,
+                    user,
+                    password_stdin,
+                    device,
+                    expires_days,
+                    insecure,
+                },
+                &crate::client::creds::config_dir()?,
+            );
+        }
+        Command::Logout { url } => {
+            return crate::client::logout(url.as_deref(), &crate::client::creds::config_dir()?);
+        }
+        Command::Whoami { url } => {
+            return crate::client::whoami(url.as_deref(), &crate::client::creds::config_dir()?);
+        }
+        other => other,
+    };
     let root = data_root(cli.data_dir)?;
-    match cli.command {
+    match command {
+        Command::Login { .. } | Command::Logout { .. } | Command::Whoami { .. } => {
+            unreachable!("client commands return before a data directory is resolved")
+        }
         Command::Init {
             admin_name,
             password_stdin,
@@ -252,6 +325,27 @@ fn run_with(cli: Cli) -> CliResult {
                             ""
                         };
                         println!("{:<24} {}{note}", m.user, m.access.as_str());
+                    }
+                }
+                ProjectCommand::Delete { name, yes } => {
+                    let pid = repo.project_id(&name)?;
+                    let plan = if yes {
+                        repo.delete_project(pid)?
+                    } else {
+                        repo.plan_delete_project(pid)?
+                    };
+                    let verb = if yes { "deleted" } else { "would delete" };
+                    println!(
+                        "{verb} project {name:?}: {} snapshot(s) removed, {} kept because other projects' history runs through them",
+                        plan.snapshots_removed, plan.snapshots_kept
+                    );
+                    if !plan.forks.is_empty() {
+                        println!("forks of it keep working: {}", plan.forks.join(", "));
+                    }
+                    if yes {
+                        println!("files stay on disk until `stemma gc --delete`");
+                    } else {
+                        println!("dry run: nothing deleted (pass --yes to delete)");
                     }
                 }
                 ProjectCommand::Ignore { name, add } => {
@@ -384,6 +478,7 @@ fn run_with(cli: Cli) -> CliResult {
             bind,
             allow_remote,
             secure_cookies,
+            trust_proxy,
         } => {
             if !bind.ip().is_loopback() {
                 if !allow_remote {
@@ -405,7 +500,10 @@ fn run_with(cli: Cli) -> CliResult {
             rt.block_on(crate::server::serve(
                 &dd,
                 bind,
-                crate::server::ServeOptions { secure_cookies },
+                crate::server::ServeOptions {
+                    secure_cookies,
+                    trust_proxy,
+                },
             ))
         }
         Command::Gc { delete, grace_secs } => {
@@ -507,8 +605,29 @@ fn user_command(repo: &mut Repo, command: UserCommand) -> CliResult {
     Ok(())
 }
 
+/// Environment variable naming a file whose first line is the admin password (for containers
+/// and provisioning scripts, where there is no terminal and a secret file beats a command line).
+pub const ADMIN_PASSWORD_FILE_ENV: &str = "STEMMA_ADMIN_PASSWORD_FILE";
+
+/// First line of `path`, without the line ending, checked against the password policy.
+fn password_from_file(path: &Path) -> Result<String, Box<dyn Error>> {
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        format!(
+            "cannot read {ADMIN_PASSWORD_FILE_ENV} ({}): {e}",
+            path.display()
+        )
+    })?;
+    let password = text.lines().next().unwrap_or("").to_owned();
+    crate::server::auth::check_password_policy(&password)?;
+    Ok(password)
+}
+
 fn init(root: &Path, admin_name: &str, password_stdin: bool) -> CliResult {
-    let password = read_new_password(password_stdin, "Admin")?;
+    let from_file = std::env::var_os(ADMIN_PASSWORD_FILE_ENV).filter(|v| !v.is_empty());
+    let password = match from_file {
+        Some(file) if !password_stdin => password_from_file(Path::new(&file))?,
+        _ => read_new_password(password_stdin, "Admin")?,
+    };
     let hash = hash_password(&password)?;
     let dd = DataDir::init(root)?;
     let mut repo = Repo::open(&dd)?;
@@ -519,4 +638,26 @@ fn init(root: &Path, admin_name: &str, password_stdin: bool) -> CliResult {
 
 fn short(h: &crate::model::Hash) -> String {
     h.to_hex()[..12].to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn admin_password_file_is_first_line_and_policy_checked() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("pw");
+        std::fs::write(&f, "correct horse battery\nsecond line ignored\n").unwrap();
+        assert_eq!(password_from_file(&f).unwrap(), "correct horse battery");
+        std::fs::write(&f, "correct horse battery\r\n").unwrap();
+        assert_eq!(password_from_file(&f).unwrap(), "correct horse battery");
+        std::fs::write(&f, "short\n").unwrap();
+        assert!(password_from_file(&f).is_err(), "policy applies");
+        std::fs::write(&f, "").unwrap();
+        assert!(password_from_file(&f).is_err());
+        let missing = dir.path().join("nope");
+        let err = password_from_file(&missing).unwrap_err().to_string();
+        assert!(err.contains("STEMMA_ADMIN_PASSWORD_FILE") && !err.contains("battery"));
+    }
 }

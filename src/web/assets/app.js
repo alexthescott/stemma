@@ -3,7 +3,7 @@ import { h, clear } from './dom.js';
 import { get, post, restoreSession, setUnauthorizedHandler, ApiError } from './api.js';
 import { loginView, projectsView } from './views.js';
 import { projectView } from './project.js';
-import { inviteView, usersView, passwordDialog } from './accounts.js';
+import { inviteView, usersView, passwordDialog, devicesDialog } from './accounts.js';
 import { installGlobalDrop, setUploadContext } from './upload.js';
 
 const app = document.getElementById('app');
@@ -40,6 +40,7 @@ function shell(content) {
       h('a', { href: '#/', class: 'brand' }, 'Stemma'),
       role === 'admin' && h('a', { href: '#/users', class: 'toplink' }, 'People'),
       h('span', { class: 'spacer' }),
+      h('button', { class: 'linklike', title: 'Computers signed in with the stemma command', onclick: () => devicesDialog() }, 'Devices'),
       h('button', { class: 'linklike', title: 'Change password', onclick: () => passwordDialog() }, user),
       h('button', { class: 'button small', onclick: async () => {
         try { await post('/api/logout'); } catch { /* already out */ }

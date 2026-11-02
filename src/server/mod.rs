@@ -7,6 +7,7 @@ pub mod auth;
 mod error;
 mod files;
 pub(crate) mod session;
+mod tokens;
 mod upload;
 
 use crate::model::{Hash, Manifest};
@@ -31,6 +32,11 @@ use std::time::Instant;
 pub struct ServeOptions {
     /// Always set `Secure` on cookies (otherwise only when a proxy says HTTPS).
     pub secure_cookies: bool,
+    /// Behind a reverse proxy we control, take the client address from the last
+    /// `X-Forwarded-For` entry (the one the proxy appended) so login rate limiting is per
+    /// client instead of per proxy. Never enable this when the server is directly reachable:
+    /// anyone could then forge the header.
+    pub trust_proxy: bool,
 }
 
 #[derive(Clone)]
@@ -140,11 +146,27 @@ impl AppState {
     }
 }
 
+/// Liveness probe for containers and uptime checks. Public, and says nothing but ok/not ok.
+async fn healthz(State(state): State<AppState>) -> Response {
+    match state.with_repo(|r| r.user_count()).await {
+        Ok(_) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
+        Err(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false })),
+        )
+            .into_response(),
+    }
+}
+
 pub fn router(state: AppState) -> Router {
-    let public = Router::new().route("/api/login", post(login)).route(
-        "/api/invites/{token}",
-        get(accounts::invite_info).post(accounts::accept_invite),
-    );
+    let public = Router::new()
+        .route("/healthz", get(healthz))
+        .route("/api/login", post(login))
+        .route("/api/token-login", post(tokens::token_login))
+        .route(
+            "/api/invites/{token}",
+            get(accounts::invite_info).post(accounts::accept_invite),
+        );
     // Upload bodies are streamed to disk, never buffered, so no size cap applies.
     let streaming = Router::new()
         .route("/api/uploads/{id}/file", put(upload::put_file))
@@ -172,6 +194,8 @@ pub fn router(state: AppState) -> Router {
             post(upload::part_finish),
         )
         .route("/api/me", get(me))
+        .route("/api/tokens", get(tokens::list))
+        .route("/api/tokens/{id}", axum::routing::delete(tokens::revoke))
         .route("/api/logout", post(logout))
         .route("/api/me/password", post(accounts::change_password))
         .route(
@@ -189,7 +213,10 @@ pub fn router(state: AppState) -> Router {
             "/api/projects",
             get(api::list_projects).post(api::create_project),
         )
-        .route("/api/projects/{project}", get(api::project_detail))
+        .route(
+            "/api/projects/{project}",
+            get(api::project_detail).delete(api::delete_project),
+        )
         .route("/api/projects/{project}/log", get(api::log))
         .route("/api/projects/{project}/tree", get(api::tree))
         .route("/api/projects/{project}/file", get(api::file))
@@ -224,7 +251,10 @@ pub fn router(state: AppState) -> Router {
         .merge(private)
         .fallback(assets::serve_asset)
         .layer(middleware::from_fn(session::security_headers))
-        .layer(middleware::from_fn(session::client_ip))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            session::client_ip,
+        ))
         .with_state(state)
 }
 
@@ -234,41 +264,34 @@ struct LoginRequest {
     password: String,
 }
 
-async fn login(
-    State(state): State<AppState>,
-    Extension(ip): Extension<ClientIp>,
-    headers: HeaderMap,
-    Json(body): Json<LoginRequest>,
-) -> ApiResult<Response> {
-    if !session::origin_matches_host(&headers) {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "cross-site login refused",
-        ));
-    }
-    let keys = [ip.0.clone(), format!("user:{}", body.name.to_lowercase())];
+/// Checks a name and password the same way for every way of signing in: per-address and
+/// per-name rate limits, constant-ish timing for unknown names, identical error either way.
+/// Returns the user id.
+pub(crate) async fn check_credentials(
+    state: &AppState,
+    ip: &ClientIp,
+    name: &str,
+    password: String,
+) -> ApiResult<i64> {
+    let keys = [ip.0.clone(), format!("user:{}", name.to_lowercase())];
     {
         let mut limiter = state.limiter();
         for key in &keys {
             if let Err(wait) = limiter.check(key, Instant::now()) {
-                let mut res = ApiError::new(
-                    StatusCode::TOO_MANY_REQUESTS,
+                return Err(ApiError::too_many(
                     format!("too many failed logins; try again in {wait}s"),
-                )
-                .into_response();
-                res.headers_mut().insert(header::RETRY_AFTER, wait.into());
-                return Ok(res);
+                    wait,
+                ));
             }
         }
     }
 
-    let name = body.name.clone();
-    let user = state.with_repo(move |r| r.user_for_login(&name)).await?;
+    let who = name.to_owned();
+    let user = state.with_repo(move |r| r.user_for_login(&who)).await?;
     let (user_id, phc) = match &user {
         Some((id, hash)) => (Some(*id), hash.clone()),
         None => (None, state.0.dummy_hash.clone()),
     };
-    let password = body.password;
     let verified = tokio::task::spawn_blocking(move || auth::verify_password(&password, &phc))
         .await
         .map_err(ApiError::internal)?;
@@ -283,13 +306,26 @@ async fn login(
             "invalid name or password",
         ));
     };
-    {
-        let mut limiter = state.limiter();
-        for key in &keys {
-            limiter.reset(key);
-        }
+    let mut limiter = state.limiter();
+    for key in &keys {
+        limiter.reset(key);
     }
+    Ok(user_id)
+}
 
+async fn login(
+    State(state): State<AppState>,
+    Extension(ip): Extension<ClientIp>,
+    headers: HeaderMap,
+    Json(body): Json<LoginRequest>,
+) -> ApiResult<Response> {
+    if !session::origin_matches_host(&headers) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "cross-site login refused",
+        ));
+    }
+    let user_id = check_credentials(&state, &ip, &body.name, body.password).await?;
     issue_session(&state, user_id, &body.name, &headers).await
 }
 
@@ -374,6 +410,10 @@ mod account_tests;
 #[cfg(test)]
 mod merge_tests;
 #[cfg(test)]
+mod security_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod token_tests;
 #[cfg(test)]
 mod upload_tests;

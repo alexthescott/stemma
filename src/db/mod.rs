@@ -89,6 +89,20 @@ CREATE TABLE project_members (
 );
 CREATE INDEX project_members_user ON project_members(user_id);
 "#,
+    // v5: API tokens for programs (the laptop client). Only a hash is stored; a token acts as
+    // its user, like a session, but is revocable per device and does not come from a cookie.
+    r#"
+CREATE TABLE api_tokens (
+    id         INTEGER PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    name       TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_used  INTEGER,
+    expires_at INTEGER NOT NULL
+);
+CREATE INDEX api_tokens_user ON api_tokens(user_id);
+"#,
 ];
 
 #[derive(Debug)]

@@ -1,0 +1,10 @@
+# TLS terminates here; Stemma itself only speaks plain HTTP on the private compose network.
+# STEMMA_DOMAIN=files.example.com  -> a real Let's Encrypt certificate (needs DNS + ports 80/443).
+# unset / localhost                -> Caddy's own local CA, handy for trying this out on your machine.
+{$STEMMA_DOMAIN:localhost} {
+	# Uploads can be many GB and are streamed to disk, so no request size limit here.
+	# Caddy sets X-Forwarded-For / X-Forwarded-Proto for us; Stemma reads them with --trust-proxy.
+	reverse_proxy stemma:8080 {
+		flush_interval -1
+	}
+}

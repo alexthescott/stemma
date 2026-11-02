@@ -23,7 +23,10 @@ pub struct Session {
     pub user_id: i64,
     pub name: String,
     pub role: Role,
+    /// Empty for token callers: CSRF only exists because browsers attach cookies by themselves.
     pub csrf: String,
+    /// Set when the caller authenticated with an API token (not a cookie).
+    pub token_id: Option<i64>,
 }
 
 /// The caller, as far as access checks are concerned.
@@ -152,23 +155,98 @@ impl RateLimiter {
     }
 }
 
-/// Resolves the caller's IP from the connection (not from forwarded headers,
-/// which a client could forge to dodge the limiter).
-pub async fn client_ip(mut req: Request, next: Next) -> Response {
-    let ip = req
+/// Resolves the caller's IP from the connection, not from forwarded headers, which a client
+/// could forge to dodge the limiter. Only with `trust_proxy` (we sit behind our own reverse
+/// proxy) is the last `X-Forwarded-For` entry used: the one the proxy itself appended.
+pub async fn client_ip(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
+    let peer = req
         .extensions()
         .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-        .map_or_else(|| "unknown".to_owned(), |c| c.0.ip().to_string());
-    req.extensions_mut().insert(ClientIp(ip));
+        .map(|c| c.0.ip().to_string());
+    let ip = if state.0.opts.trust_proxy {
+        forwarded_ip(req.headers()).or(peer)
+    } else {
+        peer
+    };
+    req.extensions_mut()
+        .insert(ClientIp(ip.unwrap_or_else(|| "unknown".to_owned())));
     next.run(req).await
 }
 
-/// Requires a live session; on unsafe methods also a matching `X-CSRF-Token`.
+/// Last entry of `X-Forwarded-For`, if it parses as an IP address.
+pub fn forwarded_ip(headers: &HeaderMap) -> Option<String> {
+    let raw = headers.get("x-forwarded-for")?.to_str().ok()?;
+    let last = raw.rsplit(',').next()?.trim();
+    last.parse::<std::net::IpAddr>()
+        .ok()
+        .map(|ip| ip.to_string())
+}
+
+/// The token from `Authorization: Bearer <token>`, if that header is present.
+/// `Some("")` means the header was there but unusable (wrong scheme or empty).
+pub fn bearer_token(headers: &HeaderMap) -> Option<String> {
+    let raw = headers.get(header::AUTHORIZATION)?.to_str().unwrap_or("");
+    let (scheme, rest) = raw.split_once(' ').unwrap_or((raw, ""));
+    if scheme.eq_ignore_ascii_case("bearer") {
+        Some(rest.trim().to_owned())
+    } else {
+        Some(String::new())
+    }
+}
+
+/// API tokens are `stm_` + 64 hex digits; anything else is rejected before touching the database.
+pub fn looks_like_api_token(t: &str) -> bool {
+    t.strip_prefix(API_TOKEN_PREFIX)
+        .is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+pub const API_TOKEN_PREFIX: &str = "stm_";
+
+pub fn generate_api_token() -> String {
+    format!("{API_TOKEN_PREFIX}{}", generate_token())
+}
+
+/// Requires a live session (cookie) or API token (bearer). Cookie callers must also send a
+/// matching `X-CSRF-Token` on unsafe methods; token callers need not, since a browser never
+/// attaches an `Authorization` header by itself. If an `Authorization` header is present it is
+/// the only credential considered: a bad token is a 401, never a fallback to the cookie.
 pub async fn require_auth(
     State(state): State<AppState>,
     mut req: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
+    if let Some(presented) = bearer_token(req.headers()) {
+        let ip = req
+            .extensions()
+            .get::<ClientIp>()
+            .map_or_else(|| "unknown".to_owned(), |c| c.0.clone());
+        let key = format!("tok:{ip}");
+        if let Err(wait) = state.limiter().check(&key, Instant::now()) {
+            return Err(ApiError::too_many(
+                format!("too many invalid tokens; try again in {wait}s"),
+                wait,
+            ));
+        }
+        let owner = if looks_like_api_token(&presented) {
+            let hash = token_hash(&presented);
+            state.with_repo(move |r| r.api_token_owner(&hash)).await?
+        } else {
+            None
+        };
+        let Some(owner) = owner else {
+            state.limiter().record_failure(&key, Instant::now());
+            return Err(ApiError::unauthorized());
+        };
+        req.extensions_mut().insert(Session {
+            user_id: owner.user_id,
+            name: owner.user,
+            role: owner.role,
+            csrf: String::new(),
+            token_id: Some(owner.token_id),
+        });
+        return Ok(next.run(req).await);
+    }
+
     let token = cookie_token(req.headers()).ok_or_else(ApiError::unauthorized)?;
     let hash = token_hash(&token);
     let found = state.with_repo(move |r| r.session_user(&hash)).await?;
@@ -193,12 +271,14 @@ pub async fn require_auth(
         name,
         role,
         csrf,
+        token_id: None,
     });
     Ok(next.run(req).await)
 }
 
 /// Headers for every response. File responses set their own stricter CSP first.
 pub async fn security_headers(req: Request, next: Next) -> Response {
+    let is_api = req.uri().path().starts_with("/api/");
     let mut res = next.run(req).await;
     let h = res.headers_mut();
     let set = |h: &mut HeaderMap, name: &'static str, value: &'static str| {
@@ -206,6 +286,10 @@ pub async fn security_headers(req: Request, next: Next) -> Response {
             h.insert(name, axum::http::HeaderValue::from_static(value));
         }
     };
+    if is_api {
+        // Account data and CSRF tokens must never sit in a shared cache.
+        set(h, "cache-control", "no-store");
+    }
     set(h, "x-content-type-options", "nosniff");
     set(h, "referrer-policy", "no-referrer");
     set(h, "x-frame-options", "DENY");
@@ -259,6 +343,32 @@ mod tests {
         h.insert("x-forwarded-proto", "https".parse().unwrap());
         assert!(is_https(&h, false));
         assert!(is_https(&HeaderMap::new(), true));
+    }
+
+    #[test]
+    fn forwarded_ip_takes_the_proxys_entry_and_only_real_addresses() {
+        let mk = |v: &str| {
+            let mut h = HeaderMap::new();
+            h.insert("x-forwarded-for", v.parse().unwrap());
+            h
+        };
+        assert_eq!(
+            forwarded_ip(&mk("203.0.113.9")).as_deref(),
+            Some("203.0.113.9")
+        );
+        // A client-supplied prefix is ignored; the proxy's appended entry wins.
+        assert_eq!(
+            forwarded_ip(&mk("1.1.1.1, 2.2.2.2, 203.0.113.9")).as_deref(),
+            Some("203.0.113.9")
+        );
+        assert_eq!(
+            forwarded_ip(&mk("2001:db8::1")).as_deref(),
+            Some("2001:db8::1")
+        );
+        for junk in ["", "not-an-ip", "1.1.1.1, evil", "1.1.1.1,", "<script>"] {
+            assert_eq!(forwarded_ip(&mk(junk)), None, "{junk:?}");
+        }
+        assert_eq!(forwarded_ip(&HeaderMap::new()), None);
     }
 
     #[test]

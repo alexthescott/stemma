@@ -64,8 +64,17 @@ label input { margin-top: .25rem; }
 .stack { display: flex; flex-direction: column; gap: .9rem; }
 .row { display: flex; gap: .6rem; } .row.end { justify-content: flex-end; }
 
-.login { max-width: 340px; margin: 12vh auto; padding: 0 1rem; }
-.login h1 { font-size: 2rem; margin-bottom: 1.2rem; }
+.login { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.2rem; padding: 1.5rem 1rem;
+  background: radial-gradient(900px 500px at 15% -10%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%),
+              radial-gradient(700px 450px at 100% 110%, color-mix(in srgb, var(--fork) 20%, transparent), transparent 70%), var(--bg); }
+.login-card { width: min(380px, 100%); padding: 2rem 1.75rem 1.75rem; background: var(--panel); border: 1px solid var(--border); border-radius: 18px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, .12); text-align: center; }
+.login-card .logo { display: block; margin: 0 auto .75rem; border-radius: 14px; }
+.login-card h1 { font-size: 2rem; letter-spacing: .02em; margin-bottom: .35rem; }
+.tagline { margin: 0 0 1.5rem; color: var(--muted); }
+.login-card form { text-align: left; }
+.login-card .button.primary { min-height: 48px; font-size: 1.05rem; }
+.login-foot { margin: 0; text-align: center; }
 
 .page-head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1rem; }
 .project-list { list-style: none; padding: 0; margin: 0; display: grid; gap: .75rem; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
@@ -171,3 +180,29 @@ dialog.wide .row.end { position: sticky; bottom: -1.25rem; margin: 0 -1.25rem -1
 .row.wrap { flex-wrap: wrap; gap: .4rem 1.1rem; margin-top: .25rem; }
 .radio.compact { min-height: 36px; align-items: center; font-size: .95rem; }
 .radio.compact input { margin-top: 0; }
+
+/* ---- projects page ---- */
+.page-head { align-items: baseline; }
+.page-head h1 { font-size: 1.8rem; }
+.hero-drop { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 1.5rem; padding: 1.4rem 1.5rem; margin-bottom: 1.5rem;
+  border: 2px dashed var(--border); border-radius: 16px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 9%, var(--panel)), var(--panel)); }
+.hero-drop:hover { border-color: var(--accent); }
+.hero-icon { flex: none; width: 56px; height: 56px; display: flex; align-items: center; justify-content: center; font-size: 1.8rem;
+  border-radius: 14px; background: var(--accent); color: var(--accent-text); }
+.hero-text { flex: 1 1 280px; }
+.hero-text h2 { margin: 0 0 .15rem; font-size: 1.25rem; }
+.hero-text p { margin: 0; }
+.row.wrap { flex-wrap: wrap; }
+.project-card { flex-direction: row; align-items: center; gap: .9rem; min-height: 88px; transition: transform .12s ease, box-shadow .12s ease, border-color .12s ease; }
+.project-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(0, 0, 0, .12); }
+.tile { flex: none; width: 52px; height: 52px; display: flex; align-items: center; justify-content: center; border-radius: 13px;
+  font-size: 1.5rem; font-weight: 700; color: #fff; background: linear-gradient(135deg, hsl(var(--h) 62% 52%), hsl(calc(var(--h) + 40) 62% 40%)); }
+.card-body { display: flex; flex-direction: column; gap: .15rem; min-width: 0; }
+.card-title { overflow-wrap: anywhere; }
+.project-card .badges { display: flex; flex-wrap: wrap; gap: .3rem; margin: .15rem 0 0; }
+.project-card .badge { margin-left: 0; }
+@media (prefers-reduced-motion: reduce) { .project-card { transition: none; } .project-card:hover { transform: none; } }
+
+.button.danger.solid { background: var(--danger); color: #fff; border-color: var(--danger); font-weight: 600; }
+.button.danger.solid:disabled { opacity: .45; cursor: not-allowed; }

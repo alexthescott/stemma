@@ -48,6 +48,8 @@ export async function restoreSession() {
 const q = (params) => new URLSearchParams(params).toString();
 const proj = (name) => `/api/projects/${encodeURIComponent(name)}`;
 
+export const deleteProjectUrl = (project) => `${proj(project)}?${q({ confirm: project })}`;
+
 export const urls = {
   file: (project, ref, path, download = false) =>
     `${proj(project)}/file?${q({ ref, path, ...(download ? { download: '1' } : {}) })}`,
@@ -107,6 +109,8 @@ export const accountUrls = {
   invite: (name) => `/api/users/${encodeURIComponent(name)}/invite`,
   role: (name) => `/api/users/${encodeURIComponent(name)}/role`,
   password: '/api/me/password',
+  tokens: '/api/tokens',
+  token: (id) => `/api/tokens/${encodeURIComponent(id)}`,
   invitePublic: (token) => `/api/invites/${encodeURIComponent(token)}`,
 };
 
