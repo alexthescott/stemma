@@ -1,0 +1,455 @@
+//! Core operations tying the object store and the SQLite index together:
+//! projects, lines, snapshots and forks. No I/O policy lives here beyond that;
+//! ingest (folder walking) and the CLI/server sit on top.
+
+mod datadir;
+
+#[allow(unused_imports)] // consumed by the CLI from M5 onward
+pub use datadir::{resolve_data_dir, DataDir, DataDirError, StoreConfig, DATA_DIR_ENV};
+
+use crate::db::{self, DbError};
+use crate::model::{Hash, Manifest, ModelError, Snapshot};
+use crate::store::{BlobStore, LooseFileStore, StoreError};
+use rusqlite::{params, Connection, OptionalExtension};
+use std::fmt;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub type ProjectId = i64;
+pub const MAIN_LINE: &str = "main";
+const MIN_PREFIX: usize = 6;
+
+#[derive(Debug)]
+pub enum RepoError {
+    NotFound(String),
+    AlreadyExists(String),
+    Invalid(String),
+    Ambiguous(String),
+    Db(DbError),
+    Store(StoreError),
+    Model(ModelError),
+}
+
+impl fmt::Display for RepoError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotFound(w) => write!(f, "not found: {w}"),
+            Self::AlreadyExists(w) => write!(f, "already exists: {w}"),
+            Self::Invalid(w) => write!(f, "invalid: {w}"),
+            Self::Ambiguous(w) => write!(f, "ambiguous reference: {w}"),
+            Self::Db(e) => e.fmt(f),
+            Self::Store(e) => e.fmt(f),
+            Self::Model(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for RepoError {}
+
+impl From<rusqlite::Error> for RepoError {
+    fn from(e: rusqlite::Error) -> Self {
+        Self::Db(e.into())
+    }
+}
+impl From<DbError> for RepoError {
+    fn from(e: DbError) -> Self {
+        Self::Db(e)
+    }
+}
+impl From<StoreError> for RepoError {
+    fn from(e: StoreError) -> Self {
+        Self::Store(e)
+    }
+}
+impl From<ModelError> for RepoError {
+    fn from(e: ModelError) -> Self {
+        Self::Model(e)
+    }
+}
+
+type Result<T> = std::result::Result<T, RepoError>;
+
+/// A snapshot together with its id, as read back from the index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SnapshotInfo {
+    pub id: Hash,
+    pub snapshot: Snapshot,
+}
+
+pub struct Repo {
+    conn: Connection,
+    blobs: LooseFileStore,
+    clock: Box<dyn Fn() -> u64 + Send>,
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn hash_col(s: String) -> rusqlite::Result<Hash> {
+    s.parse().map_err(|_| {
+        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, "bad hash".into())
+    })
+}
+
+fn validate_name(kind: &str, name: &str) -> Result<()> {
+    if name.is_empty() || name.trim() != name {
+        return Err(RepoError::Invalid(format!(
+            "{kind} name must be non-empty with no leading/trailing spaces"
+        )));
+    }
+    if name.chars().any(char::is_control) {
+        return Err(RepoError::Invalid(format!(
+            "{kind} name contains control characters"
+        )));
+    }
+    // Keeps `<snapshot|line>` references unambiguous.
+    if name.len() >= MIN_PREFIX && name.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')) {
+        return Err(RepoError::Invalid(format!(
+            "{kind} name {name:?} looks like a snapshot id prefix; choose another"
+        )));
+    }
+    Ok(())
+}
+
+impl Repo {
+    pub fn open(dd: &DataDir) -> Result<Self> {
+        let conn = db::open(&dd.db_path())?;
+        let blobs = LooseFileStore::new(dd.objects_dir(), dd.tmp_dir())
+            .map_err(StoreError::from)?
+            .with_verify_on_read(dd.config.verify_on_read);
+        Ok(Self {
+            conn,
+            blobs,
+            clock: Box::new(now_secs),
+        })
+    }
+
+    /// Tests inject a fixed clock so snapshot ids are reproducible.
+    pub fn with_clock(mut self, clock: impl Fn() -> u64 + Send + 'static) -> Self {
+        self.clock = Box::new(clock);
+        self
+    }
+
+    pub fn blobs(&self) -> &LooseFileStore {
+        &self.blobs
+    }
+
+    pub fn create_project(&mut self, name: &str) -> Result<ProjectId> {
+        validate_name("project", name)?;
+        let now = (self.clock)() as i64;
+        let tx = self.conn.transaction()?;
+        if tx
+            .query_row("SELECT 1 FROM projects WHERE name = ?1", [name], |_| Ok(()))
+            .optional()?
+            .is_some()
+        {
+            return Err(RepoError::AlreadyExists(format!("project {name:?}")));
+        }
+        tx.execute(
+            "INSERT INTO projects (name, created_at) VALUES (?1, ?2)",
+            params![name, now],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO lines (project_id, name, head_snapshot_id, created_at) VALUES (?1, ?2, NULL, ?3)",
+            params![id, MAIN_LINE, now],
+        )?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    pub fn project_id(&self, name: &str) -> Result<ProjectId> {
+        self.conn
+            .query_row("SELECT id FROM projects WHERE name = ?1", [name], |r| {
+                r.get(0)
+            })
+            .optional()?
+            .ok_or_else(|| RepoError::NotFound(format!("project {name:?}")))
+    }
+
+    pub fn line_head(&self, project: ProjectId, line: &str) -> Result<Option<Hash>> {
+        let head: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT head_snapshot_id FROM lines WHERE project_id = ?1 AND name = ?2",
+                params![project, line],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match head {
+            None => Err(RepoError::NotFound(format!("line {line:?}"))),
+            Some(None) => Ok(None),
+            Some(Some(h)) => Ok(Some(hash_col(h)?)),
+        }
+    }
+
+    /// Stores the manifest and a new snapshot, then advances `line`'s head.
+    /// The new snapshot's parent is the previous head (none for the first version).
+    pub fn commit(
+        &mut self,
+        project: ProjectId,
+        line: &str,
+        manifest: &Manifest,
+        author: &str,
+        message: &str,
+    ) -> Result<Hash> {
+        let head = self.line_head(project, line)?;
+        let manifest_id = self.blobs.put(&manifest.encode())?.id;
+        let snapshot = Snapshot {
+            manifest_id,
+            parents: head.into_iter().collect(),
+            author: author.to_owned(),
+            timestamp: (self.clock)(),
+            message: message.to_owned(),
+        };
+        let id = self.blobs.put(&snapshot.encode())?.id;
+
+        let tx = self.conn.transaction()?;
+        // Re-check inside the transaction so a concurrent writer can't be overwritten.
+        let current: Option<String> = tx.query_row(
+            "SELECT head_snapshot_id FROM lines WHERE project_id = ?1 AND name = ?2",
+            params![project, line],
+            |r| r.get(0),
+        )?;
+        if current.as_deref() != head.map(|h| h.to_hex()).as_deref() {
+            return Err(RepoError::Invalid(format!(
+                "line {line:?} changed while committing; retry"
+            )));
+        }
+        insert_snapshot(&tx, project, &id, &snapshot)?;
+        tx.execute(
+            "UPDATE lines SET head_snapshot_id = ?1 WHERE project_id = ?2 AND name = ?3",
+            params![id.to_hex(), project, line],
+        )?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Resolves `<snapshot|line>`: an exact line name in `project` wins, otherwise a
+    /// full snapshot id or a unique prefix of at least six hex characters.
+    pub fn resolve(&self, project: ProjectId, reference: &str) -> Result<Hash> {
+        let line_head: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT head_snapshot_id FROM lines WHERE project_id = ?1 AND name = ?2",
+                params![project, reference],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match line_head {
+            Some(Some(h)) => return Ok(hash_col(h)?),
+            Some(None) => {
+                return Err(RepoError::NotFound(format!(
+                    "line {reference:?} has no versions yet"
+                )))
+            }
+            None => {}
+        }
+        let is_hex = reference
+            .chars()
+            .all(|c| matches!(c, '0'..='9' | 'a'..='f'));
+        if !is_hex || reference.len() < MIN_PREFIX || reference.len() > 64 {
+            return Err(RepoError::NotFound(format!(
+                "no line or snapshot matches {reference:?}"
+            )));
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM snapshots WHERE id >= ?1 AND id < ?2 LIMIT 2")?;
+        let upper = format!("{reference}g"); // 'g' sorts after every hex digit
+        let found: Vec<String> = stmt
+            .query_map([reference, upper.as_str()], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        match found.len() {
+            0 => Err(RepoError::NotFound(format!(
+                "no line or snapshot matches {reference:?}"
+            ))),
+            1 => Ok(hash_col(found.into_iter().next().unwrap())?),
+            _ => Err(RepoError::Ambiguous(reference.to_owned())),
+        }
+    }
+
+    /// New line in the same project pointing at an existing snapshot. One DB row.
+    pub fn fork_line(&mut self, project: ProjectId, from: &str, new_line: &str) -> Result<Hash> {
+        validate_name("line", new_line)?;
+        let snap = self.resolve(project, from)?;
+        let now = (self.clock)() as i64;
+        let tx = self.conn.transaction()?;
+        let exists = tx
+            .query_row(
+                "SELECT 1 FROM lines WHERE project_id = ?1 AND name = ?2",
+                params![project, new_line],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if exists {
+            return Err(RepoError::AlreadyExists(format!("line {new_line:?}")));
+        }
+        tx.execute(
+            "INSERT INTO lines (project_id, name, head_snapshot_id, created_at, forked_from_snapshot)
+             VALUES (?1, ?2, ?3, ?4, ?3)",
+            params![project, new_line, snap.to_hex(), now],
+        )?;
+        tx.commit()?;
+        Ok(snap)
+    }
+
+    /// New project whose `main` line starts at the chosen snapshot. Lineage is
+    /// recorded; no objects are written, so no chunk is copied.
+    pub fn fork_project(
+        &mut self,
+        project: ProjectId,
+        from: &str,
+        new_name: &str,
+    ) -> Result<ProjectId> {
+        validate_name("project", new_name)?;
+        let snap = self.resolve(project, from)?;
+        let now = (self.clock)() as i64;
+        let tx = self.conn.transaction()?;
+        let origin: ProjectId = tx.query_row(
+            "SELECT project_id FROM snapshots WHERE id = ?1",
+            [snap.to_hex()],
+            |r| r.get(0),
+        )?;
+        if tx
+            .query_row("SELECT 1 FROM projects WHERE name = ?1", [new_name], |_| {
+                Ok(())
+            })
+            .optional()?
+            .is_some()
+        {
+            return Err(RepoError::AlreadyExists(format!("project {new_name:?}")));
+        }
+        tx.execute(
+            "INSERT INTO projects (name, created_at, forked_from_project, forked_from_snapshot)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![new_name, now, origin, snap.to_hex()],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO lines (project_id, name, head_snapshot_id, created_at, forked_from_snapshot)
+             VALUES (?1, ?2, ?3, ?4, ?3)",
+            params![id, MAIN_LINE, snap.to_hex(), now],
+        )?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    pub fn snapshot(&self, id: &Hash) -> Result<SnapshotInfo> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT manifest_id, author, timestamp, message FROM snapshots WHERE id = ?1",
+                [id.to_hex()],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                },
+            )
+            .optional()?
+            .ok_or_else(|| RepoError::NotFound(format!("snapshot {id}")))?;
+        let mut stmt = self.conn.prepare(
+            "SELECT parent_id FROM snapshot_parents WHERE snapshot_id = ?1 ORDER BY ord",
+        )?;
+        let parents = stmt
+            .query_map([id.to_hex()], |r| hash_col(r.get(0)?))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(SnapshotInfo {
+            id: *id,
+            snapshot: Snapshot {
+                manifest_id: hash_col(row.0)?,
+                parents,
+                author: row.1,
+                timestamp: row.2 as u64,
+                message: row.3,
+            },
+        })
+    }
+
+    /// History reachable from the line's head, newest first.
+    pub fn log(&self, project: ProjectId, line: &str) -> Result<Vec<SnapshotInfo>> {
+        let Some(head) = self.line_head(project, line)? else {
+            return Ok(vec![]);
+        };
+        let mut seen = std::collections::HashSet::new();
+        let mut stack = vec![head];
+        let mut out = Vec::new();
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let info = self.snapshot(&id)?;
+            stack.extend(info.snapshot.parents.iter().copied());
+            out.push(info);
+        }
+        out.sort_by(|a, b| {
+            b.snapshot
+                .timestamp
+                .cmp(&a.snapshot.timestamp)
+                .then(a.id.cmp(&b.id))
+        });
+        Ok(out)
+    }
+
+    pub fn manifest_of(&self, snapshot: &Hash) -> Result<Manifest> {
+        let info = self.snapshot(snapshot)?;
+        let bytes = self.blobs.get(&info.snapshot.manifest_id)?;
+        Ok(Manifest::decode(&bytes)?)
+    }
+
+    /// Ownership of the project row, for display.
+    pub fn project_lineage(&self, project: ProjectId) -> Result<Option<(ProjectId, Hash)>> {
+        let row: Option<(Option<ProjectId>, Option<String>)> = self
+            .conn
+            .query_row(
+                "SELECT forked_from_project, forked_from_snapshot FROM projects WHERE id = ?1",
+                [project],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        match row {
+            None => Err(RepoError::NotFound(format!("project id {project}"))),
+            Some((Some(p), Some(s))) => Ok(Some((p, hash_col(s)?))),
+            Some(_) => Ok(None),
+        }
+    }
+}
+
+fn insert_snapshot(
+    tx: &rusqlite::Transaction,
+    project: ProjectId,
+    id: &Hash,
+    s: &Snapshot,
+) -> Result<()> {
+    // OR IGNORE: snapshots are content-addressed, so re-inserting is a no-op.
+    tx.execute(
+        "INSERT OR IGNORE INTO snapshots (id, project_id, manifest_id, author, timestamp, message)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            id.to_hex(),
+            project,
+            s.manifest_id.to_hex(),
+            s.author,
+            s.timestamp as i64,
+            s.message
+        ],
+    )?;
+    for (ord, parent) in s.parents.iter().enumerate() {
+        tx.execute(
+            "INSERT OR IGNORE INTO snapshot_parents (snapshot_id, parent_id, ord) VALUES (?1, ?2, ?3)",
+            params![id.to_hex(), parent.to_hex(), ord as i64],
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

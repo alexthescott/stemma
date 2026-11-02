@@ -47,13 +47,13 @@ Greenfield repo (only `CLAUDE.md` exists, no git, no `cargo` installed; `ffmpeg`
 - [x] Crash-safety test: torn tmp file never visible at final path
 
 ### M3 — Data dir, SQLite & core ops (§4.2, §4.3, §5)
-- [ ] Data-dir layout, `config.toml`, `LOCK` file, refuse-to-start if uninitialized/missing
-- [ ] Config resolution: `--data-dir` > `STEMMA_DATA_DIR` > `config.toml`
-- [ ] Schema + migrations (WAL mode)
-- [ ] Repo API: create project (+`main` line), commit snapshot (advances head, sets parent), resolve `<snapshot|line>` refs
-- [ ] Fork line, fork project (lineage recorded, zero copy)
-- [ ] **Test 4:** fork project adds zero chunk files
-- [ ] **Test 2:** same folder twice → identical manifest/snapshot IDs (injectable clock)
+- [x] Data-dir layout, `config.toml`, `LOCK` file, refuse-to-start if uninitialized/missing
+- [x] Config resolution: `--data-dir` > `STEMMA_DATA_DIR` > `config.toml`
+- [x] Schema + migrations (WAL mode)
+- [x] Repo API: create project (+`main` line), commit snapshot (advances head, sets parent), resolve `<snapshot|line>` refs
+- [x] Fork line, fork project (lineage recorded, zero copy)
+- [x] **Test 4:** fork project adds zero chunk files
+- [x] **Test 2:** same folder twice → identical manifest/snapshot IDs (injectable clock)
 
 ### M4 — Ingest (§8)
 - [ ] Folder walker (no symlink following, skip + record warnings)

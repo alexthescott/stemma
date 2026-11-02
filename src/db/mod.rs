@@ -1,1 +1,161 @@
-//! db module (placeholder).
+//! SQLite metadata: schema, migrations, connection setup. Mutable state only;
+//! all content lives in the object store and the `snapshots` table is an index
+//! that can be rebuilt from snapshot objects.
+
+use rusqlite::Connection;
+use std::path::Path;
+
+/// Append-only. Each entry migrates from version `index` to `index + 1`,
+/// tracked in `PRAGMA user_version`. Never edit an entry that has shipped.
+const MIGRATIONS: &[&str] = &[r#"
+CREATE TABLE projects (
+    id                    INTEGER PRIMARY KEY,
+    name                  TEXT NOT NULL UNIQUE,
+    created_at            INTEGER NOT NULL,
+    forked_from_project   INTEGER REFERENCES projects(id),
+    forked_from_snapshot  TEXT
+);
+
+CREATE TABLE snapshots (
+    id          TEXT PRIMARY KEY,
+    project_id  INTEGER NOT NULL REFERENCES projects(id),
+    manifest_id TEXT NOT NULL,
+    author      TEXT NOT NULL,
+    timestamp   INTEGER NOT NULL,
+    message     TEXT NOT NULL
+);
+
+CREATE TABLE snapshot_parents (
+    snapshot_id TEXT NOT NULL REFERENCES snapshots(id),
+    parent_id   TEXT NOT NULL,
+    ord         INTEGER NOT NULL,
+    PRIMARY KEY (snapshot_id, ord)
+);
+CREATE INDEX snapshot_parents_parent ON snapshot_parents(parent_id);
+
+CREATE TABLE lines (
+    project_id            INTEGER NOT NULL REFERENCES projects(id),
+    name                  TEXT NOT NULL,
+    head_snapshot_id      TEXT REFERENCES snapshots(id),
+    created_at            INTEGER NOT NULL,
+    forked_from_snapshot  TEXT,
+    PRIMARY KEY (project_id, name)
+);
+
+CREATE TABLE users (
+    id            INTEGER PRIMARY KEY,
+    name          TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    created_at    INTEGER NOT NULL
+);
+
+CREATE TABLE sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    expires_at INTEGER NOT NULL
+);
+
+CREATE TABLE previews (
+    content_hash TEXT NOT NULL,
+    kind         TEXT NOT NULL,
+    status       TEXT NOT NULL,
+    path         TEXT,
+    created_at   INTEGER NOT NULL,
+    PRIMARY KEY (content_hash, kind)
+);
+"#];
+
+#[derive(Debug)]
+pub enum DbError {
+    Sqlite(rusqlite::Error),
+    /// The database was written by a newer build than this one.
+    TooNew {
+        found: usize,
+        supported: usize,
+    },
+}
+
+impl std::fmt::Display for DbError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Sqlite(e) => write!(f, "database error: {e}"),
+            Self::TooNew { found, supported } => write!(
+                f,
+                "meta.db is schema version {found} but this build supports up to {supported}; upgrade stemma"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for DbError {}
+
+impl From<rusqlite::Error> for DbError {
+    fn from(e: rusqlite::Error) -> Self {
+        Self::Sqlite(e)
+    }
+}
+
+/// Opens (creating if absent) and migrates the database.
+pub fn open(path: &Path) -> Result<Connection, DbError> {
+    let mut conn = Connection::open(path)?;
+    // FULL: the store may live on a USB drive that gets unplugged at any time.
+    conn.execute_batch(
+        "PRAGMA journal_mode = WAL;
+         PRAGMA synchronous = FULL;
+         PRAGMA foreign_keys = ON;
+         PRAGMA busy_timeout = 5000;",
+    )?;
+    migrate(&mut conn)?;
+    Ok(conn)
+}
+
+fn migrate(conn: &mut Connection) -> Result<(), DbError> {
+    let current: usize = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if current > MIGRATIONS.len() {
+        return Err(DbError::TooNew {
+            found: current,
+            supported: MIGRATIONS.len(),
+        });
+    }
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(current) {
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", i + 1)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrates_fresh_db_and_is_reopenable() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("meta.db");
+        drop(open(&path).unwrap());
+        let conn = open(&path).unwrap();
+        let v: usize = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(v, MIGRATIONS.len());
+        let mode: String = conn
+            .pragma_query_value(None, "journal_mode", |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, "wal");
+    }
+
+    #[test]
+    fn refuses_newer_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("meta.db");
+        let conn = open(&path).unwrap();
+        conn.pragma_update(None, "user_version", 99).unwrap();
+        drop(conn);
+        assert!(matches!(
+            open(&path),
+            Err(DbError::TooNew { found: 99, .. })
+        ));
+    }
+}

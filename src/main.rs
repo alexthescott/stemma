@@ -7,6 +7,7 @@ mod db;
 mod ingest;
 mod model;
 mod preview;
+mod repo;
 mod server;
 mod store;
 mod web;

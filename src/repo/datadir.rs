@@ -1,0 +1,259 @@
+//! The on-disk data directory: layout, initialization, and the "never silently
+//! create a fresh store" rule (the USB drive may simply be unplugged).
+
+use serde::{Deserialize, Serialize};
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
+
+pub const DATA_DIR_ENV: &str = "STEMMA_DATA_DIR";
+
+#[derive(Debug)]
+pub enum DataDirError {
+    NotInitialized(PathBuf),
+    AlreadyInitialized(PathBuf),
+    Locked(PathBuf),
+    NoDataDir,
+    BadConfig(String),
+    Io(io::Error),
+}
+
+impl std::fmt::Display for DataDirError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotInitialized(p) => write!(
+                f,
+                "{} is not an initialized Stemma store. If it lives on an external drive, check that the drive is mounted. To create a new store run: stemma init --data-dir {}",
+                p.display(),
+                p.display()
+            ),
+            Self::AlreadyInitialized(p) => {
+                write!(f, "{} already contains a Stemma store", p.display())
+            }
+            Self::Locked(p) => write!(
+                f,
+                "another Stemma process is using {} (LOCK is held)",
+                p.display()
+            ),
+            Self::NoDataDir => write!(
+                f,
+                "no data directory: pass --data-dir, set {DATA_DIR_ENV}, or set data_dir in the user config file"
+            ),
+            Self::BadConfig(m) => write!(f, "bad config: {m}"),
+            Self::Io(e) => write!(f, "I/O error: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for DataDirError {}
+
+impl From<io::Error> for DataDirError {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e)
+    }
+}
+
+/// `<data_dir>/config.toml`: settings that belong to the store itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoreConfig {
+    pub format_version: u32,
+    /// Rehash chunks as they are served.
+    #[serde(default)]
+    pub verify_on_read: bool,
+}
+
+impl Default for StoreConfig {
+    fn default() -> Self {
+        Self {
+            format_version: 1,
+            verify_on_read: false,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct DataDir {
+    root: PathBuf,
+    pub config: StoreConfig,
+}
+
+impl DataDir {
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+    pub fn objects_dir(&self) -> PathBuf {
+        self.root.join("objects")
+    }
+    pub fn tmp_dir(&self) -> PathBuf {
+        self.root.join("tmp")
+    }
+    pub fn previews_dir(&self) -> PathBuf {
+        self.root.join("previews")
+    }
+    pub fn db_path(&self) -> PathBuf {
+        self.root.join("meta.db")
+    }
+    fn config_path(root: &Path) -> PathBuf {
+        root.join("config.toml")
+    }
+    fn lock_path(&self) -> PathBuf {
+        self.root.join("LOCK")
+    }
+
+    /// Creates a new store. The only code path that may create a data dir.
+    /// Fails if the directory already holds a store.
+    pub fn init(root: &Path) -> Result<Self, DataDirError> {
+        if Self::config_path(root).exists() || root.join("meta.db").exists() {
+            return Err(DataDirError::AlreadyInitialized(root.to_owned()));
+        }
+        let config = StoreConfig::default();
+        for sub in ["objects", "previews", "tmp"] {
+            fs::create_dir_all(root.join(sub))?;
+        }
+        // config.toml is written last: its presence marks the store as initialized.
+        let text =
+            toml::to_string_pretty(&config).map_err(|e| DataDirError::BadConfig(e.to_string()))?;
+        fs::write(Self::config_path(root), text)?;
+        File::create(root.join("LOCK"))?;
+        Ok(Self {
+            root: root.to_owned(),
+            config,
+        })
+    }
+
+    /// Opens an existing store. Never creates anything.
+    pub fn open(root: &Path) -> Result<Self, DataDirError> {
+        let cfg_path = Self::config_path(root);
+        if !root.is_dir() || !cfg_path.is_file() || !root.join("objects").is_dir() {
+            return Err(DataDirError::NotInitialized(root.to_owned()));
+        }
+        let config: StoreConfig = toml::from_str(&fs::read_to_string(&cfg_path)?)
+            .map_err(|e| DataDirError::BadConfig(e.to_string()))?;
+        if config.format_version != 1 {
+            return Err(DataDirError::BadConfig(format!(
+                "unsupported store format_version {}",
+                config.format_version
+            )));
+        }
+        // tmp/ and previews/ are disposable; recreate if the drive lost them.
+        fs::create_dir_all(root.join("tmp"))?;
+        fs::create_dir_all(root.join("previews"))?;
+        Ok(Self {
+            root: root.to_owned(),
+            config,
+        })
+    }
+
+    /// Exclusive advisory lock; keep the returned file alive while serving.
+    pub fn lock_exclusive(&self) -> Result<File, DataDirError> {
+        let f = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.lock_path())?;
+        match f.try_lock() {
+            Ok(()) => Ok(f),
+            Err(fs::TryLockError::WouldBlock) => Err(DataDirError::Locked(self.root.clone())),
+            Err(fs::TryLockError::Error(e)) => Err(e.into()),
+        }
+    }
+}
+
+/// Resolution order: `--data-dir` flag, then `STEMMA_DATA_DIR`, then `data_dir`
+/// in the user-level config file.
+pub fn resolve_data_dir(
+    flag: Option<PathBuf>,
+    env: Option<String>,
+    user_config: Option<&Path>,
+) -> Result<PathBuf, DataDirError> {
+    if let Some(p) = flag {
+        return Ok(p);
+    }
+    if let Some(p) = env.filter(|s| !s.is_empty()) {
+        return Ok(PathBuf::from(p));
+    }
+    #[derive(Deserialize)]
+    struct UserConfig {
+        data_dir: Option<PathBuf>,
+    }
+    if let Some(path) = user_config.filter(|p| p.is_file()) {
+        let cfg: UserConfig = toml::from_str(&fs::read_to_string(path)?)
+            .map_err(|e| DataDirError::BadConfig(format!("{}: {e}", path.display())))?;
+        if let Some(p) = cfg.data_dir {
+            return Ok(p);
+        }
+    }
+    Err(DataDirError::NoDataDir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_refuses_missing_and_uninitialized() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("unplugged");
+        assert!(matches!(
+            DataDir::open(&missing),
+            Err(DataDirError::NotInitialized(_))
+        ));
+        assert!(!missing.exists(), "open must not create the directory");
+
+        let empty = dir.path().join("empty");
+        fs::create_dir(&empty).unwrap();
+        assert!(matches!(
+            DataDir::open(&empty),
+            Err(DataDirError::NotInitialized(_))
+        ));
+        assert_eq!(
+            fs::read_dir(&empty).unwrap().count(),
+            0,
+            "open must not write"
+        );
+    }
+
+    #[test]
+    fn init_then_open_and_no_double_init() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("store");
+        DataDir::init(&root).unwrap();
+        let dd = DataDir::open(&root).unwrap();
+        assert_eq!(dd.config, StoreConfig::default());
+        assert!(dd.objects_dir().is_dir() && dd.tmp_dir().is_dir() && dd.previews_dir().is_dir());
+        assert!(matches!(
+            DataDir::init(&root),
+            Err(DataDirError::AlreadyInitialized(_))
+        ));
+    }
+
+    #[test]
+    fn lock_is_exclusive() {
+        let dir = tempfile::tempdir().unwrap();
+        let dd = DataDir::init(&dir.path().join("s")).unwrap();
+        let first = dd.lock_exclusive().unwrap();
+        assert!(matches!(dd.lock_exclusive(), Err(DataDirError::Locked(_))));
+        drop(first);
+        dd.lock_exclusive().unwrap();
+    }
+
+    #[test]
+    fn resolution_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("user.toml");
+        fs::write(&cfg, "data_dir = \"/from/config\"\n").unwrap();
+        let p = |s: &str| PathBuf::from(s);
+
+        let r = resolve_data_dir(Some(p("/flag")), Some("/env".into()), Some(&cfg)).unwrap();
+        assert_eq!(r, p("/flag"));
+        let r = resolve_data_dir(None, Some("/env".into()), Some(&cfg)).unwrap();
+        assert_eq!(r, p("/env"));
+        let r = resolve_data_dir(None, None, Some(&cfg)).unwrap();
+        assert_eq!(r, p("/from/config"));
+        assert!(matches!(
+            resolve_data_dir(None, None, None),
+            Err(DataDirError::NoDataDir)
+        ));
+    }
+}
