@@ -138,11 +138,11 @@ objects and `name@peer` lines locally; it never moves your own lines. Divergence
 - [x] Role x endpoint test matrix
 
 ### M14: Per-user lines and merging lines
-- [ ] Editors upload to a line named after them by default (created from the head of `main` on first upload)
-- [ ] Common-ancestor computation and file-level three-way diff between two lines
-- [ ] Merge snapshot with two parents (per file: take theirs / keep ours / keep both under a new name); API + "Merge into main" UI
-- [ ] Fast-forward when one head is an ancestor of the other
-- [ ] Tests incl. diamond histories and `verify`/`gc` treating 2-parent snapshots correctly
+- [x] Editors upload to a line named after them by default (created from the head of `main` on first upload)
+- [x] Common-ancestor computation and file-level three-way diff between two lines
+- [x] Merge snapshot with two parents (per file: take theirs / keep ours / keep both under a new name); API + "Merge into main" UI
+- [x] Fast-forward when one head is an ancestor of the other
+- [x] Tests incl. diamond histories and `verify`/`gc` treating 2-parent snapshots correctly
 
 ### M15: Resumable uploads
 - [ ] Offset-based part upload (HEAD for the committed offset, append at offset), staged under `tmp/`, ingested on completion

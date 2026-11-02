@@ -186,6 +186,11 @@ pub fn router(state: AppState) -> Router {
             post(api::fork_project),
         )
         .route("/api/projects/{project}/fork-line", post(api::fork_line))
+        .route(
+            "/api/projects/{project}/merge-preview",
+            get(api::merge_preview),
+        )
+        .route("/api/projects/{project}/merge", post(api::merge))
         .route("/api/people", get(api::people))
         .route(
             "/api/projects/{project}/members",
@@ -352,6 +357,8 @@ pub async fn serve(
 mod access_tests;
 #[cfg(test)]
 mod account_tests;
+#[cfg(test)]
+mod merge_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

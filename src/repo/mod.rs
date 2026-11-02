@@ -6,6 +6,7 @@ mod access;
 mod checkout;
 mod datadir;
 mod gc;
+pub(crate) mod merge;
 mod users;
 mod verify;
 
@@ -15,6 +16,11 @@ pub use access::Member;
 pub use checkout::checkout;
 pub use datadir::{resolve_data_dir, DataDir, DATA_DIR_ENV};
 pub use gc::{gc_execute, gc_plan};
+#[allow(unused_imports)] // merge types are used by the server and tests
+pub use merge::{
+    conflict_copy_name, three_way, AutoChange, AutoKind, Conflict, MergeOutcome, MergePreview,
+    MergeState, Resolution,
+};
 pub use users::Role;
 #[allow(unused_imports)] // used by the CLI and server
 pub use users::UserInfo;
@@ -249,11 +255,36 @@ impl Repo {
         author: &str,
         message: &str,
     ) -> Result<Hash> {
+        self.commit_inner(project, line, None, manifest, author, message)
+    }
+
+    /// A merge: the new snapshot has two parents, the line's head and `theirs`.
+    pub fn commit_merge(
+        &mut self,
+        project: ProjectId,
+        line: &str,
+        theirs: Hash,
+        manifest: &Manifest,
+        author: &str,
+        message: &str,
+    ) -> Result<Hash> {
+        self.commit_inner(project, line, Some(theirs), manifest, author, message)
+    }
+
+    fn commit_inner(
+        &mut self,
+        project: ProjectId,
+        line: &str,
+        second_parent: Option<Hash>,
+        manifest: &Manifest,
+        author: &str,
+        message: &str,
+    ) -> Result<Hash> {
         let head = self.line_head(project, line)?;
         let manifest_id = self.blobs.put(&manifest.encode())?.id;
         let snapshot = Snapshot {
             manifest_id,
-            parents: head.into_iter().collect(),
+            parents: head.into_iter().chain(second_parent).collect(),
             author: author.to_owned(),
             timestamp: (self.clock)(),
             message: message.to_owned(),
@@ -443,13 +474,7 @@ impl Repo {
             stack.extend(info.snapshot.parents.iter().copied());
             out.push(info);
         }
-        out.sort_by(|a, b| {
-            b.snapshot
-                .timestamp
-                .cmp(&a.snapshot.timestamp)
-                .then(a.id.cmp(&b.id))
-        });
-        Ok(out)
+        Ok(topological_newest_first(out))
     }
 
     pub fn manifest_of(&self, snapshot: &Hash) -> Result<Manifest> {
@@ -679,6 +704,42 @@ impl Repo {
             Some(_) => Ok(None),
         }
     }
+}
+
+/// Orders history so a snapshot always comes before its parents (a merge is listed
+/// above the work it merged, even within the same second), and among independent
+/// branches the most recent comes first. Deterministic: ties fall back to the id.
+fn topological_newest_first(snaps: Vec<SnapshotInfo>) -> Vec<SnapshotInfo> {
+    use std::collections::{BinaryHeap, HashMap};
+    let by_id: HashMap<Hash, SnapshotInfo> = snaps.into_iter().map(|s| (s.id, s)).collect();
+    // How many not-yet-listed children each snapshot still has within this history.
+    let mut pending: HashMap<Hash, usize> = by_id.keys().map(|k| (*k, 0)).collect();
+    for s in by_id.values() {
+        for p in &s.snapshot.parents {
+            if let Some(n) = pending.get_mut(p) {
+                *n += 1;
+            }
+        }
+    }
+    let key = |id: &Hash| (by_id[id].snapshot.timestamp, std::cmp::Reverse(*id));
+    let mut ready: BinaryHeap<_> = pending
+        .iter()
+        .filter(|(_, n)| **n == 0)
+        .map(|(id, _)| (key(id), *id))
+        .collect();
+    let mut out = Vec::with_capacity(by_id.len());
+    while let Some((_, id)) = ready.pop() {
+        for p in &by_id[&id].snapshot.parents {
+            if let Some(n) = pending.get_mut(p) {
+                *n -= 1;
+                if *n == 0 {
+                    ready.push((key(p), *p));
+                }
+            }
+        }
+        out.push(by_id[&id].clone());
+    }
+    out
 }
 
 fn insert_snapshot(

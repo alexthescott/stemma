@@ -1,6 +1,7 @@
 use super::*;
 use crate::ingest::IgnoreRules;
 use crate::model::ManifestEntry;
+use crate::repo::AutoKind;
 use crate::store::ingest_reader;
 use tempfile::TempDir;
 
@@ -215,7 +216,7 @@ fn ignore_rules_default_then_custom() {
 // ---- verify, checkout, gc ----
 
 use crate::ingest::ingest_dir;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -930,4 +931,470 @@ fn removing_a_user_drops_their_memberships() {
     r.remove_user("vera").unwrap();
     assert!(r.members(p).unwrap().is_empty());
     assert_eq!(r.access(p, vera, Role::Member).unwrap(), Access::None);
+}
+
+// ---- M14: merging lines ----
+
+fn put(r: &mut Repo, p: ProjectId, line: &str, files: &[(&str, &[u8])], msg: &str) -> Hash {
+    let m = manifest(r, files);
+    r.commit(p, line, &m, "A", msg).unwrap()
+}
+
+fn tree_of(r: &Repo, snap: &Hash) -> Vec<(String, Vec<u8>)> {
+    let m = r.manifest_of(snap).unwrap();
+    m.entries()
+        .iter()
+        .map(|e| {
+            let mut data = Vec::new();
+            crate::store::write_file(r.blobs(), &e.chunks, &mut data).unwrap();
+            (e.path.clone(), data)
+        })
+        .collect()
+}
+
+fn t(files: &[(&str, &str)]) -> Vec<(String, Vec<u8>)> {
+    files
+        .iter()
+        .map(|(p, d)| (p.to_string(), d.as_bytes().to_vec()))
+        .collect()
+}
+
+#[test]
+fn fast_forward_and_up_to_date() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    let v1 = put(&mut r, p, MAIN_LINE, &[("a", b"1")], "v1");
+    r.fork_line(p, MAIN_LINE, "alt").unwrap();
+    let v2 = put(&mut r, p, "alt", &[("a", b"2")], "alt v2");
+    let before = r.all_snapshot_ids().unwrap().len();
+
+    let pv = r.merge_preview(p, MAIN_LINE, "alt").unwrap();
+    assert_eq!(
+        (pv.state, pv.ours, pv.theirs),
+        (MergeState::FastForward, Some(v1), v2)
+    );
+
+    let out = r
+        .apply_merge(p, MAIN_LINE, "alt", &HashMap::new(), "A", "ignored")
+        .unwrap();
+    assert!(out.fast_forward);
+    assert_eq!(out.snapshot, v2);
+    assert_eq!(r.line_head(p, MAIN_LINE).unwrap(), Some(v2));
+    assert_eq!(
+        r.all_snapshot_ids().unwrap().len(),
+        before,
+        "a fast-forward creates no snapshot"
+    );
+
+    assert_eq!(
+        r.merge_preview(p, MAIN_LINE, "alt").unwrap().state,
+        MergeState::UpToDate
+    );
+    assert!(matches!(
+        r.apply_merge(p, MAIN_LINE, "alt", &HashMap::new(), "A", "x"),
+        Err(RepoError::Invalid(_))
+    ));
+    // The other direction: alt already contains main.
+    assert_eq!(
+        r.merge_preview(p, "alt", MAIN_LINE).unwrap().state,
+        MergeState::UpToDate
+    );
+}
+
+#[test]
+fn cannot_fast_forward_a_line_that_has_its_own_changes() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    put(&mut r, p, MAIN_LINE, &[("a", b"1")], "v1");
+    r.fork_line(p, MAIN_LINE, "alt").unwrap();
+    let alt = put(&mut r, p, "alt", &[("a", b"2")], "alt");
+    put(&mut r, p, MAIN_LINE, &[("a", b"3")], "main");
+    assert!(matches!(
+        r.fast_forward(p, MAIN_LINE, &alt),
+        Err(RepoError::Invalid(_))
+    ));
+}
+
+#[test]
+fn clean_diverged_merge_takes_each_sides_changes() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    let base = put(&mut r, p, MAIN_LINE, &[("a", b"1"), ("b", b"1")], "base");
+    r.fork_line(p, MAIN_LINE, "alt").unwrap();
+    let main2 = put(
+        &mut r,
+        p,
+        MAIN_LINE,
+        &[("a", b"main-edit"), ("b", b"1"), ("m", b"main-new")],
+        "main",
+    );
+    let alt2 = put(
+        &mut r,
+        p,
+        "alt",
+        &[("a", b"1"), ("b", b"alt-edit"), ("x", b"alt-new")],
+        "alt",
+    );
+
+    let pv = r.merge_preview(p, MAIN_LINE, "alt").unwrap();
+    assert_eq!(pv.state, MergeState::Diverged);
+    assert_eq!(pv.base, Some(base));
+    assert!(pv.conflicts.is_empty());
+    let auto: Vec<_> = pv.auto.iter().map(|c| (c.path.as_str(), &c.kind)).collect();
+    assert_eq!(auto, [("b", &AutoKind::Modified), ("x", &AutoKind::Added)]);
+
+    let out = r
+        .apply_merge(p, MAIN_LINE, "alt", &HashMap::new(), "Alex", "merge alt")
+        .unwrap();
+    assert!(!out.fast_forward);
+    let info = r.snapshot(&out.snapshot).unwrap().snapshot;
+    assert_eq!(
+        info.parents,
+        vec![main2, alt2],
+        "two parents: ours first, then theirs"
+    );
+    assert_eq!(r.line_head(p, MAIN_LINE).unwrap(), Some(out.snapshot));
+    assert_eq!(
+        tree_of(&r, &out.snapshot),
+        t(&[
+            ("a", "main-edit"),
+            ("b", "alt-edit"),
+            ("m", "main-new"),
+            ("x", "alt-new")
+        ])
+    );
+    // alt itself is untouched, and the history shows the whole diamond once.
+    assert_eq!(r.line_head(p, "alt").unwrap(), Some(alt2));
+    assert_eq!(r.log(p, MAIN_LINE).unwrap().len(), 4);
+
+    // Everything downstream copes with two-parent snapshots.
+    assert!(verify(&r, None).unwrap().is_ok());
+    let plan = gc_plan(&r, std::time::Duration::ZERO).unwrap();
+    assert!(
+        plan.garbage.is_empty(),
+        "nothing reachable through the merge may be collected"
+    );
+}
+
+#[test]
+fn already_merged_changes_do_not_conflict_again() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    put(&mut r, p, MAIN_LINE, &[("a", b"1")], "base");
+    r.fork_line(p, MAIN_LINE, "alt").unwrap();
+    put(&mut r, p, MAIN_LINE, &[("a", b"1"), ("m", b"m")], "main");
+    let alt2 = put(&mut r, p, "alt", &[("a", b"alt-edit")], "alt 2");
+    r.apply_merge(p, MAIN_LINE, "alt", &HashMap::new(), "A", "first merge")
+        .unwrap();
+
+    // alt moves on; only the new change should show up (the base is alt2, not the original).
+    let alt3 = put(
+        &mut r,
+        p,
+        "alt",
+        &[("a", b"alt-edit"), ("n", b"n")],
+        "alt 3",
+    );
+    let pv = r.merge_preview(p, MAIN_LINE, "alt").unwrap();
+    assert_eq!(pv.state, MergeState::Diverged);
+    assert_eq!(pv.base, Some(alt2));
+    assert!(pv.conflicts.is_empty());
+    assert_eq!(
+        pv.auto.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(),
+        ["n"]
+    );
+    let out = r
+        .apply_merge(p, MAIN_LINE, "alt", &HashMap::new(), "A", "second merge")
+        .unwrap();
+    assert_eq!(r.snapshot(&out.snapshot).unwrap().snapshot.parents[1], alt3);
+    assert_eq!(
+        tree_of(&r, &out.snapshot),
+        t(&[("a", "alt-edit"), ("m", "m"), ("n", "n")])
+    );
+}
+
+#[test]
+fn conflicts_need_a_decision_for_every_file() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    put(
+        &mut r,
+        p,
+        MAIN_LINE,
+        &[
+            ("song.wav", b"v0"),
+            ("gone.txt", b"keep?"),
+            ("same.txt", b"s"),
+        ],
+        "base",
+    );
+    r.fork_line(p, MAIN_LINE, "alt").unwrap();
+    // main: edits song, edits gone.txt, adds both.txt
+    put(
+        &mut r,
+        p,
+        MAIN_LINE,
+        &[
+            ("song.wav", b"main-take"),
+            ("gone.txt", b"edited on main"),
+            ("same.txt", b"s"),
+            ("both.txt", b"main-both"),
+        ],
+        "main",
+    );
+    // alt: edits song differently, deletes gone.txt, adds both.txt differently
+    put(
+        &mut r,
+        p,
+        "alt",
+        &[
+            ("song.wav", b"alt-take"),
+            ("same.txt", b"s"),
+            ("both.txt", b"alt-both"),
+        ],
+        "alt",
+    );
+
+    let pv = r.merge_preview(p, MAIN_LINE, "alt").unwrap();
+    let paths: Vec<&str> = pv.conflicts.iter().map(|c| c.path.as_str()).collect();
+    assert_eq!(paths, ["both.txt", "gone.txt", "song.wav"]);
+    assert!(pv.conflicts[1].theirs.is_none(), "deleted on their side");
+
+    // Missing decisions are listed, and nothing is committed.
+    let head = r.line_head(p, MAIN_LINE).unwrap();
+    let mut res = HashMap::new();
+    res.insert("song.wav".to_owned(), Resolution::Theirs);
+    let err = r
+        .apply_merge(p, MAIN_LINE, "alt", &res, "A", "m")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("2 conflicting") && err.contains("both.txt") && err.contains("gone.txt"),
+        "{err}"
+    );
+    assert_eq!(r.line_head(p, MAIN_LINE).unwrap(), head);
+
+    res.insert("gone.txt".to_owned(), Resolution::Theirs); // accept the deletion
+    res.insert("both.txt".to_owned(), Resolution::Both);
+    let out = r
+        .apply_merge(p, MAIN_LINE, "alt", &res, "A", "resolved")
+        .unwrap();
+    assert_eq!(
+        tree_of(&r, &out.snapshot),
+        t(&[
+            ("both (from alt).txt", "alt-both"),
+            ("both.txt", "main-both"),
+            ("same.txt", "s"),
+            ("song.wav", "alt-take")
+        ])
+    );
+}
+
+#[test]
+fn keep_ours_and_keep_both_when_the_other_side_deleted() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    put(
+        &mut r,
+        p,
+        MAIN_LINE,
+        &[("x", b"base"), ("y", b"base")],
+        "base",
+    );
+    r.fork_line(p, MAIN_LINE, "alt").unwrap();
+    put(
+        &mut r,
+        p,
+        MAIN_LINE,
+        &[("x", b"main"), ("y", b"main")],
+        "main",
+    );
+    put(&mut r, p, "alt", &[], "alt deletes both");
+    let res: HashMap<_, _> = [
+        ("x".to_owned(), Resolution::Ours),
+        ("y".to_owned(), Resolution::Both),
+    ]
+    .into();
+    let out = r.apply_merge(p, MAIN_LINE, "alt", &res, "A", "m").unwrap();
+    assert_eq!(
+        tree_of(&r, &out.snapshot),
+        t(&[("x", "main"), ("y", "main")]),
+        "nothing to copy when they deleted it"
+    );
+}
+
+#[test]
+fn identical_changes_on_both_sides_are_not_conflicts() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    put(&mut r, p, MAIN_LINE, &[("a", b"1")], "base");
+    r.fork_line(p, MAIN_LINE, "alt").unwrap();
+    put(
+        &mut r,
+        p,
+        MAIN_LINE,
+        &[("a", b"same-edit"), ("new", b"same-new")],
+        "main",
+    );
+    put(
+        &mut r,
+        p,
+        "alt",
+        &[
+            ("a", b"same-edit"),
+            ("new", b"same-new"),
+            ("only-alt", b"x"),
+        ],
+        "alt",
+    );
+    let pv = r.merge_preview(p, MAIN_LINE, "alt").unwrap();
+    assert!(
+        pv.conflicts.is_empty(),
+        "same content on both sides dedups, it doesn't conflict"
+    );
+    assert_eq!(pv.auto.len(), 1);
+}
+
+#[test]
+fn conflict_copy_names() {
+    let none = HashSet::new();
+    assert_eq!(
+        conflict_copy_name("mix.wav", "alt", &none),
+        "mix (from alt).wav"
+    );
+    assert_eq!(
+        conflict_copy_name("a/b/mix.wav", "alt", &none),
+        "a/b/mix (from alt).wav"
+    );
+    assert_eq!(
+        conflict_copy_name("README", "alt", &none),
+        "README (from alt)"
+    );
+    assert_eq!(
+        conflict_copy_name(".hidden", "alt", &none),
+        ".hidden (from alt)"
+    );
+    assert_eq!(
+        conflict_copy_name("v1.2.final.wav", "alt", &none),
+        "v1.2.final (from alt).wav"
+    );
+    let taken: HashSet<String> = [
+        "mix (from alt).wav".to_owned(),
+        "mix (from alt 2).wav".to_owned(),
+    ]
+    .into();
+    assert_eq!(
+        conflict_copy_name("mix.wav", "alt", &taken),
+        "mix (from alt 3).wav"
+    );
+}
+
+#[test]
+fn three_way_without_a_common_ancestor() {
+    let (_d, r) = repo();
+    let ours = manifest(
+        &r,
+        &[("same", b"s"), ("differs", b"mine"), ("only-ours", b"o")],
+    );
+    let theirs = manifest(
+        &r,
+        &[
+            ("same", b"s"),
+            ("differs", b"theirs"),
+            ("only-theirs", b"t"),
+        ],
+    );
+    let out = three_way(None, &ours, &theirs);
+    assert_eq!(
+        out.conflicts
+            .iter()
+            .map(|c| c.path.as_str())
+            .collect::<Vec<_>>(),
+        ["differs"]
+    );
+    let merged: Vec<&str> = out.merged.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(merged, ["only-ours", "only-theirs", "same"]);
+}
+
+#[test]
+fn merge_base_is_none_across_unrelated_histories() {
+    let (_d, mut r) = repo();
+    let a = r.create_project("a").unwrap();
+    let b = r.create_project("b").unwrap();
+    let sa = put(&mut r, a, MAIN_LINE, &[("x", b"1")], "a");
+    let sb = put(&mut r, b, MAIN_LINE, &[("y", b"2")], "b");
+    assert_eq!(r.merge_base(&sa, &sb).unwrap(), None);
+    assert_eq!(r.merge_base(&sa, &sa).unwrap(), Some(sa));
+    assert!(!r.is_ancestor(&sa, &sb).unwrap());
+}
+
+#[test]
+fn merging_a_foreign_snapshot_id_is_refused() {
+    let (_d, mut r) = repo();
+    let a = r.create_project("a").unwrap();
+    let b = r.create_project("b").unwrap();
+    put(&mut r, a, MAIN_LINE, &[("x", b"1")], "a");
+    let sb = put(&mut r, b, MAIN_LINE, &[("y", b"2")], "b");
+    assert!(matches!(
+        r.merge_preview(a, MAIN_LINE, &sb.to_hex()),
+        Err(RepoError::NotFound(_))
+    ));
+}
+
+#[test]
+fn merge_checks_out_to_real_files() {
+    let (d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    put(&mut r, p, MAIN_LINE, &[("a", b"1")], "base");
+    r.fork_line(p, MAIN_LINE, "alt").unwrap();
+    put(&mut r, p, MAIN_LINE, &[("a", b"1"), ("m", b"m")], "main");
+    put(&mut r, p, "alt", &[("a", b"1"), ("x", b"x")], "alt");
+    let out = r
+        .apply_merge(p, MAIN_LINE, "alt", &HashMap::new(), "A", "m")
+        .unwrap();
+    let dest = d.path().join("restored");
+    checkout(&r, &out.snapshot, &dest).unwrap();
+    let mut names: Vec<String> = fs::read_dir(&dest)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["a", "m", "x"]);
+}
+
+#[test]
+fn log_lists_children_before_parents_even_within_one_second() {
+    // The test clock is fixed, so every snapshot here has the same timestamp.
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    let base = put(&mut r, p, MAIN_LINE, &[("a", b"1")], "base");
+    r.fork_line(p, MAIN_LINE, "alt").unwrap();
+    let m2 = put(&mut r, p, MAIN_LINE, &[("a", b"1"), ("m", b"m")], "main 2");
+    let a2 = put(&mut r, p, "alt", &[("a", b"1"), ("x", b"x")], "alt 2");
+    let merged = r
+        .apply_merge(p, MAIN_LINE, "alt", &HashMap::new(), "A", "merge")
+        .unwrap()
+        .snapshot;
+
+    let order: Vec<Hash> = r
+        .log(p, MAIN_LINE)
+        .unwrap()
+        .into_iter()
+        .map(|i| i.id)
+        .collect();
+    assert_eq!(order.len(), 4);
+    let pos = |h: &Hash| order.iter().position(|x| x == h).unwrap();
+    assert_eq!(order[0], merged, "the merge is listed first");
+    assert!(pos(&merged) < pos(&m2) && pos(&merged) < pos(&a2));
+    assert!(pos(&m2) < pos(&base) && pos(&a2) < pos(&base));
+    assert_eq!(order[3], base, "the root is last");
+    // Deterministic across calls.
+    assert_eq!(
+        order,
+        r.log(p, MAIN_LINE)
+            .unwrap()
+            .into_iter()
+            .map(|i| i.id)
+            .collect::<Vec<_>>()
+    );
 }

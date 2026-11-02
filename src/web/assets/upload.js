@@ -80,7 +80,7 @@ export function installGlobalDrop() {
 
 // ---- the dialog ----
 
-export function openUploadDialog({ project, line, onDone, items = [] }) {
+export function openUploadDialog({ project, line, createFrom = null, onDone, items = [] }) {
   let sessionId = null;
   let aborted = false;
   let busy = false;
@@ -131,7 +131,9 @@ export function openUploadDialog({ project, line, onDone, items = [] }) {
   const dialog = h('dialog', { class: 'wide' },
     h('div', { class: 'stack' },
       h('h2', null, 'Upload a new version'),
-      h('p', { class: 'muted' }, `To ${project}, line ${line}. Nothing changes until you save.`),
+      h('p', { class: 'muted' }, createFrom
+        ? `Goes onto your own line \u201C${line}\u201D (started from \u201C${createFrom}\u201D the first time). An owner can merge it in later. Nothing changes until you save.`
+        : `To ${project}, line ${line}. Nothing changes until you save.`),
       zone, note, progress, progressText, zipBox, modeBox, summary, message, error,
       h('div', { class: 'row end' }, cancelBtn, saveBtn)));
 
@@ -146,7 +148,7 @@ export function openUploadDialog({ project, line, onDone, items = [] }) {
 
   async function ensureSession() {
     if (sessionId) return sessionId;
-    const r = await post(uploadUrls.create(project), { line });
+    const r = await post(uploadUrls.create(project), { line, create_from: createFrom });
     sessionId = r.id;
     return sessionId;
   }
@@ -290,7 +292,7 @@ export function openUploadDialog({ project, line, onDone, items = [] }) {
       await post(uploadUrls.commit(sessionId), { message: message.value, mode });
       committed = true;
       dialog.close();
-      onDone?.();
+      onDone?.(line);
     } catch (err) {
       showError(err);
       await refresh();

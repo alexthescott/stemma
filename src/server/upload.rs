@@ -309,6 +309,9 @@ fn snapshot_of(state: &AppState, id: &str, user: i64) -> ApiResult<Upload> {
 #[derive(Deserialize)]
 pub struct CreateBody {
     line: Option<String>,
+    /// If `line` doesn't exist yet, start it from this line or snapshot (an editor's
+    /// own line is created from `main` the first time they upload).
+    create_from: Option<String>,
 }
 
 pub async fn create(
@@ -319,10 +322,20 @@ pub async fn create(
 ) -> ApiResult<Json<Value>> {
     let line = body.line.unwrap_or_else(|| "main".to_owned());
     let (p, l) = (project.clone(), line.clone());
+    let create_from = body.create_from.clone();
     let (uid, role) = (sess.user_id, sess.role);
     let (rules, has_versions) = state
         .with_repo(move |r| {
             let pid = r.require(&p, uid, role, Access::Editor)?;
+            let exists = r.lines(pid)?.iter().any(|(n, _)| *n == l);
+            if !exists {
+                match &create_from {
+                    Some(from) => {
+                        r.fork_line(pid, from, &l)?;
+                    }
+                    None => return Err(RepoError::NotFound(format!("line {l:?}"))),
+                }
+            }
             let head = r.line_head(pid, &l)?;
             Ok((r.ignore_rules(pid)?, head.is_some()))
         })

@@ -9,14 +9,14 @@ use serde_json::{json, Value};
 
 const PW: &str = "access-test-password";
 
-struct World {
-    e: Env,
-    admin: (String, String),
-    olga: (String, String),  // owner of "shared"
-    eddie: (String, String), // editor of "shared"
-    vera: (String, String),  // viewer of "shared"
-    sam: (String, String),   // member with no access to anything
-    secret_snapshot: String, // a snapshot id that only exists in "secret"
+pub(super) struct World {
+    pub(super) e: Env,
+    pub(super) admin: (String, String),
+    pub(super) olga: (String, String),  // owner of "shared"
+    pub(super) eddie: (String, String), // editor of "shared"
+    pub(super) vera: (String, String),  // viewer of "shared"
+    pub(super) sam: (String, String),   // member with no access to anything
+    pub(super) secret_snapshot: String, // a snapshot id that only exists in "secret"
 }
 
 async fn login_as(app: &Router, name: &str) -> (String, String) {
@@ -40,7 +40,7 @@ async fn login_as(app: &Router, name: &str) -> (String, String) {
     (tok, r.json()["csrf"].as_str().unwrap().to_owned())
 }
 
-async fn world() -> World {
+pub(super) async fn world() -> World {
     let hash = auth::hash_password(PW).unwrap();
     let e = env_with(|r| {
         commit_samples(r, "shared", &sample_files());
@@ -82,7 +82,7 @@ async fn world() -> World {
     }
 }
 
-fn who<'a>(w: &'a World, name: &str) -> &'a (String, String) {
+pub(super) fn who<'a>(w: &'a World, name: &str) -> &'a (String, String) {
     match name {
         "admin" => &w.admin,
         "olga" => &w.olga,
@@ -93,7 +93,7 @@ fn who<'a>(w: &'a World, name: &str) -> &'a (String, String) {
     }
 }
 
-async fn status(
+pub(super) async fn status(
     w: &World,
     name: &str,
     method: Method,

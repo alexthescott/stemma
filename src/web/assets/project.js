@@ -5,6 +5,7 @@ import { icon, renderViewer } from './viewer.js';
 import { loadThumbnail } from './previews.js';
 import { openUploadDialog, setUploadContext } from './upload.js';
 import { openShareDialog } from './share.js';
+import { openMergeDialog } from './merge.js';
 
 export function hashFor(project, { line, snap, path } = {}) {
   const p = new URLSearchParams();
@@ -59,25 +60,29 @@ export async function projectView(root, name, params, me) {
   const currentSnap = tree?.snapshot;
   const go = (next) => { location.hash = hashFor(name, { line, ...next }); };
 
-  const onDone = () => {
-    // Go to the latest version of this line and re-render even if the URL is unchanged.
-    const target = hashFor(name, { line });
+  const onDone = (toLine) => {
+    // Go to the latest version of that line and re-render even if the URL is unchanged.
+    const target = hashFor(name, { line: toLine || line });
     if (location.hash === target) window.dispatchEvent(new HashChangeEvent('hashchange'));
     else location.hash = target;
   };
   const canEdit = detail.access === 'editor' || detail.access === 'owner';
-  setUploadContext(canEdit ? { project: name, line, onDone } : null);
+  // Editors work on a line of their own (created from the one they are viewing); owners write to the line they're on.
+  const ownLine = detail.access === 'editor' && line !== me && !!head;
+  const upload = ownLine ? { line: me, createFrom: line } : { line, createFrom: null };
+  const canMerge = (detail.access === 'owner' || (detail.access === 'editor' && line === me)) && lineNames.length > 1;
+  setUploadContext(canEdit ? { project: name, ...upload, onDone } : null);
 
   clear(root);
   root.append(
-    header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me),
+    header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge),
     h('div', { class: 'project-layout' },
       h('section', { class: 'browser panel' }, browserPanel(name, tree, ref, params.path || '', snapParam, line, go, canEdit)),
       h('aside', { class: 'history panel' }, historyPanel(name, log.snapshots, headsAt, currentSnap, snapParam, go, canEdit))),
   );
 }
 
-function header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me) {
+function header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge) {
   const picker = h('select', {
     'aria-label': 'Line',
     onchange: (e) => { location.hash = hashFor(name, { line: e.target.value }); },
@@ -95,7 +100,8 @@ function header(name, detail, line, lineNames, ref, currentSnap, go, onDone, can
         ` @ ${shortId(forkedFrom.snapshot)}`)),
     h('div', { class: 'toolbar' },
       h('label', { class: 'picker' }, 'Line ', picker),
-      canEdit && h('button', { class: 'button', onclick: () => openUploadDialog({ project: name, line, onDone }) }, 'Upload new version'),
+      canEdit && h('button', { class: 'button', onclick: () => openUploadDialog({ project: name, ...upload, onDone }) }, 'Upload new version'),
+      canMerge && h('button', { class: 'button', onclick: () => openMergeDialog({ project: name, into: line, lines: lineNames, onDone }) }, 'Merge\u2026'),
       detail.access === 'owner' && h('button', { class: 'button', onclick: () => openShareDialog(name, me) }, 'Share'),
       currentSnap && h('a', { class: 'button', href: urls.zip(name, currentSnap), download: '' }, 'Download version as zip'),
       currentSnap && h('button', { class: 'button primary', onclick: () => forkDialog(name, currentSnap, line, canEdit) }, 'Fork from this version')));

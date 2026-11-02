@@ -89,6 +89,12 @@ The invite link lets them choose their own password; the same mechanism resets a
   **Owner**: also share the project. A project someone can't see answers exactly like one that doesn't exist.
 * Members can create their own projects (they own them). Forking makes you the owner of the fork.
 * Every version records who made it, so the history shows `alex` and `sam` side by side.
+* **Editors work on a line of their own.** An editor's first upload creates a line named after them (started from the line they were
+  viewing); you review it and **Merge…** it into `main`. Editors can merge `main` into *their own* line to catch up, but not into `main`.
+* **Merging** compares the two lines against their last common version, file by file. Changes only one side made are taken
+  automatically; a file both sides changed differently is a **conflict** you decide on (keep yours, take theirs, or keep both:
+  theirs is added as `name (from sam).ext`). A line that hasn't changed since the other branched simply moves forward. The
+  result is a version with two parents, so history shows exactly what was combined and never re-conflicts on the same changes.
 * To reach your server from another machine use **Tailscale** (share the machine with them; no ports opened) and run
   `stemma serve --allow-remote --secure-cookies`. Avoid exposing it directly to the internet.
 

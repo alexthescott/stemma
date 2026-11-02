@@ -61,6 +61,16 @@ project) and *forbidden* when you have some but not enough. Snapshot references 
 the snapshot to be reachable from the project's own line heads, because ids resolve globally and would otherwise let a viewer of
 project A read project B through a bare id. Access is re-checked when an upload commits.
 
+## Merging
+
+History is a DAG. `Repo::merge_base` finds the best common ancestor of two snapshots (the most recent maximal common ancestor).
+`three_way` compares base/ours/theirs manifests path by path: identical on both sides or changed on one side only is settled
+automatically; changed differently on both sides is a conflict that needs an explicit resolution (ours / theirs / both, where both keeps
+ours and adds theirs under `name (from <line>).ext`). Unrelated histories (no base) conflict on any path present on both sides with
+different content. `apply_merge` fast-forwards when one head is an ancestor of the other (no new snapshot) and otherwise commits a
+two-parent snapshot (`ours` first). History (`Repo::log`) is ordered topologically, newest first, so a merge is always listed above
+what it merged even when timestamps tie.
+
 ## Uploads
 
 `POST /projects/{p}/uploads` opens a staging session (in memory, per user, expires after 12 h). Each file is `PUT` as a raw body

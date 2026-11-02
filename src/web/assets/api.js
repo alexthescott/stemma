@@ -114,3 +114,8 @@ export const shareUrls = {
   member: (project, user) => `${proj(project)}/members/${encodeURIComponent(user)}`,
   people: '/api/people',
 };
+
+export const mergeUrls = {
+  preview: (project, from, into) => `${proj(project)}/merge-preview?${q({ from, into })}`,
+  merge: (project) => `${proj(project)}/merge`,
+};
