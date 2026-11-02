@@ -76,11 +76,11 @@ Greenfield repo (only `CLAUDE.md` exists, no git, no `cargo` installed; `ffmpeg`
 **Checkpoint:** core is solid; review with owner before touching the server.
 
 ### M6 — Server foundation & auth (§10)
-- [ ] `axum` app, embedded assets via `rust-embed`, `serve --bind` (loopback default; non-loopback needs explicit flag + warning)
-- [ ] Login/logout, argon2id verify, 256-bit session tokens stored hashed, cookie `HttpOnly; SameSite=Lax` (+`Secure` when HTTPS)
-- [ ] CSRF protection on state-changing routes
-- [ ] Login rate limiting
-- [ ] Auth middleware; tests for unauthenticated access, CSRF, rate limit
+- [x] `axum` app, embedded assets via `rust-embed`, `serve --bind` (loopback default; non-loopback needs explicit flag + warning)
+- [x] Login/logout, argon2id verify, 256-bit session tokens stored hashed, cookie `HttpOnly; SameSite=Lax` (+`Secure` when HTTPS)
+- [x] CSRF protection on state-changing routes
+- [x] Login rate limiting
+- [x] Auth middleware; tests for unauthenticated access, CSRF, rate limit
 
 ### M7 — Read-only web UI & file serving (§7)
 - [ ] JSON API: projects, lines, snapshots, tree for a snapshot

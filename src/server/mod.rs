@@ -1,3 +1,224 @@
-//! Web server (milestone M6+).
+//! Web server: axum routes, auth, file streaming.
 
+mod assets;
 pub mod auth;
+mod error;
+mod session;
+
+use crate::repo::{DataDir, Repo, RepoError};
+use crate::store::LooseFileStore;
+use axum::extract::State;
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{middleware, Extension, Json, Router};
+use error::{ApiError, ApiResult};
+use serde::Deserialize;
+use serde_json::json;
+use session::{ClientIp, RateLimiter, Session};
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+#[derive(Clone, Debug, Default)]
+pub struct ServeOptions {
+    /// Always set `Secure` on cookies (otherwise only when a proxy says HTTPS).
+    pub secure_cookies: bool,
+}
+
+#[derive(Clone)]
+pub struct AppState(Arc<Inner>);
+
+struct Inner {
+    repo: Mutex<Repo>,
+    blobs: LooseFileStore,
+    limiter: Mutex<RateLimiter>,
+    /// Verified against for unknown users so login timing doesn't reveal them.
+    dummy_hash: String,
+    opts: ServeOptions,
+}
+
+impl AppState {
+    pub fn new(dd: &DataDir, opts: ServeOptions) -> Result<Self, RepoError> {
+        let repo = Repo::open(dd)?;
+        let blobs = LooseFileStore::new(dd.objects_dir(), dd.tmp_dir())
+            .map_err(crate::store::StoreError::from)?
+            .with_verify_on_read(dd.config.verify_on_read);
+        Ok(Self(Arc::new(Inner {
+            repo: Mutex::new(repo),
+            blobs,
+            limiter: Mutex::new(RateLimiter::default()),
+            dummy_hash: auth::hash_password("not a real password").expect("argon2 works"),
+            opts,
+        })))
+    }
+
+    /// Runs a closure against the repo on a blocking thread (SQLite is synchronous).
+    pub async fn with_repo<T, F>(&self, f: F) -> ApiResult<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Repo) -> Result<T, RepoError> + Send + 'static,
+    {
+        let inner = self.0.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut repo = inner.repo.lock().unwrap_or_else(|e| e.into_inner());
+            f(&mut repo)
+        })
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(ApiError::from)
+    }
+
+    pub fn blobs(&self) -> &LooseFileStore {
+        &self.0.blobs
+    }
+
+    fn limiter(&self) -> std::sync::MutexGuard<'_, RateLimiter> {
+        self.0.limiter.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+pub fn router(state: AppState) -> Router {
+    let public = Router::new().route("/api/login", post(login));
+    let private = Router::new()
+        .route("/api/me", get(me))
+        .route("/api/logout", post(logout))
+        .route("/api/status", get(status))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            session::require_auth,
+        ));
+
+    Router::new()
+        .merge(public)
+        .merge(private)
+        .fallback(assets::serve_asset)
+        .layer(middleware::from_fn(session::security_headers))
+        .layer(middleware::from_fn(session::client_ip))
+        .with_state(state)
+}
+
+#[derive(Deserialize)]
+struct LoginRequest {
+    name: String,
+    password: String,
+}
+
+async fn login(
+    State(state): State<AppState>,
+    Extension(ip): Extension<ClientIp>,
+    headers: HeaderMap,
+    Json(body): Json<LoginRequest>,
+) -> ApiResult<Response> {
+    if !session::origin_matches_host(&headers) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "cross-site login refused",
+        ));
+    }
+    let keys = [ip.0.clone(), format!("user:{}", body.name.to_lowercase())];
+    {
+        let mut limiter = state.limiter();
+        for key in &keys {
+            if let Err(wait) = limiter.check(key, Instant::now()) {
+                let mut res = ApiError::new(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    format!("too many failed logins; try again in {wait}s"),
+                )
+                .into_response();
+                res.headers_mut().insert(header::RETRY_AFTER, wait.into());
+                return Ok(res);
+            }
+        }
+    }
+
+    let name = body.name.clone();
+    let user = state.with_repo(move |r| r.user_for_login(&name)).await?;
+    let (user_id, phc) = match &user {
+        Some((id, hash)) => (Some(*id), hash.clone()),
+        None => (None, state.0.dummy_hash.clone()),
+    };
+    let password = body.password;
+    let verified = tokio::task::spawn_blocking(move || auth::verify_password(&password, &phc))
+        .await
+        .map_err(ApiError::internal)?;
+
+    let Some(user_id) = user_id.filter(|_| verified) else {
+        let mut limiter = state.limiter();
+        for key in &keys {
+            limiter.record_failure(key, Instant::now());
+        }
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "invalid name or password",
+        ));
+    };
+    {
+        let mut limiter = state.limiter();
+        for key in &keys {
+            limiter.reset(key);
+        }
+    }
+
+    let token = session::generate_token();
+    let hash = session::token_hash(&token);
+    state
+        .with_repo(move |r| {
+            let expires = r.now() + session::SESSION_TTL_SECS;
+            r.purge_expired_sessions()?;
+            r.create_session(user_id, &hash, expires)
+        })
+        .await?;
+
+    let secure = session::is_https(&headers, state.0.opts.secure_cookies);
+    Ok((
+        [(header::SET_COOKIE, session::session_cookie(&token, secure))],
+        Json(json!({ "user": body.name, "csrf": session::csrf_for(&token) })),
+    )
+        .into_response())
+}
+
+async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<Response> {
+    if let Some(token) = session::cookie_token(&headers) {
+        let hash = session::token_hash(&token);
+        state.with_repo(move |r| r.delete_session(&hash)).await?;
+    }
+    let secure = session::is_https(&headers, state.0.opts.secure_cookies);
+    Ok((
+        [(header::SET_COOKIE, session::clear_cookie(secure))],
+        Json(json!({ "ok": true })),
+    )
+        .into_response())
+}
+
+async fn me(Extension(s): Extension<Session>) -> Json<serde_json::Value> {
+    Json(json!({ "user": s.name, "csrf": s.csrf }))
+}
+
+async fn status() -> Json<serde_json::Value> {
+    Json(json!({ "version": env!("CARGO_PKG_VERSION") }))
+}
+
+/// Binds and serves until Ctrl-C. The caller holds the data-dir lock.
+pub async fn serve(
+    dd: &DataDir,
+    bind: SocketAddr,
+    opts: ServeOptions,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let state = AppState::new(dd, opts)?;
+    let listener = tokio::net::TcpListener::bind(bind).await?;
+    println!("Stemma listening on http://{}", listener.local_addr()?);
+    axum::serve(
+        listener,
+        router(state).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async {
+        let _ = tokio::signal::ctrl_c().await;
+        println!("shutting down");
+    })
+    .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

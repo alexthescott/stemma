@@ -85,6 +85,18 @@ enum Command {
         #[arg(long)]
         to: PathBuf,
     },
+    /// Start the web server.
+    Serve {
+        #[arg(long, default_value = "127.0.0.1:8080")]
+        bind: std::net::SocketAddr,
+        /// Required to bind a non-loopback address (the app speaks plain HTTP; put
+        /// Tailscale or a TLS-terminating proxy in front).
+        #[arg(long)]
+        allow_remote: bool,
+        /// Always mark cookies Secure (when a proxy terminates HTTPS).
+        #[arg(long)]
+        secure_cookies: bool,
+    },
     /// Rehash stored objects and report corruption or missing data.
     Verify {
         #[arg(long)]
@@ -277,6 +289,34 @@ fn run_with(cli: Cli) -> CliResult {
             } else {
                 Err("verification failed".into())
             }
+        }
+        Command::Serve {
+            bind,
+            allow_remote,
+            secure_cookies,
+        } => {
+            if !bind.ip().is_loopback() {
+                if !allow_remote {
+                    return Err(format!(
+                        "{bind} is not a loopback address; pass --allow-remote to expose Stemma beyond this machine"
+                    )
+                    .into());
+                }
+                eprintln!(
+                    "WARNING: serving plain HTTP on {bind}. Anyone who can reach this address can attempt to log in. \
+                     Prefer Tailscale or a TLS-terminating reverse proxy."
+                );
+            }
+            let dd = DataDir::open(&root)?;
+            let _lock = dd.lock_exclusive()?;
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()?;
+            rt.block_on(crate::server::serve(
+                &dd,
+                bind,
+                crate::server::ServeOptions { secure_cookies },
+            ))
         }
         Command::Gc { delete, grace_secs } => {
             let dd = DataDir::open(&root)?;

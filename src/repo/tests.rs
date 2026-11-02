@@ -612,3 +612,41 @@ fn gc_property_random_fork_graphs() {
         }
     }
 }
+
+#[test]
+fn users_sessions_and_previews() {
+    let (_d, mut r) = repo();
+    r.create_user("alex", "$argon2id$fake").unwrap();
+    assert!(matches!(
+        r.create_user("alex", "x"),
+        Err(RepoError::AlreadyExists(_))
+    ));
+    assert_eq!(r.user_count().unwrap(), 1);
+    let (uid, hash) = r.user_for_login("alex").unwrap().unwrap();
+    assert_eq!(hash, "$argon2id$fake");
+    assert!(r.user_for_login("nobody").unwrap().is_none());
+
+    // The test clock is fixed at 1_700_000_000.
+    r.create_session(uid, "live", 1_700_000_100).unwrap();
+    r.create_session(uid, "dead", 1_699_999_999).unwrap();
+    assert_eq!(r.session_user("live").unwrap().unwrap().1, "alex");
+    assert!(r.session_user("dead").unwrap().is_none());
+    assert!(r.session_user("unknown").unwrap().is_none());
+    r.purge_expired_sessions().unwrap();
+    r.delete_session("live").unwrap();
+    assert!(r.session_user("live").unwrap().is_none());
+
+    let h = Hash::of(b"file");
+    assert_eq!(r.preview_get(&h, "thumb256").unwrap(), None);
+    r.preview_set(&h, "thumb256", "ok", Some("ab/x.jpg"))
+        .unwrap();
+    assert_eq!(
+        r.preview_get(&h, "thumb256").unwrap(),
+        Some(("ok".into(), Some("ab/x.jpg".into())))
+    );
+    r.preview_set(&h, "thumb256", "failed", None).unwrap();
+    assert_eq!(
+        r.preview_get(&h, "thumb256").unwrap(),
+        Some(("failed".into(), None))
+    );
+}

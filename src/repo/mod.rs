@@ -524,6 +524,94 @@ impl Repo {
             .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?)
     }
 
+    pub fn now(&self) -> u64 {
+        (self.clock)()
+    }
+
+    /// `(user id, password hash)` for a login name.
+    pub fn user_for_login(&self, name: &str) -> Result<Option<(i64, String)>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, password_hash FROM users WHERE name = ?1",
+                [name],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    pub fn create_session(
+        &mut self,
+        user_id: i64,
+        token_hash: &str,
+        expires_at: u64,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?1, ?2, ?3)",
+            params![token_hash, user_id, expires_at as i64],
+        )?;
+        Ok(())
+    }
+
+    /// `(user id, user name)` for a live (unexpired) session.
+    pub fn session_user(&self, token_hash: &str) -> Result<Option<(i64, String)>> {
+        let now = self.now() as i64;
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT u.id, u.name FROM sessions s JOIN users u ON u.id = s.user_id
+                 WHERE s.token_hash = ?1 AND s.expires_at > ?2",
+                params![token_hash, now],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    pub fn delete_session(&mut self, token_hash: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM sessions WHERE token_hash = ?1", [token_hash])?;
+        Ok(())
+    }
+
+    pub fn purge_expired_sessions(&mut self) -> Result<()> {
+        let now = self.now() as i64;
+        self.conn
+            .execute("DELETE FROM sessions WHERE expires_at <= ?1", [now])?;
+        Ok(())
+    }
+
+    /// `(status, relative path)` of a derived preview, if one was recorded.
+    pub fn preview_get(
+        &self,
+        content: &Hash,
+        kind: &str,
+    ) -> Result<Option<(String, Option<String>)>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT status, path FROM previews WHERE content_hash = ?1 AND kind = ?2",
+                params![content.to_hex(), kind],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
+    pub fn preview_set(
+        &mut self,
+        content: &Hash,
+        kind: &str,
+        status: &str,
+        path: Option<&str>,
+    ) -> Result<()> {
+        let now = self.now() as i64;
+        self.conn.execute(
+            "INSERT OR REPLACE INTO previews (content_hash, kind, status, path, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![content.to_hex(), kind, status, path, now],
+        )?;
+        Ok(())
+    }
+
     /// Per-project ignore rules; the built-in defaults until customized.
     pub fn ignore_rules(&self, project: ProjectId) -> Result<IgnoreRules> {
         let stored: Option<Option<String>> = self

@@ -1,0 +1,275 @@
+//! Sessions, CSRF protection and login rate limiting.
+//!
+//! Session tokens are 256-bit random values; only their BLAKE3 hash is stored.
+//! CSRF tokens are derived from the session token, so they need no storage.
+
+use super::error::ApiError;
+use super::AppState;
+use axum::extract::{Request, State};
+use axum::http::{header, HeaderMap, Method};
+use axum::middleware::Next;
+use axum::response::Response;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+pub const COOKIE_NAME: &str = "stemma_session";
+pub const SESSION_TTL_SECS: u64 = 30 * 24 * 3600;
+const MAX_FAILURES: usize = 5;
+const FAILURE_WINDOW: Duration = Duration::from_secs(300);
+
+#[derive(Clone, Debug)]
+pub struct Session {
+    pub user_id: i64,
+    pub name: String,
+    pub csrf: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct ClientIp(pub String);
+
+pub fn generate_token() -> String {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).expect("OS randomness unavailable");
+    hex(&bytes)
+}
+
+pub fn token_hash(token: &str) -> String {
+    blake3::hash(token.as_bytes()).to_hex().to_string()
+}
+
+pub fn csrf_for(token: &str) -> String {
+    hex(&blake3::derive_key(
+        "stemma csrf token v1",
+        token.as_bytes(),
+    ))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Constant-time comparison (BLAKE3 hash equality is constant time).
+fn secrets_equal(a: &str, b: &str) -> bool {
+    blake3::hash(a.as_bytes()) == blake3::hash(b.as_bytes())
+}
+
+pub fn session_cookie(token: &str, secure: bool) -> String {
+    let mut c = format!(
+        "{COOKIE_NAME}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SESSION_TTL_SECS}"
+    );
+    if secure {
+        c.push_str("; Secure");
+    }
+    c
+}
+
+pub fn clear_cookie(secure: bool) -> String {
+    let mut c = format!("{COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0");
+    if secure {
+        c.push_str("; Secure");
+    }
+    c
+}
+
+/// `Secure` is set when we are told the client connection was HTTPS
+/// (TLS is terminated by a proxy; the app itself speaks plain HTTP).
+pub fn is_https(headers: &HeaderMap, force: bool) -> bool {
+    force
+        || headers
+            .get("x-forwarded-proto")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.eq_ignore_ascii_case("https"))
+}
+
+pub fn cookie_token(headers: &HeaderMap) -> Option<String> {
+    let raw = headers.get(header::COOKIE)?.to_str().ok()?;
+    raw.split(';').find_map(|part| {
+        let (k, v) = part.trim().split_once('=')?;
+        (k == COOKIE_NAME && !v.is_empty()).then(|| v.to_owned())
+    })
+}
+
+/// Rejects cross-site login attempts: if the browser sent an Origin, its host
+/// must match the Host header.
+pub fn origin_matches_host(headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {
+        return true;
+    };
+    let origin_host = origin.split_once("://").map_or(origin, |(_, rest)| rest);
+    headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|host| host == origin_host)
+}
+
+#[derive(Default)]
+pub struct RateLimiter {
+    failures: HashMap<String, Vec<Instant>>,
+}
+
+impl RateLimiter {
+    /// `Err(retry_after_secs)` while the key is locked out.
+    pub fn check(&mut self, key: &str, now: Instant) -> Result<(), u64> {
+        let Some(list) = self.failures.get_mut(key) else {
+            return Ok(());
+        };
+        list.retain(|t| now.duration_since(*t) < FAILURE_WINDOW);
+        if list.len() >= MAX_FAILURES {
+            let oldest = list[0];
+            let wait = FAILURE_WINDOW.saturating_sub(now.duration_since(oldest));
+            return Err(wait.as_secs().max(1));
+        }
+        if list.is_empty() {
+            self.failures.remove(key);
+        }
+        Ok(())
+    }
+
+    pub fn record_failure(&mut self, key: &str, now: Instant) {
+        self.failures.entry(key.to_owned()).or_default().push(now);
+    }
+
+    pub fn reset(&mut self, key: &str) {
+        self.failures.remove(key);
+    }
+}
+
+/// Resolves the caller's IP from the connection (not from forwarded headers,
+/// which a client could forge to dodge the limiter).
+pub async fn client_ip(mut req: Request, next: Next) -> Response {
+    let ip = req
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map_or_else(|| "unknown".to_owned(), |c| c.0.ip().to_string());
+    req.extensions_mut().insert(ClientIp(ip));
+    next.run(req).await
+}
+
+/// Requires a live session; on unsafe methods also a matching `X-CSRF-Token`.
+pub async fn require_auth(
+    State(state): State<AppState>,
+    mut req: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    let token = cookie_token(req.headers()).ok_or_else(ApiError::unauthorized)?;
+    let hash = token_hash(&token);
+    let found = state.with_repo(move |r| r.session_user(&hash)).await?;
+    let (user_id, name) = found.ok_or_else(ApiError::unauthorized)?;
+    let csrf = csrf_for(&token);
+
+    if !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
+        let sent = req
+            .headers()
+            .get("x-csrf-token")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        if !secrets_equal(sent, &csrf) {
+            return Err(ApiError::new(
+                axum::http::StatusCode::FORBIDDEN,
+                "missing or invalid CSRF token",
+            ));
+        }
+    }
+    req.extensions_mut().insert(Session {
+        user_id,
+        name,
+        csrf,
+    });
+    Ok(next.run(req).await)
+}
+
+/// Headers for every response. File responses set their own stricter CSP first.
+pub async fn security_headers(req: Request, next: Next) -> Response {
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    let set = |h: &mut HeaderMap, name: &'static str, value: &'static str| {
+        if !h.contains_key(name) {
+            h.insert(name, axum::http::HeaderValue::from_static(value));
+        }
+    };
+    set(h, "x-content-type-options", "nosniff");
+    set(h, "referrer-policy", "no-referrer");
+    set(h, "x-frame-options", "DENY");
+    set(
+        h,
+        "content-security-policy",
+        "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; \
+         style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    );
+    res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tokens_are_random_hex_and_hashed() {
+        let a = generate_token();
+        assert_eq!(a.len(), 64);
+        assert_ne!(a, generate_token());
+        assert_ne!(token_hash(&a), a);
+        assert_eq!(token_hash(&a), token_hash(&a));
+        assert_ne!(csrf_for(&a), a);
+        assert_ne!(csrf_for(&a), token_hash(&a));
+    }
+
+    #[test]
+    fn cookie_flags() {
+        let c = session_cookie("abc", false);
+        assert!(c.contains("HttpOnly") && c.contains("SameSite=Lax") && !c.contains("Secure"));
+        assert!(session_cookie("abc", true).contains("; Secure"));
+    }
+
+    #[test]
+    fn parses_cookie_header() {
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::COOKIE,
+            "a=1; stemma_session=tok; b=2".parse().unwrap(),
+        );
+        assert_eq!(cookie_token(&h).as_deref(), Some("tok"));
+        h.insert(header::COOKIE, "other=1".parse().unwrap());
+        assert_eq!(cookie_token(&h), None);
+    }
+
+    #[test]
+    fn https_detection() {
+        let mut h = HeaderMap::new();
+        assert!(!is_https(&h, false));
+        h.insert("x-forwarded-proto", "https".parse().unwrap());
+        assert!(is_https(&h, false));
+        assert!(is_https(&HeaderMap::new(), true));
+    }
+
+    #[test]
+    fn origin_check() {
+        let mut h = HeaderMap::new();
+        h.insert(header::HOST, "localhost:8080".parse().unwrap());
+        assert!(origin_matches_host(&h), "no Origin header is fine");
+        h.insert(header::ORIGIN, "http://localhost:8080".parse().unwrap());
+        assert!(origin_matches_host(&h));
+        h.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
+        assert!(!origin_matches_host(&h));
+    }
+
+    #[test]
+    fn rate_limiter_locks_after_five_failures_and_resets() {
+        let mut l = RateLimiter::default();
+        let t = Instant::now();
+        for _ in 0..5 {
+            assert!(l.check("ip", t).is_ok());
+            l.record_failure("ip", t);
+        }
+        let wait = l.check("ip", t).unwrap_err();
+        assert!(wait > 0 && wait <= 300);
+        assert!(l.check("other", t).is_ok());
+        assert!(
+            l.check("ip", t + FAILURE_WINDOW + Duration::from_secs(1))
+                .is_ok(),
+            "window expires"
+        );
+        l.reset("ip");
+        assert!(l.check("ip", t).is_ok());
+    }
+}
