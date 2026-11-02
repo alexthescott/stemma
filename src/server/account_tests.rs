@@ -424,3 +424,23 @@ async fn guessing_invite_tokens_is_rate_limited() {
     assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
     let _: Value = r.json();
 }
+
+#[tokio::test]
+async fn login_and_invite_responses_say_who_and_what_role() {
+    let e = env();
+    let admin = login_as(&e.app, "alex", PASSWORD).await;
+    assert_eq!(
+        (admin.json()["user"].as_str(), admin.json()["role"].as_str()),
+        (Some("alex"), Some("admin"))
+    );
+    let (tok, csrf) = login(&e.app).await;
+    let token = add(&e.app, &tok, &csrf, "buddy", "member").await;
+    let joined = accept(&e.app, &token, "buddy-password").await;
+    assert_eq!(
+        (
+            joined.json()["user"].as_str(),
+            joined.json()["role"].as_str()
+        ),
+        (Some("buddy"), Some("member"))
+    );
+}

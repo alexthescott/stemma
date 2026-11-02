@@ -72,6 +72,26 @@ from) is not part of the paths, and names that can't exist on every platform or 
 block saving until you rename them. Zips may be deflate-compressed; entries that try to escape the project
 (`../x`) are rejected. A version identical to the current one is refused rather than saved empty.
 
+## Inviting a friend (accounts and sharing)
+
+```sh
+stemma user add sam --base-url http://my-mac-mini:8080   # prints a one-time invite link (valid 7 days)
+stemma project share album sam --access editor           # viewer | editor | owner
+stemma project members album
+```
+
+Or do both in the browser: **People** (admins) to invite, **Share** on a project (owners and admins) to grant access.
+The invite link lets them choose their own password; the same mechanism resets a forgotten one
+(`stemma user invite sam`, or **Reset password link**).
+
+* **Admins** see every project and manage people. **Members** see only what has been shared with them.
+* **Viewer**: browse, download, preview, and fork into a project of their own. **Editor**: also upload new versions and create lines.
+  **Owner**: also share the project. A project someone can't see answers exactly like one that doesn't exist.
+* Members can create their own projects (they own them). Forking makes you the owner of the fork.
+* Every version records who made it, so the history shows `alex` and `sam` side by side.
+* To reach your server from another machine use **Tailscale** (share the machine with them; no ports opened) and run
+  `stemma serve --allow-remote --secure-cookies`. Avoid exposing it directly to the internet.
+
 ## Running the server
 
 ```sh

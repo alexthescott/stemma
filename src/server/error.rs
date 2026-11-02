@@ -44,6 +44,7 @@ impl From<RepoError> for ApiError {
     fn from(e: RepoError) -> Self {
         match e {
             RepoError::NotFound(m) => Self::not_found(format!("not found: {m}")),
+            RepoError::Forbidden(m) => Self::new(StatusCode::FORBIDDEN, m),
             RepoError::AlreadyExists(m) => {
                 Self::new(StatusCode::CONFLICT, format!("already exists: {m}"))
             }

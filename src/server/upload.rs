@@ -10,7 +10,7 @@ use super::session::Session;
 use super::AppState;
 use crate::ingest::{normalize_relative, validate_paths, windows_problem, IgnoreRules};
 use crate::model::{Hash, Manifest, ManifestEntry};
-use crate::repo::RepoError;
+use crate::repo::{Access, RepoError};
 use crate::store::{ingest_reader, LooseFileStore, StoreError};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, Request, State};
@@ -283,11 +283,15 @@ fn plan(base: Option<&Manifest>, up: &Upload, mode: Mode) -> Plan {
     }
 }
 
-async fn base_manifest(state: &AppState, up: &Upload) -> ApiResult<Option<Manifest>> {
+async fn base_manifest(
+    state: &AppState,
+    who: super::session::Who,
+    up: &Upload,
+) -> ApiResult<Option<Manifest>> {
     let (project, line) = (up.project.clone(), up.line.clone());
     state
         .with_repo(move |r| {
-            let pid = r.project_id(&project)?;
+            let pid = r.require(&project, who.user_id, who.role, Access::Editor)?;
             match r.line_head(pid, &line)? {
                 Some(head) => Ok(Some(r.manifest_of(&head)?)),
                 None => Ok(None),
@@ -315,9 +319,10 @@ pub async fn create(
 ) -> ApiResult<Json<Value>> {
     let line = body.line.unwrap_or_else(|| "main".to_owned());
     let (p, l) = (project.clone(), line.clone());
+    let (uid, role) = (sess.user_id, sess.role);
     let (rules, has_versions) = state
         .with_repo(move |r| {
-            let pid = r.project_id(&p)?;
+            let pid = r.require(&p, uid, role, Access::Editor)?;
             let head = r.line_head(pid, &l)?;
             Ok((r.ignore_rules(pid)?, head.is_some()))
         })
@@ -566,7 +571,7 @@ pub async fn summary(
 ) -> ApiResult<Json<Value>> {
     let mode = Mode::parse(q.mode.as_deref())?;
     let up = snapshot_of(&state, &id, sess.user_id)?;
-    let base = base_manifest(&state, &up).await?;
+    let base = base_manifest(&state, sess.who(), &up).await?;
     let p = plan(base.as_ref(), &up, mode);
     Ok(Json(json!({
         "files": up.files.len(),
@@ -635,9 +640,11 @@ pub async fn commit(
     };
     let author = sess.name.clone();
     let up2 = up.clone();
+    let (uid, role) = (sess.user_id, sess.role);
     let outcome = state
         .with_repo(move |r| {
-            let pid = r.project_id(&up2.project)?;
+            // Access may have changed since the upload began.
+            let pid = r.require(&up2.project, uid, role, Access::Editor)?;
             let base = match r.line_head(pid, &up2.line)? {
                 Some(head) => Some(r.manifest_of(&head)?),
                 None => None,

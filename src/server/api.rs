@@ -2,13 +2,15 @@
 
 use super::error::{ApiError, ApiResult};
 use super::files::{self, FileMeta};
+use super::session::Session;
 use super::AppState;
 use crate::model::{Hash, Manifest};
+use crate::repo::Access;
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue};
 use axum::response::Response;
-use axum::Json;
+use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -23,16 +25,24 @@ fn hex(h: &Hash) -> String {
     h.to_hex()
 }
 
-pub async fn list_projects(State(state): State<AppState>) -> ApiResult<Json<Value>> {
+pub async fn list_projects(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+) -> ApiResult<Json<Value>> {
     let out = state
-        .with_repo(|r| {
-            let projects = r.projects()?;
-            let names: HashMap<_, _> = projects.iter().map(|p| (p.id, p.name.clone())).collect();
+        .with_repo(move |r| {
+            let projects = r.projects_for(sess.user_id, sess.role)?;
+            // Names of projects you can't see are never revealed, even as a fork origin.
+            let names: HashMap<_, _> = projects
+                .iter()
+                .map(|(p, _)| (p.id, p.name.clone()))
+                .collect();
             let mut out = Vec::new();
-            for p in &projects {
+            for (p, access) in &projects {
                 let lines = r.lines(p.id)?;
                 out.push(json!({
                     "name": p.name,
+                    "access": access.as_str(),
                     "forked_from": p.forked_from.as_ref().map(|(pid, snap)| json!({
                         "project": names.get(pid), "snapshot": hex(snap),
                     })),
@@ -52,21 +62,30 @@ pub struct NameBody {
 
 pub async fn create_project(
     State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
     Json(body): Json<NameBody>,
 ) -> ApiResult<Json<Value>> {
     let name = body.name.clone();
-    state.with_repo(move |r| r.create_project(&name)).await?;
+    state
+        .with_repo(move |r| r.create_project_owned(&name, sess.user_id))
+        .await?;
     Ok(Json(json!({ "ok": true, "project": body.name })))
 }
 
 pub async fn project_detail(
     State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
     Path(project): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let detail = state
         .with_repo(move |r| {
-            let pid = r.project_id(&project)?;
-            let names: HashMap<_, _> = r.projects()?.into_iter().map(|p| (p.id, p.name)).collect();
+            let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
+            let access = r.access(pid, sess.user_id, sess.role)?;
+            let names: HashMap<_, _> = r
+                .projects_for(sess.user_id, sess.role)?
+                .into_iter()
+                .map(|(p, _)| (p.id, p.name))
+                .collect();
             let forked = r
                 .project_lineage(pid)?
                 .map(|(p, s)| json!({"project": names.get(&p), "snapshot": hex(&s)}));
@@ -75,7 +94,7 @@ pub async fn project_detail(
                 .into_iter()
                 .map(|(n, h)| json!({"name": n, "head": h.as_ref().map(hex)}))
                 .collect();
-            Ok(json!({"name": project, "forked_from": forked, "lines": lines}))
+            Ok(json!({"name": project, "access": access.as_str(), "forked_from": forked, "lines": lines}))
         })
         .await?;
     Ok(Json(detail))
@@ -88,13 +107,14 @@ pub struct LogQuery {
 
 pub async fn log(
     State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
     Path(project): Path<String>,
     Query(q): Query<LogQuery>,
 ) -> ApiResult<Json<Value>> {
     let line = q.line.unwrap_or_else(|| DEFAULT_REF.to_owned());
     let snapshots = state
         .with_repo(move |r| {
-            let pid = r.project_id(&project)?;
+            let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
             let log = r.log(pid, &line)?;
             Ok(log
                 .into_iter()
@@ -129,10 +149,13 @@ impl RefQuery {
 
 pub async fn tree(
     State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
     Path(project): Path<String>,
     Query(q): Query<RefQuery>,
 ) -> ApiResult<Json<Value>> {
-    let (snap, manifest) = state.resolve_manifest(project, q.reference()).await?;
+    let (snap, manifest) = state
+        .resolve_manifest(sess.who(), project, q.reference())
+        .await?;
     let entries: Vec<Value> = manifest
         .entries()
         .iter()
@@ -167,6 +190,7 @@ pub fn find_entry<'a>(
 
 pub async fn file(
     State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
     Path(project): Path<String>,
     Query(q): Query<FileQuery>,
     headers: HeaderMap,
@@ -175,7 +199,9 @@ pub async fn file(
         .reference
         .clone()
         .unwrap_or_else(|| DEFAULT_REF.to_owned());
-    let (_, manifest) = state.resolve_manifest(project, reference).await?;
+    let (_, manifest) = state
+        .resolve_manifest(sess.who(), project, reference)
+        .await?;
     let entry = find_entry(&manifest, &q.path)?;
     let (mime, _, inline_ok) = files::classify(&q.path);
     let inline = inline_ok && q.download.is_none();
@@ -216,11 +242,12 @@ impl Write for ChannelWriter {
 
 pub async fn zip(
     State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
     Path(project): Path<String>,
     Query(q): Query<RefQuery>,
 ) -> ApiResult<Response> {
     let (snap, manifest) = state
-        .resolve_manifest(project.clone(), q.reference())
+        .resolve_manifest(sess.who(), project.clone(), q.reference())
         .await?;
     let (tx, rx) = mpsc::channel::<io::Result<Bytes>>(4);
     let producer = state.clone();
@@ -281,14 +308,17 @@ pub struct ForkProjectBody {
 
 pub async fn fork_project(
     State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
     Path(project): Path<String>,
     Json(body): Json<ForkProjectBody>,
 ) -> ApiResult<Json<Value>> {
     let new_name = body.name.clone();
     state
         .with_repo(move |r| {
-            let pid = r.project_id(&project)?;
-            r.fork_project(pid, &body.from, &body.name)
+            // Viewing is enough to fork; the new project is yours.
+            let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
+            let new_id = r.fork_project(pid, &body.from, &body.name)?;
+            r.set_member_by_id(new_id, sess.user_id, Access::Owner)
         })
         .await?;
     Ok(Json(json!({ "ok": true, "project": new_name })))
@@ -302,13 +332,14 @@ pub struct ForkLineBody {
 
 pub async fn fork_line(
     State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
     Path(project): Path<String>,
     Json(body): Json<ForkLineBody>,
 ) -> ApiResult<Json<Value>> {
     let line = body.line.clone();
     state
         .with_repo(move |r| {
-            let pid = r.project_id(&project)?;
+            let pid = r.require(&project, sess.user_id, sess.role, Access::Editor)?;
             r.fork_line(pid, &body.from, &body.line)
         })
         .await?;
@@ -334,6 +365,7 @@ fn status_reply(code: axum::http::StatusCode, status: &str) -> Response {
 /// (not retried automatically), 404 = this server can't make that preview.
 pub async fn preview(
     State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
     Path(project): Path<String>,
     Query(q): Query<PreviewQuery>,
     headers: HeaderMap,
@@ -345,7 +377,9 @@ pub async fn preview(
         .reference
         .clone()
         .unwrap_or_else(|| DEFAULT_REF.to_owned());
-    let (_, manifest) = state.resolve_manifest(project, reference).await?;
+    let (_, manifest) = state
+        .resolve_manifest(sess.who(), project, reference)
+        .await?;
     let entry = find_entry(&manifest, &q.path)?;
     let ext = files::extension(&q.path);
     if !state.previews().supports(&q.kind, &ext) {
@@ -403,4 +437,69 @@ pub async fn preview(
         chunks: entry.chunks.clone(),
     });
     Ok(status_reply(StatusCode::ACCEPTED, "pending"))
+}
+
+// ---- sharing ----
+
+/// Everyone's name, so owners can pick who to share with. (A small trusted group;
+/// this is not meant for large or public deployments.)
+pub async fn people(State(state): State<AppState>) -> ApiResult<Json<Value>> {
+    let users = state.with_repo(|r| r.list_users()).await?;
+    Ok(Json(
+        json!({ "people": users.iter().map(|u| &u.name).collect::<Vec<_>>() }),
+    ))
+}
+
+pub async fn members(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let list = state
+        .with_repo(move |r| {
+            let pid = r.require(&project, sess.user_id, sess.role, Access::Owner)?;
+            r.members(pid)
+        })
+        .await?;
+    Ok(Json(json!({
+        "members": list.iter().map(|m| json!({
+            "user": m.user, "access": m.access.as_str(), "pending": m.pending,
+        })).collect::<Vec<_>>()
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct MemberBody {
+    user: String,
+    access: String,
+}
+
+pub async fn set_member(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+    Json(body): Json<MemberBody>,
+) -> ApiResult<Json<Value>> {
+    let access = Access::parse_grantable(&body.access)?;
+    state
+        .with_repo(move |r| {
+            let pid = r.require(&project, sess.user_id, sess.role, Access::Owner)?;
+            r.set_member(pid, &body.user, access)
+        })
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn remove_member(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path((project, user)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    state
+        .with_repo(move |r| {
+            let pid = r.require(&project, sess.user_id, sess.role, Access::Owner)?;
+            r.remove_member(pid, &user)
+        })
+        .await?;
+    Ok(Json(json!({ "ok": true })))
 }

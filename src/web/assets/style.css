@@ -160,3 +160,7 @@ dialog.wide .row.end { position: sticky; bottom: -1.25rem; margin: 0 -1.25rem -1
 .button.danger { color: var(--danger); }
 .link-box { display: flex; gap: .5rem; }
 .link-box input { flex: 1; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85rem; }
+
+/* ---- sharing ---- */
+.add-member { padding-top: .75rem; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: .5rem; }
+.add-member .row { flex-wrap: wrap; align-items: center; }

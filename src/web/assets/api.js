@@ -108,3 +108,9 @@ export async function acceptInvite(token, password) {
   setCsrf(r.csrf);
   return r;
 }
+
+export const shareUrls = {
+  members: (project) => `${proj(project)}/members`,
+  member: (project, user) => `${proj(project)}/members/${encodeURIComponent(user)}`,
+  people: '/api/people',
+};

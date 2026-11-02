@@ -4,6 +4,7 @@ import { get, post, urls, ApiError } from './api.js';
 import { icon, renderViewer } from './viewer.js';
 import { loadThumbnail } from './previews.js';
 import { openUploadDialog, setUploadContext } from './upload.js';
+import { openShareDialog } from './share.js';
 
 export function hashFor(project, { line, snap, path } = {}) {
   const p = new URLSearchParams();
@@ -37,7 +38,7 @@ function listDir(entries, dir) {
   };
 }
 
-export async function projectView(root, name, params) {
+export async function projectView(root, name, params, me) {
   const detail = await get(urls.detail(name));
   const lineNames = detail.lines.map((l) => l.name);
   const line = lineNames.includes(params.line) ? params.line : (lineNames.includes('main') ? 'main' : lineNames[0]);
@@ -64,18 +65,19 @@ export async function projectView(root, name, params) {
     if (location.hash === target) window.dispatchEvent(new HashChangeEvent('hashchange'));
     else location.hash = target;
   };
-  setUploadContext({ project: name, line, onDone });
+  const canEdit = detail.access === 'editor' || detail.access === 'owner';
+  setUploadContext(canEdit ? { project: name, line, onDone } : null);
 
   clear(root);
   root.append(
-    header(name, detail, line, lineNames, ref, currentSnap, go, onDone),
+    header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me),
     h('div', { class: 'project-layout' },
-      h('section', { class: 'browser panel' }, browserPanel(name, tree, ref, params.path || '', snapParam, line, go)),
-      h('aside', { class: 'history panel' }, historyPanel(name, log.snapshots, headsAt, currentSnap, snapParam, go))),
+      h('section', { class: 'browser panel' }, browserPanel(name, tree, ref, params.path || '', snapParam, line, go, canEdit)),
+      h('aside', { class: 'history panel' }, historyPanel(name, log.snapshots, headsAt, currentSnap, snapParam, go, canEdit))),
   );
 }
 
-function header(name, detail, line, lineNames, ref, currentSnap, go, onDone) {
+function header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me) {
   const picker = h('select', {
     'aria-label': 'Line',
     onchange: (e) => { location.hash = hashFor(name, { line: e.target.value }); },
@@ -86,19 +88,21 @@ function header(name, detail, line, lineNames, ref, currentSnap, go, onDone) {
     h('div', null,
       h('a', { href: '#/', class: 'crumb' }, 'Projects'), ' / ',
       h('h1', { class: 'inline' }, name),
+      detail.access === 'viewer' && h('span', { class: 'badge' }, 'view only'),
       forkedFrom && h('span', { class: 'badge fork' },
         'forked from ',
         forkedFrom.project ? h('a', { href: hashFor(forkedFrom.project, { snap: forkedFrom.snapshot }) }, forkedFrom.project) : 'unknown',
         ` @ ${shortId(forkedFrom.snapshot)}`)),
     h('div', { class: 'toolbar' },
       h('label', { class: 'picker' }, 'Line ', picker),
-      h('button', { class: 'button', onclick: () => openUploadDialog({ project: name, line, onDone }) }, 'Upload new version'),
+      canEdit && h('button', { class: 'button', onclick: () => openUploadDialog({ project: name, line, onDone }) }, 'Upload new version'),
+      detail.access === 'owner' && h('button', { class: 'button', onclick: () => openShareDialog(name, me) }, 'Share'),
       currentSnap && h('a', { class: 'button', href: urls.zip(name, currentSnap), download: '' }, 'Download version as zip'),
-      currentSnap && h('button', { class: 'button primary', onclick: () => forkDialog(name, currentSnap, line) }, 'Fork from this version')));
+      currentSnap && h('button', { class: 'button primary', onclick: () => forkDialog(name, currentSnap, line, canEdit) }, 'Fork from this version')));
 }
 
-function browserPanel(name, tree, ref, path, snapParam, line, go) {
-  if (!tree) return h('div', { class: 'empty' }, h('p', null, 'No versions yet.'), h('p', { class: 'muted' }, 'Drop a folder, files or a .zip anywhere on this page, or use "Upload new version". From a terminal: stemma snapshot <project> --dir <folder> -m "message"'));
+function browserPanel(name, tree, ref, path, snapParam, line, go, canEdit) {
+  if (!tree) return h('div', { class: 'empty' }, h('p', null, 'No versions yet.'), h('p', { class: 'muted' }, canEdit ? 'Drop a folder, files or a .zip anywhere on this page, or use "Upload new version". From a terminal: stemma snapshot <project> --dir <folder> -m "message"' : 'Nothing has been saved to this project yet.'));
 
   const file = tree.entries.find((e) => e.path === path);
   const dir = file ? file.path.split('/').slice(0, -1).join('/') : path;
@@ -155,7 +159,7 @@ function lazyThumbnail(thumb, url, kind) {
   observer.observe(thumb);
 }
 
-function historyPanel(name, snapshots, headsAt, currentSnap, snapParam, go) {
+function historyPanel(name, snapshots, headsAt, currentSnap, snapParam, go, canEdit) {
   const list = h('ol', { class: 'history-list' });
   if (!snapshots.length) return [h('h2', null, 'History'), h('p', { class: 'muted' }, 'Nothing here yet.')];
   const lookup = new Set(snapshots.map((s) => s.id));
@@ -173,12 +177,12 @@ function historyPanel(name, snapshots, headsAt, currentSnap, snapParam, go) {
           s.parents.length === 1 && !lookup.has(s.parents[0]) && h('span', { class: 'badge' }, 'forked here')),
         h('div', { class: 'snap-actions' },
           h('button', { class: 'button small', onclick: () => go({ snap: s.id }) }, isCurrent && snapParam ? 'Viewing' : 'Browse'),
-          h('button', { class: 'button small', onclick: () => forkDialog(name, s.id, null) }, 'Fork from this version')))));
+          h('button', { class: 'button small', onclick: () => forkDialog(name, s.id, null, canEdit) }, 'Fork from this version')))));
   }
   return [h('h2', null, 'History'), list];
 }
 
-function forkDialog(project, snapshotId, currentLine) {
+function forkDialog(project, snapshotId, currentLine, canEdit) {
   const nameInput = h('input', { type: 'text', required: true, name: 'name', autocomplete: 'off', placeholder: `${project}-fork` });
   const error = h('p', { class: 'error', role: 'alert' });
   const mode = (value, label, hint, checked) => h('label', { class: 'radio' },
@@ -207,7 +211,7 @@ function forkDialog(project, snapshotId, currentLine) {
       h('h2', null, `Fork from ${shortId(snapshotId)}`),
       h('p', { class: 'muted' }, 'Nothing is copied: the fork shares all data with the original.'),
       mode('project', 'New project', 'Carry on in a new direction with its own history.', true),
-      mode('line', 'New line in this project', 'A named branch next to the others (advanced).', false),
+      canEdit && mode('line', 'New line in this project', 'A named branch next to the others (advanced).', false),
       h('label', null, 'Name', nameInput),
       error,
       h('div', { class: 'row end' },

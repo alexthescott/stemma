@@ -79,6 +79,16 @@ CREATE TABLE invites (
 );
 CREATE INDEX invites_user ON invites(user_id);
 "#,
+    // v4: who can see which project. Admins implicitly have owner access to everything.
+    r#"
+CREATE TABLE project_members (
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    role       TEXT NOT NULL,
+    PRIMARY KEY (project_id, user_id)
+);
+CREATE INDEX project_members_user ON project_members(user_id);
+"#,
 ];
 
 #[derive(Debug)]

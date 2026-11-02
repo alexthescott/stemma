@@ -1,0 +1,196 @@
+//! Per-project access. Admins are implicitly owners of everything; everyone
+//! else needs a membership row. "No access" is reported as not-found so the
+//! existence of a project is not revealed to people who can't see it.
+
+use super::{ProjectId, ProjectInfo, Repo, RepoError, Role};
+use crate::model::Hash;
+use rusqlite::{params, OptionalExtension};
+
+type Result<T> = std::result::Result<T, RepoError>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Access {
+    None,
+    /// Browse, download, preview, fork into a project of their own.
+    Viewer,
+    /// Also upload new versions and create lines.
+    Editor,
+    /// Also share the project with others.
+    Owner,
+}
+
+impl Access {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Access::None => "none",
+            Access::Viewer => "viewer",
+            Access::Editor => "editor",
+            Access::Owner => "owner",
+        }
+    }
+
+    /// Roles that can be granted; `none` is "remove the membership" instead.
+    pub fn parse_grantable(s: &str) -> Result<Self> {
+        match s {
+            "viewer" => Ok(Access::Viewer),
+            "editor" => Ok(Access::Editor),
+            "owner" => Ok(Access::Owner),
+            other => Err(RepoError::Invalid(format!(
+                "unknown access level {other:?} (use viewer, editor or owner)"
+            ))),
+        }
+    }
+
+    fn parse_stored(s: &str) -> Self {
+        Self::parse_grantable(s).unwrap_or(Access::None)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Member {
+    pub user: String,
+    pub access: Access,
+    pub pending: bool,
+}
+
+impl Repo {
+    pub fn access(&self, project: ProjectId, user_id: i64, role: Role) -> Result<Access> {
+        if role == Role::Admin {
+            return Ok(Access::Owner);
+        }
+        let stored: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT role FROM project_members WHERE project_id = ?1 AND user_id = ?2",
+                params![project, user_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(stored.map_or(Access::None, |s| Access::parse_stored(&s)))
+    }
+
+    /// Looks the project up and checks the caller may do `need` to it.
+    /// No access at all is `NotFound`; some access but not enough is `Forbidden`.
+    pub fn require(
+        &self,
+        project: &str,
+        user_id: i64,
+        role: Role,
+        need: Access,
+    ) -> Result<ProjectId> {
+        let id = self
+            .project_id(project)
+            .map_err(|_| RepoError::NotFound(format!("project {project:?}")))?;
+        let have = self.access(id, user_id, role)?;
+        if have == Access::None {
+            return Err(RepoError::NotFound(format!("project {project:?}")));
+        }
+        if have < need {
+            return Err(RepoError::Forbidden(format!(
+                "you have {} access to {project:?}; {} is required",
+                have.as_str(),
+                need.as_str()
+            )));
+        }
+        Ok(id)
+    }
+
+    /// Whether `snapshot` is in this project's own history: reachable from the head of
+    /// any of its lines. Snapshot ids resolve globally, so without this check a bare id
+    /// from a project you can't see would be readable through a project you can.
+    pub fn snapshot_in_project(&self, project: ProjectId, snapshot: &Hash) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "WITH RECURSIVE reach(id) AS (
+                     SELECT head_snapshot_id FROM lines WHERE project_id = ?1 AND head_snapshot_id IS NOT NULL
+                     UNION
+                     SELECT p.parent_id FROM snapshot_parents p JOIN reach ON p.snapshot_id = reach.id
+                 ) SELECT 1 FROM reach WHERE id = ?2 LIMIT 1",
+                params![project, snapshot.to_hex()],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    /// Like `resolve`, but the result must belong to this project's history.
+    pub fn resolve_in(&self, project: ProjectId, reference: &str) -> Result<Hash> {
+        let snap = self.resolve(project, reference)?;
+        if !self.snapshot_in_project(project, &snap)? {
+            return Err(RepoError::NotFound(format!(
+                "no line or snapshot matches {reference:?}"
+            )));
+        }
+        Ok(snap)
+    }
+
+    /// The projects this person can see, with their access level.
+    pub fn projects_for(&self, user_id: i64, role: Role) -> Result<Vec<(ProjectInfo, Access)>> {
+        let mut out = Vec::new();
+        for p in self.projects()? {
+            let access = self.access(p.id, user_id, role)?;
+            if access != Access::None {
+                out.push((p, access));
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn members(&self, project: ProjectId) -> Result<Vec<Member>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT u.name, m.role, u.password_hash = '' FROM project_members m
+             JOIN users u ON u.id = m.user_id WHERE m.project_id = ?1 ORDER BY u.name",
+        )?;
+        let rows = stmt.query_map([project], |r| {
+            Ok(Member {
+                user: r.get(0)?,
+                access: Access::parse_stored(&r.get::<_, String>(1)?),
+                pending: r.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn set_member_by_id(
+        &mut self,
+        project: ProjectId,
+        user_id: i64,
+        access: Access,
+    ) -> Result<()> {
+        if access == Access::None {
+            return Err(RepoError::Invalid(
+                "use remove_member to take access away".into(),
+            ));
+        }
+        self.conn.execute(
+            "INSERT INTO project_members (project_id, user_id, role) VALUES (?1, ?2, ?3)
+             ON CONFLICT(project_id, user_id) DO UPDATE SET role = excluded.role",
+            params![project, user_id, access.as_str()],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_member(&mut self, project: ProjectId, user: &str, access: Access) -> Result<()> {
+        let u = self
+            .user_by_name(user)?
+            .ok_or_else(|| RepoError::NotFound(format!("user {user:?}")))?;
+        self.set_member_by_id(project, u.id, access)
+    }
+
+    pub fn remove_member(&mut self, project: ProjectId, user: &str) -> Result<()> {
+        let u = self
+            .user_by_name(user)?
+            .ok_or_else(|| RepoError::NotFound(format!("user {user:?}")))?;
+        let n = self.conn.execute(
+            "DELETE FROM project_members WHERE project_id = ?1 AND user_id = ?2",
+            params![project, u.id],
+        )?;
+        if n == 0 {
+            return Err(RepoError::NotFound(format!(
+                "{user} isn't a member of this project"
+            )));
+        }
+        Ok(())
+    }
+}

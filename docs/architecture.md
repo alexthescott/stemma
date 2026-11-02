@@ -51,6 +51,16 @@ Objects are immutable and idempotent to write, which is what makes forks free an
 * **Auth**: argon2id; 256-bit random session tokens stored hashed; `HttpOnly; SameSite=Lax` cookies (`Secure` behind HTTPS); CSRF token
   (derived from the session) required on every write; login rate limiting and an Origin check.
 
+## Accounts and access
+
+`users.role` is `admin` or `member`. People are created by **invite**: a 256-bit single-use token (stored hashed, 7-day expiry) whose
+acceptance sets the password; the same flow resets passwords and ends the person's other sessions. `project_members` maps
+`(project, user)` to viewer / editor / owner; admins are implicitly owners of everything. Every project route goes through
+`Repo::require(project, user, role, needed)`, which answers *not found* when you have no access (indistinguishable from a missing
+project) and *forbidden* when you have some but not enough. Snapshot references are resolved with `resolve_in`, which also requires
+the snapshot to be reachable from the project's own line heads, because ids resolve globally and would otherwise let a viewer of
+project A read project B through a bare id. Access is re-checked when an upload commits.
+
 ## Uploads
 
 `POST /projects/{p}/uploads` opens a staging session (in memory, per user, expires after 12 h). Each file is `PUT` as a raw body

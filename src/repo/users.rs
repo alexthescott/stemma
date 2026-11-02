@@ -222,6 +222,7 @@ impl Repo {
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM sessions WHERE user_id = ?1", [user.id])?;
         tx.execute("DELETE FROM invites WHERE user_id = ?1", [user.id])?;
+        tx.execute("DELETE FROM project_members WHERE user_id = ?1", [user.id])?;
         tx.execute("DELETE FROM users WHERE id = ?1", [user.id])?;
         tx.commit()?;
         Ok(())

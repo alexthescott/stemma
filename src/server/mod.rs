@@ -11,7 +11,7 @@ mod upload;
 
 use crate::model::{Hash, Manifest};
 use crate::preview::{ffmpeg::MediaTools, PreviewService};
-use crate::repo::{DataDir, Repo, RepoError};
+use crate::repo::{Access, DataDir, Repo, RepoError, Role};
 use crate::store::LooseFileStore;
 use axum::extract::DefaultBodyLimit;
 use axum::extract::State;
@@ -97,13 +97,14 @@ impl AppState {
     /// Resolves `reference` (line or snapshot id) in `project` and returns its manifest.
     pub async fn resolve_manifest(
         &self,
+        who: session::Who,
         project: String,
         reference: String,
     ) -> ApiResult<(Hash, Arc<Manifest>)> {
         let inner = self.0.clone();
         self.with_repo(move |r| {
-            let pid = r.project_id(&project)?;
-            let snap = r.resolve(pid, &reference)?;
+            let pid = r.require(&project, who.user_id, who.role, Access::Viewer)?;
+            let snap = r.resolve_in(pid, &reference)?;
             let cached = {
                 let cache = inner.manifests.lock().unwrap_or_else(|e| e.into_inner());
                 cache
@@ -185,6 +186,15 @@ pub fn router(state: AppState) -> Router {
             post(api::fork_project),
         )
         .route("/api/projects/{project}/fork-line", post(api::fork_line))
+        .route("/api/people", get(api::people))
+        .route(
+            "/api/projects/{project}/members",
+            get(api::members).post(api::set_member),
+        )
+        .route(
+            "/api/projects/{project}/members/{user}",
+            axum::routing::delete(api::remove_member),
+        )
         .layer(middleware::from_fn_with_state(
             state.clone(),
             session::require_auth,
@@ -273,18 +283,20 @@ pub(crate) async fn issue_session(
 ) -> ApiResult<Response> {
     let token = session::generate_token();
     let hash = session::token_hash(&token);
-    state
+    let who = name.to_owned();
+    let role = state
         .with_repo(move |r| {
             let expires = r.now() + session::SESSION_TTL_SECS;
             r.purge_expired_sessions()?;
-            r.create_session(user_id, &hash, expires)
+            r.create_session(user_id, &hash, expires)?;
+            Ok(r.user_by_name(&who)?.map_or(Role::Member, |u| u.role))
         })
         .await?;
 
     let secure = session::is_https(headers, state.0.opts.secure_cookies);
     Ok((
         [(header::SET_COOKIE, session::session_cookie(&token, secure))],
-        Json(json!({ "user": name, "csrf": session::csrf_for(&token) })),
+        Json(json!({ "user": name, "role": role.as_str(), "csrf": session::csrf_for(&token) })),
     )
         .into_response())
 }
@@ -336,6 +348,8 @@ pub async fn serve(
     Ok(())
 }
 
+#[cfg(test)]
+mod access_tests;
 #[cfg(test)]
 mod account_tests;
 #[cfg(test)]

@@ -55,10 +55,13 @@ async function render() {
   const route = parseHash();
   setUploadContext(null); // only project pages accept drops (the project view sets it again)
   if (route.view === 'invite') {
-    inviteView(app, route.token, (r) => { user = r.user; role = 'member'; location.hash = '#/'; });
+    inviteView(app, route.token, (r) => { user = r.user; role = r.role; location.hash = '#/'; });
     return;
   }
-  if (route.view === 'login') { loginView(app, () => { location.hash = '#/'; }); return; }
+  if (route.view === 'login') {
+    loginView(app, (r) => { user = r.user; role = r.role; location.hash = '#/'; });
+    return;
+  }
   if (!user) {
     try { const me = await restoreSession(); user = me.user; role = me.role; } catch { location.hash = '#/login'; return; }
   }
@@ -68,7 +71,7 @@ async function render() {
   app.append(...shell(h('div', null, note, main)));
   try {
     if (route.view === 'users') await usersView(main, user, render);
-    else if (route.view === 'project') await projectView(main, route.name, route.params);
+    else if (route.view === 'project') await projectView(main, route.name, route.params, user);
     else await projectsView(main);
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) return;

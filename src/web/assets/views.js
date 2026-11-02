@@ -34,7 +34,8 @@ export async function projectsView(root) {
     const main = p.lines.find((l) => l.name === 'main');
     list.append(h('li', null, h('a', { class: 'card', href: hashFor(p.name) },
       h('span', { class: 'card-title' }, p.name),
-      p.forked_from && h('span', { class: 'badge fork' }, 'forked from ', p.forked_from.project || 'unknown'),
+      p.forked_from && h('span', { class: 'badge fork' }, 'forked from ', p.forked_from.project || 'another project'),
+      p.access !== 'owner' && h('span', { class: 'badge' }, p.access === 'viewer' ? 'view only' : p.access),
       h('span', { class: 'muted' }, `${p.lines.length} line${p.lines.length === 1 ? '' : 's'}${main?.head ? '' : ' · empty'}`))));
   }
   root.append(

@@ -773,3 +773,161 @@ fn removing_users_and_protecting_the_last_admin() {
     ));
     assert_eq!(r.list_users().unwrap().len(), 1);
 }
+
+// ---- M13: access ----
+
+fn member(r: &mut Repo, name: &str) -> i64 {
+    r.create_user_with_role(name, "$argon2id$x", Role::Member)
+        .unwrap()
+}
+
+#[test]
+fn access_levels_and_require() {
+    let (_d, mut r) = repo();
+    let admin = r
+        .create_user_with_role("boss", "$argon2id$x", Role::Admin)
+        .unwrap();
+    let (olga, vera, sam) = (
+        member(&mut r, "olga"),
+        member(&mut r, "vera"),
+        member(&mut r, "sam"),
+    );
+    let p = r.create_project_owned("album", olga).unwrap();
+    r.set_member(p, "vera", Access::Viewer).unwrap();
+
+    assert_eq!(
+        r.access(p, admin, Role::Admin).unwrap(),
+        Access::Owner,
+        "admins own everything"
+    );
+    assert_eq!(r.access(p, olga, Role::Member).unwrap(), Access::Owner);
+    assert_eq!(r.access(p, vera, Role::Member).unwrap(), Access::Viewer);
+    assert_eq!(r.access(p, sam, Role::Member).unwrap(), Access::None);
+    assert!(Access::Viewer < Access::Editor && Access::Editor < Access::Owner);
+
+    assert!(r
+        .require("album", vera, Role::Member, Access::Viewer)
+        .is_ok());
+    assert!(matches!(
+        r.require("album", vera, Role::Member, Access::Editor),
+        Err(RepoError::Forbidden(_))
+    ));
+    assert!(matches!(
+        r.require("album", sam, Role::Member, Access::Viewer),
+        Err(RepoError::NotFound(_))
+    ));
+    assert!(matches!(
+        r.require("nope", olga, Role::Member, Access::Viewer),
+        Err(RepoError::NotFound(_))
+    ));
+    // A project you can't see looks exactly like one that doesn't exist.
+    let hidden = r
+        .require("album", sam, Role::Member, Access::Viewer)
+        .unwrap_err()
+        .to_string();
+    let missing = r
+        .require("nope", sam, Role::Member, Access::Viewer)
+        .unwrap_err()
+        .to_string();
+    assert_eq!(hidden.replace("album", "X"), missing.replace("nope", "X"));
+
+    r.set_member(p, "vera", Access::Editor).unwrap();
+    assert_eq!(
+        r.access(p, vera, Role::Member).unwrap(),
+        Access::Editor,
+        "re-sharing changes the level"
+    );
+    r.remove_member(p, "vera").unwrap();
+    assert_eq!(r.access(p, vera, Role::Member).unwrap(), Access::None);
+    assert!(matches!(
+        r.remove_member(p, "vera"),
+        Err(RepoError::NotFound(_))
+    ));
+    assert!(matches!(
+        r.set_member(p, "ghost", Access::Viewer),
+        Err(RepoError::NotFound(_))
+    ));
+    assert!(r.set_member(p, "vera", Access::None).is_err());
+}
+
+#[test]
+fn projects_for_filters_by_access() {
+    let (_d, mut r) = repo();
+    let (olga, sam) = (member(&mut r, "olga"), member(&mut r, "sam"));
+    r.create_project_owned("olgas", olga).unwrap();
+    r.create_project("nobodys").unwrap();
+    let names =
+        |v: Vec<(ProjectInfo, Access)>| v.into_iter().map(|(p, _)| p.name).collect::<Vec<_>>();
+    assert_eq!(
+        names(r.projects_for(olga, Role::Member).unwrap()),
+        ["olgas"]
+    );
+    assert!(r.projects_for(sam, Role::Member).unwrap().is_empty());
+    assert_eq!(
+        names(r.projects_for(sam, Role::Admin).unwrap()),
+        ["nobodys", "olgas"]
+    );
+}
+
+#[test]
+fn snapshot_ids_only_resolve_inside_their_own_project() {
+    let (_d, mut r) = repo();
+    let a = r.create_project("a").unwrap();
+    let b = r.create_project("b").unwrap();
+    let sa = r
+        .commit(a, MAIN_LINE, &manifest(&r, &[("x", b"1")]), "A", "a1")
+        .unwrap();
+    let sb = r
+        .commit(b, MAIN_LINE, &manifest(&r, &[("y", b"2")]), "A", "b1")
+        .unwrap();
+
+    assert!(r.snapshot_in_project(a, &sa).unwrap());
+    assert!(!r.snapshot_in_project(a, &sb).unwrap());
+    assert_eq!(r.resolve_in(a, &sa.to_hex()).unwrap(), sa);
+    assert_eq!(r.resolve_in(a, "main").unwrap(), sa);
+    assert!(matches!(
+        r.resolve_in(a, &sb.to_hex()),
+        Err(RepoError::NotFound(_))
+    ));
+    assert!(matches!(
+        r.resolve_in(a, &sb.to_hex()[..10]),
+        Err(RepoError::NotFound(_))
+    ));
+    // Forking by a foreign id is refused and creates nothing.
+    assert!(r.fork_project(a, &sb.to_hex(), "stolen").is_err());
+    assert!(r.fork_line(a, &sb.to_hex(), "stolen").is_err());
+    assert!(r.project_id("stolen").is_err());
+}
+
+#[test]
+fn history_before_a_fork_belongs_to_the_fork_too() {
+    let (_d, mut r) = repo();
+    let a = r.create_project("a").unwrap();
+    let s1 = r
+        .commit(a, MAIN_LINE, &manifest(&r, &[("x", b"1")]), "A", "v1")
+        .unwrap();
+    let s2 = r
+        .commit(a, MAIN_LINE, &manifest(&r, &[("x", b"2")]), "A", "v2")
+        .unwrap();
+    let fork = r.fork_project(a, &s2.to_hex(), "fork").unwrap();
+    let s3 = r
+        .commit(a, MAIN_LINE, &manifest(&r, &[("x", b"3")]), "A", "v3")
+        .unwrap();
+
+    // The fork shares everything up to where it branched (it needed it to be forkable)...
+    assert!(r.snapshot_in_project(fork, &s1).unwrap() && r.snapshot_in_project(fork, &s2).unwrap());
+    // ...but not what the original did afterwards.
+    assert!(!r.snapshot_in_project(fork, &s3).unwrap());
+}
+
+#[test]
+fn removing_a_user_drops_their_memberships() {
+    let (_d, mut r) = repo();
+    r.create_user("boss", "$argon2id$x").unwrap();
+    let vera = member(&mut r, "vera");
+    let p = r.create_project("album").unwrap();
+    r.set_member(p, "vera", Access::Viewer).unwrap();
+    r.remove_user("vera").unwrap();
+    assert!(r.members(p).unwrap().is_empty());
+    assert_eq!(r.access(p, vera, Role::Member).unwrap(), Access::None);
+}

@@ -1,0 +1,801 @@
+//! Role x endpoint matrix for per-project access, plus the ways people try to get around it.
+
+use super::tests::*;
+use super::{auth, session};
+use crate::repo::{Access, Role};
+use axum::http::{Method, StatusCode};
+use axum::Router;
+use serde_json::{json, Value};
+
+const PW: &str = "access-test-password";
+
+struct World {
+    e: Env,
+    admin: (String, String),
+    olga: (String, String),  // owner of "shared"
+    eddie: (String, String), // editor of "shared"
+    vera: (String, String),  // viewer of "shared"
+    sam: (String, String),   // member with no access to anything
+    secret_snapshot: String, // a snapshot id that only exists in "secret"
+}
+
+async fn login_as(app: &Router, name: &str) -> (String, String) {
+    let r = send(
+        app,
+        Method::POST,
+        "/api/login",
+        Req {
+            json: Some(json!({"name": name, "password": PW})),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "login {name}");
+    let tok = r
+        .header("set-cookie")
+        .strip_prefix("stemma_session=")
+        .and_then(|s| s.split(';').next())
+        .unwrap()
+        .to_owned();
+    (tok, r.json()["csrf"].as_str().unwrap().to_owned())
+}
+
+async fn world() -> World {
+    let hash = auth::hash_password(PW).unwrap();
+    let e = env_with(|r| {
+        commit_samples(r, "shared", &sample_files());
+        commit_samples(r, "secret", &[("plans.txt", b"the secret plan".to_vec())]);
+        for (name, access) in [
+            ("olga", Some(Access::Owner)),
+            ("eddie", Some(Access::Editor)),
+            ("vera", Some(Access::Viewer)),
+            ("sam", None),
+        ] {
+            r.create_user_with_role(name, &hash, Role::Member).unwrap();
+            if let Some(a) = access {
+                let pid = r.project_id("shared").unwrap();
+                r.set_member(pid, name, a).unwrap();
+            }
+        }
+    });
+    let admin = login(&e.app).await;
+    let secret_snapshot = get(&e.app, "/api/projects/secret/log", &admin.0)
+        .await
+        .json()["snapshots"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (olga, eddie, vera, sam) = (
+        login_as(&e.app, "olga").await,
+        login_as(&e.app, "eddie").await,
+        login_as(&e.app, "vera").await,
+        login_as(&e.app, "sam").await,
+    );
+    World {
+        e,
+        admin,
+        olga,
+        eddie,
+        vera,
+        sam,
+        secret_snapshot,
+    }
+}
+
+fn who<'a>(w: &'a World, name: &str) -> &'a (String, String) {
+    match name {
+        "admin" => &w.admin,
+        "olga" => &w.olga,
+        "eddie" => &w.eddie,
+        "vera" => &w.vera,
+        "sam" => &w.sam,
+        _ => unreachable!(),
+    }
+}
+
+async fn status(
+    w: &World,
+    name: &str,
+    method: Method,
+    uri: &str,
+    body: Option<Value>,
+) -> StatusCode {
+    let (tok, csrf) = who(w, name);
+    send(
+        &w.e.app,
+        method.clone(),
+        uri,
+        Req {
+            cookie: Some(tok),
+            csrf: (method != Method::GET).then_some(csrf.as_str()),
+            json: body,
+            ..Default::default()
+        },
+    )
+    .await
+    .status
+}
+
+const OK: StatusCode = StatusCode::OK;
+const NO: StatusCode = StatusCode::NOT_FOUND; // hidden: you can't even tell it exists
+const DENIED: StatusCode = StatusCode::FORBIDDEN;
+
+#[tokio::test]
+async fn read_endpoints_need_viewer() {
+    let w = world().await;
+    let reads = [
+        "/api/projects/shared",
+        "/api/projects/shared/log",
+        "/api/projects/shared/tree",
+        "/api/projects/shared/file?path=notes.txt",
+        "/api/projects/shared/zip",
+        "/api/projects/shared/preview?path=notes.txt&kind=thumb256",
+    ];
+    for uri in reads {
+        for (who, expect) in [
+            ("admin", OK),
+            ("olga", OK),
+            ("eddie", OK),
+            ("vera", OK),
+            ("sam", NO),
+        ] {
+            let got = status(&w, who, Method::GET, uri, None).await;
+            // notes.txt can't be thumbnailed: for people who may look, "unsupported" (404) is the right answer.
+            let expect = if uri.contains("preview") && expect == OK {
+                NO
+            } else {
+                expect
+            };
+            assert_eq!(got, expect, "{who} GET {uri}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn nobody_but_admins_sees_the_secret_project() {
+    let w = world().await;
+    for uri in [
+        "/api/projects/secret",
+        "/api/projects/secret/log",
+        "/api/projects/secret/tree",
+        "/api/projects/secret/file?path=plans.txt",
+        "/api/projects/secret/zip",
+        "/api/projects/secret/members",
+    ] {
+        for who in ["olga", "eddie", "vera", "sam"] {
+            assert_eq!(
+                status(&w, who, Method::GET, uri, None).await,
+                NO,
+                "{who} GET {uri}"
+            );
+        }
+        assert_eq!(
+            status(&w, "admin", Method::GET, uri, None).await,
+            OK,
+            "admin GET {uri}"
+        );
+    }
+    for who in ["olga", "eddie", "vera", "sam"] {
+        let uploads = status(
+            &w,
+            who,
+            Method::POST,
+            "/api/projects/secret/uploads",
+            Some(json!({})),
+        )
+        .await;
+        assert_eq!(uploads, NO, "{who} upload to secret");
+        let fork = status(
+            &w,
+            who,
+            Method::POST,
+            "/api/projects/secret/fork-project",
+            Some(json!({"from": "main", "name": format!("steal-{who}")})),
+        )
+        .await;
+        assert_eq!(fork, NO, "{who} fork secret");
+    }
+}
+
+#[tokio::test]
+async fn project_list_only_shows_what_you_can_see() {
+    let w = world().await;
+    let names = |v: Value| -> Vec<(String, String)> {
+        v["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                (
+                    p["name"].as_str().unwrap().to_owned(),
+                    p["access"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    };
+    let list = |name: &'static str| {
+        let w = &w;
+        async move { names(get(&w.e.app, "/api/projects", &who(w, name).0).await.json()) }
+    };
+    assert_eq!(
+        list("admin").await,
+        [
+            ("secret".into(), "owner".into()),
+            ("shared".into(), "owner".into())
+        ]
+    );
+    assert_eq!(list("olga").await, [("shared".into(), "owner".into())]);
+    assert_eq!(list("eddie").await, [("shared".into(), "editor".into())]);
+    assert_eq!(list("vera").await, [("shared".into(), "viewer".into())]);
+    assert!(list("sam").await.is_empty());
+}
+
+#[tokio::test]
+async fn write_endpoints_match_the_role() {
+    let w = world().await;
+    // (user, upload session, fork-line, fork-project)
+    let cases = [
+        ("admin", OK, OK, OK),
+        ("olga", OK, OK, OK),
+        ("eddie", OK, OK, OK),
+        ("vera", DENIED, DENIED, OK), // viewers may look and fork into a project of their own
+        ("sam", NO, NO, NO),
+    ];
+    for (who, upload, fork_line, fork_project) in cases {
+        assert_eq!(
+            status(
+                &w,
+                who,
+                Method::POST,
+                "/api/projects/shared/uploads",
+                Some(json!({}))
+            )
+            .await,
+            upload,
+            "{who} upload"
+        );
+        let line = status(
+            &w,
+            who,
+            Method::POST,
+            "/api/projects/shared/fork-line",
+            Some(json!({"from": "main", "line": format!("line-{who}")})),
+        )
+        .await;
+        assert_eq!(line, fork_line, "{who} fork-line");
+        let proj = status(
+            &w,
+            who,
+            Method::POST,
+            "/api/projects/shared/fork-project",
+            Some(json!({"from": "main", "name": format!("fork-{who}")})),
+        )
+        .await;
+        assert_eq!(proj, fork_project, "{who} fork-project");
+    }
+}
+
+#[tokio::test]
+async fn sharing_endpoints_are_owner_only() {
+    let w = world().await;
+    for (who, expect) in [
+        ("admin", OK),
+        ("olga", OK),
+        ("eddie", DENIED),
+        ("vera", DENIED),
+        ("sam", NO),
+    ] {
+        assert_eq!(
+            status(&w, who, Method::GET, "/api/projects/shared/members", None).await,
+            expect,
+            "{who} list members"
+        );
+        let set = status(
+            &w,
+            who,
+            Method::POST,
+            "/api/projects/shared/members",
+            Some(json!({"user": "vera", "access": "viewer"})),
+        )
+        .await;
+        assert_eq!(set, expect, "{who} set member");
+    }
+    for who in ["eddie", "vera", "sam"] {
+        let del = status(
+            &w,
+            who,
+            Method::DELETE,
+            "/api/projects/shared/members/vera",
+            None,
+        )
+        .await;
+        assert_ne!(del, OK, "{who} must not be able to unshare");
+    }
+    // Everyone logged in can read the list of names (to pick who to share with).
+    assert_eq!(
+        get(&w.e.app, "/api/people", &w.sam.0).await.json()["people"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+}
+
+#[tokio::test]
+async fn a_snapshot_id_from_a_hidden_project_cannot_be_used_as_a_key() {
+    let w = world().await;
+    let id = &w.secret_snapshot;
+    for who in ["olga", "eddie", "vera"] {
+        for uri in [
+            format!("/api/projects/shared/tree?ref={id}"),
+            format!("/api/projects/shared/tree?ref={}", &id[..12]),
+            format!("/api/projects/shared/file?ref={id}&path=plans.txt"),
+            format!("/api/projects/shared/zip?ref={id}"),
+        ] {
+            assert_eq!(
+                status(&w, who, Method::GET, &uri, None).await,
+                NO,
+                "{who} GET {uri}"
+            );
+        }
+        let fork = status(
+            &w,
+            who,
+            Method::POST,
+            "/api/projects/shared/fork-project",
+            Some(json!({"from": id, "name": format!("leak-{who}")})),
+        )
+        .await;
+        assert_eq!(fork, NO, "{who} fork by foreign id");
+        let line = status(
+            &w,
+            who,
+            Method::POST,
+            "/api/projects/shared/fork-line",
+            Some(json!({"from": id, "line": format!("leak-{who}")})),
+        )
+        .await;
+        if who != "vera" {
+            assert_eq!(line, NO, "{who} fork-line by foreign id");
+        }
+    }
+    // Nothing was created by those attempts.
+    let admin_list = get(&w.e.app, "/api/projects", &w.admin.0).await.json();
+    let names: Vec<&str> = admin_list["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert!(!names.iter().any(|n| n.starts_with("leak-")), "{names:?}");
+    // A snapshot that IS in the project still resolves by id.
+    let own = get(&w.e.app, "/api/projects/shared/log", &w.vera.0)
+        .await
+        .json()["snapshots"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        status(
+            &w,
+            "vera",
+            Method::GET,
+            &format!("/api/projects/shared/tree?ref={own}"),
+            None
+        )
+        .await,
+        OK
+    );
+}
+
+#[tokio::test]
+async fn forking_makes_the_forker_the_owner_and_hides_unseen_origins() {
+    let w = world().await;
+    // Vera (viewer) forks "shared": she now owns her fork and can share it.
+    assert_eq!(
+        status(
+            &w,
+            "vera",
+            Method::POST,
+            "/api/projects/shared/fork-project",
+            Some(json!({"from": "main", "name": "veras-remix"}))
+        )
+        .await,
+        OK
+    );
+    assert_eq!(
+        status(
+            &w,
+            "vera",
+            Method::GET,
+            "/api/projects/veras-remix/members",
+            None
+        )
+        .await,
+        OK
+    );
+    assert_eq!(
+        status(&w, "olga", Method::GET, "/api/projects/veras-remix", None).await,
+        NO,
+        "owners of the origin don't automatically see forks"
+    );
+    assert_eq!(
+        status(
+            &w,
+            "vera",
+            Method::POST,
+            "/api/projects/veras-remix/uploads",
+            Some(json!({}))
+        )
+        .await,
+        OK
+    );
+
+    // An admin forks the secret project and shares the fork with vera: she must not learn the origin's name.
+    assert_eq!(
+        status(
+            &w,
+            "admin",
+            Method::POST,
+            "/api/projects/secret/fork-project",
+            Some(json!({"from": "main", "name": "public-edition"}))
+        )
+        .await,
+        OK
+    );
+    assert_eq!(
+        status(
+            &w,
+            "admin",
+            Method::POST,
+            "/api/projects/public-edition/members",
+            Some(json!({"user": "vera", "access": "viewer"}))
+        )
+        .await,
+        OK
+    );
+    let detail = get(&w.e.app, "/api/projects/public-edition", &w.vera.0)
+        .await
+        .json();
+    assert!(detail["forked_from"]["project"].is_null(), "{detail}");
+    let list = get(&w.e.app, "/api/projects", &w.vera.0).await.json();
+    let fork = list["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "public-edition")
+        .unwrap();
+    assert!(fork["forked_from"]["project"].is_null());
+    assert!(!list.to_string().contains("secret"));
+}
+
+#[tokio::test]
+async fn members_can_create_their_own_projects() {
+    let w = world().await;
+    let r = post(
+        &w.e.app,
+        "/api/projects",
+        &w.sam.0,
+        &w.sam.1,
+        json!({"name": "sams-beats"}),
+    )
+    .await;
+    assert_eq!(r.status, OK);
+    assert_eq!(
+        status(&w, "sam", Method::GET, "/api/projects/sams-beats", None).await,
+        OK
+    );
+    assert_eq!(
+        status(
+            &w,
+            "sam",
+            Method::GET,
+            "/api/projects/sams-beats/members",
+            None
+        )
+        .await,
+        OK,
+        "creator is the owner"
+    );
+    for who in ["olga", "eddie", "vera"] {
+        assert_eq!(
+            status(&w, who, Method::GET, "/api/projects/sams-beats", None).await,
+            NO,
+            "{who}"
+        );
+    }
+    assert_eq!(
+        status(&w, "admin", Method::GET, "/api/projects/sams-beats", None).await,
+        OK
+    );
+}
+
+#[tokio::test]
+async fn sharing_and_unsharing_take_effect_immediately() {
+    let w = world().await;
+    let uri = "/api/projects/shared/tree";
+    assert_eq!(status(&w, "sam", Method::GET, uri, None).await, NO);
+
+    assert_eq!(
+        status(
+            &w,
+            "olga",
+            Method::POST,
+            "/api/projects/shared/members",
+            Some(json!({"user": "sam", "access": "viewer"}))
+        )
+        .await,
+        OK
+    );
+    assert_eq!(
+        status(&w, "sam", Method::GET, uri, None).await,
+        OK,
+        "same session, new access"
+    );
+    assert_eq!(
+        status(
+            &w,
+            "sam",
+            Method::POST,
+            "/api/projects/shared/uploads",
+            Some(json!({}))
+        )
+        .await,
+        DENIED
+    );
+
+    assert_eq!(
+        status(
+            &w,
+            "olga",
+            Method::POST,
+            "/api/projects/shared/members",
+            Some(json!({"user": "sam", "access": "editor"}))
+        )
+        .await,
+        OK
+    );
+    assert_eq!(
+        status(
+            &w,
+            "sam",
+            Method::POST,
+            "/api/projects/shared/uploads",
+            Some(json!({}))
+        )
+        .await,
+        OK
+    );
+
+    assert_eq!(
+        status(
+            &w,
+            "olga",
+            Method::DELETE,
+            "/api/projects/shared/members/sam",
+            None
+        )
+        .await,
+        OK
+    );
+    assert_eq!(status(&w, "sam", Method::GET, uri, None).await, NO);
+    assert_eq!(
+        status(
+            &w,
+            "olga",
+            Method::DELETE,
+            "/api/projects/shared/members/sam",
+            None
+        )
+        .await,
+        NO,
+        "already removed"
+    );
+
+    // Input validation.
+    let bad = |user: &'static str, access: &'static str| {
+        let w = &w;
+        async move {
+            status(
+                w,
+                "olga",
+                Method::POST,
+                "/api/projects/shared/members",
+                Some(json!({"user": user, "access": access})),
+            )
+            .await
+        }
+    };
+    assert_eq!(bad("ghost", "viewer").await, NO);
+    assert_eq!(bad("sam", "superuser").await, StatusCode::BAD_REQUEST);
+    assert_eq!(bad("sam", "none").await, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn losing_access_mid_upload_blocks_the_commit() {
+    let w = world().await;
+    let created = post(
+        &w.e.app,
+        "/api/projects/shared/uploads",
+        &w.eddie.0,
+        &w.eddie.1,
+        json!({}),
+    )
+    .await;
+    let id = created.json()["id"].as_str().unwrap().to_owned();
+    let put = send(
+        &w.e.app,
+        Method::PUT,
+        &format!("/api/uploads/{id}/file?path=idea.txt"),
+        Req {
+            cookie: Some(&w.eddie.0),
+            csrf: Some(&w.eddie.1),
+            raw: Some(b"hello".to_vec()),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(put.status, OK);
+
+    assert_eq!(
+        status(
+            &w,
+            "olga",
+            Method::POST,
+            "/api/projects/shared/members",
+            Some(json!({"user": "eddie", "access": "viewer"}))
+        )
+        .await,
+        OK
+    );
+    let commit = post(
+        &w.e.app,
+        &format!("/api/uploads/{id}/commit"),
+        &w.eddie.0,
+        &w.eddie.1,
+        json!({"mode": "merge"}),
+    )
+    .await;
+    assert_eq!(commit.status, DENIED);
+    let summary = get(&w.e.app, &format!("/api/uploads/{id}"), &w.eddie.0).await;
+    assert_eq!(
+        summary.status, DENIED,
+        "and the staged diff no longer reveals the project's files"
+    );
+    let log = get(&w.e.app, "/api/projects/shared/log", &w.admin.0)
+        .await
+        .json();
+    assert_eq!(
+        log["snapshots"].as_array().unwrap().len(),
+        1,
+        "nothing was committed"
+    );
+}
+
+#[tokio::test]
+async fn editors_upload_and_the_author_is_recorded() {
+    let w = world().await;
+    let created = post(
+        &w.e.app,
+        "/api/projects/shared/uploads",
+        &w.eddie.0,
+        &w.eddie.1,
+        json!({}),
+    )
+    .await;
+    let id = created.json()["id"].as_str().unwrap().to_owned();
+    send(
+        &w.e.app,
+        Method::PUT,
+        &format!("/api/uploads/{id}/file?path=idea.txt"),
+        Req {
+            cookie: Some(&w.eddie.0),
+            csrf: Some(&w.eddie.1),
+            raw: Some(b"hello".to_vec()),
+            ..Default::default()
+        },
+    )
+    .await;
+    let commit = post(
+        &w.e.app,
+        &format!("/api/uploads/{id}/commit"),
+        &w.eddie.0,
+        &w.eddie.1,
+        json!({"message": "my idea", "mode": "merge"}),
+    )
+    .await;
+    assert_eq!(commit.status, OK);
+    let log = get(&w.e.app, "/api/projects/shared/log", &w.vera.0)
+        .await
+        .json();
+    assert_eq!(log["snapshots"][0]["author"], "eddie");
+    // Another person's upload session is not yours.
+    let other = get(&w.e.app, &format!("/api/uploads/{id}"), &w.olga.0).await;
+    assert_eq!(other.status, NO);
+}
+
+#[tokio::test]
+async fn removing_a_user_removes_their_access() {
+    let w = world().await;
+    let del = send(
+        &w.e.app,
+        Method::DELETE,
+        "/api/users/vera",
+        Req {
+            cookie: Some(&w.admin.0),
+            csrf: Some(&w.admin.1),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(del.status, OK);
+    let members = get(&w.e.app, "/api/projects/shared/members", &w.olga.0)
+        .await
+        .json();
+    assert!(!members.to_string().contains("vera"));
+}
+
+#[tokio::test]
+async fn invited_people_can_be_given_access_before_they_join() {
+    let w = world().await;
+    let added = post(
+        &w.e.app,
+        "/api/users",
+        &w.admin.0,
+        &w.admin.1,
+        json!({"name": "newbie"}),
+    )
+    .await;
+    let token = added.json()["token"].as_str().unwrap().to_owned();
+    assert_eq!(
+        status(
+            &w,
+            "olga",
+            Method::POST,
+            "/api/projects/shared/members",
+            Some(json!({"user": "newbie", "access": "viewer"}))
+        )
+        .await,
+        OK
+    );
+    let members = get(&w.e.app, "/api/projects/shared/members", &w.olga.0)
+        .await
+        .json();
+    let newbie = members["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["user"] == "newbie")
+        .unwrap();
+    assert_eq!(newbie["pending"], true);
+
+    let accepted = send(
+        &w.e.app,
+        Method::POST,
+        &format!("/api/invites/{token}"),
+        Req {
+            json: Some(json!({"password": "newbie-password"})),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(accepted.status, OK);
+    let tok = session::cookie_token(&{
+        let mut h = axum::http::HeaderMap::new();
+        h.insert("cookie", accepted.header("set-cookie").parse().unwrap());
+        h
+    })
+    .unwrap();
+    assert_eq!(
+        get(&w.e.app, "/api/projects/shared/tree", &tok)
+            .await
+            .status,
+        OK
+    );
+    assert_eq!(
+        get(&w.e.app, "/api/projects/secret/tree", &tok)
+            .await
+            .status,
+        NO
+    );
+}

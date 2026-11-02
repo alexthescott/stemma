@@ -26,6 +26,22 @@ pub struct Session {
     pub csrf: String,
 }
 
+/// The caller, as far as access checks are concerned.
+#[derive(Clone, Copy, Debug)]
+pub struct Who {
+    pub user_id: i64,
+    pub role: Role,
+}
+
+impl Session {
+    pub fn who(&self) -> Who {
+        Who {
+            user_id: self.user_id,
+            role: self.role,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ClientIp(pub String);
 

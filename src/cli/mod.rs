@@ -162,6 +162,23 @@ enum ProjectCommand {
         name: String,
     },
     List,
+    /// Give someone access to a project (default: view only).
+    Share {
+        name: String,
+        user: String,
+        /// viewer, editor or owner.
+        #[arg(long, default_value = "viewer")]
+        access: String,
+    },
+    /// Take someone's access to a project away.
+    Unshare {
+        name: String,
+        user: String,
+    },
+    /// Who has access to a project.
+    Members {
+        name: String,
+    },
     /// Show or extend a project's ignore patterns (basename globs; trailing / = directories only).
     Ignore {
         name: String,
@@ -210,6 +227,32 @@ fn run_with(cli: Cli) -> CliResult {
                 ProjectCommand::Create { name } => {
                     repo.create_project(&name)?;
                     println!("created project {name:?} with line {MAIN_LINE:?}");
+                }
+                ProjectCommand::Share { name, user, access } => {
+                    let pid = repo.project_id(&name)?;
+                    let level = crate::repo::Access::parse_grantable(&access)?;
+                    repo.set_member(pid, &user, level)?;
+                    println!("{user} now has {} access to {name:?}", level.as_str());
+                }
+                ProjectCommand::Unshare { name, user } => {
+                    let pid = repo.project_id(&name)?;
+                    repo.remove_member(pid, &user)?;
+                    println!("{user} no longer has access to {name:?}");
+                }
+                ProjectCommand::Members { name } => {
+                    let pid = repo.project_id(&name)?;
+                    let members = repo.members(pid)?;
+                    if members.is_empty() {
+                        println!("(only admins)");
+                    }
+                    for m in members {
+                        let note = if m.pending {
+                            "  (invited, not set up yet)"
+                        } else {
+                            ""
+                        };
+                        println!("{:<24} {}{note}", m.user, m.access.as_str());
+                    }
                 }
                 ProjectCommand::Ignore { name, add } => {
                     let pid = repo.project_id(&name)?;

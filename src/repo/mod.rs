@@ -2,12 +2,16 @@
 //! projects, lines, snapshots and forks. No I/O policy lives here beyond that;
 //! ingest (folder walking) and the CLI/server sit on top.
 
+mod access;
 mod checkout;
 mod datadir;
 mod gc;
 mod users;
 mod verify;
 
+pub use access::Access;
+#[allow(unused_imports)] // used by the server and CLI
+pub use access::Member;
 pub use checkout::checkout;
 pub use datadir::{resolve_data_dir, DataDir, DATA_DIR_ENV};
 pub use gc::{gc_execute, gc_plan};
@@ -40,6 +44,8 @@ const MIN_PREFIX: usize = 6;
 #[derive(Debug)]
 pub enum RepoError {
     NotFound(String),
+    /// The caller can see the thing but isn't allowed to do this to it.
+    Forbidden(String),
     AlreadyExists(String),
     Invalid(String),
     Ambiguous(String),
@@ -52,6 +58,7 @@ impl fmt::Display for RepoError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotFound(w) => write!(f, "not found: {w}"),
+            Self::Forbidden(w) => write!(f, "not allowed: {w}"),
             Self::AlreadyExists(w) => write!(f, "already exists: {w}"),
             Self::Invalid(w) => write!(f, "invalid: {w}"),
             Self::Ambiguous(w) => write!(f, "ambiguous reference: {w}"),
@@ -200,6 +207,13 @@ impl Repo {
         Ok(id)
     }
 
+    /// Creates a project and makes `owner` its owner.
+    pub fn create_project_owned(&mut self, name: &str, owner: i64) -> Result<ProjectId> {
+        let id = self.create_project(name)?;
+        self.set_member_by_id(id, owner, Access::Owner)?;
+        Ok(id)
+    }
+
     pub fn project_id(&self, name: &str) -> Result<ProjectId> {
         self.conn
             .query_row("SELECT id FROM projects WHERE name = ?1", [name], |r| {
@@ -314,7 +328,7 @@ impl Repo {
     /// New line in the same project pointing at an existing snapshot. One DB row.
     pub fn fork_line(&mut self, project: ProjectId, from: &str, new_line: &str) -> Result<Hash> {
         validate_name("line", new_line)?;
-        let snap = self.resolve(project, from)?;
+        let snap = self.resolve_in(project, from)?;
         let now = (self.clock)() as i64;
         let tx = self.conn.transaction()?;
         let exists = tx
@@ -346,7 +360,7 @@ impl Repo {
         new_name: &str,
     ) -> Result<ProjectId> {
         validate_name("project", new_name)?;
-        let snap = self.resolve(project, from)?;
+        let snap = self.resolve_in(project, from)?;
         let now = (self.clock)() as i64;
         let tx = self.conn.transaction()?;
         let origin: ProjectId = tx.query_row(

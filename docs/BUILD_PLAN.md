@@ -131,11 +131,11 @@ objects and `name@peer` lines locally; it never moves your own lines. Divergence
 - [x] Tests: invite expiry and single use, pending users can't log in, removed user's sessions die, non-admins get 403
 
 ### M13: Per-project access (viewer / editor)
-- [ ] Migration v4: `project_members(project_id, user_id, role)`, project owner
-- [ ] Enforce on every project/file/zip/preview/upload/fork route; lists and detail hide projects you can't see (404, not 403)
-- [ ] Forking a project makes the forker its owner; creating a project makes you owner; admins see everything
-- [ ] CLI `stemma project share|unshare|members`; UI Share dialog (owner/admin)
-- [ ] Role x endpoint test matrix
+- [x] Migration v4: `project_members(project_id, user_id, role)`, project owner
+- [x] Enforce on every project/file/zip/preview/upload/fork route; lists and detail hide projects you can't see (404, not 403)
+- [x] Forking a project makes the forker its owner; creating a project makes you owner; admins see everything
+- [x] CLI `stemma project share|unshare|members`; UI Share dialog (owner/admin)
+- [x] Role x endpoint test matrix
 
 ### M14: Per-user lines and merging lines
 - [ ] Editors upload to a line named after them by default (created from the head of `main` on first upload)
