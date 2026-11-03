@@ -2,6 +2,7 @@
 //! milestones) sync folders with it. Nothing here touches a local object store.
 
 pub mod creds;
+pub mod down;
 pub mod host;
 pub mod http;
 pub mod links;
@@ -394,7 +395,7 @@ fn print_report(link: &links::Link, r: &sync::Report) {
 }
 
 /// Syncs the named link (folder or project), or every link if none is named.
-pub fn sync_links(target: Option<&str>, force: bool, dir: &Path) -> CliResult {
+pub fn sync_links(target: Option<&str>, force: bool, down: bool, dir: &Path) -> CliResult {
     let mut all = links::load(dir)?;
     let picked: Vec<usize> = match target {
         Some(t) => {
@@ -414,6 +415,19 @@ pub fn sync_links(target: Option<&str>, force: bool, dir: &Path) -> CliResult {
     }
     let mut failed = 0;
     for &i in &picked {
+        if down {
+            match down::pull_once(&mut all.links[i], dir, false) {
+                Ok(report) => {
+                    down::print_report(&all.links[i], &report);
+                    links::save(dir, &all)?;
+                }
+                Err(e) => {
+                    failed += 1;
+                    eprintln!("error: {}: {e}", all.links[i].dir);
+                }
+            }
+            continue;
+        }
         let opts = sync::Options {
             force,
             quiet: false,

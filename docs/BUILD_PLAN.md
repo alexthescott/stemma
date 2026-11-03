@@ -190,9 +190,12 @@ objects and `name@peer` lines locally; it never moves your own lines. Divergence
 - [x] Tests: tracker state machine (quiet period, restarts, recheck, edit during sync, backoff and reset), fingerprint, plist escaping, and a real `stemma watch` process against the real server (syncs after quiet, versions marked auto, idle makes nothing)
 
 ### M21: Safe download
-- [ ] Opt-in `--down`: apply only onto a clean folder, temp + fsync + rename, crash-safe journal, never delete unknown local files
-- [ ] Divergence leaves the folder alone and the incoming work on its own line
-- [ ] Tests: crash mid-apply, local edit during apply, divergence
+- [x] `stemma sync --down [target]` (opt-in; `--force` is rejected with it). Brings a folder up to the head of its own line, e.g. a second computer sharing the line (`link --line <name>`). Applies only onto a **clean** folder: every file must match the version last synced (a never-synced link needs an empty folder). Any edit, new file or missing file leaves everything untouched and says what and why
+- [x] Divergence (unsynced local work and the server moved on) changes nothing: `stemma sync` then saves the local work on `<line>-diverged-<id>` and the incoming work stays on the original line, to be merged in the UI. No new server code
+- [x] Order of operations: verify the folder, fetch every changed file into a temp file beside its destination (blake3 + size checked, 3 attempts, `*.stemma-part.tmp` so scans ignore it), write the journal, then commit file by file. Replacements re-hash the destination first and then rename; new files use a hard link (refuses to replace anything) with a check-and-rename fallback; deletions are only of files re-verified as the synced version, never recursive, and only empty parent folders are pruned. Server-supplied names are validated (`..`, absolute, `\`, `:` rejected)
+- [x] Crash safety by idempotence: the journal (config dir, never in the folder) records base -> target; every file is always old or new, so the same command finishes the job. A file that is neither (edited meanwhile) stops the run and is never overwritten. A journal made stale by a later up-sync is discarded
+- [x] Tests: apply engine with a fake source (fast-forward, each kind of local change refused, unseen thing in the way, corrupt download, crash after every possible step then resume, edit and replacement during the apply, empty-folder first download, exec bit, path safety, temp files invisible to scans); end-to-end with two folders sharing a line against the real server (first download, up-to-date, edit/add/delete/nested, no phantom changes on the next up-sync, dirty refused untouched, divergence branches)
+- Known gaps: a download restarts a file from the beginning after a dropped connection (no Range resume); the check-then-rename on replacement has a tiny unavoidable window; `--down` follows the folder's own line only (pulling `main` into a device folder is not supported); empty folders are not recreated (same gap as M19)
 
 ## Part B: sync between nodes (renumbered; the thin client may target a paired node)
 

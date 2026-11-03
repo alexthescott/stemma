@@ -94,8 +94,13 @@ enum Command {
         target: Option<String>,
         /// Allow a version that removes most of the files (normally refused: it usually
         /// means a drive is unplugged or the path is wrong).
-        #[arg(long)]
+        #[arg(long, conflicts_with = "down")]
         force: bool,
+        /// Instead of sending changes up, bring down newer work on the folder's line (for
+        /// example from another computer that shares the line). Only onto a folder with no
+        /// unsynced changes; it never overwrites or deletes anything it did not sync itself.
+        #[arg(long)]
+        down: bool,
     },
     /// Keep linked folders synced automatically: a change is sent up once the folder has been
     /// quiet for a while. Versions it makes are marked "auto:" and folded in the history.
@@ -367,10 +372,15 @@ fn run_with(cli: Cli) -> CliResult {
         Command::Unlink { target } => {
             return crate::client::unlink(&target, &crate::client::creds::config_dir()?);
         }
-        Command::Sync { target, force } => {
+        Command::Sync {
+            target,
+            force,
+            down,
+        } => {
             return crate::client::sync_links(
                 target.as_deref(),
                 force,
+                down,
                 &crate::client::creds::config_dir()?,
             );
         }

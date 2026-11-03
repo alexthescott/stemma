@@ -66,6 +66,30 @@ impl Http {
         finish(req.call(), &self.base)
     }
 
+    /// GET a body as a stream (a file download): never held in memory. A non-200 answer is
+    /// turned into the server's error message.
+    pub fn open(&self, path: &str) -> Result<Box<dyn std::io::Read + Send>, String> {
+        let mut req = self.agent.get(self.url(path));
+        if let Some(a) = self.auth() {
+            req = req.header("authorization", a);
+        }
+        let resp = req
+            .call()
+            .map_err(|e| format!("cannot reach {}: {e}", self.base))?;
+        let status = resp.status().as_u16();
+        if status != 200 {
+            let mut resp = resp;
+            let body = resp.body_mut().read_json::<Value>().unwrap_or(Value::Null);
+            return Err(Reply {
+                status,
+                retry_after: None,
+                body,
+            }
+            .error_message());
+        }
+        Ok(Box::new(resp.into_body().into_reader()))
+    }
+
     pub fn delete(&self, path: &str) -> Result<Reply, String> {
         let mut req = self.agent.delete(self.url(path));
         if let Some(a) = self.auth() {

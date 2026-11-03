@@ -145,7 +145,12 @@ stemma unlink MYMusic                                              # stop syncin
   last sync, your work is saved on a new line (`...-diverged-<id>`) instead of overwriting theirs.
 * Skipped with a warning (never renamed): symlinks, names Windows can't have, non-UTF-8 names. Junk (`.DS_Store`, `Backup/`, ...)
   is ignored. Empty folders aren't recorded yet.
-* Only uploading is implemented so far; downloading changes back down is the next milestone.
+* **Getting changes back down:** `stemma sync --down` brings a folder up to the latest of its line, for example on a second
+  computer that shares it (`stemma link PROJECT --dir ... --line <the shared line>`). It only ever applies onto a folder with
+  **no unsynced changes**; otherwise it touches nothing and tells you what is different. Run `stemma sync` first to save your
+  work (if the line moved meanwhile it goes on its own line, to merge in the web UI). Files are fetched and checked first, then
+  swapped in one by one; it never overwrites or deletes anything that isn't exactly the version it last synced, and if it is
+  interrupted, running it again finishes the job.
 
 ### Automatic syncing (opt-in)
 

@@ -640,3 +640,102 @@ fn watch_syncs_after_quiet_and_marks_versions_automatic() {
     // A manual sync afterwards finds nothing to do.
     assert!(w.ok(&["sync"]).contains("Up to date"));
 }
+
+/// `stemma sync --down`: a second folder that shares a line follows it, only while it is clean.
+#[test]
+fn down_follows_the_line_only_onto_a_clean_folder() {
+    let w = signed_in_world();
+    let a = w.folder.clone();
+    let b = w.tmp.path().join("second-computer");
+    fs::create_dir_all(&b).unwrap();
+    let (a_str, b_str) = (a.to_str().unwrap(), b.to_str().unwrap());
+
+    w.put("song.als", b"v1");
+    w.put("Samples/kick.wav", &pattern(2 * 1024 * 1024, 7));
+    w.put("old.txt", b"will go");
+    w.ok(&[
+        "link", "duet", "--dir", a_str, "--create", "--line", "shared",
+    ]);
+    w.ok(&["sync", a_str]);
+
+    // The second folder is empty and has never synced: the first download fills it.
+    w.ok(&["link", "duet", "--dir", b_str, "--line", "shared"]);
+    let out = w.ok(&["sync", "--down", b_str]);
+    assert!(out.contains("3 files written"), "{out}");
+    assert!(tree(&b) == tree(&a), "second folder matches the first");
+    assert!(w.ok(&["sync", "--down", b_str]).contains("Up to date"));
+    // What was downloaded is exactly what is on the server: syncing up has nothing to say.
+    assert!(w.ok(&["sync", b_str]).contains("Up to date"));
+    assert_eq!(w.versions("duet", "shared"), 1);
+
+    // The first folder changes things; the second follows (edit, add, delete, nested folder).
+    let mut kick = pattern(2 * 1024 * 1024, 7);
+    kick[500_000] ^= 1;
+    w.put("Samples/kick.wav", &kick);
+    w.put("Bounces/mix/final.wav", &pattern(300_000, 9));
+    fs::remove_file(a.join("old.txt")).unwrap();
+    w.ok(&["sync", a_str]);
+    let out = w.ok(&["sync", "--down", b_str]);
+    assert!(
+        out.contains("2 files written") && out.contains("1 removed"),
+        "{out}"
+    );
+    assert!(tree(&b) == tree(&a));
+    assert!(
+        w.ok(&["sync", b_str]).contains("Up to date"),
+        "no phantom changes"
+    );
+    assert!(
+        tree(&b).keys().all(|k| !k.contains("stemma-part")),
+        "no temp files left"
+    );
+
+    // Unsynced local work in the second folder: the server moves on, and --down touches nothing.
+    w.put("song.als", b"v3 from the first computer");
+    w.ok(&["sync", a_str]);
+    fs::write(b.join("song.als"), b"my own edit").unwrap();
+    fs::write(b.join("idea.wav"), b"new idea").unwrap();
+    let before = tree(&b);
+    let err = w.fails(&["sync", "--down", b_str]);
+    assert!(
+        err.contains("not synced yet") && err.contains("song.als") && err.contains("idea.wav"),
+        "{err}"
+    );
+    assert!(tree(&b) == before, "the folder was left alone");
+
+    // `sync` saves the local work on its own line instead of overwriting the incoming work.
+    let out = w.ok(&["sync", b_str]);
+    assert!(out.contains("nothing was overwritten"), "{out}");
+    assert_eq!(
+        w.server_tree("duet", "shared")
+            .get("song.als")
+            .map(Vec::as_slice),
+        Some(&b"v3 from the first computer"[..])
+    );
+    let links = w.ok(&["links"]);
+    assert!(
+        links.contains("shared-diverged-"),
+        "the second folder now follows its own line:\n{links}"
+    );
+    assert!(text(&w.store_cmd(&["verify"])).contains("all OK"));
+}
+
+#[test]
+fn down_needs_a_line_with_versions_and_rejects_force() {
+    let w = signed_in_world();
+    w.put("a.txt", b"a");
+    w.ok(&[
+        "link",
+        "empty",
+        "--dir",
+        w.folder.to_str().unwrap(),
+        "--create",
+    ]);
+    let err = w.fails(&["sync", "--down"]);
+    assert!(err.contains("no versions on the server yet"), "{err}");
+    assert!(
+        w.fails(&["sync", "--down", "--force"])
+            .contains("cannot be used"),
+        "--force makes no sense with --down"
+    );
+}

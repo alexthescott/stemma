@@ -99,7 +99,7 @@ impl Drop for Session<'_> {
 }
 
 /// Only one sync of a folder at a time (a manual run while `watch` is going, say).
-fn lock_link(cfg: &Path, id: &str) -> Result<File, String> {
+pub(super) fn lock_link(cfg: &Path, id: &str) -> Result<File, String> {
     fs::create_dir_all(cfg).map_err(|e| format!("cannot create {}: {e}", cfg.display()))?;
     let f = fs::OpenOptions::new()
         .create(true)
@@ -116,15 +116,9 @@ fn lock_link(cfg: &Path, id: &str) -> Result<File, String> {
     }
 }
 
-pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> Result<Report, String> {
-    let say = |msg: String| {
-        if !opts.quiet {
-            eprintln!("{msg}");
-        }
-    };
-    let id = link_id(&link.dir);
-    let _lock = lock_link(cfg, &id)?;
-
+/// Signs in with the stored token and loads the project (checking it exists and is readable).
+/// Returns the client, the project detail, and this device's name.
+pub(super) fn connect(link: &Link, cfg: &Path) -> Result<(Http, Value, String), String> {
     let creds = creds::load(cfg)?;
     let entry = creds.servers.get(&link.server).ok_or_else(|| {
         format!(
@@ -137,7 +131,7 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> Result<Report, 
     let http = Http::new(&server, Some(entry.token.clone()));
     let project_url = format!("/api/projects/{}", enc(&link.project));
 
-    // The project must exist and we must be allowed to write to it.
+    // The project must exist and be visible to us.
     let detail = http.get(&project_url)?;
     match detail.status {
         401 => {
@@ -155,14 +149,28 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> Result<Report, 
         _ if !detail.ok() => return Err(detail.error_message()),
         _ => {}
     }
-    let access = detail.body["access"].as_str().unwrap_or("");
+    Ok((http, detail.body, entry.device.clone()))
+}
+
+pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> Result<Report, String> {
+    let say = |msg: String| {
+        if !opts.quiet {
+            eprintln!("{msg}");
+        }
+    };
+    let id = link_id(&link.dir);
+    let _lock = lock_link(cfg, &id)?;
+
+    let (http, detail, device) = connect(link, cfg)?;
+    let project_url = format!("/api/projects/{}", enc(&link.project));
+    let access = detail["access"].as_str().unwrap_or("");
     if access != "editor" && access != "owner" {
         return Err(format!(
             "you only have view access to {:?}, so this folder can't be synced up to it",
             link.project
         ));
     }
-    let lines: Vec<(String, Option<String>)> = detail.body["lines"]
+    let lines: Vec<(String, Option<String>)> = detail["lines"]
         .as_array()
         .map(|a| {
             a.iter()
@@ -308,7 +316,7 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> Result<Report, 
         report.added,
         report.modified,
         report.removed,
-        entry.device
+        device
     );
     let r = http.post_json(
         &format!("/api/uploads/{}/commit", session.id),
