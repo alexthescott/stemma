@@ -24,3 +24,8 @@ loop and a notification call (Linux tray support varies by desktop, so check App
 * Serve and fetch very large manifests as streams instead of reading them whole.
 * A CLI `merge` for diverged lines (today: web UI only).
 * Optional auto-purge of archived projects after N days (archiving currently keeps them until someone deletes them permanently).
+* Per-file metadata that travels with the content: color labels, notes, and a favorite flag (Phase 3, with comments). Keyed by file
+  content hash so a label follows the same audio across versions and forks; stored beside the manifest, never inside it, so it never
+  changes an object's identity. Needs a decision on how it syncs between nodes (conflicts become forks, per CLAUDE.md §4.3).
+* Pre-build previews (waveform + metadata first) in the background when a snapshot is created, with a low-priority backfill for the
+  existing library and prefetch of the audio files in the folder being browsed.
