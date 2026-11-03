@@ -202,6 +202,25 @@ The tray only shows what `stemma status --json --remote` reports (checked every 
 for "Sync now". It notifies only for a conflict (changed here and on the server), an error, or a missing server
 drive. Windows and Linux are not supported yet.
 
+## Pairing nodes and pulling from a friend
+
+```
+# on the node that has the work (it must be reachable by the other, e.g. over Tailscale)
+stemma peer invite                      # prints a one-time code, valid 15 minutes
+stemma peer allow bob album             # after bob has paired: nothing is shared until you say so
+
+# on the node that wants a copy
+stemma peer add https://their.node --code <code> --as bob --name alice
+stemma peer pull alice                  # copies history; their lines appear as main@alice
+stemma peer sync alice --ff             # pull, then move your lines that are simply behind
+stemma peer status                      # where each copied line stands (works offline)
+```
+
+A pull only adds. Your own lines are never moved or overwritten: their `main` shows up as `main@alice` next to yours,
+and when both of you have added versions they are simply two heads. The project page shows an `@alice` banner on a
+copied line with the safe next step (move forward, merge, or make a line from it) and a "Sync now" button. Pairing
+is one-directional: the node that ran `peer add` can pull from the other; pair again the other way to go both ways.
+
 ## Running the server
 
 ```sh

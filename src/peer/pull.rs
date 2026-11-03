@@ -200,7 +200,7 @@ pub fn pull_project(
             ));
         }
         let mirror = format!("{line}@{peer_name}");
-        repo.set_mirror_line(pid, &mirror, peer_pubkey, &head)
+        repo.set_mirror_line(pid, &mirror, &line, peer_pubkey, &head)
             .map_err(e)?;
         report.lines.push((mirror, head));
     }
@@ -640,8 +640,133 @@ mod tests {
         // A different peer's key can't take over alice's mirror.
         let head = bob.line_head(pid, "alt-copy").unwrap().unwrap();
         assert!(bob
-            .set_mirror_line(pid, "main@alice", "other-key", &head)
+            .set_mirror_line(pid, "main@alice", "main", "other-key", &head)
             .is_err());
-        assert!(bob.set_mirror_line(pid, "alt-copy", KEY, &head).is_err());
+        assert!(bob
+            .set_mirror_line(pid, "alt-copy", "alt-copy", KEY, &head)
+            .is_err());
+    }
+
+    fn states(bob: &Repo, pid: ProjectId) -> Vec<(String, crate::repo::LineSync)> {
+        bob.mirror_status(pid)
+            .unwrap()
+            .into_iter()
+            .map(|m| (m.mirror, m.state))
+            .collect()
+    }
+
+    #[test]
+    fn mirrors_are_compared_with_the_local_line_of_the_same_name() {
+        use crate::repo::LineSync::*;
+        use std::collections::HashMap;
+        let (_a, src, _) = alice();
+        let (_b, mut bob) = node("bob");
+        pull(&mut bob, &src).unwrap();
+        let pid = bob.project_by_uid(&src.uid).unwrap().unwrap().0;
+        // Bob's main is empty and Alice's has two versions: Bob can move forward. `alt` is new.
+        assert_eq!(
+            states(&bob, pid),
+            [
+                ("alt@alice".to_owned(), New),
+                ("main@alice".to_owned(), FastForward)
+            ]
+        );
+        let st = bob.mirror_status(pid).unwrap();
+        assert_eq!(st[1].local.as_deref(), Some("main"));
+        assert_eq!(st[1].remote_line, "main");
+        assert_eq!(st[1].peer_name.as_deref(), None, "unpaired in this fixture");
+
+        // Move forward: in sync.
+        bob.apply_merge(pid, "main", "main@alice", &HashMap::new(), "bob", "ff")
+            .unwrap();
+        assert_eq!(states(&bob, pid)[1].1, InSync);
+        // Bob works on: ahead.
+        let m = manifest(&bob, &[("mine.txt", b"x".to_vec())]);
+        bob.commit(pid, "main", &m, "bob", "mine").unwrap();
+        assert_eq!(states(&bob, pid)[1].1, Ahead);
+        // Alice works on too: diverged, and nothing was moved by pulling.
+        {
+            let mut r = src.repo.lock().unwrap();
+            let p = src.pid(&r);
+            let m = manifest(&r, &[("hers.txt", b"y".to_vec())]);
+            r.commit(p, "main", &m, "alice", "hers").unwrap();
+        }
+        pull(&mut bob, &src).unwrap();
+        assert_eq!(states(&bob, pid)[1].1, Diverged);
+        assert_eq!(
+            bob.log(pid, "main").unwrap().len(),
+            3,
+            "Bob's line is exactly as he left it"
+        );
+        // Adopt `alt` as a line of his own with the existing fork.
+        bob.fork_line(pid, "alt@alice", "alt").unwrap();
+        assert_eq!(states(&bob, pid)[0].1, InSync);
+    }
+
+    #[test]
+    fn the_same_file_added_on_both_sides_is_not_a_conflict() {
+        use crate::repo::MergeState;
+        let (_a, src, _) = alice();
+        let (_b, mut bob) = node("bob");
+        pull(&mut bob, &src).unwrap();
+        let pid = bob.project_by_uid(&src.uid).unwrap().unwrap().0;
+        bob.apply_merge(
+            pid,
+            "main",
+            "main@alice",
+            &std::collections::HashMap::new(),
+            "bob",
+            "ff",
+        )
+        .unwrap();
+        // Both sides add byte-identical cover art on their own.
+        let cover = noise(900_000, 77);
+        {
+            let mut r = src.repo.lock().unwrap();
+            let p = src.pid(&r);
+            let m = manifest(
+                &r,
+                &[
+                    ("song.wav", noise(3_000_000, 1)),
+                    ("notes.txt", b"v2".to_vec()),
+                    ("cover.png", cover.clone()),
+                ],
+            );
+            r.commit(p, "main", &m, "alice", "cover").unwrap();
+        }
+        let m = manifest(
+            &bob,
+            &[
+                ("song.wav", noise(3_000_000, 1)),
+                ("notes.txt", b"v2".to_vec()),
+                ("cover.png", cover),
+            ],
+        );
+        bob.commit(pid, "main", &m, "bob", "cover").unwrap();
+        let before = bob.blobs().list().unwrap().len();
+        let r = pull(&mut bob, &src).unwrap();
+        assert_eq!(
+            r.chunks, 0,
+            "the cover art was already here: no chunk fetched"
+        );
+        // Same files, so even the manifest is the same object: only Alice's version record is new.
+        assert_eq!(bob.blobs().list().unwrap().len(), before + 1);
+        // Different version ids (author, time), so the lines diverge, but merging is trivial.
+        let pv = bob.merge_preview(pid, "main", "main@alice").unwrap();
+        assert_eq!(pv.state, MergeState::Diverged);
+        assert!(
+            pv.conflicts.is_empty(),
+            "identical content on both sides is not a conflict"
+        );
+        bob.apply_merge(
+            pid,
+            "main",
+            "main@alice",
+            &std::collections::HashMap::new(),
+            "bob",
+            "merge",
+        )
+        .unwrap();
+        assert_eq!(states(&bob, pid)[1].1, crate::repo::LineSync::Ahead);
     }
 }

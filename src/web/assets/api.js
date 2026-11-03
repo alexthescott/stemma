@@ -60,6 +60,7 @@ export const urls = {
   tree: (project, ref) => `${proj(project)}/tree?${q({ ref })}`,
   forkProject: (project) => `${proj(project)}/fork-project`,
   forkLine: (project) => `${proj(project)}/fork-line`,
+  peerSync: (project) => `${proj(project)}/peer-sync`,
 };
 
 // ---- uploads ----

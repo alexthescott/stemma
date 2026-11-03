@@ -6,6 +6,47 @@ use crate::model::{Hash, Snapshot};
 use rusqlite::{params, OptionalExtension};
 use std::collections::HashSet;
 
+/// How a peer's line compares with the local line of the same name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineSync {
+    /// Same version on both sides.
+    InSync,
+    /// The peer is ahead and we have nothing it lacks: the local line can simply move forward.
+    FastForward,
+    /// We are ahead; the peer would get our work by pulling from us.
+    Ahead,
+    /// Both sides have versions the other lacks: a merge (or a fork) is the user's decision.
+    Diverged,
+    /// There is no local line of that name yet.
+    New,
+}
+
+impl LineSync {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::InSync => "in_sync",
+            Self::FastForward => "fast_forward",
+            Self::Ahead => "ahead",
+            Self::Diverged => "diverged",
+            Self::New => "new",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MirrorStatus {
+    /// The mirror line here, e.g. `main@bob`.
+    pub mirror: String,
+    /// The line's name on the peer, e.g. `main`.
+    pub remote_line: String,
+    pub peer_pubkey: String,
+    /// The peer's name here, unless it has been unpaired.
+    pub peer_name: Option<String>,
+    /// The local line it is compared with, if there is one.
+    pub local: Option<String>,
+    pub state: LineSync,
+}
+
 impl Repo {
     pub fn project_by_uid(&self, uid: &str) -> Result<Option<(super::ProjectId, String)>> {
         Ok(self
@@ -144,6 +185,7 @@ impl Repo {
         &mut self,
         project: super::ProjectId,
         name: &str,
+        remote_line: &str,
         peer_pubkey: &str,
         head: &Hash,
     ) -> Result<()> {
@@ -159,15 +201,16 @@ impl Repo {
         match existing {
             None => {
                 tx.execute(
-                    "INSERT INTO lines (project_id, name, head_snapshot_id, created_at, remote_peer)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![project, name, head.to_hex(), now, peer_pubkey],
+                    "INSERT INTO lines (project_id, name, head_snapshot_id, created_at, remote_peer, remote_name)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![project, name, head.to_hex(), now, peer_pubkey, remote_line],
                 )?;
             }
             Some(Some(p)) if p == peer_pubkey => {
                 tx.execute(
-                    "UPDATE lines SET head_snapshot_id = ?1 WHERE project_id = ?2 AND name = ?3",
-                    params![head.to_hex(), project, name],
+                    "UPDATE lines SET head_snapshot_id = ?1, remote_name = ?4
+                     WHERE project_id = ?2 AND name = ?3",
+                    params![head.to_hex(), project, name, remote_line],
                 )?;
             }
             Some(_) => {
@@ -178,6 +221,63 @@ impl Repo {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    /// How each mirror in a project compares with the local line of the same name.
+    pub fn mirror_status(&self, project: super::ProjectId) -> Result<Vec<MirrorStatus>> {
+        let mut st = self.conn.prepare(
+            "SELECT l.name, l.remote_name, l.remote_peer, l.head_snapshot_id,
+                    (SELECT p.name FROM peers p WHERE p.pubkey = l.remote_peer)
+             FROM lines l
+             WHERE l.project_id = ?1 AND l.remote_peer IS NOT NULL AND l.head_snapshot_id IS NOT NULL
+             ORDER BY l.name",
+        )?;
+        let rows = st
+            .query_map([project], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut out = Vec::new();
+        for (mirror, remote_name, peer_pubkey, head, peer_name) in rows {
+            let theirs = hash_col(head)?;
+            let Some(remote_line) = remote_name else {
+                continue; // unnamed (the peer was already gone when v8 ran): nothing to compare
+            };
+            let local_head = match self.is_remote_line(project, &remote_line) {
+                Ok(false) => self.line_head(project, &remote_line).ok(),
+                _ => None,
+            };
+            let (local, state) = match local_head {
+                None => (None, LineSync::New),
+                Some(None) => (Some(remote_line.clone()), LineSync::FastForward),
+                Some(Some(mine)) if mine == theirs => (Some(remote_line.clone()), LineSync::InSync),
+                Some(Some(mine)) => {
+                    let state = if self.is_ancestor(&theirs, &mine)? {
+                        LineSync::Ahead
+                    } else if self.is_ancestor(&mine, &theirs)? {
+                        LineSync::FastForward
+                    } else {
+                        LineSync::Diverged
+                    };
+                    (Some(remote_line.clone()), state)
+                }
+            };
+            out.push(MirrorStatus {
+                mirror,
+                remote_line,
+                peer_pubkey,
+                peer_name,
+                local,
+                state,
+            });
+        }
+        Ok(out)
     }
 
     /// Heads of the mirrors made from one peer.

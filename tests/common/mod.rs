@@ -82,6 +82,12 @@ pub fn start() -> (tempfile::TempDir, PathBuf, Server) {
     );
     assert!(init.status.success(), "{}", text(&init));
 
+    let server = serve(&store);
+    (tmp, client_dir, server)
+}
+
+/// Starts `stemma serve` on a free port for an initialized store and waits until it answers.
+pub fn serve(store: &Path) -> Server {
     let port = {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         l.local_addr().unwrap().port()
@@ -108,7 +114,7 @@ pub fn start() -> (tempfile::TempDir, PathBuf, Server) {
         assert!(Instant::now() < deadline, "server did not start");
         std::thread::sleep(Duration::from_millis(100));
     }
-    (tmp, client_dir, server)
+    server
 }
 
 pub fn stored_token(client_dir: &Path) -> String {

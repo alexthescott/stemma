@@ -6,12 +6,12 @@ import { get, post, mergeUrls, ApiError } from './api.js';
 const message = (err) => (err instanceof ApiError ? err.message : 'Something went wrong');
 const KIND = { added: 'new', modified: 'changed', deleted: 'deleted' };
 
-export function openMergeDialog({ project, into, lines, onDone }) {
+export function openMergeDialog({ project, into, lines, from: preselect, onDone }) {
   const sources = lines.filter((l) => l !== into);
   let preview = null;
   const choices = new Map();
 
-  const from = h('select', { 'aria-label': 'Merge from' }, sources.map((l) => h('option', { value: l }, l)));
+  const from = h('select', { 'aria-label': 'Merge from' }, sources.map((l) => h('option', { value: l, selected: l === preselect }, l)));
   const result = h('div', { class: 'stack' });
   const error = h('p', { class: 'error', role: 'alert' });
   const note = h('textarea', { rows: 2, placeholder: 'Message (optional)', 'aria-label': 'Message', hidden: true });

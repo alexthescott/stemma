@@ -217,9 +217,11 @@ Decisions (owner, 2026-11-02): a first pull creates a normal local project that 
 - Not yet: lines deleted on the peer stay as mirrors here; objects are served from memory (chunks are at most 4 MiB; a very large manifest is read whole)
 
 ### M24: Reconciliation
-- [ ] Per-line state vs local: in sync / fast-forward available / ahead / diverged
-- [ ] `stemma sync <peer>`, `sync status`; UI "Sync now", `@peer` badges, Fast-forward and Merge actions (reusing M14)
-- [ ] Tests: both sides edit the same line (diverge), only one side edits (fast-forward), same file uploaded on both (dedups, no conflict)
+- [x] Per-line state vs the local line of the same name: in sync / fast-forward available / ahead / diverged / new (no local line). Migration v8 stores each mirror's remote line name, so matching never parses names
+- [x] CLI: `stemma peer status [peer]` (offline) and `stemma peer sync <peer> [--ff]`. Named under `peer` because `stemma sync` is already the folder sync. `--ff` moves only lines that are strictly behind; diverged lines are reported and never touched; missing lines are offered with the exact `stemma fork` command. There is no CLI merge: diverged lines are merged in the web UI (M14)
+- [x] Web UI: project data carries each line's `remote` info (peer, state); `@peer` banner on a copied line with the matching action: "Move forward…" / "Merge…" (the existing merge dialog, preselected), or "Make a line from this"; "Sync now" runs `stemma peer pull` in a separate process (so the web server is never stalled) and polls `GET /api/projects/{p}/peer-sync`; uploads while viewing a copied line go to a line of your own
+- [x] Tests: all five states and the transitions between them, both sides edit (diverge), one side edits (fast-forward), same file added on both sides (no chunk fetched, same manifest, no conflict, merges trivially), merging into a copied line refused, UI data, sync-now endpoint rules, and two real serving nodes end to end (`tests/peer_pairing.rs`)
+- Not verified: the browser UI was only syntax-checked and exercised through its API; it still needs a look in a browser. Ordinary editors can merge only into their own line (existing rule), so for them the banner points to an owner
 
 ### M25: Signed snapshots
 - [ ] Detached node signatures over snapshot ids; verify on pull; unsigned or unknown signers flagged, never silently trusted

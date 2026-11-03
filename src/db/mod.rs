@@ -140,6 +140,15 @@ CREATE TABLE peer_nonces (
     // public key, kept even if the peer is later unpaired so the line still reads as remote.
     // Only a pull moves such a line; local work never does, and it is never advertised onward.
     "ALTER TABLE lines ADD COLUMN remote_peer TEXT;",
+    // v8: the name of the mirrored line on the other node (`main` for `main@bob`), so matching
+    // a mirror to the local line of the same name never depends on parsing names.
+    r#"
+ALTER TABLE lines ADD COLUMN remote_name TEXT;
+UPDATE lines SET remote_name = substr(name, 1, length(name) - length(
+    (SELECT p.name FROM peers p WHERE p.pubkey = lines.remote_peer)) - 1)
+ WHERE remote_peer IS NOT NULL
+   AND EXISTS (SELECT 1 FROM peers p WHERE p.pubkey = lines.remote_peer);
+"#,
 ];
 
 #[derive(Debug)]

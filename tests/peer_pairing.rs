@@ -406,3 +406,159 @@ fn damaged_or_missing_objects_on_the_other_side_pull_nothing_and_a_retry_finishe
     n.ok(&b, &["peer", "pull", "alice"]);
     n.ok(&b, &["verify"]);
 }
+
+// ---- reconciliation ----
+
+#[test]
+fn sync_reports_where_you_stand_and_only_moves_lines_when_asked() {
+    let (n, b, src) = paired_with_album();
+    let versions = |n: &Nodes, b: &Path| {
+        n.ok(b, &["log", "album"])
+            .lines()
+            .filter(|l| l.starts_with("snapshot "))
+            .count()
+    };
+
+    // First sync: Alice is ahead of Bob's empty main. Reported, not moved.
+    let out = n.ok(&b, &["peer", "sync", "alice"]);
+    assert!(out.contains("main@alice is ahead"), "{out}");
+    assert_eq!(versions(&n, &b), 0);
+
+    // --ff moves it, losslessly; afterwards they match.
+    let out = n.ok(&b, &["peer", "sync", "alice", "--ff"]);
+    assert!(out.contains("moved forward"), "{out}");
+    assert_eq!(versions(&n, &b), 1);
+    assert!(n
+        .ok(&b, &["peer", "status", "alice"])
+        .contains("same as main@alice"));
+
+    // Both sides add a version: diverged. Nothing is moved, even with --ff.
+    write(&src, "notes.txt", b"alice's take");
+    n.ok(
+        &n.a,
+        &[
+            "snapshot",
+            "album",
+            "--dir",
+            src.to_str().unwrap(),
+            "-m",
+            "hers",
+        ],
+    );
+    let mine = n.tmp.path().join("mine");
+    write(&mine, "other.txt", b"bob's take");
+    n.ok(
+        &b,
+        &[
+            "snapshot",
+            "album",
+            "--dir",
+            mine.to_str().unwrap(),
+            "-m",
+            "his",
+        ],
+    );
+    let out = n.ok(&b, &["peer", "sync", "alice", "--ff"]);
+    assert!(out.contains("diverged from main@alice"), "{out}");
+    assert_eq!(versions(&n, &b), 2, "Bob's line is exactly as he left it");
+    let co = n.tmp.path().join("bobmain");
+    n.ok(
+        &b,
+        &["checkout", "album", "main", "--to", co.to_str().unwrap()],
+    );
+    assert_eq!(tree(&co), tree(&mine));
+
+    // Alice's lines Bob doesn't have are offered, not created.
+    n.ok(
+        &n.a,
+        &["fork", "album", "--from", "main", "--line", "ideas"],
+    );
+    let out = n.ok(&b, &["peer", "sync", "alice", "--ff"]);
+    assert!(out.contains("no line named \"ideas\" here yet"), "{out}");
+    n.ok(
+        &b,
+        &["fork", "album", "--from", "ideas@alice", "--line", "ideas"],
+    );
+    assert!(n
+        .ok(&b, &["peer", "status"])
+        .contains("ideas: same as ideas@alice"));
+}
+
+#[test]
+fn the_web_ui_data_and_sync_now_work_between_two_serving_nodes() {
+    let (n, b, src) = paired_with_album();
+    // Bob runs a server too, with its own sign-in.
+    let b_server = serve(&b);
+    let b_client = n.tmp.path().join("bclient");
+    let out = run(
+        &[
+            "login",
+            &format!("http://127.0.0.1:{}", b_server.port),
+            "--user",
+            "admin",
+            "--password-stdin",
+            "--device",
+            "ci",
+        ],
+        &b_client,
+        Some(&format!("{PASSWORD}\n")),
+    );
+    assert!(out.status.success(), "{}", text(&out));
+    let token = stored_token(&b_client);
+    let port = b_server.port;
+
+    // Before any pull there is nothing to sync with.
+    let (code, body) = raw(port, "GET", "/api/projects/album", Some(&token));
+    assert_eq!(code, 404, "{body}");
+
+    n.ok(&b, &["peer", "pull", "alice"]);
+    let (code, body) = raw(port, "GET", "/api/projects/album", Some(&token));
+    assert_eq!(code, 200, "{body}");
+    assert!(
+        body.contains("\"state\":\"fast_forward\"") && body.contains("\"peer\":\"alice\""),
+        "{body}"
+    );
+    let (_, body) = raw(port, "GET", "/api/projects/album/peer-sync", Some(&token));
+    assert!(body.contains("\"available\":true"), "{body}");
+
+    // Alice makes a new version; one click on Bob's server fetches it.
+    write(&src, "notes.txt", b"v2 from alice");
+    n.ok(
+        &n.a,
+        &[
+            "snapshot",
+            "album",
+            "--dir",
+            src.to_str().unwrap(),
+            "-m",
+            "second",
+        ],
+    );
+    let (code, body) = raw(port, "POST", "/api/projects/album/peer-sync", Some(&token));
+    assert_eq!(code, 202, "{body}");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let (_, body) = raw(port, "GET", "/api/projects/album/peer-sync", Some(&token));
+        if body.contains("\"running\":false") && body.contains("\"finished_at\":1") {
+            assert!(body.contains("\"error\":null"), "{body}");
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "sync did not finish: {body}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let co = n.tmp.path().join("co");
+    n.ok(
+        &b,
+        &[
+            "checkout",
+            "album",
+            "main@alice",
+            "--to",
+            co.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(tree(&co), tree(&src));
+}

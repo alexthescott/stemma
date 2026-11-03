@@ -46,6 +46,20 @@ pub enum PeerCommand {
     Deny { peer: String, project: String },
     /// Unpair a node.
     Remove { peer: String },
+    /// Show how each line copied from a peer compares with your line of the same name. Works
+    /// offline: it looks at what the last pull brought in.
+    Status {
+        /// Only lines copied from this peer.
+        peer: Option<String>,
+    },
+    /// Pull from a peer, then show where you stand. Your own lines never move unless you pass
+    /// `--ff`, which moves only lines that are strictly behind the peer's (nothing is lost).
+    Sync {
+        peer: String,
+        /// Move local lines forward where the peer is simply ahead.
+        #[arg(long)]
+        ff: bool,
+    },
     /// Copy a peer's history of the projects it shares with us. Only adds: the peer's lines
     /// appear here as `<line>@<peer>`, and nothing of yours is moved or overwritten.
     Pull {
@@ -187,46 +201,12 @@ pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliR
             println!("{peer:?} may no longer read {project:?}.");
             Ok(())
         }
-        PeerCommand::Pull { peer, project } => {
-            let p = repo.peer_by_name(&peer)?;
-            let url = p.url.as_deref().ok_or(
-                "this peer has no address on record (it paired with us); pair from this side                  with `peer invite` / `peer add` to pull from it",
-            )?;
-            let server = parse_server_url(url)?;
-            check_transport(&server, false)?;
-            let key = node_key(dd)?;
-            let http = Http::new(&server, None);
-            let src = HttpSource {
-                http: &http,
-                key: &key,
-            };
-            let shared = src.projects()?;
-            let chosen: Vec<_> = shared
-                .iter()
-                .filter(|(n, _)| project.as_deref().is_none_or(|w| w == n))
-                .collect();
-            if chosen.is_empty() {
-                return Err(match project {
-                    Some(w) => format!("{peer:?} does not share a project named {w:?} with you"),
-                    None => format!("{peer:?} shares no projects with you yet"),
-                }
-                .into());
-            }
-            for (name, uid) in chosen {
-                let r = pull_project(repo, &src, &p.name, &p.pubkey, name, uid)?;
-                println!(
-                    "{}{}: {} new version(s), {} chunk(s), {}",
-                    r.name,
-                    if r.created { " (new here)" } else { "" },
-                    r.snapshots,
-                    r.chunks,
-                    crate::client::sync::human_bytes(r.bytes)
-                );
-                for (line, head) in r.lines {
-                    println!("  {line} -> {}", &head.to_hex()[..12]);
-                }
-            }
-            Ok(())
+        PeerCommand::Pull { peer, project } => pull_from(dd, repo, &peer, project.as_deref()),
+        PeerCommand::Status { peer } => print_status(repo, peer.as_deref(), false),
+        PeerCommand::Sync { peer, ff } => {
+            pull_from(dd, repo, &peer, None)?;
+            println!();
+            print_status(repo, Some(&peer), ff)
         }
         PeerCommand::Remove { peer } => {
             repo.remove_peer(&peer)?;
@@ -234,4 +214,102 @@ pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliR
             Ok(())
         }
     }
+}
+
+fn pull_from(dd: &DataDir, repo: &mut Repo, peer: &str, project: Option<&str>) -> CliResult {
+    let p = repo.peer_by_name(peer)?;
+    let url = p.url.as_deref().ok_or(
+        "this peer has no address on record (it paired with us); pair from this side \
+         with `peer invite` / `peer add` to pull from it",
+    )?;
+    let server = parse_server_url(url)?;
+    check_transport(&server, false)?;
+    let key = node_key(dd)?;
+    let http = Http::new(&server, None);
+    let src = HttpSource {
+        http: &http,
+        key: &key,
+    };
+    let shared = src.projects()?;
+    let chosen: Vec<_> = shared
+        .iter()
+        .filter(|(n, _)| project.is_none_or(|w| w == n))
+        .collect();
+    if chosen.is_empty() {
+        return Err(match project {
+            Some(w) => format!("{peer:?} does not share a project named {w:?} with you"),
+            None => format!("{peer:?} shares no projects with you yet"),
+        }
+        .into());
+    }
+    for (name, uid) in chosen {
+        let r = pull_project(repo, &src, &p.name, &p.pubkey, name, uid)?;
+        println!(
+            "{}{}: {} new version(s), {} chunk(s), {}",
+            r.name,
+            if r.created { " (new here)" } else { "" },
+            r.snapshots,
+            r.chunks,
+            crate::client::sync::human_bytes(r.bytes)
+        );
+        for (line, head) in r.lines {
+            println!("  {line} -> {}", &head.to_hex()[..12]);
+        }
+    }
+    Ok(())
+}
+
+/// Prints each mirror's state; with `ff`, first moves the local lines that are simply behind.
+fn print_status(repo: &mut Repo, peer: Option<&str>, ff: bool) -> CliResult {
+    use crate::repo::LineSync;
+    let key = match peer {
+        Some(p) => Some(repo.peer_by_name(p)?.pubkey),
+        None => None,
+    };
+    let mut any = false;
+    for project in repo.projects()? {
+        let mirrors: Vec<_> = repo
+            .mirror_status(project.id)?
+            .into_iter()
+            .filter(|m| key.as_ref().is_none_or(|k| *k == m.peer_pubkey))
+            .collect();
+        if mirrors.is_empty() {
+            continue;
+        }
+        any = true;
+        println!("{}:", project.name);
+        for m in mirrors {
+            let state = m.state;
+            let local = m.local.clone().unwrap_or_else(|| m.remote_line.clone());
+            if ff && state == LineSync::FastForward {
+                let head = repo
+                    .line_head(project.id, &m.mirror)?
+                    .ok_or("mirror has no head")?;
+                repo.fast_forward(project.id, &local, &head)?;
+                println!("  {local}: moved forward to match {}", m.mirror);
+                continue;
+            }
+            let what = match state {
+                LineSync::InSync => format!("same as {}", m.mirror),
+                LineSync::FastForward => format!(
+                    "{} is ahead; run `stemma peer sync <peer> --ff` (or merge in the web UI) to move forward",
+                    m.mirror
+                ),
+                LineSync::Ahead => format!("ahead of {} (the peer gets your work when it pulls from you)", m.mirror),
+                LineSync::Diverged => format!(
+                    "diverged from {}: both have new versions. Merge in the web UI, or keep them as two lines",
+                    m.mirror
+                ),
+                LineSync::New => format!(
+                    "no line named {local:?} here yet; adopt it with: stemma fork {} --from {} --line {local}",
+                    project.name, m.mirror
+                ),
+            };
+            println!("  {local}: {what}");
+        }
+    }
+    if !any {
+        println!("Nothing copied from a peer yet. Pull with: stemma peer pull <peer>");
+    }
+    Ok(())
 }

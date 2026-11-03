@@ -535,3 +535,148 @@ async fn revoking_a_grant_stops_object_access_at_once() {
         StatusCode::NOT_FOUND
     );
 }
+
+// ---- what the web UI sees of copies from a peer ----
+
+fn mirror_env() -> Env {
+    use crate::model::{Manifest, ManifestEntry};
+    use crate::store::ingest_reader;
+    env_with(|r| {
+        r.create_project("album").unwrap();
+        let pid = r.project_id("album").unwrap();
+        fn head(r: &mut Repo, pid: i64, bytes: &[u8], msg: &str) -> crate::model::Hash {
+            let rec = ingest_reader(r.blobs(), bytes).unwrap();
+            let m = Manifest::new(vec![ManifestEntry {
+                path: "a.txt".into(),
+                size: rec.size,
+                executable: false,
+                file_hash: rec.file_hash,
+                chunks: rec.chunks,
+            }])
+            .unwrap();
+            r.commit(pid, "main", &m, "alex", msg).unwrap()
+        }
+        let v1 = head(r, pid, b"one", "v1");
+        r.fork_line(pid, "main", "old").unwrap();
+        let v2 = head(r, pid, b"two", "v2");
+        r.add_peer("alice", &"ab".repeat(32), Some("http://127.0.0.1:1"))
+            .unwrap();
+        let key = "ab".repeat(32);
+        // alice's main is behind ours, her `old` is ahead of our `old`, `feat` is new to us.
+        r.set_mirror_line(pid, "main@alice", "main", &key, &v1)
+            .unwrap();
+        r.set_mirror_line(pid, "old@alice", "old", &key, &v2)
+            .unwrap();
+        r.set_mirror_line(pid, "feat@alice", "feat", &key, &v2)
+            .unwrap();
+    })
+}
+
+#[tokio::test]
+async fn the_project_page_data_says_how_each_copied_line_compares() {
+    let e = mirror_env();
+    let (tok, _csrf) = login(&e.app).await;
+    let r = get(&e.app, "/api/projects/album", &tok).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let lines = r.json()["lines"].clone();
+    let find = |n: &str| {
+        lines
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["name"] == n)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(
+        find("main")["remote"],
+        Value::Null,
+        "own lines carry no remote info"
+    );
+    let m = find("main@alice")["remote"].clone();
+    assert_eq!(
+        (m["state"].as_str(), m["peer"].as_str(), m["local"].as_str()),
+        (Some("ahead"), Some("alice"), Some("main"))
+    );
+    assert_eq!(find("old@alice")["remote"]["state"], "fast_forward");
+    assert_eq!(find("feat@alice")["remote"]["state"], "new");
+    assert_eq!(find("feat@alice")["remote"]["local"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_copied_line_can_be_fast_forwarded_with_the_ordinary_merge() {
+    let e = mirror_env();
+    let (tok, csrf) = login(&e.app).await;
+    let r = post(
+        &e.app,
+        "/api/projects/album/merge",
+        &tok,
+        &csrf,
+        json!({ "from": "old@alice", "into": "old" }),
+    )
+    .await;
+    assert_eq!(
+        r.status,
+        StatusCode::OK,
+        "{:?}",
+        String::from_utf8_lossy(&r.body)
+    );
+    assert_eq!(r.json()["fast_forward"], true);
+    let d = get(&e.app, "/api/projects/album", &tok).await.json();
+    let st = d["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["name"] == "old@alice")
+        .unwrap()["remote"]["state"]
+        .clone();
+    assert_eq!(st, "in_sync");
+    // Merging INTO a copied line is refused.
+    let r = post(
+        &e.app,
+        "/api/projects/album/merge",
+        &tok,
+        &csrf,
+        json!({ "from": "main", "into": "feat@alice" }),
+    )
+    .await;
+    assert_ne!(r.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn sync_now_needs_a_peer_to_sync_with_and_editor_rights() {
+    let e = mirror_env();
+    let (tok, csrf) = login(&e.app).await;
+    let s = get(&e.app, "/api/projects/album/peer-sync", &tok).await;
+    assert_eq!(s.json()["available"], true);
+    assert_eq!(s.json()["running"], false);
+    // A project with no copies has nothing to sync.
+    post(
+        &e.app,
+        "/api/projects",
+        &tok,
+        &csrf,
+        json!({ "name": "plain" }),
+    )
+    .await;
+    let r = post(
+        &e.app,
+        "/api/projects/plain/peer-sync",
+        &tok,
+        &csrf,
+        json!({}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    let s = get(&e.app, "/api/projects/plain/peer-sync", &tok).await;
+    assert_eq!(s.json()["available"], false);
+    // Needs a session.
+    let r = send(
+        &e.app,
+        Method::POST,
+        "/api/projects/album/peer-sync",
+        Req::default(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}

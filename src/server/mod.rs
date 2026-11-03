@@ -59,6 +59,9 @@ struct Inner {
     node: crate::peer::identity::NodeKey,
     node_name: String,
     /// Chunk ids of the few snapshots peers are currently pulling (see `peer::object`).
+    data_root: std::path::PathBuf,
+    /// Background "sync now" runs by project name (see `peer_sync`).
+    peer_sync: Mutex<std::collections::HashMap<String, peer::SyncRun>>,
     peer_chunks: Mutex<Vec<(Hash, Arc<std::collections::HashSet<Hash>>)>>,
 }
 
@@ -91,6 +94,8 @@ impl AppState {
             node: crate::peer::identity::NodeKey::load_or_create(dd.root(), &dd.tmp_dir())
                 .map_err(|e| RepoError::Invalid(e.to_string()))?,
             node_name: crate::client::default_device_name(),
+            data_root: dd.root().to_owned(),
+            peer_sync: Mutex::new(std::collections::HashMap::new()),
             peer_chunks: Mutex::new(Vec::new()),
         })))
     }
@@ -246,6 +251,10 @@ pub fn router(state: AppState) -> Router {
             post(api::fork_project),
         )
         .route("/api/projects/{project}/fork-line", post(api::fork_line))
+        .route(
+            "/api/projects/{project}/peer-sync",
+            get(peer::sync_status).post(peer::sync_now),
+        )
         .route(
             "/api/projects/{project}/merge-preview",
             get(api::merge_preview),

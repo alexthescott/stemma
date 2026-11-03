@@ -121,10 +121,30 @@ pub async fn project_detail(
             let forked = r
                 .project_lineage(pid)?
                 .map(|(p, s)| json!({"project": names.get(&p), "snapshot": hex(&s)}));
+            let mirrors: HashMap<String, crate::repo::MirrorStatus> = r
+                .mirror_status(pid)?
+                .into_iter()
+                .map(|m| (m.mirror.clone(), m))
+                .collect();
             let lines: Vec<Value> = r
                 .lines(pid)?
                 .into_iter()
-                .map(|(n, h)| json!({"name": n, "head": h.as_ref().map(hex)}))
+                .map(|(n, h)| {
+                    let remote = if r.is_remote_line(pid, &n).unwrap_or(false) {
+                        Some(match mirrors.get(&n) {
+                            Some(m) => json!({
+                                "peer": m.peer_name,
+                                "line": m.remote_line,
+                                "local": m.local,
+                                "state": m.state.as_str(),
+                            }),
+                            None => json!({ "peer": null, "line": null, "local": null, "state": "unknown" }),
+                        })
+                    } else {
+                        None
+                    };
+                    json!({"name": n, "head": h.as_ref().map(hex), "remote": remote})
+                })
                 .collect();
             Ok(json!({"name": project, "access": access.as_str(), "forked_from": forked, "lines": lines}))
         })

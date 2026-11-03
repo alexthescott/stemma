@@ -28,6 +28,7 @@ pub use merge::{
     MergeState, Resolution,
 };
 pub use peers::{Peer, INVITE_TTL_SECS};
+pub use remote::{LineSync, MirrorStatus};
 #[allow(unused_imports)] // used by the server
 pub use tokens::{validate_token_name, TokenInfo, TokenOwner, MAX_TOKENS_PER_USER};
 pub use users::Role;

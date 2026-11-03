@@ -244,3 +244,6 @@ dialog.wide .row.end { position: sticky; bottom: -1.25rem; margin: 0 -1.25rem -1
 
 .button.danger.solid { background: var(--danger); color: #000; border-color: var(--border); font-weight: 700; }
 .button.danger.solid:disabled { opacity: .45; cursor: not-allowed; }
+
+.peer-note { margin: .75rem 0; padding: .75rem 1rem; border: 2px solid var(--border); }
+.peer-note p { margin: 0 0 .5rem; }

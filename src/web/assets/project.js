@@ -6,6 +6,7 @@ import { loadThumbnail } from './previews.js';
 import { openUploadDialog, setUploadContext } from './upload.js';
 import { openShareDialog } from './share.js';
 import { openMergeDialog } from './merge.js';
+import { peerBanner, remoteOf, syncNowButton } from './peers.js';
 
 export function hashFor(project, { line, snap, path } = {}) {
   const p = new URLSearchParams();
@@ -68,21 +69,26 @@ export async function projectView(root, name, params, me) {
   };
   const canEdit = detail.access === 'editor' || detail.access === 'owner';
   // Editors work on a line of their own (created from the one they are viewing); owners write to the line they're on.
-  const ownLine = detail.access === 'editor' && line !== me && !!head;
+  // A line copied from another node can't be written to: new work goes on a line of your own.
+  const onMirror = !!remoteOf(detail, line);
+  const ownLine = (detail.access === 'editor' && line !== me && !!head) || onMirror;
   const upload = ownLine ? { line: me, createFrom: line } : { line, createFrom: null };
-  const canMerge = (detail.access === 'owner' || (detail.access === 'editor' && line === me)) && lineNames.length > 1;
+  const canMerge = !onMirror && (detail.access === 'owner' || (detail.access === 'editor' && line === me)) && lineNames.length > 1;
   setUploadContext(canEdit ? { project: name, ...upload, onDone } : null);
 
+  const syncBtn = await syncNowButton(name, detail, () => onDone());
+  const banner = peerBanner({ project: name, detail, line, lineNames, me, onDone });
   clear(root);
   root.append(
-    header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge),
+    header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge, syncBtn),
+    banner,
     h('div', { class: 'project-layout' },
       h('section', { class: 'browser panel' }, browserPanel(name, tree, ref, params.path || '', snapParam, line, go, canEdit)),
       h('aside', { class: 'history panel' }, historyPanel(name, log.snapshots, headsAt, currentSnap, snapParam, go, canEdit))),
   );
 }
 
-function header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge) {
+function header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge, syncBtn) {
   const picker = h('select', {
     'aria-label': 'Line',
     onchange: (e) => { location.hash = hashFor(name, { line: e.target.value }); },
@@ -102,6 +108,7 @@ function header(name, detail, line, lineNames, ref, currentSnap, go, onDone, can
       h('label', { class: 'picker' }, 'Line ', picker),
       canEdit && h('button', { class: 'button', onclick: () => openUploadDialog({ project: name, ...upload, onDone }) }, 'Upload new version'),
       canMerge && h('button', { class: 'button', onclick: () => openMergeDialog({ project: name, into: line, lines: lineNames, onDone }) }, 'Merge\u2026'),
+      syncBtn,
       detail.access === 'owner' && h('button', { class: 'button', onclick: () => openShareDialog(name, me) }, 'Share'),
       detail.access === 'owner' && h('button', { class: 'button danger', onclick: () => deleteDialog(name, detail) }, 'Delete\u2026'),
       currentSnap && h('a', { class: 'button', href: urls.zip(name, currentSnap), download: '' }, 'Download version as zip'),
