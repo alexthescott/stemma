@@ -16,3 +16,10 @@
 `stemma tray` is macOS only. `src/tray/model.rs` (dot, menu text, notifications) is platform
 neutral and already tested everywhere; a Windows or Linux shell only needs its own icon/menu/event
 loop and a notification call (Linux tray support varies by desktop, so check AppIndicator first).
+
+## Left over from sync (see docs/sync.md "Not done")
+* Prune mirrors of lines the peer deleted; offer it in `peer status`.
+* Push (so a node behind NAT can be the active side), and pairing that works both ways at once.
+* Per-user signing keys; optional backfill signing for versions this node can prove it made.
+* Serve and fetch very large manifests as streams instead of reading them whole.
+* A CLI `merge` for diverged lines (today: web UI only).

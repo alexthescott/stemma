@@ -619,3 +619,195 @@ fn a_pull_from_an_unpaired_signer_is_flagged_not_refused() {
     let log = n.ok(&b, &["log", "album", "--line", "main@alice"]);
     assert!(log.contains("by a key you have not paired with"), "{log}");
 }
+
+// ---- end to end with a realistic folder, and gc safety ----
+
+#[test]
+fn a_realistic_session_folder_survives_the_trip_byte_for_byte() {
+    let n = nodes();
+    let b = n.node("b");
+    let src = n.tmp.path().join("session");
+    // Several chunks' worth of audio, nested folders, an empty file, a non-ASCII name, a script.
+    write(&src, "Session.als", &noise(40_000, 1));
+    write(&src, "Samples/Kick.wav", &noise(900_000, 2));
+    write(&src, "Samples/Pads/Pad long.wav", &noise(9_000_000, 3));
+    write(&src, "Bounces/mix \u{e9}t\u{e9}.wav", &noise(5_000_000, 4));
+    write(&src, "empty.txt", b"");
+    write(&src, "export.sh", b"#!/bin/sh\necho hi\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(src.join("export.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    n.ok(&n.a, &["project", "create", "song"]);
+    n.ok(
+        &n.a,
+        &[
+            "snapshot",
+            "song",
+            "--dir",
+            src.to_str().unwrap(),
+            "-m",
+            "v1",
+        ],
+    );
+    let code = n.invite();
+    n.ok(
+        &b,
+        &[
+            "peer", "add", &n.url, "--code", &code, "--as", "bob", "--name", "alice",
+        ],
+    );
+    n.ok(&n.a, &["peer", "allow", "bob", "song"]);
+
+    let out = n.ok(&b, &["peer", "pull", "alice"]);
+    assert!(out.contains("1 new version(s)"), "{out}");
+    let co = n.tmp.path().join("co");
+    n.ok(
+        &b,
+        &[
+            "checkout",
+            "song",
+            "main@alice",
+            "--to",
+            co.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(tree(&co), tree(&src));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(co.join("export.sh"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o111, 0o111, "executable bit survives");
+    }
+    n.ok(&b, &["verify"]);
+    assert!(n
+        .ok(&b, &["log", "song", "--line", "main@alice"])
+        .contains("signed   by peer alice"));
+
+    // Re-recording a small change in the big file moves only the chunks around the change.
+    let mut pad = fs::read(src.join("Samples/Pads/Pad long.wav")).unwrap();
+    for byte in pad.iter_mut().skip(4_000_000).take(64) {
+        *byte ^= 0xff;
+    }
+    fs::write(src.join("Samples/Pads/Pad long.wav"), &pad).unwrap();
+    n.ok(
+        &n.a,
+        &[
+            "snapshot",
+            "song",
+            "--dir",
+            src.to_str().unwrap(),
+            "-m",
+            "v2",
+        ],
+    );
+    let out = n.ok(&b, &["peer", "pull", "alice"]);
+    let chunks: usize = out
+        .split(" chunk(s)")
+        .next()
+        .and_then(|s| s.rsplit(", ").next())
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(usize::MAX);
+    assert!(
+        chunks <= 3,
+        "a 64-byte edit should cost a few chunks, got {chunks}: {out}"
+    );
+    let co2 = n.tmp.path().join("co2");
+    n.ok(
+        &b,
+        &[
+            "checkout",
+            "song",
+            "main@alice",
+            "--to",
+            co2.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(tree(&co2), tree(&src));
+    n.ok(&b, &["verify"]);
+}
+
+#[test]
+fn gc_keeps_everything_that_was_pulled_even_after_unpairing() {
+    let (n, b, src) = paired_with_album();
+    n.ok(&b, &["peer", "pull", "alice"]);
+    n.ok(&b, &["peer", "remove", "alice"]);
+    // Zero grace: anything unreachable would be removed right now.
+    let out = n.ok(&b, &["gc", "--delete", "--grace-secs", "0"]);
+    assert!(out.contains("; 0 unreachable ("), "{out}");
+    let co = n.tmp.path().join("co");
+    n.ok(
+        &b,
+        &[
+            "checkout",
+            "album",
+            "main@alice",
+            "--to",
+            co.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(tree(&co), tree(&src));
+    n.ok(&b, &["verify"]);
+}
+
+#[test]
+fn gc_clears_the_leftovers_of_a_failed_pull_and_only_those() {
+    let (n, b, src) = paired_with_album();
+    // Bob already has an unrelated project with its own data.
+    let mine = n.tmp.path().join("mine");
+    write(&mine, "own.wav", &noise(700_000, 9));
+    n.ok(&b, &["project", "create", "own"]);
+    n.ok(
+        &b,
+        &[
+            "snapshot",
+            "own",
+            "--dir",
+            mine.to_str().unwrap(),
+            "-m",
+            "mine",
+        ],
+    );
+
+    // A pull that fails part-way leaves verified objects behind but no database rows.
+    let mut files = chunk_files(&n.a);
+    files.sort_by_key(|p| fs::metadata(p).unwrap().len());
+    let big = files.last().unwrap().clone();
+    let good = fs::read(&big).unwrap();
+    fs::remove_file(&big).unwrap();
+    n.fails(&b, &["peer", "pull", "alice"]);
+    let leftovers = chunk_files(&b).len();
+
+    let out = n.ok(&b, &["gc", "--delete", "--grace-secs", "0"]);
+    assert!(
+        !out.contains("; 0 unreachable ("),
+        "leftovers are garbage: {out}"
+    );
+    assert!(chunk_files(&b).len() < leftovers);
+    // Bob's own data is untouched, and the pull completes once the peer is whole again.
+    let co = n.tmp.path().join("own-co");
+    n.ok(
+        &b,
+        &["checkout", "own", "main", "--to", co.to_str().unwrap()],
+    );
+    assert_eq!(tree(&co), tree(&mine));
+    fs::write(&big, &good).unwrap();
+    n.ok(&b, &["peer", "pull", "alice"]);
+    let co2 = n.tmp.path().join("co2");
+    n.ok(
+        &b,
+        &[
+            "checkout",
+            "album",
+            "main@alice",
+            "--to",
+            co2.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(tree(&co2), tree(&src));
+    n.ok(&b, &["verify"]);
+}

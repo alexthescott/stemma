@@ -231,8 +231,10 @@ Decisions (owner, 2026-11-02): a first pull creates a normal local project that 
 - Not done: versions made before this milestone are unsigned (there is no backfill, since signing them now would vouch for things this node can't prove it made); signing is per node, not per user
 
 ### M26: Hardening and docs
-- [ ] `docs/sync.md` (protocol, trust model, failure modes), README sections for inviting a friend and for pairing nodes
-- [ ] Two-node end-to-end run with real data over HTTP; gc safety with synced objects
+- [x] `docs/sync.md` (protocol, trust model, failure modes); README sections on pairing and pulling; architecture and encoding notes
+- [x] End-to-end over real HTTP with a realistic folder (multi-chunk audio, nested and non-ASCII names, empty file, executable bit): byte-for-byte checkout, signatures, a 64-byte edit costs at most a few chunks
+- [x] gc safety with synced objects: pulled data survives `gc --delete --grace-secs 0`, even after unpairing; the leftovers of a failed pull are collected and nothing else is; the next pull completes
+- Not verified by me: Windows and Linux CI for any of M22-M26 (check the Actions tab), and the browser UI (checked through its API and for JS syntax only)
 
 ---
 
