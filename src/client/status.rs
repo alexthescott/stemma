@@ -7,12 +7,12 @@ use super::down::Entry;
 use super::links::{link_id, Link, Links};
 use super::{creds, host, http::enc, http::Http, scan};
 use crate::ingest::IgnoreRules;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::SystemTime;
 
-#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum HostState {
     /// No data directory is configured on this computer.
@@ -27,14 +27,14 @@ pub enum HostState {
     Unknown,
 }
 
-#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Host {
     pub state: HostState,
     pub data_dir: Option<String>,
     pub message: String,
 }
 
-#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum FolderState {
     /// The linked folder no longer exists at its path.
@@ -56,7 +56,7 @@ pub enum FolderState {
     Error,
 }
 
-#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct FolderStatus {
     pub dir: String,
     pub project: String,
@@ -75,7 +75,7 @@ pub struct FolderStatus {
     pub detail: Option<String>,
 }
 
-#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Status {
     pub host: Host,
     pub folders: Vec<FolderStatus>,

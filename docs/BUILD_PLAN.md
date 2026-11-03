@@ -246,13 +246,14 @@ Goal: a small, unobtrusive app that shows what is backed up, out of date, or nee
 - Tests: pure classifier and change counter; offline vs not-signed-in; real-server pending -> synced -> behind -> diverged
 
 ### E3: macOS tray (`stemma tray`)
-- [ ] Same binary; `tray-icon` + `muda`; overall dot (green / amber / red / grey) and a menu of folders with state, "Sync now", "Open web UI"
-- [ ] Reads `stemma status --json` on a timer; no sync logic in the tray
-- [ ] `stemma tray --print-launchd` (login item), same pattern as `watch`
+- [x] Same binary; `tray-icon` (re-exports `muda`, so no direct dep) + `tao` for the event loop, macOS-only dependencies; overall dot (green / amber / red / grey, drawn in code, no asset files) and a menu of folders with state, "Sync now" (runs `stemma sync` then `sync --down`), "Open web UI", "Refresh", "Quit"
+- [x] Runs `stemma status --json --remote` every minute; no sync logic in the tray
+- [x] `stemma tray --print-launchd` (login item), same pattern as `watch`
+- [x] Dot/menu/tooltip/plist are pure functions in `src/tray/model.rs`, tested on every platform. Smoke-tested only: the process starts and stays up; the icon itself still needs a look in the menu bar
 
 ### E4: Notifications and polish
-- [ ] Notify on conflict or error only; quiet by default
-- [ ] Windows and Linux tray deferred (see docs/ideas.md)
+- [x] Notify on conflict or error only (new diverged/error folder, drive newly missing), once per change, via `osascript` with text passed as an argument; quiet by default
+- [x] Windows and Linux tray deferred (see docs/ideas.md); `stemma tray` there says so and exits
 
 ---
 

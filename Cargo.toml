@@ -25,6 +25,13 @@ unicode-normalization = "0.1"
 ureq = { version = "3.5.1", default-features = false, features = ["rustls", "json"] }
 zip = { version = "9.2.2", default-features = false, features = ["deflate-flate2"] }
 
+# The macOS menu-bar status icon (`stemma tray`). tray-icon draws the icon and menu (and
+# re-exports the menu crate); tao is the event loop it needs on macOS. macOS-only, so Linux and
+# Windows builds do not pull them in.
+[target.'cfg(target_os = "macos")'.dependencies]
+tao = "0.37"
+tray-icon = "0.26"
+
 [dev-dependencies]
 http-body-util = "0.1.5"
 tempfile = "3"

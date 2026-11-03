@@ -11,6 +11,7 @@ mod preview;
 mod repo;
 mod server;
 mod store;
+mod tray;
 mod web;
 
 /// The one place the application name lives (besides `Cargo.toml`).

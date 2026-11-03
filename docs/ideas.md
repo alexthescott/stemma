@@ -11,3 +11,8 @@
 * `launchd` plist and `stemma install-service`.
 * Signed snapshots (ed25519) and Phase 2 sync over Tailscale/iroh.
 * Video poster frames and proxies.
+
+## Tray on Windows and Linux
+`stemma tray` is macOS only. `src/tray/model.rs` (dot, menu text, notifications) is platform
+neutral and already tested everywhere; a Windows or Linux shell only needs its own icon/menu/event
+loop and a notification call (Linux tray support varies by desktop, so check AppIndicator first).

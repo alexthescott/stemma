@@ -188,6 +188,20 @@ TODO.
 
 TODO.
 
+## Checking sync state: `stemma status` and the menu-bar tray
+
+```
+stemma status             # this computer's server and each linked folder; offline, read-only
+stemma status --remote    # also asks the server and scans folders: pending / behind / diverged / offline
+stemma status --json      # the same, for scripts
+stemma tray               # macOS menu-bar icon: green / amber / red / grey dot, a menu of folders, "Sync now"
+stemma tray --print-launchd   # a launch agent that opens the tray at login
+```
+
+The tray only shows what `stemma status --json --remote` reports (checked every minute) and runs `stemma sync`
+for "Sync now". It notifies only for a conflict (changed here and on the server), an error, or a missing server
+drive. Windows and Linux are not supported yet.
+
 ## Running the server
 
 ```sh

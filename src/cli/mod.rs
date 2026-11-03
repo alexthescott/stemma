@@ -119,6 +119,13 @@ enum Command {
         #[arg(long)]
         remote: bool,
     },
+    /// Show sync state as a menu-bar icon (macOS): a coloured dot and a menu of folders, with
+    /// "Sync now". It runs `stemma status --json --remote` every minute; no sync logic of its own.
+    Tray {
+        /// Print a macOS launchd agent that opens the tray at login, then exit.
+        #[arg(long)]
+        print_launchd: bool,
+    },
     /// Keep linked folders synced automatically: a change is sent up once the folder has been
     /// quiet for a while. Versions it makes are marked "auto:" and folded in the history.
     Watch {
@@ -402,6 +409,21 @@ fn run_with(cli: Cli) -> CliResult {
                 &crate::client::creds::config_dir()?,
             );
         }
+        Command::Tray { print_launchd } => {
+            if print_launchd {
+                let exe = std::env::current_exe()?;
+                let log = crate::client::creds::config_dir()?.join("tray.log");
+                print!(
+                    "{}",
+                    crate::tray::model::launchd_plist(
+                        &exe.display().to_string(),
+                        &log.display().to_string()
+                    )
+                );
+                return Ok(());
+            }
+            return crate::tray::run();
+        }
         Command::Links => return crate::client::list_links(&crate::client::creds::config_dir()?),
         Command::Unlink { target } => {
             return crate::client::unlink(&target, &crate::client::creds::config_dir()?);
@@ -463,7 +485,8 @@ fn run_with(cli: Cli) -> CliResult {
         | Command::Unlink { .. }
         | Command::Sync { .. }
         | Command::Watch { .. }
-        | Command::Status { .. } => {
+        | Command::Status { .. }
+        | Command::Tray { .. } => {
             unreachable!("client commands return before a data directory is resolved")
         }
         Command::Init {
