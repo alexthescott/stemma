@@ -61,6 +61,21 @@ project) and *forbidden* when you have some but not enough. Snapshot references 
 the snapshot to be reachable from the project's own line heads, because ids resolve globally and would otherwise let a viewer of
 project A read project B through a bare id. Access is re-checked when an upload commits.
 
+## Nodes, pairing and signatures
+Each data directory has an ed25519 node key (`node.key`, mode 0600). Nodes pair once with a
+one-time code, then talk through signed, replay-protected requests (`src/peer/identity.rs`,
+`src/server/peer.rs`). A peer sees only projects it has been allowed. A pull
+(`src/peer/pull.rs`) only adds: objects are hashed before they are stored, the database learns of
+them afterwards, and the peer's lines become mirrors (`main@alice`) that only a pull of that peer
+can move. Matching a mirror with your own line of the same name gives the line states shown in the
+UI (`src/repo/remote.rs`).
+
+Every snapshot a node creates is signed with its key; the signature is stored beside the snapshot
+and travels with it when pulled, so a version keeps its maker's signature through other nodes. A
+signature is evidence, not permission: versions are shown as made by this node, by a paired peer,
+by an unknown key, or unsigned, and nothing is refused or trusted because of it. A signature that
+fails to verify stops a pull before anything is recorded.
+
 ## Merging
 
 History is a DAG. `Repo::merge_base` finds the best common ancestor of two snapshots (the most recent maximal common ancestor).

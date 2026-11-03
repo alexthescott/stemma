@@ -123,6 +123,11 @@ impl NodeKey {
         hex(&self.key.sign(msg).to_bytes())
     }
 
+    /// Signs a snapshot id (64 hex digits); returns hex.
+    pub fn sign_snapshot(&self, snapshot_hex: &str) -> String {
+        self.sign(snapshot_signing_string(snapshot_hex).as_bytes())
+    }
+
     /// Signs one request. `target` is the path plus query exactly as sent.
     pub fn sign_request(&self, method: &str, target: &str, body: &[u8], ts: u64) -> SignedHeaders {
         let nonce = random_hex(16);
@@ -178,6 +183,25 @@ pub fn verify(pubkey_hex: &str, msg: &[u8], sig_hex: &str) -> Result<(), Identit
     let sig = unhex::<64>(sig_hex).ok_or(IdentityError::BadSignature)?;
     pk.verify(msg, &Signature::from_bytes(&sig))
         .map_err(|_| IdentityError::BadSignature)
+}
+
+/// What a node signs to vouch for a snapshot: only the snapshot's id, so the signature is
+/// detached (stored beside the snapshot) and adding signing never changes any id.
+pub fn snapshot_signing_string(snapshot_hex: &str) -> String {
+    format!("stemma-snapshot-v1\n{snapshot_hex}")
+}
+
+/// Checks a node's signature over a snapshot id.
+pub fn verify_snapshot(
+    pubkey_hex: &str,
+    snapshot_hex: &str,
+    sig_hex: &str,
+) -> Result<(), IdentityError> {
+    verify(
+        pubkey_hex,
+        snapshot_signing_string(snapshot_hex).as_bytes(),
+        sig_hex,
+    )
 }
 
 /// Verifies a whole signed request.
@@ -287,6 +311,19 @@ mod tests {
         // A damaged key file is an error, never silently replaced.
         fs::write(d.path().join(KEY_FILE), "garbage").unwrap();
         assert!(NodeKey::load_or_create(d.path(), &tmp).is_err());
+    }
+
+    #[test]
+    fn snapshot_signatures_are_bound_to_the_id_and_the_key() {
+        let k = NodeKey::generate();
+        let id = "ab".repeat(32);
+        let sig = k.sign_snapshot(&id);
+        assert!(verify_snapshot(&k.public_hex(), &id, &sig).is_ok());
+        assert!(verify_snapshot(&k.public_hex(), &"cd".repeat(32), &sig).is_err());
+        assert!(verify_snapshot(&NodeKey::generate().public_hex(), &id, &sig).is_err());
+        // A request signature can never pass as a snapshot signature, or the other way round.
+        let req = k.sign_request("GET", "/x", b"", 1);
+        assert!(verify_snapshot(&k.public_hex(), &id, &req.sig).is_err());
     }
 
     #[test]

@@ -41,6 +41,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/api/peer/hello", get(hello))
         .route("/api/peer/projects/{uid}/refs", get(refs))
         .route("/api/peer/projects/{uid}/since", post(since))
+        .route("/api/peer/projects/{uid}/signatures", post(signatures))
         .route("/api/peer/projects/{uid}/objects/{hash}", get(object))
         .layer(middleware::from_fn_with_state(state, require_peer));
     Router::new()
@@ -302,6 +303,44 @@ async fn since(
     Ok(Json(json!({
         "snapshots": ids.iter().map(|h| h.to_hex()).collect::<Vec<_>>(),
     })))
+}
+
+#[derive(Deserialize)]
+struct SigBody {
+    snapshots: Vec<String>,
+}
+
+/// Signatures held for some of the project's snapshots (any number of signers each).
+async fn signatures(
+    State(state): State<AppState>,
+    Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
+    Path(uid): Path<String>,
+    Json(body): Json<SigBody>,
+) -> ApiResult<Json<Value>> {
+    let pid = granted(&state, &peer, uid).await?;
+    if body.snapshots.len() > 1000 {
+        return Err(ApiError::bad_request("too many snapshots in one request"));
+    }
+    let ids = body
+        .snapshots
+        .iter()
+        .map(|h| parse_hash(h))
+        .collect::<ApiResult<Vec<_>>>()?;
+    let out = state
+        .with_repo(move |r| {
+            let mut out = Vec::new();
+            for id in ids {
+                if !r.snapshot_in_project(pid, &id)? {
+                    continue;
+                }
+                for (signer, sig) in r.signatures_of(&id)? {
+                    out.push(json!({ "snapshot": id.to_hex(), "signer": signer, "sig": sig }));
+                }
+            }
+            Ok(out)
+        })
+        .await?;
+    Ok(Json(json!({ "signatures": out })))
 }
 
 #[derive(Deserialize)]

@@ -149,6 +149,17 @@ UPDATE lines SET remote_name = substr(name, 1, length(name) - length(
  WHERE remote_peer IS NOT NULL
    AND EXISTS (SELECT 1 FROM peers p WHERE p.pubkey = lines.remote_peer);
 "#,
+    // v9: detached signatures. A node signs the id of each snapshot it creates; the signature
+    // lives here, beside (never inside) the snapshot, so no snapshot id ever changes. A snapshot
+    // may carry several signatures (its creator's, kept when it travels through other nodes).
+    r#"
+CREATE TABLE snapshot_sigs (
+    snapshot_id TEXT NOT NULL,
+    signer      TEXT NOT NULL,
+    sig         TEXT NOT NULL,
+    PRIMARY KEY (snapshot_id, signer)
+);
+"#,
 ];
 
 #[derive(Debug)]

@@ -30,6 +30,11 @@ pub enum Issue {
         path: String,
         chunk: Hash,
     },
+    /// A stored signature does not verify for its snapshot (damage or tampering).
+    BadSignature {
+        snapshot: Hash,
+        signer: String,
+    },
     /// Chunks are individually fine but don't add up to the recorded file.
     FileMismatch {
         snapshot: Hash,
@@ -65,6 +70,11 @@ impl fmt::Display for Issue {
             } => {
                 write!(f, "snapshot {snapshot}: {path}: chunk {chunk} is corrupt")
             }
+            Self::BadSignature { snapshot, signer } => write!(
+                f,
+                "snapshot {snapshot}: a stored signature by {} does not verify",
+                &signer[..signer.len().min(12)]
+            ),
             Self::FileMismatch { snapshot, path } => {
                 write!(
                     f,
@@ -99,6 +109,9 @@ pub fn verify(repo: &Repo, project: Option<ProjectId>) -> Result<VerifyReport, R
         snapshots: ids.len(),
         ..Default::default()
     };
+    for (snapshot, signer) in repo.bad_signatures(&ids)? {
+        report.issues.push(Issue::BadSignature { snapshot, signer });
+    }
     let mut manifests_done = HashSet::new();
     let mut files_done = HashSet::new();
     let mut bad_chunks = HashSet::new();

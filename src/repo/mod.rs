@@ -10,6 +10,7 @@ mod gc;
 pub(crate) mod merge;
 mod peers;
 mod remote;
+mod sigs;
 mod tokens;
 mod users;
 mod verify;
@@ -29,6 +30,7 @@ pub use merge::{
 };
 pub use peers::{Peer, INVITE_TTL_SECS};
 pub use remote::{LineSync, MirrorStatus};
+pub use sigs::SigStatus;
 #[allow(unused_imports)] // used by the server
 pub use tokens::{validate_token_name, TokenInfo, TokenOwner, MAX_TOKENS_PER_USER};
 pub use users::Role;
@@ -141,6 +143,8 @@ pub struct SnapshotInfo {
 pub struct Repo {
     conn: Connection,
     blobs: Arc<dyn BlobStore>,
+    /// Signs the snapshots this node creates.
+    node: crate::peer::identity::NodeKey,
     clock: Box<dyn Fn() -> u64 + Send>,
 }
 
@@ -185,9 +189,12 @@ impl Repo {
                 .map_err(StoreError::from)?
                 .with_verify_on_read(dd.config.verify_on_read),
         );
+        let node = crate::peer::identity::NodeKey::load_or_create(dd.root(), &dd.tmp_dir())
+            .map_err(|e| RepoError::Invalid(e.to_string()))?;
         Ok(Self {
             conn,
             blobs,
+            node,
             clock: Box::new(now_secs),
         })
     }
@@ -318,6 +325,12 @@ impl Repo {
             )));
         }
         insert_snapshot(&tx, project, &id, &snapshot)?;
+        sigs::insert_sig(
+            &tx,
+            &id.to_hex(),
+            &self.node.public_hex(),
+            &self.node.sign_snapshot(&id.to_hex()),
+        )?;
         tx.execute(
             "UPDATE lines SET head_snapshot_id = ?1 WHERE project_id = ?2 AND name = ?3",
             params![id.to_hex(), project, line],

@@ -252,6 +252,12 @@ fn pull_from(dd: &DataDir, repo: &mut Repo, peer: &str, project: Option<&str>) -
             r.chunks,
             crate::client::sync::human_bytes(r.bytes)
         );
+        if r.unsigned > 0 || r.unknown_signer > 0 {
+            println!(
+                "  note: {} new version(s) are unsigned and {} are signed only by keys you have not paired with",
+                r.unsigned, r.unknown_signer
+            );
+        }
         for (line, head) in r.lines {
             println!("  {line} -> {}", &head.to_hex()[..12]);
         }

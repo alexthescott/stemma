@@ -562,3 +562,60 @@ fn the_web_ui_data_and_sync_now_work_between_two_serving_nodes() {
     );
     assert_eq!(tree(&co), tree(&src));
 }
+
+// ---- signed snapshots ----
+
+#[test]
+fn versions_are_signed_and_pulled_signatures_name_the_peer() {
+    let (n, b, _src) = paired_with_album();
+    let log_a = n.ok(&n.a, &["log", "album"]);
+    assert!(log_a.contains("signed   by this node"), "{log_a}");
+
+    n.ok(&b, &["peer", "pull", "alice"]);
+    let log_b = n.ok(&b, &["log", "album", "--line", "main@alice"]);
+    assert!(log_b.contains("signed   by peer alice"), "{log_b}");
+    // Bob's own new work is signed by Bob.
+    let mine = n.tmp.path().join("mine");
+    write(&mine, "x.txt", b"x");
+    n.ok(
+        &b,
+        &[
+            "snapshot",
+            "album",
+            "--dir",
+            mine.to_str().unwrap(),
+            "-m",
+            "mine",
+        ],
+    );
+    assert!(n
+        .ok(&b, &["log", "album"])
+        .contains("signed   by this node"));
+    n.ok(&b, &["verify"]);
+
+    // A stored signature that no longer verifies is reported by verify.
+    let db = rusqlite::Connection::open(b.join("meta.db")).unwrap();
+    db.execute("UPDATE snapshot_sigs SET sig = ?1", [&"00".repeat(64)])
+        .unwrap();
+    drop(db);
+    let out = n.fails(&b, &["verify"]);
+    assert!(
+        out.contains("signature") && out.contains("does not verify"),
+        "{out}"
+    );
+    // Without a valid signature the version reads as unsigned, not trusted.
+    assert!(n
+        .ok(&b, &["log", "album", "--line", "main@alice"])
+        .contains("signed   no"));
+}
+
+#[test]
+fn a_pull_from_an_unpaired_signer_is_flagged_not_refused() {
+    let (n, b, _src) = paired_with_album();
+    // Bob unpairs Alice, as if the version had reached him through some third node: the
+    // signature is still there, but its key is now one he has not paired with.
+    n.ok(&b, &["peer", "pull", "alice"]);
+    n.ok(&b, &["peer", "remove", "alice"]);
+    let log = n.ok(&b, &["log", "album", "--line", "main@alice"]);
+    assert!(log.contains("by a key you have not paired with"), "{log}");
+}

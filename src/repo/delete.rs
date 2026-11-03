@@ -104,6 +104,7 @@ impl Repo {
                 "DELETE FROM snapshot_parents WHERE snapshot_id = ?1",
                 [snap],
             )?;
+            tx.execute("DELETE FROM snapshot_sigs WHERE snapshot_id = ?1", [snap])?;
             tx.execute("DELETE FROM snapshots WHERE id = ?1", [snap])?;
         }
         tx.execute(

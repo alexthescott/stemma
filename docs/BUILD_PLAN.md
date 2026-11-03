@@ -224,8 +224,11 @@ Decisions (owner, 2026-11-02): a first pull creates a normal local project that 
 - Not verified: the browser UI was only syntax-checked and exercised through its API; it still needs a look in a browser. Ordinary editors can merge only into their own line (existing rule), so for them the banner points to an owner
 
 ### M25: Signed snapshots
-- [ ] Detached node signatures over snapshot ids; verify on pull; unsigned or unknown signers flagged, never silently trusted
-- [ ] `docs/encoding.md` and `docs/architecture.md` updated; golden tests unchanged (ids must not change)
+- [x] Detached node signatures over snapshot ids (`snapshot_sigs`, migration v9). Every snapshot a node creates (commit and merge) is signed with its node key in the same transaction. The signed text is `stemma-snapshot-v1\n<id>`, distinct from the request prefix
+- [x] Verified on pull: a signature that doesn't verify stops the pull before anything is recorded; signatures travel with snapshots (a third party's signature is kept); missing signatures are accepted and counted
+- [x] Shown, never trusted: `stemma log` ("signed by this node / by peer X / by a key you have not paired with / no"), `peer pull` notes unsigned and unknown-signer counts, the web history badges (unknown signer always; unsigned on copied lines), `stemma verify` reports stored signatures that no longer verify. A signature never grants or denies anything
+- [x] `docs/encoding.md` and `docs/architecture.md` updated; ids and golden tests unchanged
+- Not done: versions made before this milestone are unsigned (there is no backfill, since signing them now would vouch for things this node can't prove it made); signing is per node, not per user
 
 ### M26: Hardening and docs
 - [ ] `docs/sync.md` (protocol, trust model, failure modes), README sections for inviting a friend and for pairing nodes

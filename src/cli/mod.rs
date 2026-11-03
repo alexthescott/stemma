@@ -351,6 +351,20 @@ fn data_root(flag: Option<PathBuf>) -> Result<PathBuf, Box<dyn Error>> {
     Ok(resolve_data_dir(flag, env, user_config_path().as_deref())?)
 }
 
+/// How `stemma log` words who vouches for a version.
+fn sig_text(s: &crate::repo::SigStatus) -> String {
+    use crate::repo::SigStatus::*;
+    match s {
+        ThisNode => "by this node".to_owned(),
+        Peer(n) => format!("by peer {n}"),
+        UnknownKey(k) => format!(
+            "by a key you have not paired with ({})",
+            crate::peer::identity::fingerprint(k)
+        ),
+        Unsigned => "no (nobody vouches for this version)".to_owned(),
+    }
+}
+
 fn open_repo(root: &Path) -> Result<(DataDir, Repo), Box<dyn Error>> {
     let dd = DataDir::open(root)?;
     let repo = Repo::open(&dd)?;
@@ -623,10 +637,13 @@ fn run_with(cli: Cli) -> CliResult {
             if log.is_empty() {
                 println!("(no versions yet)");
             }
+            let ids: Vec<_> = log.iter().map(|i| i.id).collect();
+            let sigs = repo.signature_status(&ids)?;
             for info in log {
                 let s = &info.snapshot;
                 println!("snapshot {}", info.id);
                 println!("author   {}", s.author);
+                println!("signed   {}", sig_text(&sigs[&info.id]));
                 println!("date     {}", s.timestamp);
                 if let Some(first) = s.parents.first() {
                     println!("parent   {}", short(first));

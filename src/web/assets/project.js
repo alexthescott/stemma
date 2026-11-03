@@ -84,7 +84,7 @@ export async function projectView(root, name, params, me) {
     banner,
     h('div', { class: 'project-layout' },
       h('section', { class: 'browser panel' }, browserPanel(name, tree, ref, params.path || '', snapParam, line, go, canEdit)),
-      h('aside', { class: 'history panel' }, historyPanel(name, log.snapshots, headsAt, currentSnap, snapParam, go, canEdit))),
+      h('aside', { class: 'history panel' }, historyPanel(name, log.snapshots, headsAt, currentSnap, snapParam, go, canEdit, onMirror))),
   );
 }
 
@@ -175,7 +175,18 @@ function lazyThumbnail(thumb, url, kind) {
 
 const AUTO_PREFIX = 'auto: ';
 
-function historyPanel(name, snapshots, headsAt, currentSnap, snapParam, go, canEdit) {
+// Who vouches for a version. Your own and paired nodes' versions need no warning; a key you have
+// never paired with is shown plainly, and unsigned versions are called out on copied lines
+// (older local versions are unsigned too, which is normal).
+function sigBadge(sig, onMirror) {
+  if (!sig) return null;
+  if (sig.state === 'peer') return h('span', { class: 'badge', title: 'Signed by a node you have paired with' }, `signed by ${sig.peer}`);
+  if (sig.state === 'unknown_key') return h('span', { class: 'badge warn', title: 'Signed by a key you have not paired with' }, `unknown signer ${sig.fingerprint}`);
+  if (sig.state === 'unsigned' && onMirror) return h('span', { class: 'badge warn', title: 'Nobody vouches for this version' }, 'unsigned');
+  return null;
+}
+
+function historyPanel(name, snapshots, headsAt, currentSnap, snapParam, go, canEdit, onMirror) {
   const list = h('ol', { class: 'history-list' });
   if (!snapshots.length) return [h('h2', null, 'History'), h('p', { class: 'muted' }, 'Nothing here yet.')];
   const lookup = new Set(snapshots.map((s) => s.id));
@@ -189,6 +200,7 @@ function historyPanel(name, snapshots, headsAt, currentSnap, snapParam, go, canE
         h('div', { class: 'muted' }, `${s.author} \u00b7 ${fmtDate(s.timestamp)} \u00b7 `, h('code', null, shortId(s.id))),
         h('div', { class: 'badges' },
           lines.map((l) => h('span', { class: 'badge line' }, l)),
+          sigBadge(s.signature, onMirror),
           s.parents.length > 1 && h('span', { class: 'badge' }, 'merge'),
           s.parents.length === 1 && !lookup.has(s.parents[0]) && h('span', { class: 'badge' }, 'forked here')),
         h('div', { class: 'snap-actions' },

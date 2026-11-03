@@ -168,10 +168,22 @@ pub async fn log(
         .with_repo(move |r| {
             let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
             let log = r.log(pid, &line)?;
+            let sigs = r.signature_status(&log.iter().map(|i| i.id).collect::<Vec<_>>())?;
             Ok(log
                 .into_iter()
                 .map(|i| {
+                    use crate::repo::SigStatus;
+                    let signature = match sigs.get(&i.id) {
+                        Some(SigStatus::ThisNode) => json!({ "state": "this_node" }),
+                        Some(SigStatus::Peer(n)) => json!({ "state": "peer", "peer": n }),
+                        Some(SigStatus::UnknownKey(k)) => json!({
+                            "state": "unknown_key",
+                            "fingerprint": crate::peer::identity::fingerprint(k),
+                        }),
+                        _ => json!({ "state": "unsigned" }),
+                    };
                     json!({
+                        "signature": signature,
                         "id": hex(&i.id),
                         "parents": i.snapshot.parents.iter().map(hex).collect::<Vec<_>>(),
                         "author": i.snapshot.author,

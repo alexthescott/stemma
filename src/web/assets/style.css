@@ -117,6 +117,7 @@ label input { margin-top: .25rem; }
 .badge.fork { background: var(--fork); color: var(--fork-text); border-color: var(--fork); }
 .badge.line { background: var(--accent); color: #000; border-color: var(--border); margin: 0 .3rem 0 0; }
 .badge.note { margin: 0 0 .6rem; }
+.badge.warn { border-color: var(--danger); color: var(--danger); }
 
 .project-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .75rem; margin-bottom: 1rem; }
 .crumb { text-decoration: none; }

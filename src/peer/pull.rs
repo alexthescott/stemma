@@ -27,6 +27,8 @@ pub trait Source: Sync {
     fn refs(&self, uid: &str) -> Result<Vec<(String, Option<Hash>)>, String>;
     /// Snapshot ids we lack, given heads we hold.
     fn since(&self, uid: &str, have: &[Hash]) -> Result<Vec<Hash>, String>;
+    /// Signatures the peer holds for these snapshots: `(snapshot, signer, signature)`.
+    fn signatures(&self, uid: &str, ids: &[Hash]) -> Result<Vec<(Hash, String, String)>, String>;
     /// One object, readable because of `snapshot`; at most `max` bytes.
     fn object(&self, uid: &str, id: &Hash, snapshot: &Hash, max: u64) -> Result<Vec<u8>, String>;
 }
@@ -38,6 +40,10 @@ pub struct ProjectPull {
     pub snapshots: usize,
     pub chunks: usize,
     pub bytes: u64,
+    /// New versions nobody signed (made before signing existed, or by software that doesn't).
+    pub unsigned: usize,
+    /// New versions signed only by keys this node has not paired with.
+    pub unknown_signer: usize,
     /// Mirror lines now present, with the version each points at.
     pub lines: Vec<(String, Hash)>,
 }
@@ -146,6 +152,21 @@ pub fn pull_project(
 
     // Manifests, then every chunk we don't hold.
     let snaps: Vec<(Hash, Snapshot)> = fetched.into_iter().collect();
+    // Signatures come with the versions. A missing one is only noted; one that doesn't verify
+    // means the peer is sending something forged or damaged, so the whole pull stops here.
+    let mut sigs: Vec<(Hash, String, String)> = Vec::new();
+    let ids: Vec<Hash> = snaps.iter().map(|(h, _)| *h).collect();
+    for batch in ids.chunks(500) {
+        for (id, signer, sig) in src.signatures(uid, batch)? {
+            if !batch.contains(&id) {
+                continue;
+            }
+            super::identity::verify_snapshot(&signer, &id.to_hex(), &sig).map_err(|_| {
+                format!("the peer sent a signature on version {id} that does not verify; nothing was recorded")
+            })?;
+            sigs.push((id, signer, sig));
+        }
+    }
     let blobs: &dyn BlobStore = repo.blobs();
     let manifests = par_map(&snaps, |(id, s)| {
         fetch_verified(src, uid, &s.manifest_id, id, MAX_MANIFEST_BYTES).and_then(|b| {
@@ -191,6 +212,14 @@ pub fn pull_project(
         }
     };
     repo.import_snapshots(pid, &snaps).map_err(e)?;
+    repo.import_signatures(&sigs).map_err(e)?;
+    for status in repo.signature_status(&ids).map_err(e)?.into_values() {
+        match status {
+            crate::repo::SigStatus::Unsigned => report.unsigned += 1,
+            crate::repo::SigStatus::UnknownKey(_) => report.unknown_signer += 1,
+            _ => {}
+        }
+    }
     let known: HashSet<Hash> = snaps.iter().map(|(h, _)| *h).collect();
     for (line, head) in refs {
         let Some(head) = head else { continue };
@@ -298,6 +327,32 @@ impl Source for HttpSource<'_> {
             .map_err(str::to_owned)
     }
 
+    fn signatures(&self, uid: &str, ids: &[Hash]) -> Result<Vec<(Hash, String, String)>, String> {
+        let body =
+            serde_json::json!({ "snapshots": ids.iter().map(|h| h.to_hex()).collect::<Vec<_>>() });
+        let b = ok_json(self.http.signed(
+            "POST",
+            &format!("/api/peer/projects/{uid}/signatures"),
+            Some(&body),
+            self.key,
+            now(),
+        )?)?;
+        b["signatures"]
+            .as_array()
+            .ok_or("the peer's signature list was not understood")?
+            .iter()
+            .map(|x| {
+                let id = x["snapshot"].as_str().and_then(|s| s.parse::<Hash>().ok());
+                match (id, x["signer"].as_str(), x["sig"].as_str()) {
+                    (Some(id), Some(signer), Some(sig)) => {
+                        Ok((id, signer.to_owned(), sig.to_owned()))
+                    }
+                    _ => Err("a signature was not understood".to_owned()),
+                }
+            })
+            .collect()
+    }
+
     fn object(&self, uid: &str, id: &Hash, snapshot: &Hash, max: u64) -> Result<Vec<u8>, String> {
         self.http.signed_get_bytes(
             &format!("/api/peer/projects/{uid}/objects/{id}?in={snapshot}"),
@@ -365,6 +420,8 @@ mod tests {
         fail_chunks_after: AtomicUsize,
         chunk_requests: AtomicUsize,
         fail_all_chunks: AtomicBool,
+        forge_signatures: AtomicBool,
+        drop_signatures: AtomicBool,
     }
 
     impl Fake {
@@ -377,6 +434,8 @@ mod tests {
                 fail_chunks_after: AtomicUsize::new(usize::MAX),
                 chunk_requests: AtomicUsize::new(0),
                 fail_all_chunks: AtomicBool::new(false),
+                forge_signatures: AtomicBool::new(false),
+                drop_signatures: AtomicBool::new(false),
             }
         }
         fn pid(&self, r: &Repo) -> ProjectId {
@@ -400,6 +459,24 @@ mod tests {
             let r = self.repo.lock().unwrap();
             r.snapshots_since(self.pid(&r), have)
                 .map_err(|e| e.to_string())
+        }
+        fn signatures(&self, _: &str, ids: &[Hash]) -> Result<Vec<(Hash, String, String)>, String> {
+            let r = self.repo.lock().unwrap();
+            let mut out = Vec::new();
+            for id in ids {
+                if self.drop_signatures.load(Ordering::SeqCst) {
+                    continue;
+                }
+                for (signer, sig) in r.signatures_of(id).map_err(|e| e.to_string())? {
+                    let sig = if self.forge_signatures.load(Ordering::SeqCst) {
+                        "00".repeat(64)
+                    } else {
+                        sig
+                    };
+                    out.push((*id, signer, sig));
+                }
+            }
+            Ok(out)
         }
         fn object(&self, _: &str, id: &Hash, snap: &Hash, _: u64) -> Result<Vec<u8>, String> {
             let r = self.repo.lock().unwrap();
@@ -768,5 +845,50 @@ mod tests {
         )
         .unwrap();
         assert_eq!(states(&bob, pid)[1].1, crate::repo::LineSync::Ahead);
+    }
+
+    #[test]
+    fn signatures_travel_with_versions_and_are_labelled_by_who_made_them() {
+        use crate::repo::SigStatus;
+        let (_a, src, head) = alice();
+        let (_b, mut bob) = node("bob");
+        // Bob has not paired with Alice's key: signed, but by a stranger.
+        let r = pull(&mut bob, &src).unwrap();
+        assert_eq!((r.unsigned, r.unknown_signer), (0, 2));
+        let alice_key = src.repo.lock().unwrap().node_pubkey();
+        assert_eq!(
+            bob.signature_status(&[head]).unwrap()[&head],
+            SigStatus::UnknownKey(alice_key.clone())
+        );
+        // Once Bob pairs with her, the same stored signatures read as hers.
+        bob.add_peer("alice", &alice_key, None).unwrap();
+        assert_eq!(
+            bob.signature_status(&[head]).unwrap()[&head],
+            SigStatus::Peer("alice".into())
+        );
+    }
+
+    #[test]
+    fn unsigned_versions_are_accepted_but_counted() {
+        let (_a, src, head) = alice();
+        let (_b, mut bob) = node("bob");
+        src.drop_signatures.store(true, Ordering::SeqCst);
+        let r = pull(&mut bob, &src).unwrap();
+        assert_eq!((r.unsigned, r.unknown_signer), (2, 0));
+        assert_eq!(
+            bob.signature_status(&[head]).unwrap()[&head],
+            crate::repo::SigStatus::Unsigned
+        );
+    }
+
+    #[test]
+    fn a_forged_signature_stops_the_pull_and_records_nothing() {
+        let (_a, src, _) = alice();
+        let (_b, mut bob) = node("bob");
+        src.forge_signatures.store(true, Ordering::SeqCst);
+        let err = pull(&mut bob, &src).unwrap_err();
+        assert!(err.contains("does not verify"), "{err}");
+        assert!(bob_has_nothing_of(&bob, &src.uid));
+        assert!(bob.all_snapshot_ids().unwrap().is_empty());
     }
 }

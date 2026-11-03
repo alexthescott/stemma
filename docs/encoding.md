@@ -45,3 +45,15 @@ non-canonical input (extra keys, whitespace, unsorted entries) is rejected.
 
 `src/model/tests.rs` pins the exact bytes and ids for an empty manifest, a multi-file manifest,
 a snapshot, and a Unicode path. If one fails, the encoding changed.
+
+## Signatures (detached; no effect on any id)
+
+A node vouches for a snapshot by signing its id with its ed25519 node key. The signed message is
+`"stemma-snapshot-v1\n" + <64 hex digits of the snapshot id>`; the signature (hex) and the
+signer's public key (hex) are stored in the `snapshot_sigs` table, beside the snapshot and never
+inside it. Because they are not part of the canonical encoding, adding signing changed no snapshot
+id, manifest id or chunk id, and the golden tests are unchanged. The `signature` and
+`author_pubkey` fields once reserved in the snapshot encoding stay unused.
+
+Request signatures between nodes use a different prefix (`stemma-peer-v1`), so a signature made
+for one purpose can never be replayed as the other.

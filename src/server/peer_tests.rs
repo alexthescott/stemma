@@ -680,3 +680,100 @@ async fn sync_now_needs_a_peer_to_sync_with_and_editor_rights() {
     .await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }
+
+// ---- signatures ----
+
+#[tokio::test]
+async fn signatures_are_served_only_for_shared_snapshots() {
+    let s = shared().await;
+    let uri = |uid: &str| format!("/api/peer/projects/{uid}/signatures");
+    let body = json!({ "snapshots": [s.album_head, s.secret_head] });
+    let r = call(
+        &s.env.app,
+        &s.bob,
+        "POST",
+        &uri(&s.album_uid),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let sigs = r.json()["signatures"].as_array().unwrap().clone();
+    // The shared version's signature, made by this node; the other project's is not offered.
+    assert_eq!(sigs.len(), 1);
+    assert_eq!(sigs[0]["snapshot"], s.album_head);
+    let key = Repo::open(&s.env.dd).unwrap().node_pubkey();
+    assert_eq!(sigs[0]["signer"], key);
+    assert!(crate::peer::identity::verify_snapshot(
+        &key,
+        &s.album_head,
+        sigs[0]["sig"].as_str().unwrap()
+    )
+    .is_ok());
+    // An unshared project is invisible, and the batch size is bounded.
+    let secret_uid = Repo::open(&s.env.dd)
+        .unwrap()
+        .project_uid("secret")
+        .unwrap();
+    let r = call(&s.env.app, &s.bob, "POST", &uri(&secret_uid), Some(body)).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let many: Vec<String> = (0..1001).map(|_| s.album_head.clone()).collect();
+    let r = call(
+        &s.env.app,
+        &s.bob,
+        "POST",
+        &uri(&s.album_uid),
+        Some(json!({ "snapshots": many })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn the_log_says_who_vouches_for_each_version() {
+    let e = mirror_env();
+    let (tok, _csrf) = login(&e.app).await;
+    let r = get(&e.app, "/api/projects/album/log?line=main", &tok).await;
+    for snap in r.json()["snapshots"].as_array().unwrap() {
+        assert_eq!(snap["signature"]["state"], "this_node");
+    }
+    // Versions that arrived from elsewhere: one signed by a key nobody has paired with, one
+    // signed by nobody. Both are labelled; neither is hidden or refused.
+    let stranger = NodeKey::generate();
+    {
+        let mut repo = Repo::open(&e.dd).unwrap();
+        let pid = repo.project_id("album").unwrap();
+        let head = repo.line_head(pid, "main").unwrap().unwrap();
+        let manifest_id = repo.snapshot(&head).unwrap().snapshot.manifest_id;
+        let mk = |msg: &str| crate::model::Snapshot {
+            manifest_id,
+            parents: vec![],
+            author: "elsewhere".into(),
+            timestamp: 5,
+            message: msg.into(),
+        };
+        let (signed, unsigned) = (mk("signed by a stranger"), mk("unsigned"));
+        let (sid, uid) = (signed.id(), unsigned.id());
+        repo.import_snapshots(pid, &[(sid, signed), (uid, unsigned)])
+            .unwrap();
+        repo.import_signatures(&[(
+            sid,
+            stranger.public_hex(),
+            stranger.sign_snapshot(&sid.to_hex()),
+        )])
+        .unwrap();
+        let key = "ab".repeat(32);
+        repo.set_mirror_line(pid, "s@alice", "s", &key, &sid)
+            .unwrap();
+        repo.set_mirror_line(pid, "u@alice", "u", &key, &uid)
+            .unwrap();
+    }
+    let r = get(&e.app, "/api/projects/album/log?line=s@alice", &tok).await;
+    let sig = r.json()["snapshots"][0]["signature"].clone();
+    assert_eq!(sig["state"], "unknown_key");
+    assert_eq!(
+        sig["fingerprint"],
+        crate::peer::identity::fingerprint(&stranger.public_hex())
+    );
+    let r = get(&e.app, "/api/projects/album/log?line=u@alice", &tok).await;
+    assert_eq!(r.json()["snapshots"][0]["signature"]["state"], "unsigned");
+}
