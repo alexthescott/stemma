@@ -25,7 +25,9 @@ loop and a notification call (Linux tray support varies by desktop, so check App
 * A CLI `merge` for diverged lines (today: web UI only).
 * Optional auto-purge of archived projects after N days (archiving currently keeps them until someone deletes them permanently).
 * Per-file metadata that travels with the content: color labels, notes, and a favorite flag (Phase 3, with comments). Keyed by file
-  content hash so a label follows the same audio across versions and forks; stored beside the manifest, never inside it, so it never
-  changes an object's identity. Needs a decision on how it syncs between nodes (conflicts become forks, per CLAUDE.md §4.3).
+  content hash so a label follows the same audio across versions and forks. **Not versioned**: it lives beside the history, never in
+  a manifest, so it never changes an object's identity, and between nodes the most recent change wins everywhere (mark a sample
+  green once and it is green on every node). That needs a per-item timestamp (and a tie-break) rather than the fork-on-conflict
+  rule used for history in CLAUDE.md §4.3, because there is nothing to merge or keep.
 * Pre-build previews (waveform + metadata first) in the background when a snapshot is created, with a low-priority backfill for the
-  existing library and prefetch of the audio files in the folder being browsed.
+  existing library. (Browser-side prefetch of the audio rows near the viewport is done: `windowqueue.js`, `waveprefetch.js`.)

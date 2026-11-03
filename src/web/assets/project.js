@@ -7,6 +7,7 @@ import { openUploadDialog, setUploadContext } from './upload.js';
 import { openShareDialog } from './share.js';
 import { openMergeDialog } from './merge.js';
 import { openRemoveDialog } from './remove.js';
+import { watchAudioRows } from './waveprefetch.js';
 import { peerBanner, remoteOf, syncNowButton } from './peers.js';
 
 export function hashFor(project, { line, snap, path } = {}) {
@@ -183,12 +184,19 @@ function browserWindows(name, tree, ref, path, snapParam, line, go, canEdit, rem
       h('span', { class: 'fname' }, d.name),
       h('span', { class: 'muted' }, `${d.count} file${d.count === 1 ? '' : 's'} · ${fmtBytes(d.size)}`))));
   }
+  const audioRows = [];
   for (const f of files) {
     const thumb = h('span', { class: 'thumb' }, icon(f.kind));
-    grid.append(h('li', null, h('a', { class: `file-item${f.path === path ? ' selected' : ''}`, href: hashFor(name, { line, snap, path: f.path }) },
-      thumb, h('span', { class: 'fname' }, f.name), h('span', { class: 'muted' }, fmtBytes(f.size)))));
+    const li = h('li', null, h('a', { class: `file-item${f.path === path ? ' selected' : ''}`, href: hashFor(name, { line, snap, path: f.path }) },
+      thumb, h('span', { class: 'fname' }, f.name), h('span', { class: 'muted' }, fmtBytes(f.size))));
+    grid.append(li);
     if (f.kind === 'image') lazyThumbnail(thumb, urls.preview(name, tree.snapshot, f.path, 'thumb256'), f.kind);
+    if (f.kind === 'audio') {
+      audioRows.push({ el: li, key: f.file_hash, url: urls.preview(name, tree.snapshot, f.path, 'waveform') });
+    }
   }
+  // Waveforms for the audio rows near the screen are fetched ahead of a click (and dropped as you scroll away).
+  watchAudioRows(audioRows);
   out.push(grid);
   if (!dirs.length && !files.length) out.push(h('p', { class: 'muted' }, 'This folder is empty.'));
 

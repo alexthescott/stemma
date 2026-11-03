@@ -3,6 +3,7 @@ import { h } from './dom.js';
 import { get, post, restoreSession, setUnauthorizedHandler, ApiError } from './api.js';
 import { loginView, projectsView } from './views.js';
 import { projectView } from './project.js';
+import { stopWatching } from './waveprefetch.js';
 import { inviteView, usersView, passwordDialog, devicesDialog } from './accounts.js';
 import { installGlobalDrop, setUploadContext } from './upload.js';
 import { mountDock, refreshDock, clearTrack } from './player.js';
@@ -67,6 +68,7 @@ async function render() {
   const stale = () => seq !== renderSeq;
   const route = parseHash();
   setUploadContext(null); // only project pages accept drops (the project view sets it again)
+  stopWatching(); // a project page starts its own prefetching again; anything else needs none
   if (route.view === 'invite' || route.view === 'login') {
     const page = h('div');
     const done = (r) => { user = r.user; role = r.role; location.hash = '#/'; };
