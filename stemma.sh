@@ -20,7 +20,7 @@ Commands:
   logs       Follow the server log
 
 Client commands (run on the computer that owns the folders), passed straight to 'stemma':
-  login logout whoami projects (alias: ls) link unlink links sync watch
+  login logout whoami projects (alias: ls) link unlink links sync purge watch
 
 Anything after 'start' / 'restart' is passed to 'stemma serve', e.g.
   $(basename "$0") start --bind 127.0.0.1:9000
@@ -110,7 +110,7 @@ case "${1:-}" in
   restart) shift; do_stop; do_start "$@" ;;
   status)  do_status ;;
   logs)    tail -n 50 -f "$LOG_FILE" ;;
-  login|logout|whoami|projects|link|unlink|links|sync|watch)
+  login|logout|whoami|projects|link|unlink|links|sync|purge|watch)
     [[ -x "$BIN" ]] || do_build
     exec "$BIN" "$@" ;;
   ls)

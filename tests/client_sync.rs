@@ -778,3 +778,86 @@ fn status_remote_reports_pending_behind_and_diverged() {
     w.put("mine.txt", b"unsynced");
     assert_eq!(state(&w), "diverged");
 }
+
+#[test]
+fn purge_erases_files_from_every_version_and_the_folder_keeps_syncing() {
+    let w = signed_in_world();
+    w.put("song.als", b"project file");
+    w.put("Secret/take1.wav", &pattern(2 * 1024 * 1024, 9));
+    w.put("Secret/notes.txt", b"private");
+    w.link("music");
+    w.ok(&["sync"]);
+    // Delete it locally and sync: a new version without it. Older versions still have it.
+    fs::remove_dir_all(w.folder.join("Secret")).unwrap();
+    let out = w.ok(&["sync"]);
+    assert!(out.contains("2 removed"), "{out}");
+    assert_eq!(w.versions("music", LINE), 2);
+
+    // The dry run says what it would do and changes nothing.
+    let out = w.ok(&["purge", "music", "Secret"]);
+    assert!(
+        out.contains("2 file(s)") && out.contains("dry run: nothing erased"),
+        "{out}"
+    );
+    assert_eq!(w.versions("music", LINE), 2);
+
+    let out = w.ok(&["purge", "music", "Secret", "--yes"]);
+    assert!(out.contains("Erased"), "{out}");
+    // Still two versions, and none of them contains the folder any more.
+    assert_eq!(w.versions("music", LINE), 2);
+    let log = text(&w.store_cmd(&["log", "music", "--line", LINE]));
+    for id in log
+        .lines()
+        .filter(|l| l.starts_with("snapshot "))
+        .filter_map(|l| l.split_whitespace().nth(1))
+    {
+        let out = w.tmp.path().join(format!("co-{id}"));
+        w.store_ok(&["checkout", "music", id, "--to", out.to_str().unwrap()]);
+        let t = tree(&out);
+        assert!(t.keys().all(|k| !k.starts_with("Secret/")), "{id}: {t:?}");
+        assert!(t.contains_key("song.als"));
+    }
+    assert!(text(&w.store_cmd(&["verify"])).contains("all OK"));
+
+    // The folder's remembered version was rewritten, but it is not seen as out of date or
+    // diverged: the next edit just becomes the next version on the same line.
+    w.put("new.txt", b"after the purge");
+    let out = w.ok(&["sync"]);
+    assert!(
+        out.contains("Synced") && !out.contains("diverged") && !out.contains("branch"),
+        "{out}"
+    );
+    assert_eq!(w.versions("music", LINE), 3);
+    assert!(w.server_tree("music", LINE).contains_key("new.txt"));
+
+    // The one-step form. Without --yes it syncs the deletion and previews the erase.
+    w.put("Takes/bad.wav", &pattern(1024 * 1024, 3));
+    w.ok(&["sync"]);
+    fs::remove_dir_all(w.folder.join("Takes")).unwrap();
+    let out = w.ok(&["sync", "--purge-removed"]);
+    assert!(
+        out.contains("1 removed") && out.contains("dry run: nothing erased"),
+        "{out}"
+    );
+    // The file is still in older versions: only the preview ran.
+    assert_eq!(w.versions("music", LINE), 5);
+
+    // With --yes it erases too.
+    w.put("Takes2/bad.wav", &pattern(1024 * 1024, 4));
+    w.ok(&["sync"]);
+    fs::remove_dir_all(w.folder.join("Takes2")).unwrap();
+    let out = w.ok(&["sync", "--purge-removed", "--yes"]);
+    assert!(out.contains("Erased"), "{out}");
+    let log = text(&w.store_cmd(&["log", "music", "--line", LINE]));
+    for id in log
+        .lines()
+        .filter(|l| l.starts_with("snapshot "))
+        .filter_map(|l| l.split_whitespace().nth(1))
+    {
+        let out = w.tmp.path().join(format!("co2-{id}"));
+        w.store_ok(&["checkout", "music", id, "--to", out.to_str().unwrap()]);
+        let t = tree(&out);
+        assert!(t.keys().all(|k| !k.starts_with("Takes2/")), "{id}: {t:?}");
+    }
+    assert!(text(&w.store_cmd(&["verify"])).contains("all OK"));
+}

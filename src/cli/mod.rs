@@ -109,6 +109,29 @@ enum Command {
         /// unsynced changes; it never overwrites or deletes anything it did not sync itself.
         #[arg(long)]
         down: bool,
+        /// After syncing, also offer to erase the files this sync left out from the server's
+        /// older versions. Shows what would happen unless --yes is also given.
+        #[arg(long, conflicts_with = "down")]
+        purge_removed: bool,
+        /// With --purge-removed: actually erase (permanent).
+        #[arg(long, requires = "purge_removed")]
+        yes: bool,
+    },
+    /// Permanently erase files or folders from every version of a project on the server.
+    /// Shows what would happen unless --yes is given. Versions get new ids; other projects,
+    /// peers and copies on other computers are not touched.
+    Purge {
+        /// The project's name on the server.
+        project: String,
+        /// Files or folders inside the project (e.g. `Samples/old` or `bounce.wav`).
+        #[arg(required = true)]
+        paths: Vec<String>,
+        /// Actually erase (the default is a dry run).
+        #[arg(long)]
+        yes: bool,
+        /// Which server (optional when you are signed in to only one).
+        #[arg(long)]
+        server: Option<String>,
     },
     /// Show this computer's state: the server (if any) and each linked folder. Read-only, and it
     /// works without a network connection.
@@ -467,11 +490,29 @@ fn run_with(cli: Cli) -> CliResult {
             target,
             force,
             down,
+            purge_removed,
+            yes,
         } => {
             return crate::client::sync_links(
                 target.as_deref(),
                 force,
                 down,
+                purge_removed,
+                yes,
+                &crate::client::creds::config_dir()?,
+            );
+        }
+        Command::Purge {
+            project,
+            paths,
+            yes,
+            server,
+        } => {
+            return crate::client::purge_history(
+                &project,
+                &paths,
+                yes,
+                server.as_deref(),
                 &crate::client::creds::config_dir()?,
             );
         }
@@ -519,6 +560,7 @@ fn run_with(cli: Cli) -> CliResult {
         | Command::Links
         | Command::Unlink { .. }
         | Command::Sync { .. }
+        | Command::Purge { .. }
         | Command::Watch { .. }
         | Command::Status { .. }
         | Command::Tray { .. } => {

@@ -1707,3 +1707,352 @@ fn permanent_delete_leaves_young_objects_for_gc() {
         assert!(r.blobs().has(&c).unwrap(), "young files stay for gc");
     }
 }
+
+// ---- purging paths from history ----
+
+fn paths_of(r: &Repo, snap: &Hash) -> Vec<String> {
+    r.manifest_of(snap)
+        .unwrap()
+        .entries()
+        .iter()
+        .map(|e| e.path.clone())
+        .collect()
+}
+
+fn no_protect() -> HashSet<Hash> {
+    HashSet::new()
+}
+
+/// v1 has no `dir`, v2 adds it, v3 removed it again locally.
+fn purge_fixture(r: &mut Repo) -> (ProjectId, Manifest, [Hash; 3]) {
+    let p = r.create_project("album").unwrap();
+    let m1 = manifest(r, &[("a.txt", b"alpha"), ("c.txt", b"gamma")]);
+    let m2 = manifest(
+        r,
+        &[
+            ("a.txt", b"alpha"),
+            ("c.txt", b"gamma"),
+            ("dir/b.wav", b"SECRET-b"),
+            ("dir/sub/d.wav", b"SECRET-d"),
+        ],
+    );
+    let m3 = manifest(
+        r,
+        &[("a.txt", b"alpha"), ("c.txt", b"gamma"), ("e.txt", b"echo")],
+    );
+    let v1 = r.commit(p, MAIN_LINE, &m1, "Alex", "one").unwrap();
+    let v2 = r.commit(p, MAIN_LINE, &m2, "Alex", "two").unwrap();
+    let v3 = r.commit(p, MAIN_LINE, &m3, "Alex", "three").unwrap();
+    (p, m2, [v1, v2, v3])
+}
+
+#[test]
+fn purge_erases_paths_from_every_version_and_frees_only_their_files() {
+    let (_d, mut r) = repo();
+    let (p, m2, [v1, v2, v3]) = purge_fixture(&mut r);
+    let secret = manifest_chunks(&r, &m2, "dir/b.wav");
+    let secret2 = manifest_chunks(&r, &m2, "dir/sub/d.wav");
+    let m3_chunks: HashSet<Hash> = r
+        .manifest_of(&v3)
+        .unwrap()
+        .entries()
+        .iter()
+        .flat_map(|e| e.chunks.clone())
+        .collect();
+
+    let plan = r.plan_purge(p, &["dir".into()], &no_protect()).unwrap();
+    assert_eq!(plan.files_matched, 2);
+    assert_eq!(plan.versions_containing, 1, "only v2 had them");
+    assert_eq!(
+        plan.versions_rewritten, 2,
+        "v2, and v3 built on it; v1 is untouched"
+    );
+    assert_eq!(plan.lines_updated, 1);
+    assert_eq!(plan.versions_removed, 2);
+    assert!(plan.bytes_freed > 0 && plan.held_by_projects.is_empty());
+    // A dry run changes nothing.
+    assert_eq!(r.line_head(p, MAIN_LINE).unwrap(), Some(v3));
+    assert!(secret.iter().all(|c| r.blobs().has(c).unwrap()));
+
+    let (done_plan, done) = r
+        .purge(p, &["dir/".into()], &no_protect(), Duration::ZERO)
+        .unwrap();
+    // The plan was exactly what happened.
+    assert_eq!(done_plan.versions_rewritten, plan.versions_rewritten);
+    assert_eq!(done.objects_removed, plan.objects_freed);
+    assert_eq!(done.bytes_freed, plan.bytes_freed);
+
+    let head = r.line_head(p, MAIN_LINE).unwrap().unwrap();
+    assert_ne!(head, v3, "history was rewritten");
+    let hist = r.log(p, MAIN_LINE).unwrap();
+    assert_eq!(hist.len(), 3, "still three versions, same messages");
+    let msgs: Vec<_> = hist.iter().map(|s| s.snapshot.message.clone()).collect();
+    assert_eq!(msgs, ["three", "two", "one"]);
+    assert_eq!(
+        hist[2].id, v1,
+        "a version that never had the files keeps its id"
+    );
+    for s in &hist {
+        assert!(
+            paths_of(&r, &s.id).iter().all(|p| !p.starts_with("dir/")),
+            "{:?}",
+            s.id
+        );
+    }
+    assert_eq!(paths_of(&r, &head), ["a.txt", "c.txt", "e.txt"]);
+    // The parent chain is intact.
+    assert_eq!(hist[0].snapshot.parents, vec![hist[1].id]);
+    assert_eq!(hist[1].snapshot.parents, vec![v1]);
+    // The old ids are gone but still recognised.
+    assert!(r.snapshot(&v2).is_err() && r.snapshot(&v3).is_err());
+    assert_eq!(r.resolve_alias(v3).unwrap(), head);
+    assert_eq!(r.resolve_alias(v2).unwrap(), hist[1].id);
+    // The purged files are off the disk; everything else is still whole.
+    assert!(secret
+        .iter()
+        .chain(&secret2)
+        .all(|c| !r.blobs().has(c).unwrap()));
+    assert!(m3_chunks.iter().all(|c| r.blobs().has(c).unwrap()));
+    assert!(
+        gc_plan(&r, Duration::ZERO).unwrap().garbage.is_empty(),
+        "nothing left to collect"
+    );
+    assert_eq!(done.unreferenced_files.len(), 2);
+    // The new versions are signed by this node.
+    assert_eq!(r.signatures_of(&head).unwrap().len(), 1);
+}
+
+#[test]
+fn purge_matches_whole_path_components_only() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    let m = manifest(
+        &r,
+        &[
+            ("dir/x.txt", b"1"),
+            ("dir2/y.txt", b"2"),
+            ("directory.txt", b"3"),
+            ("dir.txt", b"4"),
+        ],
+    );
+    r.commit(p, MAIN_LINE, &m, "Alex", "v").unwrap();
+    r.purge(p, &["dir".into()], &no_protect(), Duration::ZERO)
+        .unwrap();
+    let head = r.line_head(p, MAIN_LINE).unwrap().unwrap();
+    assert_eq!(
+        paths_of(&r, &head),
+        ["dir.txt", "dir2/y.txt", "directory.txt"]
+    );
+    // A single file works the same way.
+    r.purge(p, &["dir.txt".into()], &no_protect(), Duration::ZERO)
+        .unwrap();
+    let head = r.line_head(p, MAIN_LINE).unwrap().unwrap();
+    assert_eq!(paths_of(&r, &head), ["dir2/y.txt", "directory.txt"]);
+}
+
+#[test]
+fn purge_rejects_bad_input_and_does_nothing_when_nothing_matches() {
+    let (_d, mut r) = repo();
+    let (p, _, [_, _, v3]) = purge_fixture(&mut r);
+    for bad in ["", "/", "  ", "../x", "a/../b"] {
+        assert!(
+            matches!(
+                r.purge(p, &[bad.into()], &no_protect(), Duration::ZERO),
+                Err(RepoError::Invalid(_))
+            ),
+            "{bad:?}"
+        );
+    }
+    assert!(r.purge(p, &[], &no_protect(), Duration::ZERO).is_err());
+    assert!(matches!(
+        r.purge(p, &["nope".into()], &no_protect(), Duration::ZERO),
+        Err(RepoError::NotFound(_))
+    ));
+    assert!(r
+        .plan_purge(p, &["nope".into()], &no_protect())
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        r.line_head(p, MAIN_LINE).unwrap(),
+        Some(v3),
+        "nothing changed"
+    );
+}
+
+#[test]
+fn purge_leaves_a_fork_alone_and_says_who_still_holds_the_files() {
+    let (_d, mut r) = repo();
+    let (p, m2, [_, v2, _]) = purge_fixture(&mut r);
+    let secret = manifest_chunks(&r, &m2, "dir/b.wav");
+    let fork = r.fork_project(p, &v2.to_hex(), "album-fork").unwrap();
+    let fork_head = r.line_head(fork, MAIN_LINE).unwrap().unwrap();
+
+    let plan = r.plan_purge(p, &["dir".into()], &no_protect()).unwrap();
+    assert_eq!(plan.held_by_projects, ["album-fork"]);
+    // Only the origin's own old version objects can go; the fork still reaches the files.
+    assert!(plan.bytes_freed < 1000);
+    r.purge(p, &["dir".into()], &no_protect(), Duration::ZERO)
+        .unwrap();
+
+    // The origin lost them; the fork is whole, with the same ids and the files.
+    assert_eq!(r.line_head(fork, MAIN_LINE).unwrap(), Some(fork_head));
+    assert!(paths_of(&r, &fork_head).contains(&"dir/b.wav".to_string()));
+    assert_eq!(r.log(fork, MAIN_LINE).unwrap().len(), 2);
+    assert!(secret.iter().all(|c| r.blobs().has(c).unwrap()));
+    let head = r.line_head(p, MAIN_LINE).unwrap().unwrap();
+    assert!(!paths_of(&r, &head).iter().any(|x| x.starts_with("dir/")));
+    // Purging the fork too finally frees them.
+    let (_, done) = r
+        .purge(fork, &["dir".into()], &no_protect(), Duration::ZERO)
+        .unwrap();
+    assert!(done.bytes_freed > 0);
+    assert!(secret.iter().all(|c| !r.blobs().has(c).unwrap()));
+}
+
+#[test]
+fn purge_never_rewrites_a_mirrored_line() {
+    let (_d, mut r) = repo();
+    let (p, _, [_, v2, _]) = purge_fixture(&mut r);
+    r.fork_line(p, &v2.to_hex(), "bob-mirror").unwrap();
+    r.conn
+        .execute(
+            "UPDATE lines SET remote_peer = 'abc' WHERE name = 'bob-mirror'",
+            [],
+        )
+        .unwrap();
+    let plan = r.plan_purge(p, &["dir".into()], &no_protect()).unwrap();
+    assert_eq!(plan.held_by_mirror_lines, ["bob-mirror"]);
+    r.purge(p, &["dir".into()], &no_protect(), Duration::ZERO)
+        .unwrap();
+    assert_eq!(
+        r.line_head(p, "bob-mirror").unwrap(),
+        Some(v2),
+        "mirror untouched"
+    );
+    assert!(paths_of(&r, &v2).contains(&"dir/b.wav".to_string()));
+    assert!(
+        r.snapshot(&v2).is_ok(),
+        "its history is kept for the mirror"
+    );
+}
+
+#[test]
+fn purge_rewrites_every_line_and_merge_parents() {
+    let (_d, mut r) = repo();
+    let (p, _, [v1, _, _]) = purge_fixture(&mut r);
+    r.fork_line(p, &v1.to_hex(), "side").unwrap();
+    let ms = manifest(
+        &r,
+        &[
+            ("a.txt", b"alpha"),
+            ("c.txt", b"gamma"),
+            ("dir/z.wav", b"SECRET-z"),
+        ],
+    );
+    let side = r.commit(p, "side", &ms, "Alex", "side work").unwrap();
+    let mm = manifest(
+        &r,
+        &[
+            ("a.txt", b"alpha"),
+            ("dir/z.wav", b"SECRET-z"),
+            ("e.txt", b"echo"),
+        ],
+    );
+    let merged = r
+        .commit_merge(p, MAIN_LINE, side, &mm, "Alex", "merge")
+        .unwrap();
+
+    let plan = r.plan_purge(p, &["dir".into()], &no_protect()).unwrap();
+    assert_eq!(plan.lines_updated, 2);
+    r.purge(p, &["dir".into()], &no_protect(), Duration::ZERO)
+        .unwrap();
+    let head = r.line_head(p, MAIN_LINE).unwrap().unwrap();
+    let side_head = r.line_head(p, "side").unwrap().unwrap();
+    assert_ne!(head, merged);
+    assert_ne!(side_head, side);
+    let info = r.snapshot(&head).unwrap();
+    assert_eq!(info.snapshot.parents.len(), 2, "still a merge");
+    assert!(info.snapshot.parents.contains(&side_head));
+    for s in [&head, &side_head] {
+        assert!(!paths_of(&r, s).iter().any(|x| x.starts_with("dir/")));
+    }
+    assert!(gc_plan(&r, Duration::ZERO).unwrap().garbage.is_empty());
+}
+
+#[test]
+fn purge_keeps_protected_and_recent_objects() {
+    let (_d, mut r) = repo();
+    let (p, m2, _) = purge_fixture(&mut r);
+    let staged = manifest_chunks(&r, &m2, "dir/b.wav");
+    let other = manifest_chunks(&r, &m2, "dir/sub/d.wav");
+    let (plan, done) = r
+        .purge(p, &["dir".into()], &staged, Duration::ZERO)
+        .unwrap();
+    assert!(
+        staged.iter().all(|c| r.blobs().has(c).unwrap()),
+        "staged upload chunks stay"
+    );
+    assert!(other.iter().all(|c| !r.blobs().has(c).unwrap()));
+    assert!(done.objects_removed > 0 && plan.objects_freed == done.objects_removed);
+
+    let (_d2, mut r2) = repo();
+    let (p2, m, _) = purge_fixture(&mut r2);
+    let recent = manifest_chunks(&r2, &m, "dir/b.wav");
+    let (_, done) = r2
+        .purge(
+            p2,
+            &["dir".into()],
+            &no_protect(),
+            Duration::from_secs(3600),
+        )
+        .unwrap();
+    assert_eq!(done.objects_removed, 0);
+    assert!(done.too_young > 0);
+    assert!(
+        recent.iter().all(|c| r2.blobs().has(c).unwrap()),
+        "young files wait for gc"
+    );
+}
+
+#[test]
+fn purge_keeps_a_chunk_that_a_kept_file_shares() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    // The same bytes under two names: purging one must not break the other.
+    let m = manifest(
+        &r,
+        &[
+            ("keep/same.wav", b"identical bytes"),
+            ("drop/same.wav", b"identical bytes"),
+        ],
+    );
+    r.commit(p, MAIN_LINE, &m, "Alex", "v").unwrap();
+    let shared = manifest_chunks(&r, &m, "drop/same.wav");
+    r.purge(p, &["drop".into()], &no_protect(), Duration::ZERO)
+        .unwrap();
+    assert!(shared.iter().all(|c| r.blobs().has(c).unwrap()));
+    let head = r.line_head(p, MAIN_LINE).unwrap().unwrap();
+    assert_eq!(paths_of(&r, &head), ["keep/same.wav"]);
+}
+
+#[test]
+fn remove_paths_makes_a_new_version_and_keeps_the_old_ones() {
+    let (_d, mut r) = repo();
+    let (p, _, [_, v2, _]) = purge_fixture(&mut r);
+    // The latest version has no `dir`, so there is nothing to remove there.
+    assert!(matches!(
+        r.remove_paths(p, MAIN_LINE, &["dir".into()], "Alex", "x"),
+        Err(RepoError::NotFound(_))
+    ));
+    // Removing from the latest version adds a version; every older one still has its files.
+    let v4 = r
+        .remove_paths(p, MAIN_LINE, &["e.txt".into()], "Alex", "Removed e.txt")
+        .unwrap();
+    assert_eq!(r.line_head(p, MAIN_LINE).unwrap(), Some(v4));
+    assert_eq!(paths_of(&r, &v4), ["a.txt", "c.txt"]);
+    assert_eq!(r.log(p, MAIN_LINE).unwrap().len(), 4);
+    assert!(paths_of(&r, &v2).contains(&"dir/b.wav".to_string()));
+    assert!(r
+        .remove_paths(p, "nope", &["a.txt".into()], "Alex", "x")
+        .is_err());
+}

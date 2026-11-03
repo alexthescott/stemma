@@ -112,6 +112,33 @@ pub fn execute(repo: &mut Repo, plan: &PrunePlan) -> Result<usize, Box<dyn std::
     Ok(removed)
 }
 
+/// Removes every derived preview of the given file contents (thumbnails, waveforms, proxies) and
+/// forgets their DB rows. Used after a purge so nothing derived from erased files lingers.
+/// Returns how many files were removed.
+pub fn remove_contents(
+    dir: &Path,
+    repo: &mut Repo,
+    contents: &std::collections::HashSet<Hash>,
+) -> Result<usize, Box<dyn std::error::Error>> {
+    let mut removed = 0;
+    for e in scan(dir)
+        .into_iter()
+        .filter(|e| contents.contains(&e.content))
+    {
+        match fs::remove_file(&e.path) {
+            Ok(()) => removed += 1,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err.into()),
+        }
+    }
+    for c in contents {
+        for kind in super::KINDS {
+            repo.preview_clear(c, kind)?;
+        }
+    }
+    Ok(removed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -798,6 +798,8 @@ pub async fn summary(
         "modified": p.diff.modified.len(),
         "unchanged": p.diff.unchanged,
         "removed": p.diff.removed.len(),
+        // Every removed path (capped), so a client can offer to erase them from history too.
+        "removed_paths": p.diff.removed.iter().take(20_000).collect::<Vec<_>>(),
         "examples": {
             "added": examples(&p.diff.added),
             "modified": examples(&p.diff.modified),
@@ -891,6 +893,11 @@ pub async fn commit(
             // Access may have changed since the upload began.
             let pid = r.require(&up2.project, uid, role, Access::Editor)?;
             let head = r.line_head(pid, &up2.line)?;
+            // A version the client remembers may have been rewritten by a purge since.
+            let expected = match expected {
+                Some(Some(h)) => Some(Some(r.resolve_alias(h)?)),
+                other => other,
+            };
             // Work out what the upload is based on, and whether it changes anything, before
             // touching any line. A branch is only created once there is something to save.
             let mut based_on = head;

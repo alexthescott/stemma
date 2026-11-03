@@ -10,6 +10,8 @@ mod delete;
 mod gc;
 pub(crate) mod merge;
 mod peers;
+mod purge;
+pub use purge::PurgePlan;
 mod remote;
 mod sigs;
 mod tokens;

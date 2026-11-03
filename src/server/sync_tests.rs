@@ -921,3 +921,47 @@ async fn an_unchanged_device_behind_the_line_branches_nothing() {
     );
     assert_eq!(a.head(&e.app, "album", "main").await.unwrap(), v2);
 }
+
+#[tokio::test]
+async fn a_computer_that_remembers_a_purged_version_still_syncs_cleanly() {
+    let e = env_with(|r| commit_samples(r, "album", &sample_files()));
+    let a = As::admin_of(&e).await;
+    let v1 = a.head(&e.app, "album", "main").await.unwrap();
+    // The laptop opens an upload based on v1...
+    let (laptop, created) = a.session(&e.app, "album", json!({})).await;
+    assert_eq!(created["head"], v1.as_str());
+    a.put(&e.app, &laptop, "laptop.txt", b"from the laptop")
+        .await;
+
+    // ...and meanwhile a file is erased from history, which gives every version a new id.
+    let r = a
+        .post(
+            &e.app,
+            "/api/projects/album/purge",
+            json!({"paths": ["notes.txt"], "confirm": "album"}),
+        )
+        .await;
+    assert_eq!(
+        r.status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+    let v1_new = a.head(&e.app, "album", "main").await.unwrap();
+    assert_ne!(v1, v1_new);
+
+    // Its base is the old id. It is recognised as "the line as I saw it", not as a conflict.
+    let r = a
+        .commit(&e.app, &laptop, json!({"mode": "merge", "base": v1}))
+        .await;
+    assert_eq!(
+        r.status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+    assert_eq!(r.json()["branched"], false);
+    let paths = a.paths(&e.app, "album", "main").await;
+    assert!(paths.contains(&"laptop.txt".to_owned()));
+    assert!(!paths.contains(&"notes.txt".to_owned()), "stays erased");
+}

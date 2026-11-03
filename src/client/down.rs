@@ -532,6 +532,7 @@ pub fn pull_once(link: &mut Link, cfg: &Path, quiet: bool) -> Result<Report, Str
     let id = link_id(&link.dir);
     let _lock = lock_link(cfg, &id)?;
     let (http, detail, _) = connect(link, cfg)?;
+    super::sync::follow_purges(&http, link);
 
     let head = detail["lines"].as_array().and_then(|a| {
         a.iter()

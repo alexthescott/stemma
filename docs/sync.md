@@ -115,6 +115,7 @@ conflict.
 | A line you own has the name of an incoming mirror | the pull stops; rename yours |
 | Peer deletes a line | the mirror stays here (not yet pruned) |
 | `stemma gc` | counts every snapshot, mirrors included, as reachable |
+| You `purge` paths from a project's history | its versions get new ids. Forks, mirrored lines and other nodes keep their old copies (and the files); nothing is pushed or pulled to erase them. How a peer's next pull treats the rewritten ids has not been tested |
 
 ## Not done
 

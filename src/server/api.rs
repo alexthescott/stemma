@@ -114,6 +114,145 @@ pub async fn delete_project(
     })))
 }
 
+#[derive(Deserialize)]
+pub struct RemoveBody {
+    line: String,
+    paths: Vec<String>,
+    message: Option<String>,
+}
+
+/// Saves a new version of `line` without the given files or folders. Older versions keep them
+/// (use `purge_history` to erase those too). Needs editor access.
+pub async fn remove_paths(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+    Json(body): Json<RemoveBody>,
+) -> ApiResult<Json<Value>> {
+    if body.paths.is_empty() || body.paths.len() > 20_000 {
+        return Err(ApiError::bad_request("give between 1 and 20000 paths"));
+    }
+    let message = body
+        .message
+        .map(|m| m.trim().to_owned())
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| {
+            if body.paths.len() == 1 {
+                format!("Removed {}", body.paths[0])
+            } else {
+                format!("Removed {} items", body.paths.len())
+            }
+        });
+    if message.len() > 10_000 {
+        return Err(ApiError::bad_request("message is too long"));
+    }
+    let id = state
+        .with_repo(move |r| {
+            let pid = r.require(&project, sess.user_id, sess.role, Access::Editor)?;
+            r.remove_paths(pid, &body.line, &body.paths, &sess.name, &message)
+        })
+        .await?;
+    Ok(Json(json!({ "snapshot": hex(&id) })))
+}
+
+#[derive(Deserialize)]
+pub struct PurgeBody {
+    paths: Vec<String>,
+    /// Look but don't touch: say what would happen.
+    #[serde(default)]
+    dry_run: bool,
+    /// The project's name, required to actually purge.
+    confirm: Option<String>,
+}
+
+/// Erases files or folders from every version of a project, permanently (see `repo::purge`).
+/// Owner (or admin) only. With `dry_run` it only reports; otherwise the caller must repeat the
+/// project's name. Other projects, mirrored lines and peers are never touched; the response says
+/// which of them still hold the files.
+pub async fn purge_history(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+    Json(body): Json<PurgeBody>,
+) -> ApiResult<Json<Value>> {
+    if body.paths.is_empty() || body.paths.len() > 20_000 {
+        return Err(ApiError::bad_request("give between 1 and 20000 paths"));
+    }
+    let protect = state.0.uploads.staged_chunks();
+    let previews_dir = state.0.previews_dir.clone();
+    let out = state
+        .with_repo(move |r| {
+            let pid = r.require(&project, sess.user_id, sess.role, Access::Owner)?;
+            let visible: std::collections::HashSet<String> = r
+                .projects_for(sess.user_id, sess.role)?
+                .into_iter()
+                .map(|(p, _)| p.name)
+                .collect();
+            let describe = |plan: &crate::repo::PurgePlan| {
+                json!({
+                    "files_matched": plan.files_matched,
+                    "bytes_matched": plan.bytes_matched,
+                    "versions_containing": plan.versions_containing,
+                    "versions_rewritten": plan.versions_rewritten,
+                    "versions_removed": plan.versions_removed,
+                    "lines_updated": plan.lines_updated,
+                    "live_in_lines": plan.live_in_lines,
+                    "bytes_freed": plan.bytes_freed,
+                    "objects_freed": plan.objects_freed,
+                    "held_by_projects": plan.held_by_projects.iter().filter(|n| visible.contains(*n)).collect::<Vec<_>>(),
+                    "held_by_other_projects": plan.held_by_projects.len(),
+                    "held_by_mirror_lines": plan.held_by_mirror_lines,
+                })
+            };
+            if body.dry_run {
+                let plan = r.plan_purge(pid, &body.paths, &protect)?;
+                return Ok(json!({ "dry_run": true, "plan": describe(&plan) }));
+            }
+            if body.confirm.as_deref() != Some(project.as_str()) {
+                return Err(crate::repo::RepoError::Invalid(
+                    "type the project's name to confirm erasing these files from its history".into(),
+                ));
+            }
+            let (plan, done) = r.purge(pid, &body.paths, &protect, RECLAIM_GRACE)?;
+            let gone: std::collections::HashSet<_> = done.unreferenced_files.iter().copied().collect();
+            let _ = crate::preview::prune::remove_contents(&previews_dir, r, &gone);
+            Ok(json!({
+                "dry_run": false,
+                "plan": describe(&plan),
+                "objects_removed": done.objects_removed,
+                "bytes_freed": done.bytes_freed,
+                "files_left_for_gc": done.too_young,
+            }))
+        })
+        .await?;
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+pub struct AliasParams {
+    id: String,
+}
+
+/// Where a version a computer remembers ended up after a purge rewrote history: the same id if
+/// it was never rewritten, else the replacement. Needs only viewer access.
+pub async fn snapshot_alias(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+    Query(q): Query<AliasParams>,
+) -> ApiResult<Json<Value>> {
+    let id: Hash =
+        q.id.parse()
+            .map_err(|_| ApiError::bad_request("id must be a full snapshot id"))?;
+    let now = state
+        .with_repo(move |r| {
+            r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
+            r.resolve_alias(id)
+        })
+        .await?;
+    Ok(Json(json!({ "id": hex(&now) })))
+}
+
 /// Archive: hide the project and make it read-only, keeping all of its history and files.
 pub async fn archive_project(
     State(state): State<AppState>,

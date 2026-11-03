@@ -1024,3 +1024,161 @@ async fn archiving_hides_a_project_keeps_it_and_can_be_undone_or_made_permanent(
     let archived = status_json(&w, "olga", "/api/archived-projects").await;
     assert!(archived["projects"].as_array().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn purging_history_is_owner_only_confirmed_and_previewable() {
+    let w = world().await;
+    let uri = "/api/projects/shared/purge";
+    let purge = |name: &'static str, body: Value| {
+        let w = &w;
+        async move {
+            let (tok, csrf) = who(w, name);
+            send(
+                &w.e.app,
+                Method::POST,
+                uri,
+                Req {
+                    cookie: Some(tok),
+                    csrf: Some(csrf),
+                    json: Some(body),
+                    ..Default::default()
+                },
+            )
+            .await
+        }
+    };
+    let latest = |who: &'static str| {
+        let w = &w;
+        async move {
+            status_json(w, who, "/api/projects/shared/log").await["snapshots"][0]["id"].clone()
+        }
+    };
+    let before = latest("olga").await;
+
+    // Not an owner: refused, and nothing happens. A stranger can't even tell it exists.
+    assert_eq!(
+        purge("eddie", json!({"paths": ["notes.txt"], "dry_run": true}))
+            .await
+            .status,
+        DENIED
+    );
+    assert_eq!(
+        purge("vera", json!({"paths": ["notes.txt"], "dry_run": true}))
+            .await
+            .status,
+        DENIED
+    );
+    assert_eq!(
+        purge("sam", json!({"paths": ["notes.txt"], "dry_run": true}))
+            .await
+            .status,
+        NO
+    );
+    // Bad requests.
+    assert_eq!(
+        purge("olga", json!({"paths": []})).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        purge("olga", json!({"paths": ["../x"], "dry_run": true}))
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+
+    // A dry run reports and changes nothing; it says the file is live in main.
+    let r = purge("olga", json!({"paths": ["notes.txt"], "dry_run": true})).await;
+    assert_eq!(r.status, OK, "{}", String::from_utf8_lossy(&r.body));
+    assert_eq!(r.json()["plan"]["files_matched"], 1);
+    assert_eq!(r.json()["plan"]["live_in_lines"][0], "main");
+    assert_eq!(latest("olga").await, before);
+
+    // The real thing needs the project's name.
+    for confirm in [json!(null), json!("wrong"), json!("Shared")] {
+        let r = purge("olga", json!({"paths": ["notes.txt"], "confirm": confirm})).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{confirm}");
+    }
+    assert_eq!(latest("olga").await, before);
+    // No match is a clean 404, not a no-op rewrite.
+    let r = purge("olga", json!({"paths": ["nope.txt"], "confirm": "shared"})).await;
+    assert_eq!(r.status, NO);
+
+    let r = purge("olga", json!({"paths": ["notes.txt"], "confirm": "shared"})).await;
+    assert_eq!(r.status, OK, "{}", String::from_utf8_lossy(&r.body));
+    assert_eq!(r.json()["dry_run"], false);
+    assert_ne!(latest("olga").await, before, "history was rewritten");
+    let tree = status_json(&w, "vera", "/api/projects/shared/tree").await;
+    assert!(tree["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|e| e["path"] != "notes.txt"));
+    // The old id still leads somewhere: a client that remembers it can be told where it went.
+    let alias = status_json(
+        &w,
+        "vera",
+        &format!("/api/projects/shared/alias?id={}", before.as_str().unwrap()),
+    )
+    .await;
+    assert_eq!(alias["id"], latest("olga").await);
+    // The other project is untouched.
+    assert_eq!(
+        status(&w, "admin", Method::GET, "/api/projects/secret/log", None).await,
+        OK
+    );
+}
+
+#[tokio::test]
+async fn removing_a_path_needs_editor_access_and_keeps_old_versions() {
+    let w = world().await;
+    let remove = |name: &'static str, body: Value| {
+        let w = &w;
+        async move {
+            let (tok, csrf) = who(w, name);
+            send(
+                &w.e.app,
+                Method::POST,
+                "/api/projects/shared/remove",
+                Req {
+                    cookie: Some(tok),
+                    csrf: Some(csrf),
+                    json: Some(body),
+                    ..Default::default()
+                },
+            )
+            .await
+        }
+    };
+    let body = json!({"line": "main", "paths": ["dir"]});
+    assert_eq!(remove("vera", body.clone()).await.status, DENIED);
+    assert_eq!(remove("sam", body.clone()).await.status, NO);
+    assert_eq!(
+        remove("eddie", json!({"line": "main", "paths": ["nope"]}))
+            .await
+            .status,
+        NO,
+        "nothing matches"
+    );
+    let before = status_json(&w, "olga", "/api/projects/shared/log").await["snapshots"]
+        .as_array()
+        .unwrap()
+        .len();
+    let r = remove("eddie", body).await;
+    assert_eq!(r.status, OK, "{}", String::from_utf8_lossy(&r.body));
+    let snaps = status_json(&w, "olga", "/api/projects/shared/log").await["snapshots"].clone();
+    assert_eq!(snaps.as_array().unwrap().len(), before + 1);
+    let tree = status_json(&w, "vera", "/api/projects/shared/tree").await;
+    assert!(tree["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|e| !e["path"].as_str().unwrap().starts_with("dir/")));
+    // The previous version still has it.
+    let old = snaps[1]["id"].as_str().unwrap();
+    let tree = status_json(&w, "vera", &format!("/api/projects/shared/tree?ref={old}")).await;
+    assert!(tree["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["path"].as_str().unwrap().starts_with("dir/")));
+}

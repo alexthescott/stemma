@@ -6,6 +6,7 @@ import { loadThumbnail } from './previews.js';
 import { openUploadDialog, setUploadContext } from './upload.js';
 import { openShareDialog } from './share.js';
 import { openMergeDialog } from './merge.js';
+import { openRemoveDialog } from './remove.js';
 import { peerBanner, remoteOf, syncNowButton } from './peers.js';
 
 export function hashFor(project, { line, snap, path } = {}) {
@@ -76,6 +77,12 @@ export async function projectView(root, name, params, me) {
   const canMerge = !onMirror && (detail.access === 'owner' || (detail.access === 'editor' && line === me)) && lineNames.length > 1;
   setUploadContext(canEdit ? { project: name, ...upload, onDone } : null);
 
+  // Removing a path saves a version on this line, so it needs a line you may write to, at its latest
+  // version. Erasing it from history as well is owner-only.
+  const canRemove = !snapParam && !onMirror && !!head
+    && (detail.access === 'owner' || (detail.access === 'editor' && line === me));
+  const removal = canRemove ? { project: name, line, canErase: detail.access === 'owner', onDone } : null;
+
   const syncBtn = await syncNowButton(name, detail, () => onDone());
   const banner = peerBanner({ project: name, detail, line, lineNames, me, onDone });
   clear(root);
@@ -83,7 +90,7 @@ export async function projectView(root, name, params, me) {
     windowBox(`Library \u25b8 ${name}`, header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge, syncBtn), 'head-win'),
     ...(banner ? [banner] : []), // append(null) would print the text "null"
     h('div', { class: 'project-layout' },
-      h('div', { class: 'main-col' }, ...browserWindows(name, tree, ref, params.path || '', snapParam, line, go, canEdit)),
+      h('div', { class: 'main-col' }, ...browserWindows(name, tree, ref, params.path || '', snapParam, line, go, canEdit, removal)),
       windowBox(`History \u00b7 ${line}`, historyPanel(name, log.snapshots, headsAt, currentSnap, snapParam, go, canEdit, onMirror), 'history')),
   );
 }
@@ -142,7 +149,7 @@ function moreMenu(items) {
   return menu;
 }
 
-function browserWindows(name, tree, ref, path, snapParam, line, go, canEdit) {
+function browserWindows(name, tree, ref, path, snapParam, line, go, canEdit, removal) {
   if (!tree) return [windowBox('Files', h('div', { class: 'empty' }, h('p', null, 'No versions yet.'), h('p', { class: 'muted' }, canEdit ? 'Drop a folder, files or a .zip anywhere on this page, or use "Upload new version". From a terminal: stemma snapshot <project> --dir <folder> -m "message"' : 'Nothing has been saved to this project yet.')))];
 
   const file = tree.entries.find((e) => e.path === path);
@@ -159,6 +166,13 @@ function browserWindows(name, tree, ref, path, snapParam, line, go, canEdit) {
   }
 
   const out = [crumbs];
+  // Remove the folder you are in, or the file you are looking at (never the root).
+  const target = file ? file.path : dir;
+  if (removal && target) {
+    out.push(h('div', { class: 'row end' },
+      h('button', { class: 'button small danger', onclick: () => openRemoveDialog({ ...removal, path: target, isDir: !file }) },
+        file ? 'Remove this file\u2026' : 'Remove this folder\u2026')));
+  }
   if (snapParam) out.push(h('p', { class: 'badge note' }, `Viewing snapshot ${shortId(tree.snapshot)}`, ' ', h('a', { href: hashFor(name, { line }) }, 'back to latest on this line')));
 
   const { dirs, files } = listDir(tree.entries, dir);

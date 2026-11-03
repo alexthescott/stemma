@@ -55,6 +55,7 @@ struct Inner {
     manifests: Mutex<Vec<(Hash, Arc<Manifest>)>>,
     uploads: upload::Uploads,
     tmp_dir: std::path::PathBuf,
+    previews_dir: std::path::PathBuf,
     /// This node's identity for talking to other nodes.
     node: crate::peer::identity::NodeKey,
     node_name: String,
@@ -91,6 +92,7 @@ impl AppState {
             manifests: Mutex::new(Vec::new()),
             uploads: upload::Uploads::default(),
             tmp_dir: dd.tmp_dir(),
+            previews_dir: dd.previews_dir(),
             node: crate::peer::identity::NodeKey::load_or_create(dd.root(), &dd.tmp_dir())
                 .map_err(|e| RepoError::Invalid(e.to_string()))?,
             node_name: crate::client::default_device_name(),
@@ -242,6 +244,9 @@ pub fn router(state: AppState) -> Router {
             get(api::project_detail).delete(api::delete_project),
         )
         .route("/api/archived-projects", get(api::list_archived))
+        .route("/api/projects/{project}/purge", post(api::purge_history))
+        .route("/api/projects/{project}/remove", post(api::remove_paths))
+        .route("/api/projects/{project}/alias", get(api::snapshot_alias))
         .route(
             "/api/projects/{project}/archive",
             post(api::archive_project),

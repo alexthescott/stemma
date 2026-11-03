@@ -442,7 +442,14 @@ fn print_report(link: &links::Link, r: &sync::Report) {
 }
 
 /// Syncs the named link (folder or project), or every link if none is named.
-pub fn sync_links(target: Option<&str>, force: bool, down: bool, dir: &Path) -> CliResult {
+pub fn sync_links(
+    target: Option<&str>,
+    force: bool,
+    down: bool,
+    purge_removed: bool,
+    yes: bool,
+    dir: &Path,
+) -> CliResult {
     let mut all = links::load(dir)?;
     let picked: Vec<usize> = match target {
         Some(t) => {
@@ -484,6 +491,22 @@ pub fn sync_links(target: Option<&str>, force: bool, down: bool, dir: &Path) -> 
             Ok(report) => {
                 print_report(&all.links[i], &report);
                 links::save(dir, &all)?;
+                if purge_removed && !report.removed_paths.is_empty() {
+                    println!(
+                        "\nThe {} file(s) that sync just left out are still in older versions on the server.",
+                        report.removed
+                    );
+                    let link = &all.links[i];
+                    let outcome = sync::connect(link, dir)
+                        .map_err(Box::<dyn Error>::from)
+                        .and_then(|(http, _, _)| {
+                            run_purge(&http, &link.project, &report.removed_paths, yes)
+                        });
+                    if let Err(e) = outcome {
+                        failed += 1;
+                        eprintln!("error: {}: {e}", link.dir);
+                    }
+                }
             }
             Err(e) => {
                 failed += 1;
@@ -495,4 +518,118 @@ pub fn sync_links(target: Option<&str>, force: bool, down: bool, dir: &Path) -> 
         return Err(format!("{failed} of {} syncs failed", picked.len()).into());
     }
     Ok(())
+}
+
+/// `stemma purge <project> <path>...`: erase files or folders from every version of a project on
+/// the server, permanently. Shows what would happen unless `yes` is given.
+pub fn purge_history(
+    project: &str,
+    paths: &[String],
+    yes: bool,
+    url: Option<&str>,
+    dir: &Path,
+) -> CliResult {
+    let creds = creds::load(dir)?;
+    let (server, entry) = pick_server(&creds, url)?;
+    let http = Http::new(&server, Some(entry.token));
+    run_purge(&http, project, paths, yes)
+}
+
+/// Asks the server what a purge would do, prints it, and only performs it when `yes` is set.
+fn run_purge(http: &Http, project: &str, paths: &[String], yes: bool) -> CliResult {
+    let url = format!("/api/projects/{}/purge", enc(project));
+    let reply = http.post_json(&url, &json!({ "paths": paths, "dry_run": true }))?;
+    if reply.status == 401 {
+        return Err("not signed in; run: stemma login <server>".into());
+    }
+    if !reply.ok() {
+        return Err(reply.error_message().into());
+    }
+    let plan = &reply.body["plan"];
+    let n = |k: &str| plan[k].as_u64().unwrap_or(0);
+    if n("files_matched") == 0 {
+        println!("Nothing in {project:?}'s history matches those paths. Nothing to erase.");
+        return Ok(());
+    }
+    println!("Erasing from the history of {project:?}:");
+    println!(
+        "  {} file(s), {} in {} version(s); {} version(s) get new ids; {} line(s) move",
+        n("files_matched"),
+        human_bytes(n("bytes_matched")),
+        n("versions_containing"),
+        n("versions_rewritten"),
+        n("lines_updated"),
+    );
+    println!(
+        "  frees about {} on the server",
+        human_bytes(n("bytes_freed"))
+    );
+    let names = |k: &str| -> Vec<String> {
+        plan[k]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let live = names("live_in_lines");
+    if !live.is_empty() {
+        println!(
+            "  WARNING: still in the latest version of: {}. They will be erased there too.",
+            live.join(", ")
+        );
+    }
+    let projects = names("held_by_projects");
+    if n("held_by_other_projects") > 0 {
+        println!(
+            "  Kept on the server (not touched): other project(s) still hold copies{}",
+            if projects.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", projects.join(", "))
+            }
+        );
+    }
+    let mirrors = names("held_by_mirror_lines");
+    if !mirrors.is_empty() {
+        println!(
+            "  Kept (mirrored from other nodes, not touched): {}",
+            mirrors.join(", ")
+        );
+    }
+    println!("  Other computers or nodes that already copied these files keep their copies.");
+    if !yes {
+        println!("\ndry run: nothing erased. This can't be undone; add --yes to do it.");
+        return Ok(());
+    }
+    let done = http.post_json(
+        &url,
+        &json!({ "paths": paths, "dry_run": false, "confirm": project }),
+    )?;
+    if !done.ok() {
+        return Err(done.error_message().into());
+    }
+    println!(
+        "\nErased. Freed {} ({} object(s)).",
+        human_bytes(done.body["bytes_freed"].as_u64().unwrap_or(0)),
+        done.body["objects_removed"].as_u64().unwrap_or(0)
+    );
+    Ok(())
+}
+
+fn human_bytes(bytes: u64) -> String {
+    let mut v = bytes as f64;
+    for unit in ["B", "KB", "MB", "GB", "TB"] {
+        if v < 1024.0 || unit == "TB" {
+            return if unit == "B" {
+                format!("{bytes} B")
+            } else {
+                format!("{v:.1} {unit}")
+            };
+        }
+        v /= 1024.0;
+    }
+    unreachable!()
 }

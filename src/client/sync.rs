@@ -67,6 +67,8 @@ pub struct Report {
     pub added: u64,
     pub modified: u64,
     pub removed: u64,
+    /// The paths behind `removed` (the server caps the list; used by `--purge-removed`).
+    pub removed_paths: Vec<String>,
     pub unchanged: u64,
     pub warnings: Vec<String>,
 }
@@ -165,6 +167,7 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> Result<Report, 
     let _lock = lock_link(cfg, &id)?;
 
     let (http, detail, device) = connect(link, cfg)?;
+    follow_purges(&http, link);
     let project_url = format!("/api/projects/{}", enc(&link.project));
     let access = detail["access"].as_str().unwrap_or("");
     if access != "editor" && access != "owner" {
@@ -292,6 +295,7 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> Result<Report, 
     report.added = field_u64(&sum.body, "added");
     report.modified = field_u64(&sum.body, "modified");
     report.removed = field_u64(&sum.body, "removed");
+    report.removed_paths = strings(&sum.body, "removed_paths");
     report.unchanged = field_u64(&sum.body, "unchanged");
     if sum.body["can_commit"] != json!(true) {
         report.up_to_date = true;
@@ -353,6 +357,24 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> Result<Report, 
     link.last_synced_at = Some(super::now_secs());
     report.snapshot = snapshot;
     Ok(report)
+}
+
+/// A purge on the server rewrites versions and so changes their ids. If the version this folder
+/// last matched was one of them, move the memory to its replacement so the folder is not
+/// mistaken for out of date. Best effort: on any problem the old id is kept (and the server
+/// still recognises it when a commit names it as its base).
+pub(super) fn follow_purges(http: &Http, link: &mut Link) {
+    let Some(last) = link.last_synced.clone() else {
+        return;
+    };
+    let url = format!("/api/projects/{}/alias?id={last}", enc(&link.project));
+    if let Ok(r) = http.get(&url) {
+        if let Some(now) = r.ok().then(|| r.body["id"].as_str()).flatten() {
+            if now != last {
+                link.last_synced = Some(now.to_owned());
+            }
+        }
+    }
 }
 
 /// True when the line's head is not the version this folder last matched.

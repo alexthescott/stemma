@@ -163,6 +163,24 @@ CREATE TABLE snapshot_sigs (
     // v10: archiving. An archived project keeps all its history and objects but is hidden and
     // read-only everywhere until restored (NULL = active; otherwise the unix time it was archived).
     "ALTER TABLE projects ADD COLUMN archived_at INTEGER;",
+    // v11: purging paths from a project's history rewrites snapshots, which gives them new ids.
+    // `snapshot_aliases` remembers old -> new so a computer that last synced an old id is still
+    // recognised; `history_purges` is an audit log of what was erased and when.
+    r#"
+CREATE TABLE snapshot_aliases (
+    old_id TEXT PRIMARY KEY,
+    new_id TEXT NOT NULL
+);
+CREATE TABLE history_purges (
+    id                  INTEGER PRIMARY KEY,
+    project_name        TEXT NOT NULL,
+    at                  INTEGER NOT NULL,
+    paths               TEXT NOT NULL,
+    versions_rewritten  INTEGER NOT NULL,
+    objects_removed     INTEGER NOT NULL,
+    bytes_freed         INTEGER NOT NULL
+);
+"#,
 ];
 
 #[derive(Debug)]
