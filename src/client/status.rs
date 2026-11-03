@@ -3,9 +3,14 @@
 //! The model is built from plain inputs (a host probe and the saved links) so it can be tested
 //! without a clock, a server or a real store. Nothing here changes anything on disk.
 
-use super::links::Links;
+use super::down::Entry;
+use super::links::{link_id, Link, Links};
+use super::{creds, host, http::enc, http::Http, scan};
+use crate::ingest::IgnoreRules;
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::SystemTime;
 
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -36,8 +41,19 @@ pub enum FolderState {
     FolderMissing,
     /// Linked, but never synced.
     NeverSynced,
-    /// Last synced at the time recorded (remote and local checks come in the next step).
+    /// Last synced at the time recorded. With `--remote` this also means the folder matches the
+    /// server and has no local changes.
     Synced,
+    /// (`--remote`) Files here changed since the last sync; the server has not moved.
+    Pending,
+    /// (`--remote`) The server's line moved on; this folder has no local changes.
+    Behind,
+    /// (`--remote`) Both changed: local work and a newer server version.
+    Diverged,
+    /// (`--remote`) The server could not be reached.
+    Offline,
+    /// (`--remote`) Something else stopped the check (not signed in, no access, unreadable folder).
+    Error,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
@@ -53,6 +69,10 @@ pub struct FolderStatus {
     pub last_synced_at: Option<u64>,
     /// Seconds since the last sync, relative to the `now` the status was built with.
     pub age_secs: Option<u64>,
+    /// (`--remote`) Number of files added, edited or removed here since the last sync.
+    pub changes: Option<usize>,
+    /// (`--remote`) Why the state is `offline` or `error`.
+    pub detail: Option<String>,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
@@ -86,6 +106,8 @@ pub fn build(host: Host, links: &Links, now: u64, folder_exists: impl Fn(&Path) 
                     .map(|h| h[..h.len().min(12)].to_owned()),
                 last_synced_at: l.last_synced_at,
                 age_secs: l.last_synced_at.map(|t| now.saturating_sub(t)),
+                changes: None,
+                detail: None,
             }
         })
         .collect();
@@ -122,6 +144,126 @@ pub fn probe_host(data_dir: Option<&Path>, serving: impl Fn(&Path) -> Option<boo
     }
 }
 
+/// What the network and disk checks found for one folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoteCheck {
+    Checked {
+        /// The head of the folder's line on the server (`None`: the line does not exist yet).
+        head: Option<String>,
+        /// Files added, edited or removed here compared with the last synced version.
+        changes: usize,
+    },
+    Offline(String),
+    Error(String),
+}
+
+/// Files in `local` (path -> hash) that differ from `base`: new, edited or missing.
+pub fn count_changes(base: &[Entry], local: &BTreeMap<String, String>) -> usize {
+    let base: BTreeMap<&str, &str> = base
+        .iter()
+        .map(|e| (e.path.as_str(), e.hash.as_str()))
+        .collect();
+    let changed = local
+        .iter()
+        .filter(|(p, h)| base.get(p.as_str()).is_none_or(|b| b != &h.as_str()))
+        .count();
+    let missing = base.keys().filter(|p| !local.contains_key(**p)).count();
+    changed + missing
+}
+
+/// Turns a check into a state. `last` is the version this folder last matched.
+pub fn classify(last: &str, check: &RemoteCheck) -> (FolderState, Option<usize>, Option<String>) {
+    match check {
+        RemoteCheck::Offline(m) => (FolderState::Offline, None, Some(m.clone())),
+        RemoteCheck::Error(m) => (FolderState::Error, None, Some(m.clone())),
+        RemoteCheck::Checked { head, changes } => {
+            let moved = head.as_deref().is_some_and(|h| h != last);
+            let state = match (moved, *changes > 0) {
+                (false, false) => FolderState::Synced,
+                (false, true) => FolderState::Pending,
+                (true, false) => FolderState::Behind,
+                (true, true) => FolderState::Diverged,
+            };
+            (state, Some(*changes), None)
+        }
+    }
+}
+
+/// Folds checks into the status. `checks[i]` belongs to `status.folders[i]`; only folders that
+/// have synced before and still exist were checked, the rest stay as they are.
+pub fn apply_remote(status: &mut Status, links: &Links, checks: &[Option<RemoteCheck>]) {
+    for ((f, l), c) in status.folders.iter_mut().zip(&links.links).zip(checks) {
+        if let (Some(c), Some(last)) = (c, l.last_synced.as_deref()) {
+            let (state, changes, detail) = classify(last, c);
+            f.state = state;
+            f.changes = changes;
+            f.detail = detail;
+        }
+    }
+}
+
+/// Asks the server about one folder and scans it. Read-only: signs in with the saved token,
+/// fetches the line head and the last synced file list, hashes the folder (using the cache but
+/// never writing it) and compares.
+pub fn check_folder(link: &Link, last: &str, cfg: &Path) -> RemoteCheck {
+    use RemoteCheck::{Checked, Error, Offline};
+    let creds = match creds::load(cfg) {
+        Ok(c) => c,
+        Err(e) => return Error(e),
+    };
+    let Some(entry) = creds.servers.get(&link.server) else {
+        return Error(format!("not signed in; run: stemma login {}", link.server));
+    };
+    let server = match host::parse_server_url(&link.server) {
+        Ok(s) => s,
+        Err(e) => return Error(e),
+    };
+    if let Err(e) = host::check_transport(&server, false) {
+        return Error(e);
+    }
+    let http = Http::new(&server, Some(entry.token.clone()));
+    let detail = match http.get(&format!("/api/projects/{}", enc(&link.project))) {
+        Ok(r) => r,
+        Err(e) => return Offline(e),
+    };
+    match detail.status {
+        401 => {
+            return Error(format!(
+                "sign-in expired; run: stemma login {}",
+                link.server
+            ))
+        }
+        404 => return Error("the project no longer exists, or you lost access".into()),
+        _ if !detail.ok() => return Error(detail.error_message()),
+        _ => {}
+    }
+    let head = detail.body["lines"].as_array().and_then(|a| {
+        a.iter()
+            .find(|l| l["name"].as_str() == Some(link.line.as_str()))
+            .and_then(|l| l["head"].as_str().map(str::to_owned))
+    });
+    let base = match super::down::fetch_manifest(&http, &link.project, last) {
+        Ok(b) => b,
+        Err(e) => return Offline(e),
+    };
+    let id = link_id(&link.dir);
+    let started = SystemTime::now();
+    let local = scan::scan(Path::new(&link.dir), &IgnoreRules::default()).and_then(|sc| {
+        let mut cache = scan::load_cache(cfg, &id);
+        scan::hash_files(&sc.files, &mut cache, started, |_, _| {})
+    });
+    match local {
+        Ok(h) => {
+            let local: BTreeMap<String, String> = h.into_iter().map(|h| (h.rel, h.hash)).collect();
+            Checked {
+                head,
+                changes: count_changes(&base, &local),
+            }
+        }
+        Err(e) => Error(e),
+    }
+}
+
 /// "3 h ago", "12 min ago", "just now".
 pub fn ago(secs: u64) -> String {
     match secs {
@@ -154,6 +296,14 @@ pub fn render_text(s: &Status) -> String {
                 (Some(age), Some(v)) => format!("synced {} (version {v})", ago(age)),
                 _ => "synced".to_owned(),
             },
+            FolderState::Pending => format!("{} unsynced change(s); run: stemma sync", f.changes.unwrap_or(0)),
+            FolderState::Behind => "the server has newer work; run: stemma sync --down".to_owned(),
+            FolderState::Diverged => format!(
+                "diverged: {} local change(s) and newer work on the server; run: stemma sync, then merge in the web UI",
+                f.changes.unwrap_or(0)
+            ),
+            FolderState::Offline => format!("offline ({})", f.detail.as_deref().unwrap_or("unreachable")),
+            FolderState::Error => format!("error ({})", f.detail.as_deref().unwrap_or("unknown")),
         };
         out.push_str(&format!(
             "  {}\n    -> {:?} on {} (line {:?}): {state}\n",
@@ -164,10 +314,11 @@ pub fn render_text(s: &Status) -> String {
 }
 
 /// `stemma status [--json]`. `data_dir` is the store on this computer, if one is configured.
-/// Read-only: no network, nothing created or changed.
+/// Read-only: nothing is created or changed. Only `remote` uses the network.
 pub fn run(
     data_dir: Option<&Path>,
     json: bool,
+    remote: bool,
     config: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let host = probe_host(data_dir, crate::repo::DataDir::probe_serving);
@@ -175,7 +326,19 @@ pub fn run(
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let status = build(host, &links, now, |p| p.is_dir());
+    let mut status = build(host, &links, now, |p| p.is_dir());
+    if remote {
+        let checks: Vec<Option<RemoteCheck>> = status
+            .folders
+            .iter()
+            .zip(&links.links)
+            .map(|(f, l)| match (f.state, l.last_synced.as_deref()) {
+                (FolderState::Synced, Some(last)) => Some(check_folder(l, last, config)),
+                _ => None,
+            })
+            .collect();
+        apply_remote(&mut status, &links, &checks);
+    }
     if json {
         println!("{}", serde_json::to_string_pretty(&status)?);
     } else {
@@ -296,5 +459,102 @@ mod tests {
         let j = serde_json::to_value(&s).unwrap();
         assert_eq!(j["host"]["state"], "drive_missing");
         assert_eq!(j["folders"], serde_json::json!([]));
+    }
+
+    fn entry(p: &str, h: &str) -> Entry {
+        Entry {
+            path: p.into(),
+            size: 1,
+            hash: h.into(),
+            executable: false,
+        }
+    }
+
+    #[test]
+    fn counts_new_edited_and_missing_files() {
+        let base = [entry("a", "1"), entry("b", "2"), entry("c", "3")];
+        let local: BTreeMap<String, String> = [("a", "1"), ("b", "X"), ("d", "4")]
+            .into_iter()
+            .map(|(p, h)| (p.to_owned(), h.to_owned()))
+            .collect();
+        // b edited, d new, c missing.
+        assert_eq!(count_changes(&base, &local), 3);
+        assert_eq!(count_changes(&[], &BTreeMap::new()), 0);
+    }
+
+    #[test]
+    fn classifies_every_combination() {
+        let c = |head: Option<&str>, changes| RemoteCheck::Checked {
+            head: head.map(str::to_owned),
+            changes,
+        };
+        let st = |h, n| classify("v1", &c(h, n)).0;
+        assert_eq!(st(Some("v1"), 0), FolderState::Synced);
+        assert_eq!(st(Some("v1"), 2), FolderState::Pending);
+        assert_eq!(st(Some("v2"), 0), FolderState::Behind);
+        assert_eq!(st(Some("v2"), 2), FolderState::Diverged);
+        // A line the server does not have yet cannot be ahead of us.
+        assert_eq!(st(None, 0), FolderState::Synced);
+        assert_eq!(st(None, 1), FolderState::Pending);
+        let (s, n, d) = classify("v1", &RemoteCheck::Offline("down".into()));
+        assert_eq!(
+            (s, n, d.as_deref()),
+            (FolderState::Offline, None, Some("down"))
+        );
+        assert_eq!(
+            classify("v1", &RemoteCheck::Error("x".into())).0,
+            FolderState::Error
+        );
+    }
+
+    #[test]
+    fn remote_only_changes_folders_that_were_checked() {
+        let links = Links {
+            links: vec![
+                link("/new", None),
+                link("/ok", Some(("cd".repeat(32).as_str(), 10))),
+            ],
+        };
+        let mut s = build(host(HostState::Stopped), &links, 20, |_| true);
+        let checks = [
+            None,
+            Some(RemoteCheck::Checked {
+                head: Some("other".into()),
+                changes: 0,
+            }),
+        ];
+        apply_remote(&mut s, &links, &checks);
+        assert_eq!(s.folders[0].state, FolderState::NeverSynced);
+        assert_eq!(s.folders[1].state, FolderState::Behind);
+        assert!(render_text(&s).contains("sync --down"));
+    }
+
+    #[test]
+    fn an_unreachable_server_is_offline_not_a_crash() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut l = link(dir.path().to_str().unwrap(), Some(("ab", 1)));
+        l.server = "http://127.0.0.1:1".into();
+        let cfg = tempfile::tempdir().unwrap();
+        let mut creds = creds::Credentials::default();
+        creds.servers.insert(
+            l.server.clone(),
+            creds::Entry {
+                user: "u".into(),
+                token: "t".into(),
+                device: "d".into(),
+                expires_at: u64::MAX,
+            },
+        );
+        creds::save(cfg.path(), &creds).unwrap();
+        assert!(matches!(
+            check_folder(&l, "ab", cfg.path()),
+            RemoteCheck::Offline(_)
+        ));
+        // Not signed in is an error, not offline.
+        let other = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            check_folder(&l, "ab", other.path()),
+            RemoteCheck::Error(_)
+        ));
     }
 }

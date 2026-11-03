@@ -114,6 +114,10 @@ enum Command {
         /// Print JSON (for scripts and the tray) instead of text.
         #[arg(long)]
         json: bool,
+        /// Also ask each server and scan each folder: shows unsynced changes, newer work on the
+        /// server, and offline servers. Read-only, but needs the network and reads every folder.
+        #[arg(long)]
+        remote: bool,
     },
     /// Keep linked folders synced automatically: a change is sent up once the folder has been
     /// quiet for a while. Versions it makes are marked "auto:" and folded in the history.
@@ -387,13 +391,14 @@ fn run_with(cli: Cli) -> CliResult {
                 &crate::client::creds::config_dir()?,
             );
         }
-        Command::Status { json } => {
+        Command::Status { json, remote } => {
             let env = std::env::var(DATA_DIR_ENV).ok();
             let data =
                 resolve_data_dir(cli.data_dir.clone(), env, user_config_path().as_deref()).ok();
             return crate::client::status::run(
                 data.as_deref(),
                 json,
+                remote,
                 &crate::client::creds::config_dir()?,
             );
         }

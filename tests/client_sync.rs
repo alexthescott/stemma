@@ -739,3 +739,42 @@ fn down_needs_a_line_with_versions_and_rejects_force() {
         "--force makes no sense with --down"
     );
 }
+
+#[test]
+fn status_remote_reports_pending_behind_and_diverged() {
+    let w = signed_in_world();
+    w.put("song.als", b"v1");
+    w.link("shared");
+    w.ok(&["sync"]);
+
+    let state = |w: &World| -> String {
+        let out = w.ok(&["status", "--remote", "--json"]);
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        v["folders"][0]["state"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(state(&w), "synced");
+
+    w.put("song.als", b"v2");
+    assert_eq!(state(&w), "pending");
+    // Status is read-only: the edit was not synced by looking.
+    assert_eq!(w.versions("shared", LINE), 1);
+    w.ok(&["sync"]);
+    assert_eq!(state(&w), "synced");
+
+    let other = w.tmp.path().join("other");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(other.join("theirs.txt"), b"their work").unwrap();
+    w.store_ok(&[
+        "snapshot",
+        "shared",
+        "--dir",
+        other.to_str().unwrap(),
+        "--line",
+        LINE,
+        "-m",
+        "someone else",
+    ]);
+    assert_eq!(state(&w), "behind");
+    w.put("mine.txt", b"unsynced");
+    assert_eq!(state(&w), "diverged");
+}

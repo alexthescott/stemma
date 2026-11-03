@@ -479,7 +479,11 @@ impl Source for HttpSource<'_> {
     }
 }
 
-fn fetch_manifest(http: &Http, project: &str, reference: &str) -> Result<Vec<Entry>, String> {
+pub(super) fn fetch_manifest(
+    http: &Http,
+    project: &str,
+    reference: &str,
+) -> Result<Vec<Entry>, String> {
     let r = http.get(&format!(
         "/api/projects/{}/tree?ref={}",
         enc(project),

@@ -237,12 +237,13 @@ Goal: a small, unobtrusive app that shows what is backed up, out of date, or nee
 - [x] Host state from the data dir: not configured, drive missing, stopped, serving (LOCK probe), unknown
 - [x] Per folder: folder missing, never synced, synced (with when); no network needed
 - [x] Text and `--json` output; read-only, never creates anything
-- [ ] Next (E2): `--remote` adds server-ahead and local-changes checks (network)
+- [x] E2 (below) adds the network checks
 - Tests: model build and rendering (pure, injected clock), serving/stopped/missing against a real temp store
 
 ### E2: Remote and local state
-- [ ] `stemma status --remote`: per link, pending local changes (scan vs last synced) and server-ahead (line head vs last synced); one request per server
-- [ ] Per-folder state: synced, pending, behind, diverged, offline, error
+- [x] `stemma status --remote`: per link, pending local changes (scan vs last synced file list) and server-ahead (line head vs last synced); one project request plus one file-list request per folder. Read-only: the hash cache is read, never written
+- [x] Per-folder state: synced, pending, behind, diverged, offline, error (with `changes` and `detail` in the JSON)
+- Tests: pure classifier and change counter; offline vs not-signed-in; real-server pending -> synced -> behind -> diverged
 
 ### E3: macOS tray (`stemma tray`)
 - [ ] Same binary; `tray-icon` + `muda`; overall dot (green / amber / red / grey) and a menu of folders with state, "Sync now", "Open web UI"
