@@ -22,6 +22,11 @@ Commands:
 Client commands (run on the computer that owns the folders), passed straight to 'stemma':
   login logout whoami projects (alias: ls) link unlink links sync purge watch
 
+Node commands (run on the computer that holds the data; use STEMMA_DATA_DIR), passed straight to 'stemma':
+  project   archive | restore | delete | list | share | ... (e.g. project archive <name>)
+  verify    check every object in the store
+  gc        free unreachable files (dry run unless --delete; stop the server first)
+
 Anything after 'start' / 'restart' is passed to 'stemma serve', e.g.
   $(basename "$0") start --bind 127.0.0.1:9000
   $(basename "$0") start --allow-remote --bind 0.0.0.0:8080
@@ -29,6 +34,16 @@ Anything after 'start' / 'restart' is passed to 'stemma serve', e.g.
   $(basename "$0") login http://alexthemacmini.local:9000 --user <name>
   $(basename "$0") link <project> --dir <folder> --create
   $(basename "$0") sync
+
+Erase files from a project's history on the server (permanent; dry run unless --yes):
+  $(basename "$0") purge <project> "Samples/old" bounce.wav          # preview
+  $(basename "$0") purge <project> "Samples/old" --yes               # do it
+  $(basename "$0") sync <project> --purge-removed [--yes]            # also erase what this sync left out
+
+Hide a project but keep its history (reversible), or delete it for good:
+  $(basename "$0") project archive <name>
+  $(basename "$0") project restore <name>
+  $(basename "$0") project delete <name> [--yes]
 
 Environment:
   STEMMA_DATA_DIR   Data directory (or set data_dir in ~/.config/stemma/config.toml)
@@ -110,7 +125,7 @@ case "${1:-}" in
   restart) shift; do_stop; do_start "$@" ;;
   status)  do_status ;;
   logs)    tail -n 50 -f "$LOG_FILE" ;;
-  login|logout|whoami|projects|link|unlink|links|sync|purge|watch)
+  login|logout|whoami|projects|link|unlink|links|sync|purge|watch|project|verify|gc)
     [[ -x "$BIN" ]] || do_build
     exec "$BIN" "$@" ;;
   ls)
