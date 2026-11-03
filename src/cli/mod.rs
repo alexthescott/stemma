@@ -109,12 +109,14 @@ enum Command {
         /// unsynced changes; it never overwrites or deletes anything it did not sync itself.
         #[arg(long)]
         down: bool,
-        /// After syncing, also offer to erase the files this sync left out from the server's
-        /// older versions. Shows what would happen unless --yes is also given.
-        #[arg(long, conflicts_with = "down")]
-        purge_removed: bool,
-        /// With --purge-removed: actually erase (permanent).
-        #[arg(long, requires = "purge_removed")]
+        /// Hard mode (a preview unless --yes is also given). Pushing: also erase the files this
+        /// sync left out from the server's older versions, permanently. With --down: make the
+        /// folder identical to the server's version, moving local edits and extra files into
+        /// `.stemma-trash/` (never deleting them).
+        #[arg(long, alias = "purge-removed")]
+        hard: bool,
+        /// With --hard: actually do it (the default is to show what would happen).
+        #[arg(long, requires = "hard")]
         yes: bool,
     },
     /// Permanently erase files or folders from every version of a project on the server.
@@ -490,14 +492,14 @@ fn run_with(cli: Cli) -> CliResult {
             target,
             force,
             down,
-            purge_removed,
+            hard,
             yes,
         } => {
             return crate::client::sync_links(
                 target.as_deref(),
                 force,
                 down,
-                purge_removed,
+                hard,
                 yes,
                 &crate::client::creds::config_dir()?,
             );

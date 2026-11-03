@@ -18,7 +18,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// Directory names that are never ingested, wherever they appear.
-const ALWAYS_EXCLUDED_DIRS: &[&str] = &[".stemma"];
+const ALWAYS_EXCLUDED_DIRS: &[&str] = &[".stemma", ".stemma-trash"];
 
 #[derive(Debug)]
 pub enum IngestError {

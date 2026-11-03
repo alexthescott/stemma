@@ -446,7 +446,7 @@ pub fn sync_links(
     target: Option<&str>,
     force: bool,
     down: bool,
-    purge_removed: bool,
+    hard: bool,
     yes: bool,
     dir: &Path,
 ) -> CliResult {
@@ -469,6 +469,19 @@ pub fn sync_links(
     }
     let mut failed = 0;
     for &i in &picked {
+        if down && hard {
+            match down::mirror_once(&mut all.links[i], dir, yes, false) {
+                Ok(report) => {
+                    down::print_mirror_report(&all.links[i], &report);
+                    links::save(dir, &all)?;
+                }
+                Err(e) => {
+                    failed += 1;
+                    eprintln!("error: {}: {e}", all.links[i].dir);
+                }
+            }
+            continue;
+        }
         if down {
             match down::pull_once(&mut all.links[i], dir, false) {
                 Ok(report) => {
@@ -491,7 +504,7 @@ pub fn sync_links(
             Ok(report) => {
                 print_report(&all.links[i], &report);
                 links::save(dir, &all)?;
-                if purge_removed && !report.removed_paths.is_empty() {
+                if hard && !report.removed_paths.is_empty() {
                     println!(
                         "\nThe {} file(s) that sync just left out are still in older versions on the server.",
                         report.removed

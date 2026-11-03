@@ -347,7 +347,10 @@ pub async fn project_detail(
                     json!({"name": n, "head": h.as_ref().map(hex), "remote": remote})
                 })
                 .collect();
-            Ok(json!({"name": project, "access": access.as_str(), "forked_from": forked, "lines": lines}))
+            // The project's ignore rules, so a client that mirrors the server onto a folder never
+            // treats a file the server deliberately skips as "extra".
+            let ignore = r.ignore_rules(pid)?.patterns().to_vec();
+            Ok(json!({"name": project, "access": access.as_str(), "forked_from": forked, "lines": lines, "ignore": ignore}))
         })
         .await?;
     Ok(Json(detail))

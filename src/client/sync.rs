@@ -67,7 +67,7 @@ pub struct Report {
     pub added: u64,
     pub modified: u64,
     pub removed: u64,
-    /// The paths behind `removed` (the server caps the list; used by `--purge-removed`).
+    /// The paths behind `removed` (the server caps the list; used by `sync --hard`).
     pub removed_paths: Vec<String>,
     pub unchanged: u64,
     pub warnings: Vec<String>,

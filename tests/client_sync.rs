@@ -834,7 +834,7 @@ fn purge_erases_files_from_every_version_and_the_folder_keeps_syncing() {
     w.put("Takes/bad.wav", &pattern(1024 * 1024, 3));
     w.ok(&["sync"]);
     fs::remove_dir_all(w.folder.join("Takes")).unwrap();
-    let out = w.ok(&["sync", "--purge-removed"]);
+    let out = w.ok(&["sync", "--hard"]);
     assert!(
         out.contains("1 removed") && out.contains("dry run: nothing erased"),
         "{out}"
@@ -846,7 +846,7 @@ fn purge_erases_files_from_every_version_and_the_folder_keeps_syncing() {
     w.put("Takes2/bad.wav", &pattern(1024 * 1024, 4));
     w.ok(&["sync"]);
     fs::remove_dir_all(w.folder.join("Takes2")).unwrap();
-    let out = w.ok(&["sync", "--purge-removed", "--yes"]);
+    let out = w.ok(&["sync", "--hard", "--yes"]);
     assert!(out.contains("Erased"), "{out}");
     let log = text(&w.store_cmd(&["log", "music", "--line", LINE]));
     for id in log
@@ -859,5 +859,83 @@ fn purge_erases_files_from_every_version_and_the_folder_keeps_syncing() {
         let t = tree(&out);
         assert!(t.keys().all(|k| !k.starts_with("Takes2/")), "{id}: {t:?}");
     }
+    assert!(text(&w.store_cmd(&["verify"])).contains("all OK"));
+}
+
+#[test]
+fn hard_pull_mirrors_the_server_and_moves_things_to_the_trash_never_deleting() {
+    let w = signed_in_world();
+    w.put("song.als", b"project file v1");
+    w.put("Samples/kick.wav", &pattern(2 * 1024 * 1024, 5));
+    w.put("docs/readme.md", b"# readme\n");
+    w.link("music");
+    w.ok(&["sync"]);
+    // The project skips *.asd files; a hard pull must leave such local files alone.
+    w.store_ok(&["project", "ignore", "music", "--add", "*.asd"]);
+
+    // Make a mess locally: edit one, delete one, add one the server never had, add an ignored one.
+    w.put("song.als", b"edited on this computer");
+    fs::remove_file(w.folder.join("Samples/kick.wav")).unwrap();
+    w.put("extra/take.wav", b"never synced");
+    w.put("peaks.asd", b"skipped by the project's rules");
+
+    // The preview changes nothing and says what would happen, including the warning.
+    let out = w.ok(&["sync", "--down", "--hard"]);
+    assert!(
+        out.contains("dry run: nothing changed")
+            && out.contains("extra/take.wav")
+            && out.contains("Samples/kick.wav")
+            && out.contains("WARNING"),
+        "{out}"
+    );
+    assert_eq!(
+        fs::read(w.folder.join("song.als")).unwrap(),
+        b"edited on this computer"
+    );
+    assert!(!w.folder.join(".stemma-trash").exists());
+    assert!(!w.folder.join("Samples/kick.wav").exists());
+
+    // --yes makes the folder match the server exactly.
+    let out = w.ok(&["sync", "--down", "--hard", "--yes"]);
+    assert!(out.contains("Done:") && out.contains("Trash:"), "{out}");
+    assert_eq!(
+        fs::read(w.folder.join("song.als")).unwrap(),
+        b"project file v1"
+    );
+    assert_eq!(
+        fs::read(w.folder.join("Samples/kick.wav")).unwrap(),
+        pattern(2 * 1024 * 1024, 5)
+    );
+    assert!(
+        !w.folder.join("extra").exists(),
+        "the emptied folder is gone"
+    );
+    assert!(
+        w.folder.join("peaks.asd").exists(),
+        "a file the project ignores is not 'extra'"
+    );
+    // Nothing was deleted: the edit and the unsynced file are in the trash, byte for byte.
+    let trashed = tree(&w.folder.join(".stemma-trash"));
+    let find = |name: &str| {
+        trashed
+            .iter()
+            .find(|(k, _)| k.ends_with(name))
+            .map(|(_, v)| v.clone())
+    };
+    assert_eq!(
+        find("song.als").as_deref(),
+        Some(&b"edited on this computer"[..])
+    );
+    assert_eq!(
+        find("extra/take.wav").as_deref(),
+        Some(&b"never synced"[..])
+    );
+
+    // Already identical now, and an ordinary sync sees nothing to send (the trash is invisible).
+    let out = w.ok(&["sync", "--down", "--hard"]);
+    assert!(out.contains("Already identical"), "{out}");
+    let out = w.ok(&["sync"]);
+    assert!(out.contains("Up to date"), "{out}");
+    assert_eq!(w.versions("music", LINE), 1, "no version was made");
     assert!(text(&w.store_cmd(&["verify"])).contains("all OK"));
 }

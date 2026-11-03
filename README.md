@@ -144,8 +144,15 @@ stemma unlink MYMusic                                              # stop syncin
   from the web UI. If the project's `main` already has your files, the first sync costs nothing.
 * Only changes travel. Unchanged files are recognised by content (a rename sends no bytes) and a hash cache makes a re-sync of a
   large folder near-instant. Big files go up in resumable pieces.
-* **Syncing never changes or deletes anything on your computer.** It reads the folder and makes a new version that is exactly
-  what is in it. Old versions keep deleted files.
+* **Soft and hard.** Plain `sync` and `sync --down` are *soft*: they never delete anything on your computer or erase anything
+  from the server's history. The `--hard` forms are explicit, show a preview, and only act with `--yes`:
+
+  | | Soft (default) | Hard (`--hard`, preview unless `--yes`) |
+  |---|---|---|
+  | **Push** (`sync`) | what you deleted locally becomes a new version without it; older versions keep it | the same, then those files are **erased from every version on the server** (permanent; same as `stemma purge`) |
+  | **Pull** (`sync --down`) | brings newer work down onto a clean folder; never overwrites or deletes anything it didn't sync | makes the folder **identical** to the server's version: local edits and extra files are moved to `.stemma-trash/<time>/` inside the folder (never deleted); files the project ignores are left alone |
+
+  A hard pull may overwrite work the server has never seen, so its preview warns about those files; they end up in the trash.
 * Safety checks: a folder that suddenly has far fewer files (an unplugged drive, a wrong path) is refused unless you pass
   `--force`; a file that changes while it is being sent aborts that round; and if the line was changed on the server since your
   last sync, your work is saved on a new line (`...-diverged-<id>`) instead of overwriting theirs.

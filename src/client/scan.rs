@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Directories that are never synced, wherever they are.
-const ALWAYS_EXCLUDED_DIRS: &[&str] = &[".stemma", "__MACOSX"];
+const ALWAYS_EXCLUDED_DIRS: &[&str] = &[".stemma", ".stemma-trash", "__MACOSX"];
 
 /// A file modified this recently may be modified again within the same timestamp tick, so its
 /// cached hash can't be trusted next time (the same "racily clean" rule git uses).

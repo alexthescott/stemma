@@ -38,7 +38,13 @@ Anything after 'start' / 'restart' is passed to 'stemma serve', e.g.
 Erase files from a project's history on the server (permanent; dry run unless --yes):
   $(basename "$0") purge <project> "Samples/old" bounce.wav          # preview
   $(basename "$0") purge <project> "Samples/old" --yes               # do it
-  $(basename "$0") sync <project> --purge-removed [--yes]            # also erase what this sync left out
+  $(basename "$0") sync <project> --hard [--yes]                     # hard push: also erase what this sync left out
+
+Soft and hard syncing (--hard previews unless --yes is given):
+  $(basename "$0") sync                         # soft push: deletions become a new version, history keeps the files
+  $(basename "$0") sync --hard [--yes]          # hard push: ...and erase them from every version on the server
+  $(basename "$0") sync --down                  # soft pull: bring newer work down onto a clean folder
+  $(basename "$0") sync --down --hard [--yes]   # hard pull: make the folder match the server exactly (extras go to .stemma-trash/)
 
 Hide a project but keep its history (reversible), or delete it for good:
   $(basename "$0") project archive <name>
