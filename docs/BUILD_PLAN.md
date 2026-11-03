@@ -209,7 +209,7 @@ objects and `name@peer` lines locally; it never moves your own lines. Divergence
 - Endpoints so far: `POST /api/peer/pair`, `GET /api/peer/hello`. M23 adds the ones that move data behind the same check.
 
 ### M23: Pull sync protocol
-Decisions (owner, 2025-11): a first pull creates a normal local project that **keeps the peer's `uid`**; the peer's lines are stored as ordinary lines named `<line>@<peer>` in that project, marked by `lines.remote_peer` (migration v7) so a device line like `alex@laptop` is never mistaken for one.
+Decisions (owner, 2026-11-02): a first pull creates a normal local project that **keeps the peer's `uid`**; the peer's lines are stored as ordinary lines named `<line>@<peer>` in that project, marked by `lines.remote_peer` (migration v7) so a device line like `alex@laptop` is never mistaken for one.
 - [x] Peer API (signed, per-project grant, ungranted looks like nonexistent): `GET refs`, `POST since` (snapshots reachable from the peer's own heads minus what we already hold), `GET objects/{hash}?in={snapshot}` (the object must be that snapshot, its manifest, or a chunk of its manifest; Range supported)
 - [x] Puller (`peer pull <peer> [project]`): fetches snapshots (following unknown parents), manifests, then chunks we lack, in parallel and with retries; **every object is hashed before it is stored**; the database learns about snapshots and mirror lines only after all their objects are stored, so an interrupted or failed pull changes no rows and a rerun skips what is already stored
 - [x] Mirror lines can't be committed to, merged into or fast-forwarded by local code, are never advertised to other peers, and only a pull of the same peer can move them; a taken project name becomes `name@peer`
