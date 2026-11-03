@@ -181,6 +181,10 @@ CREATE TABLE history_purges (
     bytes_freed         INTEGER NOT NULL
 );
 "#,
+    // v12: waveforms now keep many more peaks (detail for short sounds, room to zoom on long
+    // ones). Previews are a regenerable cache, so forget the old coarse waveforms; each one is
+    // rebuilt the next time its file is viewed.
+    "DELETE FROM previews WHERE kind = 'waveform';",
 ];
 
 #[derive(Debug)]
@@ -275,6 +279,33 @@ mod tests {
             open(&path),
             Err(DbError::TooNew { found: 99, .. })
         ));
+    }
+
+    #[test]
+    fn v12_forgets_old_waveforms_but_keeps_other_previews() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = Connection::open(dir.path().join("meta.db")).unwrap();
+        for sql in &MIGRATIONS[..11] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 11).unwrap();
+        for kind in ["waveform", "thumb256", "meta"] {
+            conn.execute(
+                "INSERT INTO previews (content_hash, kind, status, path, created_at) VALUES ('ab', ?1, 'ready', 'x', 1)",
+                [kind],
+            )
+            .unwrap();
+        }
+        drop(conn);
+        let conn = open(&dir.path().join("meta.db")).unwrap();
+        let kinds: Vec<String> = conn
+            .prepare("SELECT kind FROM previews ORDER BY kind")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(kinds, ["meta", "thumb256"]);
     }
 
     #[test]

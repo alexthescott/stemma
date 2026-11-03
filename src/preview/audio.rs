@@ -9,9 +9,11 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 const SAMPLE_RATE: u32 = 8000;
-/// 50 ms windows while streaming; reduced to `TARGET_PEAKS` at the end.
-const WINDOW: usize = (SAMPLE_RATE / 20) as usize;
-pub const TARGET_PEAKS: usize = 2000;
+/// The most peaks one waveform keeps (about 100 KB of JSON). The number of peaks follows the
+/// audio, not the screen: a file of up to this many samples keeps one peak per sample, so a short
+/// hit stays detailed when drawn wide, and longer files are thinned only as far as needed. The
+/// browser draws as many bars as its window is wide, from whichever peaks fall inside it.
+pub const MAX_PEAKS: usize = 16_384;
 
 /// Formats every browser plays natively and compactly: no proxy needed.
 pub fn browser_friendly(ext: &str) -> bool {
@@ -73,7 +75,10 @@ pub fn waveform_json(ffmpeg_bin: &Path, src: &Path) -> Result<String, String> {
         .map_err(|e| format!("could not start ffmpeg: {e}"))?;
     let mut stdout = child.stdout.take().ok_or("no ffmpeg stdout")?;
 
+    // Peaks are collected at the finest grain (one sample) and coarsened by merging neighbours
+    // whenever the buffer fills, so memory stays bounded however long the file is.
     let mut windows: Vec<f32> = Vec::new();
+    let mut window_len = 1usize; // samples per entry in `windows`
     let (mut in_window, mut peak, mut total) = (0usize, 0f32, 0u64);
     let mut buf = vec![0u8; 64 * 1024];
     let mut carry: Option<u8> = None;
@@ -93,10 +98,17 @@ pub fn waveform_json(ffmpeg_bin: &Path, src: &Path) -> Result<String, String> {
             peak = peak.max((f32::from(s) / 32768.0).abs());
             total += 1;
             in_window += 1;
-            if in_window == WINDOW {
+            if in_window == window_len {
                 windows.push(peak);
                 in_window = 0;
                 peak = 0.0;
+                if windows.len() >= 2 * MAX_PEAKS {
+                    windows = windows
+                        .chunks(2)
+                        .map(|c| c.iter().copied().fold(0.0, f32::max))
+                        .collect();
+                    window_len *= 2;
+                }
             }
         }
     }
@@ -108,7 +120,7 @@ pub fn waveform_json(ffmpeg_bin: &Path, src: &Path) -> Result<String, String> {
         return Err("ffmpeg could not decode any audio".into());
     }
 
-    let mut peaks = reduce(&windows, TARGET_PEAKS);
+    let mut peaks = reduce(&windows, MAX_PEAKS);
     let max = peaks.iter().copied().fold(0.0, f32::max);
     if max > 0.0 {
         for p in &mut peaks {
@@ -120,7 +132,7 @@ pub fn waveform_json(ffmpeg_bin: &Path, src: &Path) -> Result<String, String> {
         .map(|p| (f64::from(*p) * 1000.0).round() / 1000.0)
         .collect();
     Ok(json!({
-        "version": 1,
+        "version": 2,
         "duration": total as f64 / f64::from(SAMPLE_RATE),
         "peaks": rounded,
     })
@@ -227,12 +239,42 @@ mod tests {
     }
 
     #[test]
+    fn a_short_sound_keeps_one_peak_per_sample() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some((bin, wav)) = sine_secs(dir.path(), 0.25) else {
+            return;
+        };
+        let v: serde_json::Value =
+            serde_json::from_str(&waveform_json(&bin, &wav).unwrap()).unwrap();
+        let n = v["peaks"].as_array().unwrap().len();
+        // 0.25 s at 8 kHz is about 2000 samples; the old 50 ms windows gave 5 peaks.
+        assert!((1900..=2100).contains(&n), "{n} peaks");
+    }
+
+    #[test]
+    fn a_long_file_is_thinned_to_the_cap_not_below_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some((bin, wav)) = sine_secs(dir.path(), 40.0) else {
+            return;
+        };
+        let v: serde_json::Value =
+            serde_json::from_str(&waveform_json(&bin, &wav).unwrap()).unwrap();
+        let n = v["peaks"].as_array().unwrap().len();
+        assert!(n > MAX_PEAKS / 2 && n <= MAX_PEAKS, "{n} peaks");
+        assert_eq!(v["version"], 2);
+    }
+
+    #[test]
     fn extension_helpers() {
         assert!(browser_friendly("mp3") && !browser_friendly("wav") && !browser_friendly("aiff"));
         assert!(is_audio_ext("flac") && !is_audio_ext("png"));
     }
 
     fn sine(dir: &Path, secs: u32) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+        sine_secs(dir, f64::from(secs))
+    }
+
+    fn sine_secs(dir: &Path, secs: f64) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
         let bin = ffmpeg::MediaTools::detect().ffmpeg?;
         let wav = dir.join("tone.wav");
         ffmpeg::run(
@@ -261,7 +303,7 @@ mod tests {
         let duration = v["duration"].as_f64().unwrap();
         assert!((duration - 4.0).abs() < 0.1, "duration {duration}");
         let peaks = v["peaks"].as_array().unwrap();
-        assert!(peaks.len() <= TARGET_PEAKS && peaks.len() >= 50);
+        assert!(peaks.len() <= MAX_PEAKS && peaks.len() >= 50);
         assert!(peaks
             .iter()
             .all(|p| (0.0..=1.0).contains(&p.as_f64().unwrap())));

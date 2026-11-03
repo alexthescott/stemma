@@ -1,36 +1,84 @@
 // Audio player with a clickable waveform drawn on a canvas.
+//
+// The waveform shows a *window* of the file. By default the window is the whole file; zooming
+// narrows it. The number of bars is however many fit across the canvas (one per BAR_PX), and each
+// bar is the loudest of the peaks that fall inside its slice of the window, so detail follows
+// the window rather than the length of the audio: a short hit fills the canvas with many thin
+// bars, and zooming into a long track reveals finer peaks until the data runs out.
 import { h, fmtDuration } from './dom.js';
 import { audio } from './player.js';
+import { maxZoom as zoomLimit, clampWindow, zoomWindow, visibleBars } from './wavemath.js';
+
+const BAR_PX = 2;      // CSS pixels per bar
+const DRAG_PX = 4;     // movement before a press counts as a pan instead of a click
 
 // Drives the app-wide audio element (see player.js); it keeps playing after this view is gone.
 export function waveformPlayer({ key, peaks, duration }) {
   const ac = new AbortController();
-  const on = (target, ev, fn) => target.addEventListener(ev, fn, { signal: ac.signal });
+  const on = (target, ev, fn, opts) => target.addEventListener(ev, fn, { signal: ac.signal, ...opts });
   let attached = false; // set after first paint; from then on a detached view unhooks itself
-  const canvas = h('canvas', { class: 'waveform', role: 'slider', tabindex: 0, 'aria-label': 'Seek (arrow keys skip 5 seconds)' });
+  const canvas = h('canvas', { class: 'waveform', role: 'slider', tabindex: 0,
+    'aria-label': 'Seek (arrow keys skip 5 seconds, or a tenth of a short clip; + and - zoom, 0 shows all)' });
   const time = h('span', { class: 'time' }, '0:00');
-  const skip = (d) => { audio.currentTime = Math.max(0, Math.min(audio.duration || duration || 0, audio.currentTime + d)); draw(); };
-  const play = h('button', { type: 'button', class: 'button primary round', 'aria-label': 'Play', onclick: () => { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); } }, '\u25b6');
+  const totalDur = () => audio.duration || duration || 0;
+  // Arrow keys skip 5 s, but never more than a tenth of a short clip.
+  const stepFor = (secs) => Math.min(secs, Math.max(0.05, totalDur() * 0.1));
+  const skip = (d) => { audio.currentTime = Math.max(0, Math.min(totalDur(), audio.currentTime + d)); draw(); };
+  const play = h('button', { type: 'button', class: 'button primary round', 'aria-label': 'Play', onclick: () => { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); } }, '▶');
   const sync = () => {
     const playing = !audio.paused && !audio.ended;
-    play.textContent = playing ? '\u275a\u275a' : '\u25b6';
+    play.textContent = playing ? '❚❚' : '▶';
     play.setAttribute('aria-label', playing ? 'Pause' : 'Play');
   };
   for (const ev of ['play', 'pause', 'ended']) on(audio, ev, sync);
+
+  // ---- the visible window, as fractions of the whole file ----
+  let viewStart = 0, viewLen = 1;
+  const barsAcross = () => Math.max(1, Math.floor((canvas.clientWidth || 600) / BAR_PX));
+  // Zoom stops where there is about one peak per bar: further in, there is nothing more to show.
+  const maxZoom = () => zoomLimit(peaks.length, barsAcross());
+  const clampView = () => ({ start: viewStart, len: viewLen } = clampWindow(viewStart, viewLen, maxZoom()));
+  // Zoom by `factor` keeping the point at `anchor` (a fraction of the file) under `ratio` (0..1 across the canvas).
+  const zoomAt = (factor, anchor, ratio) => {
+    ({ start: viewStart, len: viewLen } = zoomWindow({ start: viewStart, len: viewLen }, factor, anchor, ratio, maxZoom()));
+    draw();
+  };
+  const playheadFrac = () => (totalDur() ? audio.currentTime / totalDur() : 0);
+  // Buttons and keys zoom around the playhead if it is on screen, else the middle of the view.
+  const zoomCentered = (factor) => {
+    const p = playheadFrac();
+    const inView = p >= viewStart && p <= viewStart + viewLen;
+    const anchor = inView ? p : viewStart + viewLen / 2;
+    zoomAt(factor, anchor, (anchor - viewStart) / viewLen);
+  };
+  const fit = () => { viewStart = 0; viewLen = 1; draw(); };
+
+  const zoomIn = h('button', { type: 'button', class: 'button skip', 'aria-label': 'Zoom in', onclick: () => zoomCentered(2) }, '+');
+  const zoomOut = h('button', { type: 'button', class: 'button skip', 'aria-label': 'Zoom out', onclick: () => zoomCentered(0.5) }, '−');
+  const zoomFit = h('button', { type: 'button', class: 'button skip', 'aria-label': 'Show the whole file', onclick: fit }, 'Fit');
+  const zoomBox = h('div', { class: 'zoom', hidden: true }, zoomOut, zoomIn, zoomFit);
+
   const controls = h('div', { class: 'player-controls' },
-    h('button', { type: 'button', class: 'button skip', 'aria-label': 'Back 10 seconds', onclick: () => skip(-10) }, '\u221210'),
+    h('button', { type: 'button', class: 'button skip', 'aria-label': 'Back 10 seconds', onclick: () => skip(-10) }, '−10'),
     play,
     h('button', { type: 'button', class: 'button skip', 'aria-label': 'Forward 10 seconds', onclick: () => skip(10) }, '+10'),
+    zoomBox,
     time);
   const wrap = h('div', { class: 'player', 'data-key': key }, canvas, controls);
   canvas.addEventListener('keydown', (ev) => {
-    if (ev.key === 'ArrowLeft') { skip(-5); ev.preventDefault(); }
-    else if (ev.key === 'ArrowRight') { skip(5); ev.preventDefault(); }
+    if (ev.key === 'ArrowLeft') { skip(-stepFor(5)); ev.preventDefault(); }
+    else if (ev.key === 'ArrowRight') { skip(stepFor(5)); ev.preventDefault(); }
     else if (ev.key === ' ') { play.click(); ev.preventDefault(); }
+    else if (ev.key === '+' || ev.key === '=') { zoomCentered(2); ev.preventDefault(); }
+    else if (ev.key === '-' || ev.key === '_') { zoomCentered(0.5); ev.preventDefault(); }
+    else if (ev.key === '0') { fit(); ev.preventDefault(); }
   });
 
   const style = getComputedStyle(document.documentElement);
   const color = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
+  // Short clips read better with hundredths of a second than as 0:00 / 0:01.
+  const fmtTime = (t, dur) => (dur < 10 ? `${t.toFixed(2)}s` : fmtDuration(t));
+  let dragging = false;
 
   function draw() {
     if (attached && !wrap.isConnected) { ac.abort(); return; }
@@ -41,37 +89,98 @@ export function waveformPlayer({ key, peaks, duration }) {
     const ctx = canvas.getContext('2d');
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, w, hgt);
-    const dur = audio.duration || duration || 0;
-    const progress = dur ? audio.currentTime / dur : 0;
-    // Dense bars (2 px pitch) for detail; each bar = max of its slice of peaks.
-    const bars = Math.min(peaks.length, Math.floor(w / 2));
+    const dur = totalDur();
+    const progress = playheadFrac();
+    zoomBox.hidden = maxZoom() < 2;
+    clampView();
+    // While playing zoomed in, turn the page when the playhead leaves the window.
+    if (viewLen < 1 && !audio.paused && !dragging && (progress > viewStart + viewLen * 0.97 || progress < viewStart)) {
+      viewStart = progress - viewLen * 0.1;
+      clampView();
+    }
+
+    // One bar per BAR_PX of canvas, each the loudest peak in its slice of the window.
+    const levels = visibleBars(peaks, viewStart, viewLen, barsAcross());
+    const bars = levels.length;
     const pitch = w / bars;
     const played = color('--accent', '#ff3d00');
     const unplayed = color('--wave', '#9a9a9a');
+    const trackH = viewLen < 1 ? 5 : 0; // room for the position strip when zoomed
+    const usable = hgt - trackH;
     for (let i = 0; i < bars; i++) {
-      const from = Math.floor((i / bars) * peaks.length);
-      const to = Math.max(from + 1, Math.floor(((i + 1) / bars) * peaks.length));
-      let peak = 0;
-      for (let j = from; j < to; j++) peak = Math.max(peak, peaks[j]);
-      const barH = Math.max(2, peak * hgt);
-      ctx.fillStyle = i / bars <= progress ? played : unplayed;
-      ctx.fillRect(i * pitch, (hgt - barH) / 2, Math.max(1, pitch - 1), barH);
+      const barH = Math.max(2, levels[i] * usable);
+      ctx.fillStyle = viewStart + viewLen * ((i + 0.5) / bars) <= progress ? played : unplayed;
+      ctx.fillRect(i * pitch, (usable - barH) / 2, Math.max(1, pitch - 1), barH);
     }
-    // playhead: solid ink line at current position
-    if (dur) {
+    // Playhead: a solid ink line, while it is inside the window.
+    if (dur && progress >= viewStart && progress <= viewStart + viewLen) {
       ctx.fillStyle = color('--text', '#000');
-      ctx.fillRect(Math.min(w - 2, progress * w), 0, 2, hgt);
+      ctx.fillRect(Math.min(w - 2, ((progress - viewStart) / viewLen) * w), 0, 2, usable);
     }
-    time.textContent = `${fmtDuration(audio.currentTime)} / ${fmtDuration(dur)}`;
+    // When zoomed, a thin strip shows which part of the whole file this is.
+    if (trackH) {
+      ctx.fillStyle = unplayed;
+      ctx.globalAlpha = 0.35;
+      ctx.fillRect(0, hgt - 3, w, 3);
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = color('--text', '#000');
+      ctx.fillRect(viewStart * w, hgt - 3, Math.max(4, viewLen * w), 3);
+    }
+    time.textContent = `${fmtTime(audio.currentTime, dur)} / ${fmtTime(dur, dur)}`;
   }
 
-  function seekFromEvent(ev) {
+  const xRatio = (ev) => {
     const rect = canvas.getBoundingClientRect();
-    const dur = audio.duration || duration || 0;
-    if (dur) audio.currentTime = Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width)) * dur;
+    return Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width));
+  };
+  function seekFromEvent(ev) {
+    const dur = totalDur();
+    if (dur) audio.currentTime = (viewStart + xRatio(ev) * viewLen) * dur;
     draw();
   }
-  canvas.addEventListener('click', seekFromEvent);
+
+  // Press and release seeks; press, drag and release pans (when zoomed in).
+  let press = null;
+  on(canvas, 'pointerdown', (ev) => {
+    press = { x: ev.clientX, start: viewStart, moved: false };
+    canvas.setPointerCapture?.(ev.pointerId);
+  });
+  on(canvas, 'pointermove', (ev) => {
+    if (!press) return;
+    const dx = ev.clientX - press.x;
+    if (!press.moved && Math.abs(dx) < DRAG_PX) return;
+    if (viewLen >= 1) return; // nothing to pan
+    press.moved = true;
+    dragging = true;
+    viewStart = press.start - (dx / (canvas.clientWidth || 600)) * viewLen;
+    clampView();
+    draw();
+  });
+  const release = (ev, cancelled) => {
+    if (!press) return;
+    const wasClick = !press.moved && !cancelled;
+    press = null;
+    dragging = false;
+    if (wasClick) seekFromEvent(ev);
+  };
+  on(canvas, 'pointerup', (ev) => release(ev, false));
+  on(canvas, 'pointercancel', (ev) => release(ev, true));
+
+  // Pinch or Ctrl/Cmd + scroll zooms around the pointer; sideways scrolling pans.
+  on(canvas, 'wheel', (ev) => {
+    if (maxZoom() < 2) return;
+    if (ev.ctrlKey || ev.metaKey) {
+      ev.preventDefault();
+      const r = xRatio(ev);
+      zoomAt(Math.exp(-ev.deltaY * 0.01), viewStart + r * viewLen, r);
+    } else if (viewLen < 1 && Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) {
+      ev.preventDefault();
+      viewStart += (ev.deltaX / (canvas.clientWidth || 600)) * viewLen;
+      clampView();
+      draw();
+    }
+  }, { passive: false });
+
   on(audio, 'timeupdate', draw);
   on(audio, 'loadedmetadata', draw);
   on(window, 'resize', draw);
