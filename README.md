@@ -168,6 +168,26 @@ web history folds runs of them into one "N automatic versions" row (the head of 
 drive is unavailable it retries with a growing delay. It uses the same safety checks as `stemma sync`; its refusals (such as
 a folder that lost most of its files) are logged and need a manual `stemma sync --force` to override.
 
+### Setup on macOS
+
+Client setup for a Mac that syncs folders to a Stemma server (for example a Mac Mini on the same network, port 9000).
+
+1. **Install Rust:** `brew install rust`. (Optional, for previews on the server only: `brew install ffmpeg`.)
+2. **Build the client:** `cargo build --release`. The binary is `target/release/stemma`.
+3. **Sign in:** `stemma login http://<mac-mini-address>:9000 --user <name> --device "<this Mac>"` and enter the password. The token is stored in `~/.config/stemma/credentials.toml`. LAN names (`*.local`) and private IPs are allowed over plain `http://`.
+4. **Link and sync a folder:** `stemma link <project> --dir <folder> --create`, then `stemma sync`. Each Mac syncs to its own line; review and merge in the web UI.
+5. **Optional automatic sync:** `stemma watch`.
+
+On the server Mac, start with `--allow-remote` and a non-loopback `--bind` (for example `--bind 0.0.0.0:9000 --allow-remote`), and run `caffeinate -s` to keep it awake.
+
+### Setup on Linux
+
+TODO.
+
+### Setup on Windows
+
+TODO.
+
 ## Running the server
 
 ```sh

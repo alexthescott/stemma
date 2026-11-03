@@ -611,6 +611,7 @@ pub fn pull_once(link: &mut Link, cfg: &Path, quiet: bool) -> Result<Report, Str
 
     let _ = fs::remove_file(cfg.join(journal_name(&id)));
     link.last_synced = Some(target.clone());
+    link.last_synced_at = Some(super::now_secs());
     Ok(Report {
         up_to_date: false,
         more_on_server: head.as_deref().is_some_and(|h| h != target),

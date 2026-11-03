@@ -7,6 +7,7 @@ pub mod host;
 pub mod http;
 pub mod links;
 pub mod scan;
+pub mod status;
 pub mod sync;
 pub mod watch;
 
@@ -222,6 +223,45 @@ pub fn whoami(url: Option<&str>, dir: &Path) -> CliResult {
     Ok(())
 }
 
+/// `stemma projects` (alias `ls`): the projects this account can see on the server.
+pub fn list_projects(url: Option<&str>, dir: &Path) -> CliResult {
+    let creds = creds::load(dir)?;
+    let (server, entry) = pick_server(&creds, url)?;
+    let reply = Http::new(&server, Some(entry.token)).get("/api/projects")?;
+    if reply.status == 401 {
+        return Err(not_signed_in_hint(&server).into());
+    }
+    if !reply.ok() {
+        return Err(reply.error_message().into());
+    }
+    let projects = reply
+        .body
+        .get("projects")
+        .and_then(|v| v.as_array())
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    if projects.is_empty() {
+        println!("No projects on {}.", server.base);
+        return Ok(());
+    }
+    for p in projects {
+        let name = p.get("name").and_then(|v| v.as_str()).unwrap_or("?");
+        let access = p.get("access").and_then(|v| v.as_str()).unwrap_or("?");
+        let lines: Vec<&str> = p
+            .get("lines")
+            .and_then(|v| v.as_array())
+            .map(|ls| ls.iter().filter_map(|l| l.get("name")?.as_str()).collect())
+            .unwrap_or_default();
+        let forked = p
+            .get("forked_from")
+            .and_then(|f| f.get("project")?.as_str())
+            .map(|from| format!("  (forked from {from})"))
+            .unwrap_or_default();
+        println!("{name}  [{access}]  lines: {}{forked}", lines.join(", "));
+    }
+    Ok(())
+}
+
 /// What `stemma link` was asked to do.
 pub struct LinkRequest {
     pub project: String,
@@ -298,6 +338,7 @@ pub fn link(req: LinkRequest, dir: &Path) -> CliResult {
         project: req.project.clone(),
         line: line.clone(),
         last_synced: None,
+        last_synced_at: None,
     })?;
     links::save(dir, &all)?;
     println!(

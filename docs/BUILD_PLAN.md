@@ -228,6 +228,33 @@ objects and `name@peer` lines locally; it never moves your own lines. Divergence
 
 ---
 
+## Part E: status and tray (owner-approved scope change; macOS tray only)
+
+Goal: a small, unobtrusive app that shows what is backed up, out of date, or needs syncing, for both the hosting node and a lighter syncing client. Tray logic stays out of sync code: everything reads one status model.
+
+### E1: Status model + `stemma status [--json]`
+- [x] `last_synced_at` recorded on every successful sync or download (additive, `serde(default)`)
+- [x] Host state from the data dir: not configured, drive missing, stopped, serving (LOCK probe), unknown
+- [x] Per folder: folder missing, never synced, synced (with when); no network needed
+- [x] Text and `--json` output; read-only, never creates anything
+- [ ] Next (E2): `--remote` adds server-ahead and local-changes checks (network)
+- Tests: model build and rendering (pure, injected clock), serving/stopped/missing against a real temp store
+
+### E2: Remote and local state
+- [ ] `stemma status --remote`: per link, pending local changes (scan vs last synced) and server-ahead (line head vs last synced); one request per server
+- [ ] Per-folder state: synced, pending, behind, diverged, offline, error
+
+### E3: macOS tray (`stemma tray`)
+- [ ] Same binary; `tray-icon` + `muda`; overall dot (green / amber / red / grey) and a menu of folders with state, "Sync now", "Open web UI"
+- [ ] Reads `stemma status --json` on a timer; no sync logic in the tray
+- [ ] `stemma tray --print-launchd` (login item), same pattern as `watch`
+
+### E4: Notifications and polish
+- [ ] Notify on conflict or error only; quiet by default
+- [ ] Windows and Linux tray deferred (see docs/ideas.md)
+
+---
+
 ## Verification
 - Per milestone: `cargo fmt --check && cargo clippy -- -D warnings && cargo test`.
 - After M5: scripted CLI e2e (init → snapshot → fork → checkout → `diff -r`).

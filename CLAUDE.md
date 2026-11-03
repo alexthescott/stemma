@@ -202,6 +202,10 @@ tests/               # integration + property tests
 - Install ffmpeg: `brew install ffmpeg`.
 - To start at login later, use a `launchd` plist. Not needed in Phase 1.
 - A single USB drive is a single point of failure. Until Phase 2 gives us a second node, keep a periodic second copy of `<data_dir>` on another drive or offsite (rsync, or Backblaze B2 at roughly $7/TB/month). `stemma verify` should be run before backing up.
+## 13a. Status tray (owner-approved, Phase 1.5)
+
+A small menu-bar app (macOS first; Windows and Linux deferred) that shows backup and sync state, like Google Drive's tray icon, for both the hosting node and a syncing client. It is a thin view over `stemma status --json`; no sync logic lives in the tray. Built in `docs/BUILD_PLAN.md` Part E. Local IPC only, no telemetry.
+
 ## 14. Roadmap (context only, do not build now)
  
 - **Phase 2: two-node sync.** Exchange snapshot graphs, fetch missing chunks by hash (resumable, verified), divergent heads surface as forks. Per-user ed25519 identity with signed snapshots. Connectivity via Tailscale first, later `iroh` for NAT traversal.

@@ -144,6 +144,23 @@ impl DataDir {
         })
     }
 
+    /// Read-only check for `stemma status`. `Some(true)`: a server holds the store's lock.
+    /// `Some(false)`: an initialized store nobody is serving. `None`: not an initialized store.
+    /// Creates nothing and takes no lock.
+    pub fn probe_serving(root: &Path) -> Option<bool> {
+        if !root.is_dir() || !Self::config_path(root).is_file() || !root.join("objects").is_dir() {
+            return None;
+        }
+        let Ok(lock) = File::open(root.join("LOCK")) else {
+            return Some(false);
+        };
+        match lock.try_lock() {
+            Ok(()) => Some(false),
+            Err(fs::TryLockError::WouldBlock) => Some(true),
+            Err(fs::TryLockError::Error(_)) => None,
+        }
+    }
+
     /// Exclusive advisory lock; keep the returned file alive while serving.
     pub fn lock_exclusive(&self) -> Result<File, DataDirError> {
         let f = File::options()

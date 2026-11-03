@@ -64,6 +64,12 @@ enum Command {
     },
     /// Show who you are signed in as.
     Whoami { url: Option<String> },
+    /// List the projects you can see on a server (and their lines).
+    #[command(alias = "ls")]
+    Projects {
+        /// Which server (optional when you are signed in to only one).
+        url: Option<String>,
+    },
     /// Tie a folder on this computer to a project on a server (then `stemma sync` sends it up).
     Link {
         /// The project's name on the server.
@@ -101,6 +107,13 @@ enum Command {
         /// unsynced changes; it never overwrites or deletes anything it did not sync itself.
         #[arg(long)]
         down: bool,
+    },
+    /// Show this computer's state: the server (if any) and each linked folder. Read-only, and it
+    /// works without a network connection.
+    Status {
+        /// Print JSON (for scripts and the tray) instead of text.
+        #[arg(long)]
+        json: bool,
     },
     /// Keep linked folders synced automatically: a change is sent up once the folder has been
     /// quiet for a while. Versions it makes are marked "auto:" and folded in the history.
@@ -350,6 +363,12 @@ fn run_with(cli: Cli) -> CliResult {
         Command::Whoami { url } => {
             return crate::client::whoami(url.as_deref(), &crate::client::creds::config_dir()?);
         }
+        Command::Projects { url } => {
+            return crate::client::list_projects(
+                url.as_deref(),
+                &crate::client::creds::config_dir()?,
+            );
+        }
         Command::Link {
             project,
             dir,
@@ -365,6 +384,16 @@ fn run_with(cli: Cli) -> CliResult {
                     line,
                     create,
                 },
+                &crate::client::creds::config_dir()?,
+            );
+        }
+        Command::Status { json } => {
+            let env = std::env::var(DATA_DIR_ENV).ok();
+            let data =
+                resolve_data_dir(cli.data_dir.clone(), env, user_config_path().as_deref()).ok();
+            return crate::client::status::run(
+                data.as_deref(),
+                json,
                 &crate::client::creds::config_dir()?,
             );
         }
@@ -423,11 +452,13 @@ fn run_with(cli: Cli) -> CliResult {
         Command::Login { .. }
         | Command::Logout { .. }
         | Command::Whoami { .. }
+        | Command::Projects { .. }
         | Command::Link { .. }
         | Command::Links
         | Command::Unlink { .. }
         | Command::Sync { .. }
-        | Command::Watch { .. } => {
+        | Command::Watch { .. }
+        | Command::Status { .. } => {
             unreachable!("client commands return before a data directory is resolved")
         }
         Command::Init {

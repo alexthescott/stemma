@@ -294,6 +294,7 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> Result<Report, 
         report.up_to_date = true;
         if link.last_synced.is_none() {
             link.last_synced = line_head;
+            link.last_synced_at = Some(super::now_secs());
         }
         return Ok(report);
     }
@@ -344,6 +345,7 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> Result<Report, 
     }
     report.line = line;
     link.last_synced = snapshot.clone();
+    link.last_synced_at = Some(super::now_secs());
     report.snapshot = snapshot;
     Ok(report)
 }

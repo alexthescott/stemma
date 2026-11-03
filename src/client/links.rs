@@ -22,6 +22,9 @@ pub struct Link {
     /// means someone else changed it, and the next sync branches instead of overwriting.
     #[serde(default)]
     pub last_synced: Option<String>,
+    /// When `last_synced` was recorded (unix seconds). Absent in links made before this field.
+    #[serde(default)]
+    pub last_synced_at: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug, PartialEq, Eq)]
@@ -105,6 +108,7 @@ mod tests {
             project: project.into(),
             line: "alex@laptop".into(),
             last_synced: None,
+            last_synced_at: None,
         }
     }
 

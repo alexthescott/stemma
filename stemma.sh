@@ -19,9 +19,16 @@ Commands:
   status     Show whether the server is running
   logs       Follow the server log
 
+Client commands (run on the computer that owns the folders), passed straight to 'stemma':
+  login logout whoami projects (alias: ls) link unlink links sync watch
+
 Anything after 'start' / 'restart' is passed to 'stemma serve', e.g.
   $(basename "$0") start --bind 127.0.0.1:9000
   $(basename "$0") start --allow-remote --bind 0.0.0.0:8080
+
+  $(basename "$0") login http://alexthemacmini.local:9000 --user <name>
+  $(basename "$0") link <project> --dir <folder> --create
+  $(basename "$0") sync
 
 Environment:
   STEMMA_DATA_DIR   Data directory (or set data_dir in ~/.config/stemma/config.toml)
@@ -103,5 +110,11 @@ case "${1:-}" in
   restart) shift; do_stop; do_start "$@" ;;
   status)  do_status ;;
   logs)    tail -n 50 -f "$LOG_FILE" ;;
+  login|logout|whoami|projects|link|unlink|links|sync|watch)
+    [[ -x "$BIN" ]] || do_build
+    exec "$BIN" "$@" ;;
+  ls)
+    [[ -x "$BIN" ]] || do_build
+    shift; exec "$BIN" projects "$@" ;;
   *) echo "Unknown command: $1" >&2; echo >&2; usage >&2; exit 2 ;;
 esac
