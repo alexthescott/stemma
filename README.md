@@ -8,8 +8,10 @@ thumbnails, version history and cheap forks. One binary, no cloud, no telemetry.
 * **Forks** are nearly free: a new project or line pointing at an existing snapshot. No data is copied.
 * **Dedup**: files are split into content-defined chunks; unchanged chunks are stored once across versions, forks and projects.
 
-Status: Phase 1 (single node). See `docs/BUILD_PLAN.md` for the checklist, `docs/architecture.md`
-for how it fits together and `CLAUDE.md` for the full design.
+Status: Phase 1 (single node) plus accounts, sharing, merging, and folder sync from your computers to a
+server (milestones M0–M21). Node-to-node sync (Phase 2, M22+) is not built yet. See `docs/BUILD_PLAN.md` for the
+checklist, `docs/architecture.md` for how it fits together, `docs/hosting.md` for exposing a server and
+`CLAUDE.md` for the full design.
 
 ## Build
 
@@ -34,6 +36,7 @@ stemma checkout album main --to ~/Desktop/restore           # real files on disk
 stemma verify                                               # rehash everything
 stemma project delete album                                 # dry run; add --yes to delete the history (files stay until gc)
 stemma gc                                                   # dry run; add --delete to remove garbage
+stemma previews prune --max-mb 2000                         # cap the preview cache (dry run; add --delete)
 stemma serve                                                # http://127.0.0.1:8080
 ```
 
@@ -183,11 +186,15 @@ caffeinate -s stemma serve          # keep a Mac Mini awake while serving
 * Format the drive **APFS** (or Mac OS Extended); avoid exFAT/FAT for the store.
 * A single drive is a single point of failure. Run `stemma verify`, then copy `<data_dir>` to a
   second drive or offsite (`rsync -a --delete`). Previews (`previews/`) can be skipped; they regenerate.
-* To start at login use a `launchd` plist (not provided yet).
+* To start the server at login use a `launchd` plist. For the folder watcher, `stemma watch --print-launchd` prints one.
+* Previews are a cache and can grow; `stemma previews prune --max-mb N` trims the oldest (dry run unless `--delete`).
 
 ## Known limits
 
 * DAW projects that reference samples by absolute path will not relink on another machine (see CLAUDE.md §9).
 * Windows paths longer than 260 characters are untested.
-* One admin user in the UI today (the schema supports many); no permissions, comments or sharing yet.
-* Phase 2 (sync between nodes) is designed for but not built.
+* Empty folders are not recorded (in snapshots, uploads or folder sync).
+* `stemma sync --down` follows the folder's own line only, and restarts a file from the start after a dropped connection.
+* No comments or public share links yet.
+* Phase 2 (sync between server nodes, signed snapshots) is designed for but not built. The `stemma sync` above is
+  a computer talking to one server, not node-to-node.
