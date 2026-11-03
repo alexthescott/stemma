@@ -879,9 +879,10 @@ pub async fn commit(
             // Access may have changed since the upload began.
             let pid = r.require(&up2.project, uid, role, Access::Editor)?;
             let head = r.line_head(pid, &up2.line)?;
-            let mut target = up2.line.clone();
-            let mut branched = false;
+            // Work out what the upload is based on, and whether it changes anything, before
+            // touching any line. A branch is only created once there is something to save.
             let mut based_on = head;
+            let mut branch_from = None;
             if let Some(exp) = expected {
                 if exp != head {
                     // The line moved since the client looked. Never write over the newer work.
@@ -890,22 +891,8 @@ pub async fn commit(
                     };
                     // `resolve_in` also proves `from` belongs to this project's history.
                     let from = r.resolve_in(pid, &from.to_hex())?;
-                    let existing: Vec<String> = r.lines(pid)?.into_iter().map(|(n, _)| n).collect();
-                    let stem = format!("{}-diverged-{}", up2.line, &from.to_hex()[..8]);
-                    let name = (1..)
-                        .map(|n| {
-                            if n == 1 {
-                                stem.clone()
-                            } else {
-                                format!("{stem}-{n}")
-                            }
-                        })
-                        .find(|c| !existing.contains(c))
-                        .expect("an unused name exists");
-                    r.fork_line(pid, &from.to_hex(), &name)?;
-                    target = name;
-                    branched = true;
                     based_on = Some(from);
+                    branch_from = Some(from);
                 }
             }
             let base = match based_on {
@@ -918,6 +905,25 @@ pub async fn commit(
             }
             if !p.diff.changed() {
                 return Ok(Outcome::NoChanges);
+            }
+            let mut target = up2.line.clone();
+            let mut branched = false;
+            if let Some(from) = branch_from {
+                let existing: Vec<String> = r.lines(pid)?.into_iter().map(|(n, _)| n).collect();
+                let stem = format!("{}-diverged-{}", up2.line, &from.to_hex()[..8]);
+                let name = (1..)
+                    .map(|n| {
+                        if n == 1 {
+                            stem.clone()
+                        } else {
+                            format!("{stem}-{n}")
+                        }
+                    })
+                    .find(|c| !existing.contains(c))
+                    .expect("an unused name exists");
+                r.fork_line(pid, &from.to_hex(), &name)?;
+                target = name;
+                branched = true;
             }
             let message = if message.is_empty() {
                 format!(

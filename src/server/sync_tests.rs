@@ -103,6 +103,26 @@ impl As {
             .find(|l| l["name"] == line)
             .and_then(|l| l["head"].as_str().map(str::to_owned))
     }
+    /// Every line name in the project, sorted, with its head.
+    async fn lines(&self, app: &Router, project: &str) -> Vec<(String, Option<String>)> {
+        let d = self
+            .get(app, &format!("/api/projects/{project}"))
+            .await
+            .json();
+        let mut out: Vec<_> = d["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| {
+                (
+                    l["name"].as_str().unwrap().to_owned(),
+                    l["head"].as_str().map(str::to_owned),
+                )
+            })
+            .collect();
+        out.sort();
+        out
+    }
     async fn log_ids(&self, app: &Router, project: &str, line: &str) -> Vec<String> {
         self.get(
             app,
@@ -862,4 +882,42 @@ async fn an_empty_line_can_be_created_when_there_is_nothing_to_start_from() {
         )
         .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
+}
+
+/// A device whose folder is exactly its last synced version, while the line has moved on, has
+/// nothing to save. It must be told so without creating a diverged line (the bug: the branch was
+/// created before the server checked for changes, leaving an empty copy of the line behind).
+#[tokio::test]
+async fn an_unchanged_device_behind_the_line_branches_nothing() {
+    let (e, a, _laptop, v1, v2) = moved_line().await;
+    let lines_before = a.lines(&e.app, "album").await;
+    // The laptop's folder is still exactly v1.
+    let (same, _) = a.session(&e.app, "album", json!({})).await;
+    for (path, data) in sample_files() {
+        a.put(&e.app, &same, path, &data).await;
+    }
+    let r = a
+        .commit(
+            &e.app,
+            &same,
+            json!({"mode": "replace", "base": v1, "on_mismatch": "branch", "message": "auto"}),
+        )
+        .await;
+    assert_eq!(
+        r.status,
+        StatusCode::CONFLICT,
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+    assert!(
+        r.json()["error"].as_str().unwrap().contains("no changes"),
+        "{}",
+        r.json()
+    );
+    assert_eq!(
+        a.lines(&e.app, "album").await,
+        lines_before,
+        "no diverged line was created"
+    );
+    assert_eq!(a.head(&e.app, "album", "main").await.unwrap(), v2);
 }
