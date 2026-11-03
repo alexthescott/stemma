@@ -411,6 +411,12 @@ fn print_report(link: &links::Link, r: &sync::Report) {
             r.files,
             if r.files == 1 { "" } else { "s" }
         );
+        if r.behind {
+            println!(
+                "The server has a newer version of {:?} on {}. To bring it here: stemma sync --down {}",
+                link.project, r.line, link.dir
+            );
+        }
     } else {
         println!(
             "Synced {} -> {:?}/{}: {} new, {} changed, {} removed; sent {} file{} ({}), {} already on the server.",

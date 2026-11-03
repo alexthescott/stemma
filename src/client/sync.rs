@@ -53,6 +53,9 @@ pub const AUTO_PREFIX: &str = "auto: ";
 #[derive(Debug, Default)]
 pub struct Report {
     pub up_to_date: bool,
+    /// Nothing to send, and the line has moved on since this folder last matched it: the newer
+    /// work is on the server and `stemma sync --down` brings it here.
+    pub behind: bool,
     pub snapshot: Option<String>,
     pub line: String,
     /// The line had moved, so this was saved to a new line (which the link now follows).
@@ -292,6 +295,7 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> Result<Report, 
     report.unchanged = field_u64(&sum.body, "unchanged");
     if sum.body["can_commit"] != json!(true) {
         report.up_to_date = true;
+        report.behind = line_moved(link, line_head.as_deref());
         if link.last_synced.is_none() {
             link.last_synced = line_head;
             link.last_synced_at = Some(super::now_secs());
@@ -329,6 +333,7 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> Result<Report, 
             .is_some_and(|e| e.contains("no changes"))
     {
         report.up_to_date = true;
+        report.behind = line_moved(link, line_head.as_deref());
         return Ok(report);
     }
     if !r.ok() {
@@ -348,6 +353,13 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> Result<Report, 
     link.last_synced_at = Some(super::now_secs());
     report.snapshot = snapshot;
     Ok(report)
+}
+
+/// True when the line's head is not the version this folder last matched.
+fn line_moved(link: &Link, head: Option<&str>) -> bool {
+    link.last_synced
+        .as_deref()
+        .is_some_and(|synced| head.is_some_and(|h| h != synced))
 }
 
 fn human(bytes: u64) -> String {
@@ -574,6 +586,26 @@ fn finish_part(http: &Http, sid: &str, part: &str, rel: &str) -> Result<Sent, St
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn behind_only_when_the_line_moved_past_what_this_folder_matched() {
+        let mut link = Link {
+            dir: "/x".into(),
+            server: "s".into(),
+            project: "p".into(),
+            line: "l".into(),
+            last_synced: Some("aa".into()),
+            last_synced_at: None,
+        };
+        assert!(!line_moved(&link, Some("aa")), "same head: up to date");
+        assert!(line_moved(&link, Some("bb")), "head moved on");
+        assert!(!line_moved(&link, None), "no head to compare");
+        link.last_synced = None;
+        assert!(
+            !line_moved(&link, Some("bb")),
+            "never synced: nothing to be behind"
+        );
+    }
+
     use super::*;
 
     #[test]
