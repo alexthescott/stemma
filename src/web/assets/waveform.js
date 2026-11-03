@@ -13,7 +13,14 @@ const BAR_PX = 2;      // CSS pixels per bar
 const DRAG_PX = 4;     // movement before a press counts as a pan instead of a click
 
 // Drives the app-wide audio element (see player.js); it keeps playing after this view is gone.
-export function waveformPlayer({ key, peaks, duration }) {
+//
+// It can be created before its data exists (`peaks` null): it then has its final size from the first
+// paint, shows `status` over a flat placeholder, and keeps its controls inert, so nothing on the page
+// moves when the waveform arrives. Call `setData` (after the track is loaded) to bring it to life,
+// or `setStatus` to say why there is nothing to show.
+export function waveformPlayer({ key, peaks = null, duration = 0, status = '' }) {
+  let ready = !!peaks;
+  peaks = peaks || [];
   const ac = new AbortController();
   const on = (target, ev, fn, opts) => target.addEventListener(ev, fn, { signal: ac.signal, ...opts });
   let attached = false; // set after first paint; from then on a detached view unhooks itself
@@ -56,9 +63,9 @@ export function waveformPlayer({ key, peaks, duration }) {
   const zoomIn = h('button', { type: 'button', class: 'button skip', 'aria-label': 'Zoom in', onclick: () => zoomCentered(2) }, '+');
   const zoomOut = h('button', { type: 'button', class: 'button skip', 'aria-label': 'Zoom out', onclick: () => zoomCentered(0.5) }, '−');
   const zoomFit = h('button', { type: 'button', class: 'button skip', 'aria-label': 'Show the whole file', onclick: fit }, 'Fit');
-  const zoomBox = h('div', { class: 'zoom', hidden: true }, zoomOut, zoomIn, zoomFit);
+  const zoomBox = h('div', { class: 'zoom' }, zoomOut, zoomIn, zoomFit);
 
-  const controls = h('div', { class: 'player-controls' },
+  const controls = h('div', { class: 'player-controls', inert: !ready }, 
     h('button', { type: 'button', class: 'button skip', 'aria-label': 'Back 10 seconds', onclick: () => skip(-10) }, '−10'),
     play,
     h('button', { type: 'button', class: 'button skip', 'aria-label': 'Forward 10 seconds', onclick: () => skip(10) }, '+10'),
@@ -66,6 +73,7 @@ export function waveformPlayer({ key, peaks, duration }) {
     time);
   const wrap = h('div', { class: 'player', 'data-key': key }, canvas, controls);
   canvas.addEventListener('keydown', (ev) => {
+    if (!ready) return;
     if (ev.key === 'ArrowLeft') { skip(-stepFor(5)); ev.preventDefault(); }
     else if (ev.key === 'ArrowRight') { skip(stepFor(5)); ev.preventDefault(); }
     else if (ev.key === ' ') { play.click(); ev.preventDefault(); }
@@ -89,9 +97,10 @@ export function waveformPlayer({ key, peaks, duration }) {
     const ctx = canvas.getContext('2d');
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, w, hgt);
+    if (!ready) { drawPlaceholder(ctx, w, hgt); time.textContent = '\u2013'; return; }
     const dur = totalDur();
     const progress = playheadFrac();
-    zoomBox.hidden = maxZoom() < 2;
+    for (const b of [zoomIn, zoomOut, zoomFit]) b.disabled = maxZoom() < 2;
     clampView();
     // While playing zoomed in, turn the page when the playhead leaves the window.
     if (viewLen < 1 && !audio.paused && !dragging && (progress > viewStart + viewLen * 0.97 || progress < viewStart)) {
@@ -126,8 +135,38 @@ export function waveformPlayer({ key, peaks, duration }) {
       ctx.fillStyle = color('--text', '#000');
       ctx.fillRect(viewStart * w, hgt - 3, Math.max(4, viewLen * w), 3);
     }
+    drawStatus(ctx, w, hgt);
     time.textContent = `${fmtTime(audio.currentTime, dur)} / ${fmtTime(dur, dur)}`;
   }
+
+  // A flat, faint line with the status over it: the same size as the real thing.
+  function drawPlaceholder(ctx, w, hgt) {
+    ctx.fillStyle = color('--wave', '#9a9a9a');
+    ctx.globalAlpha = 0.35;
+    const n = barsAcross(), pitch = w / n;
+    for (let i = 0; i < n; i++) ctx.fillRect(i * pitch, (hgt - 4) / 2, Math.max(1, pitch - 1), 4);
+    ctx.globalAlpha = 1;
+    drawStatus(ctx, w, hgt);
+  }
+  function drawStatus(ctx, w, hgt) {
+    if (!currentStatus) return;
+    ctx.fillStyle = color('--muted', '#666');
+    ctx.font = `600 14px ${getComputedStyle(canvas).fontFamily}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(currentStatus, w / 2, hgt / 2 - 18);
+  }
+  let currentStatus = status;
+  wrap.setStatus = (text) => { currentStatus = text; draw(); };
+  wrap.setData = ({ peaks: p, duration: d }) => {
+    peaks = p;
+    duration = d;
+    ready = true;
+    currentStatus = '';
+    viewStart = 0; viewLen = 1;
+    controls.removeAttribute('inert');
+    draw();
+  };
 
   const xRatio = (ev) => {
     const rect = canvas.getBoundingClientRect();
@@ -142,6 +181,7 @@ export function waveformPlayer({ key, peaks, duration }) {
   // Press and release seeks; press, drag and release pans (when zoomed in).
   let press = null;
   on(canvas, 'pointerdown', (ev) => {
+    if (!ready) return;
     press = { x: ev.clientX, start: viewStart, moved: false };
     canvas.setPointerCapture?.(ev.pointerId);
   });
@@ -168,7 +208,7 @@ export function waveformPlayer({ key, peaks, duration }) {
 
   // Pinch or Ctrl/Cmd + scroll zooms around the pointer; sideways scrolling pans.
   on(canvas, 'wheel', (ev) => {
-    if (maxZoom() < 2) return;
+    if (!ready || maxZoom() < 2) return;
     if (ev.ctrlKey || ev.metaKey) {
       ev.preventDefault();
       const r = xRatio(ev);

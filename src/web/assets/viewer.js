@@ -4,6 +4,7 @@ import { urls } from './api.js';
 import { fetchPreview } from './previews.js';
 import { renderMarkdown } from './markdown.js';
 import { waveformPlayer } from './waveform.js';
+import { peekWave, rememberWave } from './waveprefetch.js';
 import { loadTrack, refreshDock } from './player.js';
 
 let viewSeq = 0; // a newer viewer makes slower, older ones give up
@@ -66,6 +67,10 @@ async function showImage(body, project, ref, entry, fileUrl, e) {
   }
 }
 
+// Formats browsers play as they are: the server never builds a playback copy for these, so there
+// is nothing to ask for (mirrors `browser_friendly` in src/preview/audio.rs).
+const BROWSER_AUDIO = new Set(['mp3', 'm4a', 'aac', 'ogg', 'oga', 'opus']);
+
 // One line of facts from ffprobe, plus any tags. Everything goes in via textContent.
 function audioDetails(m) {
   const bits = [];
@@ -82,36 +87,46 @@ function audioDetails(m) {
 }
 
 async function showAudio(body, project, ref, entry, fileUrl, current) {
-  const holder = h('div');
-  const note = pendingNote('Generating waveform…');
-  body.append(note, holder);
+  // Everything this view will ever show gets its final size now (a player the right height, a strip
+  // for the file's details), so nothing below it moves as the data arrives or when you click on to
+  // the next file.
+  const details = h('div', { class: 'audio-details' });
+  const player = waveformPlayer({ key: entry.file_hash, status: 'Generating waveform\u2026' });
+  body.append(player, details);
+  refreshDock();
   // Metadata arrives on its own schedule; it never blocks or breaks the player.
   fetchPreview(urls.preview(project, ref, entry.path, 'meta')).then(async (r) => {
     if (r.state !== 'ready' || !current()) return;
     const box = audioDetails(await r.res.json());
-    if (box) body.append(box);
+    if (box) details.replaceChildren(...box.childNodes);
   }).catch(() => {});
-  const wave = await fetchPreview(urls.preview(project, ref, entry.path, 'waveform'));
+  // Scrolling past this file may already have loaded its waveform: then no waveform request is needed.
+  const warm = peekWave(entry.file_hash);
+  const wave = warm ? { state: 'ready', res: { json: async () => warm } } : await fetchPreview(urls.preview(project, ref, entry.path, 'waveform'));
   if (!current()) return;
-  let src = fileUrl;
-  let peaks = new Array(200).fill(0.04); // flat line when there is no waveform
-  let duration = 0;
-  if (wave.state === 'ready') {
-    // Use the compressed proxy for playback if it is already built; the original otherwise.
-    const proxy = await fetch(urls.preview(project, ref, entry.path, 'audio'), { credentials: 'same-origin', method: 'HEAD' }).catch(() => null);
-    if (proxy && proxy.status === 200) src = urls.preview(project, ref, entry.path, 'audio');
-    const data = await wave.res.json();
-    peaks = data.peaks;
-    duration = data.duration;
-    note.remove();
-  } else {
-    note.textContent = wave.state === 'failed' ? 'Waveform unavailable (preview failed).' : 'Waveform unavailable.';
+  if (wave.state !== 'ready') {
+    // No waveform, but the file still plays: a flat line, with the reason written on it.
+    loadTrack({ key: entry.file_hash, title: entry.path.split('/').pop(), src: fileUrl, href: location.hash });
+    player.setData({ peaks: new Array(200).fill(0.04), duration: 0 });
+    player.setStatus(wave.state === 'failed' ? 'Waveform unavailable (preview failed).' : 'Waveform unavailable.');
+    refreshDock();
+    return;
   }
+  let src = fileUrl;
+  // Use the compressed proxy for playback if it is already built; the original otherwise. (Asking is
+  // what makes the server build one, so it happens here, for files you open, and not for formats that
+  // never need one.)
+  if (!BROWSER_AUDIO.has(ext(entry.path))) {
+    const proxy = await fetch(urls.preview(project, ref, entry.path, 'audio'), { credentials: 'same-origin', method: 'HEAD' }).catch(() => null);
+    if (!current()) return;
+    if (proxy && proxy.status === 200) src = urls.preview(project, ref, entry.path, 'audio');
+  }
+  const data = await wave.res.json();
   if (!current()) return;
+  rememberWave(entry.file_hash, { peaks: data.peaks, duration: data.duration });
   // Content-addressed: the same audio in another version or fork is the same track.
-  const key = entry.file_hash;
-  loadTrack({ key, title: entry.path.split('/').pop(), src, href: location.hash });
-  holder.append(waveformPlayer({ key, peaks, duration }));
+  loadTrack({ key: entry.file_hash, title: entry.path.split('/').pop(), src, href: location.hash });
+  player.setData({ peaks: data.peaks, duration: data.duration });
   refreshDock();
 }
 
