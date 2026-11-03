@@ -149,6 +149,17 @@ label input { margin-top: .25rem; }
 .project-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px; }
 .project-head > div:first-child { min-width: 0; overflow-wrap: anywhere; }
 .crumb { text-decoration: none; font-size: .85rem; }
+.menu { position: relative; }
+.menu > summary { list-style: none; user-select: none; }
+.menu > summary::-webkit-details-marker { display: none; }
+.menu[open] > summary { background: var(--dither); }
+.menu-list { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; min-width: 100%; width: max-content; max-width: 90vw;
+  display: flex; flex-direction: column; background: var(--panel); border: 2px solid var(--border); box-shadow: var(--shadow, 4px 4px 0 var(--border)); }
+.menu-item { display: flex; align-items: center; min-height: 44px; padding: .4rem 1rem; background: none; border: 0; color: var(--text);
+  font: inherit; font-weight: 600; text-align: left; text-decoration: none; cursor: pointer; }
+.menu-item:hover, .menu-item:focus-visible { background: var(--dither); }
+.menu-item.danger { color: var(--danger); }
+.menu-item.sep { border-top: 2px solid var(--border); }
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .picker { display: flex; align-items: center; gap: .5rem; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--text); font-size: .75rem; }
 .project-layout { display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
@@ -275,7 +286,8 @@ dialog.wide .row.end { position: sticky; bottom: -1.25rem; margin: 0 -1.25rem -1
   h1, h1.inline, .page-head h1 { font-size: 1.5rem; }
   .project-head { align-items: stretch; }
   .toolbar { flex-direction: column; align-items: stretch; width: 100%; }
-  .toolbar .button, .toolbar .picker { width: 100%; }
+  .toolbar .button, .toolbar .picker, .toolbar .menu { width: 100%; }
+  .menu-list { width: 100%; max-width: none; }
   .picker select { flex: 1; }
   .project-list { grid-template-columns: minmax(0, 1fr); }
   .hero-drop .row.wrap { width: 100%; }

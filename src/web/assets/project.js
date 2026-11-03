@@ -81,7 +81,7 @@ export async function projectView(root, name, params, me) {
   clear(root);
   root.append(
     windowBox(`Library \u25b8 ${name}`, header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge, syncBtn), 'head-win'),
-    banner,
+    ...(banner ? [banner] : []), // append(null) would print the text "null"
     h('div', { class: 'project-layout' },
       h('div', { class: 'main-col' }, ...browserWindows(name, tree, ref, params.path || '', snapParam, line, go, canEdit)),
       windowBox(`History \u00b7 ${line}`, historyPanel(name, log.snapshots, headsAt, currentSnap, snapParam, go, canEdit, onMirror), 'history')),
@@ -107,12 +107,38 @@ function header(name, detail, line, lineNames, ref, currentSnap, go, onDone, can
     h('div', { class: 'toolbar' },
       h('label', { class: 'picker' }, 'Line ', picker),
       canEdit && h('button', { class: 'button', onclick: () => openUploadDialog({ project: name, ...upload, onDone }) }, 'Upload new version'),
-      canMerge && h('button', { class: 'button', onclick: () => openMergeDialog({ project: name, into: line, lines: lineNames, onDone }) }, 'Merge\u2026'),
       syncBtn,
-      detail.access === 'owner' && h('button', { class: 'button', onclick: () => openShareDialog(name, me) }, 'Share'),
-      detail.access === 'owner' && h('button', { class: 'button danger', onclick: () => deleteDialog(name, detail) }, 'Delete\u2026'),
-      currentSnap && h('a', { class: 'button', href: urls.zip(name, currentSnap), download: '' }, 'Download version as zip'),
+      moreMenu([
+        currentSnap && { label: 'Download version as zip', href: urls.zip(name, currentSnap) },
+        canMerge && { label: 'Merge\u2026', onclick: () => openMergeDialog({ project: name, into: line, lines: lineNames, onDone }) },
+        detail.access === 'owner' && { label: 'Share', onclick: () => openShareDialog(name, me) },
+        detail.access === 'owner' && { label: 'Delete\u2026', danger: true, onclick: () => deleteDialog(name, detail) },
+      ]),
       currentSnap && h('button', { class: 'button primary', onclick: () => forkDialog(name, currentSnap, line, canEdit) }, 'Fork from this version')));
+}
+
+// Rarely used actions live behind one "More" button so the header stays calm. Items that do not
+// apply to this viewer are passed as false and dropped; the menu disappears if none are left.
+function moreMenu(items) {
+  items = items.filter(Boolean);
+  if (!items.length) return null;
+  const menu = h('details', { class: 'menu' }, h('summary', { class: 'button' }, 'More', h('span', { 'aria-hidden': 'true' }, ' \u25be')));
+  const close = () => menu.removeAttribute('open');
+  const list = h('div', { class: 'menu-list' });
+  items.forEach((it, i) => {
+    const cls = `menu-item${it.danger ? ' danger' : ''}${it.danger && i ? ' sep' : ''}`;
+    list.append(it.href
+      ? h('a', { class: cls, href: it.href, download: '', onclick: close }, it.label)
+      : h('button', { class: cls, type: 'button', onclick: () => { close(); it.onclick(); } }, it.label));
+  });
+  menu.append(list);
+  menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { close(); menu.querySelector('summary').focus(); } });
+  const outside = (e) => {
+    if (!menu.isConnected) document.removeEventListener('click', outside); // page was re-rendered
+    else if (!menu.contains(e.target)) close();
+  };
+  document.addEventListener('click', outside);
+  return menu;
 }
 
 function browserWindows(name, tree, ref, path, snapParam, line, go, canEdit) {
