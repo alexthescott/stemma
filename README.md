@@ -110,6 +110,31 @@ The invite link lets them choose their own password; the same mechanism resets a
   `stemma serve --allow-remote` (add `--secure-cookies` only when the connection is HTTPS, e.g. via `tailscale serve`).
   Avoid exposing it directly to the internet; for a public address see [docs/hosting.md](docs/hosting.md).
 
+### Passkeys (Touch ID, Face ID, Android, Windows Hello)
+
+Sign in with a passkey instead of a password. On the machine running the server you can use passkeys
+right away at `http://localhost:8080` — open the account menu (your name's neighbour, **Passkeys**),
+**Add a passkey**, then log out and use **Sign in with a passkey**.
+
+To use passkeys from your phone or another device, the browser needs HTTPS on one stable hostname,
+which a passkey is then tied to. With Tailscale:
+
+```sh
+tailscale serve --bg 8080            # serves https://<machine>.<tailnet>.ts.net -> 127.0.0.1:8080
+```
+
+Then set the relying party in `<data_dir>/config.toml` to that name and restart `stemma serve`:
+
+```toml
+passkey_rp_id  = "macmini.your-tailnet.ts.net"
+passkey_origins = ["https://macmini.your-tailnet.ts.net"]
+```
+
+Open that `https://…ts.net` address on the phone, sign in with your password once, add a passkey,
+and from then on Touch ID / Face ID / the Android prompt signs you in with no username. Passwords
+keep working as a fallback. (`passkey_rp_id` can't change later without invalidating passkeys
+already registered, so pick the hostname you'll keep.)
+
 ## Signing in from another computer
 
 A computer that is not the server can sign in once and get its own revocable token (no browser needed):

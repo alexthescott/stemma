@@ -185,6 +185,24 @@ CREATE TABLE history_purges (
     // ones). Previews are a regenerable cache, so forget the old coarse waveforms; each one is
     // rebuilt the next time its file is viewed.
     "DELETE FROM previews WHERE kind = 'waveform';",
+    // v13: passkeys (WebAuthn). Each credential stores only its public key material (the serialized
+    // webauthn-rs `Passkey`, which also holds the signature counter); `cred_id` is the credential's
+    // id (hex of its bytes) for uniqueness and lookup. `users.webauthn_handle` is a per-user UUID
+    // that discoverable (usernameless) login maps back to a user; it is set when a user registers
+    // their first passkey, so existing users keep NULL until then.
+    r#"
+CREATE TABLE webauthn_credentials (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id),
+    cred_id    TEXT NOT NULL UNIQUE,
+    passkey    TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_used  INTEGER
+);
+CREATE INDEX webauthn_credentials_user ON webauthn_credentials(user_id);
+ALTER TABLE users ADD COLUMN webauthn_handle TEXT;
+"#,
 ];
 
 #[derive(Debug)]

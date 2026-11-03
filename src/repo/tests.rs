@@ -2056,3 +2056,82 @@ fn remove_paths_makes_a_new_version_and_keeps_the_old_ones() {
         .remove_paths(p, "nope", &["a.txt".into()], "Alex", "x")
         .is_err());
 }
+
+#[test]
+fn webauthn_handle_is_stable_and_maps_back_to_the_user() {
+    let (_d, mut r) = repo();
+    r.create_user("alex", "$argon2id$fake").unwrap();
+    let uid = r.user_for_login("alex").unwrap().unwrap().0;
+
+    // No handle until one is minted; then it is stable across calls.
+    assert!(r.user_by_webauthn_handle("whatever").unwrap().is_none());
+    let handle = r.ensure_webauthn_handle(uid).unwrap();
+    assert_eq!(handle.len(), 32, "16 random bytes, hex");
+    assert_eq!(r.ensure_webauthn_handle(uid).unwrap(), handle, "stable");
+
+    let (found_id, name, role) = r.user_by_webauthn_handle(&handle).unwrap().unwrap();
+    assert_eq!((found_id, name.as_str(), role), (uid, "alex", Role::Admin));
+
+    // An invited-but-unfinished account (empty password) never resolves for login.
+    r.add_pending_user("sam", Role::Member).unwrap();
+    let sam = r.user_for_login("sam").unwrap().unwrap().0;
+    let sam_handle = r.ensure_webauthn_handle(sam).unwrap();
+    assert!(r.user_by_webauthn_handle(&sam_handle).unwrap().is_none());
+}
+
+#[test]
+fn credential_crud_and_uniqueness() {
+    let (_d, mut r) = repo();
+    r.create_user("alex", "$argon2id$fake").unwrap();
+    let uid = r.user_for_login("alex").unwrap().unwrap().0;
+
+    assert!(r.credentials_for_user(uid).unwrap().is_empty());
+    let id = r
+        .add_credential(uid, "aabb", "{\"k\":1}", "iPhone")
+        .unwrap();
+    assert!(matches!(
+        r.add_credential(uid, "aabb", "{\"k\":2}", "again"),
+        Err(RepoError::AlreadyExists(_)),
+    ));
+
+    let creds = r.credentials_for_user(uid).unwrap();
+    assert_eq!(creds.len(), 1);
+    assert_eq!(creds[0].name, "iPhone");
+    assert_eq!(creds[0].last_used, None);
+
+    let stored = r.stored_passkeys_for_user(uid).unwrap();
+    assert_eq!(stored[0].cred_id, "aabb");
+    assert_eq!(stored[0].passkey_json, "{\"k\":1}");
+
+    r.update_credential("aabb", "{\"k\":9}").unwrap();
+    let stored = r.stored_passkeys_for_user(uid).unwrap();
+    assert_eq!(stored[0].passkey_json, "{\"k\":9}");
+    assert_eq!(
+        r.credentials_for_user(uid).unwrap()[0].last_used,
+        Some(1_700_000_000)
+    );
+
+    // Delete is scoped to the owner.
+    r.create_user("sam", "$argon2id$fake").unwrap();
+    let sam = r.user_for_login("sam").unwrap().unwrap().0;
+    assert!(
+        !r.delete_credential(sam, id).unwrap(),
+        "not sam's credential"
+    );
+    assert!(r.delete_credential(uid, id).unwrap());
+    assert!(r.credentials_for_user(uid).unwrap().is_empty());
+}
+
+#[test]
+fn removing_a_user_removes_their_passkeys() {
+    let (_d, mut r) = repo();
+    r.create_user("alex", "$argon2id$fake").unwrap();
+    // An admin so `alex` (also admin) can be removed without hitting the last-admin guard.
+    r.create_user_with_role("boss", "$argon2id$fake", Role::Admin)
+        .unwrap();
+    let uid = r.user_for_login("alex").unwrap().unwrap().0;
+    r.add_credential(uid, "cc", "{}", "key").unwrap();
+    r.remove_user("alex").unwrap();
+    // The id is freed; a fresh user with the same row id must not inherit old passkeys.
+    assert!(r.stored_passkeys_for_user(uid).unwrap().is_empty());
+}

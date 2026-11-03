@@ -1,0 +1,369 @@
+//! Passkey (WebAuthn) ceremonies: registering a passkey for a signed-in user, and discoverable
+//! (usernameless) login. The relying party is fixed at startup (`build_webauthn`); in-flight
+//! ceremonies live in memory (`Ceremonies`) keyed by an opaque, single-use state id.
+
+use super::error::{ApiError, ApiResult};
+use super::session::{self, ClientIp, Session};
+use super::{issue_session, AppState};
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
+use axum::{Extension, Json};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::time::{Duration, Instant};
+use webauthn_rs::prelude::*;
+
+/// How long a started ceremony stays valid before it is pruned.
+const CEREMONY_TTL: Duration = Duration::from_secs(300);
+/// Keeps a floods-worth of abandoned challenges from growing without bound.
+const MAX_CEREMONIES: usize = 256;
+
+/// Builds the relying party from config, or a `http://localhost:<port>` dev fallback when no
+/// passkey host is configured. Returns a human-readable error (shown by `serve`) on bad config.
+pub(super) fn build_webauthn(
+    config: &crate::repo::StoreConfig,
+    localhost_port: u16,
+) -> Result<Webauthn, String> {
+    let (rp_id, origins): (String, Vec<String>) = if config.passkeys_configured() {
+        (
+            config.passkey_rp_id.clone().unwrap_or_default(),
+            config.passkey_origins.clone(),
+        )
+    } else {
+        (
+            "localhost".to_owned(),
+            vec![format!("http://localhost:{localhost_port}")],
+        )
+    };
+    let urls: Vec<Url> = origins
+        .iter()
+        .map(|o| Url::parse(o).map_err(|e| format!("bad passkey origin {o:?}: {e}")))
+        .collect::<Result<_, _>>()?;
+    let first = urls
+        .first()
+        .ok_or("at least one passkey origin is required")?;
+    let mut builder = WebauthnBuilder::new(&rp_id, first).map_err(|e| {
+        format!("passkey config: rp_id {rp_id:?} is not a parent of origin {first}: {e}")
+    })?;
+    for extra in &urls[1..] {
+        builder = builder.append_allowed_origin(extra);
+    }
+    builder
+        .rp_name("Stemma")
+        .build()
+        .map_err(|e| format!("could not build passkey relying party: {e}"))
+}
+
+// ---- in-memory ceremony store ----
+
+enum Ceremony {
+    Register {
+        user_id: i64,
+        state: PasskeyRegistration,
+    },
+    Login {
+        state: DiscoverableAuthentication,
+    },
+}
+
+struct Pending {
+    created: Instant,
+    ceremony: Ceremony,
+}
+
+#[derive(Default)]
+pub(crate) struct Ceremonies(std::collections::HashMap<String, Pending>);
+
+impl Ceremonies {
+    fn prune(&mut self) {
+        let now = Instant::now();
+        self.0
+            .retain(|_, p| now.duration_since(p.created) < CEREMONY_TTL);
+    }
+
+    fn insert(&mut self, ceremony: Ceremony) -> String {
+        self.prune();
+        if self.0.len() >= MAX_CEREMONIES {
+            // Drop the oldest to bound memory under a flood of abandoned challenges.
+            if let Some(oldest) = self
+                .0
+                .iter()
+                .min_by_key(|(_, p)| p.created)
+                .map(|(k, _)| k.clone())
+            {
+                self.0.remove(&oldest);
+            }
+        }
+        let id = session::generate_token();
+        self.0.insert(
+            id.clone(),
+            Pending {
+                created: Instant::now(),
+                ceremony,
+            },
+        );
+        id
+    }
+
+    fn take(&mut self, id: &str) -> Option<Ceremony> {
+        self.prune();
+        self.0.remove(id).map(|p| p.ceremony)
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(s, "{b:02x}");
+    }
+    s
+}
+
+/// A short, printable label for a passkey, defaulting to "Passkey".
+fn clean_label(label: Option<String>) -> String {
+    let label = label.unwrap_or_default();
+    let label: String = label
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect();
+    if label.is_empty() {
+        "Passkey".to_owned()
+    } else {
+        label
+    }
+}
+
+/// Logs the detail of a passkey failure server-side while the client gets a generic message.
+fn log_webauthn(context: &str, e: &WebauthnError) {
+    eprintln!("passkey {context}: {e}");
+}
+
+// ---- public: is the button worth showing, and usernameless login ----
+
+pub(super) async fn available(State(state): State<AppState>, headers: HeaderMap) -> Json<Value> {
+    Json(json!({ "enabled": state.passkey_host_allowed(&headers) }))
+}
+
+pub(super) async fn login_start(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Value>> {
+    if !session::origin_matches_host(&headers) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "cross-site login refused",
+        ));
+    }
+    let (rcr, ceremony) = state
+        .webauthn()
+        .start_discoverable_authentication()
+        .map_err(|e| {
+            log_webauthn("login/start", &e);
+            ApiError::internal("passkey start failed")
+        })?;
+    let state_id = state
+        .ceremonies()
+        .insert(Ceremony::Login { state: ceremony });
+    Ok(Json(json!({ "state_id": state_id, "options": rcr })))
+}
+
+#[derive(Deserialize)]
+pub(super) struct LoginFinish {
+    state_id: String,
+    credential: PublicKeyCredential,
+}
+
+pub(super) async fn login_finish(
+    State(state): State<AppState>,
+    Extension(ip): Extension<ClientIp>,
+    headers: HeaderMap,
+    Json(body): Json<LoginFinish>,
+) -> ApiResult<Response> {
+    let key = format!("pk:{}", ip.0);
+    if let Err(wait) = state.limiter().check(&key, Instant::now()) {
+        return Err(ApiError::too_many(
+            format!("too many passkey attempts; try again in {wait}s"),
+            wait,
+        ));
+    }
+    if !session::origin_matches_host(&headers) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "cross-site login refused",
+        ));
+    }
+
+    let fail = |state: &AppState| {
+        state.limiter().record_failure(&key, Instant::now());
+        ApiError::new(StatusCode::UNAUTHORIZED, "passkey sign-in failed")
+    };
+
+    let Some(Ceremony::Login { state: ceremony }) = state.ceremonies().take(&body.state_id) else {
+        return Err(ApiError::bad_request(
+            "no such passkey challenge (it may have expired); try again",
+        ));
+    };
+
+    let wa = state.webauthn().clone();
+    let cred = body.credential;
+    // Which user (handle) and which of their credentials the authenticator asserts.
+    let (handle, cred_id) = wa
+        .identify_discoverable_authentication(&cred)
+        .map_err(|e| {
+            log_webauthn("login/identify", &e);
+            fail(&state)
+        })?;
+    let handle = handle.as_simple().to_string();
+    let cred_hex = hex(cred_id);
+
+    let lookup_hex = cred_hex.clone();
+    let found = state
+        .with_repo(move |r| {
+            let Some((uid, uname, _role)) = r.user_by_webauthn_handle(&handle)? else {
+                return Ok(None);
+            };
+            let stored = r.stored_passkeys_for_user(uid)?;
+            let json = stored.into_iter().find(|s| s.cred_id == lookup_hex);
+            Ok(json.map(|s| (uid, uname, s.passkey_json)))
+        })
+        .await?;
+    let Some((user_id, name, passkey_json)) = found else {
+        return Err(fail(&state));
+    };
+
+    let mut passkey: Passkey = serde_json::from_str(&passkey_json).map_err(ApiError::internal)?;
+    let auth = wa
+        .finish_discoverable_authentication_v2(&cred, ceremony, DiscoverableKey::from(&passkey))
+        .map_err(|e| {
+            log_webauthn("login/finish", &e);
+            fail(&state)
+        })?;
+
+    // Persist the signature counter when it advanced; otherwise just record the use.
+    if passkey.update_credential(&auth) == Some(true) {
+        let updated = serde_json::to_string(&passkey).map_err(ApiError::internal)?;
+        let hex = cred_hex.clone();
+        state
+            .with_repo(move |r| r.update_credential(&hex, &updated))
+            .await?;
+    } else {
+        let hex = cred_hex.clone();
+        state.with_repo(move |r| r.touch_credential(&hex)).await?;
+    }
+
+    state.limiter().reset(&key);
+    issue_session(&state, user_id, &name, &headers).await
+}
+
+// ---- authenticated: registering and managing passkeys ----
+
+pub(super) async fn register_start(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+) -> ApiResult<Json<Value>> {
+    let user_id = s.user_id;
+    let (handle, stored) = state
+        .with_repo(move |r| {
+            let handle = r.ensure_webauthn_handle(user_id)?;
+            let stored = r.stored_passkeys_for_user(user_id)?;
+            Ok((handle, stored))
+        })
+        .await?;
+    let handle = Uuid::parse_str(&handle).map_err(ApiError::internal)?;
+    // Don't let the same authenticator register twice.
+    let exclude: Vec<CredentialID> = stored
+        .iter()
+        .filter_map(|s| serde_json::from_str::<Passkey>(&s.passkey_json).ok())
+        .map(|p| p.cred_id().clone())
+        .collect();
+
+    let (ccr, ceremony) = state
+        .webauthn()
+        .start_passkey_registration(handle, &s.name, &s.name, Some(exclude))
+        .map_err(|e| {
+            log_webauthn("register/start", &e);
+            ApiError::internal("passkey start failed")
+        })?;
+    let state_id = state.ceremonies().insert(Ceremony::Register {
+        user_id,
+        state: ceremony,
+    });
+    Ok(Json(json!({ "state_id": state_id, "options": ccr })))
+}
+
+#[derive(Deserialize)]
+pub(super) struct RegisterFinish {
+    state_id: String,
+    credential: RegisterPublicKeyCredential,
+    label: Option<String>,
+}
+
+pub(super) async fn register_finish(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+    Json(body): Json<RegisterFinish>,
+) -> ApiResult<Json<Value>> {
+    let Some(Ceremony::Register {
+        user_id,
+        state: ceremony,
+    }) = state.ceremonies().take(&body.state_id)
+    else {
+        return Err(ApiError::bad_request(
+            "no such passkey registration (it may have expired); try again",
+        ));
+    };
+    // A registration challenge belongs to the user who started it.
+    if user_id != s.user_id {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "wrong account"));
+    }
+
+    let passkey = state
+        .webauthn()
+        .finish_passkey_registration(&body.credential, &ceremony)
+        .map_err(|e| {
+            log_webauthn("register/finish", &e);
+            ApiError::bad_request("could not register this passkey")
+        })?;
+    let cred_hex = hex(passkey.cred_id());
+    let passkey_json = serde_json::to_string(&passkey).map_err(ApiError::internal)?;
+    let label = clean_label(body.label);
+    let name = label.clone();
+    state
+        .with_repo(move |r| r.add_credential(user_id, &cred_hex, &passkey_json, &label))
+        .await?;
+    Ok(Json(json!({ "ok": true, "name": name })))
+}
+
+pub(super) async fn list_credentials(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+) -> ApiResult<Json<Value>> {
+    let user_id = s.user_id;
+    let creds = state
+        .with_repo(move |r| r.credentials_for_user(user_id))
+        .await?;
+    Ok(Json(json!({
+        "passkeys": creds.iter().map(|c| json!({
+            "id": c.id, "name": c.name, "created_at": c.created_at, "last_used": c.last_used,
+        })).collect::<Vec<_>>()
+    })))
+}
+
+pub(super) async fn delete_credential(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Value>> {
+    let user_id = s.user_id;
+    let removed = state
+        .with_repo(move |r| r.delete_credential(user_id, id))
+        .await?;
+    if !removed {
+        return Err(ApiError::not_found("passkey"));
+    }
+    Ok(Json(json!({ "ok": true })))
+}

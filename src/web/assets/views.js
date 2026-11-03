@@ -3,12 +3,33 @@ import { h, clear, windowBox, fmtDate } from './dom.js';
 import { get, post, login, urls, ApiError } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
 import { openUploadDialog, setUploadContext, collectPicked } from './upload.js';
+import { passkeysSupported, loginWithPasskey, PasskeyCancelled } from './webauthn.js';
 
 export function loginView(root, onLoggedIn) {
   const error = h('p', { class: 'error', role: 'alert' });
   const name = h('input', { type: 'text', name: 'name', autocomplete: 'username', required: true, autofocus: true });
   const password = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
   const submit = h('button', { class: 'button primary', type: 'submit' }, 'Log in');
+  // Shown only once the server confirms a passkey relying party covers this host.
+  const passkey = h('button', { class: 'button', type: 'button', hidden: true, onclick: async () => {
+    error.textContent = '';
+    passkey.disabled = true;
+    try {
+      onLoggedIn(await loginWithPasskey());
+    } catch (err) {
+      if (!(err instanceof PasskeyCancelled)) {
+        error.textContent = err instanceof ApiError ? err.message : 'Passkey sign-in failed';
+      }
+      passkey.disabled = false;
+    }
+  } }, 'Sign in with a passkey');
+  const passkeyRow = h('div', { class: 'passkey-row', hidden: true },
+    h('span', { class: 'or-line', 'aria-hidden': 'true' }, 'or'), passkey);
+  if (passkeysSupported()) {
+    get('/api/webauthn/available').then((r) => {
+      if (r.enabled) { passkey.hidden = false; passkeyRow.hidden = false; }
+    }).catch(() => {});
+  }
   clear(root);
   root.append(h('main', { class: 'login' },
     windowBox('Stemma \u00b7 Log in', [
@@ -30,7 +51,8 @@ export function loginView(root, onLoggedIn) {
         h('label', null, 'Name', name),
         h('label', null, 'Password', password),
         error,
-        submit)], 'login-card'),
+        submit,
+        passkeyRow)], 'login-card'),
     h('p', { class: 'login-foot muted' }, 'Self-hosted \u00b7 your files stay on your own machine')));
 }
 

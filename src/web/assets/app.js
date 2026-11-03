@@ -4,7 +4,7 @@ import { get, post, restoreSession, setUnauthorizedHandler, ApiError } from './a
 import { loginView, projectsView } from './views.js';
 import { projectView } from './project.js';
 import { stopWatching } from './waveprefetch.js';
-import { inviteView, usersView, passwordDialog, devicesDialog } from './accounts.js';
+import { inviteView, usersView, passwordDialog, devicesDialog, passkeysDialog } from './accounts.js';
 import { installGlobalDrop, setUploadContext } from './upload.js';
 import { mountDock, refreshDock, clearTrack } from './player.js';
 
@@ -54,6 +54,7 @@ function buildTopbar() {
     h('a', { href: '#/', class: 'brand' }, 'Stemma'),
     role === 'admin' && h('a', { href: '#/users', class: 'toplink' }, 'People'),
     h('span', { class: 'spacer' }),
+    h('button', { class: 'linklike', title: 'Sign in with Touch ID, Face ID or your phone', onclick: () => passkeysDialog() }, 'Passkeys'),
     h('button', { class: 'linklike', title: 'Computers signed in with the stemma command', onclick: () => devicesDialog() }, 'Devices'),
     h('button', { class: 'linklike', title: 'Change password', onclick: () => passwordDialog() }, user),
     h('button', { class: 'button small', onclick: async () => {

@@ -112,6 +112,10 @@ label input { margin-top: .25rem; }
 .login-card form { text-align: left; }
 .login-card .button.primary { min-height: 48px; font-size: 1rem; width: 100%; }
 .login-foot { margin: 0; text-align: center; }
+.passkey-row { display: flex; flex-direction: column; gap: .9rem; }
+.passkey-row .button { min-height: 48px; font-size: 1rem; width: 100%; }
+.passkey-row .or-line { display: flex; align-items: center; gap: .6rem; color: var(--muted); font-size: .85rem; }
+.passkey-row .or-line::before, .passkey-row .or-line::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 
 /* library */
 .library-win .win-body { padding: 22px; }

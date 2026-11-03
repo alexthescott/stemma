@@ -24,6 +24,11 @@ tokio-stream = "0.1.19"
 toml = "0.9"
 unicode-normalization = "0.1"
 ureq = { version = "3.5.1", default-features = false, features = ["rustls", "json"] }
+# WebAuthn / passkeys. Hand-rolling the ceremony (CBOR/COSE parsing, attestation, multi-algorithm
+# signature verification) is a security footgun; this is the mature implementation. `conditional-ui`
+# exposes the discoverable (usernameless) authentication API. Ceremony state is held in memory as
+# live values, so `danger-allow-state-serialisation` is deliberately NOT enabled.
+webauthn-rs = { version = "0.6.2", features = ["conditional-ui"] }
 zip = { version = "9.2.2", default-features = false, features = ["deflate-flate2"] }
 
 # The macOS menu-bar status icon (`stemma tray`). tray-icon draws the icon and menu (and
@@ -37,3 +42,6 @@ tray-icon = "0.26"
 http-body-util = "0.1.5"
 tempfile = "3"
 tower = { version = "0.5.3", features = ["util"] }
+# A software authenticator, so the passkey register + login ceremonies can be driven end-to-end
+# in tests without real hardware or a browser.
+webauthn-authenticator-rs = { version = "0.6.2", features = ["softpasskey"] }

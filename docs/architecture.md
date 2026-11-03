@@ -61,6 +61,25 @@ project) and *forbidden* when you have some but not enough. Snapshot references 
 the snapshot to be reachable from the project's own line heads, because ids resolve globally and would otherwise let a viewer of
 project A read project B through a bare id. Access is re-checked when an upload commits.
 
+## Passkeys (WebAuthn)
+
+Passwords stay the baseline (bootstrap, invite acceptance, fallback); passkeys are additive. We use
+the `webauthn-rs` crate with its `conditional-ui` (discoverable) API for **usernameless** login:
+tap Touch ID / Face ID / a phone, no name typed. A credential stores only its public key (the
+serialized `Passkey`, which also holds the signature counter) in `webauthn_credentials`; a per-user
+`users.webauthn_handle` (a UUID, minted on first registration) is what a discoverable assertion maps
+back to. In-flight register/login ceremonies live in memory (`server::webauthn::Ceremonies`),
+single-use and pruned after five minutes, so a restart only drops challenges in flight.
+
+A passkey is bound to one **relying-party id** (a hostname) and the page must be a secure context.
+The relying party is fixed at startup from `config.toml` — `passkey_rp_id` plus `passkey_origins`
+(each HTTPS, host matching the id) — or, when unset, a `http://localhost:<port>` dev fallback so the
+server's own machine works with no config. `rp_id` cannot change later without invalidating every
+registered passkey, so it is a config commitment like the on-disk formats. Login endpoints are
+public but rate-limited per IP and origin-checked exactly like password login; register/manage
+endpoints require a session and CSRF. The `conditional-ui` feature is enabled; registration/login
+*state* serialisation is not (ceremony state is kept as live values, never persisted).
+
 ## Nodes, pairing and signatures
 Each data directory has an ed25519 node key (`node.key`, mode 0600). Nodes pair once with a
 one-time code, then talk through signed, replay-protected requests (`src/peer/identity.rs`,

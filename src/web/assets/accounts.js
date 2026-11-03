@@ -1,6 +1,7 @@
 // Invite page, admin Users page, change-password dialog.
 import { h, clear, fmtDate } from './dom.js';
 import { get, post, del, acceptInvite, accountUrls, ApiError } from './api.js';
+import { passkeysSupported, registerPasskey, PasskeyCancelled } from './webauthn.js';
 
 const message = (err) => (err instanceof ApiError ? err.message : 'Something went wrong');
 
@@ -144,6 +145,70 @@ export function passwordDialog() {
   document.body.append(dialog);
   dialog.showModal();
   current.focus();
+}
+
+// A friendly default name for a new passkey, based on the browser's platform.
+function deviceGuess() {
+  const p = (navigator.userAgentData?.platform || navigator.platform || '').toLowerCase();
+  if (p.includes('mac') || p.includes('iphone') || p.includes('ipad') || /ios/.test(p)) return 'Apple device';
+  if (p.includes('android')) return 'Android phone';
+  if (p.includes('win')) return 'Windows PC';
+  if (p.includes('linux')) return 'Linux device';
+  return 'This device';
+}
+
+/** Passkeys (Touch ID / Face ID / Android) the signed-in user can use to log in. */
+export async function passkeysDialog() {
+  const body = h('div', { class: 'stack' });
+  const error = h('p', { class: 'error', role: 'alert' });
+  const addBtn = h('button', { class: 'button primary', onclick: () => add() }, 'Add a passkey');
+  const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' },
+    h('h2', null, 'Passkeys'),
+    h('p', { class: 'muted' }, 'Sign in with Touch ID, Face ID, Windows Hello or your phone instead of a password. Passkeys are tied to this site’s address.'),
+    body,
+    error,
+    h('div', { class: 'row end' },
+      passkeysSupported() ? addBtn : null,
+      h('button', { class: 'button', onclick: () => dialog.close() }, 'Done'))));
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+
+  const when = (ts) => (ts ? fmtDate(ts) : 'never');
+  async function load() {
+    clear(body);
+    error.textContent = '';
+    if (!passkeysSupported()) {
+      body.append(h('p', { class: 'muted' }, 'This browser does not support passkeys.'));
+      return;
+    }
+    let passkeys;
+    try { passkeys = (await get('/api/webauthn/credentials')).passkeys; }
+    catch (err) { body.append(h('p', { class: 'error' }, message(err))); return; }
+    if (!passkeys.length) { body.append(h('p', { class: 'muted' }, 'No passkeys yet. Add one to sign in without a password.')); return; }
+    body.append(h('ul', { class: 'user-list' }, passkeys.map((k) => h('li', { class: 'user-row' },
+      h('div', null, h('strong', null, k.name), h('br'),
+        h('span', { class: 'muted' }, `Added ${fmtDate(k.created_at)} · last used ${when(k.last_used)}`)),
+      h('button', { class: 'button small danger', onclick: async () => {
+        if (!confirm(`Remove the passkey "${k.name}"? It can no longer be used to sign in.`)) return;
+        try { await del(`/api/webauthn/credentials/${k.id}`); await load(); }
+        catch (err) { error.textContent = message(err); }
+      } }, 'Remove')))));
+  }
+
+  async function add() {
+    error.textContent = '';
+    const raw = prompt('Name this passkey (e.g. the device it lives on):', deviceGuess());
+    if (raw === null) return; // cancelled
+    const name = raw.trim();
+    addBtn.disabled = true;
+    try { await registerPasskey(name || undefined); await load(); }
+    catch (err) {
+      if (!(err instanceof PasskeyCancelled)) error.textContent = message(err);
+    } finally { addBtn.disabled = false; }
+  }
+
+  await load();
 }
 
 /** Computers and apps signed in with `stemma login`; each can be revoked on its own. */

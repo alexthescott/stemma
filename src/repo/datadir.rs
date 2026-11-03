@@ -60,6 +60,27 @@ pub struct StoreConfig {
     /// Rehash chunks as they are served.
     #[serde(default)]
     pub verify_on_read: bool,
+    /// Passkey (WebAuthn) relying-party id: the single hostname passkeys are bound to, e.g.
+    /// `macmini.tailXXXX.ts.net`. A passkey works only from an origin whose host is this id (or a
+    /// subdomain). Leave unset to disable passkeys for remote access; see `passkey_origins`.
+    #[serde(default)]
+    pub passkey_rp_id: Option<String>,
+    /// Full origins browsers may present passkeys from, e.g. `https://macmini.tailXXXX.ts.net`.
+    /// Each must be HTTPS (WebAuthn requires a secure context) and its host must match
+    /// `passkey_rp_id` or be a subdomain of it. Passkeys are enabled only when `passkey_rp_id` is
+    /// set and at least one origin is listed. `http://localhost:<port>` is always allowed in
+    /// addition, so the server's own machine can use passkeys without any config.
+    #[serde(default)]
+    pub passkey_origins: Vec<String>,
+}
+
+impl StoreConfig {
+    /// Whether an explicit passkey relying party is configured (remote, HTTPS access). Even when
+    /// this is false, the server still enables passkeys for `http://localhost` on its own machine.
+    pub fn passkeys_configured(&self) -> bool {
+        self.passkey_rp_id.as_ref().is_some_and(|id| !id.is_empty())
+            && !self.passkey_origins.is_empty()
+    }
 }
 
 impl Default for StoreConfig {
@@ -67,6 +88,8 @@ impl Default for StoreConfig {
         Self {
             format_version: 1,
             verify_on_read: false,
+            passkey_rp_id: None,
+            passkey_origins: Vec::new(),
         }
     }
 }

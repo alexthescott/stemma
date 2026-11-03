@@ -10,6 +10,7 @@ pub(crate) mod peer;
 pub(crate) mod session;
 mod tokens;
 mod upload;
+mod webauthn;
 
 use crate::model::{Hash, Manifest};
 use crate::preview::{ffmpeg::MediaTools, PreviewService};
@@ -38,6 +39,9 @@ pub struct ServeOptions {
     /// client instead of per proxy. Never enable this when the server is directly reachable:
     /// anyone could then forge the header.
     pub trust_proxy: bool,
+    /// The port passkeys use for the `http://localhost:<port>` dev origin when no passkey host is
+    /// configured. `serve` fills this from the bind address; left unset it falls back to 8080.
+    pub passkey_localhost_port: Option<u16>,
 }
 
 #[derive(Clone)]
@@ -64,6 +68,10 @@ struct Inner {
     /// Background "sync now" runs by project name (see `peer_sync`).
     peer_sync: Mutex<std::collections::HashMap<String, peer::SyncRun>>,
     peer_chunks: Mutex<Vec<(Hash, Arc<std::collections::HashSet<Hash>>)>>,
+    /// The passkey relying party (fixed at startup from config, or a localhost dev fallback).
+    webauthn: Arc<::webauthn_rs::Webauthn>,
+    /// In-flight passkey ceremonies (registration + login challenges), by opaque state id.
+    ceremonies: Mutex<webauthn::Ceremonies>,
 }
 
 impl AppState {
@@ -82,6 +90,9 @@ impl AppState {
             blobs.clone(),
             repo.clone(),
         );
+        let webauthn =
+            webauthn::build_webauthn(&dd.config, opts.passkey_localhost_port.unwrap_or(8080))
+                .map_err(RepoError::Invalid)?;
         Ok(Self(Arc::new(Inner {
             repo,
             blobs,
@@ -99,6 +110,8 @@ impl AppState {
             data_root: dd.root().to_owned(),
             peer_sync: Mutex::new(std::collections::HashMap::new()),
             peer_chunks: Mutex::new(Vec::new()),
+            webauthn: Arc::new(webauthn),
+            ceremonies: Mutex::new(webauthn::Ceremonies::default()),
         })))
     }
 
@@ -169,6 +182,31 @@ impl AppState {
     pub(super) fn limiter(&self) -> std::sync::MutexGuard<'_, RateLimiter> {
         self.0.limiter.lock().unwrap_or_else(|e| e.into_inner())
     }
+
+    pub(super) fn webauthn(&self) -> &Arc<::webauthn_rs::Webauthn> {
+        &self.0.webauthn
+    }
+
+    pub(super) fn ceremonies(&self) -> std::sync::MutexGuard<'_, webauthn::Ceremonies> {
+        self.0.ceremonies.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether a browser on this request's host can use passkeys (its host is one the relying
+    /// party was built for). Used only to decide whether to show the passkey button.
+    pub(super) fn passkey_host_allowed(&self, headers: &HeaderMap) -> bool {
+        let Some(host) = headers
+            .get(header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .map(|h| h.split(':').next().unwrap_or(h).to_ascii_lowercase())
+        else {
+            return false;
+        };
+        self.0
+            .webauthn
+            .get_allowed_origins()
+            .iter()
+            .any(|o| o.host_str().is_some_and(|h| h.eq_ignore_ascii_case(&host)))
+    }
 }
 
 /// Liveness probe for containers and uptime checks. Public, and says nothing but ok/not ok.
@@ -188,6 +226,9 @@ pub fn router(state: AppState) -> Router {
         .route("/healthz", get(healthz))
         .route("/api/login", post(login))
         .route("/api/token-login", post(tokens::token_login))
+        .route("/api/webauthn/available", get(webauthn::available))
+        .route("/api/webauthn/login/start", post(webauthn::login_start))
+        .route("/api/webauthn/login/finish", post(webauthn::login_finish))
         .route(
             "/api/invites/{token}",
             get(accounts::invite_info).post(accounts::accept_invite),
@@ -220,6 +261,19 @@ pub fn router(state: AppState) -> Router {
             post(upload::part_finish),
         )
         .route("/api/me", get(me))
+        .route("/api/webauthn/credentials", get(webauthn::list_credentials))
+        .route(
+            "/api/webauthn/credentials/{id}",
+            axum::routing::delete(webauthn::delete_credential),
+        )
+        .route(
+            "/api/webauthn/register/start",
+            post(webauthn::register_start),
+        )
+        .route(
+            "/api/webauthn/register/finish",
+            post(webauthn::register_finish),
+        )
         .route("/api/tokens", get(tokens::list))
         .route("/api/tokens/{id}", axum::routing::delete(tokens::revoke))
         .route("/api/logout", post(logout))
@@ -429,8 +483,10 @@ async fn status(State(state): State<AppState>) -> Json<serde_json::Value> {
 pub async fn serve(
     dd: &DataDir,
     bind: SocketAddr,
-    opts: ServeOptions,
+    mut opts: ServeOptions,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    // The localhost dev passkey origin uses whatever port we actually bind.
+    opts.passkey_localhost_port.get_or_insert(bind.port());
     let state = AppState::new(dd, opts)?;
     let listener = tokio::net::TcpListener::bind(bind).await?;
     println!("Stemma listening on http://{}", listener.local_addr()?);
@@ -464,3 +520,5 @@ mod tests;
 mod token_tests;
 #[cfg(test)]
 mod upload_tests;
+#[cfg(test)]
+mod webauthn_tests;

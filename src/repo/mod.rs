@@ -17,12 +17,13 @@ mod sigs;
 mod tokens;
 mod users;
 mod verify;
+mod webauthn;
 
 pub use access::Access;
 #[allow(unused_imports)] // used by the server and CLI
 pub use access::Member;
 pub use checkout::checkout;
-pub use datadir::{resolve_data_dir, DataDir, DATA_DIR_ENV};
+pub use datadir::{resolve_data_dir, DataDir, StoreConfig, DATA_DIR_ENV};
 #[allow(unused_imports)] // used by the CLI and server
 pub use delete::DeletePlan;
 pub use gc::{gc_execute, gc_plan};
@@ -40,6 +41,8 @@ pub use users::Role;
 #[allow(unused_imports)] // used by the CLI and server
 pub use users::UserInfo;
 pub use verify::verify;
+#[allow(unused_imports)] // used by the server
+pub use webauthn::{CredentialInfo, StoredCred};
 
 // Public API surface that the server (M6+) and tests consume rather than the CLI.
 #[allow(unused_imports)]

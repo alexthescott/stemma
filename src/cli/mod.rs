@@ -809,6 +809,7 @@ fn run_with(cli: Cli) -> CliResult {
                 crate::server::ServeOptions {
                     secure_cookies,
                     trust_proxy,
+                    passkey_localhost_port: None,
                 },
             ))
         }
