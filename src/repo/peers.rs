@@ -187,6 +187,19 @@ impl Repo {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The project with this `uid`, if (and only if) the peer has been allowed to read it.
+    pub fn peer_project(&self, peer_id: i64, uid: &str) -> Result<Option<super::ProjectId>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT p.id FROM peer_projects g JOIN projects p ON p.id = g.project_id
+                 WHERE g.peer_id = ?1 AND p.uid = ?2",
+                params![peer_id, uid],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     /// Records a signed request as seen. False when this peer already used this nonce (a
     /// replay). Old records are dropped once their timestamp could no longer be accepted anyway.
     pub fn claim_peer_nonce(&mut self, peer_id: i64, nonce: &str, ts: u64) -> Result<bool> {

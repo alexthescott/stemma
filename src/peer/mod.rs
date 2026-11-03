@@ -6,3 +6,4 @@
 //! done once with a one-time code; see `docs/sync.md` once written (M26).
 
 pub mod identity;
+pub mod pull;

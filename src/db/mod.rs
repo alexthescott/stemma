@@ -136,6 +136,10 @@ CREATE TABLE peer_nonces (
     PRIMARY KEY (peer_id, nonce)
 );
 "#,
+    // v7: lines that mirror another node's line (named `main@bob`). `remote_peer` is that node's
+    // public key, kept even if the peer is later unpaired so the line still reads as remote.
+    // Only a pull moves such a line; local work never does, and it is never advertised onward.
+    "ALTER TABLE lines ADD COLUMN remote_peer TEXT;",
 ];
 
 #[derive(Debug)]

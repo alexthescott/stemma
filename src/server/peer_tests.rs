@@ -337,3 +337,201 @@ async fn repeated_bad_peer_requests_are_rate_limited() {
     }
     assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
 }
+
+// ---- what a paired node may fetch ----
+
+struct Shared {
+    env: Env,
+    bob: NodeKey,
+    album_uid: String,
+    album_head: String,
+    album_manifest: String,
+    album_chunk: String,
+    secret_head: String,
+    secret_chunk: String,
+}
+
+/// Two projects with content; Bob is paired and allowed `album` only.
+async fn shared() -> Shared {
+    let mut code = String::new();
+    let env = env_with(|r| {
+        let files = [("a.bin", pseudo_random(1_500_000, 3))];
+        commit_samples(r, "album", &files);
+        commit_samples(r, "secret", &[("s.bin", pseudo_random(900_000, 4))]);
+        code = r.create_peer_invite().unwrap();
+    });
+    let w = World { env, code };
+    let bob = paired(&w).await;
+    let mut repo = Repo::open(&w.env.dd).unwrap();
+    repo.allow_peer("bob", "album").unwrap();
+    let info = |name: &str| {
+        let pid = repo.project_id(name).unwrap();
+        let head = repo.line_head(pid, "main").unwrap().unwrap();
+        let m = repo.manifest_of(&head).unwrap();
+        let chunk = m.entries()[0].chunks[0].to_hex();
+        (
+            repo.project_uid(name).unwrap(),
+            head.to_hex(),
+            repo.snapshot(&head).unwrap().snapshot.manifest_id.to_hex(),
+            chunk,
+        )
+    };
+    let (album_uid, album_head, album_manifest, album_chunk) = info("album");
+    let (_, secret_head, _, secret_chunk) = info("secret");
+    Shared {
+        env: w.env,
+        bob,
+        album_uid,
+        album_head,
+        album_manifest,
+        album_chunk,
+        secret_head,
+        secret_chunk,
+    }
+}
+
+#[tokio::test]
+async fn refs_and_since_describe_only_shared_projects() {
+    let s = shared().await;
+    let r = call(
+        &s.env.app,
+        &s.bob,
+        "GET",
+        &format!("/api/peer/projects/{}/refs", s.album_uid),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.json()["lines"][0]["name"], "main");
+    assert_eq!(r.json()["lines"][0]["head"], s.album_head);
+
+    let uri = format!("/api/peer/projects/{}/since", s.album_uid);
+    let r = call(
+        &s.env.app,
+        &s.bob,
+        "POST",
+        &uri,
+        Some(json!({ "have": [] })),
+    )
+    .await;
+    assert_eq!(r.json()["snapshots"], json!([s.album_head]));
+    let r = call(
+        &s.env.app,
+        &s.bob,
+        "POST",
+        &uri,
+        Some(json!({ "have": [s.album_head] })),
+    )
+    .await;
+    assert_eq!(r.json()["snapshots"], json!([]), "nothing new");
+
+    // The other project is invisible, same as one that doesn't exist.
+    let secret_uid = Repo::open(&s.env.dd)
+        .unwrap()
+        .project_uid("secret")
+        .unwrap();
+    for uri in [
+        format!("/api/peer/projects/{secret_uid}/refs"),
+        format!("/api/peer/projects/{}/refs", "0".repeat(32)),
+    ] {
+        let r = call(&s.env.app, &s.bob, "GET", &uri, None).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn objects_are_served_only_for_shared_snapshots() {
+    let s = shared().await;
+    let obj = |hash: &str, snap: &str| {
+        format!(
+            "/api/peer/projects/{}/objects/{hash}?in={snap}",
+            s.album_uid
+        )
+    };
+    // The snapshot, its manifest and its chunk: all fine, and they hash to their ids.
+    for id in [&s.album_head, &s.album_manifest, &s.album_chunk] {
+        let r = call(&s.env.app, &s.bob, "GET", &obj(id, &s.album_head), None).await;
+        assert_eq!(r.status, StatusCode::OK, "{id}");
+        assert_eq!(crate::model::Hash::of(&r.body).to_hex(), *id);
+    }
+    // A chunk of the other project, named through the shared one: not part of that manifest.
+    let r = call(
+        &s.env.app,
+        &s.bob,
+        "GET",
+        &obj(&s.secret_chunk, &s.album_head),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    // Naming the unshared project's snapshot as the reason doesn't help either.
+    let r = call(
+        &s.env.app,
+        &s.bob,
+        "GET",
+        &obj(&s.secret_chunk, &s.secret_head),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let r = call(
+        &s.env.app,
+        &s.bob,
+        "GET",
+        &obj(&s.secret_head, &s.secret_head),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    // Garbage ids are a bad request, not a crash.
+    let r = call(
+        &s.env.app,
+        &s.bob,
+        "GET",
+        &obj("nothex", &s.album_head),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn objects_support_range_requests() {
+    let s = shared().await;
+    let uri = format!(
+        "/api/peer/projects/{}/objects/{}?in={}",
+        s.album_uid, s.album_chunk, s.album_head
+    );
+    let full = call(&s.env.app, &s.bob, "GET", &uri, None).await.body;
+    let h = s.bob.sign_request("GET", &uri, b"", now());
+    let mut req = with_headers(&h, None);
+    req.extra.push(("range", "bytes=10-19".to_owned()));
+    let r = send(&s.env.app, Method::GET, &uri, req).await;
+    assert_eq!(r.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(r.body, full[10..20]);
+    assert_eq!(
+        r.header("content-range"),
+        format!("bytes 10-19/{}", full.len())
+    );
+}
+
+#[tokio::test]
+async fn revoking_a_grant_stops_object_access_at_once() {
+    let s = shared().await;
+    let uri = format!(
+        "/api/peer/projects/{}/objects/{}?in={}",
+        s.album_uid, s.album_chunk, s.album_head
+    );
+    assert_eq!(
+        call(&s.env.app, &s.bob, "GET", &uri, None).await.status,
+        StatusCode::OK
+    );
+    Repo::open(&s.env.dd)
+        .unwrap()
+        .deny_peer("bob", "album")
+        .unwrap();
+    assert_eq!(
+        call(&s.env.app, &s.bob, "GET", &uri, None).await.status,
+        StatusCode::NOT_FOUND
+    );
+}

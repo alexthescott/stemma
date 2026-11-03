@@ -205,3 +205,204 @@ fn the_node_key_is_stable_and_private() {
         assert_eq!(mode & 0o777, 0o600);
     }
 }
+
+// ---- pulling over real HTTP ----
+
+use std::fs;
+
+fn write(dir: &Path, rel: &str, data: &[u8]) {
+    let p = dir.join(rel);
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(p, data).unwrap();
+}
+
+fn noise(len: usize, seed: u64) -> Vec<u8> {
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    (0..len)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 24) as u8
+        })
+        .collect()
+}
+
+fn tree(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    fn rec(base: &Path, dir: &Path, out: &mut std::collections::BTreeMap<String, Vec<u8>>) {
+        for e in fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                rec(base, &p, out);
+            } else {
+                let rel = p
+                    .strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                out.insert(rel, fs::read(&p).unwrap());
+            }
+        }
+    }
+    let mut out = Default::default();
+    rec(root, root, &mut out);
+    out
+}
+
+fn chunk_files(store: &Path) -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    for shard in fs::read_dir(store.join("objects")).unwrap() {
+        for f in fs::read_dir(shard.unwrap().path()).unwrap() {
+            v.push(f.unwrap().path());
+        }
+    }
+    v
+}
+
+/// A serves `album` (one version), B is paired with it as "alice" and allowed to read it.
+fn paired_with_album() -> (Nodes, PathBuf, PathBuf) {
+    let n = nodes();
+    let b = n.node("b");
+    let src = n.tmp.path().join("src");
+    write(&src, "song.wav", &noise(2_500_000, 1));
+    write(&src, "notes.txt", b"v1");
+    n.ok(&n.a, &["project", "create", "album"]);
+    n.ok(
+        &n.a,
+        &[
+            "snapshot",
+            "album",
+            "--dir",
+            src.to_str().unwrap(),
+            "-m",
+            "first",
+        ],
+    );
+    let code = n.invite();
+    n.ok(
+        &b,
+        &[
+            "peer", "add", &n.url, "--code", &code, "--as", "bob", "--name", "alice",
+        ],
+    );
+    n.ok(&n.a, &["peer", "allow", "bob", "album"]);
+    (n, b, src)
+}
+
+#[test]
+fn pulling_clones_then_fetches_only_changes_and_the_result_checks_out() {
+    let (n, b, src) = paired_with_album();
+    let out = n.ok(&b, &["peer", "pull", "alice"]);
+    assert!(
+        out.contains("album (new here)") && out.contains("main@alice"),
+        "{out}"
+    );
+
+    // The mirror line checks out to exactly what A holds; B's own main is still empty.
+    let co = n.tmp.path().join("co1");
+    n.ok(
+        &b,
+        &[
+            "checkout",
+            "album",
+            "main@alice",
+            "--to",
+            co.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(tree(&co), tree(&src));
+    let log = n.ok(&b, &["log", "album"]);
+    assert!(
+        !log.contains("snapshot "),
+        "local main has no versions: {log}"
+    );
+    n.ok(&b, &["verify"]);
+
+    // Nothing new: nothing fetched.
+    let out = n.ok(&b, &["peer", "pull", "alice"]);
+    assert!(out.contains("0 new version(s), 0 chunk(s)"), "{out}");
+
+    // A changes one small file: B fetches a version and a few chunks, not the song again.
+    write(&src, "notes.txt", b"v2 with more words");
+    n.ok(
+        &n.a,
+        &[
+            "snapshot",
+            "album",
+            "--dir",
+            src.to_str().unwrap(),
+            "-m",
+            "second",
+        ],
+    );
+    let out = n.ok(&b, &["peer", "pull", "alice"]);
+    assert!(out.contains("1 new version(s), 1 chunk(s)"), "{out}");
+    let co2 = n.tmp.path().join("co2");
+    n.ok(
+        &b,
+        &[
+            "checkout",
+            "album",
+            "main@alice",
+            "--to",
+            co2.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(tree(&co2), tree(&src));
+    n.ok(&b, &["verify"]);
+}
+
+#[test]
+fn only_allowed_projects_are_pulled() {
+    let (n, b, _src) = paired_with_album();
+    let other = n.tmp.path().join("other");
+    write(&other, "secret.txt", b"private");
+    n.ok(&n.a, &["project", "create", "private"]);
+    n.ok(
+        &n.a,
+        &[
+            "snapshot",
+            "private",
+            "--dir",
+            other.to_str().unwrap(),
+            "-m",
+            "x",
+        ],
+    );
+    n.ok(&b, &["peer", "pull", "alice"]);
+    assert!(n.fails(&b, &["log", "private"]).contains("not found"));
+    let out = n.fails(&b, &["peer", "pull", "alice", "private"]);
+    assert!(out.contains("does not share"), "{out}");
+    // Withdrawing the grant stops further pulls.
+    n.ok(&n.a, &["peer", "deny", "bob", "album"]);
+    let out = n.fails(&b, &["peer", "pull", "alice"]);
+    assert!(out.contains("shares no projects"), "{out}");
+}
+
+#[test]
+fn damaged_or_missing_objects_on_the_other_side_pull_nothing_and_a_retry_finishes() {
+    let (n, b, _src) = paired_with_album();
+    // Damage the biggest chunk on A, as bit rot would.
+    let mut files = chunk_files(&n.a);
+    files.sort_by_key(|p| fs::metadata(p).unwrap().len());
+    let big = files.last().unwrap().clone();
+    let good = fs::read(&big).unwrap();
+    let mut bad = good.clone();
+    bad[0] ^= 0xff;
+    fs::write(&big, &bad).unwrap();
+    let out = n.fails(&b, &["peer", "pull", "alice"]);
+    assert!(out.contains("wrong contents"), "{out}");
+    // B recorded nothing: no project appeared.
+    let out = n.fails(&b, &["log", "album"]);
+    assert!(out.contains("not found"), "{out}");
+
+    // Missing entirely (the drive lost it) is also a clean failure.
+    fs::remove_file(&big).unwrap();
+    n.fails(&b, &["peer", "pull", "alice"]);
+    assert!(n.fails(&b, &["log", "album"]).contains("not found"));
+
+    // Put the chunk back; the next pull completes.
+    fs::write(&big, &good).unwrap();
+    n.ok(&b, &["peer", "pull", "alice"]);
+    n.ok(&b, &["verify"]);
+}

@@ -304,6 +304,7 @@ impl Repo {
     /// Moves `line` to `to` without creating a snapshot. Only allowed when the line's
     /// current head is part of `to`'s history (or the line is empty).
     pub fn fast_forward(&mut self, project: ProjectId, line: &str, to: &Hash) -> Result<()> {
+        self.ensure_local_line(project, line)?;
         if let Some(head) = self.line_head(project, line)? {
             if !self.is_ancestor(&head, to)? {
                 return Err(RepoError::Invalid(format!(

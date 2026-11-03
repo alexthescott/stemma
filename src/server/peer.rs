@@ -9,19 +9,24 @@
 use super::error::{ApiError, ApiResult};
 use super::session::ClientIp;
 use super::AppState;
+use crate::model::{Hash, Manifest};
 use crate::peer::identity::{
     self, IdentityError, SignedHeaders, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS,
 };
+use crate::repo::ProjectId;
 use crate::repo::{Peer, RepoError};
 use axum::body::Body;
-use axum::extract::{Request, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::extract::{Path, Query, Request, State};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
+use axum::response::IntoResponse;
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// Peer control messages are small; anything bigger is refused before it is read.
@@ -34,6 +39,9 @@ pub struct PeerIdentity(pub Peer);
 pub fn routes(state: AppState) -> Router<AppState> {
     let known = Router::new()
         .route("/api/peer/hello", get(hello))
+        .route("/api/peer/projects/{uid}/refs", get(refs))
+        .route("/api/peer/projects/{uid}/since", post(since))
+        .route("/api/peer/projects/{uid}/objects/{hash}", get(object))
         .layer(middleware::from_fn_with_state(state, require_peer));
     Router::new()
         .route("/api/peer/pair", post(pair))
@@ -233,4 +241,172 @@ async fn hello(
             .map(|(name, uid)| json!({ "name": name, "uid": uid }))
             .collect::<Vec<_>>(),
     })))
+}
+
+/// The project, if this peer may read it. A project that exists but isn't shared looks exactly
+/// like one that doesn't exist.
+async fn granted(state: &AppState, peer: &Peer, uid: String) -> ApiResult<ProjectId> {
+    let id = peer.id;
+    state
+        .with_repo(move |r| r.peer_project(id, &uid))
+        .await?
+        .ok_or_else(|| ApiError::not_found("no such project"))
+}
+
+fn parse_hash(s: &str) -> ApiResult<Hash> {
+    s.parse()
+        .map_err(|_| ApiError::bad_request("bad object id"))
+}
+
+/// This node's own lines of a project (never the mirrors it holds of other nodes' work).
+async fn refs(
+    State(state): State<AppState>,
+    Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
+    Path(uid): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let pid = granted(&state, &peer, uid).await?;
+    let lines = state.with_repo(move |r| r.local_refs(pid)).await?;
+    Ok(Json(json!({
+        "lines": lines.into_iter().map(|(name, head)| json!({
+            "name": name,
+            "head": head.map(|h| h.to_hex()),
+        })).collect::<Vec<_>>(),
+    })))
+}
+
+#[derive(Deserialize)]
+struct SinceBody {
+    #[serde(default)]
+    have: Vec<String>,
+}
+
+/// Ids of the snapshots the caller doesn't have yet, given heads it does have.
+async fn since(
+    State(state): State<AppState>,
+    Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
+    Path(uid): Path<String>,
+    Json(body): Json<SinceBody>,
+) -> ApiResult<Json<Value>> {
+    let pid = granted(&state, &peer, uid).await?;
+    if body.have.len() > 10_000 {
+        return Err(ApiError::bad_request("too many ids in `have`"));
+    }
+    let have = body
+        .have
+        .iter()
+        .map(|h| parse_hash(h))
+        .collect::<ApiResult<Vec<_>>>()?;
+    let ids = state
+        .with_repo(move |r| r.snapshots_since(pid, &have))
+        .await?;
+    Ok(Json(json!({
+        "snapshots": ids.iter().map(|h| h.to_hex()).collect::<Vec<_>>(),
+    })))
+}
+
+#[derive(Deserialize)]
+struct ObjectQuery {
+    /// The snapshot that makes this object readable: the object is that snapshot, its
+    /// manifest, or one of the chunks in the manifest.
+    #[serde(rename = "in")]
+    snapshot: String,
+}
+
+/// Chunk ids of one snapshot's manifest, cached for the few being pulled right now.
+async fn chunk_set(state: &AppState, snapshot: Hash) -> ApiResult<Arc<HashSet<Hash>>> {
+    {
+        let cache = state
+            .0
+            .peer_chunks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some((_, set)) = cache.iter().find(|(h, _)| *h == snapshot) {
+            return Ok(set.clone());
+        }
+    }
+    let manifest: Manifest = state.with_repo(move |r| r.manifest_of(&snapshot)).await?;
+    let set: Arc<HashSet<Hash>> = Arc::new(
+        manifest
+            .entries()
+            .iter()
+            .flat_map(|e| e.chunks.iter().copied())
+            .collect(),
+    );
+    let mut cache = state
+        .0
+        .peer_chunks
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= 4 {
+        cache.remove(0);
+    }
+    cache.push((snapshot, set.clone()));
+    Ok(set)
+}
+
+async fn object(
+    State(state): State<AppState>,
+    Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
+    Path((uid, hash)): Path<(String, String)>,
+    Query(q): Query<ObjectQuery>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let pid = granted(&state, &peer, uid).await?;
+    let (hash, snap) = (parse_hash(&hash)?, parse_hash(&q.snapshot)?);
+    let (in_project, manifest_id) = state
+        .with_repo(move |r| {
+            if !r.snapshot_in_project(pid, &snap)? {
+                return Ok((false, None));
+            }
+            Ok((true, Some(r.snapshot(&snap)?.snapshot.manifest_id)))
+        })
+        .await?;
+    let allowed = in_project
+        && (hash == snap
+            || Some(hash) == manifest_id
+            || chunk_set(&state, snap).await?.contains(&hash));
+    if !allowed {
+        return Err(ApiError::not_found("no such object"));
+    }
+    let store = state.0.blobs.clone();
+    let bytes = tokio::task::spawn_blocking(move || store.get(&hash))
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(|e| match e {
+            crate::store::StoreError::Missing(_) => ApiError::not_found("object not held here"),
+            other => ApiError::internal(other),
+        })?;
+    let size = bytes.len() as u64;
+    let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    let (status, body, extra) = match super::files::parse_range(range, size) {
+        super::files::RangeSpec::Partial(a, b) => (
+            StatusCode::PARTIAL_CONTENT,
+            bytes[a as usize..=b as usize].to_vec(),
+            Some(format!("bytes {a}-{b}/{size}")),
+        ),
+        super::files::RangeSpec::Unsatisfiable => {
+            return Ok((
+                StatusCode::RANGE_NOT_SATISFIABLE,
+                [(header::CONTENT_RANGE, format!("bytes */{size}"))],
+            )
+                .into_response())
+        }
+        super::files::RangeSpec::Full => (StatusCode::OK, bytes, None),
+    };
+    let mut resp = (
+        status,
+        [
+            (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
+            (header::ACCEPT_RANGES, "bytes".to_owned()),
+            (header::CACHE_CONTROL, "no-store".to_owned()),
+        ],
+        body,
+    )
+        .into_response();
+    if let Some(cr) = extra {
+        if let Ok(v) = cr.parse() {
+            resp.headers_mut().insert(header::CONTENT_RANGE, v);
+        }
+    }
+    Ok(resp)
 }

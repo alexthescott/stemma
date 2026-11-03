@@ -159,6 +159,48 @@ impl Http {
         finish(result, &self.base)
     }
 
+    /// A signed GET whose body is raw bytes, refused if longer than `max`.
+    pub fn signed_get_bytes(
+        &self,
+        target: &str,
+        key: &crate::peer::identity::NodeKey,
+        now: u64,
+        max: u64,
+    ) -> Result<Vec<u8>, String> {
+        use crate::peer::identity::{HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS};
+        use std::io::Read;
+        let h = key.sign_request("GET", target, b"", now);
+        let mut resp = self
+            .agent
+            .get(self.url(target))
+            .header(HDR_NODE, &h.node)
+            .header(HDR_TS, h.ts.to_string())
+            .header(HDR_NONCE, &h.nonce)
+            .header(HDR_SIG, &h.sig)
+            .call()
+            .map_err(|e| format!("cannot reach {}: {e}", self.base))?;
+        let status = resp.status().as_u16();
+        if status != 200 {
+            let body = resp.body_mut().read_json::<Value>().unwrap_or(Value::Null);
+            return Err(Reply {
+                status,
+                retry_after: None,
+                body,
+            }
+            .error_message());
+        }
+        let mut out = Vec::new();
+        resp.into_body()
+            .into_reader()
+            .take(max + 1)
+            .read_to_end(&mut out)
+            .map_err(|e| format!("download interrupted: {e}"))?;
+        if out.len() as u64 > max {
+            return Err("the peer sent an object larger than allowed".into());
+        }
+        Ok(out)
+    }
+
     pub fn post_json(&self, path: &str, body: &Value) -> Result<Reply, String> {
         let mut req = self.agent.post(self.url(path));
         if let Some(a) = self.auth() {

@@ -209,10 +209,12 @@ objects and `name@peer` lines locally; it never moves your own lines. Divergence
 - Endpoints so far: `POST /api/peer/pair`, `GET /api/peer/hello`. M23 adds the ones that move data behind the same check.
 
 ### M23: Pull sync protocol
-- [ ] Peer API: shared project list, snapshot graph since known heads, object download (streamed, Range)
-- [ ] Puller: walk unknown snapshots, verify every object against its hash, fetch missing chunks (parallel, idempotent, resumable)
-- [ ] Remote lines stored as `main@peer`; nothing local is ever moved or overwritten
-- [ ] Two-node integration tests over real HTTP: initial clone, incremental pull, interrupted pull resumes, corrupt object rejected
+Decisions (owner, 2025-11): a first pull creates a normal local project that **keeps the peer's `uid`**; the peer's lines are stored as ordinary lines named `<line>@<peer>` in that project, marked by `lines.remote_peer` (migration v7) so a device line like `alex@laptop` is never mistaken for one.
+- [x] Peer API (signed, per-project grant, ungranted looks like nonexistent): `GET refs`, `POST since` (snapshots reachable from the peer's own heads minus what we already hold), `GET objects/{hash}?in={snapshot}` (the object must be that snapshot, its manifest, or a chunk of its manifest; Range supported)
+- [x] Puller (`peer pull <peer> [project]`): fetches snapshots (following unknown parents), manifests, then chunks we lack, in parallel and with retries; **every object is hashed before it is stored**; the database learns about snapshots and mirror lines only after all their objects are stored, so an interrupted or failed pull changes no rows and a rerun skips what is already stored
+- [x] Mirror lines can't be committed to, merged into or fast-forwarded by local code, are never advertised to other peers, and only a pull of the same peer can move them; a taken project name becomes `name@peer`
+- [x] Tests: initial clone, incremental pull (only new chunks), local work untouched, corrupt object rejected with nothing recorded, interrupted pull resumes without refetching, mirror guards, other-project objects refused, revoked grant, Range; and the same flows between two real nodes over HTTP (`tests/peer_pairing.rs`)
+- Not yet: lines deleted on the peer stay as mirrors here; objects are served from memory (chunks are at most 4 MiB; a very large manifest is read whole)
 
 ### M24: Reconciliation
 - [ ] Per-line state vs local: in sync / fast-forward available / ahead / diverged

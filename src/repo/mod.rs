@@ -9,6 +9,7 @@ mod delete;
 mod gc;
 pub(crate) mod merge;
 mod peers;
+mod remote;
 mod tokens;
 mod users;
 mod verify;
@@ -291,6 +292,7 @@ impl Repo {
         author: &str,
         message: &str,
     ) -> Result<Hash> {
+        self.ensure_local_line(project, line)?;
         let head = self.line_head(project, line)?;
         let manifest_id = self.blobs.put(&manifest.encode())?.id;
         let snapshot = Snapshot {

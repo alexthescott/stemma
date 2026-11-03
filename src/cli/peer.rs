@@ -4,6 +4,7 @@ use super::CliResult;
 use crate::client::host::{check_transport, parse_server_url};
 use crate::client::http::Http;
 use crate::peer::identity::{fingerprint, NodeKey};
+use crate::peer::pull::{pull_project, HttpSource, Source};
 use crate::repo::{DataDir, Repo, INVITE_TTL_SECS};
 use crate::server::peer::pairing_mac;
 use clap::Subcommand;
@@ -45,6 +46,13 @@ pub enum PeerCommand {
     Deny { peer: String, project: String },
     /// Unpair a node.
     Remove { peer: String },
+    /// Copy a peer's history of the projects it shares with us. Only adds: the peer's lines
+    /// appear here as `<line>@<peer>`, and nothing of yours is moved or overwritten.
+    Pull {
+        peer: String,
+        /// Only this project (by the peer's name for it); default: everything it shares.
+        project: Option<String>,
+    },
 }
 
 fn now() -> u64 {
@@ -177,6 +185,47 @@ pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliR
         PeerCommand::Deny { peer, project } => {
             repo.deny_peer(&peer, &project)?;
             println!("{peer:?} may no longer read {project:?}.");
+            Ok(())
+        }
+        PeerCommand::Pull { peer, project } => {
+            let p = repo.peer_by_name(&peer)?;
+            let url = p.url.as_deref().ok_or(
+                "this peer has no address on record (it paired with us); pair from this side                  with `peer invite` / `peer add` to pull from it",
+            )?;
+            let server = parse_server_url(url)?;
+            check_transport(&server, false)?;
+            let key = node_key(dd)?;
+            let http = Http::new(&server, None);
+            let src = HttpSource {
+                http: &http,
+                key: &key,
+            };
+            let shared = src.projects()?;
+            let chosen: Vec<_> = shared
+                .iter()
+                .filter(|(n, _)| project.as_deref().is_none_or(|w| w == n))
+                .collect();
+            if chosen.is_empty() {
+                return Err(match project {
+                    Some(w) => format!("{peer:?} does not share a project named {w:?} with you"),
+                    None => format!("{peer:?} shares no projects with you yet"),
+                }
+                .into());
+            }
+            for (name, uid) in chosen {
+                let r = pull_project(repo, &src, &p.name, &p.pubkey, name, uid)?;
+                println!(
+                    "{}{}: {} new version(s), {} chunk(s), {}",
+                    r.name,
+                    if r.created { " (new here)" } else { "" },
+                    r.snapshots,
+                    r.chunks,
+                    crate::client::sync::human_bytes(r.bytes)
+                );
+                for (line, head) in r.lines {
+                    println!("  {line} -> {}", &head.to_hex()[..12]);
+                }
+            }
             Ok(())
         }
         PeerCommand::Remove { peer } => {

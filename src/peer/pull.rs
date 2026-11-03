@@ -1,0 +1,647 @@
+//! Pulling a project's history from a paired node.
+//!
+//! The rule that matters: **a pull only adds.** Every object is checked against its hash before
+//! it is stored, objects go in before any database row refers to them, and the only lines a pull
+//! ever creates or moves are mirrors named `<line>@<peer>`. Local lines, files and snapshots are
+//! never changed. A pull cut short leaves extra objects at worst, and running it again skips
+//! whatever is already stored.
+
+use crate::model::{Hash, Manifest, Snapshot};
+use crate::repo::Repo;
+use crate::store::{BlobStore, MAX_CHUNK};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+const FETCH_THREADS: usize = 4;
+const ATTEMPTS: u32 = 3;
+const MAX_SNAPSHOT_BYTES: u64 = 1024 * 1024;
+const MAX_MANIFEST_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_CHUNK_BYTES: u64 = 2 * MAX_CHUNK as u64;
+
+/// What a pull needs from the other node (HTTP in real use, a fake in tests).
+pub trait Source: Sync {
+    /// The projects we may read: `(name, uid)`.
+    fn projects(&self) -> Result<Vec<(String, String)>, String>;
+    /// The other node's own lines of a project.
+    fn refs(&self, uid: &str) -> Result<Vec<(String, Option<Hash>)>, String>;
+    /// Snapshot ids we lack, given heads we hold.
+    fn since(&self, uid: &str, have: &[Hash]) -> Result<Vec<Hash>, String>;
+    /// One object, readable because of `snapshot`; at most `max` bytes.
+    fn object(&self, uid: &str, id: &Hash, snapshot: &Hash, max: u64) -> Result<Vec<u8>, String>;
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ProjectPull {
+    pub name: String,
+    pub created: bool,
+    pub snapshots: usize,
+    pub chunks: usize,
+    pub bytes: u64,
+    /// Mirror lines now present, with the version each points at.
+    pub lines: Vec<(String, Hash)>,
+}
+
+/// Runs `f` over `items` on a few threads; results come back in order.
+fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let next = AtomicUsize::new(0);
+    let out: Mutex<Vec<Option<R>>> = Mutex::new((0..items.len()).map(|_| None).collect());
+    std::thread::scope(|s| {
+        for _ in 0..FETCH_THREADS.min(items.len().max(1)) {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::SeqCst);
+                let Some(item) = items.get(i) else { return };
+                let r = f(item);
+                out.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(r);
+            });
+        }
+    });
+    out.into_inner()
+        .unwrap_or_else(|e| e.into_inner())
+        .into_iter()
+        .map(|r| r.expect("every item was processed"))
+        .collect()
+}
+
+/// Fetches one object and proves it is the one asked for. Retries transient failures; an
+/// object whose bytes don't hash to its id is never retried or stored.
+fn fetch_verified(
+    src: &dyn Source,
+    uid: &str,
+    id: &Hash,
+    snapshot: &Hash,
+    max: u64,
+) -> Result<Vec<u8>, String> {
+    let mut last = String::new();
+    for attempt in 0..ATTEMPTS {
+        match src.object(uid, id, snapshot, max) {
+            Ok(bytes) => {
+                if Hash::of(&bytes) != *id {
+                    return Err(format!(
+                        "the peer sent object {id} with the wrong contents; nothing from it was stored"
+                    ));
+                }
+                return Ok(bytes);
+            }
+            Err(e) => {
+                last = e;
+                std::thread::sleep(std::time::Duration::from_millis(
+                    200 * u64::from(attempt + 1),
+                ));
+            }
+        }
+    }
+    Err(last)
+}
+
+pub fn pull_project(
+    repo: &mut Repo,
+    src: &dyn Source,
+    peer_name: &str,
+    peer_pubkey: &str,
+    remote_name: &str,
+    uid: &str,
+) -> Result<ProjectPull, String> {
+    let e = |x: crate::repo::RepoError| x.to_string();
+    let mut report = ProjectPull {
+        name: remote_name.to_owned(),
+        ..Default::default()
+    };
+    // Reads first: nothing is created until we know the peer answers.
+    let refs = src.refs(uid)?;
+    let existing = repo.project_by_uid(uid).map_err(e)?;
+    let have = match &existing {
+        Some((pid, _)) => repo.mirror_heads(*pid, peer_pubkey).map_err(e)?,
+        None => Vec::new(),
+    };
+    let wanted = src.since(uid, &have)?;
+
+    // Snapshots, parents included: whatever is still unknown after following parents.
+    let mut fetched: HashMap<Hash, Snapshot> = HashMap::new();
+    let mut queue: Vec<Hash> = wanted;
+    while !queue.is_empty() {
+        let mut todo = Vec::new();
+        for id in queue.drain(..) {
+            if !fetched.contains_key(&id)
+                && !repo.has_snapshot(&id).map_err(e)?
+                && !todo.contains(&id)
+            {
+                todo.push(id);
+            }
+        }
+        let results = par_map(&todo, |id| {
+            fetch_verified(src, uid, id, id, MAX_SNAPSHOT_BYTES).and_then(|b| {
+                Snapshot::decode(&b)
+                    .map(|s| (b, s))
+                    .map_err(|x| x.to_string())
+            })
+        });
+        for (id, r) in todo.iter().zip(results) {
+            let (bytes, snap) = r?;
+            repo.blobs().put(&bytes).map_err(|x| x.to_string())?;
+            queue.extend(snap.parents.iter().copied());
+            fetched.insert(*id, snap);
+        }
+    }
+
+    // Manifests, then every chunk we don't hold.
+    let snaps: Vec<(Hash, Snapshot)> = fetched.into_iter().collect();
+    let blobs: &dyn BlobStore = repo.blobs();
+    let manifests = par_map(&snaps, |(id, s)| {
+        fetch_verified(src, uid, &s.manifest_id, id, MAX_MANIFEST_BYTES).and_then(|b| {
+            let m = Manifest::decode(&b).map_err(|x| x.to_string())?;
+            blobs.put(&b).map_err(|x| x.to_string())?;
+            Ok(m)
+        })
+    });
+    let mut chunk_via: HashMap<Hash, Hash> = HashMap::new();
+    for ((id, _), m) in snaps.iter().zip(manifests) {
+        for entry in m?.entries() {
+            for c in &entry.chunks {
+                if !blobs.has(c).map_err(|x| x.to_string())? {
+                    chunk_via.entry(*c).or_insert(*id);
+                }
+            }
+        }
+    }
+    let todo: Vec<(Hash, Hash)> = chunk_via.into_iter().collect();
+    let results = par_map(&todo, |(chunk, via)| {
+        let bytes = fetch_verified(src, uid, chunk, via, MAX_CHUNK_BYTES)?;
+        blobs.put(&bytes).map_err(|x| x.to_string())?;
+        Ok::<u64, String>(bytes.len() as u64)
+    });
+    for r in results {
+        report.bytes += r?;
+    }
+    report.chunks = todo.len();
+    report.snapshots = snaps.len();
+
+    // Everything is stored and verified: now, and only now, the database learns about it.
+    let pid = match existing {
+        Some((pid, _)) => pid,
+        None => {
+            let name = if repo.project_id(remote_name).is_ok() {
+                format!("{remote_name}@{peer_name}")
+            } else {
+                remote_name.to_owned()
+            };
+            report.created = true;
+            report.name = name.clone();
+            repo.create_project_with_uid(&name, uid).map_err(e)?
+        }
+    };
+    repo.import_snapshots(pid, &snaps).map_err(e)?;
+    let known: HashSet<Hash> = snaps.iter().map(|(h, _)| *h).collect();
+    for (line, head) in refs {
+        let Some(head) = head else { continue };
+        if !known.contains(&head) && !repo.has_snapshot(&head).map_err(e)? {
+            return Err(format!(
+                "the peer's line {line:?} points at a version it did not send"
+            ));
+        }
+        let mirror = format!("{line}@{peer_name}");
+        repo.set_mirror_line(pid, &mirror, peer_pubkey, &head)
+            .map_err(e)?;
+        report.lines.push((mirror, head));
+    }
+    Ok(report)
+}
+
+/// Talks to a paired node over HTTP with signed requests.
+pub struct HttpSource<'a> {
+    pub http: &'a crate::client::http::Http,
+    pub key: &'a super::identity::NodeKey,
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn ok_json(r: crate::client::http::Reply) -> Result<serde_json::Value, String> {
+    if r.ok() {
+        Ok(r.body)
+    } else {
+        Err(r.error_message())
+    }
+}
+
+impl Source for HttpSource<'_> {
+    fn projects(&self) -> Result<Vec<(String, String)>, String> {
+        let b = ok_json(
+            self.http
+                .signed("GET", "/api/peer/hello", None, self.key, now())?,
+        )?;
+        Ok(b["projects"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| {
+                        Some((
+                            p["name"].as_str()?.to_owned(),
+                            p["uid"].as_str()?.to_owned(),
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    fn refs(&self, uid: &str) -> Result<Vec<(String, Option<Hash>)>, String> {
+        let b = ok_json(self.http.signed(
+            "GET",
+            &format!("/api/peer/projects/{uid}/refs"),
+            None,
+            self.key,
+            now(),
+        )?)?;
+        b["lines"]
+            .as_array()
+            .ok_or("the peer's line list was not understood")?
+            .iter()
+            .map(|l| {
+                let name = l["name"].as_str().ok_or("a line had no name")?.to_owned();
+                let head = match l["head"].as_str() {
+                    Some(h) => Some(
+                        h.parse::<Hash>()
+                            .map_err(|_| "a line head was not a valid id")?,
+                    ),
+                    None => None,
+                };
+                Ok((name, head))
+            })
+            .collect::<Result<_, &str>>()
+            .map_err(str::to_owned)
+    }
+
+    fn since(&self, uid: &str, have: &[Hash]) -> Result<Vec<Hash>, String> {
+        let body =
+            serde_json::json!({ "have": have.iter().map(|h| h.to_hex()).collect::<Vec<_>>() });
+        let b = ok_json(self.http.signed(
+            "POST",
+            &format!("/api/peer/projects/{uid}/since"),
+            Some(&body),
+            self.key,
+            now(),
+        )?)?;
+        b["snapshots"]
+            .as_array()
+            .ok_or("the peer's snapshot list was not understood")?
+            .iter()
+            .map(|h| {
+                h.as_str()
+                    .and_then(|s| s.parse::<Hash>().ok())
+                    .ok_or("a snapshot id was not valid")
+            })
+            .collect::<Result<_, &str>>()
+            .map_err(str::to_owned)
+    }
+
+    fn object(&self, uid: &str, id: &Hash, snapshot: &Hash, max: u64) -> Result<Vec<u8>, String> {
+        self.http.signed_get_bytes(
+            &format!("/api/peer/projects/{uid}/objects/{id}?in={snapshot}"),
+            self.key,
+            now(),
+            max,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::ManifestEntry;
+    use crate::repo::{DataDir, ProjectId};
+    use crate::store::ingest_reader;
+    use std::sync::atomic::AtomicBool;
+    use tempfile::TempDir;
+
+    const KEY: &str = "pk-of-a";
+
+    fn node(name: &str) -> (TempDir, Repo) {
+        let dir = TempDir::new().unwrap();
+        let dd = DataDir::init(&dir.path().join(name)).unwrap();
+        let repo = Repo::open(&dd).unwrap().with_clock(|| 1_700_000_000);
+        (dir, repo)
+    }
+
+    fn manifest(repo: &Repo, files: &[(&str, Vec<u8>)]) -> Manifest {
+        let entries = files
+            .iter()
+            .map(|(path, data)| {
+                let rec = ingest_reader(repo.blobs(), &data[..]).unwrap();
+                ManifestEntry {
+                    path: (*path).into(),
+                    size: rec.size,
+                    executable: false,
+                    file_hash: rec.file_hash,
+                    chunks: rec.chunks,
+                }
+            })
+            .collect();
+        Manifest::new(entries).unwrap()
+    }
+
+    fn noise(len: usize, seed: u64) -> Vec<u8> {
+        let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        (0..len)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x >> 24) as u8
+            })
+            .collect()
+    }
+
+    /// Serves another in-process repo, with switches to break things.
+    struct Fake {
+        repo: Mutex<Repo>,
+        uid: String,
+        /// Flip a bit in every chunk served.
+        corrupt_chunks: AtomicBool,
+        /// Fail this many chunk requests (after retries) before behaving.
+        fail_chunks_after: AtomicUsize,
+        chunk_requests: AtomicUsize,
+        fail_all_chunks: AtomicBool,
+    }
+
+    impl Fake {
+        fn new(repo: Repo, project: &str) -> Self {
+            let uid = repo.project_uid(project).unwrap();
+            Self {
+                repo: Mutex::new(repo),
+                uid,
+                corrupt_chunks: AtomicBool::new(false),
+                fail_chunks_after: AtomicUsize::new(usize::MAX),
+                chunk_requests: AtomicUsize::new(0),
+                fail_all_chunks: AtomicBool::new(false),
+            }
+        }
+        fn pid(&self, r: &Repo) -> ProjectId {
+            r.project_by_uid(&self.uid).unwrap().unwrap().0
+        }
+    }
+
+    impl Source for Fake {
+        fn projects(&self) -> Result<Vec<(String, String)>, String> {
+            let r = self.repo.lock().unwrap();
+            Ok(vec![(
+                r.project_by_uid(&self.uid).unwrap().unwrap().1,
+                self.uid.clone(),
+            )])
+        }
+        fn refs(&self, _: &str) -> Result<Vec<(String, Option<Hash>)>, String> {
+            let r = self.repo.lock().unwrap();
+            r.local_refs(self.pid(&r)).map_err(|e| e.to_string())
+        }
+        fn since(&self, _: &str, have: &[Hash]) -> Result<Vec<Hash>, String> {
+            let r = self.repo.lock().unwrap();
+            r.snapshots_since(self.pid(&r), have)
+                .map_err(|e| e.to_string())
+        }
+        fn object(&self, _: &str, id: &Hash, snap: &Hash, _: u64) -> Result<Vec<u8>, String> {
+            let r = self.repo.lock().unwrap();
+            let info = r.snapshot(snap).map_err(|e| e.to_string())?;
+            let is_chunk = *id != *snap && *id != info.snapshot.manifest_id;
+            if is_chunk {
+                let n = self.chunk_requests.fetch_add(1, Ordering::SeqCst);
+                if self.fail_all_chunks.load(Ordering::SeqCst)
+                    || n >= self.fail_chunks_after.load(Ordering::SeqCst)
+                {
+                    return Err("connection reset".into());
+                }
+            }
+            let mut b = r.blobs().get(id).map_err(|e| e.to_string())?;
+            if is_chunk && self.corrupt_chunks.load(Ordering::SeqCst) {
+                b[0] ^= 1;
+            }
+            Ok(b)
+        }
+    }
+
+    fn pull(local: &mut Repo, src: &Fake) -> Result<ProjectPull, String> {
+        pull_project(local, src, "alice", KEY, "album", &src.uid)
+    }
+
+    /// Alice has `album` with two versions on main and one more line.
+    fn alice() -> (TempDir, Fake, Hash) {
+        let (d, mut r) = node("alice");
+        let p = r.create_project("album").unwrap();
+        let m1 = manifest(
+            &r,
+            &[
+                ("song.wav", noise(3_000_000, 1)),
+                ("notes.txt", b"v1".to_vec()),
+            ],
+        );
+        r.commit(p, "main", &m1, "alice", "first").unwrap();
+        let m2 = manifest(
+            &r,
+            &[
+                ("song.wav", noise(3_000_000, 1)),
+                ("notes.txt", b"v2".to_vec()),
+            ],
+        );
+        let head = r.commit(p, "main", &m2, "alice", "second").unwrap();
+        r.fork_line(p, "main", "alt").unwrap();
+        (d, Fake::new(r, "album"), head)
+    }
+
+    fn bob_has_nothing_of(local: &Repo, uid: &str) -> bool {
+        local.project_by_uid(uid).unwrap().is_none()
+    }
+
+    #[test]
+    fn a_first_pull_clones_history_under_the_same_uid_as_mirrors() {
+        let (_a, src, head) = alice();
+        let (_b, mut bob) = node("bob");
+        let r = pull(&mut bob, &src).unwrap();
+        assert!(r.created && r.snapshots == 2);
+        let (pid, name) = bob.project_by_uid(&src.uid).unwrap().unwrap();
+        assert_eq!(name, "album");
+        let lines: Vec<_> = bob.lines(pid).unwrap();
+        let names: Vec<_> = lines.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["alt@alice", "main", "main@alice"]);
+        // The local main is untouched and empty; the mirror holds Alice's work.
+        assert_eq!(bob.line_head(pid, "main").unwrap(), None);
+        assert_eq!(bob.line_head(pid, "main@alice").unwrap(), Some(head));
+        assert!(bob.is_remote_line(pid, "main@alice").unwrap());
+        assert!(!bob.is_remote_line(pid, "main").unwrap());
+        // Every file is readable here: all chunks arrived and hash correctly.
+        let m = bob.manifest_of(&head).unwrap();
+        for e in m.entries() {
+            for c in &e.chunks {
+                assert_eq!(Hash::of(&bob.blobs().get(c).unwrap()), *c);
+            }
+        }
+        assert_eq!(bob.log(pid, "main@alice").unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_second_pull_fetches_only_what_is_new() {
+        let (_a, src, _) = alice();
+        let (_b, mut bob) = node("bob");
+        pull(&mut bob, &src).unwrap();
+        let again = pull(&mut bob, &src).unwrap();
+        assert_eq!((again.snapshots, again.chunks), (0, 0), "nothing new");
+
+        let new_head = {
+            let mut r = src.repo.lock().unwrap();
+            let p = src.pid(&r);
+            let m = manifest(
+                &r,
+                &[
+                    ("song.wav", noise(3_000_000, 1)),
+                    ("notes.txt", b"v3".to_vec()),
+                    ("cover.png", noise(5000, 9)),
+                ],
+            );
+            r.commit(p, "main", &m, "alice", "third").unwrap()
+        };
+        let r = pull(&mut bob, &src).unwrap();
+        assert_eq!(r.snapshots, 1);
+        assert!(
+            r.chunks <= 3,
+            "only the changed files' chunks, got {}",
+            r.chunks
+        );
+        let pid = bob.project_by_uid(&src.uid).unwrap().unwrap().0;
+        assert_eq!(bob.line_head(pid, "main@alice").unwrap(), Some(new_head));
+        assert_eq!(bob.log(pid, "main@alice").unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_pull_never_moves_local_work() {
+        let (_a, src, _) = alice();
+        let (_b, mut bob) = node("bob");
+        pull(&mut bob, &src).unwrap();
+        let pid = bob.project_by_uid(&src.uid).unwrap().unwrap().0;
+        let mine = manifest(&bob, &[("my.txt", b"mine".to_vec())]);
+        let my_head = bob.commit(pid, "main", &mine, "bob", "my take").unwrap();
+        // Alice moves on; Bob pulls again.
+        {
+            let mut r = src.repo.lock().unwrap();
+            let p = src.pid(&r);
+            let m = manifest(&r, &[("other.txt", b"x".to_vec())]);
+            r.commit(p, "main", &m, "alice", "diverge").unwrap();
+        }
+        pull(&mut bob, &src).unwrap();
+        assert_eq!(
+            bob.line_head(pid, "main").unwrap(),
+            Some(my_head),
+            "local line untouched"
+        );
+        assert_ne!(bob.line_head(pid, "main@alice").unwrap(), Some(my_head));
+        // Diverged work is simply two heads.
+        assert_eq!(bob.log(pid, "main").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn mirrors_cannot_be_committed_to_and_are_not_passed_on() {
+        let (_a, src, _) = alice();
+        let (_b, mut bob) = node("bob");
+        pull(&mut bob, &src).unwrap();
+        let pid = bob.project_by_uid(&src.uid).unwrap().unwrap().0;
+        let m = manifest(&bob, &[("x.txt", b"x".to_vec())]);
+        let err = bob
+            .commit(pid, "main@alice", &m, "bob", "nope")
+            .unwrap_err();
+        assert!(err.to_string().contains("mirrors another node"), "{err}");
+        let head = bob.line_head(pid, "main@alice").unwrap();
+        assert!(bob.fast_forward(pid, "main@alice", &head.unwrap()).is_err());
+        // What Bob would advertise to a third node: only his own lines.
+        let advertised: Vec<_> = bob
+            .local_refs(pid)
+            .unwrap()
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        assert_eq!(advertised, ["main"]);
+    }
+
+    #[test]
+    fn a_corrupt_object_is_rejected_and_nothing_is_recorded() {
+        let (_a, src, _) = alice();
+        let (_b, mut bob) = node("bob");
+        src.corrupt_chunks.store(true, Ordering::SeqCst);
+        let err = pull(&mut bob, &src).unwrap_err();
+        assert!(err.contains("wrong contents"), "{err}");
+        assert!(
+            bob_has_nothing_of(&bob, &src.uid),
+            "no project, no lines, no snapshots"
+        );
+        assert!(bob.all_snapshot_ids().unwrap().is_empty());
+        // None of the damaged chunks were stored under any name.
+        let stored = bob.blobs().list().unwrap();
+        for id in stored {
+            assert_eq!(Hash::of(&bob.blobs().get(&id).unwrap()), id);
+        }
+        // Once the peer is fine again, the same pull works.
+        src.corrupt_chunks.store(false, Ordering::SeqCst);
+        pull(&mut bob, &src).unwrap();
+    }
+
+    #[test]
+    fn an_interrupted_pull_resumes_without_refetching() {
+        let (_a, src, head) = alice();
+        let (_b, mut bob) = node("bob");
+        // Let two chunk requests through, then the connection dies for good.
+        src.fail_chunks_after.store(2, Ordering::SeqCst);
+        assert!(pull(&mut bob, &src).is_err());
+        assert!(
+            bob_has_nothing_of(&bob, &src.uid),
+            "the database was not touched"
+        );
+        let partial = bob.blobs().list().unwrap().len();
+
+        src.fail_chunks_after.store(usize::MAX, Ordering::SeqCst);
+        src.chunk_requests.store(0, Ordering::SeqCst);
+        let r = pull(&mut bob, &src).unwrap();
+        let total_chunks = {
+            let m = bob.manifest_of(&head).unwrap();
+            m.entries().iter().map(|e| e.chunks.len()).sum::<usize>()
+        };
+        assert!(
+            src.chunk_requests.load(Ordering::SeqCst) < total_chunks,
+            "chunks already stored were skipped ({} requested of {total_chunks})",
+            src.chunk_requests.load(Ordering::SeqCst)
+        );
+        assert!(r.snapshots == 2 && bob.blobs().list().unwrap().len() > partial);
+    }
+
+    #[test]
+    fn a_taken_name_gets_the_peers_name_attached() {
+        let (_a, src, _) = alice();
+        let (_b, mut bob) = node("bob");
+        let own = bob.create_project("album").unwrap();
+        let r = pull(&mut bob, &src).unwrap();
+        assert_eq!(r.name, "album@alice");
+        // Bob's own project is exactly as it was.
+        assert_eq!(bob.project_id("album").unwrap(), own);
+        assert!(bob.line_head(own, "main").unwrap().is_none());
+        assert_eq!(
+            bob.project_by_uid(&src.uid).unwrap().unwrap().1,
+            "album@alice"
+        );
+    }
+
+    #[test]
+    fn a_name_that_belongs_to_a_local_line_is_not_overwritten() {
+        let (_a, src, _) = alice();
+        let (_b, mut bob) = node("bob");
+        pull(&mut bob, &src).unwrap();
+        let pid = bob.project_by_uid(&src.uid).unwrap().unwrap().0;
+        // Bob has a device-style local line that happens to look like a mirror name.
+        bob.fork_line(pid, "main@alice", "alt-copy").unwrap();
+        let m = manifest(&bob, &[("z.txt", b"z".to_vec())]);
+        bob.commit(pid, "alt-copy", &m, "bob", "mine").unwrap();
+        // A different peer's key can't take over alice's mirror.
+        let head = bob.line_head(pid, "alt-copy").unwrap().unwrap();
+        assert!(bob
+            .set_mirror_line(pid, "main@alice", "other-key", &head)
+            .is_err());
+        assert!(bob.set_mirror_line(pid, "alt-copy", KEY, &head).is_err());
+    }
+}
