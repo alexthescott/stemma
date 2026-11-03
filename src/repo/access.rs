@@ -78,6 +78,23 @@ impl Repo {
         role: Role,
         need: Access,
     ) -> Result<ProjectId> {
+        let id = self.require_incl_archived(project, user_id, role, need)?;
+        if self.is_archived(id)? {
+            return Err(RepoError::Forbidden(format!(
+                "project {project:?} is archived; restore it first"
+            )));
+        }
+        Ok(id)
+    }
+
+    /// Like [`Repo::require`] but also finds archived projects (to restore or delete them).
+    pub fn require_incl_archived(
+        &self,
+        project: &str,
+        user_id: i64,
+        role: Role,
+        need: Access,
+    ) -> Result<ProjectId> {
         let id = self
             .project_id(project)
             .map_err(|_| RepoError::NotFound(format!("project {project:?}")))?;

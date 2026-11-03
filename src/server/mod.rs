@@ -241,6 +241,15 @@ pub fn router(state: AppState) -> Router {
             "/api/projects/{project}",
             get(api::project_detail).delete(api::delete_project),
         )
+        .route("/api/archived-projects", get(api::list_archived))
+        .route(
+            "/api/projects/{project}/archive",
+            post(api::archive_project),
+        )
+        .route(
+            "/api/projects/{project}/restore",
+            post(api::restore_project),
+        )
         .route("/api/projects/{project}/log", get(api::log))
         .route("/api/projects/{project}/tree", get(api::tree))
         .route("/api/projects/{project}/file", get(api::file))

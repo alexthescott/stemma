@@ -102,6 +102,18 @@ impl Uploads {
     }
 }
 
+impl Uploads {
+    /// Every chunk that staged (not yet committed) uploads rely on. A permanent project delete
+    /// must not remove these, even though no snapshot reaches them yet.
+    pub(super) fn staged_chunks(&self) -> std::collections::HashSet<Hash> {
+        self.lock()
+            .values()
+            .flat_map(|u| u.files.values())
+            .flat_map(|f| f.chunks.iter().copied())
+            .collect()
+    }
+}
+
 fn not_found() -> ApiError {
     ApiError::not_found("no such upload (it may have expired)")
 }

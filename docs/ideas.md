@@ -23,3 +23,4 @@ loop and a notification call (Linux tray support varies by desktop, so check App
 * Per-user signing keys; optional backfill signing for versions this node can prove it made.
 * Serve and fetch very large manifests as streams instead of reading them whole.
 * A CLI `merge` for diverged lines (today: web UI only).
+* Optional auto-purge of archived projects after N days (archiving currently keeps them until someone deletes them permanently).

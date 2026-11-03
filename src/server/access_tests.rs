@@ -116,6 +116,22 @@ pub(super) async fn status(
     .status
 }
 
+/// GET as `name`, returning the JSON body.
+async fn status_json(w: &World, name: &str, uri: &str) -> Value {
+    let (tok, _) = who(w, name);
+    send(
+        &w.e.app,
+        Method::GET,
+        uri,
+        Req {
+            cookie: Some(tok),
+            ..Default::default()
+        },
+    )
+    .await
+    .json()
+}
+
 const OK: StatusCode = StatusCode::OK;
 const NO: StatusCode = StatusCode::NOT_FOUND; // hidden: you can't even tell it exists
 const DENIED: StatusCode = StatusCode::FORBIDDEN;
@@ -942,4 +958,69 @@ async fn admins_can_delete_any_project_and_forks_survive_their_origin() {
         .map(|p| p["name"].as_str().unwrap().to_owned())
         .collect();
     assert_eq!(names, vec!["olgas-copy".to_string()]);
+}
+
+#[tokio::test]
+async fn archiving_hides_a_project_keeps_it_and_can_be_undone_or_made_permanent() {
+    let w = world().await;
+    let post = |who: &'static str, uri: &'static str| {
+        let w = &w;
+        async move { status(w, who, Method::POST, uri, None).await }
+    };
+
+    // Only an owner may archive; others see nothing change.
+    assert_eq!(post("vera", "/api/projects/shared/archive").await, DENIED);
+    assert_eq!(post("sam", "/api/projects/shared/archive").await, NO);
+    assert_eq!(
+        status(&w, "vera", Method::GET, "/api/projects/shared", None).await,
+        OK
+    );
+
+    assert_eq!(post("olga", "/api/projects/shared/archive").await, OK);
+    // Hidden and read-only for everyone, with a reason rather than a bare 404 for people with access.
+    for who in ["olga", "vera", "admin"] {
+        assert_eq!(
+            status(&w, who, Method::GET, "/api/projects/shared/log", None).await,
+            DENIED,
+            "{who}"
+        );
+    }
+    let list = status_json(&w, "olga", "/api/projects").await;
+    assert!(list["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|p| p["name"] != "shared"));
+    let archived = status_json(&w, "olga", "/api/archived-projects").await;
+    assert_eq!(archived["projects"][0]["name"], "shared");
+    // Archived twice is refused; sam still cannot see it.
+    assert_eq!(
+        post("olga", "/api/projects/shared/archive").await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(post("sam", "/api/projects/shared/restore").await, NO);
+
+    // Undo: it is exactly as it was.
+    assert_eq!(post("olga", "/api/projects/shared/restore").await, OK);
+    assert_eq!(
+        status(&w, "vera", Method::GET, "/api/projects/shared/log", None).await,
+        OK
+    );
+
+    // Permanent delete works from the archive too, and then it is truly gone.
+    assert_eq!(post("olga", "/api/projects/shared/archive").await, OK);
+    assert_eq!(
+        status(
+            &w,
+            "olga",
+            Method::DELETE,
+            "/api/projects/shared?confirm=shared",
+            None
+        )
+        .await,
+        OK
+    );
+    assert_eq!(post("olga", "/api/projects/shared/restore").await, NO);
+    let archived = status_json(&w, "olga", "/api/archived-projects").await;
+    assert!(archived["projects"].as_array().unwrap().is_empty());
 }

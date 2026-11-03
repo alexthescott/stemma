@@ -9,8 +9,10 @@
 //! project that still reaches them instead of being deleted, so forks keep their full history.
 
 use super::{ProjectId, Repo, Result};
+use crate::model::Hash;
 use rusqlite::params;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::time::{Duration, SystemTime};
 
 /// What deleting a project would do.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -119,4 +121,111 @@ impl Repo {
         tx.commit()?;
         Ok(plan)
     }
+
+    /// Permanent delete: removes the project from the index like [`Repo::delete_project`], then
+    /// immediately removes the objects that only it reached.
+    ///
+    /// Only objects of the snapshots that were just removed are candidates, so this never lists
+    /// or scans the whole store. A candidate is kept if any remaining snapshot (any project,
+    /// archived ones included) reaches it, if it is in `protect` (e.g. staged browser uploads),
+    /// or if it is younger than `grace` (an in-flight snapshot may be about to use it).
+    /// If a remaining snapshot's manifest cannot be read, nothing is removed: the report says so.
+    pub fn delete_project_and_reclaim(
+        &mut self,
+        project: ProjectId,
+        protect: &HashSet<Hash>,
+        grace: Duration,
+    ) -> Result<(DeletePlan, Reclaimed)> {
+        let plan = self.plan_delete_project(project)?;
+        let keep: BTreeSet<&str> = plan.rehome.iter().map(|(s, _)| s.as_str()).collect();
+        let mut candidates: BTreeSet<Hash> = BTreeSet::new();
+        let mut unreadable = false;
+        for snap in plan.owned.iter().filter(|s| !keep.contains(s.as_str())) {
+            let Ok(id) = snap.parse::<Hash>() else {
+                continue;
+            };
+            candidates.insert(id);
+            match self.manifest_of(&id) {
+                Ok(m) => {
+                    if let Ok(info) = self.snapshot(&id) {
+                        candidates.insert(info.snapshot.manifest_id);
+                    }
+                    for e in m.entries() {
+                        candidates.extend(e.chunks.iter().copied());
+                    }
+                }
+                // Cannot see what it owned: leave its files for `stemma gc`, which would refuse
+                // the same way. The delete itself still goes ahead.
+                Err(_) => unreadable = true,
+            }
+        }
+        let plan = self.delete_project(project)?;
+
+        let mut report = Reclaimed {
+            incomplete: unreadable,
+            ..Default::default()
+        };
+        candidates.retain(|c| !protect.contains(c));
+        if candidates.is_empty() {
+            return Ok((plan, report));
+        }
+        // Whatever the remaining history still reaches is not ours to remove.
+        for sid in self.all_snapshot_ids()? {
+            if candidates.is_empty() {
+                break;
+            }
+            candidates.remove(&sid);
+            let manifest_id = match self.snapshot(&sid) {
+                Ok(i) => i.snapshot.manifest_id,
+                Err(_) => {
+                    report.skipped =
+                        Some(format!("cannot read snapshot {sid}; run `stemma verify`"));
+                    return Ok((plan, report));
+                }
+            };
+            candidates.remove(&manifest_id);
+            match self.manifest_of(&sid) {
+                Ok(m) => {
+                    for e in m.entries() {
+                        for c in &e.chunks {
+                            candidates.remove(c);
+                        }
+                    }
+                }
+                Err(_) => {
+                    report.skipped = Some(format!(
+                        "cannot read manifest of {sid}; run `stemma verify`"
+                    ));
+                    return Ok((plan, report));
+                }
+            }
+        }
+        let now = SystemTime::now();
+        for id in candidates {
+            let Ok(stat) = self.blobs().stat(&id) else {
+                continue; // already gone
+            };
+            let age = now.duration_since(stat.modified).unwrap_or(Duration::ZERO);
+            if age < grace {
+                report.too_young += 1;
+            } else if self.blobs().delete(&id)? {
+                report.objects_removed += 1;
+                report.bytes_freed += stat.size;
+            }
+        }
+        Ok((plan, report))
+    }
+}
+
+/// What a permanent delete freed on disk.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Reclaimed {
+    pub objects_removed: usize,
+    pub bytes_freed: u64,
+    /// Objects of the project that were too recent to remove now (`stemma gc` gets them later).
+    pub too_young: usize,
+    /// Some of the project's own objects could not be read, so their files were left for `gc`.
+    pub incomplete: bool,
+    /// Set when nothing could safely be removed, with the reason.
+    pub skipped: Option<String>,
 }

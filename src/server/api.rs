@@ -21,6 +21,10 @@ use tokio_stream::wrappers::ReceiverStream;
 
 const DEFAULT_REF: &str = "main";
 
+/// A permanent delete never removes an object modified this recently (an in-flight snapshot may be
+/// about to use it); `stemma gc` collects those later.
+const RECLAIM_GRACE: std::time::Duration = std::time::Duration::from_secs(3600);
+
 fn hex(h: &Hash) -> String {
     h.to_hex()
 }
@@ -77,23 +81,25 @@ pub struct DeleteParams {
     confirm: Option<String>,
 }
 
-/// Deletes a project's history from the index. Files are only reclaimed later by `stemma gc`.
-/// Owner (or admin) only, and the caller must repeat the project's name.
+/// Permanent delete: removes the project from this node's history and frees the files only it
+/// used. (The gentle kind is [`archive_project`].) Owner (or admin) only, and the caller must
+/// repeat the project's name. Works on archived projects too.
 pub async fn delete_project(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,
     Path(project): Path<String>,
     Query(q): Query<DeleteParams>,
 ) -> ApiResult<Json<Value>> {
-    let plan = state
+    let protect = state.0.uploads.staged_chunks();
+    let (plan, freed) = state
         .with_repo(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Owner)?;
+            let pid = r.require_incl_archived(&project, sess.user_id, sess.role, Access::Owner)?;
             if q.confirm.as_deref() != Some(project.as_str()) {
                 return Err(crate::repo::RepoError::Invalid(
                     "type the project's name to confirm deleting it".into(),
                 ));
             }
-            r.delete_project(pid)
+            r.delete_project_and_reclaim(pid, &protect, RECLAIM_GRACE)
         })
         .await?;
     Ok(Json(json!({
@@ -101,7 +107,63 @@ pub async fn delete_project(
         "snapshots_removed": plan.snapshots_removed,
         "snapshots_kept": plan.snapshots_kept,
         "forks": plan.forks,
+        "objects_removed": freed.objects_removed,
+        "bytes_freed": freed.bytes_freed,
+        "files_left_for_gc": freed.too_young,
+        "reclaim_note": freed.skipped,
     })))
+}
+
+/// Archive: hide the project and make it read-only, keeping all of its history and files.
+pub async fn archive_project(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let name = project.clone();
+    state
+        .with_repo(move |r| {
+            let pid = r.require(&project, sess.user_id, sess.role, Access::Owner)?;
+            r.archive_project(pid)
+        })
+        .await?;
+    Ok(Json(json!({ "archived": name })))
+}
+
+pub async fn restore_project(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let name = project.clone();
+    state
+        .with_repo(move |r| {
+            let pid = r.require_incl_archived(&project, sess.user_id, sess.role, Access::Owner)?;
+            r.restore_project(pid)
+        })
+        .await?;
+    Ok(Json(json!({ "restored": name })))
+}
+
+pub async fn list_archived(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+) -> ApiResult<Json<Value>> {
+    let out = state
+        .with_repo(move |r| {
+            Ok(r.archived_projects_for(sess.user_id, sess.role)?
+                .into_iter()
+                .map(|a| {
+                    json!({
+                        "name": a.project.name,
+                        "access": a.access.as_str(),
+                        "archived_at": a.archived_at,
+                    })
+                })
+                .collect::<Vec<_>>())
+        })
+        .await?;
+    Ok(Json(json!({ "projects": out })))
 }
 
 pub async fn project_detail(

@@ -160,6 +160,9 @@ CREATE TABLE snapshot_sigs (
     PRIMARY KEY (snapshot_id, signer)
 );
 "#,
+    // v10: archiving. An archived project keeps all its history and objects but is hidden and
+    // read-only everywhere until restored (NULL = active; otherwise the unix time it was archived).
+    "ALTER TABLE projects ADD COLUMN archived_at INTEGER;",
 ];
 
 #[derive(Debug)]

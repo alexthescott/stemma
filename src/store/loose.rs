@@ -7,6 +7,14 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// Sets a file's modified time to now.
+fn touch(path: &Path) -> io::Result<()> {
+    OpenOptions::new()
+        .write(true)
+        .open(path)?
+        .set_modified(std::time::SystemTime::now())
+}
+
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub struct LooseFileStore {
@@ -70,7 +78,12 @@ impl BlobStore for LooseFileStore {
         let id = Hash::of(bytes);
         let dest = self.path_for(&id);
         if dest.is_file() {
-            return Ok(Put { id, created: false });
+            // Writing something that already exists counts as using it: refresh its age so a
+            // reclaim/gc grace period protects it while a new snapshot is being assembled.
+            // If it vanished since the check, fall through and store it again.
+            if touch(&dest).is_ok() || dest.is_file() {
+                return Ok(Put { id, created: false });
+            }
         }
 
         let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -148,5 +161,38 @@ impl BlobStore for LooseFileStore {
         }
         out.sort();
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn putting_an_existing_object_refreshes_its_age() {
+        let d = tempfile::tempdir().unwrap();
+        let store = LooseFileStore::new(d.path().join("objects"), d.path().join("tmp")).unwrap();
+        let put = store.put(b"hello").unwrap();
+        assert!(put.created);
+        // Make it look old, as a chunk from long ago would.
+        let path = store.path_for(&put.id);
+        let old = SystemTime::now() - Duration::from_secs(7200);
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+
+        let again = store.put(b"hello").unwrap();
+        assert!(!again.created, "still deduplicated");
+        let age = SystemTime::now()
+            .duration_since(store.stat(&put.id).unwrap().modified)
+            .unwrap();
+        assert!(
+            age < Duration::from_secs(60),
+            "grace periods now protect it, got {age:?}"
+        );
     }
 }

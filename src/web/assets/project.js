@@ -112,7 +112,8 @@ function header(name, detail, line, lineNames, ref, currentSnap, go, onDone, can
         currentSnap && { label: 'Download version as zip', href: urls.zip(name, currentSnap) },
         canMerge && { label: 'Merge\u2026', onclick: () => openMergeDialog({ project: name, into: line, lines: lineNames, onDone }) },
         detail.access === 'owner' && { label: 'Share', onclick: () => openShareDialog(name, me) },
-        detail.access === 'owner' && { label: 'Delete\u2026', danger: true, onclick: () => deleteDialog(name, detail) },
+        detail.access === 'owner' && { label: 'Archive\u2026', onclick: () => archiveDialog(name) },
+        detail.access === 'owner' && { label: 'Delete permanently\u2026', danger: true, onclick: () => deleteDialog(name, detail) },
       ]),
       currentSnap && h('button', { class: 'button primary', onclick: () => forkDialog(name, currentSnap, line, canEdit) }, 'Fork from this version')));
 }
@@ -259,10 +260,41 @@ function historyPanel(name, snapshots, headsAt, currentSnap, snapParam, go, canE
 }
 
 /** Deleting needs the project's name typed back; the server insists on it too. */
-function deleteDialog(name, detail) {
+// Archive: the gentle delete. Hides the project and makes it read-only; nothing is removed.
+function archiveDialog(name) {
+  const error = h('p', { class: 'error', role: 'alert' });
+  const confirmBtn = h('button', { type: 'submit', class: 'button primary' }, 'Archive project');
+  const dialog = h('dialog', null,
+    h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
+      e.preventDefault();
+      confirmBtn.disabled = true;
+      try {
+        await post(urls.archive(name));
+        dialog.close();
+        location.hash = '#/';
+      } catch (err) {
+        error.textContent = err instanceof ApiError ? err.message : 'Something went wrong';
+        confirmBtn.disabled = false;
+      }
+    } },
+      h('h2', null, `Archive \u201C${name}\u201D?`),
+      h('p', null, 'It disappears from the project list and becomes read-only (no uploads or syncing) for everyone. All of its history and files are kept on this node.'),
+      h('p', { class: 'muted' }, 'Folders on your computers that are linked to it are not touched. You can restore it from \u201CArchived\u201D on the project list at any time.'),
+      error,
+      h('div', { class: 'row end' },
+        h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'Cancel'),
+        confirmBtn)));
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+// Permanent delete: removes the project from this node's history entirely and frees its files.
+// `onDone` runs after success (the project page goes back to the list).
+export function deleteDialog(name, detail, onDone = () => { location.hash = '#/'; }) {
   const input = h('input', { type: 'text', autocomplete: 'off', 'aria-label': 'Project name', placeholder: name });
   const error = h('p', { class: 'error', role: 'alert' });
-  const confirmBtn = h('button', { type: 'submit', class: 'button danger solid', disabled: true }, 'Delete project');
+  const confirmBtn = h('button', { type: 'submit', class: 'button danger solid', disabled: true }, 'Delete permanently');
   input.addEventListener('input', () => { confirmBtn.disabled = input.value !== name; });
   const dialog = h('dialog', null,
     h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
@@ -272,17 +304,16 @@ function deleteDialog(name, detail) {
       try {
         await del(deleteProjectUrl(name));
         dialog.close();
-        location.hash = '#/';
+        onDone();
       } catch (err) {
         error.textContent = err instanceof ApiError ? err.message : 'Something went wrong';
         confirmBtn.disabled = input.value !== name;
       }
     } },
-      h('h2', null, `Delete \u201C${name}\u201D?`),
-      h('p', null, 'This removes the project and its whole version history for everyone who can see it. It can\u2019t be undone from here.'),
-      h('p', { class: 'muted' }, 'Projects forked from it keep working and keep their own copy of the history. The files themselves stay on disk until you run ',
-        h('code', null, 'stemma gc --delete'), ' to reclaim the space.'),
-      detail.forked_from && h('p', { class: 'muted' }, 'The project it was forked from is not affected.'),
+      h('h2', null, `Delete \u201C${name}\u201D permanently?`),
+      h('p', null, 'This removes the project and its whole version history from this node, for everyone, and frees the files only it used. It can\u2019t be undone.'),
+      h('p', { class: 'muted' }, 'Want to keep the history? Use \u201CArchive\u201D instead. Projects forked from this one keep working and keep their own copy of the history. Folders on your computers that were synced to it are not touched.'),
+      detail?.forked_from && h('p', { class: 'muted' }, 'The project it was forked from is not affected.'),
       h('label', null, `Type \u201C${name}\u201D to confirm`, input),
       error,
       h('div', { class: 'row end' },

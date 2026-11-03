@@ -318,8 +318,17 @@ enum ProjectCommand {
     Members {
         name: String,
     },
-    /// Delete a project's history. Shows what would happen unless --yes is given.
+    /// Hide a project and make it read-only. Keeps all history and files; undo with `restore`.
+    Archive {
+        name: String,
+    },
+    /// Bring an archived project back.
+    Restore {
+        name: String,
+    },
+    /// Permanently delete a project's history. Shows what would happen unless --yes is given.
     /// Files are not removed here; run `stemma gc --delete` afterwards to reclaim space.
+    /// (The web UI's permanent delete also frees the files straight away.)
     Delete {
         name: String,
         /// Actually delete (the default is a dry run).
@@ -564,6 +573,16 @@ fn run_with(cli: Cli) -> CliResult {
                         println!("{:<24} {}{note}", m.user, m.access.as_str());
                     }
                 }
+                ProjectCommand::Archive { name } => {
+                    let pid = repo.project_id(&name)?;
+                    repo.archive_project(pid)?;
+                    println!("archived {name:?}: hidden and read-only; history and files are kept (undo: stemma project restore {name:?})");
+                }
+                ProjectCommand::Restore { name } => {
+                    let pid = repo.project_id(&name)?;
+                    repo.restore_project(pid)?;
+                    println!("restored {name:?}");
+                }
                 ProjectCommand::Delete { name, yes } => {
                     let pid = repo.project_id(&name)?;
                     let plan = if yes {
@@ -604,6 +623,9 @@ fn run_with(cli: Cli) -> CliResult {
                             }
                             None => println!("{}", p.name),
                         }
+                    }
+                    for a in repo.archived_projects_for(0, crate::repo::Role::Admin)? {
+                        println!("{}  (archived)", a.project.name);
                     }
                 }
             }

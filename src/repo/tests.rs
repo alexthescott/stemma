@@ -1588,3 +1588,122 @@ fn token_names_are_validated() {
         assert!(crate::repo::validate_token_name(bad).is_err(), "{bad:?}");
     }
 }
+
+fn manifest_chunks(r: &Repo, m: &Manifest, path: &str) -> HashSet<Hash> {
+    let _ = r;
+    m.entries()
+        .iter()
+        .filter(|e| e.path == path)
+        .flat_map(|e| e.chunks.clone())
+        .collect()
+}
+
+#[test]
+fn archiving_hides_a_project_but_keeps_everything() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    let m = manifest(&r, &[("a.txt", b"one")]);
+    r.commit(p, MAIN_LINE, &m, "Alex", "first").unwrap();
+    let before = object_count(&r);
+
+    r.archive_project(p).unwrap();
+    assert!(r.projects().unwrap().is_empty(), "hidden from the list");
+    assert!(r.is_archived(p).unwrap());
+    assert!(matches!(
+        r.require("album", 0, Role::Admin, Access::Viewer),
+        Err(RepoError::Forbidden(m)) if m.contains("archived")
+    ));
+    assert!(r
+        .require_incl_archived("album", 0, Role::Admin, Access::Owner)
+        .is_ok());
+    let listed = r.archived_projects_for(0, Role::Admin).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].project.name, "album");
+    // The name stays taken, and archiving twice does not move the date.
+    assert!(matches!(
+        r.create_project("album"),
+        Err(RepoError::AlreadyExists(_))
+    ));
+    assert!(r.archive_project(p).is_err());
+    // Nothing was removed, and gc still sees its history as reachable.
+    assert_eq!(object_count(&r), before);
+    assert!(gc_plan(&r, Duration::ZERO).unwrap().garbage.is_empty());
+
+    r.restore_project(p).unwrap();
+    assert_eq!(r.projects().unwrap().len(), 1);
+    assert!(r.require("album", 0, Role::Admin, Access::Owner).is_ok());
+    assert!(r.restore_project(p).is_err());
+    assert_eq!(r.log(p, MAIN_LINE).unwrap().len(), 1, "history intact");
+}
+
+#[test]
+fn permanent_delete_frees_only_what_nothing_else_reaches() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    let m1 = manifest(
+        &r,
+        &[("a.txt", b"only mine"), ("b.txt", b"shared with live")],
+    );
+    r.commit(p, MAIN_LINE, &m1, "Alex", "first").unwrap();
+    let live = r.create_project("live").unwrap();
+    let m2 = manifest(&r, &[("b.txt", b"shared with live")]);
+    r.commit(live, MAIN_LINE, &m2, "Alex", "kept").unwrap();
+
+    let (plan, freed) = r
+        .delete_project_and_reclaim(p, &Default::default(), Duration::ZERO)
+        .unwrap();
+    assert_eq!(plan.snapshots_removed, 1);
+    assert!(freed.objects_removed > 0 && freed.bytes_freed > 0);
+    assert!(freed.skipped.is_none());
+    for c in chunk_ids(&r, &m2) {
+        assert!(r.blobs().has(&c).unwrap(), "shared chunk must survive");
+    }
+    // The live project is whole, and nothing is left for gc to collect.
+    assert!(r
+        .manifest_of(&r.line_head(live, MAIN_LINE).unwrap().unwrap())
+        .is_ok());
+    assert!(gc_plan(&r, Duration::ZERO).unwrap().garbage.is_empty());
+}
+
+#[test]
+fn permanent_delete_keeps_what_an_archived_project_or_a_staged_upload_needs() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    let m1 = manifest(
+        &r,
+        &[
+            ("a.txt", b"mine"),
+            ("b.txt", b"also archived"),
+            ("c.txt", b"staged"),
+        ],
+    );
+    r.commit(p, MAIN_LINE, &m1, "Alex", "first").unwrap();
+    let old = r.create_project("old").unwrap();
+    let m2 = manifest(&r, &[("b.txt", b"also archived")]);
+    r.commit(old, MAIN_LINE, &m2, "Alex", "x").unwrap();
+    r.archive_project(old).unwrap();
+    let staged: std::collections::HashSet<Hash> = manifest_chunks(&r, &m1, "c.txt");
+
+    r.delete_project_and_reclaim(p, &staged, Duration::ZERO)
+        .unwrap();
+    for c in chunk_ids(&r, &m2).into_iter().chain(staged) {
+        assert!(r.blobs().has(&c).unwrap());
+    }
+    assert!(r.restore_project(old).is_ok());
+}
+
+#[test]
+fn permanent_delete_leaves_young_objects_for_gc() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    let m = manifest(&r, &[("a.txt", b"fresh")]);
+    r.commit(p, MAIN_LINE, &m, "Alex", "first").unwrap();
+    let (_, freed) = r
+        .delete_project_and_reclaim(p, &Default::default(), Duration::from_secs(3600))
+        .unwrap();
+    assert_eq!(freed.objects_removed, 0);
+    assert!(freed.too_young > 0);
+    for c in chunk_ids(&r, &m) {
+        assert!(r.blobs().has(&c).unwrap(), "young files stay for gc");
+    }
+}

@@ -34,7 +34,9 @@ stemma log album
 stemma fork-project album --from main --name album-remix   # zero bytes copied
 stemma checkout album main --to ~/Desktop/restore           # real files on disk (empty dir only)
 stemma verify                                               # rehash everything
-stemma project delete album                                 # dry run; add --yes to delete the history (files stay until gc)
+stemma project archive album                                # hide it and make it read-only; keeps all history and files
+stemma project restore album                                # bring an archived project back
+stemma project delete album                                 # permanent; dry run, add --yes (files stay until gc; the web UI frees them at once)
 stemma gc                                                   # dry run; add --delete to remove garbage
 stemma previews prune --max-mb 2000                         # cap the preview cache (dry run; add --delete)
 stemma serve                                                # http://127.0.0.1:8080

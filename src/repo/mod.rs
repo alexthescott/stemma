@@ -3,6 +3,7 @@
 //! ingest (folder walking) and the CLI/server sit on top.
 
 mod access;
+mod archive;
 mod checkout;
 mod datadir;
 mod delete;
@@ -218,7 +219,9 @@ impl Repo {
             .optional()?
             .is_some()
         {
-            return Err(RepoError::AlreadyExists(format!("project {name:?}")));
+            return Err(RepoError::AlreadyExists(format!(
+                "project {name:?} (if it is archived, restore it or delete it permanently first)"
+            )));
         }
         tx.execute(
             "INSERT INTO projects (name, created_at, uid) VALUES (?1, ?2, ?3)",
@@ -544,7 +547,7 @@ impl Repo {
 
     pub fn projects(&self) -> Result<Vec<ProjectInfo>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, name, forked_from_project, forked_from_snapshot FROM projects ORDER BY name",
+            "SELECT id, name, forked_from_project, forked_from_snapshot FROM projects WHERE archived_at IS NULL ORDER BY name",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok((

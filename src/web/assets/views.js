@@ -1,7 +1,7 @@
 // Login and project list views.
-import { h, clear, windowBox } from './dom.js';
-import { get, post, login, ApiError } from './api.js';
-import { hashFor } from './project.js';
+import { h, clear, windowBox, fmtDate } from './dom.js';
+import { get, post, login, urls, ApiError } from './api.js';
+import { hashFor, deleteDialog } from './project.js';
 import { openUploadDialog, setUploadContext, collectPicked } from './upload.js';
 
 export function loginView(root, onLoggedIn) {
@@ -79,11 +79,29 @@ export async function projectsView(root) {
     pickFolder, pickFiles);
 
   const list = h('ul', { class: 'project-list' }, projects.map(card));
+  const { projects: archived } = await get('/api/archived-projects');
   root.append(windowBox('Stemma \u00b7 Library', [
     h('div', { class: 'page-head' }, h('h1', null, 'Stemma'),
       projects.length > 0 && h('span', { class: 'muted' }, `${projects.length} project${projects.length === 1 ? '' : 's'}`)),
     hero,
-    projects.length ? list : null], 'library-win'));
+    projects.length ? list : null,
+    archived.length ? archivedSection(archived, () => projectsView(root)) : null], 'library-win'));
+}
+
+// Archived projects: hidden from the list, history and files kept. Restore, or delete for good.
+function archivedSection(archived, refresh) {
+  const row = (p) => h('li', { class: 'archived-row' },
+    h('span', { class: 'fname' }, p.name),
+    h('span', { class: 'muted' }, `archived ${fmtDate(p.archived_at)}`),
+    p.access === 'owner' && h('span', { class: 'row' },
+      h('button', { class: 'button small', onclick: async (e) => {
+        e.target.disabled = true;
+        try { await post(urls.restore(p.name)); refresh(); } catch (err) { e.target.disabled = false; alert(err instanceof ApiError ? err.message : 'Something went wrong'); }
+      } }, 'Restore'),
+      h('button', { class: 'button small danger', onclick: () => deleteDialog(p.name, null, refresh) }, 'Delete permanently\u2026')));
+  return h('details', { class: 'archived' },
+    h('summary', null, `Archived (${archived.length})`),
+    h('ul', { class: 'archived-list' }, archived.map(row)));
 }
 
 function newProjectDialog() {
