@@ -294,3 +294,12 @@ dialog.wide .row.end { position: sticky; bottom: -1.25rem; margin: 0 -1.25rem -1
   .linklike { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .card, .button { transition: none; } .card:hover, .button:active { transform: none; } }
+
+/* Docked player: shown when a track is loaded and the current page isn't showing it. */
+.dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; align-items: center; gap: .75rem; padding: .5rem var(--gutter); background: var(--panel); border-top: 2px solid var(--border); }
+.dock[hidden] { display: none; }
+.dock-main { flex: 1; min-width: 0; }
+.dock-title { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 700; }
+.dock-bar { height: 14px; margin-top: .3rem; border: 2px solid var(--border); background: var(--dither); cursor: pointer; }
+.dock-fill { height: 100%; width: 0; background: var(--accent); }
+body.has-dock { padding-bottom: 76px; }

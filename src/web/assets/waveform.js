@@ -1,21 +1,28 @@
 // Audio player with a clickable waveform drawn on a canvas.
 import { h, fmtDuration } from './dom.js';
+import { audio } from './player.js';
 
-export function waveformPlayer({ src, peaks, duration }) {
-  const audio = h('audio', { preload: 'metadata', src });
+// Drives the app-wide audio element (see player.js); it keeps playing after this view is gone.
+export function waveformPlayer({ key, peaks, duration }) {
+  const ac = new AbortController();
+  const on = (target, ev, fn) => target.addEventListener(ev, fn, { signal: ac.signal });
+  let attached = false; // set after first paint; from then on a detached view unhooks itself
   const canvas = h('canvas', { class: 'waveform', role: 'slider', tabindex: 0, 'aria-label': 'Seek (arrow keys skip 5 seconds)' });
   const time = h('span', { class: 'time' }, '0:00');
   const skip = (d) => { audio.currentTime = Math.max(0, Math.min(audio.duration || duration || 0, audio.currentTime + d)); draw(); };
-  const play = h('button', { type: 'button', class: 'button primary round', 'aria-label': 'Play', onclick: () => { if (audio.paused) audio.play(); else audio.pause(); } }, '\u25b6');
-  audio.addEventListener('play', () => { play.textContent = '\u275a\u275a'; play.setAttribute('aria-label', 'Pause'); });
-  audio.addEventListener('pause', () => { play.textContent = '\u25b6'; play.setAttribute('aria-label', 'Play'); });
-  audio.addEventListener('ended', () => { play.textContent = '\u25b6'; play.setAttribute('aria-label', 'Play'); });
+  const play = h('button', { type: 'button', class: 'button primary round', 'aria-label': 'Play', onclick: () => { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); } }, '\u25b6');
+  const sync = () => {
+    const playing = !audio.paused && !audio.ended;
+    play.textContent = playing ? '\u275a\u275a' : '\u25b6';
+    play.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+  };
+  for (const ev of ['play', 'pause', 'ended']) on(audio, ev, sync);
   const controls = h('div', { class: 'player-controls' },
     h('button', { type: 'button', class: 'button skip', 'aria-label': 'Back 10 seconds', onclick: () => skip(-10) }, '\u221210'),
     play,
     h('button', { type: 'button', class: 'button skip', 'aria-label': 'Forward 10 seconds', onclick: () => skip(10) }, '+10'),
     time);
-  const wrap = h('div', { class: 'player' }, canvas, controls, audio);
+  const wrap = h('div', { class: 'player', 'data-key': key }, canvas, controls);
   canvas.addEventListener('keydown', (ev) => {
     if (ev.key === 'ArrowLeft') { skip(-5); ev.preventDefault(); }
     else if (ev.key === 'ArrowRight') { skip(5); ev.preventDefault(); }
@@ -26,6 +33,7 @@ export function waveformPlayer({ src, peaks, duration }) {
   const color = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
 
   function draw() {
+    if (attached && !wrap.isConnected) { ac.abort(); return; }
     const dpr = window.devicePixelRatio || 1;
     const w = canvas.clientWidth || 600, hgt = canvas.clientHeight || 160;
     canvas.width = w * dpr;
@@ -64,9 +72,9 @@ export function waveformPlayer({ src, peaks, duration }) {
     draw();
   }
   canvas.addEventListener('click', seekFromEvent);
-  audio.addEventListener('timeupdate', draw);
-  audio.addEventListener('loadedmetadata', draw);
-  window.addEventListener('resize', draw);
-  requestAnimationFrame(draw);
+  on(audio, 'timeupdate', draw);
+  on(audio, 'loadedmetadata', draw);
+  on(window, 'resize', draw);
+  requestAnimationFrame(() => { attached = true; sync(); draw(); });
   return wrap;
 }

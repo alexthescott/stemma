@@ -4,6 +4,9 @@ import { urls } from './api.js';
 import { fetchPreview } from './previews.js';
 import { renderMarkdown } from './markdown.js';
 import { waveformPlayer } from './waveform.js';
+import { loadTrack, refreshDock } from './player.js';
+
+let viewSeq = 0; // a newer viewer makes slower, older ones give up
 
 const TEXT_PREVIEW_LIMIT = 1024 * 1024;
 const BROWSER_IMAGES = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif']);
@@ -21,6 +24,7 @@ export function icon(entryOrKind) {
 }
 
 export function renderViewer(container, { project, ref, entry }) {
+  const seq = ++viewSeq;
   clear(container);
   const name = entry.path.split('/').pop();
   const body = h('div', { class: 'viewer-body' });
@@ -34,7 +38,7 @@ export function renderViewer(container, { project, ref, entry }) {
   const fileUrl = urls.file(project, ref, entry.path);
   const e = ext(entry.path);
   if (entry.kind === 'image') showImage(body, project, ref, entry, fileUrl, e);
-  else if (entry.kind === 'audio') showAudio(body, project, ref, entry, fileUrl);
+  else if (entry.kind === 'audio') showAudio(body, project, ref, entry, fileUrl, () => seq === viewSeq);
   else if (entry.kind === 'video') body.append(h('video', { controls: true, preload: 'metadata', src: fileUrl, class: 'media' }));
   else if (entry.kind === 'text') showText(body, entry, fileUrl, e);
   else body.append(h('div', { class: 'placeholder big' }, icon('other'), h('p', null, 'No preview for this file type.')));
@@ -77,29 +81,38 @@ function audioDetails(m) {
   return box.childNodes.length ? box : null;
 }
 
-async function showAudio(body, project, ref, entry, fileUrl) {
+async function showAudio(body, project, ref, entry, fileUrl, current) {
   const holder = h('div');
   const note = pendingNote('Generating waveform…');
   body.append(note, holder);
   // Metadata arrives on its own schedule; it never blocks or breaks the player.
   fetchPreview(urls.preview(project, ref, entry.path, 'meta')).then(async (r) => {
-    if (r.state !== 'ready') return;
+    if (r.state !== 'ready' || !current()) return;
     const box = audioDetails(await r.res.json());
     if (box) body.append(box);
   }).catch(() => {});
   const wave = await fetchPreview(urls.preview(project, ref, entry.path, 'waveform'));
+  if (!current()) return;
   let src = fileUrl;
+  let peaks = new Array(200).fill(0.04); // flat line when there is no waveform
+  let duration = 0;
   if (wave.state === 'ready') {
     // Use the compressed proxy for playback if it is already built; the original otherwise.
     const proxy = await fetch(urls.preview(project, ref, entry.path, 'audio'), { credentials: 'same-origin', method: 'HEAD' }).catch(() => null);
     if (proxy && proxy.status === 200) src = urls.preview(project, ref, entry.path, 'audio');
     const data = await wave.res.json();
+    peaks = data.peaks;
+    duration = data.duration;
     note.remove();
-    holder.append(waveformPlayer({ src, peaks: data.peaks, duration: data.duration }));
-    return;
+  } else {
+    note.textContent = wave.state === 'failed' ? 'Waveform unavailable (preview failed).' : 'Waveform unavailable.';
   }
-  note.textContent = wave.state === 'failed' ? 'Waveform unavailable (preview failed).' : 'Waveform unavailable.';
-  holder.append(h('audio', { controls: true, preload: 'metadata', src, class: 'media' }));
+  if (!current()) return;
+  // Content-addressed: the same audio in another version or fork is the same track.
+  const key = entry.file_hash;
+  loadTrack({ key, title: entry.path.split('/').pop(), src, href: location.hash });
+  holder.append(waveformPlayer({ key, peaks, duration }));
+  refreshDock();
 }
 
 async function showText(body, entry, fileUrl, e) {
