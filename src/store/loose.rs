@@ -2,7 +2,7 @@
 
 use super::{BlobStore, ObjectStat, Put, StoreError};
 use crate::model::Hash;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -42,7 +42,7 @@ impl LooseFileStore {
 fn sync_dir(dir: &Path) {
     // Best effort: directories cannot be opened for fsync on Windows.
     #[cfg(unix)]
-    if let Ok(d) = File::open(dir) {
+    if let Ok(d) = fs::File::open(dir) {
         let _ = d.sync_all();
     }
     #[cfg(not(unix))]
