@@ -38,3 +38,12 @@ export function fmtDuration(sec) {
 }
 
 export const shortId = (id) => id.slice(0, 8);
+
+// A "window": pinstriped title bar with a close-box ornament, then a body.
+export function windowBox(title, body, cls = '') {
+  return h('section', { class: `win ${cls}`.trim() },
+    h('div', { class: 'titlebar' },
+      h('span', { class: 'box', 'aria-hidden': 'true' }),
+      h('span', { class: 'title' }, title)),
+    h('div', { class: 'win-body' }, body));
+}

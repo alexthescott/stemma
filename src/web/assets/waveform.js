@@ -2,17 +2,32 @@
 import { h, fmtDuration } from './dom.js';
 
 export function waveformPlayer({ src, peaks, duration }) {
-  const audio = h('audio', { controls: true, preload: 'metadata', src });
-  const canvas = h('canvas', { class: 'waveform', height: 160, role: 'slider', 'aria-label': 'Seek' });
+  const audio = h('audio', { preload: 'metadata', src });
+  const canvas = h('canvas', { class: 'waveform', role: 'slider', tabindex: 0, 'aria-label': 'Seek (arrow keys skip 5 seconds)' });
   const time = h('span', { class: 'time' }, '0:00');
-  const wrap = h('div', { class: 'player' }, canvas, h('div', { class: 'player-row' }, time), audio);
+  const skip = (d) => { audio.currentTime = Math.max(0, Math.min(audio.duration || duration || 0, audio.currentTime + d)); draw(); };
+  const play = h('button', { type: 'button', class: 'button primary round', 'aria-label': 'Play', onclick: () => { if (audio.paused) audio.play(); else audio.pause(); } }, '\u25b6');
+  audio.addEventListener('play', () => { play.textContent = '\u275a\u275a'; play.setAttribute('aria-label', 'Pause'); });
+  audio.addEventListener('pause', () => { play.textContent = '\u25b6'; play.setAttribute('aria-label', 'Play'); });
+  audio.addEventListener('ended', () => { play.textContent = '\u25b6'; play.setAttribute('aria-label', 'Play'); });
+  const controls = h('div', { class: 'player-controls' },
+    h('button', { type: 'button', class: 'button skip', 'aria-label': 'Back 10 seconds', onclick: () => skip(-10) }, '\u221210'),
+    play,
+    h('button', { type: 'button', class: 'button skip', 'aria-label': 'Forward 10 seconds', onclick: () => skip(10) }, '+10'),
+    time);
+  const wrap = h('div', { class: 'player' }, canvas, controls, audio);
+  canvas.addEventListener('keydown', (ev) => {
+    if (ev.key === 'ArrowLeft') { skip(-5); ev.preventDefault(); }
+    else if (ev.key === 'ArrowRight') { skip(5); ev.preventDefault(); }
+    else if (ev.key === ' ') { play.click(); ev.preventDefault(); }
+  });
 
   const style = getComputedStyle(document.documentElement);
   const color = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
 
   function draw() {
     const dpr = window.devicePixelRatio || 1;
-    const w = canvas.clientWidth || 600, hgt = 160;
+    const w = canvas.clientWidth || 600, hgt = canvas.clientHeight || 160;
     canvas.width = w * dpr;
     canvas.height = hgt * dpr;
     const ctx = canvas.getContext('2d');

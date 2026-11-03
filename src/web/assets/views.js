@@ -1,5 +1,5 @@
 // Login and project list views.
-import { h, clear } from './dom.js';
+import { h, clear, windowBox } from './dom.js';
 import { get, post, login, ApiError } from './api.js';
 import { hashFor } from './project.js';
 import { openUploadDialog, setUploadContext, collectPicked } from './upload.js';
@@ -11,7 +11,7 @@ export function loginView(root, onLoggedIn) {
   const submit = h('button', { class: 'button primary', type: 'submit' }, 'Log in');
   clear(root);
   root.append(h('main', { class: 'login' },
-    h('div', { class: 'login-card' },
+    windowBox('Stemma \u00b7 Log in', [
       h('img', { class: 'logo', src: '/favicon.svg', alt: '', width: 56, height: 56 }),
       h('h1', null, 'Stemma'),
       h('p', { class: 'tagline' }, 'Every version of your work, kept. Fork any of them and carry on.'),
@@ -30,7 +30,7 @@ export function loginView(root, onLoggedIn) {
         h('label', null, 'Name', name),
         h('label', null, 'Password', password),
         error,
-        submit)),
+        submit)], 'login-card'),
     h('p', { class: 'login-foot muted' }, 'Self-hosted \u00b7 your files stay on your own machine')));
 }
 
@@ -43,17 +43,18 @@ function hueOf(name) {
 
 function card(p) {
   const main = p.lines.find((l) => l.name === 'main');
-  const tile = h('span', { class: 'tile', 'aria-hidden': 'true' }, [...p.name][0]?.toUpperCase() || '?');
-  tile.style.setProperty('--h', String(hueOf(p.name)));
   const lines = `${p.lines.length} line${p.lines.length === 1 ? '' : 's'}`;
+  const art = h('span', { class: 'card-art', 'aria-hidden': 'true', 'data-art': String(hueOf(p.name) % 4) },
+    h('span', { class: 'art-mark' }, [...p.name][0]?.toUpperCase() || '?'));
   return h('li', null, h('a', { class: 'card project-card', href: hashFor(p.name) },
-    tile,
+    art,
     h('span', { class: 'card-body' },
-      h('span', { class: 'card-title' }, p.name),
+      h('span', { class: 'card-top' },
+        h('span', { class: 'card-title' }, p.name),
+        p.forked_from && h('span', { class: 'badge fork' }, 'fork')),
       h('span', { class: 'muted' }, main?.head || p.lines.some((l) => l.head) ? lines : `${lines} \u00b7 empty`),
-      h('span', { class: 'badges' },
-        p.forked_from && h('span', { class: 'badge fork' }, 'forked from ', p.forked_from.project || 'another project'),
-        p.access !== 'owner' && h('span', { class: 'badge' }, p.access === 'viewer' ? 'view only' : p.access)))));
+      p.forked_from && h('span', { class: 'muted' }, 'from ', p.forked_from.project || 'another project'),
+      p.access !== 'owner' && h('span', { class: 'badges' }, h('span', { class: 'badge' }, p.access === 'viewer' ? 'view only' : p.access)))));
 }
 
 export async function projectsView(root) {
@@ -78,11 +79,11 @@ export async function projectsView(root) {
     pickFolder, pickFiles);
 
   const list = h('ul', { class: 'project-list' }, projects.map(card));
-  root.append(
-    h('div', { class: 'page-head' }, h('h1', null, 'Projects'),
+  root.append(windowBox('Stemma \u00b7 Library', [
+    h('div', { class: 'page-head' }, h('h1', null, 'Stemma'),
       projects.length > 0 && h('span', { class: 'muted' }, `${projects.length} project${projects.length === 1 ? '' : 's'}`)),
     hero,
-    projects.length ? list : null);
+    projects.length ? list : null], 'library-win'));
 }
 
 function newProjectDialog() {

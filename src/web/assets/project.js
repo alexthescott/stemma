@@ -1,5 +1,5 @@
 // Project page: file browser / viewer for one version, line picker, history, forks.
-import { h, clear, fmtBytes, fmtDate, shortId } from './dom.js';
+import { h, clear, fmtBytes, fmtDate, shortId, windowBox } from './dom.js';
 import { get, post, del, urls, deleteProjectUrl, ApiError } from './api.js';
 import { icon, renderViewer } from './viewer.js';
 import { loadThumbnail } from './previews.js';
@@ -80,11 +80,11 @@ export async function projectView(root, name, params, me) {
   const banner = peerBanner({ project: name, detail, line, lineNames, me, onDone });
   clear(root);
   root.append(
-    header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge, syncBtn),
+    windowBox(`Library \u25b8 ${name}`, header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge, syncBtn), 'head-win'),
     banner,
     h('div', { class: 'project-layout' },
-      h('section', { class: 'browser panel' }, browserPanel(name, tree, ref, params.path || '', snapParam, line, go, canEdit)),
-      h('aside', { class: 'history panel' }, historyPanel(name, log.snapshots, headsAt, currentSnap, snapParam, go, canEdit, onMirror))),
+      h('div', { class: 'main-col' }, ...browserWindows(name, tree, ref, params.path || '', snapParam, line, go, canEdit)),
+      windowBox(`History \u00b7 ${line}`, historyPanel(name, log.snapshots, headsAt, currentSnap, snapParam, go, canEdit, onMirror), 'history')),
   );
 }
 
@@ -115,8 +115,8 @@ function header(name, detail, line, lineNames, ref, currentSnap, go, onDone, can
       currentSnap && h('button', { class: 'button primary', onclick: () => forkDialog(name, currentSnap, line, canEdit) }, 'Fork from this version')));
 }
 
-function browserPanel(name, tree, ref, path, snapParam, line, go, canEdit) {
-  if (!tree) return h('div', { class: 'empty' }, h('p', null, 'No versions yet.'), h('p', { class: 'muted' }, canEdit ? 'Drop a folder, files or a .zip anywhere on this page, or use "Upload new version". From a terminal: stemma snapshot <project> --dir <folder> -m "message"' : 'Nothing has been saved to this project yet.'));
+function browserWindows(name, tree, ref, path, snapParam, line, go, canEdit) {
+  if (!tree) return [windowBox('Files', h('div', { class: 'empty' }, h('p', null, 'No versions yet.'), h('p', { class: 'muted' }, canEdit ? 'Drop a folder, files or a .zip anywhere on this page, or use "Upload new version". From a terminal: stemma snapshot <project> --dir <folder> -m "message"' : 'Nothing has been saved to this project yet.')))];
 
   const file = tree.entries.find((e) => e.path === path);
   const dir = file ? file.path.split('/').slice(0, -1).join('/') : path;
@@ -151,12 +151,14 @@ function browserPanel(name, tree, ref, path, snapParam, line, go, canEdit) {
   out.push(grid);
   if (!dirs.length && !files.length) out.push(h('p', { class: 'muted' }, 'This folder is empty.'));
 
-  const viewer = h('div', { class: 'viewer' });
+  const wins = [];
   if (file) {
+    const viewer = h('div', { class: 'viewer' });
     renderViewer(viewer, { project: name, ref: tree.snapshot, entry: file });
-    out.push(viewer);
+    wins.push(windowBox(`Now viewing \u00b7 ${file.path.split('/').pop()}`, viewer, 'viewer-win'));
   }
-  return out;
+  wins.push(windowBox(`Files \u00b7 ${line}${snapParam ? ` @ ${shortId(tree.snapshot)}` : ''}`, out, 'files-win'));
+  return wins;
 }
 
 function lazyThumbnail(thumb, url, kind) {
@@ -188,7 +190,7 @@ function sigBadge(sig, onMirror) {
 
 function historyPanel(name, snapshots, headsAt, currentSnap, snapParam, go, canEdit, onMirror) {
   const list = h('ol', { class: 'history-list' });
-  if (!snapshots.length) return [h('h2', null, 'History'), h('p', { class: 'muted' }, 'Nothing here yet.')];
+  if (!snapshots.length) return [h('p', { class: 'muted' }, 'Nothing here yet.')];
   const lookup = new Set(snapshots.map((s) => s.id));
   const item = (s) => {
     const lines = headsAt.get(s.id) || [];
@@ -227,7 +229,7 @@ function historyPanel(name, snapshots, headsAt, currentSnap, snapParam, go, canE
       i++;
     }
   }
-  return [h('h2', null, 'History'), list];
+  return [list];
 }
 
 /** Deleting needs the project's name typed back; the server insists on it too. */
