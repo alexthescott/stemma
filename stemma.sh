@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# Build, start and stop the Stemma server.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BIN="$ROOT/target/release/stemma"
+PID_FILE="$ROOT/target/stemma.pid"
+LOG_FILE="$ROOT/target/stemma.log"
+
+usage() {
+  cat <<EOF
+Usage: $(basename "$0") [-h] <command> [serve args...]
+
+Commands:
+  build      Build the release binary (cargo build --release)
+  start      Start the server in the background (builds first if needed)
+  stop       Stop the server
+  restart    Stop, then start
+  status     Show whether the server is running
+  logs       Follow the server log
+
+Anything after 'start' / 'restart' is passed to 'stemma serve', e.g.
+  $(basename "$0") start --bind 127.0.0.1:9000
+  $(basename "$0") start --allow-remote --bind 0.0.0.0:8080
+
+Environment:
+  STEMMA_DATA_DIR   Data directory (or set data_dir in ~/.config/stemma/config.toml)
+  Caffeinate is used on macOS to keep the machine awake while serving.
+
+Files:
+  PID: $PID_FILE
+  Log: $LOG_FILE
+EOF
+}
+
+is_running() {
+  [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null
+}
+
+do_build() {
+  (cd "$ROOT" && cargo build --release)
+}
+
+do_start() {
+  if is_running; then
+    echo "Already running (pid $(cat "$PID_FILE"))."
+    return 0
+  fi
+  [[ -x "$BIN" ]] || do_build
+  mkdir -p "$ROOT/target"
+  local cmd=("$BIN" serve "$@")
+  if [[ "$(uname)" == "Darwin" ]] && command -v caffeinate >/dev/null; then
+    cmd=(caffeinate -s "${cmd[@]}")
+  fi
+  nohup "${cmd[@]}" >>"$LOG_FILE" 2>&1 &
+  echo $! >"$PID_FILE"
+  sleep 1
+  if is_running; then
+    echo "Started (pid $(cat "$PID_FILE")). Log: $LOG_FILE"
+  else
+    rm -f "$PID_FILE"
+    echo "Failed to start. Last log lines:" >&2
+    tail -n 15 "$LOG_FILE" >&2
+    exit 1
+  fi
+}
+
+do_stop() {
+  if ! is_running; then
+    rm -f "$PID_FILE"
+    echo "Not running."
+    return 0
+  fi
+  local pid
+  pid="$(cat "$PID_FILE")"
+  kill "$pid"
+  for _ in $(seq 1 20); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.5
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    echo "Still running after 10s; not forcing it (a kill -9 could interrupt a write). pid $pid" >&2
+    exit 1
+  fi
+  rm -f "$PID_FILE"
+  echo "Stopped."
+}
+
+do_status() {
+  if is_running; then
+    echo "Running (pid $(cat "$PID_FILE"))."
+  else
+    echo "Not running."
+    return 1
+  fi
+}
+
+case "${1:-}" in
+  -h|--help|help|"") usage ;;
+  build)   do_build ;;
+  start)   shift; do_start "$@" ;;
+  stop)    do_stop ;;
+  restart) shift; do_stop; do_start "$@" ;;
+  status)  do_status ;;
+  logs)    tail -n 50 -f "$LOG_FILE" ;;
+  *) echo "Unknown command: $1" >&2; echo >&2; usage >&2; exit 2 ;;
+esac
