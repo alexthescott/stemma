@@ -344,7 +344,7 @@ async fn secure_cookie_behind_https_proxy() {
 
 use crate::model::ManifestEntry;
 use crate::repo::MAIN_LINE;
-use crate::store::{ingest_reader, BlobStore};
+use crate::store::ingest_reader;
 
 pub fn pseudo_random(len: usize, mut seed: u64) -> Vec<u8> {
     let mut v = Vec::with_capacity(len + 8);

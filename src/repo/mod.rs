@@ -8,6 +8,7 @@ mod datadir;
 mod delete;
 mod gc;
 pub(crate) mod merge;
+mod peers;
 mod tokens;
 mod users;
 mod verify;
@@ -25,6 +26,7 @@ pub use merge::{
     conflict_copy_name, three_way, AutoChange, AutoKind, Conflict, MergeOutcome, MergePreview,
     MergeState, Resolution,
 };
+pub use peers::{Peer, INVITE_TTL_SECS};
 #[allow(unused_imports)] // used by the server
 pub use tokens::{validate_token_name, TokenInfo, TokenOwner, MAX_TOKENS_PER_USER};
 pub use users::Role;
@@ -47,6 +49,7 @@ use crate::model::{Hash, Manifest, ModelError, Snapshot};
 use crate::store::{BlobStore, LooseFileStore, StoreError};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::fmt;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub type ProjectId = i64;
@@ -135,7 +138,7 @@ pub struct SnapshotInfo {
 
 pub struct Repo {
     conn: Connection,
-    blobs: LooseFileStore,
+    blobs: Arc<dyn BlobStore>,
     clock: Box<dyn Fn() -> u64 + Send>,
 }
 
@@ -175,9 +178,11 @@ fn validate_name(kind: &str, name: &str) -> Result<()> {
 impl Repo {
     pub fn open(dd: &DataDir) -> Result<Self> {
         let conn = db::open(&dd.db_path())?;
-        let blobs = LooseFileStore::new(dd.objects_dir(), dd.tmp_dir())
-            .map_err(StoreError::from)?
-            .with_verify_on_read(dd.config.verify_on_read);
+        let blobs: Arc<dyn BlobStore> = Arc::new(
+            LooseFileStore::new(dd.objects_dir(), dd.tmp_dir())
+                .map_err(StoreError::from)?
+                .with_verify_on_read(dd.config.verify_on_read),
+        );
         Ok(Self {
             conn,
             blobs,
@@ -191,8 +196,8 @@ impl Repo {
         self
     }
 
-    pub fn blobs(&self) -> &LooseFileStore {
-        &self.blobs
+    pub fn blobs(&self) -> &dyn BlobStore {
+        self.blobs.as_ref()
     }
 
     pub fn create_project(&mut self, name: &str) -> Result<ProjectId> {
@@ -207,8 +212,8 @@ impl Repo {
             return Err(RepoError::AlreadyExists(format!("project {name:?}")));
         }
         tx.execute(
-            "INSERT INTO projects (name, created_at) VALUES (?1, ?2)",
-            params![name, now],
+            "INSERT INTO projects (name, created_at, uid) VALUES (?1, ?2, ?3)",
+            params![name, now, crate::peer::identity::random_hex(16)],
         )?;
         let id = tx.last_insert_rowid();
         tx.execute(
@@ -441,9 +446,15 @@ impl Repo {
             return Err(RepoError::AlreadyExists(format!("project {new_name:?}")));
         }
         tx.execute(
-            "INSERT INTO projects (name, created_at, forked_from_project, forked_from_snapshot)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![new_name, now, origin, snap.to_hex()],
+            "INSERT INTO projects (name, created_at, forked_from_project, forked_from_snapshot, uid)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                new_name,
+                now,
+                origin,
+                snap.to_hex(),
+                crate::peer::identity::random_hex(16)
+            ],
         )?;
         let id = tx.last_insert_rowid();
         tx.execute(

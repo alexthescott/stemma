@@ -58,7 +58,7 @@ pub struct ObjectStat {
 
 /// Content-addressed blob storage. Callers never see paths, only ids, so a
 /// pack-file or S3 backend can slot in behind this trait.
-pub trait BlobStore {
+pub trait BlobStore: Send + Sync {
     fn has(&self, id: &Hash) -> Result<bool, StoreError>;
     fn get(&self, id: &Hash) -> Result<Vec<u8>, StoreError>;
     /// Stores `bytes` under `blake3(bytes)`. Idempotent: existing objects are skipped.

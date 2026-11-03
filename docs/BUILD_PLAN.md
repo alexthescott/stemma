@@ -200,12 +200,13 @@ objects and `name@peer` lines locally; it never moves your own lines. Divergence
 ## Part B: sync between nodes (renumbered; the thin client may target a paired node)
 
 ### M22: Node identity and pairing
-- [ ] Migration v6: stable `projects.uid`, `peers`, `peer_projects`
-- [ ] ed25519 node key in the data dir (mode 0600); `stemma node show`
-- [ ] Pairing: `peer invite` (one-time code) and `peer add <url> --code` exchange public keys
-- [ ] Signed, replay-protected peer requests; `peer allow|deny <peer> <project>`
-- [ ] `BlobStore` made object-safe (`Arc<dyn BlobStore>`) so an S3 backend can slot in later
-- [ ] Tests: wrong key, replayed or stale request, unpaired peer all rejected
+- [x] Migration v6: stable `projects.uid` (existing projects backfilled; new and forked projects get their own), `peers`, `peer_projects`, plus `peer_invites` (hashed one-time codes) and `peer_nonces` (single-use signed requests)
+- [x] ed25519 node key in the data dir (`node.key`, mode 0600, written via tmp + fsync + rename, never silently replaced); `stemma node show`. New dependency: `ed25519-dalek` 2 (pure Rust, the standard implementation; key seeds come from `getrandom`)
+- [x] Pairing: `peer invite` (15 minute, single-use code; only its hash is stored) and `peer add <url> --code` exchange public keys. The joining node proves its key by signing the request; the answering node proves it holds the code with a keyed hash over both keys, so a man in the middle can't swap in its own key. Both print fingerprints to compare
+- [x] Signed, replay-protected peer requests (method + path/query + timestamp + nonce + body hash; 5 minute clock window; each nonce once); `peer allow|deny|remove|list`; nothing is shared until allowed; failures are rate limited per address
+- [x] `BlobStore: Send + Sync` and held as `Arc<dyn BlobStore>` by `Repo`, the server and previews
+- [x] Tests: wrong key, tampered path/query, replayed, stale and future, unpaired and unpaired-later, code reuse/guessing/expiry, name clash keeps the code, rate limit (unit + server + two real nodes over HTTP in `tests/peer_pairing.rs`)
+- Endpoints so far: `POST /api/peer/pair`, `GET /api/peer/hello`. M23 adds the ones that move data behind the same check.
 
 ### M23: Pull sync protocol
 - [ ] Peer API: shared project list, snapshot graph since known heads, object download (streamed, Range)

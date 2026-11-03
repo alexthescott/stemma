@@ -13,6 +13,8 @@ use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod peer;
+
 type CliResult = Result<(), Box<dyn Error>>;
 
 #[derive(Parser)]
@@ -145,6 +147,16 @@ enum Command {
     User {
         #[command(subcommand)]
         command: UserCommand,
+    },
+    /// This node's identity (used to pair with other nodes).
+    Node {
+        #[command(subcommand)]
+        command: peer::NodeCommand,
+    },
+    /// Pair with other nodes and choose what they may read.
+    Peer {
+        #[command(subcommand)]
+        command: peer::PeerCommand,
     },
     /// Manage projects.
     Project {
@@ -496,6 +508,14 @@ fn run_with(cli: Cli) -> CliResult {
         Command::User { command } => {
             let (_dd, mut repo) = open_repo(&root)?;
             user_command(&mut repo, command)
+        }
+        Command::Node { command } => {
+            let dd = DataDir::open(&root)?;
+            peer::node_command(&dd, command)
+        }
+        Command::Peer { command } => {
+            let (dd, mut repo) = open_repo(&root)?;
+            peer::peer_command(&dd, &mut repo, command)
         }
         Command::Project { command } => {
             let (_dd, mut repo) = open_repo(&root)?;

@@ -174,3 +174,16 @@ fn files_over_4_gib_stream_correctly() {
     assert_eq!(rec.size, len);
     assert!(rec.size > u32::MAX as u64);
 }
+
+#[test]
+fn the_store_is_usable_as_a_shared_trait_object() {
+    // Callers hold `Arc<dyn BlobStore>` so a pack or S3 backend can replace the loose files.
+    let (_d, s) = store();
+    let shared: std::sync::Arc<dyn BlobStore> = std::sync::Arc::new(s);
+    let id = shared.put(b"hello").unwrap().id;
+    let again = shared.clone();
+    let got = std::thread::spawn(move || again.get(&id).unwrap())
+        .join()
+        .unwrap();
+    assert_eq!(got, b"hello");
+}

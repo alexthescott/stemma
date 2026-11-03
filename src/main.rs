@@ -7,6 +7,7 @@ mod client;
 mod db;
 mod ingest;
 mod model;
+mod peer;
 mod preview;
 mod repo;
 mod server;

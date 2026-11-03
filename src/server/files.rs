@@ -4,7 +4,6 @@
 use super::error::{ApiError, ApiResult};
 use super::AppState;
 use crate::model::Hash;
-use crate::store::BlobStore;
 use axum::body::{Body, Bytes};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};

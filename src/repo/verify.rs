@@ -2,7 +2,7 @@
 
 use super::{ProjectId, Repo, RepoError};
 use crate::model::{Hash, Hasher, Manifest, Snapshot};
-use crate::store::{BlobStore, StoreError};
+use crate::store::StoreError;
 use std::collections::HashSet;
 use std::fmt;
 

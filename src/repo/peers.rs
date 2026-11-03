@@ -1,0 +1,326 @@
+//! Paired nodes (peers): who they are, what they may read, one-time pairing codes, and the
+//! single-use record of signed requests. Everything here is local metadata; no objects move.
+
+use super::{Repo, RepoError, Result};
+use crate::peer::identity::{random_hex, MAX_SKEW_SECS};
+use rusqlite::{params, OptionalExtension};
+
+/// A pairing code stays valid this long.
+pub const INVITE_TTL_SECS: u64 = 15 * 60;
+/// Most outstanding pairing codes; stops a script from filling the table.
+const MAX_INVITES: i64 = 20;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Peer {
+    pub id: i64,
+    pub name: String,
+    pub pubkey: String,
+    pub url: Option<String>,
+    pub created_at: u64,
+    pub last_seen: Option<u64>,
+}
+
+fn code_hash(code: &str) -> String {
+    blake3::hash(format!("stemma peer invite v1\n{code}").as_bytes())
+        .to_hex()
+        .to_string()
+}
+
+fn peer_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Peer> {
+    Ok(Peer {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        pubkey: r.get(2)?,
+        url: r.get(3)?,
+        created_at: r.get::<_, i64>(4)? as u64,
+        last_seen: r.get::<_, Option<i64>>(5)?.map(|t| t as u64),
+    })
+}
+
+const PEER_COLS: &str = "id, name, pubkey, url, created_at, last_seen";
+
+impl Repo {
+    /// The project's cross-node identity.
+    pub fn project_uid(&self, project: &str) -> Result<String> {
+        self.conn
+            .query_row(
+                "SELECT uid FROM projects WHERE name = ?1",
+                params![project],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| RepoError::NotFound(format!("project {project:?}")))
+    }
+
+    /// Makes a one-time pairing code, valid for [`INVITE_TTL_SECS`]. Only its hash is stored.
+    pub fn create_peer_invite(&mut self) -> Result<String> {
+        let now = self.now() as i64;
+        self.conn.execute(
+            "DELETE FROM peer_invites WHERE expires_at <= ?1",
+            params![now],
+        )?;
+        let open: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM peer_invites", [], |r| r.get(0))?;
+        if open >= MAX_INVITES {
+            return Err(RepoError::Invalid(
+                "too many pairing codes are outstanding; wait for them to expire".into(),
+            ));
+        }
+        let code = random_hex(10);
+        self.conn.execute(
+            "INSERT INTO peer_invites (code_hash, expires_at) VALUES (?1, ?2)",
+            params![code_hash(&code), now + INVITE_TTL_SECS as i64],
+        )?;
+        Ok(code)
+    }
+
+    /// Spends a pairing code. True exactly once per code, and only before it expires.
+    pub fn use_peer_invite(&mut self, code: &str) -> Result<bool> {
+        let now = self.now() as i64;
+        let n = self.conn.execute(
+            "DELETE FROM peer_invites WHERE code_hash = ?1 AND expires_at > ?2",
+            params![code_hash(code), now],
+        )?;
+        Ok(n == 1)
+    }
+
+    pub fn add_peer(&mut self, name: &str, pubkey: &str, url: Option<&str>) -> Result<Peer> {
+        super::validate_name("peer", name)?;
+        let now = self.now() as i64;
+        let tx = self.conn.transaction()?;
+        let taken: Option<String> = tx
+            .query_row(
+                "SELECT name FROM peers WHERE name = ?1 OR pubkey = ?2",
+                params![name, pubkey],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(t) = taken {
+            return Err(RepoError::AlreadyExists(format!("peer {t:?}")));
+        }
+        tx.execute(
+            "INSERT INTO peers (name, pubkey, url, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![name, pubkey, url, now],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.commit()?;
+        Ok(Peer {
+            id,
+            name: name.to_owned(),
+            pubkey: pubkey.to_owned(),
+            url: url.map(str::to_owned),
+            created_at: now as u64,
+            last_seen: None,
+        })
+    }
+
+    pub fn peer_by_key(&self, pubkey: &str) -> Result<Option<Peer>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("SELECT {PEER_COLS} FROM peers WHERE pubkey = ?1"),
+                params![pubkey],
+                peer_row,
+            )
+            .optional()?)
+    }
+
+    pub fn peer_by_name(&self, name: &str) -> Result<Peer> {
+        self.conn
+            .query_row(
+                &format!("SELECT {PEER_COLS} FROM peers WHERE name = ?1"),
+                params![name],
+                peer_row,
+            )
+            .optional()?
+            .ok_or_else(|| RepoError::NotFound(format!("peer {name:?}")))
+    }
+
+    pub fn list_peers(&self) -> Result<Vec<Peer>> {
+        let mut st = self
+            .conn
+            .prepare(&format!("SELECT {PEER_COLS} FROM peers ORDER BY name"))?;
+        let rows = st.query_map([], peer_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Unpairs a peer. Its grants and nonces go with it; nothing it already pulled is touched.
+    pub fn remove_peer(&mut self, name: &str) -> Result<()> {
+        let n = self
+            .conn
+            .execute("DELETE FROM peers WHERE name = ?1", params![name])?;
+        if n == 0 {
+            return Err(RepoError::NotFound(format!("peer {name:?}")));
+        }
+        Ok(())
+    }
+
+    /// Lets `peer` read `project`.
+    pub fn allow_peer(&mut self, peer: &str, project: &str) -> Result<()> {
+        let p = self.peer_by_name(peer)?;
+        let pid = self.project_id(project)?;
+        self.conn.execute(
+            "INSERT OR IGNORE INTO peer_projects (peer_id, project_id) VALUES (?1, ?2)",
+            params![p.id, pid],
+        )?;
+        Ok(())
+    }
+
+    pub fn deny_peer(&mut self, peer: &str, project: &str) -> Result<()> {
+        let p = self.peer_by_name(peer)?;
+        let pid = self.project_id(project)?;
+        self.conn.execute(
+            "DELETE FROM peer_projects WHERE peer_id = ?1 AND project_id = ?2",
+            params![p.id, pid],
+        )?;
+        Ok(())
+    }
+
+    /// `(name, uid)` of each project the peer may read, by name.
+    pub fn peer_projects(&self, peer_id: i64) -> Result<Vec<(String, String)>> {
+        let mut st = self.conn.prepare(
+            "SELECT p.name, p.uid FROM peer_projects g JOIN projects p ON p.id = g.project_id
+             WHERE g.peer_id = ?1 ORDER BY p.name",
+        )?;
+        let rows = st.query_map(params![peer_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Records a signed request as seen. False when this peer already used this nonce (a
+    /// replay). Old records are dropped once their timestamp could no longer be accepted anyway.
+    pub fn claim_peer_nonce(&mut self, peer_id: i64, nonce: &str, ts: u64) -> Result<bool> {
+        let now = self.now();
+        self.conn.execute(
+            "DELETE FROM peer_nonces WHERE ts < ?1",
+            params![now.saturating_sub(2 * MAX_SKEW_SECS) as i64],
+        )?;
+        let n = self.conn.execute(
+            "INSERT OR IGNORE INTO peer_nonces (peer_id, nonce, ts) VALUES (?1, ?2, ?3)",
+            params![peer_id, nonce, ts as i64],
+        )?;
+        self.conn.execute(
+            "UPDATE peers SET last_seen = ?1 WHERE id = ?2",
+            params![now as i64, peer_id],
+        )?;
+        Ok(n == 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::repo::DataDir;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+
+    fn repo() -> (tempfile::TempDir, Repo, Arc<AtomicU64>) {
+        let dir = tempfile::tempdir().unwrap();
+        let dd = DataDir::init(&dir.path().join("store")).unwrap();
+        let t = Arc::new(AtomicU64::new(1_700_000_000));
+        let t2 = t.clone();
+        let r = Repo::open(&dd)
+            .unwrap()
+            .with_clock(move || t2.load(Ordering::SeqCst));
+        (dir, r, t)
+    }
+
+    #[test]
+    fn a_pairing_code_works_once_and_expires() {
+        let (_d, mut r, t) = repo();
+        let a = r.create_peer_invite().unwrap();
+        assert!(!r.use_peer_invite("wrong").unwrap());
+        assert!(r.use_peer_invite(&a).unwrap());
+        assert!(!r.use_peer_invite(&a).unwrap(), "single use");
+        let b = r.create_peer_invite().unwrap();
+        t.fetch_add(INVITE_TTL_SECS, Ordering::SeqCst);
+        assert!(!r.use_peer_invite(&b).unwrap(), "expired");
+    }
+
+    #[test]
+    fn invites_are_capped_and_stored_hashed() {
+        let (_d, mut r, _t) = repo();
+        let code = r.create_peer_invite().unwrap();
+        let stored: String = r
+            .conn
+            .query_row("SELECT code_hash FROM peer_invites", [], |x| x.get(0))
+            .unwrap();
+        assert!(!stored.contains(&code));
+        for _ in 1..MAX_INVITES {
+            r.create_peer_invite().unwrap();
+        }
+        assert!(r.create_peer_invite().is_err());
+    }
+
+    #[test]
+    fn peers_are_unique_by_name_and_key() {
+        let (_d, mut r, _t) = repo();
+        let p = r
+            .add_peer("bob", &"aa".repeat(32), Some("http://b:1"))
+            .unwrap();
+        assert!(r.add_peer("bob", &"bb".repeat(32), None).is_err());
+        assert!(r.add_peer("carol", &"aa".repeat(32), None).is_err());
+        assert_eq!(r.peer_by_key(&"aa".repeat(32)).unwrap(), Some(p));
+        assert_eq!(r.peer_by_key(&"cc".repeat(32)).unwrap(), None);
+        assert_eq!(r.list_peers().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn grants_follow_projects_and_go_with_the_peer() {
+        let (_d, mut r, _t) = repo();
+        r.create_project("album").unwrap();
+        r.create_project("demos").unwrap();
+        let p = r.add_peer("bob", &"aa".repeat(32), None).unwrap();
+        assert!(
+            r.peer_projects(p.id).unwrap().is_empty(),
+            "nothing by default"
+        );
+        r.allow_peer("bob", "album").unwrap();
+        r.allow_peer("bob", "album").unwrap();
+        let g = r.peer_projects(p.id).unwrap();
+        assert_eq!(g.len(), 1);
+        assert_eq!(g[0].1, r.project_uid("album").unwrap());
+        r.deny_peer("bob", "album").unwrap();
+        assert!(r.peer_projects(p.id).unwrap().is_empty());
+        assert!(r.allow_peer("nobody", "album").is_err());
+        assert!(r.allow_peer("bob", "missing").is_err());
+        r.allow_peer("bob", "demos").unwrap();
+        r.remove_peer("bob").unwrap();
+        assert!(r.list_peers().unwrap().is_empty());
+        assert!(r.remove_peer("bob").is_err());
+        // The project is untouched.
+        assert!(r.project_uid("demos").is_ok());
+    }
+
+    #[test]
+    fn a_nonce_works_once_per_peer() {
+        let (_d, mut r, t) = repo();
+        let a = r.add_peer("a", &"aa".repeat(32), None).unwrap();
+        let b = r.add_peer("b", &"bb".repeat(32), None).unwrap();
+        let now = t.load(Ordering::SeqCst);
+        assert!(r.claim_peer_nonce(a.id, "n1", now).unwrap());
+        assert!(!r.claim_peer_nonce(a.id, "n1", now).unwrap(), "replay");
+        assert!(r.claim_peer_nonce(b.id, "n1", now).unwrap(), "other peer");
+        // Old records are forgotten, but by then the timestamp is refused anyway.
+        t.fetch_add(2 * MAX_SKEW_SECS + 1, Ordering::SeqCst);
+        assert!(r
+            .claim_peer_nonce(a.id, "n2", now + 2 * MAX_SKEW_SECS + 1)
+            .unwrap());
+        let left: i64 = r
+            .conn
+            .query_row("SELECT COUNT(*) FROM peer_nonces", [], |x| x.get(0))
+            .unwrap();
+        assert_eq!(left, 1);
+    }
+
+    #[test]
+    fn new_projects_get_distinct_uids() {
+        let (_d, mut r, _t) = repo();
+        r.create_project("album").unwrap();
+        r.create_project("demos").unwrap();
+        let a = r.project_uid("album").unwrap();
+        let b = r.project_uid("demos").unwrap();
+        assert_eq!(a.len(), 32);
+        assert_ne!(a, b);
+    }
+}

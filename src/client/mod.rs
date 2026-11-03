@@ -37,7 +37,7 @@ fn now_secs() -> u64 {
 }
 
 /// This computer's name, for the server's list of signed-in devices.
-fn default_device_name() -> String {
+pub(crate) fn default_device_name() -> String {
     let from_command = std::process::Command::new("hostname")
         .output()
         .ok()

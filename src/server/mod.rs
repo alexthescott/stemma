@@ -6,6 +6,7 @@ mod assets;
 pub mod auth;
 mod error;
 mod files;
+pub(crate) mod peer;
 pub(crate) mod session;
 mod tokens;
 mod upload;
@@ -13,7 +14,7 @@ mod upload;
 use crate::model::{Hash, Manifest};
 use crate::preview::{ffmpeg::MediaTools, PreviewService};
 use crate::repo::{Access, DataDir, Repo, RepoError, Role};
-use crate::store::LooseFileStore;
+use crate::store::{BlobStore, LooseFileStore};
 use axum::extract::DefaultBodyLimit;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
@@ -44,7 +45,7 @@ pub struct AppState(Arc<Inner>);
 
 struct Inner {
     repo: Arc<Mutex<Repo>>,
-    blobs: Arc<LooseFileStore>,
+    blobs: Arc<dyn BlobStore>,
     previews: PreviewService,
     limiter: Mutex<RateLimiter>,
     /// Verified against for unknown users so login timing doesn't reveal them.
@@ -54,13 +55,16 @@ struct Inner {
     manifests: Mutex<Vec<(Hash, Arc<Manifest>)>>,
     uploads: upload::Uploads,
     tmp_dir: std::path::PathBuf,
+    /// This node's identity for talking to other nodes.
+    node: crate::peer::identity::NodeKey,
+    node_name: String,
 }
 
 impl AppState {
     pub fn new(dd: &DataDir, opts: ServeOptions) -> Result<Self, RepoError> {
         upload::clean_stale_temp_files(&dd.tmp_dir());
         let repo = Arc::new(Mutex::new(Repo::open(dd)?));
-        let blobs = Arc::new(
+        let blobs: Arc<dyn BlobStore> = Arc::new(
             LooseFileStore::new(dd.objects_dir(), dd.tmp_dir())
                 .map_err(crate::store::StoreError::from)?
                 .with_verify_on_read(dd.config.verify_on_read),
@@ -82,6 +86,9 @@ impl AppState {
             manifests: Mutex::new(Vec::new()),
             uploads: upload::Uploads::default(),
             tmp_dir: dd.tmp_dir(),
+            node: crate::peer::identity::NodeKey::load_or_create(dd.root(), &dd.tmp_dir())
+                .map_err(|e| RepoError::Invalid(e.to_string()))?,
+            node_name: crate::client::default_device_name(),
         })))
     }
 
@@ -133,8 +140,16 @@ impl AppState {
         .await
     }
 
-    pub fn blobs(&self) -> &LooseFileStore {
-        &self.0.blobs
+    pub fn blobs(&self) -> &dyn BlobStore {
+        self.0.blobs.as_ref()
+    }
+
+    pub(super) fn node(&self) -> &crate::peer::identity::NodeKey {
+        &self.0.node
+    }
+
+    pub(super) fn node_name(&self) -> &str {
+        &self.0.node_name
     }
 
     pub fn previews(&self) -> &PreviewService {
@@ -249,6 +264,7 @@ pub fn router(state: AppState) -> Router {
 
     Router::new()
         .merge(public)
+        .merge(peer::routes(state.clone()))
         .merge(private)
         .fallback(assets::serve_asset)
         .layer(middleware::from_fn(session::security_headers))
@@ -410,6 +426,8 @@ mod access_tests;
 mod account_tests;
 #[cfg(test)]
 mod merge_tests;
+#[cfg(test)]
+mod peer_tests;
 #[cfg(test)]
 mod security_tests;
 #[cfg(test)]

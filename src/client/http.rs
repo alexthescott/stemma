@@ -122,6 +122,43 @@ impl Http {
         finish(req.send(bytes), &self.base)
     }
 
+    /// A request signed with this node's key (node-to-node calls; no bearer token). The body,
+    /// if any, is sent as JSON exactly as signed. `target` is the path plus query.
+    pub fn signed(
+        &self,
+        method: &str,
+        target: &str,
+        body: Option<&Value>,
+        key: &crate::peer::identity::NodeKey,
+        now: u64,
+    ) -> Result<Reply, String> {
+        use crate::peer::identity::{HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS};
+        let bytes = match body {
+            Some(b) => serde_json::to_vec(b).map_err(|e| e.to_string())?,
+            None => Vec::new(),
+        };
+        let h = key.sign_request(method, target, &bytes, now);
+        let result = if method.eq_ignore_ascii_case("GET") {
+            self.agent
+                .get(self.url(target))
+                .header(HDR_NODE, &h.node)
+                .header(HDR_TS, h.ts.to_string())
+                .header(HDR_NONCE, &h.nonce)
+                .header(HDR_SIG, &h.sig)
+                .call()
+        } else {
+            self.agent
+                .post(self.url(target))
+                .header(HDR_NODE, &h.node)
+                .header(HDR_TS, h.ts.to_string())
+                .header(HDR_NONCE, &h.nonce)
+                .header(HDR_SIG, &h.sig)
+                .content_type("application/json")
+                .send(&bytes[..])
+        };
+        finish(result, &self.base)
+    }
+
     pub fn post_json(&self, path: &str, body: &Value) -> Result<Reply, String> {
         let mut req = self.agent.post(self.url(path));
         if let Some(a) = self.auth() {

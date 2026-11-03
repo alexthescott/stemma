@@ -103,6 +103,39 @@ CREATE TABLE api_tokens (
 );
 CREATE INDEX api_tokens_user ON api_tokens(user_id);
 "#,
+    // v6: node-to-node trust. `projects.uid` is the identity of a project across nodes (names are
+    // local and may differ); existing projects get a random one. `peers` are paired nodes,
+    // identified by ed25519 public key; `peer_projects` is what each peer may read;
+    // `peer_invites` are one-time pairing codes (only a hash is kept); `peer_nonces` makes a
+    // signed request single-use for as long as its timestamp would still be accepted.
+    r#"
+ALTER TABLE projects ADD COLUMN uid TEXT;
+UPDATE projects SET uid = lower(hex(randomblob(16)));
+CREATE UNIQUE INDEX projects_uid ON projects(uid);
+CREATE TABLE peers (
+    id         INTEGER PRIMARY KEY,
+    name       TEXT NOT NULL UNIQUE,
+    pubkey     TEXT NOT NULL UNIQUE,
+    url        TEXT,
+    created_at INTEGER NOT NULL,
+    last_seen  INTEGER
+);
+CREATE TABLE peer_projects (
+    peer_id    INTEGER NOT NULL REFERENCES peers(id) ON DELETE CASCADE,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    PRIMARY KEY (peer_id, project_id)
+);
+CREATE TABLE peer_invites (
+    code_hash  TEXT PRIMARY KEY,
+    expires_at INTEGER NOT NULL
+);
+CREATE TABLE peer_nonces (
+    peer_id INTEGER NOT NULL REFERENCES peers(id) ON DELETE CASCADE,
+    nonce   TEXT NOT NULL,
+    ts      INTEGER NOT NULL,
+    PRIMARY KEY (peer_id, nonce)
+);
+"#,
 ];
 
 #[derive(Debug)]
@@ -197,5 +230,32 @@ mod tests {
             open(&path),
             Err(DbError::TooNew { found: 99, .. })
         ));
+    }
+
+    #[test]
+    fn v6_gives_existing_projects_distinct_uids() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = Connection::open(dir.path().join("meta.db")).unwrap();
+        for sql in &MIGRATIONS[..5] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 5).unwrap();
+        for n in ["a", "b", "c"] {
+            conn.execute(
+                "INSERT INTO projects (name, created_at) VALUES (?1, 1)",
+                [n],
+            )
+            .unwrap();
+        }
+        migrate(&mut conn).unwrap();
+        let uids: std::collections::HashSet<String> = conn
+            .prepare("SELECT uid FROM projects")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(uids.len(), 3);
+        assert!(uids.iter().all(|u| u.len() == 32));
     }
 }

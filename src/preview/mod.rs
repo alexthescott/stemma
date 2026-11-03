@@ -12,7 +12,7 @@ pub mod thumbs;
 
 use crate::model::Hash;
 use crate::repo::Repo;
-use crate::store::{write_file, LooseFileStore};
+use crate::store::{write_file, BlobStore};
 use ffmpeg::MediaTools;
 use std::collections::HashSet;
 use std::fs::{self, File};
@@ -65,7 +65,7 @@ struct Shared {
     tools: MediaTools,
     dir: PathBuf,
     tmp: PathBuf,
-    blobs: Arc<LooseFileStore>,
+    blobs: Arc<dyn BlobStore>,
     repo: Arc<Mutex<Repo>>,
     inflight: Mutex<HashSet<(Hash, Class)>>,
 }
@@ -80,7 +80,7 @@ impl PreviewService {
         tools: MediaTools,
         dir: PathBuf,
         tmp: PathBuf,
-        blobs: Arc<LooseFileStore>,
+        blobs: Arc<dyn BlobStore>,
         repo: Arc<Mutex<Repo>>,
     ) -> Self {
         let shared = Arc::new(Shared {

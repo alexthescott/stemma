@@ -11,7 +11,7 @@ use super::AppState;
 use crate::ingest::{normalize_relative, validate_paths, windows_problem, IgnoreRules};
 use crate::model::{Hash, Manifest, ManifestEntry};
 use crate::repo::{Access, RepoError};
-use crate::store::{ingest_reader, BlobStore, LooseFileStore, StoreError};
+use crate::store::{ingest_reader, StoreError};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::StatusCode;
@@ -621,7 +621,7 @@ fn store_err(e: StoreError) -> String {
 /// Reads every entry of the zip at `path` into the store. Names are validated like
 /// any other upload; entries that would escape the project (`../x`) are problems.
 fn unpack_zip(
-    blobs: &LooseFileStore,
+    blobs: &dyn crate::store::BlobStore,
     path: &FsPath,
     rules: &IgnoreRules,
 ) -> Result<Unpacked, String> {

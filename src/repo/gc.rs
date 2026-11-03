@@ -4,7 +4,6 @@
 
 use super::{Repo, RepoError};
 use crate::model::Hash;
-use crate::store::BlobStore;
 use std::collections::HashSet;
 use std::time::{Duration, SystemTime};
 
