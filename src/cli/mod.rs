@@ -252,6 +252,10 @@ enum Command {
         /// reverse proxy (e.g. Caddy); otherwise anyone could forge it and dodge rate limits.
         #[arg(long)]
         trust_proxy: bool,
+        /// Do not build waveforms and thumbnails ahead of time; make them only when a file is
+        /// first opened.
+        #[arg(long)]
+        no_prebuild: bool,
     },
     /// Copy the whole store to another folder or drive. Incremental, checked as it copies, and
     /// safe while the server is running. The copy is itself a store (`stemma verify --data-dir`).
@@ -1007,6 +1011,7 @@ fn run_with(cli: Cli) -> CliResult {
             allow_remote,
             secure_cookies,
             trust_proxy,
+            no_prebuild,
         } => {
             if !bind.ip().is_loopback() {
                 if !allow_remote {
@@ -1032,6 +1037,7 @@ fn run_with(cli: Cli) -> CliResult {
                     secure_cookies,
                     trust_proxy,
                     passkey_localhost_port: None,
+                    prebuild_previews: !no_prebuild,
                 },
             ))
         }

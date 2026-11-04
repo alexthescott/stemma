@@ -42,6 +42,10 @@ pub struct ServeOptions {
     /// The port passkeys use for the `http://localhost:<port>` dev origin when no passkey host is
     /// configured. `serve` fills this from the bind address; left unset it falls back to 8080.
     pub passkey_localhost_port: Option<u16>,
+    /// Build waveforms and thumbnails in the background as versions appear (and for the existing
+    /// library), instead of only when someone first opens a file. Off by default so tests see
+    /// previews only when they ask for them.
+    pub prebuild_previews: bool,
 }
 
 #[derive(Clone)]
@@ -93,6 +97,9 @@ impl AppState {
         let webauthn =
             webauthn::build_webauthn(&dd.config, opts.passkey_localhost_port.unwrap_or(8080))
                 .map_err(RepoError::Invalid)?;
+        if opts.prebuild_previews {
+            crate::preview::prebuild::start(previews.clone(), repo.clone(), blobs.clone());
+        }
         Ok(Self(Arc::new(Inner {
             repo,
             blobs,

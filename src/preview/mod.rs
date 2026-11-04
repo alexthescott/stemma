@@ -7,6 +7,7 @@
 
 pub mod audio;
 pub mod ffmpeg;
+pub mod prebuild;
 pub mod prune;
 pub mod thumbs;
 
@@ -54,6 +55,7 @@ pub fn content_type_for(rel_path: &str) -> &'static str {
     }
 }
 
+#[derive(Clone)]
 pub struct Job {
     pub content: Hash,
     pub class: Class,
@@ -70,6 +72,7 @@ struct Shared {
     inflight: Mutex<HashSet<(Hash, Class)>>,
 }
 
+#[derive(Clone)]
 pub struct PreviewService {
     shared: Arc<Shared>,
     tx: SyncSender<Job>,
@@ -101,6 +104,15 @@ impl PreviewService {
                 .expect("spawn preview worker");
         }
         Self { shared, tx }
+    }
+
+    /// Jobs queued or running right now.
+    pub fn inflight_len(&self) -> usize {
+        self.shared
+            .inflight
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .len()
     }
 
     pub fn tools(&self) -> &MediaTools {
@@ -185,6 +197,17 @@ fn worker(shared: &Shared, rx: &Mutex<Receiver<Job>>) {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&(job.content, job.class));
+    }
+}
+
+/// Which kind of preview this server can make for a file extension, if any.
+pub fn class_of_ext(svc: &PreviewService, ext: &str) -> Option<Class> {
+    if svc.supports("thumb256", ext) {
+        Some(Class::Image)
+    } else if svc.supports("waveform", ext) {
+        Some(Class::Audio)
+    } else {
+        None
     }
 }
 
