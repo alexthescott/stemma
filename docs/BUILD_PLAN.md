@@ -267,6 +267,31 @@ Goal: a small, unobtrusive app that shows what is backed up, out of date, or nee
 
 ---
 
+## Part F: Mac Mini operations (owner-approved follow-up)
+
+### F1: Run at login (`stemma service`)
+- [x] `stemma service install|uninstall|status` for `serve`, `watch` and `tray`: a launchd login agent in `~/Library/LaunchAgents`, logs in `~/Library/Logs`
+- [x] serve runs under `caffeinate -s`, with Homebrew on `PATH` (ffmpeg), `KeepAlive` and a 30 s throttle so a late-mounted drive is retried; install refuses an unmounted or uninitialized store
+- [x] Plist text is a pure function with tests; `--print` and `--no-load` for inspection
+
+### F2: Backup (`stemma backup --to`)
+- [x] Incremental, hash-checked copy; safe while serving (`VACUUM INTO` first, objects after, database placed last)
+- [x] Only writes into an empty folder or an earlier backup (marker file); never creates a missing mount point
+- [x] `--mirror` (drop what the store dropped), `--deep` (rehash the backup), `--verify` (run `verify` on it); a damaged source object stops the backup and leaves the previous one intact
+- [x] The backup is a store: `stemma verify --data-dir <backup>`, restore = point `--data-dir` at it
+
+### F3: Pre-built previews
+- [x] Background thread backfills the library newest-first and picks up new snapshots; uses at most one worker; recorded (even failed) previews are never redone; `serve --no-prebuild` turns it off
+
+### F4: `stemma merge`
+- [x] CLI front end to the web UI's merge: dry run unless `--yes`; `--ours/--theirs/--both <path>` and `--take`
+
+### F5: Version graph
+- [x] `GET .../log?all=1`, lane layout (`graphlayout.js`, tested with node), SVG view, List/Graph toggle
+- [ ] Still to check by eye on the real library (the graph was screenshot-tested on mock data only)
+
+---
+
 ## Verification
 - Per milestone: `cargo fmt --check && cargo clippy -- -D warnings && cargo test`.
 - After M5: scripted CLI e2e (init → snapshot → fork → checkout → `diff -r`).

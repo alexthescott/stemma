@@ -27,6 +27,25 @@ caffeinate -s stemma serve --data-dir /Volumes/<Drive>/stemma
   `Secure` cookies on plain HTTP and login would silently fail.
 * Format the drive APFS. Do not use exFAT/FAT for the store.
 
+### Start at login
+
+```sh
+stemma service install serve --data-dir /Volumes/<Drive>/stemma    # add --bind/--allow-remote as above
+stemma service status
+stemma service uninstall serve
+```
+
+This writes `~/Library/LaunchAgents/app.stemma.serve.plist` and starts it. The server runs under
+`caffeinate -s` (so the Mac stays awake on power), with Homebrew on its `PATH` so ffmpeg is found, and
+launchd restarts it if it stops. If the drive is not mounted yet at login, the server refuses to start and
+launchd retries every 30 seconds until it is. Logs: `~/Library/Logs/stemma-serve.log`.
+
+* It is a *login* agent, not a system daemon, because the drive and the tray belong to the logged-in user.
+  Set the Mac Mini to log in automatically after a restart (System Settings > Users & Groups).
+* Run `service install` from the binary you intend to keep (for example one copied to `/usr/local/bin`), not
+  from `target/`, which `cargo clean` removes. macOS may ask once whether `stemma` may use the removable volume.
+* The same command installs `watch` (folder sync on a laptop) and `tray` (the menu-bar icon).
+
 ## 2. Friends without opening ports: Tailscale
 
 Install Tailscale on the host and on each friend's device, and share the host machine with them. They
@@ -71,8 +90,22 @@ their own that the owner reviews and merges.
 
 ## Backups and upgrades
 
-* One USB drive or one VPS disk is a single point of failure. Run `stemma verify`, then copy the whole data
-  directory (rsync, Backblaze B2, ...). Stop the server or use a filesystem snapshot for the copy.
+* One USB drive or one VPS disk is a single point of failure. Back up to a second drive:
+
+  ```sh
+  stemma backup --data-dir /Volumes/<Drive>/stemma --to /Volumes/<Backup>/stemma-backup
+  ```
+
+  It is incremental (the second run copies only what is new), safe while the server is running, and checks
+  every object's hash as it copies. A damaged object in the live store stops the backup and leaves the
+  previous one untouched (run `stemma verify` to see what is wrong). The backup folder is itself a store:
+  `stemma verify --data-dir /Volumes/<Backup>/stemma-backup` checks it any time, and to restore you point
+  `--data-dir` at it or copy it back. Options: `--verify` rehashes the whole backup afterwards, `--deep`
+  rereads what is already in it, `--mirror` also removes objects the live store has since dropped (after
+  `gc`, `purge` or a permanent delete); without it a backup only grows, which is the safer default.
+  `backup` will not write into a folder that is not empty and not already a backup, and will not create
+  a folder whose parent is missing (an unplugged drive).
+* To copy it offsite instead (rsync, Backblaze B2, ...), copy the backup folder, not the live store.
 * Upgrading: replace the binary or `docker compose build && docker compose up -d`. Database migrations run
   forward only on startup; a database from a *newer* build is refused with a clear message rather than
   damaged. `previews/` is a cache and safe to delete.

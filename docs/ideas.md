@@ -7,8 +7,6 @@
 * Windows long-path (`\\?\`) handling in ingest and checkout.
 * Per-DAW "collect all and save" helpers and path-rewrite adapters (CLAUDE.md §9).
 * Debounced file-watcher auto-snapshots.
-* Richer DAG view in the UI (SVG graph with merge edges).
-* `launchd` plist and `stemma install-service`.
 * Signed snapshots (ed25519) and Phase 2 sync over Tailscale/iroh.
 * Video poster frames and proxies.
 
@@ -22,12 +20,12 @@ loop and a notification call (Linux tray support varies by desktop, so check App
 * Push (so a node behind NAT can be the active side), and pairing that works both ways at once.
 * Per-user signing keys; optional backfill signing for versions this node can prove it made.
 * Serve and fetch very large manifests as streams instead of reading them whole.
-* A CLI `merge` for diverged lines (today: web UI only).
 * Optional auto-purge of archived projects after N days (archiving currently keeps them until someone deletes them permanently).
 * Per-file metadata that travels with the content: color labels, notes, and a favorite flag (Phase 3, with comments). Keyed by file
   content hash so a label follows the same audio across versions and forks. **Not versioned**: it lives beside the history, never in
   a manifest, so it never changes an object's identity, and between nodes the most recent change wins everywhere (mark a sample
   green once and it is green on every node). That needs a per-item timestamp (and a tie-break) rather than the fork-on-conflict
   rule used for history in CLAUDE.md §4.3, because there is nothing to merge or keep.
-* Pre-build previews (waveform + metadata first) in the background when a snapshot is created, with a low-priority backfill for the
-  existing library. (Browser-side prefetch of the audio rows near the viewport is done: `windowqueue.js`, `waveprefetch.js`.)
+* Pre-built previews are done (`preview/prebuild.rs`). Still open: prioritize waveform + metadata ahead of the slower audio proxy.
+* Backups: a scheduled `stemma backup` (launchd `StartCalendarInterval`) and a backup of the `previews/` cache is deliberately not included.
+* Graph view: collapse long straight runs, and show forked-from history of a forked project.

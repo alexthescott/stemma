@@ -34,6 +34,8 @@ stemma log album
 stemma fork-project album --from main --name album-remix   # zero bytes copied
 stemma checkout album main --to ~/Desktop/restore           # real files on disk (empty dir only)
 stemma verify                                               # rehash everything
+stemma merge album alt --into main                          # show what bringing line `alt` into `main` would do; add --yes (and --take/--theirs/--ours for conflicts)
+stemma backup --to /Volumes/Backup/stemma                   # incremental, hash-checked copy of the whole store (safe while serving)
 stemma purge album "Samples/old" --yes                     # erase a file/folder from EVERY version on the server (dry run without --yes)
 stemma project archive album                                # hide it and make it read-only; keeps all history and files
 stemma project restore album                                # bring an archived project back
@@ -194,7 +196,7 @@ stemma unlink MYMusic                                              # stop syncin
 
 ```sh
 stemma watch                 # leave it running; Ctrl-C stops it
-stemma watch --print-launchd # a macOS launch agent that starts it at login (instructions are printed to stderr)
+stemma service install watch # start it at login (macOS launch agent); `--print` shows it first
 ```
 
 Nothing is automatic unless you start `stemma watch`. It syncs a folder once it has been **quiet for 30 seconds**
@@ -230,7 +232,7 @@ stemma status             # this computer's server and each linked folder; offli
 stemma status --remote    # also asks the server and scans folders: pending / behind / diverged / offline
 stemma status --json      # the same, for scripts
 stemma tray               # macOS menu-bar icon: green / amber / red / grey dot, a menu of folders, "Sync now"
-stemma tray --print-launchd   # a launch agent that opens the tray at login
+stemma service install tray   # open the tray at login
 ```
 
 The tray only shows what `stemma status --json --remote` reports (checked every minute) and runs `stemma sync`
@@ -272,9 +274,9 @@ caffeinate -s stemma serve          # keep a Mac Mini awake while serving
 ## Operating notes (Mac Mini + external drive)
 
 * Format the drive **APFS** (or Mac OS Extended); avoid exFAT/FAT for the store.
-* A single drive is a single point of failure. Run `stemma verify`, then copy `<data_dir>` to a
-  second drive or offsite (`rsync -a --delete`). Previews (`previews/`) can be skipped; they regenerate.
-* To start the server at login use a `launchd` plist. For the folder watcher, `stemma watch --print-launchd` prints one.
+* A single drive is a single point of failure. Run `stemma backup --to <second drive folder>` regularly (it is
+  incremental and checks every object); copy that folder offsite if you like. Previews regenerate and are not backed up.
+* To start the server at login: `stemma service install serve` (see docs/hosting.md). Back up with `stemma backup --to <folder>`.
 * Previews are a cache and can grow; `stemma previews prune --max-mb N` trims the oldest (dry run unless `--delete`).
 
 ## Known limits
