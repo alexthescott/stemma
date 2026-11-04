@@ -429,6 +429,17 @@ async fn project_endpoints_list_detail_log_tree() {
     let log = get(&e.app, "/api/projects/album/log", &tok).await.json();
     assert_eq!(log["snapshots"][0]["id"], head.as_str());
     assert_eq!(log["snapshots"][0]["message"], "first take");
+    // `all` asks for the whole graph; for a one-line project that is the same history.
+    let graph = get(&e.app, "/api/projects/album/log?all=1", &tok)
+        .await
+        .json();
+    assert_eq!(graph["snapshots"], log["snapshots"]);
+    assert_eq!(
+        get(&e.app, "/api/projects/nope/log?all=1", &tok)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
 
     let tree = get(&e.app, "/api/projects/album/tree?ref=main", &tok)
         .await

@@ -359,6 +359,8 @@ pub async fn project_detail(
 #[derive(Deserialize)]
 pub struct LogQuery {
     line: Option<String>,
+    /// Any value: the whole graph of every line, not just one line's history.
+    all: Option<String>,
 }
 
 pub async fn log(
@@ -368,10 +370,15 @@ pub async fn log(
     Query(q): Query<LogQuery>,
 ) -> ApiResult<Json<Value>> {
     let line = q.line.unwrap_or_else(|| DEFAULT_REF.to_owned());
+    let all = q.all.is_some();
     let snapshots = state
         .with_repo(move |r| {
             let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
-            let log = r.log(pid, &line)?;
+            let log = if all {
+                r.project_log(pid)?
+            } else {
+                r.log(pid, &line)?
+            };
             let sigs = r.signature_status(&log.iter().map(|i| i.id).collect::<Vec<_>>())?;
             Ok(log
                 .into_iter()

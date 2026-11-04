@@ -56,7 +56,7 @@ export const urls = {
   zip: (project, ref) => `${proj(project)}/zip?${q({ ref })}`,
   preview: (project, ref, path, kind) => `${proj(project)}/preview?${q({ ref, path, kind })}`,
   detail: proj,
-  log: (project, line) => `${proj(project)}/log?${q({ line })}`,
+  log: (project, line, all = false) => `${proj(project)}/log?${q({ line, ...(all ? { all: '1' } : {}) })}`,
   tree: (project, ref) => `${proj(project)}/tree?${q({ ref })}`,
   forkProject: (project) => `${proj(project)}/fork-project`,
   forkLine: (project) => `${proj(project)}/fork-line`,

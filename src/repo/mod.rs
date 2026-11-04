@@ -532,8 +532,23 @@ impl Repo {
         let Some(head) = self.line_head(project, line)? else {
             return Ok(vec![]);
         };
+        self.history_from(vec![head])
+    }
+
+    /// Every version reachable from any line of the project (its whole graph), newest first
+    /// with children always before their parents. The web UI's graph view draws this.
+    pub fn project_log(&self, project: ProjectId) -> Result<Vec<SnapshotInfo>> {
+        let heads = self
+            .lines(project)?
+            .into_iter()
+            .filter_map(|(_, h)| h)
+            .collect();
+        self.history_from(heads)
+    }
+
+    fn history_from(&self, heads: Vec<Hash>) -> Result<Vec<SnapshotInfo>> {
         let mut seen = std::collections::HashSet::new();
-        let mut stack = vec![head];
+        let mut stack = heads;
         let mut out = Vec::new();
         while let Some(id) = stack.pop() {
             if !seen.insert(id) {

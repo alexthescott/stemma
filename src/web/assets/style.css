@@ -227,6 +227,33 @@ video.media { width: 100%; max-height: 75vh; border: 2px solid var(--border); }
 .badges { margin: .35rem 0; }
 .snap-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .5rem; }
 
+/* history view toggle and the version graph */
+.view-toggle { display: flex; gap: .4rem; padding: 0 14px 8px; }
+.view-toggle .button[aria-pressed="true"] { background: var(--text); color: var(--bg); }
+.graph { padding: 0 14px; }
+.graph-wrap { position: relative; }
+.graph-canvas { position: absolute; left: 0; top: 0; overflow: visible; }
+.graph-list { list-style: none; margin: 0; }
+.graph-list li { display: flex; align-items: stretch; }
+.graph-row { all: unset; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; gap: .15rem; width: 100%; min-width: 0; padding: 0 .5rem; cursor: pointer; border-left: 4px solid transparent; }
+.graph-row:hover { background: var(--dither); }
+.graph-row.current { border-left-color: var(--accent); background: var(--dither); }
+.graph-row:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+.graph-msg { font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.graph-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.graph-meta .badge { margin: 0 .3rem 0 0; }
+.g-edge { stroke-width: 2; }
+.g-dot { stroke-width: 2; fill: var(--panel); }
+.g-dot.merge { fill: var(--text); }
+.g-dot.current { fill: var(--accent); }
+.g-lane-0 { stroke: var(--text); }
+.g-lane-1 { stroke: var(--accent); }
+.g-lane-2 { stroke: var(--muted); }
+.g-lane-3 { stroke: var(--text); stroke-dasharray: 4 3; }
+.g-lane-4 { stroke: var(--accent); stroke-dasharray: 4 3; }
+.g-lane-5 { stroke: var(--muted); stroke-dasharray: 4 3; }
+.g-dot[class*="g-lane"] { stroke-dasharray: none; }
+
 dialog { border: 2px solid var(--border); background: var(--panel); color: var(--text); padding: 1.25rem; width: min(440px, 92vw); box-shadow: 8px 8px 0 var(--border); }
 dialog::backdrop { background: repeating-conic-gradient(rgba(0, 0, 0, .55) 0 25%, rgba(0, 0, 0, .35) 0 50%) 0 0 / 4px 4px; }
 .radio { display: flex; gap: .6rem; align-items: flex-start; color: var(--text); font-size: 1rem; min-height: 44px; }

@@ -1,0 +1,76 @@
+// The version graph: every line of a project drawn together, so forks and merges are visible.
+// Layout is in graphlayout.js; this only draws it. All text goes through textContent.
+import { h, fmtDate } from './dom.js';
+import { get, urls } from './api.js';
+import { layoutGraph, edgePath } from './graphlayout.js';
+
+const COL_W = 16;
+const ROW_H = 58;
+const NS = 'http://www.w3.org/2000/svg';
+
+function svg(tag, attrs) {
+  const el = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  return el;
+}
+
+/** Fetches the whole graph and draws it. Returns the element immediately; it fills in when ready. */
+export function graphPanel({ project, line, headsAt, currentSnap, snapParam, go }) {
+  const box = h('div', { class: 'graph' }, h('p', { class: 'muted' }, 'Loading the graph…'));
+  get(urls.log(project, line, true)).then(({ snapshots }) => {
+    box.replaceChildren(...drawGraph(snapshots, { headsAt, currentSnap, snapParam, go }));
+  }, () => {
+    box.replaceChildren(h('p', { class: 'error' }, 'Could not load the graph.'));
+  });
+  return box;
+}
+
+export function drawGraph(snapshots, { headsAt, currentSnap, snapParam, go }) {
+  if (!snapshots.length) return [h('p', { class: 'muted' }, 'Nothing here yet.')];
+  const g = layoutGraph(snapshots);
+  const width = g.lanes * COL_W + COL_W / 2;
+  const height = snapshots.length * ROW_H;
+  const cls = (lane) => `g-lane-${lane % 6}`;
+  const x = (c) => COL_W / 2 + c * COL_W;
+
+  const canvas = svg('svg', {
+    class: 'graph-canvas', width, height, viewBox: `0 0 ${width} ${height}`, 'aria-hidden': 'true',
+  });
+  // Edges first so dots sit on top of them.
+  for (const e of g.edges) {
+    canvas.append(svg('path', {
+      d: edgePath(e, { colW: COL_W, rowH: ROW_H }),
+      class: `g-edge ${cls(e.lane)}`,
+      fill: 'none',
+    }));
+  }
+  snapshots.forEach((s, i) => {
+    const col = g.rows[i].col;
+    const isCurrent = s.id === currentSnap;
+    canvas.append(svg('circle', {
+      cx: x(col), cy: i * ROW_H + ROW_H / 2, r: s.parents.length > 1 ? 6 : 5,
+      class: `g-dot ${cls(col)}${isCurrent ? ' current' : ''}${s.parents.length > 1 ? ' merge' : ''}`,
+    }));
+  });
+
+  const rows = snapshots.map((s) => {
+    const lines = headsAt.get(s.id) || [];
+    const isCurrent = s.id === currentSnap;
+    return h('li', { style: `height:${ROW_H}px` },
+      h('button', {
+        type: 'button',
+        class: `graph-row${isCurrent ? ' current' : ''}`,
+        title: `${s.message || '(no message)'}\n${s.author} \u00b7 ${fmtDate(s.timestamp)} \u00b7 ${s.id.slice(0, 12)}`,
+        'aria-current': isCurrent && snapParam ? 'true' : null,
+        onclick: () => go({ snap: s.id }),
+      },
+        h('span', { class: 'graph-msg' }, s.message || '(no message)'),
+        h('span', { class: 'muted graph-meta' },
+          lines.map((l) => h('span', { class: 'badge line' }, l)),
+          s.parents.length > 1 && h('span', { class: 'badge' }, 'merge'),
+          `${s.author} \u00b7 ${new Date(s.timestamp * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' })}`)));
+  });
+
+  const list = h('ol', { class: 'graph-list', style: `padding-left:${width + 6}px` }, rows);
+  return [h('div', { class: 'graph-wrap' }, canvas, list)];
+}

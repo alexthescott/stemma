@@ -6,6 +6,7 @@ import { loadThumbnail } from './previews.js';
 import { openUploadDialog, setUploadContext } from './upload.js';
 import { openShareDialog } from './share.js';
 import { openMergeDialog } from './merge.js';
+import { graphPanel } from './graph.js';
 import { openRemoveDialog } from './remove.js';
 import { watchAudioRows } from './waveprefetch.js';
 import { peerBanner, remoteOf, syncNowButton } from './peers.js';
@@ -92,7 +93,7 @@ export async function projectView(root, name, params, me) {
     ...(banner ? [banner] : []), // append(null) would print the text "null"
     h('div', { class: 'project-layout' },
       h('div', { class: 'main-col' }, ...browserWindows(name, tree, ref, params.path || '', snapParam, line, go, canEdit, removal)),
-      windowBox(`History \u00b7 ${line}`, historyPanel(name, log.snapshots, headsAt, currentSnap, snapParam, go, canEdit, onMirror), 'history')),
+      windowBox(`History \u00b7 ${line}`, historyWindow({ name, line, log, headsAt, currentSnap, snapParam, go, canEdit, onMirror }), 'history')),
   );
 }
 
@@ -235,6 +236,28 @@ function sigBadge(sig, onMirror) {
   if (sig.state === 'unknown_key') return h('span', { class: 'badge warn', title: 'Signed by a key you have not paired with' }, `unknown signer ${sig.fingerprint}`);
   if (sig.state === 'unsigned' && onMirror) return h('span', { class: 'badge warn', title: 'Nobody vouches for this version' }, 'unsigned');
   return null;
+}
+
+// History has two views: the list of one line's versions (with actions), and the graph of every
+// line together. The choice is remembered in this browser only.
+function historyWindow(c) {
+  const KEY = 'stemma.historyView';
+  let mode = 'list';
+  try { mode = localStorage.getItem(KEY) === 'graph' ? 'graph' : 'list'; } catch { /* storage blocked */ }
+  const body = h('div');
+  const buttons = {};
+  const show = (m) => {
+    mode = m;
+    try { localStorage.setItem(KEY, m); } catch { /* storage blocked */ }
+    for (const [k, b] of Object.entries(buttons)) b.setAttribute('aria-pressed', String(k === m));
+    body.replaceChildren(...(m === 'graph'
+      ? [graphPanel({ project: c.name, line: c.line, headsAt: c.headsAt, currentSnap: c.currentSnap, snapParam: c.snapParam, go: c.go })]
+      : historyPanel(c.name, c.log.snapshots, c.headsAt, c.currentSnap, c.snapParam, c.go, c.canEdit, c.onMirror)));
+  };
+  const tab = (key, label) => (buttons[key] = h('button', { type: 'button', class: 'button small', onclick: () => show(key) }, label));
+  const toggle = h('div', { class: 'view-toggle', role: 'group', 'aria-label': 'History view' }, tab('list', 'List'), tab('graph', 'Graph'));
+  show(mode);
+  return [toggle, body];
 }
 
 function historyPanel(name, snapshots, headsAt, currentSnap, snapParam, go, canEdit, onMirror) {

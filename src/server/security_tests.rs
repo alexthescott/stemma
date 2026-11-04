@@ -343,6 +343,8 @@ fn the_page_works_under_its_own_content_security_policy() {
                         || l.starts_with('*')
                         || l.starts_with("<!--")
                         || l.contains("rel=\"noopener")
+                        // The SVG namespace is an XML identifier for createElementNS, never fetched.
+                        || l.contains("'http://www.w3.org/2000/svg'")
                         || l.contains("example."),
                     "{name} references an external origin: {line}"
                 );

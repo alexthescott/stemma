@@ -2135,3 +2135,38 @@ fn removing_a_user_removes_their_passkeys() {
     // The id is freed; a fresh user with the same row id must not inherit old passkeys.
     assert!(r.stored_passkeys_for_user(uid).unwrap().is_empty());
 }
+
+#[test]
+fn project_log_is_the_whole_graph_children_before_parents() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("song").unwrap();
+    let base = r
+        .commit(p, MAIN_LINE, &manifest(&r, &[("a", b"1")]), "t", "base")
+        .unwrap();
+    r.fork_line(p, "main", "alt").unwrap();
+    let m = r
+        .commit(
+            p,
+            MAIN_LINE,
+            &manifest(&r, &[("a", b"2")]),
+            "t",
+            "main work",
+        )
+        .unwrap();
+    let a = r
+        .commit(p, "alt", &manifest(&r, &[("a", b"3")]), "t", "alt work")
+        .unwrap();
+
+    // One line's log sees only its own history; the project log sees both branches, once each.
+    assert_eq!(r.log(p, MAIN_LINE).unwrap().len(), 2);
+    let all = r.project_log(p).unwrap();
+    let ids: Vec<_> = all.iter().map(|i| i.id).collect();
+    assert_eq!(ids.len(), 3);
+    for id in [base, m, a] {
+        assert_eq!(ids.iter().filter(|i| **i == id).count(), 1);
+    }
+    assert_eq!(*ids.last().unwrap(), base, "the shared ancestor comes last");
+    // An empty project has an empty graph.
+    let q = r.create_project("empty").unwrap();
+    assert!(r.project_log(q).unwrap().is_empty());
+}
