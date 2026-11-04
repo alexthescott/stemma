@@ -11,6 +11,7 @@ mod peer;
 mod preview;
 mod repo;
 mod server;
+mod service;
 mod store;
 mod tray;
 mod web;

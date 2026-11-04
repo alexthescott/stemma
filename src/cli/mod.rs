@@ -168,6 +168,11 @@ enum Command {
         #[arg(long)]
         print_launchd: bool,
     },
+    /// Run Stemma at login on macOS (a launchd agent): the server, folder watcher or tray.
+    Service {
+        #[command(subcommand)]
+        command: ServiceCommand,
+    },
     /// Manage accounts (invite people, reset passwords).
     User {
         #[command(subcommand)]
@@ -282,6 +287,42 @@ enum PreviewsCommand {
     },
 }
 
+#[derive(Subcommand)]
+enum ServiceCommand {
+    /// Install (or replace) the agent and start it. Takes effect at every login.
+    Install {
+        kind: crate::service::Kind,
+        /// serve: address to listen on.
+        #[arg(long, default_value = "127.0.0.1:8080")]
+        bind: std::net::SocketAddr,
+        /// serve: allow a non-loopback address (see `stemma serve --help`).
+        #[arg(long)]
+        allow_remote: bool,
+        /// serve: mark cookies Secure (when HTTPS is terminated in front, e.g. tailscale serve).
+        #[arg(long)]
+        secure_cookies: bool,
+        /// serve: trust X-Forwarded-For from a reverse proxy.
+        #[arg(long)]
+        trust_proxy: bool,
+        /// serve: do not wrap the server in `caffeinate -s` (which keeps the Mac awake).
+        #[arg(long)]
+        no_caffeinate: bool,
+        /// watch: only this link (folder path or project name); all links if omitted.
+        #[arg(long)]
+        target: Option<String>,
+        /// Write the agent file but do not start it.
+        #[arg(long)]
+        no_load: bool,
+        /// Only print the agent file; change nothing.
+        #[arg(long)]
+        print: bool,
+    },
+    /// Stop an agent and remove it.
+    Uninstall { kind: crate::service::Kind },
+    /// Show which agents are installed and running.
+    Status,
+}
+
 const DEFAULT_BASE_URL: &str = "http://127.0.0.1:8080";
 
 #[derive(Subcommand)]
@@ -385,6 +426,111 @@ fn data_root(flag: Option<PathBuf>) -> Result<PathBuf, Box<dyn Error>> {
     Ok(resolve_data_dir(flag, env, user_config_path().as_deref())?)
 }
 
+fn service_command(command: ServiceCommand, data_dir: Option<PathBuf>) -> CliResult {
+    use crate::service::{self, Kind, Spec, State};
+    let home = service::home_dir()?;
+    match command {
+        ServiceCommand::Install {
+            kind,
+            bind,
+            allow_remote,
+            secure_cookies,
+            trust_proxy,
+            no_caffeinate,
+            target,
+            no_load,
+            print,
+        } => {
+            let exe = std::env::current_exe()?.to_string_lossy().into_owned();
+            if exe.contains("/target/debug/") || exe.contains("/target/release/") {
+                eprintln!(
+                    "note: this agent will run {exe}, a build-folder binary that `cargo clean` removes; \
+                     for a permanent install copy it somewhere stable (e.g. /usr/local/bin) and run `service install` from there"
+                );
+            }
+            let mut args = Vec::new();
+            match kind {
+                Kind::Serve => {
+                    // The agent runs with no shell, so the data directory must be spelled out
+                    // and absolute. Refuse now (rather than fail at every login) if it is not a
+                    // store, or if the drive is unplugged.
+                    let root = data_root(data_dir)?;
+                    DataDir::open(&root)?;
+                    let root = std::fs::canonicalize(&root)?;
+                    args.extend(["--data-dir".into(), root.to_string_lossy().into_owned()]);
+                    args.extend(["serve".into(), "--bind".into(), bind.to_string()]);
+                    if !bind.ip().is_loopback() && !allow_remote {
+                        return Err(format!(
+                            "{bind} is not a loopback address; add --allow-remote to expose Stemma beyond this machine"
+                        )
+                        .into());
+                    }
+                    for (on, flag) in [
+                        (allow_remote, "--allow-remote"),
+                        (secure_cookies, "--secure-cookies"),
+                        (trust_proxy, "--trust-proxy"),
+                    ] {
+                        if on {
+                            args.push(flag.into());
+                        }
+                    }
+                }
+                Kind::Watch => {
+                    args.push("watch".into());
+                    args.extend(target);
+                }
+                Kind::Tray => args.push("tray".into()),
+            }
+            let spec = Spec {
+                kind,
+                exe,
+                args,
+                caffeinate: kind == Kind::Serve && !no_caffeinate,
+                log: service::log_path(&home, kind).display().to_string(),
+            };
+            if print {
+                print!("{}", service::plist(&spec));
+                return Ok(());
+            }
+            let path = service::install(&spec, &home, !no_load)?;
+            println!("wrote {}", path.display());
+            if no_load {
+                println!("not started; it will start at next login (or: launchctl bootstrap gui/$(id -u) {})", path.display());
+            } else {
+                println!(
+                    "started; it will start again at every login. Log: {}",
+                    spec.log
+                );
+            }
+            if kind == Kind::Serve {
+                println!(
+                    "The Mac Mini should log in automatically after a restart (System Settings > Users & Groups).\n\
+                     If the drive is unplugged the server keeps retrying every 30 seconds until it is back."
+                );
+            }
+        }
+        ServiceCommand::Uninstall { kind } => {
+            if service::uninstall(kind, &home, true)? {
+                println!("{} stopped and removed", kind.label());
+            } else {
+                println!("{} was not installed", kind.label());
+            }
+        }
+        ServiceCommand::Status => {
+            for kind in Kind::ALL {
+                let text = match service::state(kind, &home) {
+                    State::NotInstalled => "not installed".to_owned(),
+                    State::Installed => "installed, not running".to_owned(),
+                    State::Running(Some(pid)) => format!("running (pid {pid})"),
+                    State::Running(None) => "running".to_owned(),
+                };
+                println!("{:<18} {text}", kind.label());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// How `stemma log` words who vouches for a version.
 fn sig_text(s: &crate::repo::SigStatus) -> String {
     use crate::repo::SigStatus::*;
@@ -484,6 +630,9 @@ fn run_with(cli: Cli) -> CliResult {
             }
             return crate::tray::run();
         }
+        Command::Service { command } => {
+            return service_command(command, cli.data_dir.clone());
+        }
         Command::Links => return crate::client::list_links(&crate::client::creds::config_dir()?),
         Command::Unlink { target } => {
             return crate::client::unlink(&target, &crate::client::creds::config_dir()?);
@@ -533,10 +682,7 @@ fn run_with(cli: Cli) -> CliResult {
                     "{}",
                     crate::client::watch::launchd_plist(&exe, target.as_deref(), &log)
                 );
-                eprintln!(
-                    "Save this as ~/Library/LaunchAgents/app.stemma.watch.plist, then run:\n  \
-                     launchctl load ~/Library/LaunchAgents/app.stemma.watch.plist"
-                );
+                eprintln!("Easier: `stemma service install watch` writes and starts this for you.");
                 return Ok(());
             }
             let cfg = crate::client::watch::Config {
@@ -565,6 +711,7 @@ fn run_with(cli: Cli) -> CliResult {
         | Command::Purge { .. }
         | Command::Watch { .. }
         | Command::Status { .. }
+        | Command::Service { .. }
         | Command::Tray { .. } => {
             unreachable!("client commands return before a data directory is resolved")
         }

@@ -1,0 +1,285 @@
+//! `stemma service`: install Stemma as a macOS launchd login agent, so the server (or the folder
+//! watcher, or the tray) starts at login and comes back if it stops.
+//!
+//! The plist text and the file locations are plain functions, tested everywhere. Only the calls
+//! to `launchctl` are macOS-specific, and they are skipped with `--no-load`.
+//!
+//! Why a *login agent* and not a system daemon: the data usually lives on an external drive that
+//! macOS mounts for the logged-in user, and the tray needs the user's session. The Mac Mini
+//! should be set to log in automatically after a restart.
+
+use std::error::Error;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+type Res<T> = Result<T, Box<dyn Error>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum Kind {
+    /// The web server (`stemma serve`).
+    Serve,
+    /// Folder sync in the background (`stemma watch`).
+    Watch,
+    /// The menu-bar status icon (`stemma tray`).
+    Tray,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 3] = [Kind::Serve, Kind::Watch, Kind::Tray];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Serve => "app.stemma.serve",
+            Kind::Watch => "app.stemma.watch",
+            Kind::Tray => "app.stemma.tray",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Serve => "serve",
+            Kind::Watch => "watch",
+            Kind::Tray => "tray",
+        }
+    }
+}
+
+/// Everything needed to write one agent.
+#[derive(Clone, Debug)]
+pub struct Spec {
+    pub kind: Kind,
+    /// The stemma binary.
+    pub exe: String,
+    /// Arguments after the binary (`--data-dir X serve --bind ...`).
+    pub args: Vec<String>,
+    /// Run under `caffeinate -s` so the Mac does not sleep while serving.
+    pub caffeinate: bool,
+    pub log: String,
+}
+
+fn xml(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// The launchd property list for `spec`.
+pub fn plist(spec: &Spec) -> String {
+    let mut argv: Vec<&str> = Vec::new();
+    if spec.caffeinate {
+        argv.extend(["/usr/bin/caffeinate", "-s"]);
+    }
+    argv.push(&spec.exe);
+    argv.extend(spec.args.iter().map(String::as_str));
+    let args: String = argv
+        .iter()
+        .map(|a| format!("    <string>{}</string>\n", xml(a)))
+        .collect();
+    // The server must come back when the drive it needs is mounted late: it exits with an error
+    // while the store is missing, and launchd retries (no more often than ThrottleInterval).
+    // The tray is different: quitting from its menu should stick.
+    let keep_alive = match spec.kind {
+        Kind::Tray => "<dict>\n    <key>SuccessfulExit</key>\n    <false/>\n  </dict>",
+        _ => "<true/>",
+    };
+    let process = match spec.kind {
+        Kind::Tray => "Interactive",
+        _ => "Background",
+    };
+    // launchd starts agents with a bare PATH; ffmpeg and ffprobe live in Homebrew's directory.
+    let path = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\">\n\
+<dict>\n\
+  <key>Label</key>\n  <string>{label}</string>\n\
+  <key>ProgramArguments</key>\n  <array>\n{args}  </array>\n\
+  <key>EnvironmentVariables</key>\n  <dict>\n    <key>PATH</key>\n    <string>{path}</string>\n  </dict>\n\
+  <key>RunAtLoad</key>\n  <true/>\n\
+  <key>KeepAlive</key>\n  {keep_alive}\n\
+  <key>ThrottleInterval</key>\n  <integer>30</integer>\n\
+  <key>ProcessType</key>\n  <string>{process}</string>\n\
+  <key>StandardOutPath</key>\n  <string>{log}</string>\n\
+  <key>StandardErrorPath</key>\n  <string>{log}</string>\n\
+</dict>\n\
+</plist>\n",
+        label = spec.kind.label(),
+        log = xml(&spec.log),
+    )
+}
+
+pub fn plist_path(home: &Path, kind: Kind) -> PathBuf {
+    home.join("Library/LaunchAgents")
+        .join(format!("{}.plist", kind.label()))
+}
+
+pub fn log_path(home: &Path, kind: Kind) -> PathBuf {
+    home.join("Library/Logs")
+        .join(format!("stemma-{}.log", kind.name()))
+}
+
+pub fn home_dir() -> Res<PathBuf> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .ok_or_else(|| "HOME is not set".into())
+}
+
+fn uid() -> Res<String> {
+    let out = Command::new("/usr/bin/id").arg("-u").output()?;
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+fn launchctl(args: &[&str]) -> Res<std::process::Output> {
+    if !cfg!(target_os = "macos") {
+        return Err("launchd is macOS only; use --print to see the agent, or --no-load".into());
+    }
+    Ok(Command::new("/bin/launchctl").args(args).output()?)
+}
+
+/// Writes the agent file and, unless `load` is false, (re)starts it under launchd.
+/// Returns the path written. An existing agent is replaced.
+pub fn install(spec: &Spec, home: &Path, load: bool) -> Res<PathBuf> {
+    let path = plist_path(home, spec.kind);
+    std::fs::create_dir_all(path.parent().expect("has a parent"))?;
+    std::fs::create_dir_all(Path::new(&spec.log).parent().unwrap_or(Path::new("/")))?;
+    // Write beside the target, then rename, so launchd never reads half a file.
+    let staged = path.with_extension("plist.new");
+    std::fs::write(&staged, plist(spec))?;
+    std::fs::rename(&staged, &path)?;
+    if load {
+        let domain = format!("gui/{}", uid()?);
+        // Replacing a loaded agent: unload the old one first. "Not loaded" is not an error.
+        let _ = launchctl(&["bootout", &format!("{domain}/{}", spec.kind.label())]);
+        let out = launchctl(&["bootstrap", &domain, &path.to_string_lossy()])?;
+        if !out.status.success() {
+            return Err(format!(
+                "launchctl bootstrap failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            )
+            .into());
+        }
+    }
+    Ok(path)
+}
+
+/// Stops the agent and removes its file. Returns false if nothing was installed.
+pub fn uninstall(kind: Kind, home: &Path, unload: bool) -> Res<bool> {
+    let path = plist_path(home, kind);
+    if unload {
+        let domain = format!("gui/{}", uid()?);
+        let _ = launchctl(&["bootout", &format!("{domain}/{}", kind.label())]);
+    }
+    match std::fs::remove_file(&path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum State {
+    NotInstalled,
+    /// The file exists but launchd is not running it (or this is not macOS).
+    Installed,
+    Running(Option<u32>),
+}
+
+/// Pulls `pid = N` out of `launchctl print` output.
+fn running_pid(print: &str) -> Option<u32> {
+    print.lines().find_map(|l| {
+        l.trim()
+            .strip_prefix("pid = ")
+            .and_then(|n| n.trim().parse().ok())
+    })
+}
+
+pub fn state(kind: Kind, home: &Path) -> State {
+    if !plist_path(home, kind).is_file() {
+        return State::NotInstalled;
+    }
+    let Ok(domain) = uid().map(|u| format!("gui/{u}")) else {
+        return State::Installed;
+    };
+    match launchctl(&["print", &format!("{domain}/{}", kind.label())]) {
+        Ok(out) if out.status.success() => {
+            State::Running(running_pid(&String::from_utf8_lossy(&out.stdout)))
+        }
+        _ => State::Installed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(kind: Kind) -> Spec {
+        Spec {
+            kind,
+            exe: "/Users/a&b/stemma".into(),
+            args: vec![
+                "--data-dir".into(),
+                "/Volumes/My <Drive>/stemma".into(),
+                "serve".into(),
+            ],
+            caffeinate: true,
+            log: "/Users/a/Library/Logs/stemma-serve.log".into(),
+        }
+    }
+
+    #[test]
+    fn plist_escapes_and_orders_arguments() {
+        let p = plist(&spec(Kind::Serve));
+        assert!(p.contains("<string>app.stemma.serve</string>"));
+        assert!(p.contains("/Users/a&amp;b/stemma"));
+        assert!(p.contains("/Volumes/My &lt;Drive&gt;/stemma"));
+        let c = p.find("caffeinate").unwrap();
+        let e = p.find("/Users/a&amp;b").unwrap();
+        let s = p.find("<string>serve</string>").unwrap();
+        assert!(c < e && e < s, "caffeinate wraps the binary: {p}");
+        assert!(p.contains("/opt/homebrew/bin"), "ffmpeg must be on PATH");
+    }
+
+    #[test]
+    fn serve_always_restarts_but_a_quit_tray_stays_quit() {
+        assert!(plist(&spec(Kind::Serve)).contains("<key>KeepAlive</key>\n  <true/>"));
+        let tray = plist(&spec(Kind::Tray));
+        assert!(tray.contains("SuccessfulExit"));
+        assert!(tray.contains("Interactive"));
+    }
+
+    #[test]
+    fn no_caffeinate_means_the_binary_is_first() {
+        let mut s = spec(Kind::Watch);
+        s.caffeinate = false;
+        assert!(!plist(&s).contains("caffeinate"));
+    }
+
+    #[test]
+    fn install_writes_atomically_and_replaces_then_uninstall_removes() {
+        let home = tempfile::tempdir().unwrap();
+        let mut s = spec(Kind::Serve);
+        s.log = log_path(home.path(), Kind::Serve).display().to_string();
+        let path = install(&s, home.path(), false).unwrap();
+        assert_eq!(path, plist_path(home.path(), Kind::Serve));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), plist(&s));
+        assert!(!path.with_extension("plist.new").exists());
+        // Installing again replaces it.
+        s.args.push("--allow-remote".into());
+        install(&s, home.path(), false).unwrap();
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("--allow-remote"));
+        assert!(uninstall(Kind::Serve, home.path(), false).unwrap());
+        assert!(!uninstall(Kind::Serve, home.path(), false).unwrap());
+        assert_eq!(state(Kind::Serve, home.path()), State::NotInstalled);
+    }
+
+    #[test]
+    fn pid_is_read_from_launchctl_print() {
+        let text = "app.stemma.serve = {\n\tstate = running\n\tpid = 4242\n\tlast exit code = 0\n}";
+        assert_eq!(running_pid(text), Some(4242));
+        assert_eq!(running_pid("state = waiting"), None);
+    }
+}
