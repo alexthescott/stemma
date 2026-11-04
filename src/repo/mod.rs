@@ -4,6 +4,7 @@
 
 mod access;
 mod archive;
+mod backup;
 mod checkout;
 mod datadir;
 mod delete;
@@ -22,6 +23,7 @@ mod webauthn;
 pub use access::Access;
 #[allow(unused_imports)] // used by the server and CLI
 pub use access::Member;
+pub use backup::{backup, BackupOptions};
 pub use checkout::checkout;
 pub use datadir::{resolve_data_dir, DataDir, StoreConfig, DATA_DIR_ENV};
 #[allow(unused_imports)] // used by the CLI and server

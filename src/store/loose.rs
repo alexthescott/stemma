@@ -41,7 +41,7 @@ impl LooseFileStore {
         self
     }
 
-    fn path_for(&self, id: &Hash) -> PathBuf {
+    pub(crate) fn path_for(&self, id: &Hash) -> PathBuf {
         let hex = id.to_hex();
         self.objects.join(&hex[..2]).join(&hex[2..])
     }

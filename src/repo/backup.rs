@@ -1,0 +1,485 @@
+//! `stemma backup`: a verified, incremental copy of the whole store to another directory
+//! (a second drive, a mounted network share), safe to run while the server is serving.
+//!
+//! Why this is safe without stopping the server:
+//! * Objects are immutable and named by their hash, so copying one is never racy.
+//! * The database is copied with SQLite's `VACUUM INTO` (a consistent snapshot, taken first),
+//!   and objects are listed after it. Objects are written before the rows that mention them, so
+//!   the copy holds every object its database refers to.
+//! * Nothing is placed at a final path until it is complete and fsynced; the new database goes
+//!   in last, so an interrupted backup leaves the previous backup intact.
+//!
+//! The backup is itself a data directory: `stemma verify --data-dir <backup>` checks it, and
+//! restoring is pointing `--data-dir` at it (or copying it back).
+
+use crate::model::{Hash, Hasher};
+use crate::repo::{DataDir, RepoError};
+use crate::store::{BlobStore, LooseFileStore};
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// Marks a directory as one this command created, so it never writes into (or deletes from)
+/// some unrelated folder.
+pub const MARKER: &str = "BACKUP";
+
+#[derive(Clone, Debug, Default)]
+pub struct BackupOptions {
+    /// Also remove objects from the backup that the store no longer has (after `gc`, `purge`
+    /// or a permanent delete). Without it a backup only grows, which is the safer default.
+    pub mirror: bool,
+    /// Re-read objects already in the backup and recopy any that fail their hash.
+    pub deep: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BackupReport {
+    pub copied: usize,
+    pub copied_bytes: u64,
+    pub already_there: usize,
+    pub removed: usize,
+    /// Source objects that failed their hash while being copied (not copied). Any entry means
+    /// the store itself is damaged: run `stemma verify`.
+    pub corrupt: Vec<Hash>,
+}
+
+impl BackupReport {
+    pub fn is_ok(&self) -> bool {
+        self.corrupt.is_empty()
+    }
+}
+
+/// Progress, reported at most about once a second.
+#[derive(Clone, Copy, Debug)]
+pub struct Progress {
+    pub done: usize,
+    pub total: usize,
+    pub copied_bytes: u64,
+}
+
+fn io_err(e: io::Error) -> RepoError {
+    RepoError::Store(e.into())
+}
+
+fn invalid(m: impl Into<String>) -> RepoError {
+    RepoError::Invalid(m.into())
+}
+
+/// The real path of `p`, even if it does not exist yet (its nearest existing parent is used).
+fn resolve(p: &Path) -> io::Result<PathBuf> {
+    let mut tail = Vec::new();
+    let mut cur = p.to_owned();
+    loop {
+        match fs::canonicalize(&cur) {
+            Ok(mut real) => {
+                real.extend(tail.iter().rev());
+                return Ok(real);
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let name = cur.file_name().ok_or(e)?.to_owned();
+                tail.push(name);
+                cur = cur.parent().map(Path::to_owned).unwrap_or_default();
+                if cur.as_os_str().is_empty() {
+                    cur = PathBuf::from(".");
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn fsync_dir(dir: &Path) {
+    #[cfg(unix)]
+    if let Ok(d) = File::open(dir) {
+        let _ = d.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
+/// Copies `from` to `to` through a temp file in `tmp`: fsynced, then renamed into place.
+/// Returns the byte count, or `None` (and places nothing) when `expect` is given and the bytes
+/// read do not hash to it.
+fn copy_atomic(
+    from: &Path,
+    to: &Path,
+    tmp: &Path,
+    expect: Option<&Hash>,
+) -> io::Result<Option<u64>> {
+    let mut src = File::open(from)?;
+    let staged = tmp.join(format!(
+        "backup-{}-{}.part",
+        std::process::id(),
+        to.file_name().and_then(|n| n.to_str()).unwrap_or("x")
+    ));
+    let mut out = File::create(&staged)?;
+    let mut hasher = Hasher::new();
+    let mut buf = vec![0u8; 1 << 20];
+    let mut total = 0u64;
+    loop {
+        let n = src.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        out.write_all(&buf[..n])?;
+        total += n as u64;
+    }
+    if expect.is_some_and(|e| *e != hasher.finalize()) {
+        drop(out);
+        let _ = fs::remove_file(&staged);
+        return Ok(None);
+    }
+    out.sync_all()?;
+    drop(out);
+    if let Some(dir) = to.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    // Windows will not rename over an existing file.
+    if cfg!(windows) {
+        let _ = fs::remove_file(to);
+    }
+    fs::rename(&staged, to)?;
+    if let Some(dir) = to.parent() {
+        fsync_dir(dir);
+    }
+    Ok(Some(total))
+}
+
+/// Whether the file at `path` hashes to `id`.
+fn file_matches(path: &Path, id: &Hash) -> bool {
+    let Ok(mut f) = File::open(path) else {
+        return false;
+    };
+    let mut h = Hasher::new();
+    io::copy(&mut f, &mut h).is_ok() && h.finalize() == *id
+}
+
+pub fn backup(
+    src: &DataDir,
+    dest: &Path,
+    opts: &BackupOptions,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<BackupReport, RepoError> {
+    let src_real = fs::canonicalize(src.root()).map_err(io_err)?;
+    let dest_real = resolve(dest).map_err(io_err)?;
+    if dest_real.starts_with(&src_real) || src_real.starts_with(&dest_real) {
+        return Err(invalid(format!(
+            "the backup folder {} and the store {} must be separate folders (neither inside the other)",
+            dest.display(),
+            src.root().display()
+        )));
+    }
+    // Only ever write into a folder that is empty or already one of our backups.
+    match fs::read_dir(&dest_real) {
+        Ok(mut entries) => {
+            if entries.next().is_some() && !dest_real.join(MARKER).is_file() {
+                return Err(invalid(format!(
+                    "{} is not empty and is not a Stemma backup; choose an empty folder",
+                    dest.display()
+                )));
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            // A missing backup folder is created, but its parent must exist: an unplugged drive
+            // must not make us create /Volumes/<Drive>/... on the boot disk.
+            if !dest_real.parent().is_some_and(Path::is_dir) {
+                return Err(invalid(format!(
+                    "{}'s parent folder does not exist (is the backup drive mounted?)",
+                    dest.display()
+                )));
+            }
+        }
+        Err(e) => return Err(io_err(e)),
+    }
+    for sub in ["objects", "tmp"] {
+        fs::create_dir_all(dest_real.join(sub)).map_err(io_err)?;
+    }
+    let tmp = dest_real.join("tmp");
+    fs::write(
+        dest_real.join(MARKER),
+        "This folder is a Stemma backup. `stemma verify --data-dir <this folder>` checks it.\n",
+    )
+    .map_err(io_err)?;
+
+    // 1. A consistent snapshot of the database, taken before the objects are listed.
+    let new_db = tmp.join("meta.db.new");
+    let _ = fs::remove_file(&new_db);
+    {
+        let conn = crate::db::open(&src.db_path())?;
+        conn.execute("VACUUM INTO ?1", [new_db.to_string_lossy().as_ref()])?;
+    }
+    File::open(&new_db)
+        .and_then(|f| f.sync_all())
+        .map_err(io_err)?;
+
+    // 2. Loose top-level files: config.toml, node.key, and anything a later version adds.
+    for entry in fs::read_dir(src.root()).map_err(io_err)? {
+        let entry = entry.map_err(io_err)?;
+        let name = entry.file_name();
+        let n = name.to_string_lossy();
+        let skip = n == "LOCK"
+            || n == MARKER
+            || n.starts_with("meta.db")
+            || n.starts_with('.')
+            || !entry.file_type().map_err(io_err)?.is_file();
+        if !skip {
+            copy_atomic(&entry.path(), &dest_real.join(&name), &tmp, None).map_err(io_err)?;
+        }
+    }
+
+    // 3. Objects.
+    let from = LooseFileStore::new(src.objects_dir(), src.tmp_dir()).map_err(io_err)?;
+    let to = LooseFileStore::new(dest_real.join("objects"), &tmp).map_err(io_err)?;
+    let ids = from.list()?;
+    let mut report = BackupReport::default();
+    let mut last = Instant::now();
+    for (i, id) in ids.iter().enumerate() {
+        let from_path = from.path_for(id);
+        let to_path = to.path_for(id);
+        let want = match fs::metadata(&from_path) {
+            Ok(m) => m.len(),
+            // Removed since we listed (a permanent delete): nothing to back up.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(io_err(e)),
+        };
+        let have = fs::metadata(&to_path).map(|m| m.len()).ok();
+        let present = have == Some(want) && (!opts.deep || file_matches(&to_path, id));
+        if present {
+            report.already_there += 1;
+        } else {
+            match copy_atomic(&from_path, &to_path, &tmp, Some(id)) {
+                Ok(Some(n)) => {
+                    report.copied += 1;
+                    report.copied_bytes += n;
+                }
+                Ok(None) => report.corrupt.push(*id),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(io_err(e)),
+            }
+        }
+        if last.elapsed() >= Duration::from_secs(1) {
+            last = Instant::now();
+            progress(Progress {
+                done: i + 1,
+                total: ids.len(),
+                copied_bytes: report.copied_bytes,
+            });
+        }
+    }
+    progress(Progress {
+        done: ids.len(),
+        total: ids.len(),
+        copied_bytes: report.copied_bytes,
+    });
+
+    // A damaged source means this backup would not be a faithful copy: leave the previous
+    // database in place and say so.
+    if !report.is_ok() {
+        let _ = fs::remove_file(&new_db);
+        return Ok(report);
+    }
+
+    // 4. The database goes in last.
+    let final_db = dest_real.join("meta.db");
+    for ext in ["-wal", "-shm"] {
+        let _ = fs::remove_file(dest_real.join(format!("meta.db{ext}")));
+    }
+    if cfg!(windows) {
+        let _ = fs::remove_file(&final_db);
+    }
+    fs::rename(&new_db, &final_db).map_err(io_err)?;
+    fsync_dir(&dest_real);
+
+    // 5. Mirror mode: drop what the store no longer has.
+    if opts.mirror {
+        let keep: HashSet<Hash> = ids.iter().copied().collect();
+        for id in to.list()? {
+            if !keep.contains(&id) && to.delete(&id)? {
+                report.removed += 1;
+            }
+        }
+    }
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Manifest, ManifestEntry};
+    use crate::repo::{Repo, MAIN_LINE};
+    use crate::store::ingest_reader;
+    use tempfile::TempDir;
+
+    fn store() -> (TempDir, DataDir, Repo) {
+        let dir = TempDir::new().unwrap();
+        let dd = DataDir::init(&dir.path().join("store")).unwrap();
+        let repo = Repo::open(&dd).unwrap();
+        (dir, dd, repo)
+    }
+
+    fn commit(repo: &mut Repo, pid: i64, files: &[(&str, &[u8])], msg: &str) {
+        let entries = files
+            .iter()
+            .map(|(p, d)| {
+                let r = ingest_reader(repo.blobs(), *d).unwrap();
+                ManifestEntry {
+                    path: (*p).into(),
+                    size: r.size,
+                    executable: false,
+                    file_hash: r.file_hash,
+                    chunks: r.chunks,
+                }
+            })
+            .collect();
+        repo.commit(pid, MAIN_LINE, &Manifest::new(entries).unwrap(), "t", msg)
+            .unwrap();
+    }
+
+    fn run(dd: &DataDir, dest: &Path, opts: &BackupOptions) -> Result<BackupReport, RepoError> {
+        backup(dd, dest, opts, &mut |_| {})
+    }
+
+    fn object_store(root: &Path) -> LooseFileStore {
+        LooseFileStore::new(root.join("objects"), root.join("tmp")).unwrap()
+    }
+
+    #[test]
+    fn backup_is_a_working_store_and_incremental() {
+        let (d, dd, mut repo) = store();
+        let pid = repo.create_project("album").unwrap();
+        commit(
+            &mut repo,
+            pid,
+            &[("a.txt", b"one"), ("b.txt", b"two")],
+            "v1",
+        );
+        let dest = d.path().join("bk");
+        let r1 = run(&dd, &dest, &BackupOptions::default()).unwrap();
+        assert!(r1.is_ok() && r1.copied > 0 && r1.already_there == 0);
+
+        // The copy opens as a store and verifies, and carries the node key.
+        let brepo = Repo::open(&DataDir::open(&dest).unwrap()).unwrap();
+        assert_eq!(brepo.projects().unwrap().len(), 1);
+        assert!(crate::repo::verify(&brepo, None).unwrap().is_ok());
+        assert_eq!(
+            fs::read(dest.join("node.key")).unwrap(),
+            fs::read(dd.root().join("node.key")).unwrap()
+        );
+
+        // Nothing changed: nothing copied. One new file: only its objects are copied.
+        let r2 = run(&dd, &dest, &BackupOptions::default()).unwrap();
+        assert_eq!((r2.copied, r2.copied_bytes), (0, 0));
+        commit(
+            &mut repo,
+            pid,
+            &[("a.txt", b"one"), ("c.txt", b"three")],
+            "v2",
+        );
+        let r3 = run(&dd, &dest, &BackupOptions::default()).unwrap();
+        assert!(r3.copied > 0 && r3.already_there > 0);
+        let brepo = Repo::open(&DataDir::open(&dest).unwrap()).unwrap();
+        let bpid = brepo.project_id("album").unwrap();
+        assert_eq!(brepo.log(bpid, MAIN_LINE).unwrap().len(), 2);
+        assert!(crate::repo::verify(&brepo, None).unwrap().is_ok());
+    }
+
+    #[test]
+    fn refuses_unsafe_destinations() {
+        let (d, dd, _repo) = store();
+        // Inside the store, around the store.
+        assert!(run(&dd, &dd.root().join("bk"), &BackupOptions::default()).is_err());
+        assert!(run(&dd, d.path(), &BackupOptions::default()).is_err());
+        // A non-empty folder that is not a backup is left alone.
+        let other = d.path().join("docs");
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("thesis.txt"), "keep me").unwrap();
+        let err = run(&dd, &other, &BackupOptions::default())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("not a Stemma backup"), "{err}");
+        assert_eq!(
+            fs::read_to_string(other.join("thesis.txt")).unwrap(),
+            "keep me"
+        );
+        // A missing parent (an unplugged drive) is not created.
+        let gone = d.path().join("Volumes/Drive/bk");
+        let err = run(&dd, &gone, &BackupOptions::default())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("mounted"), "{err}");
+        assert!(!d.path().join("Volumes").exists());
+    }
+
+    #[test]
+    fn a_corrupt_source_chunk_is_reported_not_copied_and_the_old_database_stays() {
+        let (d, dd, mut repo) = store();
+        let pid = repo.create_project("album").unwrap();
+        commit(&mut repo, pid, &[("a.txt", b"alpha")], "v1");
+        let dest = d.path().join("bk");
+        run(&dd, &dest, &BackupOptions::default()).unwrap();
+        let good_db = fs::read(dest.join("meta.db")).unwrap();
+
+        commit(&mut repo, pid, &[("b.txt", b"bravo bravo")], "v2");
+        let victim = Hash::of(b"bravo bravo");
+        fs::write(object_store(dd.root()).path_for(&victim), b"bravo brav0").unwrap();
+
+        let r = run(&dd, &dest, &BackupOptions::default()).unwrap();
+        assert_eq!(r.corrupt, vec![victim]);
+        assert!(!r.is_ok());
+        assert!(
+            !object_store(&dest).has(&victim).unwrap(),
+            "bad bytes are never placed"
+        );
+        assert_eq!(fs::read(dest.join("meta.db")).unwrap(), good_db);
+    }
+
+    #[test]
+    fn deep_recopies_a_damaged_backup_object_and_shallow_does_not() {
+        let (d, dd, mut repo) = store();
+        let pid = repo.create_project("album").unwrap();
+        commit(&mut repo, pid, &[("a.txt", b"alpha")], "v1");
+        let dest = d.path().join("bk");
+        run(&dd, &dest, &BackupOptions::default()).unwrap();
+        let to = object_store(&dest);
+        let id = Hash::of(b"alpha");
+        fs::write(to.path_for(&id), b"alphX").unwrap(); // same size, wrong bytes
+
+        run(&dd, &dest, &BackupOptions::default()).unwrap();
+        assert_eq!(fs::read(to.path_for(&id)).unwrap(), b"alphX");
+        let deep = BackupOptions {
+            deep: true,
+            ..Default::default()
+        };
+        let r = run(&dd, &dest, &deep).unwrap();
+        assert_eq!(r.copied, 1);
+        assert_eq!(fs::read(to.path_for(&id)).unwrap(), b"alpha");
+    }
+
+    #[test]
+    fn mirror_removes_objects_the_store_dropped_but_plain_backup_keeps_them() {
+        let (d, dd, mut repo) = store();
+        let pid = repo.create_project("album").unwrap();
+        commit(&mut repo, pid, &[("a.txt", b"alpha")], "v1");
+        let dest = d.path().join("bk");
+        run(&dd, &dest, &BackupOptions::default()).unwrap();
+        let before = object_store(&dest).list().unwrap().len();
+
+        assert!(repo.blobs().delete(&Hash::of(b"alpha")).unwrap()); // as gc or purge would
+        run(&dd, &dest, &BackupOptions::default()).unwrap();
+        assert_eq!(
+            object_store(&dest).list().unwrap().len(),
+            before,
+            "plain backups only grow"
+        );
+        let mirror = BackupOptions {
+            mirror: true,
+            ..Default::default()
+        };
+        let r = run(&dd, &dest, &mirror).unwrap();
+        assert_eq!(r.removed, 1);
+        assert_eq!(object_store(&dest).list().unwrap().len(), before - 1);
+    }
+}

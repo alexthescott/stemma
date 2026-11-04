@@ -253,6 +253,23 @@ enum Command {
         #[arg(long)]
         trust_proxy: bool,
     },
+    /// Copy the whole store to another folder or drive. Incremental, checked as it copies, and
+    /// safe while the server is running. The copy is itself a store (`stemma verify --data-dir`).
+    Backup {
+        /// The backup folder (empty, or a previous backup made by this command).
+        #[arg(long)]
+        to: PathBuf,
+        /// Also remove from the backup what the store has since dropped (gc, purge, delete).
+        /// Without this a backup only grows.
+        #[arg(long)]
+        mirror: bool,
+        /// Re-read what is already in the backup and recopy anything damaged (slow).
+        #[arg(long)]
+        deep: bool,
+        /// Afterwards, rehash everything in the backup (slow on a big store).
+        #[arg(long)]
+        verify: bool,
+    },
     /// Rehash stored objects and report corruption or missing data.
     Verify {
         #[arg(long)]
@@ -927,6 +944,64 @@ fn run_with(cli: Cli) -> CliResult {
                 Err("verification failed".into())
             }
         }
+        Command::Backup {
+            to,
+            mirror,
+            deep,
+            verify: verify_after,
+        } => {
+            let dd = DataDir::open(&root)?;
+            let report = crate::repo::backup(
+                &dd,
+                &to,
+                &crate::repo::BackupOptions { mirror, deep },
+                &mut |p| {
+                    eprintln!(
+                        "  {}/{} objects checked, {} copied so far",
+                        p.done,
+                        p.total,
+                        human_bytes(p.copied_bytes)
+                    )
+                },
+            )?;
+            println!(
+                "copied {} objects ({}), {} already in the backup{}",
+                report.copied,
+                human_bytes(report.copied_bytes),
+                report.already_there,
+                if mirror {
+                    format!(", {} removed", report.removed)
+                } else {
+                    String::new()
+                }
+            );
+            if !report.is_ok() {
+                for id in &report.corrupt {
+                    println!("PROBLEM: object {id} in the store is corrupt; not copied");
+                }
+                return Err(
+                    "the store has damaged objects, so the backup was not completed (the previous backup is untouched). Run `stemma verify`".into(),
+                );
+            }
+            if verify_after {
+                let bdd = DataDir::open(&to)?;
+                let brepo = Repo::open(&bdd)?;
+                let v = verify(&brepo, None)?;
+                for issue in &v.issues {
+                    println!("PROBLEM in backup: {issue}");
+                }
+                if !v.is_ok() {
+                    return Err("the backup failed verification".into());
+                }
+                println!("backup verified: {} snapshots, all OK", v.snapshots);
+            } else {
+                println!(
+                    "done. Check it any time with: stemma verify --data-dir {}",
+                    to.display()
+                );
+            }
+            Ok(())
+        }
         Command::Serve {
             bind,
             allow_remote,
@@ -1112,6 +1187,21 @@ fn init(root: &Path, admin_name: &str, password_stdin: bool) -> CliResult {
     repo.create_user(admin_name, &hash)?;
     println!("initialized store at {}", root.display());
     Ok(())
+}
+
+fn human_bytes(n: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut v = n as f64;
+    let mut i = 0;
+    while v >= 1024.0 && i < UNITS.len() - 1 {
+        v /= 1024.0;
+        i += 1;
+    }
+    if i == 0 {
+        format!("{n} B")
+    } else {
+        format!("{v:.1} {}", UNITS[i])
+    }
 }
 
 fn short(h: &crate::model::Hash) -> String {
