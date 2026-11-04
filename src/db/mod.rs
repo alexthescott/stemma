@@ -203,6 +203,44 @@ CREATE TABLE webauthn_credentials (
 CREATE INDEX webauthn_credentials_user ON webauthn_credentials(user_id);
 ALTER TABLE users ADD COLUMN webauthn_handle TEXT;
 "#,
+    // v14: per-file metadata, keyed by (project, file content hash) so it follows the same file
+    // across versions and lines. It lives beside the history, never in a manifest.
+    // `file_labels`: one shared color per file, last write wins between nodes by
+    // (updated_at, updated_node); a NULL color is a cleared label, kept so the clear syncs too.
+    // `file_notes`: an append-only list; a note's text never changes, and deleting one blanks it
+    // and sets `deleted_at` (a tombstone that also syncs). `user_id` is the local author, NULL
+    // for notes that came from another node. `file_favorites`: per user, this node only.
+    r#"
+CREATE TABLE file_labels (
+    project_id   INTEGER NOT NULL REFERENCES projects(id),
+    content_hash TEXT NOT NULL,
+    color        TEXT,
+    updated_at   INTEGER NOT NULL,
+    updated_node TEXT NOT NULL,
+    updated_by   TEXT NOT NULL,
+    PRIMARY KEY (project_id, content_hash)
+);
+CREATE TABLE file_notes (
+    project_id   INTEGER NOT NULL REFERENCES projects(id),
+    id           TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    author       TEXT NOT NULL,
+    user_id      INTEGER REFERENCES users(id),
+    node         TEXT NOT NULL,
+    created_at   INTEGER NOT NULL,
+    text         TEXT NOT NULL,
+    deleted_at   INTEGER,
+    PRIMARY KEY (project_id, id)
+);
+CREATE INDEX file_notes_hash ON file_notes(project_id, content_hash);
+CREATE TABLE file_favorites (
+    project_id   INTEGER NOT NULL REFERENCES projects(id),
+    user_id      INTEGER NOT NULL REFERENCES users(id),
+    content_hash TEXT NOT NULL,
+    created_at   INTEGER NOT NULL,
+    PRIMARY KEY (project_id, user_id, content_hash)
+);
+"#,
 ];
 
 #[derive(Debug)]

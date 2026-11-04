@@ -21,11 +21,9 @@ loop and a notification call (Linux tray support varies by desktop, so check App
 * Per-user signing keys; optional backfill signing for versions this node can prove it made.
 * Serve and fetch very large manifests as streams instead of reading them whole.
 * Optional auto-purge of archived projects after N days (archiving currently keeps them until someone deletes them permanently).
-* Per-file metadata that travels with the content: color labels, notes, and a favorite flag (Phase 3, with comments). Keyed by file
-  content hash so a label follows the same audio across versions and forks. **Not versioned**: it lives beside the history, never in
-  a manifest, so it never changes an object's identity, and between nodes the most recent change wins everywhere (mark a sample
-  green once and it is green on every node). That needs a per-item timestamp (and a tie-break) rather than the fork-on-conflict
-  rule used for history in CLAUDE.md §4.3, because there is nothing to merge or keep.
+* Per-file metadata (labels, notes, favorites) is built (BUILD_PLAN Part G, design notes in `src/repo/filemeta.rs`).
+  Still open: filter the file list by label or favorites; editing a note (today: delete and re-add); per-file
+  timestamped comments on audio (Phase 3) can grow out of notes.
 * Pre-built previews are done (`preview/prebuild.rs`). Still open: prioritize waveform + metadata ahead of the slower audio proxy.
 * Backups: a scheduled `stemma backup` (launchd `StartCalendarInterval`) and a backup of the `previews/` cache is deliberately not included.
 * Graph view: collapse long straight runs, and show forked-from history of a forked project.

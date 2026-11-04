@@ -7,7 +7,7 @@
 //! whatever is already stored.
 
 use crate::model::{Hash, Manifest, Snapshot};
-use crate::repo::Repo;
+use crate::repo::{MetaMerge, MetaSet, Repo};
 use crate::store::{BlobStore, MAX_CHUNK};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -31,6 +31,10 @@ pub trait Source: Sync {
     fn signatures(&self, uid: &str, ids: &[Hash]) -> Result<Vec<(Hash, String, String)>, String>;
     /// One object, readable because of `snapshot`; at most `max` bytes.
     fn object(&self, uid: &str, id: &Hash, snapshot: &Hash, max: u64) -> Result<Vec<u8>, String>;
+    /// The project's labels and notes; `None` from a node too old to have them.
+    fn file_meta(&self, _uid: &str) -> Result<Option<MetaSet>, String> {
+        Ok(None)
+    }
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -46,6 +50,10 @@ pub struct ProjectPull {
     pub unknown_signer: usize,
     /// Mirror lines now present, with the version each points at.
     pub lines: Vec<(String, Hash)>,
+    /// Labels and notes taken from the peer.
+    pub meta: MetaMerge,
+    /// Why labels and notes were not synced this time (history still was).
+    pub meta_skipped: Option<String>,
 }
 
 /// Runs `f` over `items` on a few threads; results come back in order.
@@ -121,6 +129,8 @@ pub fn pull_project(
         None => Vec::new(),
     };
     let wanted = src.since(uid, &have)?;
+    // Labels and notes are a convenience: failing to read them never stops a pull of history.
+    let meta = src.file_meta(uid);
 
     // Snapshots, parents included: whatever is still unknown after following parents.
     let mut fetched: HashMap<Hash, Snapshot> = HashMap::new();
@@ -232,6 +242,14 @@ pub fn pull_project(
         repo.set_mirror_line(pid, &mirror, &line, peer_pubkey, &head)
             .map_err(e)?;
         report.lines.push((mirror, head));
+    }
+    // Labels and notes are the one thing a pull merges into local state rather than mirroring:
+    // the later label wins and notes are only ever added or deleted (docs/ideas.md), so there is
+    // nothing to lose and nothing for a person to decide.
+    match meta {
+        Ok(Some(set)) => report.meta = repo.file_meta_merge(pid, &set).map_err(e)?,
+        Ok(None) => {}
+        Err(why) => report.meta_skipped = Some(why),
     }
     Ok(report)
 }
@@ -353,6 +371,22 @@ impl Source for HttpSource<'_> {
             .collect()
     }
 
+    fn file_meta(&self, uid: &str) -> Result<Option<MetaSet>, String> {
+        let r = self.http.signed(
+            "GET",
+            &format!("/api/peer/projects/{uid}/filemeta"),
+            None,
+            self.key,
+            now(),
+        )?;
+        if r.status == 404 {
+            return Ok(None);
+        }
+        serde_json::from_value(ok_json(r)?)
+            .map(Some)
+            .map_err(|_| "the peer's labels and notes were not understood".to_owned())
+    }
+
     fn object(&self, uid: &str, id: &Hash, snapshot: &Hash, max: u64) -> Result<Vec<u8>, String> {
         self.http.signed_get_bytes(
             &format!("/api/peer/projects/{uid}/objects/{id}?in={snapshot}"),
@@ -422,6 +456,7 @@ mod tests {
         fail_all_chunks: AtomicBool,
         forge_signatures: AtomicBool,
         drop_signatures: AtomicBool,
+        fail_meta: AtomicBool,
     }
 
     impl Fake {
@@ -436,6 +471,7 @@ mod tests {
                 fail_all_chunks: AtomicBool::new(false),
                 forge_signatures: AtomicBool::new(false),
                 drop_signatures: AtomicBool::new(false),
+                fail_meta: AtomicBool::new(false),
             }
         }
         fn pid(&self, r: &Repo) -> ProjectId {
@@ -477,6 +513,15 @@ mod tests {
                 }
             }
             Ok(out)
+        }
+        fn file_meta(&self, _: &str) -> Result<Option<MetaSet>, String> {
+            if self.fail_meta.load(Ordering::SeqCst) {
+                return Err("connection reset".into());
+            }
+            let r = self.repo.lock().unwrap();
+            r.file_meta_export(self.pid(&r))
+                .map(Some)
+                .map_err(|e| e.to_string())
         }
         fn object(&self, _: &str, id: &Hash, snap: &Hash, _: u64) -> Result<Vec<u8>, String> {
             let r = self.repo.lock().unwrap();
@@ -890,5 +935,54 @@ mod tests {
         assert!(err.contains("does not verify"), "{err}");
         assert!(bob_has_nothing_of(&bob, &src.uid));
         assert!(bob.all_snapshot_ids().unwrap().is_empty());
+    }
+
+    #[test]
+    fn labels_and_notes_come_along_and_merge_into_the_local_project() {
+        let (_a, src, head) = alice();
+        let song = {
+            let mut r = src.repo.lock().unwrap();
+            let pid = src.pid(&r);
+            let song = r.manifest_of(&head).unwrap().entries()[1].file_hash;
+            r.set_label(pid, &song, Some("green"), "alice").unwrap();
+            let alice = r
+                .create_user_with_role("alice", "$argon2id$x", crate::repo::Role::Member)
+                .unwrap();
+            r.add_note(pid, &song, alice, "alice", "final take")
+                .unwrap();
+            song
+        };
+        let (_b, mut bob) = node("bob");
+        let first = pull(&mut bob, &src).unwrap();
+        assert_eq!(first.meta.labels, 1);
+        assert_eq!(first.meta.notes_added, 1);
+        let (pid, _) = bob.project_by_uid(&src.uid).unwrap().unwrap();
+        let v = bob.file_meta_view(pid, 0).unwrap();
+        assert_eq!(v.labels[0].hash, song);
+        assert_eq!(v.labels[0].color.as_deref(), Some("green"));
+        assert_eq!(v.notes[0].0.text, "final take");
+
+        // Bob's own later label is not undone by pulling Alice's older one again.
+        bob.set_label(pid, &song, Some("red"), "bob").unwrap();
+        let again = pull(&mut bob, &src).unwrap();
+        assert_eq!(again.meta, MetaMerge::default());
+        assert_eq!(
+            bob.file_meta_view(pid, 0).unwrap().labels[0]
+                .color
+                .as_deref(),
+            Some("red")
+        );
+    }
+
+    #[test]
+    fn failing_to_read_labels_never_stops_a_pull_of_history() {
+        let (_a, src, head) = alice();
+        src.fail_meta.store(true, Ordering::SeqCst);
+        let (_b, mut bob) = node("bob");
+        let r = pull(&mut bob, &src).unwrap();
+        assert_eq!(r.snapshots, 2);
+        assert!(r.meta_skipped.is_some());
+        let (pid, _) = bob.project_by_uid(&src.uid).unwrap().unwrap();
+        assert_eq!(bob.line_head(pid, "main@alice").unwrap(), Some(head));
     }
 }

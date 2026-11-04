@@ -292,6 +292,17 @@ Goal: a small, unobtrusive app that shows what is backed up, out of date, or nee
 
 ---
 
+## Part G: File labels, notes and favorites (owner-decided 2026-11-04, see docs/ideas.md)
+
+- [x] Schema v14: `file_labels`, `file_notes`, `file_favorites`, keyed by (project, file content hash); never in a manifest
+- [x] Repo: last-write-wins labels, append-only notes with deletion markers, per-user favorites; a forked project copies them; purge erases them for purged files; deleting a project or user cleans up
+- [x] Web API under `/api/projects/{p}/filemeta` (viewers: favorites and notes; editors: labels; author or owner deletes a note; archived projects read-only)
+- [x] Peer sync: `GET /api/peer/projects/{uid}/filemeta`, merged at the end of a pull; a failure there never stops the history pull
+- [x] UI: marks in the file list, favorite/label/notes panel under the viewer
+- [ ] Still to check by eye in a browser (API and assets smoke-tested on a real server only)
+
+---
+
 ## Verification
 - Per milestone: `cargo fmt --check && cargo clippy -- -D warnings && cargo test`.
 - After M5: scripted CLI e2e (init → snapshot → fork → checkout → `diff -r`).

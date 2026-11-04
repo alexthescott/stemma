@@ -8,6 +8,7 @@ mod backup;
 mod checkout;
 mod datadir;
 mod delete;
+mod filemeta;
 mod gc;
 pub(crate) mod merge;
 mod peers;
@@ -28,6 +29,8 @@ pub use checkout::checkout;
 pub use datadir::{resolve_data_dir, DataDir, StoreConfig, DATA_DIR_ENV};
 #[allow(unused_imports)] // used by the CLI and server
 pub use delete::DeletePlan;
+#[allow(unused_imports)] // used by the server and the peer pull
+pub use filemeta::{Label, MetaMerge, MetaSet, MetaView, Note, LABEL_COLORS, MAX_NOTE_CHARS};
 pub use gc::{gc_execute, gc_plan};
 #[allow(unused_imports)] // merge types are used by the server and tests
 pub use merge::{
@@ -488,6 +491,8 @@ impl Repo {
              VALUES (?1, ?2, ?3, ?4, ?3)",
             params![id, MAIN_LINE, snap.to_hex(), now],
         )?;
+        // Labels, notes and favorites come along once; after this the two are independent.
+        filemeta::copy_for_fork(&tx, project, id)?;
         tx.commit()?;
         Ok(id)
     }

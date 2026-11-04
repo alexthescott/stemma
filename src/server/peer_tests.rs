@@ -777,3 +777,55 @@ async fn the_log_says_who_vouches_for_each_version() {
     let r = get(&e.app, "/api/projects/album/log?line=u@alice", &tok).await;
     assert_eq!(r.json()["snapshots"][0]["signature"]["state"], "unsigned");
 }
+
+#[tokio::test]
+async fn labels_and_notes_are_served_only_for_shared_projects_and_never_favorites() {
+    let s = shared().await;
+    let file = {
+        let mut repo = Repo::open(&s.env.dd).unwrap();
+        let mut file = None;
+        for name in ["album", "secret"] {
+            let pid = repo.project_id(name).unwrap();
+            let head = repo.line_head(pid, "main").unwrap().unwrap();
+            let f = repo.manifest_of(&head).unwrap().entries()[0].file_hash;
+            repo.set_label(pid, &f, Some("green"), "alex").unwrap();
+            repo.add_note(pid, &f, 1, "alex", &format!("about {name}"))
+                .unwrap();
+            repo.set_favorite(pid, 1, &f, true).unwrap();
+            if name == "album" {
+                file = Some(f);
+            }
+        }
+        file.unwrap()
+    };
+    let r = call(
+        &s.env.app,
+        &s.bob,
+        "GET",
+        &format!("/api/peer/projects/{}/filemeta", s.album_uid),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let body = r.json();
+    assert_eq!(body["labels"][0]["hash"], file.to_hex());
+    assert_eq!(body["labels"][0]["color"], "green");
+    assert_eq!(body["notes"].as_array().unwrap().len(), 1);
+    assert_eq!(body["notes"][0]["text"], "about album");
+    assert!(body.get("favorites").is_none());
+    assert!(!String::from_utf8_lossy(&r.body).contains("about secret"));
+
+    let secret_uid = Repo::open(&s.env.dd)
+        .unwrap()
+        .project_uid("secret")
+        .unwrap();
+    let r = call(
+        &s.env.app,
+        &s.bob,
+        "GET",
+        &format!("/api/peer/projects/{secret_uid}/filemeta"),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+}

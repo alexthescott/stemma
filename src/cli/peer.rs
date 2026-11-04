@@ -258,6 +258,16 @@ fn pull_from(dd: &DataDir, repo: &mut Repo, peer: &str, project: Option<&str>) -
                 r.unsigned, r.unknown_signer
             );
         }
+        let m = r.meta;
+        if m.labels + m.notes_added + m.notes_deleted > 0 {
+            println!(
+                "  {} label(s) updated, {} note(s) added, {} note(s) deleted",
+                m.labels, m.notes_added, m.notes_deleted
+            );
+        }
+        if let Some(why) = &r.meta_skipped {
+            println!("  labels and notes were not synced this time: {why}");
+        }
         for (line, head) in r.lines {
             println!("  {line} -> {}", &head.to_hex()[..12]);
         }

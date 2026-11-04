@@ -42,6 +42,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/api/peer/projects/{uid}/refs", get(refs))
         .route("/api/peer/projects/{uid}/since", post(since))
         .route("/api/peer/projects/{uid}/signatures", post(signatures))
+        .route("/api/peer/projects/{uid}/filemeta", get(file_meta))
         .route("/api/peer/projects/{uid}/objects/{hash}", get(object))
         .layer(middleware::from_fn_with_state(state, require_peer));
     Router::new()
@@ -303,6 +304,19 @@ async fn since(
     Ok(Json(json!({
         "snapshots": ids.iter().map(|h| h.to_hex()).collect::<Vec<_>>(),
     })))
+}
+
+/// Labels and notes of the project, tombstones included, so the caller can converge with us.
+/// Favorites are personal to this node's users and are never sent.
+async fn file_meta(
+    State(state): State<AppState>,
+    Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
+    Path(uid): Path<String>,
+) -> ApiResult<Json<crate::repo::MetaSet>> {
+    let pid = granted(&state, &peer, uid).await?;
+    Ok(Json(
+        state.with_repo(move |r| r.file_meta_export(pid)).await?,
+    ))
 }
 
 #[derive(Deserialize)]

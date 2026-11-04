@@ -565,6 +565,23 @@ impl Repo {
             .filter(|f| !held.contains(f))
             .copied()
             .collect();
+        // Labels and notes on files this project no longer holds anywhere in its history are
+        // erased too (as tombstones, so peers drop them as well).
+        let mut in_project = HashSet::new();
+        for sid in self.project_snapshot_ids(project)? {
+            for e in self.manifest_of(&sid)?.entries() {
+                if plan.matched_files.contains(&e.file_hash) {
+                    in_project.insert(e.file_hash);
+                }
+            }
+        }
+        let gone: Vec<Hash> = plan
+            .matched_files
+            .iter()
+            .filter(|f| !in_project.contains(f))
+            .copied()
+            .collect();
+        self.file_meta_forget(project, &gone)?;
         self.conn.execute(
             "INSERT INTO history_purges (project_name, at, paths, versions_rewritten, objects_removed, bytes_freed)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",

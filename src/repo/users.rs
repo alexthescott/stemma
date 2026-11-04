@@ -242,6 +242,12 @@ impl Repo {
             [user.id],
         )?;
         tx.execute("DELETE FROM project_members WHERE user_id = ?1", [user.id])?;
+        tx.execute("DELETE FROM file_favorites WHERE user_id = ?1", [user.id])?;
+        // Their notes stay (shared with the project), signed with their name as before.
+        tx.execute(
+            "UPDATE file_notes SET user_id = NULL WHERE user_id = ?1",
+            [user.id],
+        )?;
         tx.execute("DELETE FROM users WHERE id = ?1", [user.id])?;
         tx.commit()?;
         Ok(())

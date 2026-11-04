@@ -5,6 +5,7 @@ mod api;
 mod assets;
 pub mod auth;
 mod error;
+mod filemeta;
 mod files;
 pub(crate) mod peer;
 pub(crate) mod session;
@@ -335,6 +336,23 @@ pub fn router(state: AppState) -> Router {
             get(api::merge_preview),
         )
         .route("/api/projects/{project}/merge", post(api::merge))
+        .route("/api/projects/{project}/filemeta", get(filemeta::get))
+        .route(
+            "/api/projects/{project}/filemeta/label",
+            post(filemeta::set_label),
+        )
+        .route(
+            "/api/projects/{project}/filemeta/favorite",
+            post(filemeta::set_favorite),
+        )
+        .route(
+            "/api/projects/{project}/filemeta/notes",
+            post(filemeta::add_note),
+        )
+        .route(
+            "/api/projects/{project}/filemeta/notes/{id}",
+            axum::routing::delete(filemeta::delete_note),
+        )
         .route("/api/people", get(api::people))
         .route(
             "/api/projects/{project}/members",
@@ -513,6 +531,8 @@ pub async fn serve(
 mod access_tests;
 #[cfg(test)]
 mod account_tests;
+#[cfg(test)]
+mod filemeta_tests;
 #[cfg(test)]
 mod merge_tests;
 #[cfg(test)]

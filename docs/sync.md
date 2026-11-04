@@ -51,6 +51,7 @@ be accepted). Failures are rate-limited per address and the replies reveal no mo
 | `POST /api/peer/projects/{uid}/since` | snapshot ids the caller lacks, given heads it has |
 | `POST /api/peer/projects/{uid}/signatures` | signatures for some snapshots |
 | `GET /api/peer/projects/{uid}/objects/{hash}?in={snapshot}` | one object (Range supported) |
+| `GET /api/peer/projects/{uid}/filemeta` | the project's file labels and notes, deletions included (never favorites) |
 
 An object is served only if it is that snapshot, its manifest, or a chunk of its manifest, for a
 snapshot in a project the caller was granted. A project that isn't shared looks like one that
@@ -70,6 +71,17 @@ So a pull that fails or is interrupted changes no rows and leaves at worst verif
 `stemma gc` can remove; running it again skips what is already stored. Chunks identical to ones
 you already hold (the same file in another project, or added independently on both sides) cost
 nothing to fetch.
+
+### Labels and notes
+
+The last step of a pull merges the peer's file labels and notes into the local project. This is
+the one place a pull changes local state, because nothing can be lost: for a label the later
+change wins (ordered by time, with the node key breaking ties), and notes are only ever added or
+deleted, never edited. A deleted note and a cleared label are kept as markers, so a deletion
+travels and an older copy can't bring it back. A local change is always stamped later than
+anything this node has already seen for that file. Favorites belong to this node's users and are
+never sent. If the peer can't send labels and notes (an older node, or an error), the history
+is still pulled and the report says so.
 
 ## After a pull
 

@@ -356,3 +356,27 @@ body.has-dock { padding-bottom: 76px; }
 .archived-list { list-style: none; margin: 0; padding: 0; }
 .archived-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 0; border-top: 1px dotted var(--border); }
 .archived-row .fname { flex: 1 1 12rem; font-weight: 700; }
+
+/* Per-file labels, favorites and notes. Label colours are the one place colour carries meaning
+   beyond the accent; each sits in a bordered square so it reads in both themes. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.swatch { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--border); vertical-align: -1px; }
+.label-red { background: #e5383b; } .label-orange { background: #f48c06; } .label-yellow { background: #ffd60a; }
+.label-green { background: #2dc653; } .label-blue { background: #3a86ff; } .label-purple { background: #9d4edd; }
+.label-grey { background: #8d99ae; }
+.file-marks { display: inline-flex; gap: .4rem; align-items: center; margin-left: .5rem; font-weight: 400; }
+.file-marks:empty { display: none; }
+.fav-mark { font-size: .95rem; }
+.note-mark { font-size: .8rem; }
+.file-meta { margin-top: 1.25rem; padding-top: 1rem; border-top: 2px solid var(--border); }
+.file-meta h3 { font-size: .85rem; text-transform: uppercase; letter-spacing: .06em; margin: 1rem 0 .4rem; }
+.meta-row { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center; }
+.swatches { display: flex; flex-wrap: wrap; gap: .35rem; }
+.swatch-btn { min-width: 40px; justify-content: center; }
+.swatch-btn[aria-pressed="true"], .fav[aria-pressed="true"] { background: var(--accent); color: #000; }
+.notes { list-style: none; margin: 0 0 .6rem; padding: 0; }
+.notes li { padding: .45rem 0; border-bottom: 1px dotted var(--rule); }
+.note-text { margin: 0 0 .15rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.note-form { display: flex; flex-direction: column; gap: .4rem; }
+.note-form textarea { width: 100%; }
+.file-meta .hint { margin: .6rem 0 0; }

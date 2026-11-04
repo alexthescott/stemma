@@ -10,6 +10,7 @@ import { graphPanel } from './graph.js';
 import { openRemoveDialog } from './remove.js';
 import { watchAudioRows } from './waveprefetch.js';
 import { peerBanner, remoteOf, syncNowButton } from './peers.js';
+import { loadFileMeta, fileMarks, fileMetaPanel } from './filemeta.js';
 
 export function hashFor(project, { line, snap, path } = {}) {
   const p = new URLSearchParams();
@@ -50,9 +51,10 @@ export async function projectView(root, name, params, me) {
   const head = detail.lines.find((l) => l.name === line)?.head;
   const snapParam = params.snap || '';
   const ref = snapParam || line;
-  const [log, tree] = await Promise.all([
+  const [log, tree, meta] = await Promise.all([
     get(urls.log(name, line)),
     head || snapParam ? get(urls.tree(name, ref)) : Promise.resolve(null),
+    loadFileMeta(name),
   ]);
 
   const headsAt = new Map();
@@ -92,7 +94,7 @@ export async function projectView(root, name, params, me) {
     windowBox(`Library \u25b8 ${name}`, header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge, syncBtn), 'head-win'),
     ...(banner ? [banner] : []), // append(null) would print the text "null"
     h('div', { class: 'project-layout' },
-      h('div', { class: 'main-col' }, ...browserWindows(name, tree, ref, params.path || '', snapParam, line, go, canEdit, removal)),
+      h('div', { class: 'main-col' }, ...browserWindows(name, tree, ref, params.path || '', snapParam, line, go, canEdit, removal, meta)),
       windowBox(`History \u00b7 ${line}`, historyWindow({ name, line, log, headsAt, currentSnap, snapParam, go, canEdit, onMirror }), 'history')),
   );
 }
@@ -151,7 +153,7 @@ function moreMenu(items) {
   return menu;
 }
 
-function browserWindows(name, tree, ref, path, snapParam, line, go, canEdit, removal) {
+function browserWindows(name, tree, ref, path, snapParam, line, go, canEdit, removal, meta) {
   if (!tree) return [windowBox('Files', h('div', { class: 'empty' }, h('p', null, 'No versions yet.'), h('p', { class: 'muted' }, canEdit ? 'Drop a folder, files or a .zip anywhere on this page, or use "Upload new version". From a terminal: stemma snapshot <project> --dir <folder> -m "message"' : 'Nothing has been saved to this project yet.')))];
 
   const file = tree.entries.find((e) => e.path === path);
@@ -189,7 +191,7 @@ function browserWindows(name, tree, ref, path, snapParam, line, go, canEdit, rem
   for (const f of files) {
     const thumb = h('span', { class: 'thumb' }, icon(f.kind));
     const li = h('li', null, h('a', { class: `file-item${f.path === path ? ' selected' : ''}`, href: hashFor(name, { line, snap, path: f.path }) },
-      thumb, h('span', { class: 'fname' }, f.name), h('span', { class: 'muted' }, fmtBytes(f.size))));
+      thumb, h('span', { class: 'fname' }, f.name, fileMarks(meta, f.file_hash)), h('span', { class: 'muted' }, fmtBytes(f.size))));
     grid.append(li);
     if (f.kind === 'image') lazyThumbnail(thumb, urls.preview(name, tree.snapshot, f.path, 'thumb256'), f.kind);
     if (f.kind === 'audio') {
@@ -205,6 +207,7 @@ function browserWindows(name, tree, ref, path, snapParam, line, go, canEdit, rem
   if (file) {
     const viewer = h('div', { class: 'viewer' });
     renderViewer(viewer, { project: name, ref: tree.snapshot, entry: file });
+    viewer.append(fileMetaPanel(meta, file.file_hash));
     wins.push(windowBox(`Now viewing \u00b7 ${file.path.split('/').pop()}`, viewer, 'viewer-win'));
   }
   wins.push(windowBox(`Files \u00b7 ${line}${snapParam ? ` @ ${shortId(tree.snapshot)}` : ''}`, out, 'files-win'));
