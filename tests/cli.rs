@@ -388,3 +388,141 @@ fn walk_count(dir: &Path) -> usize {
         })
         .sum()
 }
+
+fn init_store(data: &Path) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_stemma"))
+        .arg("--data-dir")
+        .arg(data)
+        .args(["init", "--password-stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"longenoughpw\n")
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+}
+
+fn snap(data: &Path, dir: &Path, line: &str, msg: &str) {
+    ok(
+        data,
+        &[
+            "snapshot",
+            "song",
+            "--dir",
+            dir.to_str().unwrap(),
+            "--line",
+            line,
+            "-m",
+            msg,
+            "--author",
+            "t",
+        ],
+    );
+}
+
+#[test]
+fn merge_is_a_dry_run_until_confirmed_and_conflicts_need_a_choice() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("store");
+    init_store(&data);
+    ok(&data, &["project", "create", "song"]);
+    let work = tmp.path().join("work");
+    fs::create_dir_all(&work).unwrap();
+    fs::write(work.join("mix.txt"), "v1").unwrap();
+    fs::write(work.join("drums.txt"), "d1").unwrap();
+    snap(&data, &work, "main", "base");
+    ok(&data, &["fork", "song", "--from", "main", "--line", "alt"]);
+
+    // main changes the mix; alt changes the mix differently, and adds a file.
+    fs::write(work.join("mix.txt"), "main mix").unwrap();
+    snap(&data, &work, "main", "main work");
+    fs::write(work.join("mix.txt"), "alt mix").unwrap();
+    fs::write(work.join("bass.txt"), "b1").unwrap();
+    snap(&data, &work, "alt", "alt work");
+
+    // Preview: shows the auto change and the conflict, and changes nothing.
+    let log_before = ok(&data, &["log", "song"]);
+    let out = ok(&data, &["merge", "song", "alt"]);
+    assert!(out.contains("adds bass.txt"), "{out}");
+    assert!(
+        out.contains("CONFLICT mix.txt") && out.contains("CHOOSE"),
+        "{out}"
+    );
+    assert!(out.contains("dry run"), "{out}");
+    assert_eq!(ok(&data, &["log", "song"]), log_before);
+
+    // Confirmed but unresolved: refused, still nothing changed.
+    let refused = stemma(&data, &["merge", "song", "alt", "--yes"]);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("conflicts"));
+    assert_eq!(ok(&data, &["log", "song"]), log_before);
+
+    // A path that is not a conflict is an error, not ignored.
+    let bad = stemma(&data, &["merge", "song", "alt", "--ours", "drums.txt"]);
+    assert!(!bad.status.success());
+
+    // Resolved: a merge version with both parents; checkout has both sides' work.
+    let out = ok(
+        &data,
+        &[
+            "merge",
+            "song",
+            "alt",
+            "--theirs",
+            "mix.txt",
+            "--yes",
+            "-m",
+            "merge alt",
+        ],
+    );
+    assert!(out.contains("merged into"), "{out}");
+    let log = ok(&data, &["log", "song"]);
+    assert!(log.contains("merge alt"));
+    let to = tmp.path().join("out");
+    ok(
+        &data,
+        &["checkout", "song", "main", "--to", to.to_str().unwrap()],
+    );
+    assert_eq!(fs::read_to_string(to.join("mix.txt")).unwrap(), "alt mix");
+    assert_eq!(fs::read_to_string(to.join("bass.txt")).unwrap(), "b1");
+
+    // Merging again has nothing to do.
+    let again = ok(&data, &["merge", "song", "alt", "--yes"]);
+    assert!(again.contains("nothing to do"), "{again}");
+}
+
+#[test]
+fn merge_fast_forwards_and_take_settles_every_conflict() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("store");
+    init_store(&data);
+    ok(&data, &["project", "create", "song"]);
+    let work = tmp.path().join("work");
+    fs::create_dir_all(&work).unwrap();
+    fs::write(work.join("a.txt"), "1").unwrap();
+    snap(&data, &work, "main", "base");
+    ok(&data, &["fork", "song", "--from", "main", "--line", "alt"]);
+    fs::write(work.join("a.txt"), "2").unwrap();
+    snap(&data, &work, "alt", "alt only");
+
+    let out = ok(&data, &["merge", "song", "alt", "--yes"]);
+    assert!(out.contains("moved forward"), "{out}");
+
+    // Now diverge both ways on the same file and settle with --take ours.
+    fs::write(work.join("a.txt"), "main3").unwrap();
+    snap(&data, &work, "main", "main again");
+    fs::write(work.join("a.txt"), "alt3").unwrap();
+    snap(&data, &work, "alt", "alt again");
+    ok(&data, &["merge", "song", "alt", "--take", "ours", "--yes"]);
+    let to = tmp.path().join("out");
+    ok(
+        &data,
+        &["checkout", "song", "main", "--to", to.to_str().unwrap()],
+    );
+    assert_eq!(fs::read_to_string(to.join("a.txt")).unwrap(), "main3");
+}

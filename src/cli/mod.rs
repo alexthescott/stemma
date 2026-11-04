@@ -229,6 +229,37 @@ enum Command {
         #[arg(long)]
         name: String,
     },
+    /// Bring one line's work into another, file by file. Shows what would happen unless
+    /// --yes is given. Files only one side changed are taken automatically; files both sides
+    /// changed are conflicts you choose between (nothing is ever overwritten silently).
+    Merge {
+        project: String,
+        /// The line whose work you want to bring in.
+        from: String,
+        /// The line that receives it.
+        #[arg(long, default_value = MAIN_LINE)]
+        into: String,
+        /// Actually merge (the default is to show what would happen).
+        #[arg(long)]
+        yes: bool,
+        /// For this conflicting path keep the version on the receiving line. Repeatable.
+        #[arg(long = "ours", value_name = "PATH")]
+        ours: Vec<String>,
+        /// For this conflicting path take the version from the other line. Repeatable.
+        #[arg(long = "theirs", value_name = "PATH")]
+        theirs: Vec<String>,
+        /// For this conflicting path keep ours and add theirs beside it under a new name.
+        #[arg(long = "both", value_name = "PATH")]
+        both: Vec<String>,
+        /// Settle every conflict not named above the same way: ours, theirs or both.
+        #[arg(long, value_name = "CHOICE")]
+        take: Option<String>,
+        #[arg(short, long)]
+        message: Option<String>,
+        /// Defaults to $USER.
+        #[arg(long)]
+        author: Option<String>,
+    },
     /// Write a version out as real files into an empty directory.
     Checkout {
         project: String,
@@ -906,6 +937,121 @@ fn run_with(cli: Cli) -> CliResult {
             let pid = repo.project_id(&project)?;
             repo.fork_project(pid, &from, &name)?;
             println!("created project {name:?} forked from {project:?} (no data copied)");
+            Ok(())
+        }
+        Command::Merge {
+            project,
+            from,
+            into,
+            yes,
+            ours,
+            theirs,
+            both,
+            take,
+            message,
+            author,
+        } => {
+            use crate::repo::{AutoKind, MergeState, Resolution};
+            let (_dd, mut repo) = open_repo(&root)?;
+            let pid = repo.project_id(&project)?;
+            let preview = repo.merge_preview(pid, &into, &from)?;
+            let mut resolutions = std::collections::HashMap::new();
+            let default = match take.as_deref() {
+                None => None,
+                Some("ours") => Some(Resolution::Ours),
+                Some("theirs") => Some(Resolution::Theirs),
+                Some("both") => Some(Resolution::Both),
+                Some(other) => {
+                    return Err(
+                        format!("--take must be ours, theirs or both, not {other:?}").into(),
+                    )
+                }
+            };
+            for (paths, r) in [
+                (&ours, Resolution::Ours),
+                (&theirs, Resolution::Theirs),
+                (&both, Resolution::Both),
+            ] {
+                for p in paths {
+                    if !preview.conflicts.iter().any(|c| &c.path == p) {
+                        return Err(format!("{p:?} is not one of the conflicting files").into());
+                    }
+                    if resolutions.insert(p.clone(), r).is_some() {
+                        return Err(format!("{p:?} was given more than one choice").into());
+                    }
+                }
+            }
+            if let Some(r) = default {
+                for c in &preview.conflicts {
+                    resolutions.entry(c.path.clone()).or_insert(r);
+                }
+            }
+            match preview.state {
+                MergeState::UpToDate => {
+                    println!("{into:?} already contains everything in {from:?}; nothing to do");
+                    return Ok(());
+                }
+                MergeState::FastForward => println!(
+                    "{into:?} has nothing {from:?} lacks, so it just moves forward to {} (no new version)",
+                    short(&preview.theirs)
+                ),
+                MergeState::Diverged => {
+                    println!("{from:?} and {into:?} both have changes the other lacks.");
+                    for a in &preview.auto {
+                        let verb = match a.kind {
+                            AutoKind::Added => "adds",
+                            AutoKind::Modified => "changes",
+                            AutoKind::Deleted => "removes",
+                        };
+                        println!("  {from} {verb} {}", a.path);
+                    }
+                    let side = |e: &Option<crate::model::ManifestEntry>| match e {
+                        Some(e) => format!("{} bytes", e.size),
+                        None => "deleted".to_owned(),
+                    };
+                    for c in &preview.conflicts {
+                        let chosen = match resolutions.get(&c.path) {
+                            Some(Resolution::Ours) => "-> keep ours",
+                            Some(Resolution::Theirs) => "-> take theirs",
+                            Some(Resolution::Both) => "-> keep both",
+                            None => "-> CHOOSE",
+                        };
+                        println!(
+                            "  CONFLICT {}  (ours: {}, theirs: {})  {chosen}",
+                            c.path,
+                            side(&c.ours),
+                            side(&c.theirs)
+                        );
+                    }
+                }
+            }
+            let unresolved = preview
+                .conflicts
+                .iter()
+                .filter(|c| !resolutions.contains_key(&c.path))
+                .count();
+            if unresolved > 0 {
+                println!(
+                    "{unresolved} conflict(s) need a choice: --ours/--theirs/--both <path>, or --take ours|theirs|both for all"
+                );
+            }
+            if !yes {
+                println!("dry run: nothing merged (pass --yes to merge)");
+                return Ok(());
+            }
+            if unresolved > 0 {
+                return Err("resolve the conflicts above first".into());
+            }
+            let author = author
+                .or_else(|| std::env::var("USER").ok())
+                .unwrap_or_else(|| "unknown".into());
+            let message = message.unwrap_or_else(|| format!("Merge {from} into {into}"));
+            let out = repo.apply_merge(pid, &into, &from, &resolutions, &author, &message)?;
+            if out.fast_forward {
+                println!("{into:?} moved forward to {}", short(&out.snapshot));
+            } else {
+                println!("merged into {into:?} as {}", short(&out.snapshot));
+            }
             Ok(())
         }
         Command::Checkout {
