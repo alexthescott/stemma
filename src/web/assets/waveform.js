@@ -10,6 +10,7 @@ import { audio } from './player.js';
 import { maxZoom as zoomLimit, clampWindow, zoomWindow, visibleBars } from './wavemath.js';
 
 const BAR_PX = 2;      // CSS pixels per bar
+const FOLLOW_AT = 0.35; // where the playhead sits while zoomed-in playback scrolls the waveform
 const DRAG_PX = 4;     // movement before a press counts as a pan instead of a click
 
 // A 50% Bayer (ordered) dither tile in `color`, one CSS pixel per cell, so 1px bars read as a
@@ -50,6 +51,16 @@ export function waveformPlayer({ key, peaks = null, duration = 0, status = '' })
     play.setAttribute('aria-label', playing ? 'Pause' : 'Play');
   };
   for (const ev of ['play', 'pause', 'ended']) on(audio, ev, sync);
+  // `timeupdate` only fires a few times a second, which makes the playhead move in steps. While
+  // playing, redraw every frame so it glides; the loop stops by itself when playback does.
+  let raf = 0;
+  const tick = () => {
+    raf = 0;
+    draw();
+    if (!audio.paused && !audio.ended && wrap.isConnected) raf = requestAnimationFrame(tick);
+  };
+  const kick = () => { if (!raf) raf = requestAnimationFrame(tick); };
+  for (const ev of ['play', 'playing']) on(audio, ev, kick);
 
   // ---- the visible window, as fractions of the whole file ----
   let viewStart = 0, viewLen = 1;
@@ -112,19 +123,27 @@ export function waveformPlayer({ key, peaks = null, duration = 0, status = '' })
     if (attached && !wrap.isConnected) { ac.abort(); return; }
     const dpr = window.devicePixelRatio || 1;
     const w = canvas.clientWidth || 600, hgt = canvas.clientHeight || 160;
-    canvas.width = w * dpr;
-    canvas.height = hgt * dpr;
+    // Assigning width/height reallocates the bitmap, so only do it when the size really changed.
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(hgt * dpr)) {
+      canvas.width = w * dpr;
+      canvas.height = hgt * dpr;
+    }
     const ctx = canvas.getContext('2d');
-    ctx.scale(dpr, dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, hgt);
     if (!ready) { drawPlaceholder(ctx, w, hgt); time.textContent = '\u2013'; return; }
     const dur = totalDur();
     const progress = playheadFrac();
     for (const b of [zoomIn, zoomOut, zoomFit]) b.disabled = maxZoom() < 2;
     clampView();
-    // While playing zoomed in, turn the page when the playhead leaves the window.
-    if (viewLen < 1 && !audio.paused && !dragging && (progress > viewStart + viewLen * 0.97 || progress < viewStart)) {
-      viewStart = progress - viewLen * 0.1;
+    // While playing zoomed in, the waveform scrolls under the playhead: it moves freely until it
+    // reaches FOLLOW_AT across the view, then stays there while the waveform passes beneath it.
+    // (A seek to somewhere off screen puts it back at that spot.) The window moves in whole bars,
+    // so the bars themselves don't change shape as they scroll.
+    if (viewLen < 1 && !audio.paused && !dragging && (progress > viewStart + viewLen * FOLLOW_AT || progress < viewStart)) {
+      const nb = Math.max(1, Math.min(barsAcross(), Math.ceil(viewLen * peaks.length)));
+      const step = viewLen / nb;
+      viewStart = Math.round((progress - viewLen * FOLLOW_AT) / step) * step;
       clampView();
     }
 
@@ -137,15 +156,29 @@ export function waveformPlayer({ key, peaks = null, duration = 0, status = '' })
     const unplayed = ditherFill(ctx, color('--wave', '#0d0d0d'));
     const trackH = viewLen < 1 ? 5 : 0; // room for the position strip when zoomed
     const usable = hgt - trackH;
-    for (let i = 0; i < bars; i++) {
-      const barH = Math.max(2, levels[i] * usable);
-      ctx.fillStyle = viewStart + viewLen * ((i + 0.5) / bars) <= progress ? played : unplayed;
-      ctx.fillRect(i * pitch, (usable - barH) / 2, Math.max(1, pitch - 1), barH);
+    const drawBars = (fill) => {
+      ctx.fillStyle = fill;
+      for (let i = 0; i < bars; i++) {
+        const barH = Math.max(2, levels[i] * usable);
+        ctx.fillRect(i * pitch, (usable - barH) / 2, Math.max(1, pitch - 1), barH);
+      }
+    };
+    drawBars(unplayed);
+    // The played part is cut exactly at the playhead, not at the nearest bar.
+    const playX = Math.max(0, Math.min(w, ((progress - viewStart) / viewLen) * w));
+    if (playX > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, playX, hgt);
+      ctx.clip();
+      ctx.clearRect(0, 0, playX, hgt); // don't let the unplayed dither show through at bar edges
+      drawBars(played);
+      ctx.restore();
     }
     // Playhead: a solid ink line, while it is inside the window.
     if (dur && progress >= viewStart && progress <= viewStart + viewLen) {
       ctx.fillStyle = color('--text', '#000');
-      ctx.fillRect(Math.min(w - 2, ((progress - viewStart) / viewLen) * w), 0, 2, usable);
+      ctx.fillRect(Math.min(w - 2, playX), 0, 2, usable);
     }
     // When zoomed, a thin strip shows which part of the whole file this is.
     if (trackH) {
@@ -246,6 +279,6 @@ export function waveformPlayer({ key, peaks = null, duration = 0, status = '' })
   on(audio, 'loadedmetadata', draw);
   on(window, 'resize', draw);
   on(window, 'stemma-theme', draw); // repaint in the new ink and highlight (see prefs.js)
-  requestAnimationFrame(() => { attached = true; sync(); draw(); });
+  requestAnimationFrame(() => { attached = true; sync(); draw(); if (!audio.paused) kick(); });
   return wrap;
 }
