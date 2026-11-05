@@ -2,6 +2,7 @@
 // while you move between folders, files and projects. Pages attach views to it (the waveform
 // player in the file viewer); a docked bar shows it whenever the current page is not.
 import { h, fmtDuration } from './dom.js';
+import { visibleBars } from './wavemath.js';
 
 export const audio = h('audio', { preload: 'metadata' });
 let track = null; // { key, title, src, href }
@@ -15,7 +16,7 @@ export const onChange = (fn) => { listeners.add(fn); return () => listeners.dele
  *  A different one replaces it, and starts playing if something was already playing. */
 export function loadTrack(t) {
   if (track && track.key === t.key) {
-    track = { ...track, href: t.href, title: t.title };
+    track = { ...track, href: t.href, title: t.title, peaks: t.peaks || track.peaks };
     emit();
     return;
   }
@@ -43,7 +44,9 @@ export function mountDock() {
   const title = h('a', { class: 'dock-title', href: '#/' });
   const time = h('span', { class: 'time' }, '0:00');
   const fill = h('div', { class: 'dock-fill' });
-  const bar = h('div', { class: 'dock-bar', role: 'slider', 'aria-label': 'Seek' }, fill);
+  // The waveform of what is playing, played part in the highlight; flat bar if there are no peaks.
+  const wave = h('canvas', { class: 'dock-wave', 'aria-hidden': 'true' });
+  const bar = h('div', { class: 'dock-bar', role: 'slider', 'aria-label': 'Seek' }, wave, fill);
   bar.addEventListener('click', (ev) => {
     const r = bar.getBoundingClientRect();
     if (audio.duration) audio.currentTime = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)) * audio.duration;
@@ -52,8 +55,47 @@ export function mountDock() {
   const dock = h('div', { class: 'dock', hidden: true, role: 'region', 'aria-label': 'Now playing' }, play, h('div', { class: 'dock-main' }, title, bar), time, close);
   document.body.append(dock);
 
+  // Layout (bars, size) and colors are cached: they only change with the track, the dock's width or
+  // the theme, not on every timeupdate. A repaint also only happens when the number of played bars moves.
+  let wc = null; // { peaks, w, ht, bars, bw, played } cached layout
+  let colors = null; // { ink, sig }; cleared when the theme or highlight changes
+  new MutationObserver(() => { colors = null; wc = null; })
+    .observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] });
+  const drawWave = (frac) => {
+    const peaks = track?.peaks;
+    wave.hidden = !peaks;
+    bar.classList.toggle('has-wave', !!peaks);
+    if (!peaks) { wc = null; return; }
+    const dpr = window.devicePixelRatio || 1;
+    const cw = wave.clientWidth;
+    if (!wc || wc.peaks !== peaks || wc.cw !== cw || wc.dpr !== dpr) {
+      const w = Math.max(1, Math.round(cw * dpr)), ht = Math.max(1, Math.round(wave.clientHeight * dpr));
+      if (wave.width !== w || wave.height !== ht) { wave.width = w; wave.height = ht; }
+      const step = Math.max(2, Math.round(3 * dpr));
+      const bars = visibleBars(peaks, 0, 1, Math.floor(w / step));
+      wc = { peaks, cw, dpr, w, ht, bars, bw: w / bars.length, played: -1 };
+    }
+    const playedBars = Math.floor(frac * wc.bars.length + 0.5);
+    if (playedBars === wc.played) return; // nothing visible changed
+    wc.played = playedBars;
+    if (!colors) {
+      const css = getComputedStyle(document.documentElement);
+      colors = { ink: css.getPropertyValue('--ink').trim() || '#000', sig: css.getPropertyValue('--sig').trim() || '#f40' };
+    }
+    const { w, ht, bars, bw } = wc;
+    const g = wave.getContext('2d');
+    g.clearRect(0, 0, w, ht);
+    for (const [fill, from, to] of [[colors.sig, 0, playedBars], [colors.ink, playedBars, bars.length]]) {
+      g.fillStyle = fill;
+      for (let i = from; i < to; i++) {
+        const bh = Math.max(1, bars[i] * ht);
+        g.fillRect(i * bw, (ht - bh) / 2, Math.max(1, bw - dpr), bh);
+      }
+    }
+  };
   const paint = () => {
     const d = audio.duration || 0;
+    drawWave(d ? audio.currentTime / d : 0);
     fill.style.width = d ? `${(audio.currentTime / d) * 100}%` : '0';
     time.textContent = `${fmtDuration(audio.currentTime)} / ${fmtDuration(d)}`;
   };

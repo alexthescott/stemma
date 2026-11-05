@@ -125,7 +125,7 @@ async function showAudio(body, project, ref, entry, fileUrl, current) {
   if (!current()) return;
   rememberWave(entry.file_hash, { peaks: data.peaks, duration: data.duration });
   // Content-addressed: the same audio in another version or fork is the same track.
-  loadTrack({ key: entry.file_hash, title: entry.path.split('/').pop(), src, href: location.hash });
+  loadTrack({ key: entry.file_hash, title: entry.path.split('/').pop(), src, href: location.hash, peaks: data.peaks });
   player.setData({ peaks: data.peaks, duration: data.duration });
   refreshDock();
 }

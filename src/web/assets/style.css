@@ -452,7 +452,11 @@ dialog.wide .row.end { position: sticky; bottom: -1.25rem; margin: 0 -1.25rem -1
 .dock-main { flex: 1; min-width: 0; }
 .dock-title { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 700; }
 .dock-bar { height: 14px; margin-top: .3rem; border: 1px solid var(--ink); background: var(--paper); cursor: pointer; }
+.dock-bar { position: relative; }
+.dock-wave { display: block; width: 100%; height: 40px; }
+.dock-bar.has-wave { height: 42px; border-color: var(--rule); }
 .dock-fill { height: 100%; width: 0; background: var(--sig); }
+.dock-bar.has-wave .dock-fill { display: none; } /* progress is drawn into the waveform */
 body.has-dock { padding-bottom: 76px; }
 
 .archived { margin-top: 28px; }
