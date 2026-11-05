@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex};
 
 pub const KINDS: [&str; 5] = ["thumb256", "thumb1024", "waveform", "audio", "meta"];
 const QUEUE_DEPTH: usize = 256;
-const WORKERS: usize = 2;
+const WORKERS: usize = 4;
 /// Skip absurdly large inputs rather than risk exhausting memory in the image decoder.
 const MAX_NATIVE_IMAGE_BYTES: u64 = 512 * 1024 * 1024;
 

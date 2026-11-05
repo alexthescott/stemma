@@ -297,12 +297,17 @@ impl From<rusqlite::Error> for DbError {
 /// Opens (creating if absent) and migrates the database.
 pub fn open(path: &Path) -> Result<Connection, DbError> {
     let mut conn = Connection::open(path)?;
-    // FULL: the store may live on a USB drive that gets unplugged at any time.
+    // WAL + NORMAL: the database can never be corrupted by a yanked drive or power loss; at worst
+    // the last few committed transactions are lost (owner-approved trade for faster writes).
+    // Object files are fsynced separately, so a snapshot's data is never half-written.
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
-         PRAGMA synchronous = FULL;
+         PRAGMA synchronous = NORMAL;
          PRAGMA foreign_keys = ON;
-         PRAGMA busy_timeout = 5000;",
+         PRAGMA busy_timeout = 5000;
+         PRAGMA cache_size = -32768;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA mmap_size = 134217728;",
     )?;
     migrate(&mut conn)?;
     Ok(conn)

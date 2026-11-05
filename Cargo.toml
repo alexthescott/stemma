@@ -46,3 +46,7 @@ tower = { version = "0.5.3", features = ["util"] }
 # A software authenticator, so the passkey register + login ceremonies can be driven end-to-end
 # in tests without real hardware or a browser.
 webauthn-authenticator-rs = { version = "0.6.2", features = ["softpasskey"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
