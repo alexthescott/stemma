@@ -42,7 +42,7 @@ impl Repo {
 
     /// Every `(signer, signature)` stored for a snapshot.
     pub fn signatures_of(&self, id: &Hash) -> Result<Vec<(String, String)>> {
-        let mut st = self.conn.prepare(
+        let mut st = self.conn.prepare_cached(
             "SELECT signer, sig FROM snapshot_sigs WHERE snapshot_id = ?1 ORDER BY signer",
         )?;
         let rows = st.query_map(params![id.to_hex()], |r| Ok((r.get(0)?, r.get(1)?)))?;

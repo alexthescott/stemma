@@ -507,23 +507,23 @@ impl Repo {
     }
 
     pub fn snapshot(&self, id: &Hash) -> Result<SnapshotInfo> {
+        // Prepared statements are cached: history walks call this once per version.
         let row = self
             .conn
-            .query_row(
+            .prepare_cached(
                 "SELECT manifest_id, author, timestamp, message FROM snapshots WHERE id = ?1",
-                [id.to_hex()],
-                |r| {
-                    Ok((
-                        r.get::<_, String>(0)?,
-                        r.get::<_, String>(1)?,
-                        r.get::<_, i64>(2)?,
-                        r.get::<_, String>(3)?,
-                    ))
-                },
-            )
+            )?
+            .query_row([id.to_hex()], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })
             .optional()?
             .ok_or_else(|| RepoError::NotFound(format!("snapshot {id}")))?;
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare_cached(
             "SELECT parent_id FROM snapshot_parents WHERE snapshot_id = ?1 ORDER BY ord",
         )?;
         let parents = stmt
