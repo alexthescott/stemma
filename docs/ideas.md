@@ -27,3 +27,7 @@ loop and a notification call (Linux tray support varies by desktop, so check App
 * Pre-built previews are done (`preview/prebuild.rs`). Still open: prioritize waveform + metadata ahead of the slower audio proxy.
 * Backups: a scheduled `stemma backup` (launchd `StartCalendarInterval`) and a backup of the `previews/` cache is deliberately not included.
 * Graph view: collapse long straight runs, and show forked-from history of a forked project.
+* Interface preferences (highlight color, theme) are per node today (`user_prefs`). Carrying them to the
+  user's other nodes would need per-user identity across nodes (Phase 2 signing keys) first.
+* Web UI: the remaining sentence-case strings set at runtime (progress and status text, dialog prose) could
+  move to the lowercase voice the buttons and titles now use.

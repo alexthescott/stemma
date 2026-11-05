@@ -7,6 +7,8 @@ import { stopWatching } from './waveprefetch.js';
 import { inviteView, usersView, passwordDialog, devicesDialog, passkeysDialog } from './accounts.js';
 import { installGlobalDrop, setUploadContext } from './upload.js';
 import { mountDock, refreshDock, clearTrack } from './player.js';
+import { settingsView } from './settings.js';
+import { loadPrefs, toggleTheme, isDark } from './prefs.js';
 
 const app = document.getElementById('app');
 let user = null;
@@ -21,6 +23,7 @@ function parseHash() {
   const inv = /^\/invite\/([^/]+)$/.exec(path);
   if (inv) return { view: 'invite', token: decodeURIComponent(inv[1]) };
   if (path === '/users') return { view: 'users' };
+  if (path === '/settings') return { view: 'settings' };
   if (path === '/login') return { view: 'login' };
   return { view: 'projects' };
 }
@@ -50,18 +53,38 @@ function signOut() {
 }
 
 function buildTopbar() {
-  return h('header', { class: 'topbar' },
-    h('a', { href: '#/', class: 'brand' }, 'Stemma'),
-    role === 'admin' && h('a', { href: '#/users', class: 'toplink' }, 'People'),
+  const links = {
+    projects: h('a', { href: '#/', class: 'toplink' }, 'projects'),
+    users: role === 'admin' && h('a', { href: '#/users', class: 'toplink' }, 'people'),
+    settings: h('a', { href: '#/settings', class: 'toplink' }, 'settings'),
+  };
+  const themeLabel = () => (isDark() ? 'Switch to the light theme' : 'Switch to the dark theme');
+  const themeBtn = h('button', { class: 'button small', 'aria-label': themeLabel(), title: themeLabel(), onclick: async () => {
+    try { await toggleTheme(); } catch { /* stays as it was */ }
+    themeBtn.setAttribute('aria-label', themeLabel());
+    themeBtn.title = themeLabel();
+  } }, '◐');
+  const bar = h('header', { class: 'topbar' },
+    h('a', { href: '#/', class: 'brand' }, 'stemma'),
+    h('nav', { 'aria-label': 'Main' }, links.projects, links.users, links.settings),
     h('span', { class: 'spacer' }),
-    h('button', { class: 'linklike', title: 'Sign in with Touch ID, Face ID or your phone', onclick: () => passkeysDialog() }, 'Passkeys'),
-    h('button', { class: 'linklike', title: 'Computers signed in with the stemma command', onclick: () => devicesDialog() }, 'Devices'),
+    h('button', { class: 'linklike', title: 'Sign in with Touch ID, Face ID or your phone', onclick: () => passkeysDialog() }, 'passkeys'),
+    h('button', { class: 'linklike', title: 'Computers signed in with the stemma command', onclick: () => devicesDialog() }, 'devices'),
     h('button', { class: 'linklike', title: 'Change password', onclick: () => passwordDialog() }, user),
+    themeBtn,
     h('button', { class: 'button small', onclick: async () => {
       try { await post('/api/logout'); } catch { /* already out */ }
       signOut();
       location.hash = '#/login';
-    } }, 'Log out'));
+    } }, 'log out'));
+  // Marks the current section; called on every navigation.
+  bar.setCurrent = (view) => {
+    const key = view === 'project' ? 'projects' : view;
+    for (const [k, a] of Object.entries(links)) {
+      if (a) { if (k === key) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
+    }
+  };
+  return bar;
 }
 
 async function render() {
@@ -72,7 +95,8 @@ async function render() {
   stopWatching(); // a project page starts its own prefetching again; anything else needs none
   if (route.view === 'invite' || route.view === 'login') {
     const page = h('div');
-    const done = (r) => { user = r.user; role = r.role; location.hash = '#/'; };
+    // Signing in doesn't reload the page, so apply this user's theme and highlight now.
+    const done = (r) => { user = r.user; role = r.role; loadPrefs(); location.hash = '#/'; };
     if (route.view === 'invite') inviteView(page, route.token, done);
     else loginView(page, done);
     frame = null;
@@ -87,6 +111,7 @@ async function render() {
   const main = h('main', { class: 'content' });
   try {
     if (route.view === 'users') await usersView(main, user, render);
+    else if (route.view === 'settings') await settingsView(main, user);
     else if (route.view === 'project') await projectView(main, route.name, route.params, user);
     else await projectsView(main);
   } catch (err) {
@@ -101,6 +126,7 @@ async function render() {
     frame = { page, topbar: buildTopbar(), note };
     app.replaceChildren(frame.topbar, page);
   }
+  frame.topbar.setCurrent(route.view);
   frame.page.replaceChildren(...[frame.note, main].filter(Boolean));
   refreshDock();
 }

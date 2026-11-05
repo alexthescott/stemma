@@ -16,7 +16,7 @@ export async function openShareDialog(project, me) {
     h('h2', null, `Share ${project}`),
     h('p', { class: 'muted' }, 'Admins always have access. Everyone else sees only what is shared with them.'),
     body, error,
-    h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'Done'))));
+    h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();

@@ -12,7 +12,7 @@ export function openRemoveDialog({ project, line, path, isDir, canErase, onDone 
   const preview = h('div', { class: 'stack', hidden: true });
   const nameInput = h('input', { type: 'text', autocomplete: 'off', 'aria-label': 'Project name', placeholder: project });
   const nameRow = h('label', { hidden: true }, `Type \u201C${project}\u201D to confirm`, nameInput);
-  const submit = h('button', { type: 'submit', class: 'button primary' }, 'Remove');
+  const submit = h('button', { type: 'submit', class: 'button primary' }, 'remove');
   let planned = false; // the erase preview has loaded
 
   const refresh = () => {
@@ -79,7 +79,7 @@ export function openRemoveDialog({ project, line, path, isDir, canErase, onDone 
           h('br'), h('span', { class: 'muted' }, 'Rewrites this project\u2019s history so the files are gone from the node.'))),
       preview, nameRow, error,
       h('div', { class: 'row end' },
-        h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'Cancel'),
+        h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
         submit)));
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);

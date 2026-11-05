@@ -130,8 +130,8 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
   const zipBox = h('fieldset', { class: 'modes', hidden: true });
   const namesBox = h('fieldset', { class: 'modes', hidden: true });
   let phase = 'save'; // 'upload' = a lone .zip waiting for the go-ahead
-  const saveBtn = h('button', { type: 'button', class: 'button primary', disabled: true, onclick: () => (phase === 'upload' ? startUpload() : save()) }, 'Save version');
-  const cancelBtn = h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'Cancel');
+  const saveBtn = h('button', { type: 'button', class: 'button primary', disabled: true, onclick: () => (phase === 'upload' ? startUpload() : save()) }, 'save version');
+  const cancelBtn = h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel');
 
   const nameInput = h('input', { type: 'text', autocomplete: 'off', maxlength: 120, oninput: () => { nameTouched = true; } });
   const nameBox = h('label', { hidden: !creating }, 'Project name', nameInput);
@@ -140,8 +140,8 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
   const zone = h('div', { class: 'dropzone' },
     h('p', null, h('strong', null, 'Drop a folder, files or a .zip here')),
     h('div', { class: 'row' },
-      h('button', { type: 'button', class: 'button', onclick: () => pickFolder.click() }, 'Choose folder'),
-      h('button', { type: 'button', class: 'button', onclick: () => pickFiles.click() }, 'Choose files or .zip')),
+      h('button', { type: 'button', class: 'button', onclick: () => pickFolder.click() }, 'choose folder'),
+      h('button', { type: 'button', class: 'button', onclick: () => pickFiles.click() }, 'choose files or .zip')),
     pickFolder, pickFiles);
   zone.addEventListener('dragover', (e) => e.preventDefault());
   zone.addEventListener('drop', async (e) => {

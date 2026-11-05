@@ -74,7 +74,7 @@ export function waveformPlayer({ key, peaks = null, duration = 0, status = '' })
 
   const zoomIn = h('button', { type: 'button', class: 'button skip', 'aria-label': 'Zoom in', onclick: () => zoomCentered(2) }, '+');
   const zoomOut = h('button', { type: 'button', class: 'button skip', 'aria-label': 'Zoom out', onclick: () => zoomCentered(0.5) }, '−');
-  const zoomFit = h('button', { type: 'button', class: 'button skip', 'aria-label': 'Show the whole file', onclick: fit }, 'Fit');
+  const zoomFit = h('button', { type: 'button', class: 'button skip', 'aria-label': 'Show the whole file', onclick: fit }, 'fit');
   const zoomBox = h('div', { class: 'zoom' }, zoomOut, zoomIn, zoomFit);
 
   const controls = h('div', { class: 'player-controls', inert: !ready }, 
@@ -245,6 +245,7 @@ export function waveformPlayer({ key, peaks = null, duration = 0, status = '' })
   on(audio, 'timeupdate', draw);
   on(audio, 'loadedmetadata', draw);
   on(window, 'resize', draw);
+  on(window, 'stemma-theme', draw); // repaint in the new ink and highlight (see prefs.js)
   requestAnimationFrame(() => { attached = true; sync(); draw(); });
   return wrap;
 }

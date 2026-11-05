@@ -91,11 +91,11 @@ export async function projectView(root, name, params, me) {
   const banner = peerBanner({ project: name, detail, line, lineNames, me, onDone });
   clear(root);
   root.append(
-    windowBox(`Library \u25b8 ${name}`, header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge, syncBtn), 'head-win'),
+    windowBox(`library \u25b8 ${name}`, header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge, syncBtn), 'head-win'),
     ...(banner ? [banner] : []), // append(null) would print the text "null"
     h('div', { class: 'project-layout' },
       h('div', { class: 'main-col' }, ...browserWindows(name, tree, ref, params.path || '', snapParam, line, go, canEdit, removal, meta)),
-      windowBox(`History \u00b7 ${line}`, historyWindow({ name, line, log, headsAt, currentSnap, snapParam, go, canEdit, onMirror }), 'history')),
+      windowBox(`history \u00b7 ${line}`, historyWindow({ name, line, log, headsAt, currentSnap, snapParam, go, canEdit, onMirror }), 'history')),
   );
 }
 
@@ -108,7 +108,7 @@ function header(name, detail, line, lineNames, ref, currentSnap, go, onDone, can
   const forkedFrom = detail.forked_from;
   return h('div', { class: 'project-head' },
     h('div', null,
-      h('a', { href: '#/', class: 'crumb' }, 'Projects'), ' / ',
+      h('a', { href: '#/', class: 'crumb' }, 'projects'), ' / ',
       h('h1', { class: 'inline' }, name),
       detail.access === 'viewer' && h('span', { class: 'badge' }, 'view only'),
       forkedFrom && h('span', { class: 'badge fork' },
@@ -116,17 +116,17 @@ function header(name, detail, line, lineNames, ref, currentSnap, go, onDone, can
         forkedFrom.project ? h('a', { href: hashFor(forkedFrom.project, { snap: forkedFrom.snapshot }) }, forkedFrom.project) : 'unknown',
         ` @ ${shortId(forkedFrom.snapshot)}`)),
     h('div', { class: 'toolbar' },
-      h('label', { class: 'picker' }, 'Line ', picker),
-      canEdit && h('button', { class: 'button', onclick: () => openUploadDialog({ project: name, ...upload, onDone }) }, 'Upload new version'),
+      h('label', { class: 'picker' }, 'line ', picker),
+      canEdit && h('button', { class: 'button', onclick: () => openUploadDialog({ project: name, ...upload, onDone }) }, 'upload new version'),
       syncBtn,
       moreMenu([
-        currentSnap && { label: 'Download version as zip', href: urls.zip(name, currentSnap) },
-        canMerge && { label: 'Merge\u2026', onclick: () => openMergeDialog({ project: name, into: line, lines: lineNames, onDone }) },
-        detail.access === 'owner' && { label: 'Share', onclick: () => openShareDialog(name, me) },
-        detail.access === 'owner' && { label: 'Archive\u2026', onclick: () => archiveDialog(name) },
-        detail.access === 'owner' && { label: 'Delete permanently\u2026', danger: true, onclick: () => deleteDialog(name, detail) },
+        currentSnap && { label: 'download version as .zip', href: urls.zip(name, currentSnap) },
+        canMerge && { label: 'merge\u2026', onclick: () => openMergeDialog({ project: name, into: line, lines: lineNames, onDone }) },
+        detail.access === 'owner' && { label: 'share', onclick: () => openShareDialog(name, me) },
+        detail.access === 'owner' && { label: 'archive\u2026', onclick: () => archiveDialog(name) },
+        detail.access === 'owner' && { label: 'delete permanently\u2026', danger: true, onclick: () => deleteDialog(name, detail) },
       ]),
-      currentSnap && h('button', { class: 'button primary', onclick: () => forkDialog(name, currentSnap, line, canEdit) }, 'Fork from this version')));
+      currentSnap && h('button', { class: 'button primary', onclick: () => forkDialog(name, currentSnap, line, canEdit) }, 'fork from this version')));
 }
 
 // Rarely used actions live behind one "More" button so the header stays calm. Items that do not
@@ -134,7 +134,7 @@ function header(name, detail, line, lineNames, ref, currentSnap, go, onDone, can
 function moreMenu(items) {
   items = items.filter(Boolean);
   if (!items.length) return null;
-  const menu = h('details', { class: 'menu' }, h('summary', { class: 'button' }, 'More', h('span', { 'aria-hidden': 'true' }, ' \u25be')));
+  const menu = h('details', { class: 'menu' }, h('summary', { class: 'button' }, 'more', h('span', { 'aria-hidden': 'true' }, ' \u25be')));
   const close = () => menu.removeAttribute('open');
   const list = h('div', { class: 'menu-list' });
   items.forEach((it, i) => {
@@ -154,7 +154,7 @@ function moreMenu(items) {
 }
 
 function browserWindows(name, tree, ref, path, snapParam, line, go, canEdit, removal, meta) {
-  if (!tree) return [windowBox('Files', h('div', { class: 'empty' }, h('p', null, 'No versions yet.'), h('p', { class: 'muted' }, canEdit ? 'Drop a folder, files or a .zip anywhere on this page, or use "Upload new version". From a terminal: stemma snapshot <project> --dir <folder> -m "message"' : 'Nothing has been saved to this project yet.')))];
+  if (!tree) return [windowBox('files', h('div', { class: 'empty' }, h('p', null, 'No versions yet.'), h('p', { class: 'muted' }, canEdit ? 'Drop a folder, files or a .zip anywhere on this page, or use "upload new version". From a terminal: stemma snapshot <project> --dir <folder> -m "message"' : 'Nothing has been saved to this project yet.')))];
 
   const file = tree.entries.find((e) => e.path === path);
   const dir = file ? file.path.split('/').slice(0, -1).join('/') : path;
@@ -208,9 +208,9 @@ function browserWindows(name, tree, ref, path, snapParam, line, go, canEdit, rem
     const viewer = h('div', { class: 'viewer' });
     renderViewer(viewer, { project: name, ref: tree.snapshot, entry: file });
     viewer.append(fileMetaPanel(meta, file.file_hash));
-    wins.push(windowBox(`Now viewing \u00b7 ${file.path.split('/').pop()}`, viewer, 'viewer-win'));
+    wins.push(windowBox(`now viewing \u00b7 ${file.path.split('/').pop()}`, viewer, 'viewer-win'));
   }
-  wins.push(windowBox(`Files \u00b7 ${line}${snapParam ? ` @ ${shortId(tree.snapshot)}` : ''}`, out, 'files-win'));
+  wins.push(windowBox(`files \u00b7 ${line}${snapParam ? ` @ ${shortId(tree.snapshot)}` : ''}`, out, 'files-win'));
   return wins;
 }
 
@@ -282,7 +282,7 @@ function historyPanel(name, snapshots, headsAt, currentSnap, snapParam, go, canE
           s.parents.length === 1 && !lookup.has(s.parents[0]) && h('span', { class: 'badge' }, 'forked here')),
         h('div', { class: 'snap-actions' },
           h('button', { class: 'button small', onclick: () => go({ snap: s.id }) }, isCurrent && snapParam ? 'Viewing' : 'Browse'),
-          h('button', { class: 'button small', onclick: () => forkDialog(name, s.id, null, canEdit) }, 'Fork from this version'))));
+          h('button', { class: 'button small', onclick: () => forkDialog(name, s.id, null, canEdit) }, 'fork from this version'))));
   };
   // Versions made by `stemma watch` pile up; fold consecutive runs of them. A version that is
   // a line's head stays visible on its own, so nothing a person would look for is hidden.
@@ -311,7 +311,7 @@ function historyPanel(name, snapshots, headsAt, currentSnap, snapParam, go, canE
 // Archive: the gentle delete. Hides the project and makes it read-only; nothing is removed.
 function archiveDialog(name) {
   const error = h('p', { class: 'error', role: 'alert' });
-  const confirmBtn = h('button', { type: 'submit', class: 'button primary' }, 'Archive project');
+  const confirmBtn = h('button', { type: 'submit', class: 'button primary' }, 'archive project');
   const dialog = h('dialog', null,
     h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
       e.preventDefault();
@@ -330,7 +330,7 @@ function archiveDialog(name) {
       h('p', { class: 'muted' }, 'Folders on your computers that are linked to it are not touched. You can restore it from \u201CArchived\u201D on the project list at any time.'),
       error,
       h('div', { class: 'row end' },
-        h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'Cancel'),
+        h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
         confirmBtn)));
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);
@@ -342,7 +342,7 @@ function archiveDialog(name) {
 export function deleteDialog(name, detail, onDone = () => { location.hash = '#/'; }) {
   const input = h('input', { type: 'text', autocomplete: 'off', 'aria-label': 'Project name', placeholder: name });
   const error = h('p', { class: 'error', role: 'alert' });
-  const confirmBtn = h('button', { type: 'submit', class: 'button danger solid', disabled: true }, 'Delete permanently');
+  const confirmBtn = h('button', { type: 'submit', class: 'button danger solid', disabled: true }, 'delete permanently');
   input.addEventListener('input', () => { confirmBtn.disabled = input.value !== name; });
   const dialog = h('dialog', null,
     h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
@@ -365,7 +365,7 @@ export function deleteDialog(name, detail, onDone = () => { location.hash = '#/'
       h('label', null, `Type \u201C${name}\u201D to confirm`, input),
       error,
       h('div', { class: 'row end' },
-        h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'Cancel'),
+        h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
         confirmBtn)));
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);
@@ -406,8 +406,8 @@ function forkDialog(project, snapshotId, currentLine, canEdit) {
       h('label', null, 'Name', nameInput),
       error,
       h('div', { class: 'row end' },
-        h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'Cancel'),
-        h('button', { type: 'submit', class: 'button primary' }, 'Fork'))));
+        h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
+        h('button', { type: 'submit', class: 'button primary' }, 'fork'))));
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();

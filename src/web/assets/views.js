@@ -1,5 +1,5 @@
 // Login and project list views.
-import { h, clear, windowBox, fmtDate } from './dom.js';
+import { h, clear, windowBox, ditherBand, fmtDate } from './dom.js';
 import { get, post, login, urls, ApiError } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
 import { openUploadDialog, setUploadContext, collectPicked } from './upload.js';
@@ -9,7 +9,7 @@ export function loginView(root, onLoggedIn) {
   const error = h('p', { class: 'error', role: 'alert' });
   const name = h('input', { type: 'text', name: 'name', autocomplete: 'username', required: true, autofocus: true });
   const password = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
-  const submit = h('button', { class: 'button primary', type: 'submit' }, 'Log in');
+  const submit = h('button', { class: 'button primary', type: 'submit' }, 'log in');
   // Shown only once the server confirms a passkey relying party covers this host.
   const passkey = h('button', { class: 'button', type: 'button', hidden: true, onclick: async () => {
     error.textContent = '';
@@ -22,7 +22,7 @@ export function loginView(root, onLoggedIn) {
       }
       passkey.disabled = false;
     }
-  } }, 'Sign in with a passkey');
+  } }, 'use a passkey');
   const passkeyRow = h('div', { class: 'passkey-row', hidden: true },
     h('span', { class: 'or-line', 'aria-hidden': 'true' }, 'or'), passkey);
   if (passkeysSupported()) {
@@ -32,10 +32,9 @@ export function loginView(root, onLoggedIn) {
   }
   clear(root);
   root.append(h('main', { class: 'login' },
-    windowBox('Stemma \u00b7 Log in', [
-      h('img', { class: 'logo', src: '/favicon.svg', alt: '', width: 56, height: 56 }),
-      h('h1', null, 'Stemma'),
-      h('p', { class: 'tagline' }, 'Every version of your work, kept. Fork any of them and carry on.'),
+    windowBox('log in', [
+      h('h1', null, 'stemma'),
+      h('p', { class: 'tagline' }, 'every version of your work, kept. fork any of them and carry on.'),
       h('form', { class: 'stack', onsubmit: async (e) => {
         e.preventDefault();
         error.textContent = '';
@@ -48,12 +47,13 @@ export function loginView(root, onLoggedIn) {
           submit.disabled = false;
         }
       } },
-        h('label', null, 'Name', name),
-        h('label', null, 'Password', password),
+        h('label', null, '> name', name),
+        h('label', null, '> password', password),
         error,
         submit,
         passkeyRow)], 'login-card'),
-    h('p', { class: 'login-foot muted' }, 'Self-hosted \u00b7 your files stay on your own machine')));
+    ditherBand(25),
+    h('p', { class: 'login-foot muted' }, 'self-hosted \u00b7 your files stay on your own machine \u00b7 no telemetry, ever')));
 }
 
 // A stable colour per project name, so cards are recognisable at a glance.
@@ -66,8 +66,8 @@ function hueOf(name) {
 function card(p) {
   const main = p.lines.find((l) => l.name === 'main');
   const lines = `${p.lines.length} line${p.lines.length === 1 ? '' : 's'}`;
-  const art = h('span', { class: 'card-art', 'aria-hidden': 'true', 'data-art': String(hueOf(p.name) % 4) },
-    h('span', { class: 'art-mark' }, [...p.name][0]?.toUpperCase() || '?'));
+  // A 1-bit dithered plate, picked by name so each project keeps its own.
+  const art = h('span', { class: 'card-art', 'aria-hidden': 'true', 'data-art': String(hueOf(p.name) % 4) });
   return h('li', null, h('a', { class: 'card project-card', href: hashFor(p.name) },
     art,
     h('span', { class: 'card-body' },
@@ -92,18 +92,18 @@ export async function projectsView(root) {
   const hero = h('section', { class: 'hero-drop' },
     h('div', { class: 'hero-icon', 'aria-hidden': 'true' }, '\u2934'),
     h('div', { class: 'hero-text' },
-      h('h2', null, projects.length ? 'Start something new' : 'Drop a folder to begin'),
+      h('h2', null, projects.length ? 'start something new' : 'drop a folder to begin'),
       h('p', { class: 'muted' }, 'Drag a folder (a DAW session, an album, an art set) anywhere onto this page. It becomes a project with its first version.')),
     h('div', { class: 'row wrap' },
-      h('button', { class: 'button primary', onclick: () => pickFolder.click() }, 'Choose folder'),
-      h('button', { class: 'button', onclick: () => pickFiles.click() }, 'Files or .zip'),
-      h('button', { class: 'button', onclick: () => newProjectDialog() }, 'Empty project')),
+      h('button', { class: 'button primary', onclick: () => pickFolder.click() }, 'choose folder'),
+      h('button', { class: 'button', onclick: () => pickFiles.click() }, 'files or .zip'),
+      h('button', { class: 'button', onclick: () => newProjectDialog() }, 'empty project')),
     pickFolder, pickFiles);
 
   const list = h('ul', { class: 'project-list' }, projects.map(card));
   const { projects: archived } = await get('/api/archived-projects');
-  root.append(windowBox('Stemma \u00b7 Library', [
-    h('div', { class: 'page-head' }, h('h1', null, 'Stemma'),
+  root.append(windowBox('library', [
+    h('div', { class: 'page-head' }, h('h1', null, 'projects'),
       projects.length > 0 && h('span', { class: 'muted' }, `${projects.length} project${projects.length === 1 ? '' : 's'}`)),
     hero,
     projects.length ? list : null,
@@ -120,9 +120,9 @@ function archivedSection(archived, refresh) {
         e.target.disabled = true;
         try { await post(urls.restore(p.name)); refresh(); } catch (err) { e.target.disabled = false; alert(err instanceof ApiError ? err.message : 'Something went wrong'); }
       } }, 'Restore'),
-      h('button', { class: 'button small danger', onclick: () => deleteDialog(p.name, null, refresh) }, 'Delete permanently\u2026')));
+      h('button', { class: 'button small danger', onclick: () => deleteDialog(p.name, null, refresh) }, 'delete permanently\u2026')));
   return h('details', { class: 'archived' },
-    h('summary', null, `Archived (${archived.length})`),
+    h('summary', null, `archived (${archived.length})`),
     h('ul', { class: 'archived-list' }, archived.map(row)));
 }
 
@@ -137,10 +137,10 @@ function newProjectDialog() {
       location.hash = hashFor(input.value.trim());
     } catch (err) { error.textContent = err instanceof ApiError ? err.message : 'Something went wrong'; }
   } },
-    h('h2', null, 'New project'), h('label', null, 'Name', input), error,
+    h('h2', null, 'new project'), h('label', null, 'Name', input), error,
     h('div', { class: 'row end' },
-      h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'Cancel'),
-      h('button', { type: 'submit', class: 'button primary' }, 'Create'))));
+      h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
+      h('button', { type: 'submit', class: 'button primary' }, 'create'))));
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();

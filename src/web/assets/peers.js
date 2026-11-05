@@ -61,7 +61,7 @@ export async function syncNowButton(project, detail, onDone) {
   try { status = await get(urls.peerSync(project)); } catch { return null; }
   if (!status.available) return null;
   const note = h('span', { class: 'muted', role: 'status' });
-  const btn = h('button', { class: 'button', onclick: start }, 'Sync now');
+  const btn = h('button', { class: 'button', onclick: start }, 'sync now');
   async function poll() {
     for (let i = 0; i < 600; i++) {
       await new Promise((r) => setTimeout(r, 1500));

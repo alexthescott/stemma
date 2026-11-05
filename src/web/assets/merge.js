@@ -15,12 +15,12 @@ export function openMergeDialog({ project, into, lines, from: preselect, onDone 
   const result = h('div', { class: 'stack' });
   const error = h('p', { class: 'error', role: 'alert' });
   const note = h('textarea', { rows: 2, placeholder: 'Message (optional)', 'aria-label': 'Message', hidden: true });
-  const go = h('button', { type: 'button', class: 'button primary', disabled: true, onclick: () => submit() }, 'Merge');
+  const go = h('button', { type: 'button', class: 'button primary', disabled: true, onclick: () => submit() }, 'merge');
   const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' },
     h('h2', null, `Merge into “${into}”`),
     h('label', null, 'Bring in the work from', from),
     result, note, error,
-    h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'Cancel'), go)));
+    h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), go)));
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();

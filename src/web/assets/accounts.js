@@ -34,7 +34,7 @@ export async function inviteView(root, token, onDone) {
       h('label', null, 'Password (at least 8 characters)', pw),
       h('label', null, 'Repeat password', again),
       error,
-      h('button', { class: 'button primary', type: 'submit' }, 'Create account'))));
+      h('button', { class: 'button primary', type: 'submit' }, 'create account'))));
 }
 
 function linkBox(token) {
@@ -52,7 +52,7 @@ function showInvite(name, token) {
     h('h2', null, `Invite link for ${name}`),
     h('p', { class: 'muted' }, 'Send this to them privately. It works once and expires in 7 days. They choose their own password.'),
     linkBox(token),
-    h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'Done'))));
+    h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();
@@ -87,7 +87,7 @@ export async function usersView(root, me, rerender) {
   }
   root.append(
     h('div', { class: 'page-head' }, h('h1', null, 'People'),
-      h('button', { class: 'button primary', onclick: () => addDialog(rerender) }, 'Invite someone')),
+      h('button', { class: 'button primary', onclick: () => addDialog(rerender) }, 'invite someone')),
     h('p', { class: 'muted' }, 'Members only see projects that have been shared with them. Admins see everything and manage people.'),
     rows);
 }
@@ -105,13 +105,13 @@ function addDialog(rerender) {
       rerender();
     } catch (err) { error.textContent = message(err); }
   } },
-    h('h2', null, 'Invite someone'),
+    h('h2', null, 'invite someone'),
     h('label', null, 'Name (no spaces)', name),
     h('label', null, 'Role', role),
     error,
     h('div', { class: 'row end' },
-      h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'Cancel'),
-      h('button', { type: 'submit', class: 'button primary' }, 'Create invite'))));
+      h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
+      h('button', { type: 'submit', class: 'button primary' }, 'create invite'))));
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();
@@ -132,15 +132,15 @@ export function passwordDialog() {
       dialog.close();
     } catch (err) { error.textContent = message(err); }
   } },
-    h('h2', null, 'Change password'),
+    h('h2', null, 'change password'),
     h('p', { class: 'muted' }, 'Your other sessions are signed out.'),
     h('label', null, 'Current password', current),
     h('label', null, 'New password (at least 8 characters)', next),
     h('label', null, 'Repeat new password', again),
     error,
     h('div', { class: 'row end' },
-      h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'Cancel'),
-      h('button', { type: 'submit', class: 'button primary' }, 'Change password'))));
+      h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
+      h('button', { type: 'submit', class: 'button primary' }, 'change password'))));
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();
@@ -161,15 +161,15 @@ function deviceGuess() {
 export async function passkeysDialog() {
   const body = h('div', { class: 'stack' });
   const error = h('p', { class: 'error', role: 'alert' });
-  const addBtn = h('button', { class: 'button primary', onclick: () => add() }, 'Add a passkey');
+  const addBtn = h('button', { class: 'button primary', onclick: () => add() }, 'add a passkey');
   const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' },
-    h('h2', null, 'Passkeys'),
+    h('h2', null, 'passkeys'),
     h('p', { class: 'muted' }, 'Sign in with Touch ID, Face ID, Windows Hello or your phone instead of a password. Passkeys are tied to this site’s address.'),
     body,
     error,
     h('div', { class: 'row end' },
       passkeysSupported() ? addBtn : null,
-      h('button', { class: 'button', onclick: () => dialog.close() }, 'Done'))));
+      h('button', { class: 'button', onclick: () => dialog.close() }, 'done'))));
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();
@@ -215,11 +215,11 @@ export async function passkeysDialog() {
 export async function devicesDialog() {
   const body = h('div', { class: 'stack' });
   const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' },
-    h('h2', null, 'Signed-in devices'),
+    h('h2', null, 'signed-in devices'),
     h('p', { class: 'muted' }, 'Computers that sync with this server. To add one, run ',
       h('code', null, `stemma login ${location.origin}`), ' on it. Revoking signs that device out immediately.'),
     body,
-    h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'Done'))));
+    h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();

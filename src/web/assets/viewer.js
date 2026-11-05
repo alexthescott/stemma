@@ -33,7 +33,7 @@ export function renderViewer(container, { project, ref, entry }) {
     h('div', { class: 'viewer-head' },
       h('h2', null, name),
       h('div', { class: 'muted' }, `${fmtBytes(entry.size)} · ${shortId(entry.file_hash)}`),
-      h('a', { class: 'button primary', href: urls.file(project, ref, entry.path, true) }, 'Download')),
+      h('a', { class: 'button primary', href: urls.file(project, ref, entry.path, true) }, 'download')),
     body);
 
   const fileUrl = urls.file(project, ref, entry.path);

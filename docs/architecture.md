@@ -124,6 +124,19 @@ Keyed by `(file content hash, kind)`: `thumb256`, `thumb1024`, `waveform`, `audi
 recorded, never retried automatically; `?retry=1` forces it) or 404 (unsupported here). Two worker threads, queue depth 256, output published atomically.
 Waveform peaks are normalized so the loudest is 1.0. Browser-friendly audio (mp3/m4a/aac/ogg/opus) gets a waveform but no proxy.
 
+## Web UI look and preferences
+
+1-bit: two inks per theme (light `#f3f3ef`/`#0d0d0d`, dark `#0c0c0b`/`#ecebe4`) and one highlight color. Tone comes from
+16px Bayer dither tiles (`src/web/assets/dither/`, made by `tools/gen_dither.py`) used as CSS masks over the ink or highlight,
+so one tile serves every theme. Structure is ASCII: windows titled `┤ like this ├`, `[ bracketed ]` buttons. VT323 (OFL,
+bundled) for display type, the system monospace for everything else. Nothing is fetched from another origin.
+
+The highlight and theme are per user, on this node only (`user_prefs`, never synced; see `repo/prefs.rs`). A highlight is a
+preset or a custom `#rrggbb`. Each resolves to a fill, a text shade and an on-fill color per theme. Text shades are checked at
+4.5:1, and computed for custom colors. A color nearly matching either background is refused. `GET/POST /api/me/prefs` read and
+change them; the public `/theme.js`, loaded first in `<head>`, sets them on `<html>` before first paint (the CSP allows no
+inline script or style, but CSSOM property writes are fine). Signed out, it applies the defaults.
+
 ## Tests
 
 `cargo test` runs unit tests beside the code, `tests/cli.rs` (end-to-end CLI), and in-process HTTP tests of the whole server (`src/server/tests.rs`).

@@ -103,7 +103,7 @@ export function fileMetaPanel(meta, hash) {
 
   const list = h('ol', { class: 'notes' });
   const text = h('textarea', { rows: 2, maxlength: maxChars, placeholder: 'Add a note about this file…', 'aria-label': 'New note' });
-  const addBtn = h('button', { type: 'submit', class: 'button small primary' }, 'Add note');
+  const addBtn = h('button', { type: 'submit', class: 'button small primary' }, 'add note');
   const form = h('form', { class: 'note-form' }, text, h('div', { class: 'row end' }, addBtn));
   form.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -126,7 +126,7 @@ export function fileMetaPanel(meta, hash) {
     labelText.replaceChildren(...(current ? [swatch(current), ` ${current}`] : []));
     const notes = meta.notes(hash);
     list.replaceChildren(...notes.map((n) => {
-      const actions = (n.mine || isOwner) ? h('button', { type: 'button', class: 'linklike', 'aria-label': `Delete note by ${n.author}` }, 'Delete') : null;
+      const actions = (n.mine || isOwner) ? h('button', { type: 'button', class: 'linklike', 'aria-label': `Delete note by ${n.author}` }, 'delete') : null;
       actions?.addEventListener('click', () => attempt(actions, () => meta.deleteNote(hash, n.id)));
       return h('li', null,
         h('p', { class: 'note-text' }, n.text),
