@@ -3,7 +3,7 @@
 use super::{BlobStore, ObjectStat, Put, StoreError};
 use crate::model::Hash;
 use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -72,6 +72,24 @@ impl BlobStore for LooseFileStore {
             return Err(StoreError::Corrupt(*id));
         }
         Ok(bytes)
+    }
+
+    fn get_range(&self, id: &Hash, start: u64, end: u64) -> Result<Vec<u8>, StoreError> {
+        if self.verify_on_read {
+            // Verifying needs the whole chunk anyway.
+            let all = self.get(id)?;
+            let end = (end as usize).min(all.len());
+            return Ok(all[(start as usize).min(end)..end].to_vec());
+        }
+        let mut f = match fs::File::open(self.path_for(id)) {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(StoreError::Missing(*id)),
+            Err(e) => return Err(e.into()),
+        };
+        f.seek(SeekFrom::Start(start))?;
+        let mut out = Vec::new();
+        f.take(end.saturating_sub(start)).read_to_end(&mut out)?;
+        Ok(out)
     }
 
     fn put(&self, bytes: &[u8]) -> Result<Put, StoreError> {

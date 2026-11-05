@@ -61,6 +61,14 @@ pub struct ObjectStat {
 pub trait BlobStore: Send + Sync {
     fn has(&self, id: &Hash) -> Result<bool, StoreError>;
     fn get(&self, id: &Hash) -> Result<Vec<u8>, StoreError>;
+    /// Bytes `start..end` of an object (clamped to its length). Backends that can seek or
+    /// issue ranged requests should override this; the default reads the whole object.
+    fn get_range(&self, id: &Hash, start: u64, end: u64) -> Result<Vec<u8>, StoreError> {
+        let all = self.get(id)?;
+        let end = (end as usize).min(all.len());
+        let start = (start as usize).min(end);
+        Ok(all[start..end].to_vec())
+    }
     /// Stores `bytes` under `blake3(bytes)`. Idempotent: existing objects are skipped.
     fn put(&self, bytes: &[u8]) -> Result<Put, StoreError>;
     /// Returns whether an object was removed. Only gc may call this.

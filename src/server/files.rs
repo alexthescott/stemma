@@ -313,19 +313,17 @@ fn produce_chunks(
         if chunk_start > end {
             break;
         }
+        // Chunk sizes were checked by `chunk_source`; read just the slice this request needs.
+        let from = start.saturating_sub(chunk_start);
+        let to = (end + 1).min(chunk_end).saturating_sub(chunk_start);
         let bytes = state
             .blobs()
-            .get(id)
+            .get_range(id, from, to)
             .map_err(|e| io::Error::other(e.to_string()))?;
-        if bytes.len() as u64 != *size {
+        if bytes.len() as u64 != to - from {
             return Err(io::Error::other(format!("chunk {id} changed size on disk")));
         }
-        let from = start.saturating_sub(chunk_start) as usize;
-        let to = (end + 1).min(chunk_end).saturating_sub(chunk_start) as usize;
-        if tx
-            .blocking_send(Ok(Bytes::copy_from_slice(&bytes[from..to])))
-            .is_err()
-        {
+        if tx.blocking_send(Ok(Bytes::from(bytes))).is_err() {
             return Ok(()); // client went away
         }
     }

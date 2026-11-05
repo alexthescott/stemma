@@ -187,3 +187,28 @@ fn the_store_is_usable_as_a_shared_trait_object() {
         .unwrap();
     assert_eq!(got, b"hello");
 }
+
+#[test]
+fn get_range_reads_only_the_slice_and_clamps() {
+    let (_d, s) = store();
+    let data = pseudo_random(10_000, 7);
+    let id = s.put(&data).unwrap().id;
+    assert_eq!(s.get_range(&id, 100, 200).unwrap(), &data[100..200]);
+    assert_eq!(s.get_range(&id, 0, 10_000).unwrap(), data);
+    assert_eq!(s.get_range(&id, 9_990, 50_000).unwrap(), &data[9_990..]);
+    assert!(s.get_range(&id, 20_000, 30_000).unwrap().is_empty());
+    assert!(s.get_range(&id, 5, 5).unwrap().is_empty());
+    let missing = Hash::of(b"absent");
+    assert!(matches!(
+        s.get_range(&missing, 0, 1),
+        Err(StoreError::Missing(m)) if m == missing
+    ));
+
+    // With verify_on_read the whole chunk is hashed first, and the slice is the same.
+    let dir = TempDir::new().unwrap();
+    let v = LooseFileStore::new(dir.path().join("o"), dir.path().join("t"))
+        .unwrap()
+        .with_verify_on_read(true);
+    let vid = v.put(&data).unwrap().id;
+    assert_eq!(v.get_range(&vid, 100, 200).unwrap(), &data[100..200]);
+}
