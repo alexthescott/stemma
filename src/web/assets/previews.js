@@ -43,7 +43,11 @@ export async function loadThumbnail(img, url, onState) {
   onState?.('pending');
   const { state, res } = await fetchPreview(url);
   if (state === 'ready') {
-    img.src = URL.createObjectURL(await res.blob());
+    // Read the body fully so the browser's HTTP cache keeps it (ETag + max-age), then let the
+    // <img> load from that cache. No Blob in JS memory and no blob: URLs to leak or re-decode.
+    await res.arrayBuffer();
+    img.decoding = 'async';
+    img.src = url;
     onState?.('ready');
   } else {
     onState?.(state);

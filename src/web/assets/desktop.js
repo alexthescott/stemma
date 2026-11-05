@@ -71,6 +71,8 @@ export function fileDesktop(ctx) {
   let anchor = null; // where shift-click ranges start
   let current = null; // the item the keyboard is on
   let items = []; // [{ path, name, isDir, el, ... }] in display order
+  let byPath = new Map(); // path -> item, rebuilt with `items`
+  let painted = null; // what paintSelection last applied; null forces a full repaint (new elements)
   let renaming = null;
   let lastPointer = 'mouse';
   let typed = '';
@@ -173,6 +175,8 @@ export function fileDesktop(ctx) {
     if (dir !== ctx.dir) { ctx.dir = dir; if (!renaming) ctx.go(dir); }
 
     items = listing();
+    byPath = new Map(items.map((i) => [i.path, i]));
+    painted = null;
     for (const p of [...selected]) if (!items.some((i) => i.path === p)) selected.delete(p);
     surface.className = `surface as-${view}`;
     clear(surface);
@@ -204,14 +208,25 @@ export function fileDesktop(ctx) {
     return b;
   }
 
+  // Applies selection / cut / keyboard-focus state to the item elements. After the first paint
+  // only the items whose state changed are touched, so a click costs O(changed), not O(folder).
   function paintSelection() {
-    for (const it of items) {
+    const cutNow = clip && clip.mode === 'cut' && clip.project === project && clip.line === line ? new Set(clip.paths) : new Set();
+    const tabStop = current || items[0]?.path;
+    const apply = (it) => {
       const on = selected.has(it.path);
       it.el.classList.toggle('selected', on);
       it.el.setAttribute('aria-selected', String(on));
-      it.el.classList.toggle('cut', !!clip && clip.mode === 'cut' && clip.project === project && clip.line === line && clip.paths.includes(it.path));
-      it.el.tabIndex = current === it.path || (!current && it === items[0]) ? 0 : -1;
+      it.el.classList.toggle('cut', cutNow.has(it.path));
+      it.el.tabIndex = it.path === tabStop ? 0 : -1;
+    };
+    if (!painted) {
+      items.forEach(apply);
+    } else {
+      const touch = new Set([...painted.sel, ...selected, ...painted.cut, ...cutNow, painted.tabStop, tabStop]);
+      for (const p of touch) { const it = byPath.get(p); if (it) apply(it); }
     }
+    painted = { sel: new Set(selected), cut: cutNow, tabStop };
     const n = selected.size;
     count.textContent = n ? `${plural(n, 'item')} selected of ${items.length}` : plural(items.length, 'item');
   }
@@ -223,7 +238,7 @@ export function fileDesktop(ctx) {
     paintSelection();
     if (focus && current) itemOf(current)?.el.focus({ preventScroll: false });
   }
-  const itemOf = (path) => items.find((i) => i.path === path);
+  const itemOf = (path) => byPath.get(path);
   const selectedItems = () => items.filter((i) => selected.has(i.path));
 
   /** What a command applies to: the selection, minus anything inside another selected folder. */
