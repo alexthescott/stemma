@@ -109,6 +109,16 @@ fn normalize_patterns(raw: &[String]) -> Result<Vec<String>> {
     Ok(out.into_iter().collect())
 }
 
+/// The manifest's empty folders that a removal or purge of `patterns` leaves alone.
+fn surviving_dirs(manifest: &Manifest, patterns: &[String]) -> Vec<String> {
+    manifest
+        .dirs()
+        .iter()
+        .filter(|d| !is_match(d, patterns))
+        .cloned()
+        .collect()
+}
+
 fn is_match(path: &str, patterns: &[String]) -> bool {
     patterns.iter().any(|p| {
         path == p
@@ -192,12 +202,16 @@ impl Repo {
             .entries()
             .iter()
             .partition(|e| !is_match(&e.path, &patterns));
-        if gone.is_empty() {
+        let dirs_gone = manifest.dirs().iter().any(|d| is_match(d, &patterns));
+        if gone.is_empty() && !dirs_gone {
             return Err(RepoError::NotFound(
                 "nothing in the latest version matches those paths".into(),
             ));
         }
-        let new = Manifest::new(kept.into_iter().cloned().collect())?;
+        let new = Manifest::with_dirs(
+            kept.into_iter().cloned().collect(),
+            surviving_dirs(&manifest, &patterns),
+        )?;
         self.commit(project, line, &new, author, message)
     }
 
@@ -263,7 +277,10 @@ impl Repo {
                 .entries()
                 .iter()
                 .partition(|e| !is_match(&e.path, &patterns));
-            if !gone.is_empty() {
+            // An empty folder with a matching name counts too: it is part of what is erased.
+            let touched =
+                !gone.is_empty() || manifest.dirs().iter().any(|d| is_match(d, &patterns));
+            if touched {
                 plan.versions_containing += 1;
             }
             for e in &gone {
@@ -272,10 +289,13 @@ impl Repo {
                 matched_chunks.extend(e.chunks.iter().copied());
                 plan.matched_files.insert(e.file_hash);
             }
-            let new_manifest_id = if gone.is_empty() {
+            let new_manifest_id = if !touched {
                 info.snapshot.manifest_id
             } else {
-                let m = Manifest::new(kept.into_iter().cloned().collect())?;
+                let m = Manifest::with_dirs(
+                    kept.into_iter().cloned().collect(),
+                    surviving_dirs(&manifest, &patterns),
+                )?;
                 let bytes = m.encode();
                 let id = Hash::of(&bytes);
                 plan.new_manifests.insert(id, bytes);
@@ -289,7 +309,7 @@ impl Repo {
                     parents.push(np);
                 }
             }
-            if gone.is_empty() && parents == info.snapshot.parents {
+            if !touched && parents == info.snapshot.parents {
                 map.insert(*old, *old);
                 continue;
             }

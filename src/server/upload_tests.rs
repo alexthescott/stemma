@@ -1030,3 +1030,46 @@ async fn piece_endpoints_are_protected() {
         "nothing was written by the refused requests"
     );
 }
+
+fn album_with_folders(r: &mut Repo) {
+    let rec = crate::store::ingest_reader(r.blobs(), &b"song"[..]).unwrap();
+    let entry = crate::model::ManifestEntry {
+        path: "song.wav".into(),
+        size: rec.size,
+        executable: false,
+        file_hash: rec.file_hash,
+        chunks: rec.chunks,
+    };
+    let m = crate::model::Manifest::with_dirs(vec![entry], vec!["Bounces".into()]).unwrap();
+    let pid = r.create_project("album").unwrap();
+    r.commit(pid, crate::repo::MAIN_LINE, &m, "Alex", "first take")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_upload_keeps_the_empty_folders_unless_it_replaces_everything() {
+    let c = ctx(album_with_folders).await;
+    let dirs = |c: &Ctx| {
+        let (app, tok) = (c.e.app.clone(), c.tok.clone());
+        async move { get(&app, "/api/projects/album/tree", &tok).await.json()["dirs"].clone() }
+    };
+    assert_eq!(dirs(&c).await, json!(["Bounces"]));
+
+    let id = c.create("album").await;
+    c.put(&id, "new.txt", b"hello".to_vec()).await;
+    assert_eq!(c.commit(&id, "", "merge").await.status, StatusCode::OK);
+    assert_eq!(
+        dirs(&c).await,
+        json!(["Bounces"]),
+        "adding files keeps the folder"
+    );
+
+    let id = c.create("album").await;
+    c.put(&id, "only.txt", b"just this".to_vec()).await;
+    assert_eq!(c.commit(&id, "", "replace").await.status, StatusCode::OK);
+    assert_eq!(
+        dirs(&c).await,
+        json!([]),
+        "a full replacement is exactly what was uploaded"
+    );
+}

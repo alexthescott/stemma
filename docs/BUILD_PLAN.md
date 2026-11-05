@@ -301,6 +301,16 @@ Goal: a small, unobtrusive app that shows what is backed up, out of date, or nee
 - [x] UI: marks in the file list, favorite/label/notes panel under the viewer
 - [ ] Still to check by eye in a browser (API and assets smoke-tested on a real server only)
 
+## Part H: File desktop (owner-decided 2026-11-04)
+
+- [x] Manifest `dirs` (empty folders), omitted when empty so every existing id is unchanged; golden test; documented in `encoding.md`
+- [x] `dirs` carried through checkout, zip, merge (three-way), purge/remove and uploads (merge mode keeps them, replace drops them)
+- [x] `repo::edit`: mkdir/move/copy/delete/write applied to a manifest (never overwrites, no folder into itself, NFC + Windows/case rules)
+- [x] `POST /api/projects/{p}/edit`: one version per batch, stale base is `409`, editors may start their own line, text up to 8 MiB
+- [x] UI: icon/list desktop, selection (click, range, toggle, rubber band, keys), right-click menu, drag to move/copy, inline rename,
+      pending-changes bar, get info, move-to dialog, in-browser text editor
+- [x] Driven end to end in a real browser (headless Edge): menus, rename, drag, text edit, save, conflict, read-only, dark and phone widths
+
 ---
 
 ## Verification

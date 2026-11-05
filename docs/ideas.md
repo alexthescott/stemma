@@ -2,7 +2,7 @@
 
 * Resumable uploads and skipping unchanged files client-side (needs a hash exchange before sending bytes).
 * Upload progress that survives a page reload; per-file retry in the upload dialog.
-* Preserve empty directories (an optional manifest field).
+* Record empty directories when ingesting a folder or syncing (the manifest has `dirs` now, and the web UI uses it; `stemma snapshot`, the sync client and `sync --down` still skip them).
 * An option to *store with a mapped name* for Windows-invalid names instead of rejecting the folder (needs a format decision).
 * Windows long-path (`\\?\`) handling in ingest and checkout.
 * Per-DAW "collect all and save" helpers and path-rewrite adapters (CLAUDE.md §9).
@@ -31,3 +31,12 @@ loop and a notification call (Linux tray support varies by desktop, so check App
   user's other nodes would need per-user identity across nodes (Phase 2 signing keys) first.
 * Web UI: the remaining sentence-case strings set at runtime (progress and status text, dialog prose) could
   move to the lowercase voice the buttons and titles now use.
+
+## Left over from the file desktop (see docs/architecture.md "Desktop-style edits")
+* Stage a rename or move for a *file you are viewing* without losing playback; the viewer reloads when its file changes.
+* Select-and-drag across folders in the list view's column headers; a tree pane for jumping around very deep projects.
+* Edit from an old version (would start a new line from it); merge-aware pending changes instead of "the line moved, discard".
+* Undo/redo stack with redo; keyboard shortcuts for new folder (browsers reserve Cmd+Shift+N).
+* Compare a text file's pending edit with the saved one (a diff).
+* Upload into a folder of a lone `.zip` (today a zip always unpacks at the top level; individual files and folders go where you drop them).
+* Folder download as .zip from the context menu (the zip endpoint is whole-version only).

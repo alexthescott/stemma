@@ -1,16 +1,17 @@
 // Project page: file browser / viewer for one version, line picker, history, forks.
 import { h, clear, fmtBytes, fmtDate, shortId, windowBox } from './dom.js';
 import { get, post, del, urls, deleteProjectUrl, ApiError } from './api.js';
-import { icon, renderViewer } from './viewer.js';
-import { loadThumbnail } from './previews.js';
-import { openUploadDialog, setUploadContext } from './upload.js';
+import { renderViewer } from './viewer.js';
+import { openUploadDialog, setUploadContext, collectDropped } from './upload.js';
 import { openShareDialog } from './share.js';
 import { openMergeDialog } from './merge.js';
 import { graphPanel } from './graph.js';
 import { openRemoveDialog } from './remove.js';
-import { watchAudioRows } from './waveprefetch.js';
 import { peerBanner, remoteOf, syncNowButton } from './peers.js';
-import { loadFileMeta, fileMarks, fileMetaPanel } from './filemeta.js';
+import { loadFileMeta, fileMetaPanel } from './filemeta.js';
+import { fileDesktop } from './desktop.js';
+import { buildTree, applyAll, pendingFor, parentOf } from './editmodel.js';
+import { renderMarkdown } from './markdown.js';
 
 export function hashFor(project, { line, snap, path } = {}) {
   const p = new URLSearchParams();
@@ -21,29 +22,6 @@ export function hashFor(project, { line, snap, path } = {}) {
   return `#/p/${encodeURIComponent(project)}${qs ? `?${qs}` : ''}`;
 }
 
-function listDir(entries, dir) {
-  const prefix = dir ? `${dir}/` : '';
-  const dirs = new Map();
-  const files = [];
-  for (const e of entries) {
-    if (!e.path.startsWith(prefix)) continue;
-    const rest = e.path.slice(prefix.length);
-    const slash = rest.indexOf('/');
-    if (slash === -1) files.push(e);
-    else {
-      const name = rest.slice(0, slash);
-      const d = dirs.get(name) || { name, count: 0, size: 0 };
-      d.count++; d.size += e.size;
-      dirs.set(name, d);
-    }
-  }
-  const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
-  return {
-    dirs: [...dirs.values()].sort(byName),
-    files: files.map((f) => ({ ...f, name: f.path.slice(prefix.length) })).sort(byName),
-  };
-}
-
 export async function projectView(root, name, params, me) {
   const detail = await get(urls.detail(name));
   const lineNames = detail.lines.map((l) => l.name);
@@ -51,7 +29,7 @@ export async function projectView(root, name, params, me) {
   const head = detail.lines.find((l) => l.name === line)?.head;
   const snapParam = params.snap || '';
   const ref = snapParam || line;
-  const [log, tree, meta] = await Promise.all([
+  const [log, loadedTree, meta] = await Promise.all([
     get(urls.log(name, line)),
     head || snapParam ? get(urls.tree(name, ref)) : Promise.resolve(null),
     loadFileMeta(name),
@@ -63,7 +41,7 @@ export async function projectView(root, name, params, me) {
     if (!headsAt.has(l.head)) headsAt.set(l.head, []);
     headsAt.get(l.head).push(l.name);
   }
-  const currentSnap = tree?.snapshot;
+  const currentSnap = loadedTree?.snapshot;
   const go = (next) => { location.hash = hashFor(name, { line, ...next }); };
 
   const onDone = (toLine) => {
@@ -87,6 +65,17 @@ export async function projectView(root, name, params, me) {
     && (detail.access === 'owner' || (detail.access === 'editor' && line === me));
   const removal = canRemove ? { project: name, line, canErase: detail.access === 'owner', onDone } : null;
 
+  // Where desktop-style changes (new folder, rename, move, text edits...) get saved. They become one
+  // new version on a line you may write to; anywhere else the files are read-only, and we say why.
+  let edit = null;
+  let readOnlyWhy = '';
+  if (!canEdit) readOnlyWhy = 'You have view-only access to this project.';
+  else if (snapParam) readOnlyWhy = 'This is an older version. Open the latest version of the line to make changes.';
+  else if (ownLine && lineNames.includes(me) && line !== me) readOnlyWhy = `To change files, switch to your own line \u201C${me}\u201D.`;
+  else if (ownLine) edit = { line: me, createFrom: line };
+  else edit = { line, createFrom: null };
+  const tree = loadedTree || (edit && !head ? { snapshot: '', entries: [], dirs: [] } : null);
+
   const syncBtn = await syncNowButton(name, detail, () => onDone());
   const banner = peerBanner({ project: name, detail, line, lineNames, me, onDone });
   clear(root);
@@ -94,7 +83,9 @@ export async function projectView(root, name, params, me) {
     windowBox(`library \u25b8 ${name}`, header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge, syncBtn), 'head-win'),
     ...(banner ? [banner] : []), // append(null) would print the text "null"
     h('div', { class: 'project-layout' },
-      h('div', { class: 'main-col' }, ...browserWindows(name, tree, ref, params.path || '', snapParam, line, go, canEdit, removal, meta)),
+      h('div', { class: 'main-col' }, ...browserWindows({
+        name, tree, line, snapParam, go, canEdit, edit, readOnlyWhy, upload, removal, meta, onDone, path: params.path || '',
+      })),
       windowBox(`history \u00b7 ${line}`, historyWindow({ name, line, log, headsAt, currentSnap, snapParam, go, canEdit, onMirror }), 'history')),
   );
 }
@@ -153,79 +144,91 @@ function moreMenu(items) {
   return menu;
 }
 
-function browserWindows(name, tree, ref, path, snapParam, line, go, canEdit, removal, meta) {
+// The text of a file that exists only in the pending changes (new, or edited and not saved yet).
+function pendingTextView(container, f) {
+  const name = f.path.split('/').pop();
+  const isMd = /\.(md|markdown)$/i.test(name);
+  container.append(
+    h('div', { class: 'viewer-head' }, h('h2', null, name), h('div', { class: 'muted' }, `${fmtBytes(f.size)} · not saved yet`)),
+    h('div', { class: 'viewer-body' }, f.content === ''
+      ? h('p', { class: 'muted' }, 'Empty so far. Use “edit text” to write something.')
+      : (isMd ? renderMarkdown(f.content) : h('pre', { class: 'text-preview' }, f.content))));
+}
+
+function browserWindows(c) {
+  const { name, tree, line, snapParam, go, canEdit, edit, readOnlyWhy, upload, removal, meta, onDone, path } = c;
   if (!tree) return [windowBox('files', h('div', { class: 'empty' }, h('p', null, 'No versions yet.'), h('p', { class: 'muted' }, canEdit ? 'Drop a folder, files or a .zip anywhere on this page, or use "upload new version". From a terminal: stemma snapshot <project> --dir <folder> -m "message"' : 'Nothing has been saved to this project yet.')))];
 
-  const file = tree.entries.find((e) => e.path === path);
-  const dir = file ? file.path.split('/').slice(0, -1).join('/') : path;
+  const base = buildTree(tree.entries, tree.dirs || []);
+  const baseDirs = base.allDirs();
+  // Pending changes belong to one version of one line; a newer version means starting fresh.
+  const pending = pendingFor(`${name}\u0000${edit ? edit.line : line}\u0000${tree.snapshot}`);
+  let staged = base;
+  try { staged = applyAll(base, pending.ops); } catch { pending.set([]); }
+
+  const file = staged.files.get(path);
+  let dir = file ? parentOf(path) : path;
+  while (dir && !staged.isDir(dir)) dir = parentOf(dir);
   const snap = snapParam;
-  const nav = (p) => { location.hash = hashFor(name, { line, snap, path: p }); };
+  const hrefFor = (p) => hashFor(name, { line, snap, path: p });
+  const navTo = (p) => { location.hash = hrefFor(p); };
 
-  const crumbs = h('nav', { class: 'crumbs' }, h('a', { href: hashFor(name, { line, snap }) }, 'root'));
-  let acc = '';
-  for (const part of dir ? dir.split('/') : []) {
-    acc = acc ? `${acc}/${part}` : part;
-    const target = acc;
-    crumbs.append(' / ', h('a', { href: hashFor(name, { line, snap, path: target }) }, part));
-  }
+  // Saving goes to the line the changes were made for; stay in the same folder afterwards.
+  const saved = (toLine) => {
+    const target = hashFor(name, { line: toLine || line, path: desk.currentDir() });
+    if (location.hash === target) window.dispatchEvent(new HashChangeEvent('hashchange'));
+    else location.hash = target;
+  };
 
-  const out = [crumbs];
-  // Remove the folder you are in, or the file you are looking at (never the root).
-  const target = file ? file.path : dir;
-  if (removal && target) {
-    out.push(h('div', { class: 'row end' },
-      h('button', { class: 'button small danger', onclick: () => openRemoveDialog({ ...removal, path: target, isDir: !file }) },
-        file ? 'remove this file\u2026' : 'remove this folder\u2026')));
-  }
-  if (snapParam) out.push(h('p', { class: 'badge note' }, `Viewing snapshot ${shortId(tree.snapshot)}`, ' ', h('a', { href: hashFor(name, { line }) }, 'back to latest on this line')));
+  const uploadInto = async (into, dataTransfer) => {
+    if (pending.ops.length && !confirm('Uploading saves a new version straight away. Save or discard your pending changes first, or they will be lost. Upload anyway?')) return;
+    const items = dataTransfer ? await collectDropped(dataTransfer) : [];
+    openUploadDialog({ project: name, ...upload, onDone, items, into });
+  };
 
-  const { dirs, files } = listDir(tree.entries, dir);
-  const grid = h('ul', { class: 'file-list' });
-  for (const d of dirs) {
-    grid.append(h('li', null, h('a', { class: 'file-item', href: hashFor(name, { line, snap, path: dir ? `${dir}/${d.name}` : d.name }) },
-      h('span', { class: 'thumb' }, icon('dir')),
-      h('span', { class: 'fname' }, d.name),
-      h('span', { class: 'muted' }, `${d.count} file${d.count === 1 ? '' : 's'} · ${fmtBytes(d.size)}`))));
-  }
-  const audioRows = [];
-  for (const f of files) {
-    const thumb = h('span', { class: 'thumb' }, icon(f.kind));
-    const li = h('li', null, h('a', { class: `file-item${f.path === path ? ' selected' : ''}`, href: hashFor(name, { line, snap, path: f.path }) },
-      thumb, h('span', { class: 'fname' }, f.name, fileMarks(meta, f.file_hash)), h('span', { class: 'muted' }, fmtBytes(f.size))));
-    grid.append(li);
-    if (f.kind === 'image') lazyThumbnail(thumb, urls.preview(name, tree.snapshot, f.path, 'thumb256'), f.kind);
-    if (f.kind === 'audio') {
-      audioRows.push({ el: li, key: f.file_hash, url: urls.preview(name, tree.snapshot, f.path, 'waveform') });
+  const viewer = h('div', { class: 'viewer' });
+  let viewedSig = null;
+  const drawViewer = (tr) => {
+    const f = tr.files.get(path);
+    if (!f) return;
+    const sig = JSON.stringify([f.path, f.origin, f.size, f.content]);
+    if (sig === viewedSig) return;
+    viewedSig = sig;
+    clear(viewer);
+    if (f.content != null) pendingTextView(viewer, f);
+    else {
+      renderViewer(viewer, { project: name, ref: tree.snapshot, entry: { ...f, path: f.origin, displayName: f.path } });
+      viewer.append(fileMetaPanel(meta, f.file_hash));
     }
-  }
-  // Waveforms for the audio rows near the screen are fetched ahead of a click (and dropped as you scroll away).
-  watchAudioRows(audioRows);
-  out.push(grid);
-  if (!dirs.length && !files.length) out.push(h('p', { class: 'muted' }, 'This folder is empty.'));
+    if (desk.canEditText(f)) {
+      const head = viewer.querySelector('.viewer-head');
+      head?.append(h('button', { type: 'button', class: 'button', onclick: () => desk.editText(f.path) }, 'edit text'));
+    }
+  };
+
+  const desk = fileDesktop({
+    project: name, line, ref: tree.snapshot, base, baseDirs, pending, dir, viewed: file ? path : '',
+    hrefFor, go: navTo, edit: edit ? { ...edit, base: tree.snapshot, saved } : null, readOnlyWhy,
+    meta, eraseFrom: removal && removal.canErase ? (p, isDir) => openRemoveDialog({ ...removal, path: p, isDir }) : null,
+    upload: canEdit ? uploadInto : null,
+    viewChanged: (tr) => {
+      if (file && !tr.files.has(path)) { navTo(desk.currentDir()); return; }
+      if (file) drawViewer(tr);
+    },
+  });
+
+  const out = [];
+  if (snapParam) out.push(h('p', { class: 'badge note' }, `Viewing snapshot ${tree.snapshot.slice(0, 8)}`, ' ', h('a', { href: hashFor(name, { line }) }, 'back to latest on this line')));
+  if (!tree.snapshot) out.push(h('p', { class: 'muted' }, 'Nothing has been saved to this line yet. Make a folder or a text file here, or upload files.'));
+  out.push(desk.el);
 
   const wins = [];
   if (file) {
-    const viewer = h('div', { class: 'viewer' });
-    renderViewer(viewer, { project: name, ref: tree.snapshot, entry: file });
-    viewer.append(fileMetaPanel(meta, file.file_hash));
-    wins.push(windowBox(`now viewing \u00b7 ${file.path.split('/').pop()}`, viewer, 'viewer-win'));
+    drawViewer(staged);
+    wins.push(windowBox(`now viewing · ${file.path.split('/').pop()}`, viewer, 'viewer-win'));
   }
-  wins.push(windowBox(`files \u00b7 ${line}${snapParam ? ` @ ${shortId(tree.snapshot)}` : ''}`, out, 'files-win'));
+  wins.push(windowBox(`files · ${line}${snapParam ? ` @ ${tree.snapshot.slice(0, 8)}` : ''}`, out, 'files-win'));
   return wins;
-}
-
-function lazyThumbnail(thumb, url, kind) {
-  const observer = new IntersectionObserver((items) => {
-    if (!items.some((i) => i.isIntersecting)) return;
-    observer.disconnect();
-    const img = h('img', { alt: '', class: 'thumb-img' });
-    loadThumbnail(img, url, (state) => {
-      if (state === 'ready') { clear(thumb); thumb.append(img); }
-      else if (state === 'pending') thumb.classList.add('pending');
-      else { thumb.classList.remove('pending'); if (state === 'failed') thumb.classList.add('failed'); }
-    });
-  });
-  observer.observe(thumb);
 }
 
 const AUTO_PREFIX = 'auto: ';

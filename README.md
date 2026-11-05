@@ -63,7 +63,35 @@ creates a fresh store on the boot volume. Only `stemma init` creates one.
   every platform: case-only collisions (`Kick.wav` vs `kick.wav`), Windows-reserved names (`CON`, `NUL`, ...),
   trailing dots/spaces, `<>:"|?*`, control characters, or non-UTF-8 names. The error lists every
   offender. Rename them, or ignore them on purpose.
-* Empty directories are not preserved (the manifest lists files).
+* Empty directories are not picked up from a folder on disk (`stemma snapshot`, sync). Folders made in the web UI
+  are kept, even while empty (see below).
+
+## Working with files in the browser (like a desktop)
+
+The files of a version are laid out like a desktop: **icons** or a **list**, sorted by name, size or kind.
+
+![The files of a version as icons](docs/screenshots/files-desktop.png)
+
+* **Click** to select, **double-click** (or Enter) to open, **Shift/Ctrl/⌘-click** and **drag a box** to select several,
+  arrow keys and type-ahead to move. On a phone, tap opens and a long press (or the ⋯ button) is the right-click.
+* **Right-click** for the menu: open, edit text, download, favorite and label, rename (F2), duplicate (⌘D),
+  cut/copy/paste (⌘X/⌘C/⌘V), move to…, delete, get info (⌘I). Right-click the empty space for **new folder**, **new text file**,
+  upload here, paste, select all and the view and sort options.
+* **Drag** an item onto a folder (or onto a folder name in the path above) to move it; hold Option/Alt to copy.
+  Drop files from your computer onto a folder to upload into it.
+* **New text file** and **edit text** let you write notes or edit a text/markdown file in the browser (up to 1 MB per file).
+
+![The right-click menu](docs/screenshots/files-menu.png)
+
+None of this touches the store as you go. Every change collects in a **pending changes** bar (new items are marked **+**,
+edited **~**, moved or renamed **→**), and **save version** turns them all into **one new version**; undo (⌘Z) or discard
+whenever you like. Nothing is copied: renaming, moving and copying only change the version's file list, and a copy shares its
+data with the original. If the line moved on while you were arranging, nothing is saved over the newer work.
+
+![Pending changes, ready to save](docs/screenshots/files-pending.png)
+
+You can only change the latest version of a line you may write to (editors work on a line of their own; an old version, a copy of
+a line from another node and view-only access are read-only, and the page says why). Old versions always keep what you deleted.
 
 ## Uploading from the browser
 
@@ -184,7 +212,7 @@ stemma unlink MYMusic                                              # stop syncin
   `--force`; a file that changes while it is being sent aborts that round; and if the line was changed on the server since your
   last sync, your work is saved on a new line (`...-diverged-<id>`) instead of overwriting theirs.
 * Skipped with a warning (never renamed): symlinks, names Windows can't have, non-UTF-8 names. Junk (`.DS_Store`, `Backup/`, ...)
-  is ignored. Empty folders aren't recorded yet.
+  is ignored. Empty folders on disk aren't recorded yet (folders made in the web UI are).
 * **Getting changes back down:** `stemma sync --down` brings a folder up to the latest of its line, for example on a second
   computer that shares it (`stemma link PROJECT --dir ... --line <the shared line>`). It only ever applies onto a folder with
   **no unsynced changes**; otherwise it touches nothing and tells you what is different. Run `stemma sync` first to save your

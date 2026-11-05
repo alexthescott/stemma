@@ -8,6 +8,7 @@ mod backup;
 mod checkout;
 mod datadir;
 mod delete;
+pub(crate) mod edit;
 mod filemeta;
 mod gc;
 pub(crate) mod merge;
@@ -30,9 +31,16 @@ pub use checkout::checkout;
 pub use datadir::{resolve_data_dir, DataDir, StoreConfig, DATA_DIR_ENV};
 #[allow(unused_imports)] // used by the CLI and server
 pub use delete::DeletePlan;
+#[allow(unused_imports)] // used by the server
+pub use edit::{
+    apply as apply_edits, describe as describe_edits, Op as EditOp, StoredFile,
+    MAX_OPS as MAX_EDIT_OPS,
+};
 #[allow(unused_imports)] // used by the server and the peer pull
 pub use filemeta::{Label, MetaMerge, MetaSet, MetaView, Note, LABEL_COLORS, MAX_NOTE_CHARS};
 pub use gc::{gc_execute, gc_plan};
+#[allow(unused_imports)]
+pub use merge::fit_dirs;
 #[allow(unused_imports)] // merge types are used by the server and tests
 pub use merge::{
     conflict_copy_name, three_way, AutoChange, AutoKind, Conflict, MergeOutcome, MergePreview,

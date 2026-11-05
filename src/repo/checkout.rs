@@ -71,6 +71,9 @@ pub fn checkout(repo: &Repo, snapshot: &Hash, dest: &Path) -> Result<CheckoutRep
     }
 
     let mut report = CheckoutReport { files: 0, bytes: 0 };
+    for dir in manifest.dirs() {
+        fs::create_dir_all(safe_join(dest, dir)?).map_err(store_io)?;
+    }
     for entry in manifest.entries() {
         let target = safe_join(dest, &entry.path)?;
         if let Some(parent) = target.parent() {

@@ -441,7 +441,9 @@ pub async fn tree(
             })
         })
         .collect();
-    Ok(Json(json!({ "snapshot": hex(&snap), "entries": entries })))
+    Ok(Json(
+        json!({ "snapshot": hex(&snap), "entries": entries, "dirs": manifest.dirs() }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -560,6 +562,10 @@ fn write_zip(state: &AppState, manifest: &Arc<Manifest>, out: ChannelWriter) -> 
     use zip::write::SimpleFileOptions;
     use zip::{CompressionMethod, ZipWriter};
     let mut zw = ZipWriter::new_stream(out);
+    for dir in manifest.dirs() {
+        zw.add_directory(format!("{dir}/"), SimpleFileOptions::default())
+            .map_err(io::Error::other)?;
+    }
     for e in manifest.entries() {
         // Media is already compressed; storing keeps this fast and streamable.
         let opts = SimpleFileOptions::default()

@@ -27,7 +27,7 @@ export function icon(entryOrKind) {
 export function renderViewer(container, { project, ref, entry }) {
   const seq = ++viewSeq;
   clear(container);
-  const name = entry.path.split('/').pop();
+  const name = (entry.displayName || entry.path).split('/').pop();
   const body = h('div', { class: 'viewer-body' });
   container.append(
     h('div', { class: 'viewer-head' },

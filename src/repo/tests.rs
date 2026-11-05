@@ -2170,3 +2170,69 @@ fn project_log_is_the_whole_graph_children_before_parents() {
     let q = r.create_project("empty").unwrap();
     assert!(r.project_log(q).unwrap().is_empty());
 }
+
+// ---- empty folders (manifest `dirs`) ----
+
+fn manifest_with_dirs(repo: &Repo, files: &[(&str, &[u8])], dirs: &[&str]) -> Manifest {
+    let base = manifest(repo, files);
+    Manifest::with_dirs(
+        base.entries().to_vec(),
+        dirs.iter().map(|d| (*d).to_owned()).collect(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn checkout_recreates_empty_folders() {
+    let (d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    let m = manifest_with_dirs(&r, &[("a.txt", b"x")], &["Bounces", "Takes/Old"]);
+    let snap = r.commit(p, MAIN_LINE, &m, "Alex", "with folders").unwrap();
+    let out = d.path().join("out");
+    crate::repo::checkout(&r, &snap, &out).unwrap();
+    assert!(out.join("a.txt").is_file());
+    assert!(out.join("Bounces").is_dir());
+    assert!(out.join("Takes/Old").is_dir());
+    assert_eq!(std::fs::read_dir(out.join("Bounces")).unwrap().count(), 0);
+}
+
+#[test]
+fn removing_and_purging_paths_keeps_other_empty_folders() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    let m = manifest_with_dirs(
+        &r,
+        &[("a.txt", b"x"), ("b.txt", b"y")],
+        &["Bounces", "Gone/Sub"],
+    );
+    r.commit(p, MAIN_LINE, &m, "Alex", "v1").unwrap();
+    let v2 = r
+        .remove_paths(p, MAIN_LINE, &["b.txt".into()], "Alex", "rm b")
+        .unwrap();
+    assert_eq!(r.manifest_of(&v2).unwrap().dirs(), ["Bounces", "Gone/Sub"]);
+    // Removing a folder takes its empty sub-folders with it, and leaves the rest alone.
+    let v3 = r
+        .remove_paths(p, MAIN_LINE, &["Gone".into()], "Alex", "rm Gone")
+        .unwrap();
+    assert_eq!(r.manifest_of(&v3).unwrap().dirs(), ["Bounces"]);
+}
+
+#[test]
+fn merge_keeps_folders_either_side_added_unless_the_other_deleted_them() {
+    let (_d, r) = repo();
+    let base = manifest_with_dirs(&r, &[("a.txt", b"x")], &["Old", "Both"]);
+    let ours = manifest_with_dirs(&r, &[("a.txt", b"x")], &["Old", "Both", "OursNew"]);
+    let theirs = manifest_with_dirs(&r, &[("a.txt", b"x")], &["Both", "TheirsNew"]);
+    let m = three_way(Some(&base), &ours, &theirs);
+    // "Old" was deleted by them (we left it alone), so it goes; both new ones stay.
+    assert_eq!(m.dirs, ["Both", "OursNew", "TheirsNew"]);
+    // A folder that now has a file in it, or is a file's name, is no longer a separate folder.
+    let files = vec![ManifestEntry {
+        path: "OursNew".into(),
+        ..base.entries()[0].clone()
+    }];
+    assert_eq!(
+        crate::repo::fit_dirs(vec!["OursNew".into(), "Fine".into()], &files),
+        ["Fine"]
+    );
+}

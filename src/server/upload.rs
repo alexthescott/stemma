@@ -283,6 +283,8 @@ impl Diff {
 
 struct Plan {
     entries: Vec<ManifestEntry>,
+    /// Empty folders carried over from the version this upload is added to.
+    dirs: Vec<String>,
     diff: Diff,
     problems: Vec<String>,
 }
@@ -325,8 +327,13 @@ fn plan(base: Option<&Manifest>, up: &Upload, mode: Mode) -> Plan {
     let all_paths: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
     let mut problems = up.problems.clone();
     problems.extend(validate_paths(&all_paths).iter().map(ToString::to_string));
+    let dirs = match (mode, base) {
+        (Mode::Merge, Some(b)) => crate::repo::fit_dirs(b.dirs().to_vec(), &entries),
+        _ => Vec::new(),
+    };
     Plan {
         entries,
+        dirs,
         diff,
         problems,
     }
@@ -953,7 +960,7 @@ pub async fn commit(
             } else {
                 message
             };
-            let manifest = Manifest::new(p.entries).map_err(RepoError::from)?;
+            let manifest = Manifest::with_dirs(p.entries, p.dirs).map_err(RepoError::from)?;
             let snapshot = r.commit(pid, &target, &manifest, &author, &message)?;
             Ok(Outcome::Done {
                 snapshot,

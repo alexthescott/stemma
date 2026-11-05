@@ -81,6 +81,9 @@ fn same(a: &Option<&ManifestEntry>, b: &Option<&ManifestEntry>) -> bool {
 pub struct ThreeWay {
     /// Everything that is settled: unchanged files plus automatic picks.
     pub merged: Vec<ManifestEntry>,
+    /// Empty folders after the merge: kept when both sides have them, or when one side added
+    /// one and the other did not delete it.
+    pub dirs: Vec<String>,
     pub auto: Vec<AutoChange>,
     pub conflicts: Vec<Conflict>,
 }
@@ -100,8 +103,20 @@ pub fn three_way(base: Option<&Manifest>, ours: &Manifest, theirs: &Manifest) ->
     let (b, o, t) = (index(base), index(Some(ours)), index(Some(theirs)));
     let paths: BTreeSet<&String> = b.keys().chain(o.keys()).chain(t.keys()).collect();
 
+    fn set(m: Option<&Manifest>) -> BTreeSet<&str> {
+        m.map(|m| m.dirs().iter().map(String::as_str).collect())
+            .unwrap_or_default()
+    }
+    let (bd, od, td) = (set(base), set(Some(ours)), set(Some(theirs)));
+    let dirs = od
+        .union(&td)
+        .filter(|d| (od.contains(*d) && td.contains(*d)) || !bd.contains(*d))
+        .map(|d| (*d).to_owned())
+        .collect();
+
     let mut out = ThreeWay {
         merged: Vec::new(),
+        dirs,
         auto: Vec::new(),
         conflicts: Vec::new(),
     };
@@ -134,6 +149,17 @@ pub fn three_way(base: Option<&Manifest>, ours: &Manifest, theirs: &Manifest) ->
         }
     }
     out
+}
+
+/// Drops empty folders that would clash with a file: one with the same path as a file, or inside one.
+pub fn fit_dirs(dirs: Vec<String>, entries: &[ManifestEntry]) -> Vec<String> {
+    let files: HashSet<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+    dirs.into_iter()
+        .filter(|d| {
+            !files.contains(d.as_str())
+                && !d.match_indices('/').any(|(i, _)| files.contains(&d[..i]))
+        })
+        .collect()
 }
 
 /// `dir/name (from alt).wav`, `dir/name (from alt 2).wav` ... first one not already taken.
@@ -397,7 +423,9 @@ impl Repo {
                             .join("; "),
                     ));
                 }
-                let manifest = Manifest::new(entries)?;
+                // A folder that a merged file now sits in or on is no longer empty/needed.
+                let dirs = fit_dirs(result.dirs, &entries);
+                let manifest = Manifest::with_dirs(entries, dirs)?;
                 let snapshot =
                     self.commit_merge(project, into, preview.theirs, &manifest, author, message)?;
                 Ok(MergeOutcome {

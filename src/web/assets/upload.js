@@ -106,7 +106,7 @@ export function installGlobalDrop() {
 
 // ---- the dialog ----
 
-export function openUploadDialog({ project = null, line = 'main', createFrom = null, onDone, items = [], newProject = false }) {
+export function openUploadDialog({ project = null, line = 'main', createFrom = null, onDone, items = [], newProject = false, into = '' }) {
   // With no project yet, the dialog creates one (named after the folder) when the upload starts.
   const creating = !project;
   let nameTouched = false;
@@ -248,17 +248,19 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
     if (single) {
       zipBox.hidden = false;
       state.queue = newItems.map((i) => ({ ...i, zip: true }));
-      note.textContent = `${newItems[0].file.name} · ${fmtBytes(newItems[0].file.size)}`;
+      note.textContent = `${newItems[0].file.name} · ${fmtBytes(newItems[0].file.size)}` + (into ? ` · a .zip is unpacked at the top level, not inside “${into}”` : '');
       phase = 'upload';
       saveBtn.textContent = creating ? 'Create project and upload' : 'Upload';
       saveBtn.disabled = false;
       return;
     }
-    const { items: stripped, root } = stripCommonRoot(newItems);
+    const { items: unplaced, root } = stripCommonRoot(newItems);
+    // "Upload into a folder": what you picked lands inside it.
+    const stripped = into ? unplaced.map((i) => ({ ...i, path: `${into}/${i.path}` })) : unplaced;
     state.queue = stripped;
     state.rootNote = root;
     note.textContent = `${stripped.length} file${stripped.length === 1 ? '' : 's'} · ${fmtBytes(totalBytes())}` +
-      (root ? ` · using the contents of “${root}”` : '');
+      (root ? ` · using the contents of “${root}”` : '') + (into ? ` · into “${into}”` : '');
     state.namePlan = planNames(stripped);
     if (state.namePlan.bad.length) showNameChoice(state.namePlan);
     else namesBox.hidden = true;

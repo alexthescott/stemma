@@ -48,6 +48,9 @@ pub struct ManifestEntry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
     entries: Vec<ManifestEntry>,
+    /// Directories that hold nothing at all (no file, no other directory), sorted by byte order.
+    /// A directory with anything under it is implied by that path and never listed here.
+    dirs: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,21 +66,71 @@ pub struct Snapshot {
 
 impl Manifest {
     /// Sorts entries by path (byte order) and rejects duplicates.
-    pub fn new(mut entries: Vec<ManifestEntry>) -> Result<Self, ModelError> {
+    pub fn new(entries: Vec<ManifestEntry>) -> Result<Self, ModelError> {
+        Self::with_dirs(entries, Vec::new())
+    }
+
+    /// Like `new`, plus directories that should exist even though they hold nothing. Directories
+    /// already implied by a file (or by a deeper listed directory) are dropped, so the same
+    /// logical tree always encodes to the same bytes. A directory may not share its path with a
+    /// file, or sit inside one.
+    pub fn with_dirs(
+        mut entries: Vec<ManifestEntry>,
+        mut dirs: Vec<String>,
+    ) -> Result<Self, ModelError> {
         entries.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
         if let Some(w) = entries.windows(2).find(|w| w[0].path == w[1].path) {
             return Err(ModelError::DuplicatePath(w[0].path.clone()));
         }
-        Ok(Self { entries })
+        dirs.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+        dirs.dedup();
+        let files: std::collections::HashSet<&str> =
+            entries.iter().map(|e| e.path.as_str()).collect();
+        // Every proper ancestor of a path, shortest first.
+        let ancestors = |p: &str| -> Vec<String> {
+            p.match_indices('/')
+                .map(|(i, _)| p[..i].to_owned())
+                .collect()
+        };
+        for d in &dirs {
+            if files.contains(d.as_str()) {
+                return Err(ModelError::DuplicatePath(d.clone()));
+            }
+        }
+        for p in entries.iter().map(|e| &e.path).chain(dirs.iter()) {
+            if let Some(a) = ancestors(p)
+                .into_iter()
+                .find(|a| files.contains(a.as_str()))
+            {
+                return Err(ModelError::DuplicatePath(a));
+            }
+        }
+        let mut implied: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for p in entries.iter().map(|e| &e.path).chain(dirs.iter()) {
+            implied.extend(ancestors(p));
+        }
+        dirs.retain(|d| !implied.contains(d));
+        Ok(Self { entries, dirs })
     }
 
     pub fn entries(&self) -> &[ManifestEntry] {
         &self.entries
     }
 
+    /// Directories that are empty in this version (see the field's docs).
+    pub fn dirs(&self) -> &[String] {
+        &self.dirs
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let entries: Vec<Value> = self.entries.iter().map(ManifestEntry::to_value).collect();
-        to_bytes(&json!({ "entries": entries, "format_version": FORMAT_VERSION }))
+        let mut v = json!({ "entries": entries, "format_version": FORMAT_VERSION });
+        // Absent when there are none, so every manifest made before this field existed
+        // keeps its exact bytes and id.
+        if !self.dirs.is_empty() {
+            v["dirs"] = json!(self.dirs);
+        }
+        to_bytes(&v)
     }
 
     pub fn id(&self) -> Hash {
@@ -93,9 +146,23 @@ impl Manifest {
             .iter()
             .map(ManifestEntry::from_value)
             .collect::<Result<Vec<_>, _>>()?;
-        // `new` sorts, so unsorted input re-encodes differently and is rejected below;
-        // the same check rejects unknown keys and stray whitespace.
-        let m = Self::new(entries)?;
+        let dirs = match v.get("dirs") {
+            None => Vec::new(),
+            Some(d) => d
+                .as_array()
+                .ok_or(ModelError::Malformed("dirs"))?
+                .iter()
+                .map(|x| {
+                    x.as_str()
+                        .map(str::to_owned)
+                        .ok_or(ModelError::Malformed("dirs"))
+                })
+                .collect::<Result<_, _>>()?,
+        };
+        // `with_dirs` sorts and drops implied directories, so unsorted or non-minimal input
+        // re-encodes differently and is rejected below; the same check rejects unknown keys
+        // and stray whitespace.
+        let m = Self::with_dirs(entries, dirs)?;
         if m.encode() != bytes {
             return Err(ModelError::NonCanonical);
         }

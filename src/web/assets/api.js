@@ -61,6 +61,7 @@ export const urls = {
   forkProject: (project) => `${proj(project)}/fork-project`,
   forkLine: (project) => `${proj(project)}/fork-line`,
   remove: (project) => `${proj(project)}/remove`,
+  edit: (project) => `${proj(project)}/edit`,
   purge: (project) => `${proj(project)}/purge`,
   archive: (project) => `${proj(project)}/archive`,
   restore: (project) => `${proj(project)}/restore`,

@@ -175,3 +175,81 @@ const GOLDEN_SNAPSHOT_JSON: &str = r#"{"author":"Alex","format_version":1,"manif
 const GOLDEN_SNAPSHOT: &str = "dce02b3a136429455b370db7df6afc05149cb94cefca205512c833118b8c3c18";
 const GOLDEN_UNICODE_MANIFEST: &str =
     "c41d1bec4b64aac8408325beb0399eb32c292accfe17851f103745e6af326963";
+
+// ---- Empty directories (`dirs`) ----
+
+fn dir_manifest() -> Manifest {
+    Manifest::with_dirs(
+        vec![entry("a/x.txt", 1, false, b"x")],
+        vec![
+            "z/empty".into(),
+            "a".into(),
+            "a/sub".into(),
+            "z/empty".into(),
+        ],
+    )
+    .unwrap()
+}
+
+#[test]
+fn dirs_are_sorted_deduped_and_only_the_empty_ones_are_kept() {
+    // "a" holds a file, so it is implied; "a/sub" is empty and stays; "z/empty" listed twice.
+    let m = dir_manifest();
+    assert_eq!(m.dirs(), ["a/sub", "z/empty"]);
+}
+
+#[test]
+fn manifests_without_dirs_encode_exactly_as_before() {
+    let m = Manifest::with_dirs(sample_manifest().entries().to_vec(), vec![]).unwrap();
+    assert_eq!(m.encode(), sample_manifest().encode());
+    assert_eq!(m.id().to_hex(), GOLDEN_MANIFEST);
+}
+
+#[test]
+fn golden_manifest_with_dirs() {
+    let m = dir_manifest();
+    let json = String::from_utf8(m.encode()).unwrap();
+    assert!(
+        json.starts_with(r#"{"dirs":["a/sub","z/empty"],"entries":["#),
+        "{json}"
+    );
+    assert_eq!(m.id().to_hex(), GOLDEN_DIR_MANIFEST);
+    assert_eq!(Manifest::decode(&m.encode()).unwrap(), m);
+}
+
+#[test]
+fn decode_rejects_non_minimal_or_unsorted_dirs() {
+    let id = |s: &str| Manifest::decode(s.as_bytes());
+    // "a" is implied by a/x.txt, so listing it is not canonical.
+    let file = r#"{"chunks":["0000000000000000000000000000000000000000000000000000000000000000"],"executable":false,"file_hash":"0000000000000000000000000000000000000000000000000000000000000000","path":"a/x.txt","size":1}"#;
+    assert_eq!(
+        id(&format!(
+            r#"{{"dirs":["a"],"entries":[{file}],"format_version":1}}"#
+        )),
+        Err(ModelError::NonCanonical)
+    );
+    assert_eq!(
+        id(r#"{"dirs":["b","a"],"entries":[],"format_version":1}"#),
+        Err(ModelError::NonCanonical)
+    );
+    assert!(id(r#"{"dirs":["a","b"],"entries":[],"format_version":1}"#).is_ok());
+    assert_eq!(
+        id(r#"{"dirs":[1],"entries":[],"format_version":1}"#),
+        Err(ModelError::Malformed("dirs"))
+    );
+}
+
+#[test]
+fn a_directory_cannot_share_a_path_with_a_file_or_sit_inside_one() {
+    let f = || vec![entry("a", 1, false, b"x")];
+    assert!(Manifest::with_dirs(f(), vec!["a".into()]).is_err());
+    assert!(Manifest::with_dirs(f(), vec!["a/b".into()]).is_err());
+    // Two files where one is a directory of the other are the same problem.
+    assert!(Manifest::new(vec![
+        entry("a", 1, false, b"x"),
+        entry("a/b", 1, false, b"y")
+    ])
+    .is_err());
+}
+const GOLDEN_DIR_MANIFEST: &str =
+    "2417144328265a5f4eecc733a20646eff194e175c82022646e5805087451ff44";

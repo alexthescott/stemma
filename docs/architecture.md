@@ -32,7 +32,7 @@ ingest (walk, NFC,        db (SQLite,         |  (ffmpeg, image)    |
 ## Data model
 
 * **Chunk**: raw bytes, `id = blake3(bytes)`. Files < 256 KiB are one chunk; an empty file has zero chunks.
-* **Manifest**: sorted list of `{path, size, executable, file_hash, chunks}`; id is the hash of its canonical JSON.
+* **Manifest**: sorted list of `{path, size, executable, file_hash, chunks}`, plus an optional `dirs` list of folders that hold nothing (omitted when empty, so older manifests keep their ids); id is the hash of its canonical JSON.
 * **Snapshot**: `{manifest_id, parents[], author, timestamp(seconds), message}`; id is the hash of its canonical JSON.
 * **SQLite** holds only mutable pointers and indexes (projects, lines, snapshot index, users, sessions, preview status). Snapshot rows
   can be rebuilt from snapshot objects. Lost `previews/` is harmless.
@@ -104,6 +104,15 @@ ours and adds theirs under `name (from <line>).ext`). Unrelated histories (no ba
 different content. `apply_merge` fast-forwards when one head is an ancestor of the other (no new snapshot) and otherwise commits a
 two-parent snapshot (`ours` first). History (`Repo::log`) is ordered topologically, newest first, so a merge is always listed above
 what it merged even when timestamps tie.
+
+## Desktop-style edits
+
+The browser's file desktop (new folder, rename, move, copy, delete, new or edited text) keeps its changes client-side as a list of
+operations (`web/assets/editmodel.js`, which also previews the result) and sends them together to `POST /projects/{p}/edit` with the
+version they were based on. `repo::edit::apply` plays them in order over that version's manifest (moves and copies re-key entries and
+share chunks, so no file data is read or copied; written text is chunked into the store first), validates every path with the same
+rules as ingest, and the result is committed as one snapshot by the normal `Repo::commit`. A line that moved since the client looked is
+`409`, never overwritten. Taking the last file out of a folder leaves the folder in `dirs`.
 
 ## Uploads
 

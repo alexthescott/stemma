@@ -4,6 +4,7 @@ pub(crate) mod accounts;
 mod api;
 mod assets;
 pub mod auth;
+mod edit;
 mod error;
 mod filemeta;
 mod files;
@@ -339,6 +340,7 @@ pub fn router(state: AppState) -> Router {
             get(api::merge_preview),
         )
         .route("/api/projects/{project}/merge", post(api::merge))
+        .route("/api/projects/{project}/edit", post(edit::edit))
         .route("/api/projects/{project}/filemeta", get(filemeta::get))
         .route(
             "/api/projects/{project}/filemeta/label",
@@ -534,6 +536,8 @@ pub async fn serve(
 mod access_tests;
 #[cfg(test)]
 mod account_tests;
+#[cfg(test)]
+mod edit_tests;
 #[cfg(test)]
 mod filemeta_tests;
 #[cfg(test)]
