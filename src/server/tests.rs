@@ -1004,3 +1004,51 @@ async fn audio_waveform_and_proxy_end_to_end() {
     let r = get(&e.app, &preview_url("loop.mp3", "audio"), &tok).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn static_assets_revalidate_with_etag_and_compress_text() {
+    let e = env();
+    let first = send(&e.app, Method::GET, "/app.js", Req::default()).await;
+    assert_eq!(first.status, StatusCode::OK);
+    let etag = first.header("etag").to_string();
+    assert!(etag.starts_with('"') && etag.len() > 10, "etag: {etag}");
+    assert_eq!(first.header("cache-control"), "no-cache");
+
+    let again = send(
+        &e.app,
+        Method::GET,
+        "/app.js",
+        Req {
+            extra: vec![("if-none-match", etag.clone())],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::NOT_MODIFIED);
+    assert!(again.body.is_empty());
+
+    let gz = send(
+        &e.app,
+        Method::GET,
+        "/style.css",
+        Req {
+            extra: vec![("accept-encoding", "gzip".to_string())],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(gz.header("content-encoding"), "gzip");
+
+    // Binary assets are left alone.
+    let png = send(
+        &e.app,
+        Method::GET,
+        "/dither/d50.png",
+        Req {
+            extra: vec![("accept-encoding", "gzip".to_string())],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(png.header("content-encoding"), "");
+}

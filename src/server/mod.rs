@@ -377,6 +377,7 @@ pub fn router(state: AppState) -> Router {
         .merge(peer::routes(state.clone()))
         .merge(private)
         .fallback(assets::serve_asset)
+        .layer(tower_http::compression::CompressionLayer::new().compress_when(TextOnly))
         .layer(middleware::from_fn(session::security_headers))
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -558,3 +559,32 @@ mod token_tests;
 mod upload_tests;
 #[cfg(test)]
 mod webauthn_tests;
+
+/// Compress only text-like responses (JS, CSS, HTML, JSON, SVG). Media, zips and
+/// ranged file bodies are already compressed or must keep exact byte offsets.
+#[derive(Clone, Copy)]
+struct TextOnly;
+
+impl tower_http::compression::predicate::Predicate for TextOnly {
+    fn should_compress<B>(&self, response: &axum::http::Response<B>) -> bool
+    where
+        B: axum::body::HttpBody,
+    {
+        if response.status() != StatusCode::OK
+            || response
+                .headers()
+                .contains_key(axum::http::header::CONTENT_RANGE)
+        {
+            return false;
+        }
+        response
+            .headers()
+            .get(axum::http::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|ct| {
+                ct.starts_with("text/")
+                    || ct.starts_with("application/json")
+                    || ct.starts_with("image/svg+xml")
+            })
+    }
+}

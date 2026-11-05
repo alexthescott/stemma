@@ -22,6 +22,7 @@ serde_json = "1"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "sync"] }
 tokio-stream = "0.1.19"
 toml = "0.9"
+tower-http = { version = "0.7.1", features = ["compression-gzip", "compression-br"] }
 unicode-normalization = "0.1"
 ureq = { version = "3.5.1", default-features = false, features = ["rustls", "json"] }
 # WebAuthn / passkeys. Hand-rolling the ceremony (CBOR/COSE parsing, attestation, multi-algorithm
