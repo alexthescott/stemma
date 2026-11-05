@@ -8,12 +8,10 @@ import { kindLabel, plural } from './deskutil.js';
 export function summarize(staged, path) {
   const f = staged.files.get(path);
   if (f) return { files: 1, folders: 0, size: f.size };
+  const inside = (p) => !path || within(p, path);
   const out = { files: 0, folders: 0, size: 0 };
-  const seen = new Set();
-  const prefix = path ? `${path}/` : '';
-  for (const [k, e] of staged.files) if (k.startsWith(prefix)) { out.files++; out.size += e.size; for (let d = parentOf(k); d && d !== path && within(d, path); d = parentOf(d)) seen.add(d); }
-  for (const d of staged.dirs) if (d.startsWith(prefix)) { seen.add(d); for (let p = parentOf(d); p && p !== path && within(p, path); p = parentOf(p)) seen.add(p); }
-  out.folders = seen.size;
+  for (const [k, e] of staged.files) if (inside(k)) { out.files++; out.size += e.size; }
+  for (const d of staged.allDirs()) if (inside(d)) out.folders++;
   return out;
 }
 
