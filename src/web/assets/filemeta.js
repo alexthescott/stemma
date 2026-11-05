@@ -102,7 +102,7 @@ export function fileMetaPanel(meta, hash) {
   }
 
   const list = h('ol', { class: 'notes' });
-  const text = h('textarea', { rows: 2, maxlength: maxChars, placeholder: 'Add a note about this file…', 'aria-label': 'New note' });
+  const text = h('textarea', { rows: 2, placeholder: 'Add a note about this file…', 'aria-label': 'New note' });
   const addBtn = h('button', { type: 'submit', class: 'button small primary' }, 'add note');
   const form = h('form', { class: 'note-form' }, text, h('div', { class: 'row end' }, addBtn));
   form.addEventListener('submit', (e) => {
@@ -110,6 +110,12 @@ export function fileMetaPanel(meta, hash) {
     const value = text.value.trim();
     if (!value) return;
     attempt(addBtn, async () => { await meta.addNote(hash, value); text.value = ''; });
+  });
+  // The server counts characters (code points); the textarea's maxlength counts UTF-16
+  // units, which would make every emoji cost two. Trim by code points instead.
+  text.addEventListener('input', () => {
+    const chars = Array.from(text.value);
+    if (chars.length > maxChars) text.value = chars.slice(0, maxChars).join('');
   });
   text.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) form.requestSubmit();

@@ -374,3 +374,17 @@ fn purging_a_file_erases_its_metadata_as_tombstones() {
     let secret_note = exported.notes.iter().find(|n| n.hash == secret).unwrap();
     assert!(secret_note.deleted && secret_note.text.is_empty());
 }
+
+#[test]
+fn notes_keep_emoji_and_count_them_as_one_character_each() {
+    let (_d, mut r, _) = node(100);
+    let p = r.create_project("a").unwrap();
+    let alex = user(&mut r, "alex");
+    let f = h("vox");
+    let text = "love this take 🎸🔥 👩🏽‍🎤 ❤️";
+    r.add_note(p, &f, alex, "alex", text).unwrap();
+    assert_eq!(note_texts(&r, p), [text]);
+    // MAX_NOTE_CHARS emoji is fine: the limit counts characters, not bytes.
+    let full = "🎵".repeat(MAX_NOTE_CHARS);
+    r.add_note(p, &f, alex, "alex", &full).unwrap();
+}
