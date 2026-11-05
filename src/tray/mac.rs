@@ -14,6 +14,7 @@ const POLL: Duration = Duration::from_secs(60);
 const SYNC: &str = "sync-now";
 const REFRESH: &str = "refresh";
 const OPEN: &str = "open-web";
+const RESTART: &str = "restart";
 const QUIT: &str = "quit";
 
 enum Msg {
@@ -74,6 +75,7 @@ fn menu_for(result: &Result<Status, String>) -> Result<Menu, tray_icon::menu::Er
     menu.append(&MenuItem::with_id(SYNC, "Sync now", true, None))?;
     menu.append(&MenuItem::with_id(OPEN, "Open web UI", true, None))?;
     menu.append(&MenuItem::with_id(REFRESH, "Refresh", true, None))?;
+    menu.append(&MenuItem::with_id(RESTART, "Restart Stemma", true, None))?;
     menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&MenuItem::with_id(QUIT, "Quit Stemma Tray", true, None))?;
     Ok(menu)
@@ -137,11 +139,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         *flow = ControlFlow::Wait;
         match event {
             Event::NewEvents(StartCause::Init) => {
-                tray = TrayIconBuilder::new()
+                tray = match TrayIconBuilder::new()
                     .with_icon(icon(Dot::Grey))
                     .with_tooltip("Stemma: checking...")
                     .build()
-                    .ok();
+                {
+                    Ok(t) => Some(t),
+                    Err(e) => {
+                        eprintln!("stemma tray: could not create the menu-bar icon: {e}");
+                        None
+                    }
+                };
             }
             Event::UserEvent(Msg::Status(r)) => {
                 if let Some(t) = &tray {
@@ -159,6 +167,28 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 QUIT => *flow = ControlFlow::Exit,
                 REFRESH => {
                     let _ = nudge.send(());
+                }
+                RESTART => {
+                    // Under launchd: restart every installed agent (the tray last, which
+                    // replaces this process). Run by hand: just start a fresh tray and quit.
+                    let installed = crate::service::home_dir()
+                        .map(|h| {
+                            crate::service::plist_path(&h, crate::service::Kind::Tray).is_file()
+                        })
+                        .unwrap_or(false);
+                    if installed {
+                        std::thread::spawn(|| {
+                            if let Ok(home) = crate::service::home_dir() {
+                                if let Err(e) = crate::service::restart_all(&home) {
+                                    notify(&format!("Restart failed: {e}"));
+                                }
+                            }
+                        });
+                    } else if let Ok(exe) = std::env::current_exe() {
+                        if Command::new(exe).arg("tray").spawn().is_ok() {
+                            *flow = ControlFlow::Exit;
+                        }
+                    }
                 }
                 OPEN => {
                     let url = match &last {

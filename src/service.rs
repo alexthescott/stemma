@@ -178,6 +178,34 @@ pub fn uninstall(kind: Kind, home: &Path, unload: bool) -> Res<bool> {
     }
 }
 
+/// Restarts every installed agent under launchd (`launchctl kickstart -k`: stop, then start).
+/// `Tray` is restarted last, because when the caller is the tray, restarting it ends the caller.
+/// Returns the kinds that were restarted; agents that are not installed are skipped.
+pub fn restart_all(home: &Path) -> Res<Vec<Kind>> {
+    let domain = format!("gui/{}", uid()?);
+    let mut done = Vec::new();
+    for kind in restart_order() {
+        if !plist_path(home, kind).is_file() {
+            continue;
+        }
+        let out = launchctl(&["kickstart", "-k", &format!("{domain}/{}", kind.label())])?;
+        if !out.status.success() {
+            return Err(format!(
+                "could not restart {}: {}",
+                kind.label(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            )
+            .into());
+        }
+        done.push(kind);
+    }
+    Ok(done)
+}
+
+fn restart_order() -> [Kind; 3] {
+    [Kind::Serve, Kind::Watch, Kind::Tray]
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum State {
     NotInstalled,
@@ -274,6 +302,12 @@ mod tests {
         assert!(uninstall(Kind::Serve, home.path(), false).unwrap());
         assert!(!uninstall(Kind::Serve, home.path(), false).unwrap());
         assert_eq!(state(Kind::Serve, home.path()), State::NotInstalled);
+    }
+
+    #[test]
+    fn the_tray_is_restarted_last() {
+        assert_eq!(restart_order().last(), Some(&Kind::Tray));
+        assert_eq!(restart_order().len(), Kind::ALL.len());
     }
 
     #[test]
