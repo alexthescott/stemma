@@ -319,21 +319,36 @@ fn install_new(tmp: &Path, dest: &Path) -> Result<(), DownError> {
     }
 }
 
-/// Moves `root` from `base` to `target`. `local` is the folder's current content (path ->
-/// hash). `before_commit` runs after every download is verified and before the first real
-/// file is touched (the journal is written there).
-#[allow(clippy::too_many_arguments)]
+/// Which version a folder is moving from and to.
+#[derive(Clone, Copy)]
+pub struct Transition<'a> {
+    /// What the folder last synced to.
+    pub base: &'a [Entry],
+    /// What it should become.
+    pub target: &'a [Entry],
+    /// The id of the target version.
+    pub target_snapshot: &'a str,
+    /// True when finishing an interrupted move (some files may already be in place).
+    pub resuming: bool,
+}
+
+/// Moves `root` from `step.base` to `step.target`. `local` is the folder's current content
+/// (path -> hash). `before_commit` runs after every download is verified and before the first
+/// real file is touched (the journal is written there).
 pub fn apply(
     root: &Path,
     local: &BTreeMap<String, String>,
-    base: &[Entry],
-    target: &[Entry],
-    target_snapshot: &str,
-    resuming: bool,
+    step: Transition,
     src: &dyn Source,
     opts: &ApplyOptions,
     before_commit: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<Applied, DownError> {
+    let Transition {
+        base,
+        target,
+        target_snapshot,
+        resuming,
+    } = step;
     let b: BTreeMap<&str, &Entry> = base.iter().map(|e| (e.path.as_str(), e)).collect();
     let t: BTreeMap<&str, &Entry> = target.iter().map(|e| (e.path.as_str(), e)).collect();
     check_state(root, local, &b, &t, resuming)?;
@@ -597,10 +612,12 @@ pub fn pull_once(link: &mut Link, cfg: &Path, quiet: bool) -> Result<Report, Str
     let applied = apply(
         root,
         &local,
-        &base,
-        &target_entries,
-        &target,
-        resuming,
+        Transition {
+            base: &base,
+            target: &target_entries,
+            target_snapshot: &target,
+            resuming,
+        },
         &source,
         &ApplyOptions::default(),
         &mut || {
@@ -1131,10 +1148,12 @@ mod tests {
         apply(
             root,
             &local_of(root),
-            base,
-            target,
-            "snap",
-            resuming,
+            Transition {
+                base,
+                target,
+                target_snapshot: "snap",
+                resuming,
+            },
             src,
             opts,
             &mut || Ok(()),
@@ -1325,10 +1344,12 @@ mod tests {
         let r = apply(
             &root,
             &local_of(&root),
-            &base,
-            &target,
-            "snap",
-            false,
+            Transition {
+                base: &base,
+                target: &target,
+                target_snapshot: "snap",
+                resuming: false,
+            },
             &src,
             &ApplyOptions::default(),
             &mut || {
@@ -1364,10 +1385,12 @@ mod tests {
         let e = apply(
             &root,
             &local_of(&root),
-            &base,
-            &target,
-            "snap",
-            false,
+            Transition {
+                base: &base,
+                target: &target,
+                target_snapshot: "snap",
+                resuming: false,
+            },
             &src,
             &ApplyOptions::default(),
             &mut || {
