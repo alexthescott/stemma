@@ -149,28 +149,48 @@ impl AppState {
         reference: String,
     ) -> ApiResult<(Hash, Arc<Manifest>)> {
         let inner = self.0.clone();
-        self.with_repo(move |r| {
-            let pid = r.require(&project, who.user_id, who.role, Access::Viewer)?;
-            let snap = r.resolve_in(pid, &reference)?;
-            let cached = {
-                let cache = inner.manifests.lock().unwrap_or_else(|e| e.into_inner());
-                cache
-                    .iter()
-                    .find(|(h, _)| *h == snap)
-                    .map(|(_, m)| m.clone())
-            };
-            if let Some(m) = cached {
-                return Ok((snap, m));
-            }
-            let manifest = Arc::new(r.manifest_of(&snap)?);
+        // Only the DB lookups hold the repo lock; reading and decoding the manifest
+        // from disk (slow on a USB drive, and on a cache miss) happens after it is released.
+        let (snap, found) = self
+            .with_repo({
+                let inner = inner.clone();
+                move |r| {
+                    let pid = r.require(&project, who.user_id, who.role, Access::Viewer)?;
+                    let snap = r.resolve_in(pid, &reference)?;
+                    let cached = inner
+                        .manifests
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .iter()
+                        .find(|(h, _)| *h == snap)
+                        .map(|(_, m)| m.clone());
+                    if let Some(m) = cached {
+                        return Ok((snap, Err(m)));
+                    }
+                    Ok((snap, Ok(r.snapshot(&snap)?.snapshot.manifest_id)))
+                }
+            })
+            .await?;
+        let manifest_id = match found {
+            Err(cached) => return Ok((snap, cached)),
+            Ok(id) => id,
+        };
+        tokio::task::spawn_blocking(move || {
+            let bytes = inner
+                .blobs
+                .get(&manifest_id)
+                .map_err(|e| ApiError::from(RepoError::from(e)))?;
+            let manifest =
+                Arc::new(Manifest::decode(&bytes).map_err(|e| ApiError::from(RepoError::from(e)))?);
             let mut cache = inner.manifests.lock().unwrap_or_else(|e| e.into_inner());
-            if cache.len() >= 8 {
+            if cache.len() >= 32 {
                 cache.remove(0);
             }
             cache.push((snap, manifest.clone()));
             Ok((snap, manifest))
         })
         .await
+        .map_err(ApiError::internal)?
     }
 
     pub fn blobs(&self) -> &dyn BlobStore {
