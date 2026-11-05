@@ -534,6 +534,8 @@ body.has-dock { padding-bottom: 76px; }
 /* list: one row each, columns for kind and size */
 .as-list .item-head, .as-list .item { display: grid; grid-template-columns: 44px minmax(0, 1fr) 120px 150px 36px; column-gap: .8rem; align-items: center; padding: .3rem 12px; }
 .as-list .item { min-height: 52px; border-width: 0 0 1px; border-bottom: 1px dashed var(--rule); }
+/* Long folders: skip layout/paint for rows that are off screen. */
+.as-list .item { content-visibility: auto; contain-intrinsic-size: auto 52px; }
 .as-list .item .thumb { width: 40px; height: 40px; font-size: 1.2rem; }
 .as-list .item .size { text-align: right; white-space: nowrap; }
 .as-list .item .more { position: static; width: 30px; height: 30px; }
