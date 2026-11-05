@@ -13,6 +13,17 @@ server (milestones M0–M21). Node-to-node sync (Phase 2, M22+) is not built yet
 checklist, `docs/architecture.md` for how it fits together, `docs/hosting.md` for exposing a server and
 `CLAUDE.md` for the full design.
 
+## A look around
+
+The web UI in the light and dark themes (screenshots are taken against a throwaway store with mock data).
+
+| Light | Dark |
+|---|---|
+| ![Project list, light](docs/screenshots/projects-light.png) | ![Project list, dark](docs/screenshots/projects-dark.png) |
+| ![Project page: files and history, light](docs/screenshots/project-light.png) | ![Project page: files and history, dark](docs/screenshots/project-dark.png) |
+| ![Audio viewer with waveform, light](docs/screenshots/audio-light.png) | ![Audio viewer with waveform, dark](docs/screenshots/audio-dark.png) |
+| ![Image thumbnails in a folder, light](docs/screenshots/images-light.png) | ![Image thumbnails in a folder, dark](docs/screenshots/images-dark.png) |
+
 ## Build
 
 ```sh
@@ -251,7 +262,10 @@ TODO.
 
 ### Setup on Windows
 
-TODO.
+Not supported yet. The planned Windows 11 app (agent that starts at login, tray icon, toast notifications,
+Explorer integration and optional Files On-Demand, all on top of the same CLI) is designed in
+`docs/BUILD_PLAN.md`, Part I. Until then the CLI can be built with `cargo build --release`, but sync on
+Windows is untested.
 
 ## Checking sync state: `stemma status` and the menu-bar tray
 
