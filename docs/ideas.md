@@ -14,6 +14,7 @@
 `stemma tray` is macOS only. `src/tray/model.rs` (dot, menu text, notifications) is platform
 neutral and already tested everywhere; a Windows or Linux shell only needs its own icon/menu/event
 loop and a notification call (Linux tray support varies by desktop, so check AppIndicator first).
+The Windows 11 plan is in BUILD_PLAN Part I.
 
 ## Left over from sync (see docs/sync.md "Not done")
 * Prune mirrors of lines the peer deleted; offer it in `peer status`.
