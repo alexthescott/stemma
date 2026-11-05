@@ -10,7 +10,7 @@ use super::session::Session;
 use super::AppState;
 use crate::ingest::{normalize_relative, validate_paths, windows_problem, IgnoreRules};
 use crate::model::{Hash, Manifest, ManifestEntry};
-use crate::repo::{Access, RepoError};
+use crate::repo::{Access, Repo, RepoError};
 use crate::store::{ingest_reader, StoreError};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, Request, State};
@@ -450,6 +450,87 @@ pub struct DeclareBody {
 /// Most files one `declare` call may carry (keeps requests small; clients send batches).
 const MAX_DECLARED_PER_CALL: usize = 5_000;
 
+/// What `declare` found: files adopted from the project as they are, and the rest.
+struct Decision {
+    adopted: Vec<(String, Staged)>,
+    need: Vec<String>,
+    skipped: usize,
+    rejected: Vec<String>,
+}
+
+/// The files this project already has, by content: `main` first, then the upload's own line on
+/// top.
+fn known_files(
+    r: &Repo,
+    pid: crate::repo::ProjectId,
+    line: &str,
+) -> Result<HashMap<Hash, ManifestEntry>, RepoError> {
+    let mut known: HashMap<Hash, ManifestEntry> = HashMap::new();
+    let mut heads = Vec::new();
+    if let Some(h) = r.line_head(pid, "main").ok().flatten() {
+        heads.push(h);
+    }
+    if let Some(h) = r.line_head(pid, line)? {
+        heads.push(h);
+    }
+    for head in heads {
+        for e in r.manifest_of(&head)?.entries() {
+            known.insert(e.file_hash, e.clone());
+        }
+    }
+    Ok(known)
+}
+
+/// Sorts declared files into adopted (known, same size, every chunk present), needed, skipped
+/// (ignored) and rejected (bad names).
+fn sort_declared(
+    r: &Repo,
+    rules: &IgnoreRules,
+    files: Vec<DeclaredFile>,
+    known: &HashMap<Hash, ManifestEntry>,
+) -> Result<Decision, RepoError> {
+    let mut d = Decision {
+        adopted: Vec::new(),
+        need: Vec::new(),
+        skipped: 0,
+        rejected: Vec::new(),
+    };
+    for f in files {
+        let norm = match classify(rules, &f.path) {
+            Verdict::Ignored => {
+                d.skipped += 1;
+                continue;
+            }
+            Verdict::Bad(msg) => {
+                d.rejected.push(msg);
+                continue;
+            }
+            Verdict::Keep(n) => n,
+        };
+        let Ok(hash) = f.file_hash.parse::<Hash>() else {
+            return Err(RepoError::Invalid(format!(
+                "{:?}: file_hash must be 64 lowercase hex characters",
+                f.path
+            )));
+        };
+        let usable = known.get(&hash).filter(|e| {
+            e.size == f.size && e.chunks.iter().all(|c| r.blobs().has(c).unwrap_or(false))
+        });
+        match usable {
+            Some(e) => d.adopted.push((
+                norm,
+                Staged {
+                    size: e.size,
+                    file_hash: e.file_hash,
+                    chunks: e.chunks.clone(),
+                },
+            )),
+            None => d.need.push(norm),
+        }
+    }
+    Ok(d)
+}
+
 /// A sync client says what its folder holds (`path`, `size`, `file_hash`) before sending any
 /// bytes. Files this project already has, at the head of the upload's line or of `main`, are
 /// adopted into the upload on the spot (renames included, since matching is by content); the
@@ -470,73 +551,14 @@ pub async fn declare(
     }
     let up = snapshot_of(&state, &id, sess.user_id)?;
     let (uid, role) = (sess.user_id, sess.role);
-
-    struct Decision {
-        adopted: Vec<(String, Staged)>,
-        need: Vec<String>,
-        skipped: usize,
-        rejected: Vec<String>,
-    }
     let rules = up.rules.clone();
     let (project, line) = (up.project.clone(), up.line.clone());
     let files = body.files;
     let d = state
         .with_repo(move |r| {
             let pid = r.require(&project, uid, role, Access::Editor)?;
-            // What this project already has: `main` first, then the upload's own line on top.
-            let mut known: HashMap<Hash, ManifestEntry> = HashMap::new();
-            let mut heads = Vec::new();
-            if let Some(h) = r.line_head(pid, "main").ok().flatten() {
-                heads.push(h);
-            }
-            if let Some(h) = r.line_head(pid, &line)? {
-                heads.push(h);
-            }
-            for head in heads {
-                for e in r.manifest_of(&head)?.entries() {
-                    known.insert(e.file_hash, e.clone());
-                }
-            }
-            let mut d = Decision {
-                adopted: Vec::new(),
-                need: Vec::new(),
-                skipped: 0,
-                rejected: Vec::new(),
-            };
-            for f in files {
-                let norm = match classify(&rules, &f.path) {
-                    Verdict::Ignored => {
-                        d.skipped += 1;
-                        continue;
-                    }
-                    Verdict::Bad(msg) => {
-                        d.rejected.push(msg);
-                        continue;
-                    }
-                    Verdict::Keep(n) => n,
-                };
-                let Ok(hash) = f.file_hash.parse::<Hash>() else {
-                    return Err(RepoError::Invalid(format!(
-                        "{:?}: file_hash must be 64 lowercase hex characters",
-                        f.path
-                    )));
-                };
-                let usable = known.get(&hash).filter(|e| {
-                    e.size == f.size && e.chunks.iter().all(|c| r.blobs().has(c).unwrap_or(false))
-                });
-                match usable {
-                    Some(e) => d.adopted.push((
-                        norm,
-                        Staged {
-                            size: e.size,
-                            file_hash: e.file_hash,
-                            chunks: e.chunks.clone(),
-                        },
-                    )),
-                    None => d.need.push(norm),
-                }
-            }
-            Ok(d)
+            let known = known_files(r, pid, &line)?;
+            sort_declared(r, &rules, files, &known)
         })
         .await?;
 
@@ -855,35 +877,56 @@ enum Outcome {
     },
 }
 
+/// A commit request, checked.
+struct CommitRequest {
+    mode: Mode,
+    message: String,
+    /// `None`: no check. `Some(None)`: the client saw an empty line. `Some(Some(h))`: it saw `h`.
+    expected: Option<Option<Hash>>,
+    branch_on_mismatch: bool,
+}
+
+impl CommitRequest {
+    fn parse(body: CommitBody) -> ApiResult<Self> {
+        let mode = Mode::parse(body.mode.as_deref())?;
+        let message = body.message.unwrap_or_default().trim().to_owned();
+        if message.len() > 10_000 {
+            return Err(ApiError::bad_request("message is too long"));
+        }
+        let branch_on_mismatch = match body.on_mismatch.as_deref() {
+            None | Some("fail") => false,
+            Some("branch") => true,
+            Some(other) => {
+                return Err(ApiError::bad_request(format!(
+                    "on_mismatch must be \"fail\" or \"branch\", not {other:?}"
+                )))
+            }
+        };
+        let expected = match body.base.as_deref() {
+            None => None,
+            Some("") => Some(None),
+            Some(hex) => Some(Some(hex.parse::<Hash>().map_err(|_| {
+                ApiError::bad_request(
+                    "base must be a full snapshot id (64 lowercase hex characters)",
+                )
+            })?)),
+        };
+        Ok(Self {
+            mode,
+            message,
+            expected,
+            branch_on_mismatch,
+        })
+    }
+}
+
 pub async fn commit(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,
     Path(id): Path<String>,
     Json(body): Json<CommitBody>,
 ) -> ApiResult<Response> {
-    let mode = Mode::parse(body.mode.as_deref())?;
-    let message = body.message.unwrap_or_default().trim().to_owned();
-    if message.len() > 10_000 {
-        return Err(ApiError::bad_request("message is too long"));
-    }
-    let branch_on_mismatch = match body.on_mismatch.as_deref() {
-        None | Some("fail") => false,
-        Some("branch") => true,
-        Some(other) => {
-            return Err(ApiError::bad_request(format!(
-                "on_mismatch must be \"fail\" or \"branch\", not {other:?}"
-            )))
-        }
-    };
-    // `None`: no check. `Some(None)`: the client saw an empty line. `Some(Some(h))`: it saw `h`.
-    let expected: Option<Option<Hash>> = match body.base.as_deref() {
-        None => None,
-        Some("") => Some(None),
-        Some(hex) => Some(Some(hex.parse::<Hash>().map_err(|_| {
-            ApiError::bad_request("base must be a full snapshot id (64 lowercase hex characters)")
-        })?)),
-    };
-
+    let req = CommitRequest::parse(body)?;
     // Claim the session so a double-click can't commit twice; put it back unless it succeeded.
     let up = {
         let mut map = state.0.uploads.lock();
@@ -892,127 +935,133 @@ pub async fn commit(
             _ => return Err(not_found()),
         }
     };
-    let author = sess.name.clone();
     let up2 = up.clone();
-    let (uid, role) = (sess.user_id, sess.role);
     let outcome = state
-        .with_repo(move |r| {
-            // Access may have changed since the upload began.
-            let pid = r.require(&up2.project, uid, role, Access::Editor)?;
-            let head = r.line_head(pid, &up2.line)?;
-            // A version the client remembers may have been rewritten by a purge since.
-            let expected = match expected {
-                Some(Some(h)) => Some(Some(r.resolve_alias(h)?)),
-                other => other,
-            };
-            // Work out what the upload is based on, and whether it changes anything, before
-            // touching any line. A branch is only created once there is something to save.
-            let mut based_on = head;
-            let mut branch_from = None;
-            if let Some(exp) = expected {
-                if exp != head {
-                    // The line moved since the client looked. Never write over the newer work.
-                    let (true, Some(from)) = (branch_on_mismatch, exp) else {
-                        return Ok(Outcome::Moved(head));
-                    };
-                    // `resolve_in` also proves `from` belongs to this project's history.
-                    let from = r.resolve_in(pid, &from.to_hex())?;
-                    based_on = Some(from);
-                    branch_from = Some(from);
-                }
-            }
-            let base = match based_on {
-                Some(head) => Some(r.manifest_of(&head)?),
-                None => None,
-            };
-            let p = plan(base.as_ref(), &up2, mode);
-            if !p.problems.is_empty() {
-                return Ok(Outcome::Problems(p.problems));
-            }
-            if !p.diff.changed() {
-                return Ok(Outcome::NoChanges);
-            }
-            let mut target = up2.line.clone();
-            let mut branched = false;
-            if let Some(from) = branch_from {
-                let existing: Vec<String> = r.lines(pid)?.into_iter().map(|(n, _)| n).collect();
-                let stem = format!("{}-diverged-{}", up2.line, &from.to_hex()[..8]);
-                let name = (1..)
-                    .map(|n| {
-                        if n == 1 {
-                            stem.clone()
-                        } else {
-                            format!("{stem}-{n}")
-                        }
-                    })
-                    .find(|c| !existing.contains(c))
-                    .expect("an unused name exists");
-                r.fork_line(pid, &from.to_hex(), &name)?;
-                target = name;
-                branched = true;
-            }
-            let message = if message.is_empty() {
-                format!(
-                    "Uploaded {} file{}",
-                    up2.files.len(),
-                    if up2.files.len() == 1 { "" } else { "s" }
-                )
-            } else {
-                message
-            };
-            let manifest = Manifest::with_dirs(p.entries, p.dirs).map_err(RepoError::from)?;
-            let snapshot = r.commit(pid, &target, &manifest, &author, &message)?;
-            Ok(Outcome::Done {
-                snapshot,
-                diff: p.diff,
-                line: target,
-                branched,
-            })
-        })
+        .with_repo(move |r| save_upload(r, &up2, req, &sess))
         .await;
+    if !matches!(outcome, Ok(Outcome::Done { .. })) {
+        state.0.uploads.lock().insert(id, up);
+    }
+    outcome_response(outcome?)
+}
 
-    let restore = |state: &AppState, id: &str, up: Upload| {
-        state.0.uploads.lock().insert(id.to_owned(), up);
+/// Saves the upload as a new version, unless it has problems, changes nothing, or its line
+/// moved (then either refused or, if asked, saved on a new line from the version it was based
+/// on).
+fn save_upload(
+    r: &mut Repo,
+    up: &Upload,
+    req: CommitRequest,
+    sess: &Session,
+) -> Result<Outcome, RepoError> {
+    // Access may have changed since the upload began.
+    let pid = r.require(&up.project, sess.user_id, sess.role, Access::Editor)?;
+    let head = r.line_head(pid, &up.line)?;
+    // A version the client remembers may have been rewritten by a purge since.
+    let expected = match req.expected {
+        Some(Some(h)) => Some(Some(r.resolve_alias(h)?)),
+        other => other,
     };
+    // Work out what the upload is based on, and whether it changes anything, before
+    // touching any line. A branch is only created once there is something to save.
+    let mut based_on = head;
+    let mut branch_from = None;
+    if let Some(exp) = expected {
+        if exp != head {
+            // The line moved since the client looked. Never write over the newer work.
+            let (true, Some(from)) = (req.branch_on_mismatch, exp) else {
+                return Ok(Outcome::Moved(head));
+            };
+            // `resolve_in` also proves `from` belongs to this project's history.
+            let from = r.resolve_in(pid, &from.to_hex())?;
+            based_on = Some(from);
+            branch_from = Some(from);
+        }
+    }
+    let base = match based_on {
+        Some(head) => Some(r.manifest_of(&head)?),
+        None => None,
+    };
+    let p = plan(base.as_ref(), up, req.mode);
+    if !p.problems.is_empty() {
+        return Ok(Outcome::Problems(p.problems));
+    }
+    if !p.diff.changed() {
+        return Ok(Outcome::NoChanges);
+    }
+    let mut target = up.line.clone();
+    let mut branched = false;
+    if let Some(from) = branch_from {
+        let name = diverged_line_name(r, pid, &up.line, &from)?;
+        r.fork_line(pid, &from.to_hex(), &name)?;
+        target = name;
+        branched = true;
+    }
+    let message = if req.message.is_empty() {
+        format!(
+            "Uploaded {} file{}",
+            up.files.len(),
+            if up.files.len() == 1 { "" } else { "s" }
+        )
+    } else {
+        req.message
+    };
+    let manifest = Manifest::with_dirs(p.entries, p.dirs).map_err(RepoError::from)?;
+    let snapshot = r.commit(pid, &target, &manifest, &sess.name, &message)?;
+    Ok(Outcome::Done {
+        snapshot,
+        diff: p.diff,
+        line: target,
+        branched,
+    })
+}
+
+/// `<line>-diverged-<first 8 of from>`, with `-2`, `-3`, ... if that line exists already.
+fn diverged_line_name(
+    r: &Repo,
+    pid: crate::repo::ProjectId,
+    line: &str,
+    from: &Hash,
+) -> Result<String, RepoError> {
+    let existing: Vec<String> = r.lines(pid)?.into_iter().map(|(n, _)| n).collect();
+    let stem = format!("{line}-diverged-{}", &from.to_hex()[..8]);
+    Ok((1..)
+        .map(|n| {
+            if n == 1 {
+                stem.clone()
+            } else {
+                format!("{stem}-{n}")
+            }
+        })
+        .find(|c| !existing.contains(c))
+        .expect("an unused name exists"))
+}
+
+fn outcome_response(outcome: Outcome) -> ApiResult<Response> {
     match outcome {
-        Err(e) => {
-            restore(&state, &id, up);
-            Err(e)
-        }
-        Ok(Outcome::Problems(problems)) => {
-            restore(&state, &id, up);
-            Ok((
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(
-                    json!({ "error": "this upload can't be saved as it is", "problems": problems }),
-                ),
-            )
-                .into_response())
-        }
-        Ok(Outcome::NoChanges) => {
-            restore(&state, &id, up);
-            Err(ApiError::new(
-                StatusCode::CONFLICT,
-                "no changes: this upload matches the current version",
-            ))
-        }
-        Ok(Outcome::Moved(head)) => {
-            restore(&state, &id, up);
-            Ok((
-                StatusCode::CONFLICT,
-                Json(json!({
-                    "error": "the line has changed since this upload started; nothing was saved",
-                    "head": head.map(|h| h.to_hex()),
-                })),
-            )
-                .into_response())
-        }
-        Ok(Outcome::Done {
+        Outcome::Problems(problems) => Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({ "error": "this upload can't be saved as it is", "problems": problems })),
+        )
+            .into_response()),
+        Outcome::NoChanges => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "no changes: this upload matches the current version",
+        )),
+        Outcome::Moved(head) => Ok((
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "the line has changed since this upload started; nothing was saved",
+                "head": head.map(|h| h.to_hex()),
+            })),
+        )
+            .into_response()),
+        Outcome::Done {
             snapshot,
             diff,
             line,
             branched,
-        }) => Ok(Json(json!({
+        } => Ok(Json(json!({
             "snapshot": snapshot.to_hex(),
             "line": line,
             "branched": branched,

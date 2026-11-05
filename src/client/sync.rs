@@ -168,73 +168,22 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> Result<Report, 
 
     let (http, detail, device) = connect(link, cfg)?;
     follow_purges(&http, link);
-    let project_url = format!("/api/projects/{}", enc(&link.project));
-    let access = detail["access"].as_str().unwrap_or("");
-    if access != "editor" && access != "owner" {
-        return Err(format!(
-            "you only have view access to {:?}, so this folder can't be synced up to it",
-            link.project
-        ));
-    }
-    let lines: Vec<(String, Option<String>)> = detail["lines"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .map(|l| {
-                    (
-                        l["name"].as_str().unwrap_or("").to_owned(),
-                        l["head"].as_str().map(str::to_owned),
-                    )
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    require_edit_access(&detail, link)?;
+    let lines = project_lines(&detail);
 
-    // What is in the folder.
-    let root = Path::new(&link.dir);
-    let started = SystemTime::now();
-    say(format!("Scanning {} ...", link.dir));
-    let sc = scan::scan(root, &IgnoreRules::default())?;
-    let mut cache = scan::load_cache(cfg, &id);
-    let total = sc.files.len();
-    let hashed = scan::hash_files(&sc.files, &mut cache, started, |i, n| {
-        if i > 0 && i % 500 == 0 {
-            say(format!("  hashed {i} of {n} files"));
-        }
-    })?;
-    // Even if the rest fails, the hashes are still right.
-    let _ = scan::save_cache(cfg, &id, &cache);
+    let FolderScan {
+        hashed,
+        files,
+        warnings,
+    } = scan_folder(link, cfg, &id, &say)?;
     let mut report = Report {
-        files: total,
+        files,
         line: link.line.clone(),
-        warnings: sc.warnings.clone(),
+        warnings,
         ..Default::default()
     };
 
-    // Open an upload on our line (creating the line the first time).
-    let line_exists = lines.iter().any(|(n, _)| *n == link.line);
-    let main_has_versions = lines.iter().any(|(n, h)| n == "main" && h.is_some());
-    let mut body = json!({ "line": link.line });
-    if !line_exists {
-        if main_has_versions && link.line != "main" {
-            body["create_from"] = json!("main");
-        } else {
-            body["create_empty"] = json!(true);
-        }
-    }
-    let r = http.post_json(&format!("{project_url}/uploads"), &body)?;
-    if !r.ok() {
-        return Err(r.error_message());
-    }
-    let mut session = Session {
-        http: &http,
-        id: r.body["id"]
-            .as_str()
-            .ok_or("the server gave no upload id")?
-            .to_owned(),
-        done: false,
-    };
-    let line_head = r.body["head"].as_str().map(str::to_owned);
+    let (mut session, line_head) = open_upload(&http, link, &lines)?;
     // What we believe the line looked like. If it differs from the server's idea, it moved.
     let base = link
         .last_synced
@@ -242,30 +191,7 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> Result<Report, 
         .or_else(|| line_head.clone())
         .unwrap_or_default();
 
-    // Tell the server what we have; it adopts what it already holds and names what it lacks.
-    let mut need: HashSet<String> = HashSet::new();
-    for batch in hashed.chunks(DECLARE_BATCH) {
-        let files: Vec<Value> = batch
-            .iter()
-            .map(|h| json!({ "path": h.rel, "size": h.size, "file_hash": h.hash }))
-            .collect();
-        let r = http.post_json(
-            &format!("/api/uploads/{}/declare", session.id),
-            &json!({ "files": files }),
-        )?;
-        if !r.ok() {
-            return Err(r.error_message());
-        }
-        let rejected = strings(&r.body, "rejected");
-        if !rejected.is_empty() {
-            return Err(format!(
-                "the server refused some names:\n  {}",
-                rejected.join("\n  ")
-            ));
-        }
-        report.reused_bytes += field_u64(&r.body, "have_bytes");
-        need.extend(strings(&r.body, "need"));
-    }
+    let need = declare_all(&http, &session.id, &hashed, &mut report)?;
     let to_send: Vec<&Hashed> = hashed.iter().filter(|h| need.contains(&h.rel)).collect();
     let send_bytes: u64 = to_send.iter().map(|h| h.size).sum();
     if !to_send.is_empty() {
@@ -280,24 +206,7 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> Result<Report, 
     report.uploaded_files = to_send.len();
     report.uploaded_bytes = send_bytes;
 
-    // What would the version look like, and is that sane?
-    let sum = http.get(&format!("/api/uploads/{}?mode=replace", session.id))?;
-    if !sum.ok() {
-        return Err(sum.error_message());
-    }
-    let problems = strings(&sum.body, "problems");
-    if !problems.is_empty() {
-        return Err(format!(
-            "this folder can't be saved yet:\n  {}",
-            problems.join("\n  ")
-        ));
-    }
-    report.added = field_u64(&sum.body, "added");
-    report.modified = field_u64(&sum.body, "modified");
-    report.removed = field_u64(&sum.body, "removed");
-    report.removed_paths = strings(&sum.body, "removed_paths");
-    report.unchanged = field_u64(&sum.body, "unchanged");
-    if sum.body["can_commit"] != json!(true) {
+    if !summarize_upload(&http, &session.id, &mut report)? {
         report.up_to_date = true;
         report.behind = line_moved(link, line_head.as_deref());
         if link.last_synced.is_none() {
@@ -306,17 +215,8 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> Result<Report, 
         }
         return Ok(report);
     }
-    let before = report.unchanged + report.modified + report.removed;
-    if !opts.force
-        && report.removed > 0
-        && (hashed.is_empty() || (report.removed >= BIG_REMOVAL && report.removed * 2 > before))
-    {
-        return Err(format!(
-            "this would remove {} of {before} files from the synced version. That looks like a missing or \
-             emptied folder (is a drive unplugged, or is the folder path wrong?). Nothing was changed. \
-             If it is really what you want, run again with --force.",
-            report.removed
-        ));
+    if !opts.force {
+        refuse_mass_removal(&report, hashed.is_empty())?;
     }
 
     let message = format!(
@@ -344,9 +244,182 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> Result<Report, 
         return Err(r.error_message());
     }
     session.done = true;
-    let snapshot = r.body["snapshot"].as_str().map(str::to_owned);
-    let line = r.body["line"].as_str().unwrap_or(&link.line).to_owned();
-    report.branched = r.body["branched"] == json!(true);
+    record_commit(link, &r.body, &mut report);
+    Ok(report)
+}
+
+fn require_edit_access(detail: &Value, link: &Link) -> Result<(), String> {
+    let access = detail["access"].as_str().unwrap_or("");
+    if access != "editor" && access != "owner" {
+        return Err(format!(
+            "you only have view access to {:?}, so this folder can't be synced up to it",
+            link.project
+        ));
+    }
+    Ok(())
+}
+
+/// The project's lines from its detail: (name, head snapshot if it has versions).
+fn project_lines(detail: &Value) -> Vec<(String, Option<String>)> {
+    detail["lines"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|l| {
+                    (
+                        l["name"].as_str().unwrap_or("").to_owned(),
+                        l["head"].as_str().map(str::to_owned),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// What is in the folder.
+struct FolderScan {
+    hashed: Vec<Hashed>,
+    /// Files found by the scan.
+    files: usize,
+    warnings: Vec<String>,
+}
+
+/// Scans and hashes the folder, reusing cached hashes.
+fn scan_folder(
+    link: &Link,
+    cfg: &Path,
+    id: &str,
+    say: &dyn Fn(String),
+) -> Result<FolderScan, String> {
+    let started = SystemTime::now();
+    say(format!("Scanning {} ...", link.dir));
+    let sc = scan::scan(Path::new(&link.dir), &IgnoreRules::default())?;
+    let mut cache = scan::load_cache(cfg, id);
+    let hashed = scan::hash_files(&sc.files, &mut cache, started, |i, n| {
+        if i > 0 && i % 500 == 0 {
+            say(format!("  hashed {i} of {n} files"));
+        }
+    })?;
+    // Even if the rest fails, the hashes are still right.
+    let _ = scan::save_cache(cfg, id, &cache);
+    Ok(FolderScan {
+        hashed,
+        files: sc.files.len(),
+        warnings: sc.warnings,
+    })
+}
+
+/// Opens an upload on the folder's line (creating the line the first time). Returns the
+/// session and the line's head as the server sees it.
+fn open_upload<'a>(
+    http: &'a Http,
+    link: &Link,
+    lines: &[(String, Option<String>)],
+) -> Result<(Session<'a>, Option<String>), String> {
+    let line_exists = lines.iter().any(|(n, _)| *n == link.line);
+    let main_has_versions = lines.iter().any(|(n, h)| n == "main" && h.is_some());
+    let mut body = json!({ "line": link.line });
+    if !line_exists {
+        if main_has_versions && link.line != "main" {
+            body["create_from"] = json!("main");
+        } else {
+            body["create_empty"] = json!(true);
+        }
+    }
+    let project_url = format!("/api/projects/{}", enc(&link.project));
+    let r = http.post_json(&format!("{project_url}/uploads"), &body)?;
+    if !r.ok() {
+        return Err(r.error_message());
+    }
+    let session = Session {
+        http,
+        id: r.body["id"]
+            .as_str()
+            .ok_or("the server gave no upload id")?
+            .to_owned(),
+        done: false,
+    };
+    Ok((session, r.body["head"].as_str().map(str::to_owned)))
+}
+
+/// Tells the server what we have; it adopts what it already holds and names what it lacks.
+/// Returns the paths still to send.
+fn declare_all(
+    http: &Http,
+    sid: &str,
+    hashed: &[Hashed],
+    report: &mut Report,
+) -> Result<HashSet<String>, String> {
+    let mut need: HashSet<String> = HashSet::new();
+    for batch in hashed.chunks(DECLARE_BATCH) {
+        let files: Vec<Value> = batch
+            .iter()
+            .map(|h| json!({ "path": h.rel, "size": h.size, "file_hash": h.hash }))
+            .collect();
+        let r = http.post_json(
+            &format!("/api/uploads/{sid}/declare"),
+            &json!({ "files": files }),
+        )?;
+        if !r.ok() {
+            return Err(r.error_message());
+        }
+        let rejected = strings(&r.body, "rejected");
+        if !rejected.is_empty() {
+            return Err(format!(
+                "the server refused some names:\n  {}",
+                rejected.join("\n  ")
+            ));
+        }
+        report.reused_bytes += field_u64(&r.body, "have_bytes");
+        need.extend(strings(&r.body, "need"));
+    }
+    Ok(need)
+}
+
+/// Asks what the version would look like, records the counts in `report`, and says whether
+/// there is anything to commit. Errors if the server sees problems.
+fn summarize_upload(http: &Http, sid: &str, report: &mut Report) -> Result<bool, String> {
+    let sum = http.get(&format!("/api/uploads/{sid}?mode=replace"))?;
+    if !sum.ok() {
+        return Err(sum.error_message());
+    }
+    let problems = strings(&sum.body, "problems");
+    if !problems.is_empty() {
+        return Err(format!(
+            "this folder can't be saved yet:\n  {}",
+            problems.join("\n  ")
+        ));
+    }
+    report.added = field_u64(&sum.body, "added");
+    report.modified = field_u64(&sum.body, "modified");
+    report.removed = field_u64(&sum.body, "removed");
+    report.removed_paths = strings(&sum.body, "removed_paths");
+    report.unchanged = field_u64(&sum.body, "unchanged");
+    Ok(sum.body["can_commit"] == json!(true))
+}
+
+/// Refuses a sync that would remove most of the files: usually an unplugged drive or a wrong
+/// path rather than an intended deletion.
+fn refuse_mass_removal(report: &Report, folder_empty: bool) -> Result<(), String> {
+    let before = report.unchanged + report.modified + report.removed;
+    if report.removed > 0
+        && (folder_empty || (report.removed >= BIG_REMOVAL && report.removed * 2 > before))
+    {
+        return Err(format!(
+            "this would remove {} of {before} files from the synced version. That looks like a missing or \
+             emptied folder (is a drive unplugged, or is the folder path wrong?). Nothing was changed. \
+             If it is really what you want, run again with --force.",
+            report.removed
+        ));
+    }
+    Ok(())
+}
+
+/// Remembers the new version (and the line, if the server branched) after a commit.
+fn record_commit(link: &mut Link, body: &Value, report: &mut Report) {
+    let snapshot = body["snapshot"].as_str().map(str::to_owned);
+    let line = body["line"].as_str().unwrap_or(&link.line).to_owned();
+    report.branched = body["branched"] == json!(true);
     if report.branched {
         // The line had moved on. From here this folder follows its own new line, so the other
         // work stays exactly where it is and the next sync's base matches again.
@@ -356,7 +429,6 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> Result<Report, 
     link.last_synced = snapshot.clone();
     link.last_synced_at = Some(super::now_secs());
     report.snapshot = snapshot;
-    Ok(report)
 }
 
 /// A purge on the server rewrites versions and so changes their ids. If the version this folder
