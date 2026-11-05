@@ -23,16 +23,27 @@ export function hashFor(project, { line, snap, path } = {}) {
 }
 
 export async function projectView(root, name, params, me) {
+  // Start everything at once. log/tree are keyed by line name, which the URL usually
+  // already gives us, so they need not wait for `detail`. If `detail` resolves a
+  // different line (stale/invalid `line` param), the guess is discarded and refetched.
+  const guessLine = params.line || 'main';
+  const snapParam = params.snap || '';
+  const soft = (p) => p.catch(() => null);
+  const guessLog = soft(get(urls.log(name, guessLine)));
+  const guessTree = soft(get(urls.tree(name, snapParam || guessLine)));
+  const metaP = loadFileMeta(name);
+  metaP.catch(() => {}); // still surfaced by Promise.all below; this only silences it if `detail` throws first
   const detail = await get(urls.detail(name));
   const lineNames = detail.lines.map((l) => l.name);
   const line = lineNames.includes(params.line) ? params.line : (lineNames.includes('main') ? 'main' : lineNames[0]);
   const head = detail.lines.find((l) => l.name === line)?.head;
-  const snapParam = params.snap || '';
   const ref = snapParam || line;
+  const sameLine = line === guessLine;
+  const wantsTree = !!(head || snapParam);
   const [log, loadedTree, meta] = await Promise.all([
-    get(urls.log(name, line)),
-    head || snapParam ? get(urls.tree(name, ref)) : Promise.resolve(null),
-    loadFileMeta(name),
+    (sameLine && await guessLog) || get(urls.log(name, line)),
+    wantsTree ? ((sameLine || snapParam) && await guessTree) || get(urls.tree(name, ref)) : Promise.resolve(null),
+    metaP,
   ]);
 
   const headsAt = new Map();
@@ -76,11 +87,12 @@ export async function projectView(root, name, params, me) {
   else edit = { line, createFrom: null };
   const tree = loadedTree || (edit && !head ? { snapshot: '', entries: [], dirs: [] } : null);
 
-  const syncBtn = await syncNowButton(name, detail, () => onDone());
+  const syncSlot = h('span', { class: 'sync-slot' });
+  syncNowButton(name, detail, () => onDone()).then((b) => { if (b) syncSlot.append(b); }).catch(() => {});
   const banner = peerBanner({ project: name, detail, line, lineNames, me, onDone });
   clear(root);
   root.append(
-    windowBox(`library \u25b8 ${name}`, header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge, syncBtn), 'head-win'),
+    windowBox(`library \u25b8 ${name}`, header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge, syncSlot), 'head-win'),
     ...(banner ? [banner] : []), // append(null) would print the text "null"
     h('div', { class: 'project-layout' },
       h('div', { class: 'main-col' }, ...browserWindows({

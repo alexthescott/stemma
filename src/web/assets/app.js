@@ -107,6 +107,7 @@ async function render() {
     if (stale()) return;
   }
   const main = h('main', { class: 'content' });
+  const notePending = frame ? null : banner(); // runs alongside the view's own requests
   try {
     if (route.view === 'users') await usersView(main, user, render);
     else if (route.view === 'settings') await settingsView(main, user);
@@ -118,7 +119,7 @@ async function render() {
   }
   if (stale()) return;
   if (!frame) {
-    const note = await banner();
+    const note = await notePending;
     if (stale()) return;
     const page = h('div');
     frame = { page, topbar: buildTopbar(), note };
