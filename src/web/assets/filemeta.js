@@ -118,7 +118,7 @@ export function fileMetaPanel(meta, hash) {
   const draw = () => {
     const fav = meta.isFavorite(hash);
     favBtn.setAttribute('aria-pressed', String(fav));
-    favBtn.textContent = fav ? '★ Favorite' : '☆ Favorite';
+    favBtn.textContent = fav ? '★ favorite' : '☆ favorite';
     const current = meta.label(hash);
     for (const b of labels.querySelectorAll('button')) {
       b.setAttribute('aria-pressed', String((b.dataset.color || null) === current));
@@ -139,7 +139,7 @@ export function fileMetaPanel(meta, hash) {
 
   panel.append(
     h('div', { class: 'meta-row' }, favBtn, canLabel ? labels : labelText),
-    h('h3', null, 'Notes'),
+    h('h3', null, 'notes'),
     list,
     form,
     error,

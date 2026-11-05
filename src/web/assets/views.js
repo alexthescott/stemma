@@ -56,10 +56,10 @@ export function loginView(root, onLoggedIn) {
     h('p', { class: 'login-foot muted' }, 'self-hosted \u00b7 your files stay on your own machine \u00b7 no telemetry, ever')));
 }
 
-// A stable colour per project name, so cards are recognisable at a glance.
-function hueOf(name) {
-  let n = 0;
-  for (const ch of name) n = (n * 31 + ch.codePointAt(0)) % 360;
+// A stable look per project name (FNV-1a), so cards are recognisable at a glance.
+function nameHash(name) {
+  let n = 0x811c9dc5;
+  for (const ch of name) n = Math.imul(n ^ ch.codePointAt(0), 0x01000193) >>> 0;
   return n;
 }
 
@@ -67,7 +67,8 @@ function card(p) {
   const main = p.lines.find((l) => l.name === 'main');
   const lines = `${p.lines.length} line${p.lines.length === 1 ? '' : 's'}`;
   // A 1-bit dithered plate, picked by name so each project keeps its own.
-  const art = h('span', { class: 'card-art', 'aria-hidden': 'true', 'data-art': String(hueOf(p.name) % 4) });
+  const n = nameHash(p.name);
+  const art = h('span', { class: 'card-art', 'aria-hidden': 'true', 'data-art': String(n % 4), 'data-flip': String((n >>> 2) & 1), 'data-tint': String(((n >>> 3) & 3) === 0 ? 1 : 0) });
   return h('li', null, h('a', { class: 'card project-card', href: hashFor(p.name) },
     art,
     h('span', { class: 'card-body' },

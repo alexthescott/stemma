@@ -3,6 +3,7 @@
 // computes readable text shades for custom colors, so this page only shows and sends choices.
 import { h, clear, windowBox, ditherBand } from './dom.js';
 import { ApiError } from './api.js';
+import { passwordDialog, passkeysDialog, devicesDialog } from './accounts.js';
 import { loadPrefs, savePrefs, currentPrefs } from './prefs.js';
 
 const THEMES = [['light', 'light'], ['dark', 'dark'], ['system', 'follow system']];
@@ -12,12 +13,14 @@ export async function settingsView(root, user) {
   if (!prefs) throw new Error('Could not load your settings.');
   clear(root);
 
-  const error = h('p', { class: 'error', role: 'alert' });
-  const status = h('p', { class: 'muted', role: 'status' });
-  const fail = (err) => { error.textContent = err instanceof ApiError ? err.message : 'Could not save. Is the server running?'; };
+  // One message line under the choices: what was saved, or why it was refused. Hidden when empty.
+  const msg = h('p', { class: 'settings-msg', role: 'status', 'aria-live': 'polite' });
+  const say = (text, isError) => { msg.textContent = text; msg.classList.toggle('error', isError); };
   const save = async (change, said) => {
-    error.textContent = '';
-    try { paint(await savePrefs(change)); status.textContent = said; } catch (err) { fail(err); }
+    say('', false);
+    try { paint(await savePrefs(change)); say(`saved \u00b7 ${said}`, false); } catch (err) {
+      say(err instanceof ApiError ? err.message : 'Could not save. Is the server running?', true);
+    }
   };
 
   // ---- highlight ----
@@ -37,7 +40,7 @@ export async function settingsView(root, user) {
   });
 
   const hex = h('input', { type: 'text', id: 'custom-accent', placeholder: '#3fd0c9', spellcheck: 'false', autocomplete: 'off', maxlength: '7' });
-  const wheel = h('input', { type: 'color', 'aria-label': 'Pick a custom color', oninput: () => { hex.value = wheel.value; } });
+  const wheel = h('input', { type: 'color', value: '#3fd0c9', 'aria-label': 'Pick a custom color', oninput: () => { hex.value = wheel.value; } });
   hex.addEventListener('input', () => { if (/^#[0-9a-f]{6}$/i.test(hex.value)) wheel.value = hex.value.toLowerCase(); });
   const custom = h('form', { class: 'custom-accent', onsubmit: (e) => {
     e.preventDefault();
@@ -66,11 +69,20 @@ export async function settingsView(root, user) {
     h('p', { class: 'muted' }, 'The ◐ button in the top bar switches between light and dark at any time.'),
   ]);
 
+  // ---- account (moved here from the top bar) ----
+  const account = windowBox('account', [
+    h('p', { class: 'tagline' }, `Signed in as ${user}.`),
+    h('div', { class: 'theme-picks' },
+      h('button', { type: 'button', class: 'button', onclick: () => passwordDialog() }, 'change password'),
+      h('button', { type: 'button', class: 'button', title: 'Sign in with Touch ID, Face ID or your phone', onclick: () => passkeysDialog() }, 'passkeys'),
+      h('button', { type: 'button', class: 'button', title: 'Computers signed in with the stemma command', onclick: () => devicesDialog() }, 'devices')),
+  ]);
+
   root.append(
     h('div', { class: 'page-head' }, h('h1', null, 'settings'),
       h('span', { class: 'muted' }, `${user} · saved on this node · applies to every page`)),
     h('div', { class: 'settings-layout' },
-      h('div', null, highlight, theme, error, status),
+      h('div', null, highlight, msg, theme, account),
       h('div', { 'aria-label': 'Preview', role: 'region' }, previewPane('light'), previewPane('dark'))));
 
   function paint(p) {

@@ -175,7 +175,7 @@ function browserWindows(name, tree, ref, path, snapParam, line, go, canEdit, rem
   if (removal && target) {
     out.push(h('div', { class: 'row end' },
       h('button', { class: 'button small danger', onclick: () => openRemoveDialog({ ...removal, path: target, isDir: !file }) },
-        file ? 'Remove this file\u2026' : 'Remove this folder\u2026')));
+        file ? 'remove this file\u2026' : 'remove this folder\u2026')));
   }
   if (snapParam) out.push(h('p', { class: 'badge note' }, `Viewing snapshot ${shortId(tree.snapshot)}`, ' ', h('a', { href: hashFor(name, { line }) }, 'back to latest on this line')));
 
@@ -258,7 +258,7 @@ function historyWindow(c) {
       : historyPanel(c.name, c.log.snapshots, c.headsAt, c.currentSnap, c.snapParam, c.go, c.canEdit, c.onMirror)));
   };
   const tab = (key, label) => (buttons[key] = h('button', { type: 'button', class: 'button small', onclick: () => show(key) }, label));
-  const toggle = h('div', { class: 'view-toggle', role: 'group', 'aria-label': 'History view' }, tab('list', 'List'), tab('graph', 'Graph'));
+  const toggle = h('div', { class: 'view-toggle', role: 'group', 'aria-label': 'History view' }, tab('list', 'list'), tab('graph', 'graph'));
   show(mode);
   return [toggle, body];
 }
@@ -281,7 +281,7 @@ function historyPanel(name, snapshots, headsAt, currentSnap, snapParam, go, canE
           s.parents.length > 1 && h('span', { class: 'badge' }, 'merge'),
           s.parents.length === 1 && !lookup.has(s.parents[0]) && h('span', { class: 'badge' }, 'forked here')),
         h('div', { class: 'snap-actions' },
-          h('button', { class: 'button small', onclick: () => go({ snap: s.id }) }, isCurrent && snapParam ? 'Viewing' : 'Browse'),
+          h('button', { class: 'button small', onclick: () => go({ snap: s.id }) }, isCurrent && snapParam ? 'viewing' : 'browse'),
           h('button', { class: 'button small', onclick: () => forkDialog(name, s.id, null, canEdit) }, 'fork from this version'))));
   };
   // Versions made by `stemma watch` pile up; fold consecutive runs of them. A version that is
