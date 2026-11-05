@@ -252,6 +252,16 @@ CREATE TABLE user_prefs (
     PRIMARY KEY (user_id, key)
 );
 "#,
+    // v16: one-time codes that sign a new device in as an existing user (hash only, like
+    // `peer_invites`). Already applied on the live Mac Mini store by an earlier build; kept so
+    // current builds still open it.
+    r#"
+CREATE TABLE device_codes (
+    code_hash  TEXT PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at INTEGER NOT NULL
+);
+"#,
 ];
 
 #[derive(Debug)]
