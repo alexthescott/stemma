@@ -70,8 +70,15 @@ pub fn classify(name: &str) -> (&'static str, Kind, bool) {
     }
 }
 
+/// Whether the browser should show a file in place or save it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Disposition {
+    Inline,
+    Attachment,
+}
+
 /// `Content-Disposition` with an ASCII fallback and an RFC 5987 UTF-8 name.
-pub fn content_disposition(inline: bool, name: &str) -> String {
+pub fn content_disposition(disposition: Disposition, name: &str) -> String {
     let base = name.rsplit('/').next().unwrap_or(name);
     let ascii: String = base
         .chars()
@@ -91,7 +98,10 @@ pub fn content_disposition(inline: bool, name: &str) -> String {
             encoded.push_str(&format!("%{b:02X}"));
         }
     }
-    let kind = if inline { "inline" } else { "attachment" };
+    let kind = match disposition {
+        Disposition::Inline => "inline",
+        Disposition::Attachment => "attachment",
+    };
     format!("{kind}; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
 }
 
@@ -389,7 +399,7 @@ mod tests {
 
     #[test]
     fn disposition_is_header_safe() {
-        let d = content_disposition(false, "dir/na\"me é.wav");
+        let d = content_disposition(Disposition::Attachment, "dir/na\"me é.wav");
         assert!(d.starts_with("attachment; filename=\"na_me _.wav\""), "{d}");
         assert!(d.contains("filename*=UTF-8''na%22me%20%C3%A9.wav"), "{d}");
         assert!(!d.contains('\n'));

@@ -138,9 +138,17 @@ fn launchctl(args: &[&str]) -> Res<std::process::Output> {
     Ok(Command::new("/bin/launchctl").args(args).output()?)
 }
 
-/// Writes the agent file and, unless `load` is false, (re)starts it under launchd.
+/// Whether installing or uninstalling also starts or stops the agent through `launchctl` now,
+/// or only writes or removes its file (it then takes effect at the next login).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Launchctl {
+    Run,
+    Skip,
+}
+
+/// Writes the agent file and, with [`Launchctl::Run`], (re)starts it under launchd.
 /// Returns the path written. An existing agent is replaced.
-pub fn install(spec: &Spec, home: &Path, load: bool) -> Res<PathBuf> {
+pub fn install(spec: &Spec, home: &Path, launchctl_now: Launchctl) -> Res<PathBuf> {
     let path = plist_path(home, spec.kind);
     std::fs::create_dir_all(path.parent().expect("has a parent"))?;
     std::fs::create_dir_all(Path::new(&spec.log).parent().unwrap_or(Path::new("/")))?;
@@ -148,7 +156,7 @@ pub fn install(spec: &Spec, home: &Path, load: bool) -> Res<PathBuf> {
     let staged = path.with_extension("plist.new");
     std::fs::write(&staged, plist(spec))?;
     std::fs::rename(&staged, &path)?;
-    if load {
+    if launchctl_now == Launchctl::Run {
         let domain = format!("gui/{}", uid()?);
         // Replacing a loaded agent: unload the old one first. "Not loaded" is not an error.
         let _ = launchctl(&["bootout", &format!("{domain}/{}", spec.kind.label())]);
@@ -164,10 +172,11 @@ pub fn install(spec: &Spec, home: &Path, load: bool) -> Res<PathBuf> {
     Ok(path)
 }
 
-/// Stops the agent and removes its file. Returns false if nothing was installed.
-pub fn uninstall(kind: Kind, home: &Path, unload: bool) -> Res<bool> {
+/// Removes the agent's file, first stopping it with [`Launchctl::Run`]. Returns false if
+/// nothing was installed.
+pub fn uninstall(kind: Kind, home: &Path, launchctl_now: Launchctl) -> Res<bool> {
     let path = plist_path(home, kind);
-    if unload {
+    if launchctl_now == Launchctl::Run {
         let domain = format!("gui/{}", uid()?);
         let _ = launchctl(&["bootout", &format!("{domain}/{}", kind.label())]);
     }
@@ -289,18 +298,18 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let mut s = spec(Kind::Serve);
         s.log = log_path(home.path(), Kind::Serve).display().to_string();
-        let path = install(&s, home.path(), false).unwrap();
+        let path = install(&s, home.path(), Launchctl::Skip).unwrap();
         assert_eq!(path, plist_path(home.path(), Kind::Serve));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), plist(&s));
         assert!(!path.with_extension("plist.new").exists());
         // Installing again replaces it.
         s.args.push("--allow-remote".into());
-        install(&s, home.path(), false).unwrap();
+        install(&s, home.path(), Launchctl::Skip).unwrap();
         assert!(std::fs::read_to_string(&path)
             .unwrap()
             .contains("--allow-remote"));
-        assert!(uninstall(Kind::Serve, home.path(), false).unwrap());
-        assert!(!uninstall(Kind::Serve, home.path(), false).unwrap());
+        assert!(uninstall(Kind::Serve, home.path(), Launchctl::Skip).unwrap());
+        assert!(!uninstall(Kind::Serve, home.path(), Launchctl::Skip).unwrap());
         assert_eq!(state(Kind::Serve, home.path()), State::NotInstalled);
     }
 

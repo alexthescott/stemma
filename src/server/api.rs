@@ -481,7 +481,11 @@ pub async fn file(
         .await?;
     let entry = find_entry(&manifest, &q.path)?;
     let (mime, _, inline_ok) = files::classify(&q.path);
-    let inline = inline_ok && q.download.is_none();
+    let disposition = if inline_ok && q.download.is_none() {
+        files::Disposition::Inline
+    } else {
+        files::Disposition::Attachment
+    };
     let etag = hex(&entry.file_hash);
     // The ETag is the content hash: skip the per-chunk stat when the client already has it.
     if files::client_has(&headers, &format!("\"{etag}\"")) {
@@ -490,7 +494,7 @@ pub async fn file(
     let source = files::chunk_source(&state, &entry.chunks, entry.size).await?;
     let meta = FileMeta {
         content_type: mime.to_owned(),
-        disposition: files::content_disposition(inline, &q.path),
+        disposition: files::content_disposition(disposition, &q.path),
         etag,
     };
     Ok(files::respond(&state, &headers, source, entry.size, meta))
@@ -557,7 +561,10 @@ pub async fn zip(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/zip"),
     );
-    if let Ok(v) = HeaderValue::from_str(&files::content_disposition(false, &name)) {
+    if let Ok(v) = HeaderValue::from_str(&files::content_disposition(
+        files::Disposition::Attachment,
+        &name,
+    )) {
         h.insert(header::CONTENT_DISPOSITION, v);
     }
     Ok(res)
@@ -700,7 +707,7 @@ pub async fn preview(
                 let meta = FileMeta {
                     content_type: crate::preview::content_type_for(&rel).to_owned(),
                     disposition: files::content_disposition(
-                        true,
+                        files::Disposition::Inline,
                         &format!("{kind}.{}", rel.rsplit('.').next().unwrap_or("bin")),
                     ),
                     etag: format!("{}-{kind}", hex(&content)),

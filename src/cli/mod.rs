@@ -491,7 +491,7 @@ fn data_root(flag: Option<PathBuf>) -> Result<PathBuf, Box<dyn Error>> {
 }
 
 fn service_command(command: ServiceCommand, data_dir: Option<PathBuf>) -> CliResult {
-    use crate::service::{self, Kind, Spec, State};
+    use crate::service::{self, Kind, Launchctl, Spec, State};
     let home = service::home_dir()?;
     match command {
         ServiceCommand::Install {
@@ -556,7 +556,15 @@ fn service_command(command: ServiceCommand, data_dir: Option<PathBuf>) -> CliRes
                 print!("{}", service::plist(&spec));
                 return Ok(());
             }
-            let path = service::install(&spec, &home, !no_load)?;
+            let path = service::install(
+                &spec,
+                &home,
+                if no_load {
+                    Launchctl::Skip
+                } else {
+                    Launchctl::Run
+                },
+            )?;
             println!("wrote {}", path.display());
             if no_load {
                 println!("not started; it will start at next login (or: launchctl bootstrap gui/$(id -u) {})", path.display());
@@ -574,7 +582,7 @@ fn service_command(command: ServiceCommand, data_dir: Option<PathBuf>) -> CliRes
             }
         }
         ServiceCommand::Uninstall { kind } => {
-            if service::uninstall(kind, &home, true)? {
+            if service::uninstall(kind, &home, Launchctl::Run)? {
                 println!("{} stopped and removed", kind.label());
             } else {
                 println!("{} was not installed", kind.label());
