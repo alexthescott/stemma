@@ -39,11 +39,19 @@ export function fmtDuration(sec) {
 
 export const shortId = (id) => id.slice(0, 8);
 
-// A "window": pinstriped title bar with a close-box ornament, then a body.
+// A "window": a ruled box with its title set into the top border, ┤ like this ├.
+// The box-drawing ticks are decoration, hidden from screen readers.
 export function windowBox(title, body, cls = '') {
   return h('section', { class: `win ${cls}`.trim() },
     h('div', { class: 'titlebar' },
-      h('span', { class: 'box', 'aria-hidden': 'true' }),
-      h('span', { class: 'title' }, title)),
+      h('span', { class: 'title' },
+        h('span', { class: 'tick', 'aria-hidden': 'true' }, '┤ '),
+        title,
+        h('span', { class: 'tick', 'aria-hidden': 'true' }, ' ├'))),
     h('div', { class: 'win-body' }, body));
+}
+
+// A strip of ordered dither, for edges and empty space. `density` is one of 6 12 25 50 75 88.
+export function ditherBand(density = 25, cls = '') {
+  return h('div', { class: `dz d${density} dither-band ${cls}`.trim(), 'aria-hidden': 'true' });
 }

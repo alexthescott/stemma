@@ -288,14 +288,34 @@ fn assets_dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/web/assets")
 }
 
+/// Every embedded file, as its served path relative to the assets root (`dither/d50.png`).
 fn asset_names() -> Vec<String> {
-    let mut v: Vec<String> = std::fs::read_dir(assets_dir())
-        .unwrap()
-        .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .collect();
+    fn walk(dir: &std::path::Path, prefix: &str, out: &mut Vec<String>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let e = e.unwrap();
+            let name = format!("{prefix}{}", e.file_name().into_string().unwrap());
+            if e.file_type().unwrap().is_dir() {
+                walk(&e.path(), &format!("{name}/"), out);
+            } else {
+                out.push(name);
+            }
+        }
+    }
+    let mut v = Vec::new();
+    walk(&assets_dir(), "", &mut v);
     v.sort();
     v
 }
+
+/// The files the page itself parses and runs (licence texts and binaries are not).
+fn is_code(name: &str) -> bool {
+    [".js", ".html", ".css"]
+        .iter()
+        .any(|ext| name.ends_with(ext))
+}
+
+/// Served by a route, not embedded: generated per user (see `server::prefs`).
+const DYNAMIC_ASSETS: &[&str] = &["theme.js"];
 
 fn read_asset(name: &str) -> String {
     std::fs::read_to_string(assets_dir().join(name)).unwrap()
@@ -331,7 +351,7 @@ fn the_page_works_under_its_own_content_security_policy() {
     // Nothing is loaded from another origin.
     for needle in ["http://", "https://", "//cdn", "//fonts"] {
         for name in asset_names() {
-            if name.ends_with(".svg") {
+            if !is_code(&name) {
                 continue;
             }
             let text = read_asset(&name);
@@ -398,20 +418,46 @@ fn every_import_and_reference_resolves_to_an_embedded_file() {
                     continue;
                 };
                 let rel = rel.split(['?', '#']).next().unwrap();
-                let looks_like_file = [".js", ".css", ".svg", ".png", ".ico"]
+                let looks_like_file = [".js", ".css", ".svg", ".png", ".ico", ".woff2"]
                     .iter()
                     .any(|ext| rel.ends_with(ext));
-                if looks_like_file && !rel.contains(' ') && !rel.contains('/') {
+                if looks_like_file
+                    && !rel.contains(' ')
+                    && !rel.starts_with("api/")
+                    && !DYNAMIC_ASSETS.contains(&rel)
+                {
                     assert!(names.contains(rel), "{name} references missing asset {rel}");
                     checked += 1;
                 }
             }
         }
     }
+    // Stylesheets: every url(/...) is an embedded file (dither tiles, plates, fonts).
+    for name in names.iter().filter(|n| n.ends_with(".css")) {
+        let text = read_asset(name);
+        for piece in text.split("url(").skip(1) {
+            let target = piece.split(')').next().unwrap().trim_matches(['"', '\'']);
+            let rel = target.strip_prefix('/').unwrap_or_else(|| {
+                panic!("{name}: url({target}) should be a root-relative embedded path")
+            });
+            assert!(names.contains(rel), "{name} references missing asset {rel}");
+            checked += 1;
+        }
+    }
     assert!(
         checked > 10,
         "only found {checked} references; scanner is broken"
     );
+}
+
+#[tokio::test]
+async fn theme_js_is_served_where_index_html_loads_it() {
+    let e = env();
+    assert!(read_asset("index.html").contains("<script src=\"/theme.js\"></script>"));
+    let r = send(&e.app, Method::GET, "/theme.js", Req::default()).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(r.header("content-type").starts_with("text/javascript"));
+    assert_eq!(r.header("x-content-type-options"), "nosniff");
 }
 
 #[tokio::test]
@@ -426,6 +472,9 @@ async fn assets_are_served_with_the_right_types_and_nothing_else() {
             "css" => "text/css",
             "html" => "text/html",
             "svg" => "image/svg+xml",
+            "png" => "image/png",
+            "woff2" => "font/woff2",
+            "txt" => "text/plain",
             other => panic!("unexpected asset type {other}"),
         };
         assert!(ty.starts_with(want), "{name}: {ty}");

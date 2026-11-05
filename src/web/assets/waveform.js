@@ -12,6 +12,18 @@ import { maxZoom as zoomLimit, clampWindow, zoomWindow, visibleBars } from './wa
 const BAR_PX = 2;      // CSS pixels per bar
 const DRAG_PX = 4;     // movement before a press counts as a pan instead of a click
 
+// A 50% Bayer (ordered) dither tile in `color`, one CSS pixel per cell, so 1px bars read as a
+// lighter tone of the ink rather than a different color.
+const BAYER4 = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+function ditherPattern(ctx, color) {
+  const tile = document.createElement('canvas');
+  tile.width = tile.height = 4;
+  const g = tile.getContext('2d');
+  g.fillStyle = color;
+  for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) if (BAYER4[y][x] < 8) g.fillRect(x, y, 1, 1);
+  return ctx.createPattern(tile, 'repeat');
+}
+
 // Drives the app-wide audio element (see player.js); it keeps playing after this view is gone.
 //
 // It can be created before its data exists (`peaks` null): it then has its final size from the first
@@ -84,6 +96,14 @@ export function waveformPlayer({ key, peaks = null, duration = 0, status = '' })
 
   const style = getComputedStyle(document.documentElement);
   const color = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
+  // The unplayed part is drawn as a 50% ordered dither of the ink, like the rest of the UI.
+  let dither = null; // { color, pattern }
+  const ditherFill = (ctx, ink) => {
+    if (!dither || dither.color !== ink || dither.ctx !== ctx) {
+      dither = { color: ink, ctx, pattern: ditherPattern(ctx, ink) };
+    }
+    return dither.pattern;
+  };
   // Short clips read better with hundredths of a second than as 0:00 / 0:01.
   const fmtTime = (t, dur) => (dur < 10 ? `${t.toFixed(2)}s` : fmtDuration(t));
   let dragging = false;
@@ -112,8 +132,9 @@ export function waveformPlayer({ key, peaks = null, duration = 0, status = '' })
     const levels = visibleBars(peaks, viewStart, viewLen, barsAcross());
     const bars = levels.length;
     const pitch = w / bars;
-    const played = color('--accent', '#ff3d00');
-    const unplayed = color('--wave', '#9a9a9a');
+    const played = color('--accent', '#ff4a1c');
+    ctx.imageSmoothingEnabled = false;
+    const unplayed = ditherFill(ctx, color('--wave', '#0d0d0d'));
     const trackH = viewLen < 1 ? 5 : 0; // room for the position strip when zoomed
     const usable = hgt - trackH;
     for (let i = 0; i < bars; i++) {
