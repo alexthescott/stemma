@@ -3,48 +3,25 @@
 // as you make them. They collect in a "pending changes" bar and become one new version when you
 // press "save version" (see editmodel.js and src/repo/edit.rs).
 import { h, clear, fmtBytes } from './dom.js';
-import { post, urls, ApiError } from './api.js';
+import { urls, ApiError } from './api.js';
 import { icon } from './viewer.js';
-import { loadThumbnail } from './previews.js';
 import { watchAudioRows } from './waveprefetch.js';
-import { fileMarks, fileMetaPanel } from './filemeta.js';
-import { openMenu, closeMenu } from './contextmenu.js';
+import { fileMarks } from './filemeta.js';
+import { openMenu } from './contextmenu.js';
 import { openTextEditor } from './texteditor.js';
 import {
-  applyAll, listDir, uniqueName, nameProblem, describeOp, parentOf, baseName, join, within, splitName,
+  applyAll, listDir, uniqueName, nameProblem, parentOf, baseName, join, within, splitName,
 } from './editmodel.js';
-
-const MAC = /Mac|iPhone|iPad/.test(navigator.platform || '');
-const MOD = MAC ? '⌘' : 'Ctrl+';
-const KEYS = { open: '↵', rename: 'F2', del: MAC ? '⌫' : 'Del', copy: `${MOD}C`, cut: `${MOD}X`, paste: `${MOD}V`, dup: `${MOD}D`, info: `${MOD}I`, all: `${MOD}A`, undo: `${MOD}Z` };
+import {
+  pref, setPref, byName, kindLabel, plural, lazyThumbnail,
+} from './deskutil.js';
+import { drawPendingBar } from './pendingbar.js';
+import { pickFolder } from './movepicker.js';
+import { openInfo as showInfo } from './fileinfo.js';
+import { fileMenuItems } from './deskmenu.js';
 
 // What was cut or copied. Lives for the page session, so it survives moving into another folder.
 let clip = null; // { project, line, mode: 'cut' | 'copy', paths }
-
-const pref = (key, fallback, allowed) => {
-  try { const v = localStorage.getItem(key); return allowed.includes(v) ? v : fallback; } catch { return fallback; }
-};
-const setPref = (key, v) => { try { localStorage.setItem(key, v); } catch { /* blocked */ } };
-
-const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
-const extOf = (name) => (name.includes('.') ? name.split('.').pop().toLowerCase() : '');
-const KIND_NAMES = { image: 'image', audio: 'audio', video: 'video', text: 'text' };
-const kindLabel = (it) => (it.isDir ? 'folder' : (KIND_NAMES[it.kind] || (extOf(it.name) ? `${extOf(it.name)} file` : 'file')));
-const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
-
-function lazyThumbnail(thumb, url) {
-  const observer = new IntersectionObserver((seen) => {
-    if (!seen.some((i) => i.isIntersecting)) return;
-    observer.disconnect();
-    const img = h('img', { alt: '', class: 'thumb-img', draggable: 'false' });
-    loadThumbnail(img, url, (state) => {
-      if (state === 'ready') { clear(thumb); thumb.append(img); }
-      else if (state === 'pending') thumb.classList.add('pending');
-      else { thumb.classList.remove('pending'); if (state === 'failed') thumb.classList.add('failed'); }
-    });
-  });
-  observer.observe(thumb);
-}
 
 /**
  * ctx: {
@@ -261,51 +238,7 @@ export function fileDesktop(ctx) {
   }
 
   // ---- pending changes bar ----
-  function drawBar() {
-    clear(barBox);
-    const ops = pending.ops;
-    if (!ops.length) return;
-    const message = h('input', {
-      type: 'text', class: 'bar-message', maxlength: 200, autocomplete: 'off', value: pending.message,
-      placeholder: 'Describe this version (optional)', 'aria-label': 'Version message',
-    });
-    message.addEventListener('input', () => { pending.message = message.value; });
-    const err = h('p', { class: 'error', role: 'alert' });
-    const saveBtn = h('button', { type: 'button', class: 'button primary small' }, 'save version');
-    const undoBtn = h('button', { type: 'button', class: 'button small', title: `Undo the last change (${KEYS.undo})` }, 'undo');
-    const dropBtn = h('button', { type: 'button', class: 'button small' }, 'discard all');
-    undoBtn.addEventListener('click', () => pending.set(ops.slice(0, -1)));
-    dropBtn.addEventListener('click', () => {
-      if (ops.length < 3 || confirm(`Discard ${ops.length} pending changes?`)) { pending.clear(); closeMenu(); }
-    });
-    saveBtn.addEventListener('click', async () => {
-      err.textContent = '';
-      saveBtn.disabled = true;
-      try {
-        const r = await post(urls.edit(project), {
-          line: ctx.edit.line, base: ctx.edit.base, create_from: ctx.edit.createFrom,
-          message: pending.message.trim() || undefined, ops: pending.ops,
-        });
-        pending.clear();
-        ctx.edit.saved(r.line);
-      } catch (e) {
-        err.textContent = e instanceof ApiError && e.status === 409
-          ? `${e.message}. Discard your changes to see the newest version, or copy what you need first.`
-          : (e instanceof ApiError ? e.message : 'Could not save.');
-        saveBtn.disabled = false;
-      }
-    });
-    message.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveBtn.click(); } });
-    barBox.append(h('section', { class: 'pending-bar', 'aria-label': 'Pending changes' },
-      h('div', { class: 'bar-row' },
-        h('strong', null, `${plural(ops.length, 'change')} not saved yet`),
-        h('span', { class: 'spacer' }), undoBtn, dropBtn),
-      h('details', { class: 'bar-list' },
-        h('summary', null, 'what will be saved'),
-        h('ol', null, ops.map((o) => h('li', null, describeOp(o))))),
-      h('div', { class: 'bar-row' }, message, saveBtn),
-      err));
-  }
+  const drawBar = () => drawPendingBar(barBox, { pending, project, edit: ctx.edit });
 
   // ---- toolbar ----
   const seg = (key, label, group, get, set) => h('button', {
@@ -431,30 +364,7 @@ export function fileDesktop(ctx) {
     if (!canEdit) return refuse();
     const paths = targets();
     if (!paths.length) return;
-    const folders = ['', ...[...staged.allDirs()].sort(byName)]
-      .filter((d) => !paths.some((p) => d === p || within(d, p)));
-    let choice = null;
-    const error = h('p', { class: 'error', role: 'alert' });
-    const list = h('div', { class: 'folder-pick', role: 'radiogroup', 'aria-label': 'Folder' }, folders.map((d) => {
-      const depth = d ? d.split('/').length : 0;
-      const input = h('input', { type: 'radio', name: 'dest', value: d, onchange: () => { choice = d; } });
-      const row = h('label', { class: 'radio pick' }, input, d ? baseName(d) : 'top level (root)');
-      row.style.paddingLeft = `${depth * 1.2}rem`; // set from script: the page's CSP forbids style attributes
-      return row;
-    }));
-    const ok = h('button', { type: 'submit', class: 'button primary' }, 'move here');
-    const dialog = h('dialog', null, h('form', { method: 'dialog', class: 'stack', onsubmit: (e) => {
-      e.preventDefault();
-      if (choice === null) { error.textContent = 'Pick a folder.'; return; }
-      dialog.close();
-      moveTo(paths, choice);
-    } },
-    h('h2', null, paths.length === 1 ? `Move “${baseName(paths[0])}” to…` : `Move ${paths.length} items to…`),
-    list, error,
-    h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), ok)));
-    dialog.addEventListener('close', () => dialog.remove());
-    document.body.append(dialog);
-    dialog.showModal();
+    pickFolder(staged, paths, (dir) => moveTo(paths, dir));
   }
 
   // ---- rename, in place ----
@@ -515,57 +425,7 @@ export function fileDesktop(ctx) {
   }
 
   // ---- info ----
-  function summarize(path) {
-    const f = staged.files.get(path);
-    if (f) return { files: 1, folders: 0, size: f.size };
-    const out = { files: 0, folders: 0, size: 0 };
-    const seen = new Set();
-    const prefix = path ? `${path}/` : '';
-    for (const [k, e] of staged.files) if (k.startsWith(prefix)) { out.files++; out.size += e.size; for (let d = parentOf(k); d && d !== path && within(d, path); d = parentOf(d)) seen.add(d); }
-    for (const d of staged.dirs) if (d.startsWith(prefix)) { seen.add(d); for (let p = parentOf(d); p && p !== path && within(p, path); p = parentOf(p)) seen.add(p); }
-    out.folders = seen.size;
-    return out;
-  }
-
-  function openInfo(paths) {
-    const rows = [];
-    const add = (k, v) => rows.push(h('dt', null, k), h('dd', null, v));
-    let extra = null;
-    if (paths.length === 1) {
-      const path = paths[0];
-      const f = staged.files.get(path);
-      const it = itemOf(path) || { name: baseName(path), isDir: !f, kind: f?.kind, state: '' };
-      add('name', baseName(path));
-      add('kind', kindLabel(it));
-      add('where', parentOf(path) || 'top level');
-      if (f) {
-        add('size', `${fmtBytes(f.size)} (${f.size.toLocaleString()} bytes)`);
-        if (f.file_hash) add('content id', h('code', { class: 'hash' }, f.file_hash));
-        else add('content id', 'made when this is saved');
-        if (f.origin && f.origin !== path) add('was', f.origin);
-        if (f.file_hash && ctx.meta) extra = fileMetaPanel(ctx.meta, f.file_hash);
-      } else {
-        const s = summarize(path);
-        add('contains', `${plural(s.files, 'file')}, ${plural(s.folders, 'folder')}`);
-        add('size', `${fmtBytes(s.size)} (${s.size.toLocaleString()} bytes)`);
-      }
-      if (it.state) add('state', { new: 'new, not saved yet', edited: 'edited, not saved yet', moved: 'moved or renamed, not saved yet' }[it.state]);
-      add('version', ctx.ref.slice(0, 8));
-    } else {
-      let files = 0, folders = 0, size = 0;
-      for (const p of paths) { const s = summarize(p); files += s.files; folders += s.folders + (staged.files.has(p) ? 0 : 1); size += s.size; }
-      add('selection', plural(paths.length, 'item'));
-      add('contains', `${plural(files, 'file')}, ${plural(folders, 'folder')}`);
-      add('size', `${fmtBytes(size)} (${size.toLocaleString()} bytes)`);
-    }
-    const title = paths.length === 1 ? baseName(paths[0]) : `${paths.length} items`;
-    const dialog = h('dialog', { class: 'wide info-dialog', 'aria-label': `Info: ${title}` },
-      h('div', { class: 'stack' }, h('h2', null, title), h('dl', { class: 'info-grid' }, rows), extra,
-        h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button primary', onclick: () => dialog.close() }, 'done'))));
-    dialog.addEventListener('close', () => dialog.remove());
-    document.body.append(dialog);
-    dialog.showModal();
-  }
+  const openInfo = (paths) => showInfo({ staged, ref: ctx.ref, meta: ctx.meta, itemOf }, paths);
 
   function download(path) {
     const f = staged.files.get(path);
@@ -577,89 +437,16 @@ export function fileDesktop(ctx) {
   }
 
   // ---- menus ----
-  const menuItem = (label, onclick, extra = {}) => ({ label, onclick, ...extra });
-
-  const items0 = () => items; // the listing, which `menuItems` builds its own `out` beside
-
-  function menuItems() {
-    const sel = selectedItems();
-    const multi = sel.length > 1;
-    const one = sel.length === 1 ? sel[0] : null;
-    const edit = (it) => ({ ...it, disabled: !canEdit });
-    const out = [];
-
-    if (!sel.length) {
-      if (canEdit) {
-        out.push(
-          menuItem('New folder', () => newFolder()),
-          menuItem('New text file', () => newTextFile()),
-          ctx.upload && menuItem('Upload here…', () => ctx.upload(ctx.dir)),
-          { sep: true },
-          menuItem('Paste', () => pasteInto(), { hint: KEYS.paste, disabled: !clip }),
-          { sep: true });
-      }
-      out.push(
-        menuItem('Select all', () => select(items0().map((i) => i.path)), { hint: KEYS.all, disabled: !items0().length }),
-        { sep: true },
-        { heading: 'View' },
-        menuItem('as icons', () => setView('icons'), { checked: view === 'icons' }),
-        menuItem('as list', () => setView('list'), { checked: view === 'list' }),
-        { heading: 'Sort by' },
-        ...['name', 'size', 'kind'].map((k) => menuItem(k, () => setSort(k), { checked: sort === k })),
-        { sep: true },
-        menuItem('Get info', () => openInfo([ctx.dir]), { hint: KEYS.info }));
-      return out;
-    }
-
-    if (multi) {
-      out.push({ heading: `${sel.length} items` },
-        edit(menuItem('Cut', () => copyToClip('cut'), { hint: KEYS.cut })),
-        menuItem('Copy', () => copyToClip('copy'), { hint: KEYS.copy }),
-        edit(menuItem('Move to…', movePicker)),
-        edit(menuItem('Duplicate', duplicate, { hint: KEYS.dup })),
-        { sep: true },
-        edit(menuItem('Delete', removeSelected, { hint: KEYS.del, danger: true })),
-        { sep: true },
-        menuItem('Get info', () => openInfo(targets()), { hint: KEYS.info }));
-      return out;
-    }
-
-    out.push(menuItem('Open', () => open(one), { hint: KEYS.open }));
-    if (!one.isDir) {
-      if (canEditText(staged.files.get(one.path))) out.push(menuItem('Edit text…', () => editText(one.path)));
-      if (one.origin) out.push(menuItem('Download', () => download(one.path)));
-    }
-    if (one.isDir && canEdit) {
-      out.push(menuItem('New folder inside', () => newFolder(one.path)),
-        menuItem('New text file inside', () => newTextFile(one.path)),
-        ctx.upload && menuItem('Upload into…', () => ctx.upload(one.path)),
-        menuItem('Paste into', () => pasteInto(one.path), { hint: KEYS.paste, disabled: !clip }));
-    }
-    if (!one.isDir && one.hash && ctx.meta) {
-      const m = ctx.meta;
-      out.push({ sep: true },
-        menuItem(m.isFavorite(one.hash) ? '★ Remove favorite' : '☆ Favorite', () => m.setFavorite(one.hash, !m.isFavorite(one.hash)).catch(fail)));
-      if (m.data.can_label) {
-        const cur = m.label(one.hash);
-        out.push({ heading: 'Label' },
-          menuItem('none', () => m.setLabel(one.hash, null).catch(fail), { checked: !cur }),
-          ...m.data.colors.map((c) => menuItem(c, () => m.setLabel(one.hash, c).catch(fail), { checked: cur === c, swatch: c })));
-      }
-    }
-    out.push({ sep: true },
-      edit(menuItem('Rename', () => startRename(one.path), { hint: KEYS.rename })),
-      edit(menuItem('Duplicate', duplicate, { hint: KEYS.dup })),
-      edit(menuItem('Cut', () => copyToClip('cut'), { hint: KEYS.cut })),
-      menuItem('Copy', () => copyToClip('copy'), { hint: KEYS.copy }),
-      edit(menuItem('Move to…', movePicker)),
-      { sep: true },
-      edit(menuItem('Delete', removeSelected, { hint: KEYS.del, danger: true })));
-    if (ctx.eraseFrom) out.push(menuItem('Erase from all versions…', () => ctx.eraseFrom(one.path, one.isDir), { danger: true }));
-    out.push({ sep: true }, menuItem('Get info', () => openInfo([one.path]), { hint: KEYS.info }));
-    return out;
-  }
-    function showMenu(x, y, restore) {
-    openMenu({ x, y, items: menuItems(), label: 'File actions', restore: restore || surface });
+  const menuActions = {
+    newFolder, newTextFile, pasteInto, setView, setSort, openInfo, targets, copyToClip, movePicker,
+    duplicate, removeSelected, open, editText, download, startRename, fail,
+    selectAll: () => select(items.map((i) => i.path)),
+  };
+  function showMenu(x, y, restore) {
+    const state = {
+      sel: selectedItems(), items, canEdit, hasClip: !!clip, view, sort, staged, canEditText, ctx,
+    };
+    openMenu({ x, y, items: fileMenuItems(state, menuActions), label: 'File actions', restore: restore || surface });
   }
 
   // ---- mouse and touch ----
