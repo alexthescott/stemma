@@ -1,5 +1,6 @@
 //! A small blocking JSON client for the Stemma API.
 
+use super::error::{ClientError, ClientResult};
 use super::host::ServerUrl;
 use serde_json::Value;
 use std::time::Duration;
@@ -30,6 +31,19 @@ impl Reply {
             None => format!("the server answered with status {}", self.status),
         }
     }
+
+    /// The error this reply stands for: a refused sign-in (401) or any other server error.
+    pub fn error(&self) -> ClientError {
+        let message = self.error_message();
+        if self.status == 401 {
+            ClientError::SignIn(message)
+        } else {
+            ClientError::Server {
+                status: self.status,
+                message,
+            }
+        }
+    }
 }
 
 impl Http {
@@ -58,7 +72,7 @@ impl Http {
         self.token.as_ref().map(|t| format!("Bearer {t}"))
     }
 
-    pub fn get(&self, path: &str) -> Result<Reply, String> {
+    pub fn get(&self, path: &str) -> ClientResult<Reply> {
         let mut req = self.agent.get(self.url(path));
         if let Some(a) = self.auth() {
             req = req.header("authorization", a);
@@ -68,14 +82,14 @@ impl Http {
 
     /// GET a body as a stream (a file download): never held in memory. A non-200 answer is
     /// turned into the server's error message.
-    pub fn open(&self, path: &str) -> Result<Box<dyn std::io::Read + Send>, String> {
+    pub fn open(&self, path: &str) -> ClientResult<Box<dyn std::io::Read + Send>> {
         let mut req = self.agent.get(self.url(path));
         if let Some(a) = self.auth() {
             req = req.header("authorization", a);
         }
         let resp = req
             .call()
-            .map_err(|e| format!("cannot reach {}: {e}", self.base))?;
+            .map_err(|e| ClientError::Unreachable(format!("cannot reach {}: {e}", self.base)))?;
         let status = resp.status().as_u16();
         if status != 200 {
             let mut resp = resp;
@@ -85,12 +99,12 @@ impl Http {
                 retry_after: None,
                 body,
             }
-            .error_message());
+            .error());
         }
         Ok(Box::new(resp.into_body().into_reader()))
     }
 
-    pub fn delete(&self, path: &str) -> Result<Reply, String> {
+    pub fn delete(&self, path: &str) -> ClientResult<Reply> {
         let mut req = self.agent.delete(self.url(path));
         if let Some(a) = self.auth() {
             req = req.header("authorization", a);
@@ -99,7 +113,7 @@ impl Http {
     }
 
     /// PUT a whole file as the request body (streamed from disk, never held in memory).
-    pub fn put_file(&self, path: &str, file: &std::fs::File) -> Result<Reply, String> {
+    pub fn put_file(&self, path: &str, file: &std::fs::File) -> ClientResult<Reply> {
         let mut req = self
             .agent
             .put(self.url(path))
@@ -111,7 +125,7 @@ impl Http {
     }
 
     /// PATCH a slice of a file (one piece of a resumable upload).
-    pub fn patch_bytes(&self, path: &str, bytes: &[u8]) -> Result<Reply, String> {
+    pub fn patch_bytes(&self, path: &str, bytes: &[u8]) -> ClientResult<Reply> {
         let mut req = self
             .agent
             .patch(self.url(path))
@@ -131,10 +145,10 @@ impl Http {
         body: Option<&Value>,
         key: &crate::peer::identity::NodeKey,
         now: u64,
-    ) -> Result<Reply, String> {
+    ) -> ClientResult<Reply> {
         use crate::peer::identity::{HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS};
         let bytes = match body {
-            Some(b) => serde_json::to_vec(b).map_err(|e| e.to_string())?,
+            Some(b) => serde_json::to_vec(b).map_err(|e| ClientError::Invalid(e.to_string()))?,
             None => Vec::new(),
         };
         let h = key.sign_request(method, target, &bytes, now);
@@ -166,7 +180,7 @@ impl Http {
         key: &crate::peer::identity::NodeKey,
         now: u64,
         max: u64,
-    ) -> Result<Vec<u8>, String> {
+    ) -> ClientResult<Vec<u8>> {
         use crate::peer::identity::{HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS};
         use std::io::Read;
         let h = key.sign_request("GET", target, b"", now);
@@ -178,7 +192,7 @@ impl Http {
             .header(HDR_NONCE, &h.nonce)
             .header(HDR_SIG, &h.sig)
             .call()
-            .map_err(|e| format!("cannot reach {}: {e}", self.base))?;
+            .map_err(|e| ClientError::Unreachable(format!("cannot reach {}: {e}", self.base)))?;
         let status = resp.status().as_u16();
         if status != 200 {
             let body = resp.body_mut().read_json::<Value>().unwrap_or(Value::Null);
@@ -187,21 +201,23 @@ impl Http {
                 retry_after: None,
                 body,
             }
-            .error_message());
+            .error());
         }
         let mut out = Vec::new();
         resp.into_body()
             .into_reader()
             .take(max + 1)
             .read_to_end(&mut out)
-            .map_err(|e| format!("download interrupted: {e}"))?;
+            .map_err(|e| ClientError::Unreachable(format!("download interrupted: {e}")))?;
         if out.len() as u64 > max {
-            return Err("the peer sent an object larger than allowed".into());
+            return Err(ClientError::Refused(
+                "the peer sent an object larger than allowed".into(),
+            ));
         }
         Ok(out)
     }
 
-    pub fn post_json(&self, path: &str, body: &Value) -> Result<Reply, String> {
+    pub fn post_json(&self, path: &str, body: &Value) -> ClientResult<Reply> {
         let mut req = self.agent.post(self.url(path));
         if let Some(a) = self.auth() {
             req = req.header("authorization", a);
@@ -213,8 +229,9 @@ impl Http {
 fn finish(
     result: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
     base: &str,
-) -> Result<Reply, String> {
-    let mut resp = result.map_err(|e| format!("cannot reach {base}: {e}"))?;
+) -> ClientResult<Reply> {
+    let mut resp =
+        result.map_err(|e| ClientError::Unreachable(format!("cannot reach {base}: {e}")))?;
     let status = resp.status().as_u16();
     let retry_after = resp
         .headers()
@@ -244,7 +261,32 @@ pub fn enc(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::enc;
+    use super::{enc, ClientError, Reply};
+    use serde_json::{json, Value};
+
+    #[test]
+    fn a_reply_error_is_sign_in_for_401_and_server_otherwise() {
+        let reply = |status, body| Reply {
+            status,
+            retry_after: None,
+            body,
+        };
+        assert_eq!(
+            reply(401, Value::Null).error(),
+            ClientError::SignIn("not signed in".into())
+        );
+        assert_eq!(
+            reply(404, json!({ "error": "no such project" })).error(),
+            ClientError::Server {
+                status: 404,
+                message: "no such project".into()
+            }
+        );
+        assert_eq!(
+            reply(500, Value::Null).error().to_string(),
+            "the server answered with status 500"
+        );
+    }
 
     #[test]
     fn encodes_everything_but_unreserved_characters() {

@@ -13,6 +13,7 @@
 //! per link, so an unplugged drive or an offline server never turns into a hot loop.
 
 use super::creds;
+use super::error::ClientResult;
 use super::links::{self, Link};
 use super::scan;
 use super::sync::{self, Options};
@@ -140,7 +141,7 @@ fn stamp() -> String {
 }
 
 /// Saves a link's progress without clobbering links added or removed while we were running.
-fn persist(cfg_dir: &Path, link: &Link, original_dir: &str) -> Result<(), String> {
+fn persist(cfg_dir: &Path, link: &Link, original_dir: &str) -> ClientResult<()> {
     let mut all = links::load(cfg_dir)?;
     if let Some(slot) = all.links.iter_mut().find(|l| l.dir == original_dir) {
         slot.line.clone_from(&link.line);

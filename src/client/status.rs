@@ -209,22 +209,22 @@ pub fn check_folder(link: &Link, last: &str, cfg: &Path) -> RemoteCheck {
     use RemoteCheck::{Checked, Error, Offline};
     let creds = match creds::load(cfg) {
         Ok(c) => c,
-        Err(e) => return Error(e),
+        Err(e) => return Error(e.to_string()),
     };
     let Some(entry) = creds.servers.get(&link.server) else {
         return Error(format!("not signed in; run: stemma login {}", link.server));
     };
     let server = match host::parse_server_url(&link.server) {
         Ok(s) => s,
-        Err(e) => return Error(e),
+        Err(e) => return Error(e.to_string()),
     };
     if let Err(e) = host::check_transport(&server, false) {
-        return Error(e);
+        return Error(e.to_string());
     }
     let http = Http::new(&server, Some(entry.token.clone()));
     let detail = match http.get(&format!("/api/projects/{}", enc(&link.project))) {
         Ok(r) => r,
-        Err(e) => return Offline(e),
+        Err(e) => return Offline(e.to_string()),
     };
     match detail.status {
         401 => {
@@ -244,7 +244,7 @@ pub fn check_folder(link: &Link, last: &str, cfg: &Path) -> RemoteCheck {
     });
     let base = match super::down::fetch_manifest(&http, &link.project, last) {
         Ok(b) => b,
-        Err(e) => return Offline(e),
+        Err(e) => return Offline(e.to_string()),
     };
     let id = link_id(&link.dir);
     let started = SystemTime::now();
@@ -260,7 +260,7 @@ pub fn check_folder(link: &Link, last: &str, cfg: &Path) -> RemoteCheck {
                 changes: count_changes(&base, &local),
             }
         }
-        Err(e) => Error(e),
+        Err(e) => Error(e.to_string()),
     }
 }
 

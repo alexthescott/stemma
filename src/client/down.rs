@@ -485,12 +485,14 @@ struct HttpSource<'a> {
 
 impl Source for HttpSource<'_> {
     fn open(&self, snapshot: &str, e: &Entry) -> Result<Box<dyn Read + Send>, String> {
-        self.http.open(&format!(
-            "/api/projects/{}/file?path={}&ref={}&download=1",
-            enc(self.project),
-            enc(&e.path),
-            enc(snapshot)
-        ))
+        self.http
+            .open(&format!(
+                "/api/projects/{}/file?path={}&ref={}&download=1",
+                enc(self.project),
+                enc(&e.path),
+                enc(snapshot)
+            ))
+            .map_err(String::from)
     }
 }
 
@@ -626,7 +628,7 @@ pub fn pull_once(link: &mut Link, cfg: &Path, quiet: bool) -> Result<Report, Str
                 target: target.clone(),
             };
             let text = serde_json::to_string(&j).map_err(|e| e.to_string())?;
-            creds::write_private(cfg, &journal_name(&id), &text)
+            Ok(creds::write_private(cfg, &journal_name(&id), &text)?)
         },
     )
     .map_err(|e| e.to_string())?;

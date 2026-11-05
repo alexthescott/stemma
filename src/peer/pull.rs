@@ -388,12 +388,14 @@ impl Source for HttpSource<'_> {
     }
 
     fn object(&self, uid: &str, id: &Hash, snapshot: &Hash, max: u64) -> Result<Vec<u8>, String> {
-        self.http.signed_get_bytes(
-            &format!("/api/peer/projects/{uid}/objects/{id}?in={snapshot}"),
-            self.key,
-            now(),
-            max,
-        )
+        self.http
+            .signed_get_bytes(
+                &format!("/api/peer/projects/{uid}/objects/{id}?in={snapshot}"),
+                self.key,
+                now(),
+                max,
+            )
+            .map_err(String::from)
     }
 }
 

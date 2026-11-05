@@ -3,6 +3,7 @@
 
 pub mod creds;
 pub mod down;
+pub mod error;
 pub mod host;
 pub mod http;
 pub mod links;

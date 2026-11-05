@@ -7,6 +7,7 @@
 //! Hashing every file on every sync would make a big folder unusable, so each file's hash is
 //! cached against its size and modification time and only recomputed when one of them changes.
 
+use super::error::{ClientError, ClientResult};
 use crate::ingest::{component_to_nfc, validate_paths, windows_problem, IgnoreRules};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -46,20 +47,23 @@ pub fn mtime_ns(meta: &fs::Metadata) -> u64 {
         .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX))
 }
 
-pub fn scan(root: &Path, rules: &IgnoreRules) -> Result<Scan, String> {
-    let meta =
-        fs::symlink_metadata(root).map_err(|e| format!("cannot read {}: {e}", root.display()))?;
+pub fn scan(root: &Path, rules: &IgnoreRules) -> ClientResult<Scan> {
+    let meta = fs::symlink_metadata(root)
+        .map_err(|e| ClientError::local(format!("cannot read {}", root.display()), e))?;
     if !meta.is_dir() {
-        return Err(format!("{} is not a folder", root.display()));
+        return Err(ClientError::Local(format!(
+            "{} is not a folder",
+            root.display()
+        )));
     }
     let mut out = Scan::default();
     // Iterative so a very deep tree can't overflow the stack.
     let mut stack: Vec<(PathBuf, String)> = vec![(root.to_path_buf(), String::new())];
     while let Some((dir, prefix)) = stack.pop() {
         let mut entries: Vec<_> = fs::read_dir(&dir)
-            .map_err(|e| format!("cannot read {}: {e}", dir.display()))?
+            .map_err(|e| ClientError::local(format!("cannot read {}", dir.display()), e))?
             .collect::<Result<_, _>>()
-            .map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+            .map_err(|e| ClientError::local(format!("cannot read {}", dir.display()), e))?;
         entries.sort_by_key(fs::DirEntry::file_name);
         for entry in entries {
             let raw = entry.file_name();
@@ -67,7 +71,7 @@ pub fn scan(root: &Path, rules: &IgnoreRules) -> Result<Scan, String> {
             let rel_display = format!("{prefix}{display}");
             let ft = entry
                 .file_type()
-                .map_err(|e| format!("cannot inspect {rel_display}: {e}"))?;
+                .map_err(|e| ClientError::local(format!("cannot inspect {rel_display}"), e))?;
             let is_dir = ft.is_dir();
             // Junk is judged on the raw name first: Finder's "Icon\r" must be skipped, not flagged.
             if rules.is_ignored(&display, is_dir)
@@ -103,7 +107,7 @@ pub fn scan(root: &Path, rules: &IgnoreRules) -> Result<Scan, String> {
             } else if ft.is_file() {
                 let meta = entry
                     .metadata()
-                    .map_err(|e| format!("cannot read {rel_display}: {e}"))?;
+                    .map_err(|e| ClientError::local(format!("cannot read {rel_display}"), e))?;
                 out.files.push(ScanFile {
                     rel: format!("{prefix}{name}"),
                     abs: entry.path(),
@@ -121,10 +125,10 @@ pub fn scan(root: &Path, rules: &IgnoreRules) -> Result<Scan, String> {
     let problems = validate_paths(&paths);
     if !problems.is_empty() {
         let list: Vec<String> = problems.iter().map(ToString::to_string).collect();
-        return Err(format!(
+        return Err(ClientError::Invalid(format!(
             "this folder can't be synced as it is:\n  {}",
             list.join("\n  ")
-        ));
+        )));
     }
     Ok(out)
 }
@@ -150,8 +154,8 @@ pub fn load_cache(dir: &Path, id: &str) -> Cache {
         .unwrap_or_default()
 }
 
-pub fn save_cache(dir: &Path, id: &str, cache: &Cache) -> Result<(), String> {
-    let text = serde_json::to_string(cache).map_err(|e| e.to_string())?;
+pub fn save_cache(dir: &Path, id: &str, cache: &Cache) -> ClientResult<()> {
+    let text = serde_json::to_string(cache).map_err(|e| ClientError::Local(e.to_string()))?;
     super::creds::write_private(dir, &format!("cache-{id}.json"), &text)
 }
 
@@ -179,7 +183,7 @@ pub fn hash_files(
     cache: &mut Cache,
     started: SystemTime,
     mut progress: impl FnMut(usize, usize),
-) -> Result<Vec<Hashed>, String> {
+) -> ClientResult<Vec<Hashed>> {
     let racy_after = started
         .checked_sub(RACY_WINDOW)
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
@@ -222,11 +226,12 @@ pub fn hash_files(
 }
 
 /// Hashes a file, re-checking its size and mtime afterwards; returns `(hash, size, mtime)`.
-fn settle(f: &ScanFile) -> Result<(String, u64, u64), String> {
+fn settle(f: &ScanFile) -> ClientResult<(String, u64, u64)> {
+    let cannot_read = |e| ClientError::local(format!("cannot read {}", f.rel), e);
     for attempt in 0..3 {
-        let before = fs::metadata(&f.abs).map_err(|e| format!("cannot read {}: {e}", f.rel))?;
-        let hash = hash_file(&f.abs).map_err(|e| format!("cannot read {}: {e}", f.rel))?;
-        let after = fs::metadata(&f.abs).map_err(|e| format!("cannot read {}: {e}", f.rel))?;
+        let before = fs::metadata(&f.abs).map_err(cannot_read)?;
+        let hash = hash_file(&f.abs).map_err(cannot_read)?;
+        let after = fs::metadata(&f.abs).map_err(cannot_read)?;
         if before.len() == after.len() && mtime_ns(&before) == mtime_ns(&after) {
             return Ok((hash, after.len(), mtime_ns(&after)));
         }
@@ -234,10 +239,10 @@ fn settle(f: &ScanFile) -> Result<(String, u64, u64), String> {
             std::thread::sleep(Duration::from_millis(500));
         }
     }
-    Err(format!(
+    Err(ClientError::Local(format!(
         "{} keeps changing while it is being read; try again when it is quiet",
         f.rel
-    ))
+    )))
 }
 
 #[cfg(test)]
@@ -323,6 +328,8 @@ mod tests {
             && fs::read_dir(d.path()).unwrap().count() == 2
         {
             let err = scan(d.path(), &IgnoreRules::default()).unwrap_err();
+            assert!(matches!(err, ClientError::Invalid(_)), "{err:?}");
+            let err = err.to_string();
             assert!(
                 err.contains("Kick.wav") && err.contains("kick.wav"),
                 "{err}"
@@ -337,6 +344,7 @@ mod tests {
         write(d.path(), "file", b"x");
         assert!(scan(&d.path().join("file"), &IgnoreRules::default())
             .unwrap_err()
+            .to_string()
             .contains("not a folder"));
     }
 

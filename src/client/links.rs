@@ -4,6 +4,7 @@
 //! end up in a version and can't be broken by the folder being moved or synced elsewhere.
 
 use super::creds;
+use super::error::{ClientError, ClientResult};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -33,17 +34,21 @@ pub struct Links {
     pub links: Vec<Link>,
 }
 
-pub fn load(dir: &Path) -> Result<Links, String> {
+pub fn load(dir: &Path) -> ClientResult<Links> {
     let path = dir.join(FILE);
     match std::fs::read_to_string(&path) {
-        Ok(t) => toml::from_str(&t).map_err(|e| format!("{} is not valid: {e}", path.display())),
+        Ok(t) => toml::from_str(&t)
+            .map_err(|e| ClientError::Local(format!("{} is not valid: {e}", path.display()))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Links::default()),
-        Err(e) => Err(format!("cannot read {}: {e}", path.display())),
+        Err(e) => Err(ClientError::local(
+            format!("cannot read {}", path.display()),
+            e,
+        )),
     }
 }
 
-pub fn save(dir: &Path, links: &Links) -> Result<(), String> {
-    let text = toml::to_string_pretty(links).map_err(|e| e.to_string())?;
+pub fn save(dir: &Path, links: &Links) -> ClientResult<()> {
+    let text = toml::to_string_pretty(links).map_err(|e| ClientError::Local(e.to_string()))?;
     creds::write_private(dir, FILE, &text)
 }
 
@@ -60,21 +65,21 @@ pub fn overlaps(a: &Path, b: &Path) -> bool {
 impl Links {
     /// Adds a link, refusing a folder that is already linked or that nests with a linked one
     /// (two links covering the same files would fight each other).
-    pub fn add(&mut self, link: Link) -> Result<(), String> {
+    pub fn add(&mut self, link: Link) -> ClientResult<()> {
         let new = PathBuf::from(&link.dir);
         for l in &self.links {
             let old = Path::new(&l.dir);
             if old == new {
-                return Err(format!(
+                return Err(ClientError::Refused(format!(
                     "{} is already linked to {:?} on {}; unlink it first",
                     l.dir, l.project, l.server
-                ));
+                )));
             }
             if overlaps(old, &new) {
-                return Err(format!(
+                return Err(ClientError::Refused(format!(
                     "{} overlaps {}, which is already linked to {:?}; linked folders may not contain each other",
                     link.dir, l.dir, l.project
-                ));
+                )));
             }
         }
         self.links.push(link);
@@ -116,18 +121,19 @@ mod tests {
     fn overlapping_folders_cannot_both_be_linked() {
         let mut l = Links::default();
         l.add(link("/music/SCOTTY", "scotty")).unwrap();
-        assert!(l
-            .add(link("/music/SCOTTY", "again"))
-            .unwrap_err()
-            .contains("already linked"));
-        assert!(l
-            .add(link("/music/SCOTTY/MYMusic", "sub"))
-            .unwrap_err()
-            .contains("overlaps"));
-        assert!(l
-            .add(link("/music", "parent"))
-            .unwrap_err()
-            .contains("overlaps"));
+        let refused = |e: ClientError, text: &str| {
+            assert!(matches!(e, ClientError::Refused(_)), "{e:?}");
+            assert!(e.to_string().contains(text), "{e}");
+        };
+        refused(
+            l.add(link("/music/SCOTTY", "again")).unwrap_err(),
+            "already linked",
+        );
+        refused(
+            l.add(link("/music/SCOTTY/MYMusic", "sub")).unwrap_err(),
+            "overlaps",
+        );
+        refused(l.add(link("/music", "parent")).unwrap_err(), "overlaps");
         // A sibling whose name merely starts the same is fine (path components, not prefixes).
         l.add(link("/music/SCOTTY2", "sibling")).unwrap();
         assert_eq!(l.links.len(), 2);

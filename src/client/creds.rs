@@ -3,6 +3,7 @@
 //! The file holds API tokens (secrets), so it is written with mode 0600 via a temp file and an
 //! atomic rename, and the client warns if it finds it readable by other users.
 
+use super::error::{ClientError, ClientResult};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -26,7 +27,7 @@ pub struct Credentials {
 }
 
 /// `$STEMMA_CLIENT_DIR`, else the platform config directory + `stemma`.
-pub fn config_dir() -> Result<PathBuf, String> {
+pub fn config_dir() -> ClientResult<PathBuf> {
     if let Some(d) = std::env::var_os(CLIENT_DIR_ENV).filter(|d| !d.is_empty()) {
         return Ok(PathBuf::from(d));
     }
@@ -35,19 +36,29 @@ pub fn config_dir() -> Result<PathBuf, String> {
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .ok_or("cannot find a config directory (set HOME or STEMMA_CLIENT_DIR)")?;
+        .ok_or_else(|| {
+            ClientError::Local(
+                "cannot find a config directory (set HOME or STEMMA_CLIENT_DIR)".into(),
+            )
+        })?;
     Ok(base.join(crate::APP_NAME))
 }
 
-pub fn load(dir: &Path) -> Result<Credentials, String> {
+pub fn load(dir: &Path) -> ClientResult<Credentials> {
     let path = dir.join(FILE);
     let text = match std::fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Credentials::default()),
-        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+        Err(e) => {
+            return Err(ClientError::local(
+                format!("cannot read {}", path.display()),
+                e,
+            ))
+        }
     };
     warn_if_shared(&path);
-    toml::from_str(&text).map_err(|e| format!("{} is not valid: {e}", path.display()))
+    toml::from_str(&text)
+        .map_err(|e| ClientError::Local(format!("{} is not valid: {e}", path.display())))
 }
 
 #[cfg(unix)]
@@ -67,14 +78,14 @@ fn warn_if_shared(path: &Path) {
 #[cfg(not(unix))]
 fn warn_if_shared(_path: &Path) {}
 
-pub fn save(dir: &Path, creds: &Credentials) -> Result<(), String> {
-    let text = toml::to_string_pretty(creds).map_err(|e| e.to_string())?;
+pub fn save(dir: &Path, creds: &Credentials) -> ClientResult<()> {
+    let text = toml::to_string_pretty(creds).map_err(|e| ClientError::Local(e.to_string()))?;
     write_private(dir, FILE, &text)
 }
 
 /// Writes `dir/name` atomically (temp file, fsync, rename) with owner-only permissions.
-pub fn write_private(dir: &Path, name: &str, text: &str) -> Result<(), String> {
-    let io = |what: &str, e: std::io::Error| format!("{what}: {e}");
+pub fn write_private(dir: &Path, name: &str, text: &str) -> ClientResult<()> {
+    let io = |what: &str, e: std::io::Error| ClientError::local(what, e);
     create_private_dir(dir).map_err(|e| io("cannot create the config directory", e))?;
     let tmp = dir.join(format!("{name}.tmp"));
     let mut file = private_file(&tmp).map_err(|e| io(&format!("cannot write {name}"), e))?;
@@ -185,6 +196,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("credentials.toml"), "servers = [not valid").unwrap();
         let err = load(dir.path()).unwrap_err();
-        assert!(err.contains("not valid"), "{err}");
+        assert!(matches!(err, ClientError::Local(_)), "{err:?}");
+        assert!(err.to_string().contains("not valid"), "{err}");
     }
 }

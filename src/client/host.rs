@@ -4,6 +4,7 @@
 //! refuses plain `http://` to a host that is on the public internet. Private networks (your
 //! LAN, loopback, Tailscale) are fine: nothing crosses the open internet in cleartext there.
 
+use super::error::{ClientError, ClientResult};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// A validated server address: `scheme://host[:port]`, no path, no credentials.
@@ -14,7 +15,11 @@ pub struct ServerUrl {
     pub host: String,
 }
 
-pub fn parse_server_url(input: &str) -> Result<ServerUrl, String> {
+pub fn parse_server_url(input: &str) -> ClientResult<ServerUrl> {
+    parse(input).map_err(ClientError::Invalid)
+}
+
+fn parse(input: &str) -> Result<ServerUrl, String> {
     let input = input.trim();
     let (scheme, rest) = input
         .split_once("://")
@@ -116,7 +121,7 @@ fn private_v6(ip: Ipv6Addr) -> bool {
 }
 
 /// Refuses cleartext HTTP to public hosts unless the person explicitly accepts the risk.
-pub fn check_transport(url: &ServerUrl, insecure: bool) -> Result<(), String> {
+pub fn check_transport(url: &ServerUrl, insecure: bool) -> ClientResult<()> {
     if url.https || is_private_host(&url.host) {
         return Ok(());
     }
@@ -128,11 +133,11 @@ pub fn check_transport(url: &ServerUrl, insecure: bool) -> Result<(), String> {
         );
         return Ok(());
     }
-    Err(format!(
+    Err(ClientError::Refused(format!(
         "refusing to use plain http:// to {} (it is not on a private network, so your password and token \
          would travel in the clear). Use https://, Tailscale, or pass --insecure if you really mean it.",
         url.host
-    ))
+    )))
 }
 
 #[cfg(test)]
@@ -232,7 +237,9 @@ mod tests {
         assert!(check_transport(&ok("https://files.example.com"), false).is_ok());
         assert!(check_transport(&ok("http://stemma.local:8090"), false).is_ok());
         assert!(check_transport(&ok("http://192.168.1.5:8080"), false).is_ok());
-        let err = check_transport(&ok("http://files.example.com"), false).unwrap_err();
+        let err = check_transport(&ok("http://files.example.com"), false)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("--insecure") && err.contains("files.example.com"));
         assert!(check_transport(&ok("http://203.0.113.9"), false).is_err());
         assert!(check_transport(&ok("http://203.0.113.9"), true).is_ok());
