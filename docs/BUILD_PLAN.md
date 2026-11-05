@@ -311,6 +311,148 @@ Goal: a small, unobtrusive app that shows what is backed up, out of date, or nee
       pending-changes bar, get info, move-to dialog, in-browser text editor
 - [x] Driven end to end in a real browser (headless Edge): menus, rename, drag, text edit, save, conflict, read-only, dark and phone widths
 
+## Part I: Windows 11 application (design, not built)
+
+Goal: on Windows 11 Stemma feels like Google Drive for desktop: an installer, a tray icon, folders that
+sync by themselves, and optionally files that appear in Explorer without taking disk space. The CLI stays
+the engine. Every GUI piece is a thin view over it, exactly as the macOS tray is a view over
+`stemma status --json` (CLAUDE.md 13a). No sync logic in the GUI.
+
+### Principles
+- **One binary, three roles.** `stemma.exe` is the CLI, the background agent and the tray. Anything the app
+  can do, the CLI can do and script. Nothing is GUI-only.
+- **Versions, not live documents.** Drive overwrites; Stemma saves versions. Background sync keeps making
+  `auto: ` versions on the device's own line, a divergence becomes a branch, and nothing is merged or
+  overwritten silently (CLAUDE.md 4.3). The tray says "saved a version", never "synced over".
+- **Real files by default.** DAWs need real files on disk, so a project folder is "always on this device".
+  On-demand is an opt-in per link, for archives and old projects (see I4).
+- **Per-user, no admin.** Installs under `%LOCALAPPDATA%`, runs as the user, never as a service account,
+  so it sees the user's drives and credentials.
+
+### I1: CLI parity on Windows (do first, no GUI)
+- [ ] Config and state: `%APPDATA%\stemma` (credentials, links, journal), cache in `%LOCALAPPDATA%\stemma`
+      (the `directories` convention, not `~/.config`). Hash cache keyed by size + mtime must handle NTFS
+      mtime granularity and the "racily clean" guard.
+- [ ] Credentials in **Windows Credential Manager** (DPAPI) instead of `credentials.toml`; the file stays a
+      fallback with user-only ACLs (`icacls`).
+- [ ] Paths: `\\?\` long-path handling in scan, checkout and `sync --down` (listed in ideas.md); manifest paths
+      stay NFC and forward-slash, converted only at the filesystem edge. Names Windows cannot hold are
+      already rejected on every OS; a Windows device additionally refuses to *create* ones the server has.
+- [ ] Atomic replace: `MoveFileEx(REPLACE_EXISTING|WRITE_THROUGH)` in `sync --down`; the hard-link "refuse to
+      replace" step becomes `CreateHardLink` or create-new, then rename. Open-file sharing violations (a DAW holding
+      a file) retry with backoff and are reported, never forced.
+- [ ] Ctrl+C / console close handling so a sync aborts cleanly; ANSI colour via virtual terminal mode.
+- [ ] CI already builds on Windows; add the end-to-end sync tests (real server binary, two folders) to the
+      Windows job, and a Windows "case-insensitive FS" checkout test.
+
+### I2: Agent that starts at login
+- [ ] `stemma agent`: one long-running per-user process that runs the existing watch loop for every link
+      and writes status for the tray. Replaces running `watch` and `tray` as separate things on Windows;
+      same code path as `stemma watch`, so the deletion guard, mid-sync abort and branch-never-overwrite apply.
+- [ ] `stemma service install|uninstall|status` mirrors the macOS command: registers the agent and tray as a
+      **Task Scheduler "At log on" task** (or the `HKCU\...\Run` key), restart on failure, hidden window. Not a
+      Windows Service: a service cannot see the user's mapped drives or per-user credentials.
+- [ ] The server (`stemma serve`) can run the same way for a Windows host, with the data dir on a drive that
+      may be missing; the existing "drive missing, refuse to start" rule applies. Sleep: `powercfg` guidance
+      (or `SetThreadExecutionState` while serving).
+- [ ] Single-instance guard with a named mutex; agent and CLI talk through `status --json` and a named pipe
+      (local only, current-user ACL) for "sync now" and "pause". No network listener, no telemetry.
+
+### I3: Tray app (Windows 11)
+- [ ] Reuse `src/tray/model.rs` (dot, menu text, notification rules) unchanged. Add `src/tray/win.rs` with
+      `tray-icon` + `tao` (the same crates as macOS). Colour dot drawn in code, with a distinct shape per state
+      so it is not colour-only; light and dark taskbar aware. Windows 11 hides new icons in the overflow:
+      first run says so and points at *Taskbar settings*.
+- [ ] Menu: overall state, a line per folder (state, last version time), Sync now, Pause 1 h / until tomorrow,
+      Open folder in Explorer, Open web UI, Settings, Quit. Left click opens a small flyout (a webview of
+      the existing local web UI page `/ui/tray`, later) and right click the menu.
+- [ ] Notifications via **Windows toast** (WinRT `ToastNotificationManager`; needs an AppUserModelID set by
+      the installer). Same rule as macOS: conflict or error only, once per change.
+- [ ] First-run window for sign-in: server address, user, password or API token, "Pick a folder to keep in
+      sync" (calls `stemma login` and `stemma link --create`). Always shows the equivalent CLI command.
+- [ ] Settings page is the web UI served by the agent on loopback, not a second UI stack (no framework, per
+      CLAUDE.md 3).
+
+### I4: Explorer integration (the Google Drive part)
+Tier 1, ships first: ordinary synced folders.
+- [ ] A **Stemma** entry in the Explorer navigation pane (a registered shell folder pointing at the
+      folders root), a pinned *Quick access* entry, and a custom folder icon.
+- [ ] Windows 11 right-click menu (needs a **sparse MSIX package** with an `IExplorerCommand` handler, the
+      only way onto the modern menu, otherwise it is hidden under *Show more options*): *Save version
+      now...*, *Version history*, *Fork from this version*, *Copy link*. Each calls the CLI/local API.
+- [ ] Per-file status in Explorer (synced, pending, conflict) through the Cloud Files API status
+      columns rather than legacy overlay icon handlers (those are capped at 15 system-wide and
+      OneDrive uses them up).
+
+Tier 2, later and opt-in per link: **Files On-Demand** with the **Cloud Files API (cfapi, the same
+mechanism as OneDrive)**.
+- [ ] Register a sync root; the version's manifest becomes placeholders (name, size, icons, thumbnails
+      from our previews) with no data. Opening a file hydrates it by fetching its chunks by hash through the
+      `BlobStore` "missing, fetchable later" outcome (CLAUDE.md 9.2), verifying each chunk. Chunks make
+      partial hydration and Range reads natural; `FETCH_DATA` callbacks read exactly the requested byte range.
+- [ ] States match Drive: *online only*, *available on this device*, *always keep on this device*
+      (pinned). Dehydrate when space is needed or on request.
+- [ ] An edited, hydrated file is just a pending change: it becomes the next `auto: ` version on the device
+      line, as in tier 1. A placeholder is never uploaded as a deletion or an empty file; dehydrated
+      files are skipped by the scanner by their reparse tag.
+- [ ] Open question: a DAW scanning a project of 3 000 placeholders will hydrate everything. Default stays
+      "always keep" for project folders; on-demand is for archives and old versions (a read-only mount
+      of *any* version could come from the same code).
+- [ ] Not a replacement for the web UI: browsing history, forks and merging stay in the browser.
+
+### I5: Packaging and updates
+- [ ] Build `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` (Windows 11 on ARM is common); static CRT.
+- [ ] **MSIX** installer (clean uninstall, per-user, the sparse package for I4, toast identity), plus a
+      `winget` manifest and a portable `stemma.exe` zip for CLI-only users. Adds `stemma` to PATH.
+- [ ] **Signing, owner-decided: build and install first, like the Mac.** `stemma install` (a script plus
+      `cargo build --release`) puts the binary in `%LOCALAPPDATA%\Programs\stemma`, adds it to PATH and runs
+      `stemma service install`. A binary built on the machine carries no download mark, so SmartScreen
+      never sees it and no certificate is needed. The sparse package for the modern context menu does
+      need a signature: on your own machines use a self-signed certificate imported once into
+      *Trusted People* (`stemma install` does it, with a prompt). Real signing is only for handing a
+      download to friends who do not build; options then, in order of preference: SignPath Foundation (free
+      for open-source, needs the license decision), Azure Artifact Signing (about $10/month, identity
+      validation, regional eligibility to check), or an OV certificate (hundreds of dollars a year, the key must
+      live on a hardware token or cloud HSM). EV no longer skips SmartScreen warnings, so it is not worth it.
+      Verify prices and eligibility when we get there.
+- [ ] No auto-update phoning home (CLAUDE.md 2). `stemma update --check` and the winget route are
+      user-initiated.
+- [ ] ffmpeg is only needed on the server; the client does not require it.
+
+### Build order
+I1 (CLI works and is tested on Windows) -> I2 (agent, login task) -> I3 (tray and toasts) -> I4 tier 1
+(Explorer entry, context menu, status) -> I5 (installer) -> I4 tier 2 (Files On-Demand), which is the
+biggest piece and should only start once everyone trusts tier 1.
+
+### I6: Tailscale on Windows (reaching a node, hosting for friends)
+Tailscale stays outside the binary: Stemma never calls the Tailscale API or any coordination server.
+The client already accepts plain `http://` to `100.64.0.0/10` and `*.ts.net` (WireGuard encrypts it).
+- [ ] **Hosting:** prefer `stemma serve --bind 127.0.0.1:8080` plus `tailscale serve --bg 8080`
+      (tailscale.exe, HTTPS on `<pc>.<tailnet>.ts.net`, `--secure-cookies`, passkey RP id as in README).
+      Second choice: bind to the machine's Tailscale IP only. Never `0.0.0.0` on Windows: it triggers the
+      Defender Firewall prompt and may open the LAN. `stemma service install` prints which of these it set up.
+      Never `tailscale funnel` (public internet); docs say so.
+- [ ] **Host without a logged-in user:** a headless Windows PC should serve after reboot. For the host role
+      only, install a Task Scheduler task "At startup" that runs as the user (password stored by Windows),
+      or a real Windows Service when the data dir is on a fixed disk. Tailscale itself already starts
+      before login as a service. The client agent stays a per-user at-logon task (I2).
+- [ ] **Client:** `stemma login https://<pc>.<tailnet>.ts.net`; sharing a node to a friend's tailnet is done
+      in Tailscale, not in Stemma. Agent retries with the existing backoff, so starting before Tailscale is
+      connected or MagicDNS is up is harmless.
+- [ ] **Status honesty:** when a folder is `offline`, the tray can tell *Tailscale is off or not connected*
+      from *the server is down* by running `tailscale status --json` if `tailscale.exe` exists. Optional
+      and local only; without it the tray says plainly "cannot reach <host>".
+- [ ] Node-to-node peer sync over the tailnet uses the same URLs; no NAT traversal code of our own
+      (docs/sync.md). Firewall: nothing to open on the tailnet interface when bound to loopback + serve.
+- [ ] Docs: `docs/hosting.md` gets a Windows section (Tailscale install, `tailscale serve`, power plan,
+      "Private" network profile, sleep, drive letters changing for USB drives, use a volume GUID path).
+
+### Decisions (owner, 2026-11-04)
+1. Files On-Demand: **yes**, to match the Mac's behavior (I4 tier 2 is in scope).
+2. Signing: build-and-install like the Mac; sign only for distribution (I5).
+3. A Windows machine is **both host and client** (I2, I6).
+4. Shell: **tray plus the browser UI** for settings; no native settings window.
+
 ---
 
 ## Verification
