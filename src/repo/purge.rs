@@ -224,69 +224,92 @@ impl Repo {
         protect: &HashSet<Hash>,
     ) -> Result<PurgePlan> {
         let patterns = normalize_patterns(raw_patterns)?;
-        let name: String = self
-            .conn
-            .query_row("SELECT name FROM projects WHERE id = ?1", [project], |r| {
-                r.get(0)
-            })
-            .map_err(|_| RepoError::NotFound(format!("project #{project}")))?;
-
-        // Local lines are rewritten; mirrored lines (a peer's work) are left exactly as they are.
-        let mut local_heads: Vec<(String, Hash)> = Vec::new();
-        let mut mirror_heads: Vec<(String, Hash)> = Vec::new();
-        {
-            let mut st = self.conn.prepare(
-                "SELECT name, head_snapshot_id, remote_peer FROM lines WHERE project_id = ?1 ORDER BY name",
-            )?;
-            let rows = st.query_map([project], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, Option<String>>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                ))
-            })?;
-            for row in rows {
-                let (line, head, peer) = row?;
-                let Some(head) = head else { continue };
-                let head = hash_col(head)?;
-                if peer.is_some() {
-                    mirror_heads.push((line, head));
-                } else {
-                    local_heads.push((line, head));
-                }
-            }
-        }
-        let heads: Vec<Hash> = local_heads.iter().map(|(_, h)| *h).collect();
-        let order = self.ancestors_first(&heads)?;
-
         let mut plan = PurgePlan {
-            project: name,
+            project: self.purge_project_name(project)?,
             patterns: patterns.clone(),
             ..Default::default()
         };
-        let mut matched_paths: BTreeSet<String> = BTreeSet::new();
-        let mut matched_chunks: BTreeSet<Hash> = BTreeSet::new();
-        let mut matched_sizes: HashMap<Hash, u64> = HashMap::new();
-        let mut map: HashMap<Hash, Hash> = HashMap::new();
-        let mut candidates: BTreeSet<Hash> = BTreeSet::new();
+        let heads = self.purge_heads(project)?;
+        let HistoryRewrite {
+            map,
+            mut candidates,
+        } = self.rewrite_history(&heads.local, &patterns, &mut plan)?;
+        plan.live_in_lines = self.lines_holding(&heads.local, &patterns)?;
+        if plan.files_matched == 0 {
+            return Ok(plan);
+        }
+        settle_rewrites(&map, &heads.local, &mut plan);
+        self.retire_replaced_versions(project, &map, &heads.mirror, &mut plan, &mut candidates)?;
+        let holders = self.sweep_remaining_history(&plan, &patterns, &mut candidates)?;
+        candidates.retain(|c| !protect.contains(c));
+        self.price_garbage(candidates, &mut plan);
+        self.report_holders(project, &holders, &heads.mirror, &mut plan)?;
+        Ok(plan)
+    }
 
-        for old in &order {
+    fn purge_project_name(&self, project: ProjectId) -> Result<String> {
+        self.conn
+            .query_row("SELECT name FROM projects WHERE id = ?1", [project], |r| {
+                r.get(0)
+            })
+            .map_err(|_| RepoError::NotFound(format!("project #{project}")))
+    }
+
+    /// The project's line heads. Local lines are rewritten; mirrored lines (a peer's work) are
+    /// left exactly as they are.
+    fn purge_heads(&self, project: ProjectId) -> Result<PurgeHeads> {
+        let mut heads = PurgeHeads::default();
+        let mut st = self.conn.prepare(
+            "SELECT name, head_snapshot_id, remote_peer FROM lines WHERE project_id = ?1 ORDER BY name",
+        )?;
+        let rows = st.query_map([project], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (line, head, peer) = row?;
+            let Some(head) = head else { continue };
+            let head = hash_col(head)?;
+            if peer.is_some() {
+                heads.mirror.push((line, head));
+            } else {
+                heads.local.push((line, head));
+            }
+        }
+        Ok(heads)
+    }
+
+    /// Walks everything the local lines reach, oldest first, and works out each version's
+    /// replacement: its manifest without the matched paths, on top of its rewritten parents.
+    fn rewrite_history(
+        &self,
+        local_heads: &[(String, Hash)],
+        patterns: &[String],
+        plan: &mut PurgePlan,
+    ) -> Result<HistoryRewrite> {
+        let heads: Vec<Hash> = local_heads.iter().map(|(_, h)| *h).collect();
+        let mut out = HistoryRewrite::default();
+        let mut matched_paths: BTreeSet<String> = BTreeSet::new();
+        let mut matched_sizes: HashMap<Hash, u64> = HashMap::new();
+        for old in &self.ancestors_first(&heads)? {
             let info = self.snapshot(old)?;
             let manifest = self.manifest_of(old)?;
             let (kept, gone): (Vec<&ManifestEntry>, Vec<&ManifestEntry>) = manifest
                 .entries()
                 .iter()
-                .partition(|e| !is_match(&e.path, &patterns));
+                .partition(|e| !is_match(&e.path, patterns));
             // An empty folder with a matching name counts too: it is part of what is erased.
-            let touched =
-                !gone.is_empty() || manifest.dirs().iter().any(|d| is_match(d, &patterns));
+            let touched = !gone.is_empty() || manifest.dirs().iter().any(|d| is_match(d, patterns));
             if touched {
                 plan.versions_containing += 1;
             }
             for e in &gone {
                 matched_paths.insert(e.path.clone());
                 matched_sizes.insert(e.file_hash, e.size);
-                matched_chunks.extend(e.chunks.iter().copied());
+                out.candidates.extend(e.chunks.iter().copied());
                 plan.matched_files.insert(e.file_hash);
             }
             let new_manifest_id = if !touched {
@@ -294,23 +317,23 @@ impl Repo {
             } else {
                 let m = Manifest::with_dirs(
                     kept.into_iter().cloned().collect(),
-                    surviving_dirs(&manifest, &patterns),
+                    surviving_dirs(&manifest, patterns),
                 )?;
                 let bytes = m.encode();
                 let id = Hash::of(&bytes);
                 plan.new_manifests.insert(id, bytes);
-                candidates.insert(info.snapshot.manifest_id);
+                out.candidates.insert(info.snapshot.manifest_id);
                 id
             };
             let mut parents: Vec<Hash> = Vec::new();
             for p in &info.snapshot.parents {
-                let np = map.get(p).copied().unwrap_or(*p);
+                let np = out.map.get(p).copied().unwrap_or(*p);
                 if !parents.contains(&np) {
                     parents.push(np);
                 }
             }
             if !touched && parents == info.snapshot.parents {
-                map.insert(*old, *old);
+                out.map.insert(*old, *old);
                 continue;
             }
             let snapshot = Snapshot {
@@ -321,41 +344,41 @@ impl Repo {
                 message: info.snapshot.message.clone(),
             };
             let id = Hash::of(&snapshot.encode());
-            map.insert(*old, id);
+            out.map.insert(*old, id);
             plan.rewrites.push(Rewrite { id, snapshot });
         }
+        plan.files_matched = matched_paths.len();
+        plan.bytes_matched = matched_sizes.values().sum();
+        Ok(out)
+    }
 
-        for (line, head) in &local_heads {
+    /// Names of the lines whose latest version contains a matched path.
+    fn lines_holding(&self, heads: &[(String, Hash)], patterns: &[String]) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        for (line, head) in heads {
             if self
                 .manifest_of(head)?
                 .entries()
                 .iter()
-                .any(|e| is_match(&e.path, &patterns))
+                .any(|e| is_match(&e.path, patterns))
             {
-                plan.live_in_lines.push(line.clone());
+                out.push(line.clone());
             }
         }
-        plan.files_matched = matched_paths.len();
-        plan.bytes_matched = matched_sizes.values().sum();
-        if plan.files_matched == 0 {
-            return Ok(plan);
-        }
-        candidates.extend(matched_chunks.iter().copied());
+        Ok(out)
+    }
 
-        // New ids that exist already (an earlier identical rewrite) are not new.
-        let mut seen_new = HashSet::new();
-        plan.rewrites.retain(|r| seen_new.insert(r.id));
-        plan.versions_rewritten = plan.rewrites.len();
-        for (line, head) in &local_heads {
-            let new = map.get(head).copied().unwrap_or(*head);
-            if new != *head {
-                plan.line_heads.push((line.clone(), new));
-            }
-        }
-        plan.lines_updated = plan.line_heads.len();
-
-        // Old snapshots owned by this project that changed: always aliased to their replacement;
-        // removed unless something outside this project's own lines still reaches them.
+    /// Old snapshots owned by this project that changed: always aliased to their replacement;
+    /// removed unless something outside this project's own lines still reaches them, in which
+    /// case they move to a project that reaches them.
+    fn retire_replaced_versions(
+        &self,
+        project: ProjectId,
+        map: &HashMap<Hash, Hash>,
+        mirror_heads: &[(String, Hash)],
+        plan: &mut PurgePlan,
+        candidates: &mut BTreeSet<Hash>,
+    ) -> Result<()> {
         let owned: HashSet<String> = {
             let mut st = self
                 .conn
@@ -374,7 +397,7 @@ impl Repo {
             }
         }
         let kept_alive = self.reachable_from(&keep_heads)?;
-        for (old, new) in &map {
+        for (old, new) in map {
             if old == new || !owned.contains(&old.to_hex()) {
                 continue;
             }
@@ -386,37 +409,60 @@ impl Repo {
         }
         plan.remap.sort();
         plan.removable.sort();
-        // Retained and still ours: hand each to a project that reaches it, if one does (when only
-        // this project's mirrored lines keep it alive, it stays here).
-        let mut staying: HashSet<Hash> = plan
+        let staying: HashSet<Hash> = plan
             .remap
             .iter()
             .map(|(old, _)| *old)
             .filter(|o| kept_alive.contains(o))
             .collect();
-        if !staying.is_empty() {
-            let others: Vec<i64> = {
-                let mut st = self
-                    .conn
-                    .prepare("SELECT id FROM projects WHERE id != ?1 ORDER BY id")?;
-                let rows = st.query_map([project], |r| r.get(0))?;
-                rows.collect::<rusqlite::Result<_>>()?
-            };
-            for q in others {
-                if staying.is_empty() {
-                    break;
-                }
-                for id in self.project_snapshot_ids(q)? {
-                    if staying.remove(&id) {
-                        plan.rehome.push((id, q));
-                    }
+        plan.rehome = self.rehome_targets(project, staying)?;
+        plan.versions_removed = plan.removable.len();
+        Ok(())
+    }
+
+    /// Retained and still ours: hand each to a project that reaches it, if one does (when only
+    /// this project's mirrored lines keep it alive, it stays here).
+    fn rehome_targets(
+        &self,
+        project: ProjectId,
+        mut staying: HashSet<Hash>,
+    ) -> Result<Vec<(Hash, ProjectId)>> {
+        let mut rehome = Vec::new();
+        if staying.is_empty() {
+            return Ok(rehome);
+        }
+        for (q, _) in self.other_projects(project)? {
+            if staying.is_empty() {
+                break;
+            }
+            for id in self.project_snapshot_ids(q)? {
+                if staying.remove(&id) {
+                    rehome.push((id, q));
                 }
             }
-            plan.rehome.sort();
         }
-        plan.versions_removed = plan.removable.len();
+        rehome.sort();
+        Ok(rehome)
+    }
 
-        // What does the history that remains still hold? One pass over every other snapshot.
+    /// Every project except `project`, by id.
+    fn other_projects(&self, project: ProjectId) -> Result<Vec<(ProjectId, String)>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT id, name FROM projects WHERE id != ?1 ORDER BY id")?;
+        let rows = st.query_map([project], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// One pass over the history that remains (every snapshot not being removed, plus the
+    /// rewrites): drops from `candidates` everything it still reaches, and returns the snapshots
+    /// that still hold a matched file.
+    fn sweep_remaining_history(
+        &self,
+        plan: &PurgePlan,
+        patterns: &[String],
+        candidates: &mut BTreeSet<Hash>,
+    ) -> Result<HashSet<Hash>> {
         let removable: HashSet<Hash> = plan.removable.iter().copied().collect();
         let mut holders: HashSet<Hash> = HashSet::new();
         for sid in self.all_snapshot_ids()? {
@@ -432,7 +478,7 @@ impl Repo {
                 for c in &e.chunks {
                     candidates.remove(c);
                 }
-                if plan.matched_files.contains(&e.file_hash) && is_match(&e.path, &patterns) {
+                if plan.matched_files.contains(&e.file_hash) && is_match(&e.path, patterns) {
                     holds = true;
                 }
             }
@@ -453,8 +499,11 @@ impl Repo {
                 }
             }
         }
-        candidates.retain(|c| !protect.contains(c));
+        Ok(holders)
+    }
 
+    /// Records the candidates that exist on disk as the plan's garbage, with their size.
+    fn price_garbage(&self, candidates: BTreeSet<Hash>, plan: &mut PurgePlan) {
         for id in candidates {
             if let Ok(stat) = self.blobs().stat(&id) {
                 plan.bytes_freed += stat.size;
@@ -462,22 +511,26 @@ impl Repo {
                 plan.garbage.push(id);
             }
         }
+    }
 
-        // Who still has a matched file in their own history?
-        let others: Vec<(i64, String)> = {
-            let mut st = self
-                .conn
-                .prepare("SELECT id, name FROM projects WHERE id != ?1 ORDER BY name")?;
-            let rows = st.query_map([project], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            rows.collect::<rusqlite::Result<_>>()?
-        };
+    /// Who still has a matched file in their own history: other projects, and this project's
+    /// mirrored lines.
+    fn report_holders(
+        &self,
+        project: ProjectId,
+        holders: &HashSet<Hash>,
+        mirror_heads: &[(String, Hash)],
+        plan: &mut PurgePlan,
+    ) -> Result<()> {
+        let mut others = self.other_projects(project)?;
+        others.sort_by(|a, b| a.1.cmp(&b.1));
         for (pid, pname) in others {
             let ids = self.project_snapshot_ids(pid)?;
             if ids.iter().any(|s| holders.contains(s)) {
                 plan.held_by_projects.push(pname);
             }
         }
-        for (line, head) in &mirror_heads {
+        for (line, head) in mirror_heads {
             if self
                 .reachable_from(&[*head])?
                 .iter()
@@ -486,7 +539,7 @@ impl Repo {
                 plan.held_by_mirror_lines.push(line.clone());
             }
         }
-        Ok(plan)
+        Ok(())
     }
 
     /// Applies [`Repo::plan_purge`]: writes the replacement versions, moves the project's lines
@@ -504,6 +557,35 @@ impl Repo {
                 "nothing in this project's history matches those paths".into(),
             ));
         }
+        let now = self.now() as i64;
+        self.write_rewritten_history(project, &plan)?;
+        let mut done = self.free_garbage(&plan.garbage, grace)?;
+        // A purged file's content that no version holds any more: its previews should go too.
+        let held = self.matched_files_held_by(self.all_snapshot_ids()?, &plan.matched_files)?;
+        done.unreferenced_files = not_in(&plan.matched_files, &held);
+        // Labels and notes on files this project no longer holds anywhere in its history are
+        // erased too (as tombstones, so peers drop them as well).
+        let in_project =
+            self.matched_files_held_by(self.project_snapshot_ids(project)?, &plan.matched_files)?;
+        self.file_meta_forget(project, &not_in(&plan.matched_files, &in_project))?;
+        self.conn.execute(
+            "INSERT INTO history_purges (project_name, at, paths, versions_rewritten, objects_removed, bytes_freed)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                plan.project,
+                now,
+                plan.patterns.join("\n"),
+                plan.versions_rewritten as i64,
+                done.objects_removed as i64,
+                done.bytes_freed as i64
+            ],
+        )?;
+        Ok((plan, done))
+    }
+
+    /// Stores the replacement versions, then in one transaction moves the lines onto them,
+    /// aliases and rehomes the old ones and removes those nothing needs.
+    fn write_rewritten_history(&mut self, project: ProjectId, plan: &PurgePlan) -> Result<()> {
         // Objects first (all new and content-addressed, so harmless if the next step fails).
         for bytes in plan.new_manifests.values() {
             self.blobs.put(bytes)?;
@@ -511,7 +593,6 @@ impl Repo {
         for r in &plan.rewrites {
             self.blobs.put(&r.snapshot.encode())?;
         }
-        let now = self.now() as i64;
         let me = self.node.public_hex();
         let tx = self.conn.transaction()?;
         for r in &plan.rewrites {
@@ -552,10 +633,14 @@ impl Repo {
             tx.execute("DELETE FROM snapshots WHERE id = ?1", [&o])?;
         }
         tx.commit()?;
+        Ok(())
+    }
 
+    /// Deletes the planned garbage, except objects written within `grace`.
+    fn free_garbage(&self, garbage: &[Hash], grace: Duration) -> Result<Purged> {
         let mut done = Purged::default();
         let t = SystemTime::now();
-        for id in &plan.garbage {
+        for id in garbage {
             let Ok(stat) = self.blobs().stat(id) else {
                 continue;
             };
@@ -567,54 +652,24 @@ impl Repo {
                 done.bytes_freed += stat.size;
             }
         }
-        // A purged file's content that no version holds any more: its previews should go too.
-        let held: HashSet<Hash> = {
-            let mut held = HashSet::new();
-            for sid in self.all_snapshot_ids()? {
-                for e in self.manifest_of(&sid)?.entries() {
-                    if plan.matched_files.contains(&e.file_hash) {
-                        held.insert(e.file_hash);
-                    }
-                }
-            }
-            held
-        };
-        done.unreferenced_files = plan
-            .matched_files
-            .iter()
-            .filter(|f| !held.contains(f))
-            .copied()
-            .collect();
-        // Labels and notes on files this project no longer holds anywhere in its history are
-        // erased too (as tombstones, so peers drop them as well).
-        let mut in_project = HashSet::new();
-        for sid in self.project_snapshot_ids(project)? {
+        Ok(done)
+    }
+
+    /// Which of `files` any of the snapshots `ids` still contains.
+    fn matched_files_held_by(
+        &self,
+        ids: Vec<Hash>,
+        files: &BTreeSet<Hash>,
+    ) -> Result<HashSet<Hash>> {
+        let mut held = HashSet::new();
+        for sid in ids {
             for e in self.manifest_of(&sid)?.entries() {
-                if plan.matched_files.contains(&e.file_hash) {
-                    in_project.insert(e.file_hash);
+                if files.contains(&e.file_hash) {
+                    held.insert(e.file_hash);
                 }
             }
         }
-        let gone: Vec<Hash> = plan
-            .matched_files
-            .iter()
-            .filter(|f| !in_project.contains(f))
-            .copied()
-            .collect();
-        self.file_meta_forget(project, &gone)?;
-        self.conn.execute(
-            "INSERT INTO history_purges (project_name, at, paths, versions_rewritten, objects_removed, bytes_freed)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                plan.project,
-                now,
-                plan.patterns.join("\n"),
-                plan.versions_rewritten as i64,
-                done.objects_removed as i64,
-                done.bytes_freed as i64
-            ],
-        )?;
-        Ok((plan, done))
+        Ok(held)
     }
 }
 
@@ -622,4 +677,48 @@ fn unreadable(id: &Hash, e: RepoError) -> RepoError {
     RepoError::Invalid(format!(
         "refusing to purge: cannot read snapshot {id} ({e}); run `stemma verify`"
     ))
+}
+
+/// A project's line heads, split by whether a purge may move them.
+#[derive(Default)]
+struct PurgeHeads {
+    /// This node's own lines: rewritten.
+    local: Vec<(String, Hash)>,
+    /// Mirrored lines (a peer's work): never touched.
+    mirror: Vec<(String, Hash)>,
+}
+
+/// What [`Repo::rewrite_history`] worked out besides the plan's own fields.
+#[derive(Default)]
+struct HistoryRewrite {
+    /// Each old version to its replacement (itself when nothing changed).
+    map: HashMap<Hash, Hash>,
+    /// Objects that may no longer be needed: matched chunks, replaced manifests and, later,
+    /// removed versions. Narrowed down by what remaining history still reaches.
+    candidates: BTreeSet<Hash>,
+}
+
+/// Drops rewrites that came out identical, and points each local line at its head's
+/// replacement.
+fn settle_rewrites(
+    map: &HashMap<Hash, Hash>,
+    local_heads: &[(String, Hash)],
+    plan: &mut PurgePlan,
+) {
+    // New ids that exist already (an earlier identical rewrite) are not new.
+    let mut seen_new = HashSet::new();
+    plan.rewrites.retain(|r| seen_new.insert(r.id));
+    plan.versions_rewritten = plan.rewrites.len();
+    for (line, head) in local_heads {
+        let new = map.get(head).copied().unwrap_or(*head);
+        if new != *head {
+            plan.line_heads.push((line.clone(), new));
+        }
+    }
+    plan.lines_updated = plan.line_heads.len();
+}
+
+/// The members of `all` that are not in `held`, in order.
+fn not_in(all: &BTreeSet<Hash>, held: &HashSet<Hash>) -> Vec<Hash> {
+    all.iter().filter(|f| !held.contains(f)).copied().collect()
 }
