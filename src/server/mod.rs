@@ -8,6 +8,7 @@ mod error;
 mod filemeta;
 mod files;
 pub(crate) mod peer;
+mod prefs;
 pub(crate) mod session;
 mod tokens;
 mod upload;
@@ -232,6 +233,7 @@ async fn healthz(State(state): State<AppState>) -> Response {
 pub fn router(state: AppState) -> Router {
     let public = Router::new()
         .route("/healthz", get(healthz))
+        .route("/theme.js", get(prefs::theme_js))
         .route("/api/login", post(login))
         .route("/api/token-login", post(tokens::token_login))
         .route("/api/webauthn/available", get(webauthn::available))
@@ -269,6 +271,7 @@ pub fn router(state: AppState) -> Router {
             post(upload::part_finish),
         )
         .route("/api/me", get(me))
+        .route("/api/me/prefs", get(prefs::get).post(prefs::set))
         .route("/api/webauthn/credentials", get(webauthn::list_credentials))
         .route(
             "/api/webauthn/credentials/{id}",
@@ -537,6 +540,8 @@ mod filemeta_tests;
 mod merge_tests;
 #[cfg(test)]
 mod peer_tests;
+#[cfg(test)]
+mod prefs_tests;
 #[cfg(test)]
 mod security_tests;
 #[cfg(test)]

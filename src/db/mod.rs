@@ -241,6 +241,17 @@ CREATE TABLE file_favorites (
     PRIMARY KEY (project_id, user_id, content_hash)
 );
 "#,
+    // v15: per-user interface preferences (highlight color, theme) as key/value rows, so a new
+    // preference needs no migration. This node only; they never sync. Values are validated by
+    // `repo::prefs` before they are written, and an invalid row reads back as the default.
+    r#"
+CREATE TABLE user_prefs (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    key     TEXT NOT NULL,
+    value   TEXT NOT NULL,
+    PRIMARY KEY (user_id, key)
+);
+"#,
 ];
 
 #[derive(Debug)]

@@ -12,6 +12,7 @@ mod filemeta;
 mod gc;
 pub(crate) mod merge;
 mod peers;
+pub mod prefs;
 mod purge;
 pub use purge::PurgePlan;
 mod remote;
