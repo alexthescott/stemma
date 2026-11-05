@@ -10,7 +10,10 @@
 //! identical on macOS, Linux and Windows). A change only triggers a sync once the folder has
 //! been *quiet* for a while, which both debounces bursts of saves and keeps a DAW that is
 //! still bouncing a 2 GB file from being synced half-written. Errors back off exponentially
-//! per link, so an unplugged drive or an offline server never turns into a hot loop.
+//! per link, so an unplugged drive or an offline server never turns into a hot loop. An error
+//! that needs someone to act (an expired sign-in, names the server refuses, a deletion the
+//! guard stops) is not retried on that schedule: the link waits for the folder to change, or
+//! for the longest backoff, so the same doomed round isn't repeated meanwhile.
 
 use super::creds;
 use super::error::ClientResult;
@@ -62,13 +65,21 @@ pub struct Tracker {
     last_sync_at: Duration,
     failures: u32,
     retry_at: Duration,
+    /// After an error that needs someone to act: the fingerprint it failed on. A different
+    /// fingerprint ends the wait early.
+    blocked_on: Option<u64>,
 }
 
 impl Tracker {
     pub fn observe(&mut self, fp: u64, now: Duration, cfg: &Config) -> Action {
         if now < self.retry_at {
-            return Action::Wait;
+            if self.blocked_on.is_none_or(|b| b == fp) {
+                return Action::Wait;
+            }
+            // The folder changed while it waited: treat it like any other change.
+            self.retry_at = Duration::ZERO;
         }
+        self.blocked_on = None;
         if self.synced == Some(fp) {
             self.seen = Some(fp);
             return if now.saturating_sub(self.last_sync_at) >= cfg.recheck {
@@ -97,6 +108,20 @@ impl Tracker {
         self.last_sync_at = now;
         self.failures = 0;
         self.retry_at = Duration::ZERO;
+        self.blocked_on = None;
+    }
+
+    /// A sync of fingerprint `fp` failed in a way that retrying won't fix by itself. Waits
+    /// until the folder changes, or `max_backoff` at the longest (for fixes made elsewhere, such
+    /// as signing in again). Returns that longest wait.
+    pub fn blocked(&mut self, fp: u64, now: Duration, cfg: &Config) -> Duration {
+        self.failures = self.failures.saturating_add(1);
+        let wait = cfg.max_backoff.max(cfg.interval);
+        self.retry_at = now + wait;
+        self.blocked_on = Some(fp);
+        self.seen = Some(fp);
+        self.changed_at = now;
+        wait
     }
 
     pub fn failed(&mut self, now: Duration, cfg: &Config) -> Duration {
@@ -108,6 +133,7 @@ impl Tracker {
             .min(cfg.max_backoff)
             .max(cfg.interval);
         self.retry_at = now + wait;
+        self.blocked_on = None;
         // Look at the folder fresh once the wait is over.
         self.seen = None;
         wait
@@ -247,6 +273,14 @@ pub fn watch(target: Option<&str>, cfg: &Config, dir: &Path) -> CliResult {
                         eprintln!("{} could not save link state: {e}", stamp());
                     }
                 }
+                Err(e) if e.needs_attention() => {
+                    let wait = tracker.blocked(fp, start.elapsed(), cfg);
+                    eprintln!(
+                        "{} {original_dir}: {e} (trying again when the folder changes, or in {}s)",
+                        stamp(),
+                        wait.as_secs()
+                    );
+                }
                 Err(e) => {
                     let wait = tracker.failed(start.elapsed(), cfg);
                     eprintln!(
@@ -361,6 +395,32 @@ mod tests {
         assert_eq!(t.observe(9, s(131), &c), Action::Wait);
         t.synced(9, s(200));
         assert_eq!(t.failed(s(200), &c), s(10));
+    }
+
+    #[test]
+    fn a_blocked_link_waits_for_a_change_to_the_folder() {
+        let c = cfg();
+        let mut t = Tracker::default();
+        assert_eq!(t.blocked(4, s(0), &c), s(60));
+        // The same folder is not tried again early...
+        assert_eq!(t.observe(4, s(5), &c), Action::Wait);
+        assert_eq!(t.observe(4, s(59), &c), Action::Wait);
+        // ...but an edit ends the wait, then the usual quiet period applies.
+        assert_eq!(t.observe(5, s(10), &c), Action::Wait);
+        assert_eq!(t.observe(5, s(39), &c), Action::Wait);
+        assert_eq!(t.observe(5, s(40), &c), Action::Sync);
+    }
+
+    #[test]
+    fn a_blocked_link_tries_again_after_the_longest_backoff() {
+        let c = cfg();
+        let mut t = Tracker::default();
+        t.blocked(4, s(0), &c);
+        assert_eq!(t.observe(4, s(59), &c), Action::Wait);
+        assert_eq!(t.observe(4, s(60), &c), Action::Sync);
+        // A later ordinary failure backs off from where the count left off, not as if blocked.
+        assert_eq!(t.failed(s(60), &c), s(20));
+        assert_eq!(t.observe(5, s(70), &c), Action::Wait);
     }
 
     #[test]

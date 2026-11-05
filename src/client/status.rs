@@ -4,6 +4,7 @@
 //! without a clock, a server or a real store. Nothing here changes anything on disk.
 
 use super::down::Entry;
+use super::error::{ClientError, ClientResult};
 use super::links::{link_id, Link, Links};
 use super::{creds, host, http::enc, http::Http, scan};
 use crate::ingest::IgnoreRules;
@@ -204,37 +205,39 @@ pub fn apply_remote(status: &mut Status, links: &Links, checks: &[Option<RemoteC
 
 /// Asks the server about one folder and scans it. Read-only: signs in with the saved token,
 /// fetches the line head and the last synced file list, hashes the folder (using the cache but
-/// never writing it) and compares.
+/// never writing it) and compares. A server that can't be reached is `Offline`; anything else
+/// that stops the check is an `Error`.
 pub fn check_folder(link: &Link, last: &str, cfg: &Path) -> RemoteCheck {
-    use RemoteCheck::{Checked, Error, Offline};
-    let creds = match creds::load(cfg) {
-        Ok(c) => c,
-        Err(e) => return Error(e.to_string()),
-    };
-    let Some(entry) = creds.servers.get(&link.server) else {
-        return Error(format!("not signed in; run: stemma login {}", link.server));
-    };
-    let server = match host::parse_server_url(&link.server) {
-        Ok(s) => s,
-        Err(e) => return Error(e.to_string()),
-    };
-    if let Err(e) = host::check_transport(&server, false) {
-        return Error(e.to_string());
+    match compare_with_server(link, last, cfg) {
+        Ok(check) => check,
+        Err(e) if e.is_unreachable() => RemoteCheck::Offline(e.to_string()),
+        Err(e) => RemoteCheck::Error(e.to_string()),
     }
+}
+
+fn compare_with_server(link: &Link, last: &str, cfg: &Path) -> ClientResult<RemoteCheck> {
+    let creds = creds::load(cfg)?;
+    let entry = creds.servers.get(&link.server).ok_or_else(|| {
+        ClientError::SignIn(format!("not signed in; run: stemma login {}", link.server))
+    })?;
+    let server = host::parse_server_url(&link.server)?;
+    host::check_transport(&server, false)?;
     let http = Http::new(&server, Some(entry.token.clone()));
-    let detail = match http.get(&format!("/api/projects/{}", enc(&link.project))) {
-        Ok(r) => r,
-        Err(e) => return Offline(e.to_string()),
-    };
+    let detail = http.get(&format!("/api/projects/{}", enc(&link.project)))?;
     match detail.status {
         401 => {
-            return Error(format!(
+            return Err(ClientError::SignIn(format!(
                 "sign-in expired; run: stemma login {}",
                 link.server
-            ))
+            )))
         }
-        404 => return Error("the project no longer exists, or you lost access".into()),
-        _ if !detail.ok() => return Error(detail.error_message()),
+        404 => {
+            return Err(ClientError::Server {
+                status: 404,
+                message: "the project no longer exists, or you lost access".into(),
+            })
+        }
+        _ if !detail.ok() => return Err(detail.error()),
         _ => {}
     }
     let head = detail.body["lines"].as_array().and_then(|a| {
@@ -242,29 +245,19 @@ pub fn check_folder(link: &Link, last: &str, cfg: &Path) -> RemoteCheck {
             .find(|l| l["name"].as_str() == Some(link.line.as_str()))
             .and_then(|l| l["head"].as_str().map(str::to_owned))
     });
-    let base = match super::down::fetch_manifest(&http, &link.project, last) {
-        Ok(b) => b,
-        Err(e) => return Offline(e.to_string()),
-    };
+    let base = super::down::fetch_manifest(&http, &link.project, last)?;
     let id = link_id(&link.dir);
     let started = SystemTime::now();
-    let local = scan::scan(Path::new(&link.dir), &IgnoreRules::default()).and_then(|sc| {
-        let mut cache = scan::load_cache(cfg, &id);
-        scan::hash_files(&sc.files, &mut cache, started, |_, _| {})
-    });
-    match local {
-        Ok(h) => {
-            let local: BTreeMap<String, String> = h.into_iter().map(|h| (h.rel, h.hash)).collect();
-            Checked {
-                head,
-                changes: count_changes(&base, &local),
-            }
-        }
-        Err(e) => Error(e.to_string()),
-    }
+    let sc = scan::scan(Path::new(&link.dir), &IgnoreRules::default())?;
+    let mut cache = scan::load_cache(cfg, &id);
+    let hashed = scan::hash_files(&sc.files, &mut cache, started, |_, _| {})?;
+    let local: BTreeMap<String, String> = hashed.into_iter().map(|h| (h.rel, h.hash)).collect();
+    Ok(RemoteCheck::Checked {
+        head,
+        changes: count_changes(&base, &local),
+    })
 }
 
-/// "3 h ago", "12 min ago", "just now".
 pub fn ago(secs: u64) -> String {
     match secs {
         0..=59 => "just now".into(),

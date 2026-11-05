@@ -47,6 +47,32 @@ impl ClientError {
         }
     }
 
+    /// The server could not be reached, directly or behind a proxy that says so (502, 503,
+    /// 504). Nothing is wrong with the request; it may work later on its own.
+    pub fn is_unreachable(&self) -> bool {
+        matches!(
+            self,
+            ClientError::Unreachable(_)
+                | ClientError::Server {
+                    status: 502..=504,
+                    ..
+                }
+        )
+    }
+
+    /// Trying the same thing again won't help until someone acts: signs in again, fixes the
+    /// folder, or changes what the server allows. Network trouble, server outages and local
+    /// read errors are not in this group.
+    pub fn needs_attention(&self) -> bool {
+        match self {
+            ClientError::SignIn(_) | ClientError::Invalid(_) | ClientError::Refused(_) => true,
+            ClientError::Server { status, .. } => {
+                (400..500).contains(status) && !matches!(status, 408 | 429)
+            }
+            ClientError::Unreachable(_) | ClientError::Local(_) => false,
+        }
+    }
+
     fn message(&self) -> &str {
         match self {
             ClientError::Unreachable(m)
@@ -77,6 +103,38 @@ impl From<ClientError> for String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kinds_say_whether_waiting_helps() {
+        let server = |status| ClientError::Server {
+            status,
+            message: String::new(),
+        };
+        assert!(ClientError::Unreachable("x".into()).is_unreachable());
+        assert!(server(503).is_unreachable());
+        assert!(!server(500).is_unreachable());
+        assert!(!ClientError::SignIn("x".into()).is_unreachable());
+
+        for e in [
+            ClientError::SignIn("x".into()),
+            ClientError::Invalid("x".into()),
+            ClientError::Refused("x".into()),
+            server(403),
+            server(422),
+        ] {
+            assert!(e.needs_attention(), "{e:?}");
+        }
+        for e in [
+            ClientError::Unreachable("x".into()),
+            ClientError::Local("x".into()),
+            server(500),
+            server(503),
+            server(429),
+            server(408),
+        ] {
+            assert!(!e.needs_attention(), "{e:?}");
+        }
+    }
 
     #[test]
     fn display_is_exactly_the_message_and_about_keeps_the_kind() {

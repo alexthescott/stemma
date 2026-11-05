@@ -23,6 +23,7 @@
 //!   neither old nor new (edited meanwhile) stops the run and is never overwritten.
 
 use super::creds;
+use super::error::{ClientError, ClientResult};
 use super::http::{enc, Http};
 use super::links::{link_id, Link};
 use super::scan;
@@ -67,6 +68,18 @@ impl fmt::Display for DownError {
         match self {
             DownError::Refused(m) | DownError::Failed(m) => f.write_str(m),
             DownError::Interrupted => f.write_str("interrupted"),
+        }
+    }
+}
+
+/// A download failure, as the client reports it: refusals stay refusals; anything else is a
+/// local failure that is safe to retry.
+impl From<DownError> for ClientError {
+    fn from(e: DownError) -> Self {
+        match e {
+            DownError::Refused(m) => ClientError::Refused(m),
+            DownError::Failed(m) => ClientError::Local(m),
+            DownError::Interrupted => ClientError::Local(e.to_string()),
         }
     }
 }
@@ -500,32 +513,40 @@ pub(super) fn fetch_manifest(
     http: &Http,
     project: &str,
     reference: &str,
-) -> Result<Vec<Entry>, String> {
+) -> ClientResult<Vec<Entry>> {
     let r = http.get(&format!(
         "/api/projects/{}/tree?ref={}",
         enc(project),
         enc(reference)
     ))?;
     if !r.ok() {
-        return Err(r.error_message());
+        return Err(r.error());
     }
+    let not_understood = |message: &str| ClientError::Server {
+        status: r.status,
+        message: message.to_owned(),
+    };
     let list = r.body["entries"]
         .as_array()
-        .ok_or("the server's file list was not understood")?;
+        .ok_or_else(|| not_understood("the server's file list was not understood"))?;
     list.iter()
         .map(|e| {
             Ok(Entry {
-                path: e["path"].as_str().ok_or("a file had no path")?.to_owned(),
-                size: e["size"].as_u64().ok_or("a file had no size")?,
+                path: e["path"]
+                    .as_str()
+                    .ok_or_else(|| not_understood("a file had no path"))?
+                    .to_owned(),
+                size: e["size"]
+                    .as_u64()
+                    .ok_or_else(|| not_understood("a file had no size"))?,
                 hash: e["file_hash"]
                     .as_str()
-                    .ok_or("a file had no hash")?
+                    .ok_or_else(|| not_understood("a file had no hash"))?
                     .to_owned(),
                 executable: e["executable"] == Value::Bool(true),
             })
         })
-        .collect::<Result<_, &str>>()
-        .map_err(str::to_owned)
+        .collect()
 }
 
 #[derive(Debug, Default)]
@@ -540,7 +561,7 @@ pub struct Report {
     pub more_on_server: bool,
 }
 
-pub fn pull_once(link: &mut Link, cfg: &Path, quiet: bool) -> Result<Report, String> {
+pub fn pull_once(link: &mut Link, cfg: &Path, quiet: bool) -> ClientResult<Report> {
     let say = |msg: String| {
         if !quiet {
             eprintln!("{msg}");
@@ -570,10 +591,10 @@ pub fn pull_once(link: &mut Link, cfg: &Path, quiet: bool) -> Result<Report, Str
         _ => match head.clone() {
             Some(h) => h,
             None => {
-                return Err(format!(
+                return Err(ClientError::Refused(format!(
                 "the line {:?} has no versions on the server yet, so there is nothing to download",
                 link.line
-            ))
+            )))
             }
         },
     };
@@ -630,8 +651,7 @@ pub fn pull_once(link: &mut Link, cfg: &Path, quiet: bool) -> Result<Report, Str
             let text = serde_json::to_string(&j).map_err(|e| e.to_string())?;
             Ok(creds::write_private(cfg, &journal_name(&id), &text)?)
         },
-    )
-    .map_err(|e| e.to_string())?;
+    )?;
 
     let _ = fs::remove_file(cfg.join(journal_name(&id)));
     link.last_synced = Some(target.clone());
@@ -901,7 +921,7 @@ pub fn mirror_once(
     cfg: &Path,
     yes: bool,
     quiet: bool,
-) -> Result<MirrorReport, String> {
+) -> ClientResult<MirrorReport> {
     let say = |msg: String| {
         if !quiet {
             eprintln!("{msg}");
@@ -920,10 +940,10 @@ pub fn mirror_once(
                 .and_then(|l| l["head"].as_str().map(str::to_owned))
         })
         .ok_or_else(|| {
-            format!(
+            ClientError::Refused(format!(
                 "the line {:?} has no versions on the server yet, so there is nothing to mirror",
                 link.line
-            )
+            ))
         })?;
     let target_entries = fetch_manifest(&http, &link.project, &target)?;
     // What the folder last matched, to tell the person which of their files the server has never seen.
@@ -983,8 +1003,7 @@ pub fn mirror_once(
         &source,
         &trash,
         &ApplyOptions::default(),
-    )
-    .map_err(|e| e.to_string())?;
+    )?;
     let _ = fs::remove_file(cfg.join(journal_name(&id)));
     link.last_synced = Some(target);
     link.last_synced_at = Some(super::now_secs());
