@@ -180,6 +180,34 @@ pub async fn chunk_source(state: &AppState, chunks: &[Hash], expected: u64) -> A
     .map_err(ApiError::internal)?
 }
 
+/// True when `If-None-Match` (a list, possibly weak, or `*`) already names `etag`
+/// (quoted). ETags here are content hashes, so a match means the bytes are unchanged.
+pub fn client_has(req_headers: &HeaderMap, etag: &str) -> bool {
+    req_headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.split(',').any(|c| {
+                let c = c.trim();
+                c == "*" || c.trim_start_matches("W/") == etag
+            })
+        })
+}
+
+/// A bodiless 304 carrying the same validators `respond` would send.
+pub fn not_modified(meta_etag: &str) -> Response {
+    let mut res = StatusCode::NOT_MODIFIED.into_response();
+    let h = res.headers_mut();
+    if let Ok(v) = HeaderValue::from_str(&format!("\"{meta_etag}\"")) {
+        h.insert(header::ETAG, v);
+    }
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=3600"),
+    );
+    res
+}
+
 pub fn respond(
     state: &AppState,
     req_headers: &HeaderMap,
@@ -188,11 +216,7 @@ pub fn respond(
     meta: FileMeta,
 ) -> Response {
     let etag = format!("\"{}\"", meta.etag);
-    let mut res = if req_headers
-        .get(header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v == etag)
-    {
+    let mut res = if client_has(req_headers, &etag) {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
         let range = parse_range(

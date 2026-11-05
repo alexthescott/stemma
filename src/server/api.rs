@@ -482,11 +482,16 @@ pub async fn file(
     let entry = find_entry(&manifest, &q.path)?;
     let (mime, _, inline_ok) = files::classify(&q.path);
     let inline = inline_ok && q.download.is_none();
+    let etag = hex(&entry.file_hash);
+    // The ETag is the content hash: skip the per-chunk stat when the client already has it.
+    if files::client_has(&headers, &format!("\"{etag}\"")) {
+        return Ok(files::not_modified(&etag));
+    }
     let source = files::chunk_source(&state, &entry.chunks, entry.size).await?;
     let meta = FileMeta {
         content_type: mime.to_owned(),
         disposition: files::content_disposition(inline, &q.path),
-        etag: hex(&entry.file_hash),
+        etag,
     };
     Ok(files::respond(&state, &headers, source, entry.size, meta))
 }
@@ -668,6 +673,13 @@ pub async fn preview(
     }
 
     let (content, kind) = (entry.file_hash, q.kind.clone());
+    // Same trick as `file`: the validator is `<content hash>-<kind>`, so a client
+    // that already holds this preview needs no DB lookup to be told it is current.
+    // (A forced retry must still reach the lookup below.)
+    let preview_etag = format!("{}-{kind}", hex(&content));
+    if q.retry.is_none() && files::client_has(&headers, &format!("\"{preview_etag}\"")) {
+        return Ok(files::not_modified(&preview_etag));
+    }
     let mut recorded = state
         .with_repo({
             let kind = kind.clone();
