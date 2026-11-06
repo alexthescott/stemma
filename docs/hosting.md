@@ -48,9 +48,40 @@ launchd retries every 30 seconds until it is. Logs: `~/Library/Logs/stemma-serve
 
 ## 2. Friends without opening ports: Tailscale
 
-Install Tailscale on the host and on each friend's device, and share the host machine with them. They
-reach it at the host's tailnet name. Run `tailscale serve` in front of Stemma to get HTTPS on that name,
-and then add `--secure-cookies`. Nothing is exposed to the public internet.
+Tailscale puts your devices on a private network (a "tailnet"). Your phone can then reach the Mac Mini
+from anywhere over HTTPS, and nothing is exposed to the public internet.
+
+1. Install Tailscale on the host (`brew install --cask tailscale-app`, or the Mac App Store), open it and
+   sign in. Allow the network extension when macOS asks.
+2. Install Tailscale on your phone and sign in with the same account.
+3. In the admin console (login.tailscale.com, **DNS** tab), keep **MagicDNS** on and enable
+   **HTTPS Certificates**.
+4. On the host, put HTTPS in front of Stemma (use the port `stemma serve` listens on):
+
+   ```sh
+   tailscale serve --bg 8080
+   tailscale serve status        # prints the URL, e.g. https://mac-mini.tail1234.ts.net
+   ```
+
+   `--bg` keeps it running across reboots. The first request may take a few seconds while the
+   certificate is issued. (If `tailscale` is not on your `PATH`, the CLI lives at
+   `/Applications/Tailscale.app/Contents/MacOS/Tailscale`.)
+5. Open that URL on your phone and log in. Share > Add to Home Screen makes it feel like an app.
+
+Notes:
+
+* Stemma itself can stay on `127.0.0.1`. `tailscale serve` runs on the same machine and connects over
+  loopback. If you also bind `0.0.0.0` for Wi-Fi access, both keep working.
+* You do **not** need `--secure-cookies`: `tailscale serve` sends `X-Forwarded-Proto: https`, so cookies
+  are marked `Secure` on the Tailscale URL and stay plain on LAN HTTP. Adding the flag while you also use
+  plain `http://` on the LAN would break login there.
+* Never use `tailscale funnel` for Stemma. It publishes the URL to the whole internet.
+* Everyone coming in through `tailscale serve` appears as `127.0.0.1`, so they share one login
+  rate-limit bucket. That is fine for a small trusted tailnet. Do not add `--trust-proxy` while the
+  port is also reachable on the LAN.
+* Friends: share the host machine with them from the admin console (**Machines** > the host > **Share**).
+  Then create their account with the tailnet URL as the base:
+  `stemma user add sam --base-url https://mac-mini.tail1234.ts.net`.
 
 ## 3. A public address: VPS + Docker Compose + Caddy
 
