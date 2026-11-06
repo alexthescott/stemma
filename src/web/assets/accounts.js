@@ -182,6 +182,13 @@ export async function passkeysDialog() {
       body.append(h('p', { class: 'muted' }, 'This browser does not support passkeys.'));
       return;
     }
+    // A passkey is bound to the server's configured hostname; elsewhere the browser would refuse.
+    const { enabled } = await get('/api/webauthn/available').catch(() => ({ enabled: true }));
+    addBtn.hidden = !enabled;
+    if (!enabled) {
+      body.append(h('p', { class: 'muted' },
+        'Passkeys aren’t set up for this address. Open Stemma at its HTTPS address (for example over Tailscale) to add one.'));
+    }
     let passkeys;
     try { passkeys = (await get('/api/webauthn/credentials')).passkeys; }
     catch (err) { body.append(h('p', { class: 'error' }, message(err))); return; }
@@ -204,7 +211,9 @@ export async function passkeysDialog() {
     addBtn.disabled = true;
     try { await registerPasskey(name || undefined); await load(); }
     catch (err) {
-      if (!(err instanceof PasskeyCancelled)) error.textContent = message(err);
+      if (err instanceof PasskeyCancelled) return;
+      // The browser's own WebAuthn errors (e.g. SecurityError) explain more than a generic line.
+      error.textContent = err instanceof DOMException ? `Passkey failed: ${err.message}` : message(err);
     } finally { addBtn.disabled = false; }
   }
 
