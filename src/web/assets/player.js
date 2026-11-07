@@ -52,6 +52,24 @@ export function setAutoNext(on) {
   try { localStorage.setItem(AUTO_KEY, autoNext ? 'on' : 'off'); } catch { /* storage blocked */ }
   emit();
 }
+/** The queue in play order: [{ key, title, href, info }], `info` being the file's tags when known. */
+export const getQueue = () => queue.map((q) => ({ key: q.key, title: q.title, href: q.href, info: knownInfo.get(q.key) || null }));
+/** Play the queue item with `key` (a tap in the queue list). Returns false if it can't be played. */
+export async function playKey(key) {
+  const to = queue.find((q) => q.key === key);
+  if (!to || (track && track.key === key)) return !!to;
+  const from = track?.key;
+  const onPage = [...document.querySelectorAll('.player[data-key]')].some((p) => p.dataset.key === from);
+  let loaded = null;
+  try { loaded = await to.load(); } catch { loaded = null; }
+  if (!loaded) return false;
+  loadTrack({ key: to.key, title: to.title, src: loaded.src, href: to.href, peaks: loaded.peaks }, { play: true });
+  if (onPage && to.href && location.hash !== to.href) {
+    history.replaceState(null, '', to.href);
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  }
+  return true;
+}
 export const hasNext = () => !!(track && neighbour(queue, track.key, 1));
 export const hasPrevious = () => !!track; // on the first track, "previous" restarts it
 
@@ -206,58 +224,32 @@ export function clearTrack() {
   emit();
 }
 
-const PLAY = '\u25B6\uFE0E'; // \uFE0E: the text glyph, not iOS's colour emoji
+const PLAY = '▶︎'; // ︎: the text glyph, not iOS's colour emoji
 let dockRefresh = () => {};
-/** Call after the page content changes: the dock hides itself while the page shows the same track. */
+/** Call after the page content changes: on wide screens the dock hides itself while the page shows the same track. */
 export const refreshDock = () => dockRefresh();
 
-export function mountDock() {
-  const play = h('button', { type: 'button', class: 'button primary round', 'aria-label': 'Play', onclick: () => { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); } }, PLAY);
-  const title = h('a', { class: 'dock-title', href: '#/' });
-  const time = h('span', { class: 'time' }, '0:00');
-  const fill = h('div', { class: 'dock-fill' });
-  // The waveform of what is playing, played part in the highlight; flat bar if there are no peaks.
-  const wave = h('canvas', { class: 'dock-wave', 'aria-hidden': 'true' });
-  const bar = h('div', { class: 'dock-bar', role: 'slider', 'aria-label': 'Seek' }, wave, fill);
-  // Tap or drag to seek (touch scrubbing needs pointer capture), arrow keys for keyboards.
-  const seekTo = (ev) => {
-    const r = bar.getBoundingClientRect();
-    if (audio.duration) audio.currentTime = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)) * audio.duration;
-  };
-  bar.tabIndex = 0;
-  bar.addEventListener('pointerdown', (ev) => { bar.setPointerCapture(ev.pointerId); seekTo(ev); });
-  bar.addEventListener('pointermove', (ev) => { if (bar.hasPointerCapture(ev.pointerId)) seekTo(ev); });
-  bar.addEventListener('keydown', (ev) => {
-    const d = ev.key === 'ArrowRight' ? 5 : ev.key === 'ArrowLeft' ? -5 : 0;
-    if (!d) return;
-    ev.preventDefault();
-    audio.currentTime = Math.max(0, Math.min(audio.duration || 0, audio.currentTime + d));
-  });
-  const close = h('button', { type: 'button', class: 'button small', 'aria-label': 'Stop and close player', onclick: clearTrack }, '✕');
-  const dock = h('div', { class: 'dock', hidden: true, role: 'region', 'aria-label': 'Now playing' },
-    stepButton(-1, undefined, 'button small'), play, stepButton(1, undefined, 'button small'),
-    h('div', { class: 'dock-main' }, title, bar), time, autoNextButton(), close);
-  document.body.append(dock);
-  // The dock is one row on wide screens and two on phones; page content pads by whatever it measures.
-  const syncHeight = () => document.body.style.setProperty('--dock-h', `${dock.offsetHeight}px`);
-  new ResizeObserver(syncHeight).observe(dock);
+// Colours are read once per theme/highlight change, not per frame.
+let themeEpoch = 0;
+new MutationObserver(() => { themeEpoch++; })
+  .observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] });
 
-  // Layout (bars, size) and colors are cached: they only change with the track, the dock's width or
-  // the theme, not on every timeupdate. A repaint also only happens when the number of played bars moves.
-  let wc = null; // { peaks, w, ht, bars, bw, played } cached layout
-  let colors = null; // { ink, sig }; cleared when the theme or highlight changes
-  new MutationObserver(() => { colors = null; wc = null; })
-    .observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] });
-  const drawWave = (frac) => {
+/** Draws the current track's peaks into `canvas`, the played part in the highlight. Returns draw(fraction). */
+function waveDrawer(canvas, bar) {
+  let wc = null; // cached layout: only changes with the track, the canvas width or the theme
+  let colors = null;
+  let epoch = -1;
+  return (frac) => {
     const peaks = track?.peaks;
-    wave.hidden = !peaks;
+    canvas.hidden = !peaks;
     bar.classList.toggle('has-wave', !!peaks);
     if (!peaks) { wc = null; return; }
+    if (epoch !== themeEpoch) { epoch = themeEpoch; colors = null; wc = null; }
     const dpr = window.devicePixelRatio || 1;
-    const cw = wave.clientWidth;
+    const cw = canvas.clientWidth;
     if (!wc || wc.peaks !== peaks || wc.cw !== cw || wc.dpr !== dpr) {
-      const w = Math.max(1, Math.round(cw * dpr)), ht = Math.max(1, Math.round(wave.clientHeight * dpr));
-      if (wave.width !== w || wave.height !== ht) { wave.width = w; wave.height = ht; }
+      const w = Math.max(1, Math.round(cw * dpr)), ht = Math.max(1, Math.round(canvas.clientHeight * dpr));
+      if (canvas.width !== w || canvas.height !== ht) { canvas.width = w; canvas.height = ht; }
       const step = Math.max(2, Math.round(3 * dpr));
       const bars = visibleBars(peaks, 0, 1, Math.floor(w / step));
       wc = { peaks, cw, dpr, w, ht, bars, bw: w / bars.length, played: -1 };
@@ -270,7 +262,7 @@ export function mountDock() {
       colors = { ink: css.getPropertyValue('--ink').trim() || '#000', sig: css.getPropertyValue('--sig').trim() || '#f40' };
     }
     const { w, ht, bars, bw } = wc;
-    const g = wave.getContext('2d');
+    const g = canvas.getContext('2d');
     g.clearRect(0, 0, w, ht);
     for (const [fill, from, to] of [[colors.sig, 0, playedBars], [colors.ink, playedBars, bars.length]]) {
       g.fillStyle = fill;
@@ -280,27 +272,180 @@ export function mountDock() {
       }
     }
   };
-  const paint = () => {
+}
+
+/** Makes `bar` a seek slider: tap or drag (pointer capture, for touch scrubbing), arrow keys. */
+function seekable(bar) {
+  const seekTo = (ev) => {
+    const r = bar.getBoundingClientRect();
+    if (audio.duration) audio.currentTime = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)) * audio.duration;
+  };
+  bar.tabIndex = 0;
+  bar.setAttribute('role', 'slider');
+  bar.setAttribute('aria-label', 'Seek');
+  bar.addEventListener('pointerdown', (ev) => { bar.setPointerCapture(ev.pointerId); seekTo(ev); });
+  bar.addEventListener('pointermove', (ev) => { if (bar.hasPointerCapture(ev.pointerId)) seekTo(ev); });
+  bar.addEventListener('keydown', (ev) => {
+    const d = ev.key === 'ArrowRight' ? 5 : ev.key === 'ArrowLeft' ? -5 : 0;
+    if (!d) return;
+    ev.preventDefault();
+    audio.currentTime = Math.max(0, Math.min(audio.duration || 0, audio.currentTime + d));
+  });
+}
+
+const isPlaying = () => !audio.paused && !audio.ended;
+const togglePlay = () => { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); };
+const trackTitle = () => track?.tagTitle || track?.title || '';
+const artSrc = (t) => t?.artwork?.[0]?.src || '';
+
+/** The mini player (always there while a track is loaded) and the full "now playing" sheet it opens. */
+export function mountDock() {
+  const phone = matchMedia('(max-width: 720px)');
+
+  // ---- the mini player ----
+  const art = h('div', { class: 'dock-art', 'aria-hidden': 'true' });
+  const title = h('div', { class: 'dock-title' });
+  const sub = h('div', { class: 'dock-sub muted' });
+  const wave = h('canvas', { class: 'dock-wave', 'aria-hidden': 'true' });
+  const fill = h('div', { class: 'dock-fill' });
+  const bar = h('div', { class: 'dock-bar' }, wave, fill);
+  seekable(bar);
+  const play = h('button', { type: 'button', class: 'button primary round', onclick: togglePlay }, PLAY);
+  const open = h('button', { type: 'button', class: 'dock-open', 'aria-label': 'Open the player' }, art, h('span', { class: 'dock-text' }, title, sub));
+  const dock = h('div', { class: 'dock', hidden: true, role: 'region', 'aria-label': 'Now playing' },
+    open, play, stepButton(1, undefined, 'button small dock-next'), bar);
+  const drawDock = waveDrawer(wave, bar);
+
+  // ---- the sheet ----
+  const sheetArt = h('div', { class: 'sheet-art', 'aria-hidden': 'true' });
+  const sheetTitle = h('h2', { class: 'sheet-title' });
+  const sheetSub = h('div', { class: 'muted sheet-sub' });
+  const sheetWave = h('canvas', { class: 'sheet-wave', 'aria-hidden': 'true' });
+  const sheetFill = h('div', { class: 'dock-fill' });
+  const sheetBar = h('div', { class: 'sheet-bar' }, sheetWave, sheetFill);
+  seekable(sheetBar);
+  const drawSheet = waveDrawer(sheetWave, sheetBar);
+  const elapsed = h('span', null, '0:00');
+  const remaining = h('span', null, '0:00');
+  const sheetPlay = h('button', { type: 'button', class: 'button primary round big', onclick: togglePlay }, PLAY);
+  const queueList = h('ol', { class: 'queue-list' });
+  const queueHead = h('h3', { class: 'queue-head' }, 'queue');
+  let sheet = null;
+  let sheetAbort = null; // unhooks the sheet's buttons from the player when it closes
+  let lastFocus = null;
+
+  const closeSheet = () => {
+    if (!sheet) return;
+    sheet.remove();
+    sheet = null;
+    sheetAbort?.abort();
+    document.body.classList.remove('sheet-open');
+    document.removeEventListener('keydown', onKey);
+    lastFocus?.focus?.();
+  };
+  const onKey = (ev) => { if (ev.key === 'Escape') closeSheet(); };
+  const openSheet = () => {
+    if (sheet || !track) return;
+    lastFocus = document.activeElement;
+    sheetAbort = new AbortController();
+    const { signal } = sheetAbort;
+    const close = h('button', { type: 'button', class: 'button small', 'aria-label': 'Close the player', onclick: closeSheet }, '⌄ close');
+    const stop = h('button', { type: 'button', class: 'button small', onclick: () => { closeSheet(); clearTrack(); } }, 'stop');
+    const skip = (d) => () => { audio.currentTime = Math.max(0, Math.min(audio.duration || 0, audio.currentTime + d)); };
+    sheet = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Now playing' },
+      h('div', { class: 'sheet-top' }, close, h('span', { class: 'muted' }, 'now playing'), stop),
+      h('div', { class: 'sheet-scroll' },
+        sheetArt, sheetTitle, sheetSub,
+        sheetBar,
+        h('div', { class: 'sheet-times' }, elapsed, remaining),
+        h('div', { class: 'sheet-controls' },
+          stepButton(-1, signal, 'button skip'),
+          h('button', { type: 'button', class: 'button', 'aria-label': 'Back 10 seconds', onclick: skip(-10) }, '−10'),
+          sheetPlay,
+          h('button', { type: 'button', class: 'button', 'aria-label': 'Forward 10 seconds', onclick: skip(10) }, '+10'),
+          stepButton(1, signal, 'button skip')),
+        h('div', { class: 'sheet-opts' }, autoNextButton(signal)),
+        queueHead, queueList));
+    document.body.append(sheet);
+    document.body.classList.add('sheet-open');
+    document.addEventListener('keydown', onKey);
+    paintAll();
+    close.focus();
+  };
+  open.addEventListener('click', openSheet);
+
+  const setArt = (el, t) => {
+    const src = artSrc(t);
+    if (el.dataset.src === src) return;
+    el.dataset.src = src;
+    el.replaceChildren(...(src ? [h('img', { src, alt: '', draggable: 'false' })] : []));
+    el.classList.toggle('empty', !src);
+  };
+  const drawQueue = () => {
+    const q = getQueue();
+    queueHead.hidden = queueList.hidden = q.length < 2;
+    queueList.replaceChildren(...q.map((it) => {
+      const cur = track && it.key === track.key;
+      const name = it.info?.title || it.title;
+      const by = it.info?.artist || '';
+      return h('li', { class: cur ? 'current' : '' },
+        h('button', { type: 'button', class: 'queue-item', 'aria-current': cur ? 'true' : null, onclick: () => { playKey(it.key); } },
+          h('span', { class: 'queue-mark', 'aria-hidden': 'true' }, cur ? (isPlaying() ? '▶︎' : '❚❚') : ''),
+          h('span', { class: 'queue-name' }, name, by && h('span', { class: 'muted' }, ` · ${by}`))));
+    }));
+    queueList.querySelector('.current')?.scrollIntoView?.({ block: 'nearest' });
+  };
+
+  const paintTime = () => {
     const d = audio.duration || 0;
-    drawWave(d ? audio.currentTime / d : 0);
-    fill.style.width = d ? `${(audio.currentTime / d) * 100}%` : '0';
-    time.textContent = `${fmtDuration(audio.currentTime)} / ${fmtDuration(d)}`;
-    bar.setAttribute('aria-valuenow', String(Math.round(audio.currentTime)));
-    bar.setAttribute('aria-valuemax', String(Math.round(d)));
+    const frac = d ? audio.currentTime / d : 0;
+    drawDock(frac);
+    fill.style.width = d ? `${frac * 100}%` : '0';
+    for (const b of [bar, sheetBar]) {
+      b.setAttribute('aria-valuenow', String(Math.round(audio.currentTime)));
+      b.setAttribute('aria-valuemax', String(Math.round(d)));
+    }
+    if (!sheet) return;
+    drawSheet(frac);
+    sheetFill.style.width = d ? `${frac * 100}%` : '0';
+    elapsed.textContent = fmtDuration(audio.currentTime);
+    remaining.textContent = d ? `-${fmtDuration(Math.max(0, d - audio.currentTime))}` : '';
   };
-  const refresh = () => {
-    const shown = track && ![...document.querySelectorAll('.player[data-key]')].some((p) => p.dataset.key === track.key);
+  const paintAll = () => {
+    // Phones: always live while a track is loaded. Wide screens: only when the page isn't showing it.
+    const onPage = track && [...document.querySelectorAll('.player[data-key]')].some((p) => p.dataset.key === track.key);
+    const shown = !!track && (phone.matches || !onPage);
     dock.hidden = !shown;
-    document.body.classList.toggle('has-dock', !!shown);
-    if (track) { title.textContent = track.title; title.setAttribute('href', track.href || '#/'); }
-    const playing = !audio.paused && !audio.ended;
-    play.textContent = playing ? '❚❚' : PLAY;
-    play.setAttribute('aria-label', playing ? 'Pause' : 'Play');
-    paint();
+    document.body.classList.toggle('has-dock', shown);
+    if (!track && sheet) closeSheet();
+    if (track) {
+      title.textContent = trackTitle();
+      sub.textContent = [track.artist, track.album].filter(Boolean).join(' · ');
+      sub.hidden = !sub.textContent;
+      setArt(art, track);
+    }
+    const playing = isPlaying();
+    for (const b of [play, sheetPlay]) {
+      b.textContent = playing ? '❚❚' : PLAY;
+      b.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+    }
+    if (sheet && track) {
+      sheetTitle.textContent = trackTitle();
+      sheetSub.textContent = [track.artist, track.album].filter(Boolean).join(' · ');
+      setArt(sheetArt, track);
+      drawQueue();
+    }
+    paintTime();
   };
-  for (const ev of ['play', 'pause', 'ended']) audio.addEventListener(ev, refresh);
-  for (const ev of ['timeupdate', 'loadedmetadata', 'durationchange']) audio.addEventListener(ev, paint);
-  onChange(refresh);
-  dockRefresh = refresh;
-  refresh();
+  document.body.append(dock);
+  // Page content pads by whatever height the dock measures.
+  const syncHeight = () => document.body.style.setProperty('--dock-h', `${dock.offsetHeight}px`);
+  new ResizeObserver(syncHeight).observe(dock);
+
+  for (const ev of ['play', 'pause', 'ended']) audio.addEventListener(ev, paintAll);
+  for (const ev of ['timeupdate', 'loadedmetadata', 'durationchange']) audio.addEventListener(ev, paintTime);
+  phone.addEventListener?.('change', paintAll);
+  onChange(paintAll);
+  dockRefresh = paintAll;
+  paintAll();
 }

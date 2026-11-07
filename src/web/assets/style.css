@@ -58,6 +58,8 @@
 }
 
 * { box-sizing: border-box; }
+/* No double-tap-to-zoom: rapid taps (next track, play/pause) stay taps. Pinch zoom still works. */
+html { touch-action: manipulation; }
 body {
   margin: 0; color: var(--ink); background: var(--paper);
   font: 14px/1.55 var(--mono);
@@ -479,38 +481,75 @@ dialog.wide .row.end { position: sticky; bottom: -1.25rem; margin: 0 -1.25rem -1
 }
 @media (prefers-reduced-motion: reduce) { .button { transition: none; } .button:active { transform: none; } .thumb.pending::before { animation: none; } }
 
-/* Docked player: shown when a track is loaded and the current page isn't showing it. */
-.dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; align-items: center; gap: .75rem; padding: .5rem var(--gutter); background: var(--paper); border-top: 1px solid var(--ink); }
-.dock[hidden] { display: none; }
-.dock-main { flex: 1; min-width: 0; }
-.dock-title { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 700; }
-.dock-bar { height: 14px; margin-top: .3rem; border: 1px solid var(--ink); background: var(--paper); cursor: pointer; }
-.dock-bar { position: relative; }
-.dock-wave { display: block; width: 100%; height: 40px; }
-.dock-bar.has-wave { height: 42px; border-color: var(--rule); }
-.dock-fill { height: 100%; width: 0; background: var(--sig); }
-.dock-bar.has-wave .dock-fill { display: none; } /* progress is drawn into the waveform */
-body.has-dock { padding-bottom: calc(var(--dock-h, 76px) + 8px); }
-.dock { padding-bottom: calc(.5rem + env(safe-area-inset-bottom));
+/* Mini player: docked whenever a track is loaded (on wide screens, when the page isn't showing it).
+   Tap the title to open the full sheet. */
+.dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: grid; align-items: center; gap: .35rem .75rem;
+  grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "open play next" "bar bar bar";
+  padding: .5rem var(--gutter); background: var(--paper); border-top: 1px solid var(--ink);
+  padding-bottom: calc(.5rem + env(safe-area-inset-bottom));
   padding-left: max(var(--gutter), env(safe-area-inset-left)); padding-right: max(var(--gutter), env(safe-area-inset-right)); }
-.dock-main { min-width: 8rem; } /* the seek bar never collapses; the dock wraps instead */
-.dock .time { flex: none; white-space: nowrap; font-family: var(--display); font-size: 1.4rem; line-height: 1; font-variant-numeric: tabular-nums; }
-.dock .button.round { width: 48px; min-width: 48px; height: 48px; }
-.dock-bar:focus-visible { outline: 2px solid var(--sig); outline-offset: 2px; }
-/* Narrow windows (phones, split-screen desktop): title and time, then the seek bar, then the controls. */
-@media (max-width: 720px) {
-  .dock { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr) auto auto; align-items: center; gap: .4rem .5rem;
-    grid-template-areas: "title title title title time time" "bar bar bar bar bar bar" "prev play next . autonext close"; }
-  .dock-main { display: contents; }
-  .dock-title { grid-area: title; }
-  .dock-bar { grid-area: bar; margin-top: 0; }
-  .dock > :nth-child(1) { grid-area: prev; }
-  .dock > :nth-child(2) { grid-area: play; }
-  .dock > :nth-child(3) { grid-area: next; }
-  .dock > .time { grid-area: time; justify-self: end; }
-  .dock > .auto-next { grid-area: autonext; padding: .2rem .7rem; }
-  .dock > :nth-child(7) { grid-area: close; }
+.dock[hidden] { display: none; }
+.dock-open { grid-area: open; display: flex; align-items: center; gap: .75rem; min-width: 0; min-height: 48px; padding: 0; border: 0; background: none;
+  color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.dock > .round { grid-area: play; width: 48px; min-width: 48px; height: 48px; }
+.dock > .dock-next { grid-area: next; }
+.dock-bar { grid-area: bar; position: relative; height: 14px; border: 1px solid var(--ink); background: var(--paper); cursor: pointer; touch-action: none; }
+.dock-bar.has-wave { height: 42px; border-color: var(--rule); }
+.dock-wave { display: block; width: 100%; height: 40px; }
+.dock-fill { height: 100%; width: 0; background: var(--sig); }
+.dock-bar.has-wave .dock-fill, .sheet-bar.has-wave .dock-fill { display: none; } /* progress is drawn into the waveform */
+.dock-bar:focus-visible, .sheet-bar:focus-visible, .dock-open:focus-visible { outline: 2px solid var(--sig); outline-offset: 2px; }
+.dock-art, .sheet-art { flex: none; background: var(--soft); border: 1px solid var(--ink); overflow: hidden; }
+.dock-art { width: 48px; height: 48px; }
+.dock-art img, .sheet-art img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.dock-text { min-width: 0; }
+.dock-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 700; }
+.dock-sub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .85rem; }
+.dock-sub[hidden] { display: none; }
+body.has-dock { padding-bottom: calc(var(--dock-h, 76px) + 8px); }
+@media (min-width: 721px) {
+  .dock { grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: "open bar play next"; }
+  .dock-open { width: 16rem; }
 }
+
+/* The full player: cover, a big drawn waveform to scrub, transport, and the queue. */
+body.sheet-open { overflow: hidden; }
+.sheet { position: fixed; inset: 0; z-index: 40; display: flex; flex-direction: column; background: var(--paper); color: var(--ink);
+  padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+.sheet-top { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .5rem var(--gutter); border-bottom: 1px solid var(--ink); }
+.sheet-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 1rem var(--gutter) 2rem; display: flex; flex-direction: column; gap: 1rem;
+  max-width: 40rem; width: 100%; margin: 0 auto; box-sizing: border-box; }
+.sheet-art { width: min(70vw, 42vh, 22rem); aspect-ratio: 1; align-self: center; }
+.sheet-art.empty { display: none; }
+.sheet-title { margin: 0; font-size: 1.25rem; line-height: 1.25; overflow-wrap: anywhere; }
+.sheet-sub { margin-top: -.6rem; }
+.sheet-sub:empty { display: none; }
+.sheet-bar { position: relative; height: 140px; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); cursor: pointer; touch-action: none; }
+.sheet-wave { display: block; width: 100%; height: 100%; }
+.sheet-bar:not(.has-wave) .dock-fill { height: 100%; }
+.sheet-times { display: flex; justify-content: space-between; font-family: var(--display); font-size: 1.6rem; line-height: 1; font-variant-numeric: tabular-nums; margin-top: -.4rem; }
+.sheet-controls { display: flex; align-items: center; justify-content: center; gap: .75rem; }
+.sheet-controls .button { min-width: 52px; min-height: 52px; }
+.sheet-controls .button.big { width: 72px; min-width: 72px; height: 72px; font-size: 1.5rem; }
+.sheet-opts { display: flex; justify-content: center; }
+.queue-head { margin: .5rem 0 0; font-size: .85rem; }
+.queue-head[hidden], .queue-list[hidden] { display: none; }
+.queue-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--ink); }
+.queue-list li { border-bottom: 1px dashed var(--rule); }
+.queue-list li.current { background: var(--soft); }
+.queue-item { display: flex; align-items: baseline; gap: .6rem; width: 100%; min-height: 48px; padding: .6rem .25rem; border: 0; background: none;
+  color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.queue-mark { flex: none; width: 1.2em; text-align: center; color: var(--sig-text); }
+.queue-name { min-width: 0; overflow-wrap: anywhere; }
+.queue-item:focus-visible { outline: 2px solid var(--sig); outline-offset: -2px; }
+
+/* Phones: the dock and sheet are the player, so the in-page copy goes, and the folder's files come
+   before the file's details (labels, notes) and the history. */
+@media (max-width: 720px) {
+  .player { display: none; }
+  .main-col { gap: 28px; }
+  .files-win { order: 1; }
+  .viewer-win { order: 2; }
 }
 
 .archived { margin-top: 28px; }
