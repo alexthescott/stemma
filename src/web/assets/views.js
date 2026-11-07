@@ -96,22 +96,34 @@ export async function projectsView(root) {
   const pickFolder = h('input', { type: 'file', webkitdirectory: true, hidden: true, onchange: (e) => start(collectPicked(e.target.files)) });
   const pickFiles = h('input', { type: 'file', multiple: true, hidden: true, onchange: (e) => start(collectPicked(e.target.files)) });
 
-  const hero = h('section', { class: 'hero-drop' },
+  const touch = matchMedia('(pointer: coarse)').matches;
+  // Closed until "add project" is pressed; with no projects yet it starts open so the page isn't blank.
+  const hero = h('section', { class: 'hero-drop', id: 'new-project', hidden: projects.length > 0 },
     h('div', { class: 'hero-icon', 'aria-hidden': 'true' }, '\u2934'),
     h('div', { class: 'hero-text' },
       h('h2', null, projects.length ? 'start something new' : 'drop a folder to begin'),
-      h('p', { class: 'muted' }, 'Drag a folder (a DAW session, an album, an art set) anywhere onto this page. It becomes a project with its first version.')),
+      h('p', { class: 'muted' },
+        h('span', { class: 'drag-hint' }, 'Drag a folder (a DAW session, an album, an art set) anywhere onto this page. '),
+        h('span', { class: 'touch-hint' }, 'Pick files or a .zip (an album, an art set). '),
+        'It becomes a project with its first version.')),
     h('div', { class: 'row wrap' },
-      h('button', { class: 'button primary', onclick: () => pickFolder.click() }, 'choose folder'),
-      h('button', { class: 'button', onclick: () => pickFiles.click() }, 'files or .zip'),
+      // Touch browsers handle folder pickers poorly and can't drag, so files/.zip leads there.
+      h('button', { class: `button${touch ? '' : ' primary'}`, onclick: () => pickFolder.click() }, 'choose folder'),
+      h('button', { class: `button${touch ? ' primary' : ''}`, onclick: () => pickFiles.click() }, 'files or .zip'),
       h('button', { class: 'button', onclick: () => newProjectDialog() }, 'empty project')),
     pickFolder, pickFiles);
 
+  const addBtn = h('button', { type: 'button', class: 'button small', 'aria-controls': 'new-project', 'aria-expanded': 'false', onclick: () => {
+    hero.hidden = !hero.hidden;
+    addBtn.setAttribute('aria-expanded', String(!hero.hidden));
+    addBtn.textContent = hero.hidden ? 'add project' : 'close';
+  } }, 'add project');
   const list = h('ul', { class: 'project-list' }, projects.map(card));
   const { projects: archived } = await get('/api/archived-projects');
   root.append(windowBox('library', [
     h('div', { class: 'page-head' }, h('h1', null, 'projects'),
-      projects.length > 0 && h('span', { class: 'muted' }, `${projects.length} project${projects.length === 1 ? '' : 's'}`)),
+      projects.length > 0 && h('div', { class: 'row', style: 'align-items:center' },
+        h('span', { class: 'muted proj-count' }, `${projects.length} project${projects.length === 1 ? '' : 's'}`), addBtn)),
     hero,
     projects.length ? list : null,
     archived.length ? archivedSection(archived, () => projectsView(root)) : null], 'library-win'));

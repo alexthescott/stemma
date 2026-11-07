@@ -59,7 +59,7 @@ function buildTopbar() {
     settings: h('a', { href: '#/settings', class: 'toplink' }, 'settings'),
   };
   const themeLabel = () => (isDark() ? 'Switch to the light theme' : 'Switch to the dark theme');
-  const themeBtn = h('button', { class: 'button small', 'aria-label': themeLabel(), title: themeLabel(), onclick: async () => {
+  const themeBtn = h('button', { class: 'button small theme-btn', 'aria-label': themeLabel(), title: themeLabel(), onclick: async () => {
     try { await toggleTheme(); } catch { /* stays as it was */ }
     themeBtn.setAttribute('aria-label', themeLabel());
     themeBtn.title = themeLabel();
@@ -70,7 +70,7 @@ function buildTopbar() {
     h('span', { class: 'spacer' }),
     h('a', { href: '#/settings', class: 'toplink user-link', title: 'Your account and settings' }, user),
     themeBtn,
-    h('button', { class: 'button small', onclick: async () => {
+    h('button', { class: 'button small logout-btn', onclick: async () => {
       try { await post('/api/logout'); } catch { /* already out */ }
       signOut();
       location.hash = '#/login';

@@ -138,7 +138,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
   const pickFolder = h('input', { type: 'file', webkitdirectory: true, hidden: true, onchange: (e) => add(collectPicked(e.target.files)) });
   const pickFiles = h('input', { type: 'file', multiple: true, hidden: true, onchange: (e) => add(collectPicked(e.target.files)) });
   const zone = h('div', { class: 'dropzone' },
-    h('p', null, h('strong', null, 'Drop a folder, files or a .zip here')),
+    h('p', null, h('strong', { class: 'drag-hint' }, 'Drop a folder, files or a .zip here')),
     h('div', { class: 'row' },
       h('button', { type: 'button', class: 'button', onclick: () => pickFolder.click() }, 'choose folder'),
       h('button', { type: 'button', class: 'button', onclick: () => pickFiles.click() }, 'choose files or .zip')),

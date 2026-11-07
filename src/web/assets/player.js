@@ -128,7 +128,7 @@ export function autoNextButton(signal) {
 
 /** Previous (-1) or next (1) track button; inert when there is none. */
 export function stepButton(delta, signal, cls = 'button skip') {
-  const b = h('button', { type: 'button', class: cls, 'aria-label': delta < 0 ? 'Previous track' : 'Next track', onclick: () => { step(delta); } }, delta < 0 ? '⏮' : '⏭');
+  const b = h('button', { type: 'button', class: cls, 'aria-label': delta < 0 ? 'Previous track' : 'Next track', onclick: () => { step(delta); } }, delta < 0 ? '|\u25C0\uFE0E' : '\u25B6\uFE0E|');
   const paint = () => { b.disabled = !(delta < 0 ? hasPrevious() : hasNext()); };
   paint();
   onChange(paint, signal);
@@ -183,27 +183,41 @@ export function clearTrack() {
   emit();
 }
 
+const PLAY = '\u25B6\uFE0E'; // \uFE0E: the text glyph, not iOS's colour emoji
 let dockRefresh = () => {};
 /** Call after the page content changes: the dock hides itself while the page shows the same track. */
 export const refreshDock = () => dockRefresh();
 
 export function mountDock() {
-  const play = h('button', { type: 'button', class: 'button primary round', 'aria-label': 'Play', onclick: () => { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); } }, '▶');
+  const play = h('button', { type: 'button', class: 'button primary round', 'aria-label': 'Play', onclick: () => { if (audio.paused) audio.play().catch(() => {}); else audio.pause(); } }, PLAY);
   const title = h('a', { class: 'dock-title', href: '#/' });
   const time = h('span', { class: 'time' }, '0:00');
   const fill = h('div', { class: 'dock-fill' });
   // The waveform of what is playing, played part in the highlight; flat bar if there are no peaks.
   const wave = h('canvas', { class: 'dock-wave', 'aria-hidden': 'true' });
   const bar = h('div', { class: 'dock-bar', role: 'slider', 'aria-label': 'Seek' }, wave, fill);
-  bar.addEventListener('click', (ev) => {
+  // Tap or drag to seek (touch scrubbing needs pointer capture), arrow keys for keyboards.
+  const seekTo = (ev) => {
     const r = bar.getBoundingClientRect();
     if (audio.duration) audio.currentTime = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)) * audio.duration;
+  };
+  bar.tabIndex = 0;
+  bar.addEventListener('pointerdown', (ev) => { bar.setPointerCapture(ev.pointerId); seekTo(ev); });
+  bar.addEventListener('pointermove', (ev) => { if (bar.hasPointerCapture(ev.pointerId)) seekTo(ev); });
+  bar.addEventListener('keydown', (ev) => {
+    const d = ev.key === 'ArrowRight' ? 5 : ev.key === 'ArrowLeft' ? -5 : 0;
+    if (!d) return;
+    ev.preventDefault();
+    audio.currentTime = Math.max(0, Math.min(audio.duration || 0, audio.currentTime + d));
   });
   const close = h('button', { type: 'button', class: 'button small', 'aria-label': 'Stop and close player', onclick: clearTrack }, '✕');
   const dock = h('div', { class: 'dock', hidden: true, role: 'region', 'aria-label': 'Now playing' },
     stepButton(-1, undefined, 'button small'), play, stepButton(1, undefined, 'button small'),
     h('div', { class: 'dock-main' }, title, bar), time, autoNextButton(), close);
   document.body.append(dock);
+  // The dock is one row on wide screens and two on phones; page content pads by whatever it measures.
+  const syncHeight = () => document.body.style.setProperty('--dock-h', `${dock.offsetHeight}px`);
+  new ResizeObserver(syncHeight).observe(dock);
 
   // Layout (bars, size) and colors are cached: they only change with the track, the dock's width or
   // the theme, not on every timeupdate. A repaint also only happens when the number of played bars moves.
@@ -248,6 +262,8 @@ export function mountDock() {
     drawWave(d ? audio.currentTime / d : 0);
     fill.style.width = d ? `${(audio.currentTime / d) * 100}%` : '0';
     time.textContent = `${fmtDuration(audio.currentTime)} / ${fmtDuration(d)}`;
+    bar.setAttribute('aria-valuenow', String(Math.round(audio.currentTime)));
+    bar.setAttribute('aria-valuemax', String(Math.round(d)));
   };
   const refresh = () => {
     const shown = track && ![...document.querySelectorAll('.player[data-key]')].some((p) => p.dataset.key === track.key);
@@ -255,7 +271,7 @@ export function mountDock() {
     document.body.classList.toggle('has-dock', !!shown);
     if (track) { title.textContent = track.title; title.setAttribute('href', track.href || '#/'); }
     const playing = !audio.paused && !audio.ended;
-    play.textContent = playing ? '❚❚' : '▶';
+    play.textContent = playing ? '❚❚' : PLAY;
     play.setAttribute('aria-label', playing ? 'Pause' : 'Play');
     paint();
   };
