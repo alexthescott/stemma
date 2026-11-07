@@ -1,6 +1,9 @@
 use super::*;
 use crate::ingest::IgnoreRules;
 use crate::model::ManifestEntry;
+use crate::repo::merge::{conflict_copy_name, three_way};
+use crate::repo::tokens::MAX_TOKENS_PER_USER;
+use crate::repo::verify::Issue;
 use crate::repo::AutoKind;
 use crate::store::ingest_reader;
 use tempfile::TempDir;
@@ -1553,7 +1556,7 @@ fn tokens_are_capped_per_user_and_expired_ones_make_room() {
     r.create_user("alex", "$argon2id$stub").unwrap();
     let uid = r.user_by_name("alex").unwrap().unwrap().id;
     let now = r.now();
-    for i in 0..crate::repo::MAX_TOKENS_PER_USER {
+    for i in 0..MAX_TOKENS_PER_USER {
         r.create_api_token(uid, &format!("hash{i}"), "laptop", now + 1000)
             .unwrap();
     }

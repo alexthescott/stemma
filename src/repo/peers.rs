@@ -97,6 +97,7 @@ const PEER_COLS: &str = "id, name, pubkey, url, created_at, last_seen";
 
 impl Repo {
     /// The project's cross-node identity.
+    #[cfg(test)]
     pub fn project_uid(&self, project: &str) -> Result<String> {
         self.conn
             .query_row(
@@ -129,16 +130,6 @@ impl Repo {
             params![code_hash(&code), now + INVITE_TTL_SECS as i64],
         )?;
         Ok(code)
-    }
-
-    /// Spends a pairing code. True exactly once per code, and only before it expires.
-    pub fn use_peer_invite(&mut self, code: &str) -> Result<bool> {
-        let now = self.now() as i64;
-        let n = self.conn.execute(
-            "DELETE FROM peer_invites WHERE code_hash = ?1 AND expires_at > ?2",
-            params![code_hash(code), now],
-        )?;
-        Ok(n == 1)
     }
 
     pub fn add_peer(&mut self, name: &str, pubkey: &str, url: Option<&str>) -> Result<Peer> {
@@ -316,13 +307,20 @@ mod tests {
     #[test]
     fn a_pairing_code_works_once_and_expires() {
         let (_d, mut r, t) = repo();
+        let pair = |r: &mut Repo, code: &str, name: &str| {
+            let key = format!("key-of-{name}");
+            let proof = pairing_proof(&pairing_secret(code), &key);
+            r.pair_with_proof(&proof, &key, name, None)
+                .unwrap()
+                .is_some()
+        };
         let a = r.create_peer_invite().unwrap();
-        assert!(!r.use_peer_invite("wrong").unwrap());
-        assert!(r.use_peer_invite(&a).unwrap());
-        assert!(!r.use_peer_invite(&a).unwrap(), "single use");
+        assert!(!pair(&mut r, "wrong", "w"));
+        assert!(pair(&mut r, &a, "first"));
+        assert!(!pair(&mut r, &a, "second"), "single use");
         let b = r.create_peer_invite().unwrap();
         t.fetch_add(INVITE_TTL_SECS, Ordering::SeqCst);
-        assert!(!r.use_peer_invite(&b).unwrap(), "expired");
+        assert!(!pair(&mut r, &b, "late"), "expired");
     }
 
     #[test]

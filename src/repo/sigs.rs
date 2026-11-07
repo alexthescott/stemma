@@ -36,6 +36,7 @@ pub(super) fn insert_sig(
 
 impl Repo {
     /// This node's public key (hex).
+    #[cfg(test)]
     pub fn node_pubkey(&self) -> String {
         self.node.public_hex()
     }

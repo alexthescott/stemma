@@ -572,7 +572,6 @@ pub(super) fn fetch_manifest(
 #[derive(Debug, Default)]
 pub struct Report {
     pub up_to_date: bool,
-    pub snapshot: Option<String>,
     pub line: String,
     pub applied: Applied,
     /// An interrupted download was finished (the line may have moved on since).
@@ -622,7 +621,6 @@ pub fn pull_once(link: &mut Link, cfg: &Path, quiet: bool) -> ClientResult<Repor
         return Ok(Report {
             up_to_date: true,
             line: link.line.clone(),
-            snapshot: Some(target),
             ..Default::default()
         });
     }
@@ -679,7 +677,6 @@ pub fn pull_once(link: &mut Link, cfg: &Path, quiet: bool) -> ClientResult<Repor
     Ok(Report {
         up_to_date: false,
         more_on_server: head.as_deref().is_some_and(|h| h != target),
-        snapshot: Some(target),
         line: link.line.clone(),
         applied,
         resumed: resuming,

@@ -156,7 +156,8 @@ pub fn retry_in_use<T>(mut op: impl FnMut() -> std::io::Result<T>) -> std::io::R
 /// Windows: replaces the access list of `path` with one that lets only its owner (the user who
 /// created it) in, and stops it inheriting anything from its folder. For secret files (sign-in
 /// tokens, the node key) and their folder; the Windows counterpart of `chmod 600` / `700`.
-/// A no-op elsewhere (Unix callers set the mode when creating the file).
+/// Unix needs no counterpart: callers set the mode when creating the file.
+#[cfg(not(unix))]
 pub fn restrict_to_owner(path: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {

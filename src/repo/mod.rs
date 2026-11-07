@@ -25,48 +25,22 @@ mod verify;
 mod webauthn;
 
 pub use access::Access;
-#[allow(unused_imports)] // used by the server and CLI
-pub use access::Member;
 pub use backup::{backup, BackupOptions};
 pub use checkout::checkout;
 pub use datadir::{resolve_data_dir, DataDir, StoreConfig, DATA_DIR_ENV};
-#[allow(unused_imports)] // used by the CLI and server
-pub use delete::DeletePlan;
-#[allow(unused_imports)] // used by the server
 pub use edit::{
     apply as apply_edits, describe as describe_edits, Op as EditOp, StoredFile,
     MAX_OPS as MAX_EDIT_OPS,
 };
-#[allow(unused_imports)] // used by the server and the peer pull
-pub use filemeta::{Label, MetaMerge, MetaSet, MetaView, Note, LABEL_COLORS, MAX_NOTE_CHARS};
+pub use filemeta::{MetaMerge, MetaSet, Note, LABEL_COLORS, MAX_NOTE_CHARS};
 pub use gc::{gc_execute, gc_plan};
-#[allow(unused_imports)]
-pub use merge::fit_dirs;
-#[allow(unused_imports)] // merge types are used by the server and tests
-pub use merge::{
-    conflict_copy_name, three_way, AutoChange, AutoKind, Conflict, MergeOutcome, MergePreview,
-    MergeState, Resolution,
-};
+pub use merge::{fit_dirs, AutoKind, MergePreview, MergeState, Resolution};
 pub use peers::{pairing_proof, pairing_secret, Peer, INVITE_TTL_SECS};
 pub use remote::{LineSync, MirrorStatus};
 pub use sigs::SigStatus;
-#[allow(unused_imports)] // used by the server
-pub use tokens::{validate_token_name, TokenInfo, TokenOwner, MAX_TOKENS_PER_USER};
+pub use tokens::validate_token_name;
 pub use users::Role;
-#[allow(unused_imports)] // used by the CLI and server
-pub use users::UserInfo;
 pub use verify::verify;
-#[allow(unused_imports)] // used by the server
-pub use webauthn::{CredentialInfo, StoredCred};
-
-// Public API surface that the server (M6+) and tests consume rather than the CLI.
-#[allow(unused_imports)]
-pub use {
-    checkout::CheckoutReport,
-    datadir::DataDirError,
-    gc::GcPlan,
-    verify::{Issue, VerifyReport},
-};
 
 use crate::db::{self, DbError};
 use crate::ingest::IgnoreRules;
@@ -227,6 +201,7 @@ impl Repo {
     }
 
     /// Tests inject a fixed clock so snapshot ids are reproducible.
+    #[cfg(test)]
     pub fn with_clock(mut self, clock: impl Fn() -> u64 + Send + 'static) -> Self {
         self.clock = Box::new(clock);
         self

@@ -3,8 +3,9 @@
 //!
 //! * `POST /api/peer/pair`: a new node presents a one-time code and its public key.
 //! * `GET /api/peer/hello`: a paired node asks who we are and which projects it may read.
-//!
-//! M23 adds the endpoints that actually move snapshots and objects behind the same check.
+//! * `/api/peer/projects/{uid}/…`: what a paired node pulls, behind the same check and only
+//!   for projects it was granted: `refs` (our lines), `since` (snapshots it lacks), `signatures`,
+//!   `filemeta` (labels and notes) and `objects/{hash}`.
 
 use super::error::{ApiError, ApiResult};
 use super::session::ClientIp;

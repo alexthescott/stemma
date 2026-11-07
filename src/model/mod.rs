@@ -4,8 +4,7 @@
 
 mod hash;
 
-#[allow(unused_imports)] // re-exports are consumed from M2 onward
-pub use hash::{Hash, HashParseError, Hasher};
+pub use hash::{Hash, Hasher};
 
 use serde_json::{json, Map, Value};
 use std::fmt;
@@ -217,6 +216,7 @@ impl Snapshot {
         }))
     }
 
+    #[cfg(test)]
     pub fn id(&self) -> Hash {
         Hash::of(&self.encode())
     }
