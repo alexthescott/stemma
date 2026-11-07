@@ -13,6 +13,21 @@ import { fileDesktop } from './desktop.js';
 import { buildTree, applyAll, pendingFor, parentOf } from './editmodel.js';
 import { renderMarkdown } from './markdown.js';
 
+const COVER_NAMES = new Set(['cover', 'folder', 'front', 'album', 'albumart', 'artwork']);
+const COVER_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp']);
+/** An image named like cover art next to `f`: the stored path (origin) to ask the server for, or null. */
+function findFolderCover(tr, f) {
+  const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/') + 1) : '';
+  for (const g of tr.files.values()) {
+    if (g.kind !== 'image' || g.content != null || !g.origin || !g.path.startsWith(dir)) continue;
+    const base = g.path.slice(dir.length);
+    if (base.includes('/')) continue;
+    const dot = base.lastIndexOf('.');
+    if (COVER_NAMES.has(base.slice(0, dot).toLowerCase()) && COVER_EXTS.has(base.slice(dot + 1).toLowerCase())) return g.origin;
+  }
+  return null;
+}
+
 export function hashFor(project, { line, snap, path } = {}) {
   const p = new URLSearchParams();
   if (line) p.set('line', line);
@@ -209,7 +224,7 @@ function browserWindows(c) {
     clear(viewer);
     if (f.content != null) pendingTextView(viewer, f);
     else {
-      renderViewer(viewer, { project: name, ref: tree.snapshot, entry: { ...f, path: f.origin, displayName: f.path } });
+      renderViewer(viewer, { project: name, ref: tree.snapshot, entry: { ...f, path: f.origin, displayName: f.path }, folderCover: f.kind === 'audio' ? findFolderCover(tr, f) : null });
       viewer.append(fileMetaPanel(meta, f.file_hash));
     }
     if (desk.canEditText(f)) {

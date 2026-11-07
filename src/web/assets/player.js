@@ -17,14 +17,50 @@ export const onChange = (fn) => { listeners.add(fn); return () => listeners.dele
 export function loadTrack(t) {
   if (track && track.key === t.key) {
     track = { ...track, href: t.href, title: t.title, peaks: t.peaks || track.peaks };
+    syncMediaSession();
     emit();
     return;
   }
   const wasPlaying = !audio.paused && !audio.ended;
-  track = t;
+  track = { ...t, ...knownInfo.get(t.key) };
   audio.src = t.src;
   if (wasPlaying) audio.play().catch(() => {});
+  syncMediaSession();
   emit();
+}
+
+/** Add what the file's tags say (title, artist, album) to the current track, if `key` is still it. */
+export function setTrackInfo(key, info) {
+  knownInfo.set(key, info);
+  if (!track || track.key !== key) return;
+  track = { ...track, ...info };
+  syncMediaSession();
+}
+const knownInfo = new Map(); // tags can arrive before the track is loaded
+
+// Lock screen, control center and headphone buttons: show the tags and let them drive the one audio element.
+function syncMediaSession() {
+  if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
+  if (!track) { navigator.mediaSession.metadata = null; return; }
+  navigator.mediaSession.metadata = new MediaMetadata({
+    title: track.tagTitle || track.title,
+    artist: track.artist || '',
+    album: track.album || '',
+    artwork: track.artwork || [],
+  });
+}
+
+if ('mediaSession' in navigator) {
+  const handlers = {
+    play: () => audio.play().catch(() => {}),
+    pause: () => audio.pause(),
+    seekbackward: (d) => { audio.currentTime = Math.max(0, audio.currentTime - (d?.seekOffset || 10)); },
+    seekforward: (d) => { audio.currentTime = Math.min(audio.duration || Infinity, audio.currentTime + (d?.seekOffset || 10)); },
+    seekto: (d) => { if (d && Number.isFinite(d.seekTime)) audio.currentTime = d.seekTime; },
+  };
+  for (const [name, fn] of Object.entries(handlers)) {
+    try { navigator.mediaSession.setActionHandler(name, fn); } catch { /* not supported here */ }
+  }
 }
 
 export function clearTrack() {
@@ -32,6 +68,7 @@ export function clearTrack() {
   audio.removeAttribute('src');
   audio.load();
   track = null;
+  syncMediaSession();
   emit();
 }
 

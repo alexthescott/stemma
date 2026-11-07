@@ -1006,6 +1006,49 @@ async fn audio_waveform_and_proxy_end_to_end() {
 }
 
 #[tokio::test]
+async fn audio_cover_is_extracted_when_embedded_and_failed_when_not() {
+    use crate::preview::ffmpeg::{self, MediaTools};
+    let Some(bin) = MediaTools::detect().ffmpeg else {
+        return;
+    };
+    let dir = TempDir::new().unwrap();
+    let art = dir.path().join("art.png");
+    image::RgbImage::from_fn(64, 64, |x, y| image::Rgb([x as u8 * 4, y as u8 * 4, 90]))
+        .save(&art)
+        .unwrap();
+    let os = std::ffi::OsStr::new;
+    let (plain, tagged) = (dir.path().join("plain.mp3"), dir.path().join("tagged.mp3"));
+    for (out, with_art) in [(&plain, false), (&tagged, true)] {
+        let mut args = vec![os("-f"), os("lavfi"), os("-i"), os("sine=duration=1")];
+        if with_art {
+            args.extend([
+                os("-i"),
+                art.as_os_str(),
+                os("-map"),
+                os("0:a"),
+                os("-map"),
+                os("1:v"),
+            ]);
+            args.extend([os("-c:v"), os("mjpeg"), os("-id3v2_version"), os("3")]);
+        }
+        args.push(out.as_os_str());
+        if ffmpeg::run(&bin, &args, Duration::from_secs(30)).is_err() {
+            return; // this ffmpeg has no mp3 encoder
+        }
+    }
+    let e = media_env(vec![
+        ("tagged.mp3", std::fs::read(&tagged).unwrap()),
+        ("plain.mp3", std::fs::read(&plain).unwrap()),
+    ]);
+    let (tok, _) = login(&e.app).await;
+    let cover = settled(&e.app, &preview_url("tagged.mp3", "cover"), &tok).await;
+    assert_eq!(cover.status, StatusCode::OK);
+    assert_eq!(cover.header("content-type"), "image/jpeg");
+    let none = settled(&e.app, &preview_url("plain.mp3", "cover"), &tok).await;
+    assert_eq!(none.status, StatusCode::FAILED_DEPENDENCY);
+}
+
+#[tokio::test]
 async fn static_assets_revalidate_with_etag_and_compress_text() {
     let e = env();
     let first = send(&e.app, Method::GET, "/app.js", Req::default()).await;

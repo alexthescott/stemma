@@ -23,7 +23,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 
-pub const KINDS: [&str; 5] = ["thumb256", "thumb1024", "waveform", "audio", "meta"];
+pub const KINDS: [&str; 6] = [
+    "thumb256",
+    "thumb1024",
+    "waveform",
+    "audio",
+    "meta",
+    "cover",
+];
+/// Long side of the cover art served for media controls and lock screens.
+const COVER_SIZE: u32 = 512;
 const QUEUE_DEPTH: usize = 256;
 const WORKERS: usize = 4;
 /// Skip absurdly large inputs rather than risk exhausting memory in the image decoder.
@@ -35,12 +44,15 @@ static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub enum Class {
     Image,
     Audio,
+    /// Embedded album art. Its own class: most audio has none, and that must not redo the waveform.
+    Cover,
 }
 
 pub fn class_of(kind: &str) -> Option<Class> {
     match kind {
         "thumb256" | "thumb1024" => Some(Class::Image),
         "waveform" | "audio" | "meta" => Some(Class::Audio),
+        "cover" => Some(Class::Cover),
         _ => None,
     }
 }
@@ -129,6 +141,7 @@ impl PreviewService {
             }
             "waveform" => ffmpeg && audio::is_audio_ext(ext),
             "audio" => ffmpeg && audio::is_audio_ext(ext) && !audio::browser_friendly(ext),
+            "cover" => ffmpeg && audio::is_audio_ext(ext),
             "meta" => self.shared.tools.ffprobe.is_some() && audio::is_audio_ext(ext),
             _ => false,
         }
@@ -216,11 +229,13 @@ fn kinds_for(class: Class, ext: &str) -> Vec<&'static str> {
         Class::Image => vec!["thumb256", "thumb1024"],
         Class::Audio if audio::browser_friendly(ext) => vec!["waveform", "meta"],
         Class::Audio => vec!["waveform", "audio", "meta"],
+        Class::Cover => vec!["cover"],
     }
 }
 
 fn record(shared: &Shared, content: &Hash, kind: &str, result: Result<String, String>) {
-    if let Err(msg) = &result {
+    // Most audio has no embedded art; that is an answer, not something to log.
+    if let (Err(msg), true) = (&result, kind != "cover") {
         eprintln!("preview {kind} for {content} failed: {msg}");
     }
     let mut repo = shared.repo.lock().unwrap_or_else(|e| e.into_inner());
@@ -282,6 +297,21 @@ fn process(shared: &Shared, job: &Job) {
     }
 
     match job.class {
+        Class::Cover => {
+            let result = match shared.tools.ffmpeg.as_deref() {
+                None => Err("ffmpeg is not installed".to_owned()),
+                Some(bin) => {
+                    let stem = shared.tmp.join(format!("{stem}-cover"));
+                    thumbs::thumbnail_ffmpeg(bin, &input, &stem, COVER_SIZE).and_then(|ext| {
+                        let produced = stem.with_extension(ext);
+                        publish(shared, &job.content, "cover", &produced, ext).inspect_err(|_| {
+                            let _ = fs::remove_file(&produced);
+                        })
+                    })
+                }
+            };
+            record(shared, &job.content, "cover", result);
+        }
         Class::Image => {
             for (kind, size) in thumbs::SIZES {
                 let result = make_thumb(

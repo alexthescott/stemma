@@ -5,7 +5,7 @@ import { fetchPreview } from './previews.js';
 import { renderMarkdown } from './markdown.js';
 import { waveformPlayer } from './waveform.js';
 import { peekWave, rememberWave } from './waveprefetch.js';
-import { loadTrack, refreshDock } from './player.js';
+import { loadTrack, refreshDock, setTrackInfo } from './player.js';
 
 let viewSeq = 0; // a newer viewer makes slower, older ones give up
 
@@ -24,7 +24,7 @@ export function icon(entryOrKind) {
   }
 }
 
-export function renderViewer(container, { project, ref, entry }) {
+export function renderViewer(container, { project, ref, entry, folderCover }) {
   const seq = ++viewSeq;
   clear(container);
   const name = (entry.displayName || entry.path).split('/').pop();
@@ -39,7 +39,7 @@ export function renderViewer(container, { project, ref, entry }) {
   const fileUrl = urls.file(project, ref, entry.path);
   const e = ext(entry.path);
   if (entry.kind === 'image') showImage(body, project, ref, entry, fileUrl, e);
-  else if (entry.kind === 'audio') showAudio(body, project, ref, entry, fileUrl, () => seq === viewSeq);
+  else if (entry.kind === 'audio') showAudio(body, project, ref, entry, fileUrl, () => seq === viewSeq, folderCover);
   else if (entry.kind === 'video') body.append(h('video', { controls: true, preload: 'metadata', src: fileUrl, class: 'media' }));
   else if (entry.kind === 'text') showText(body, entry, fileUrl, e);
   else body.append(h('div', { class: 'placeholder big' }, icon('other'), h('p', null, 'No preview for this file type.')));
@@ -86,7 +86,20 @@ function audioDetails(m) {
   return box.childNodes.length ? box : null;
 }
 
-async function showAudio(body, project, ref, entry, fileUrl, current) {
+async function findArtwork(project, ref, entry, folderCover) {
+  const abs = (u) => new URL(u, location.href).href;
+  const cover = urls.preview(project, ref, entry.path, 'cover');
+  let r = await fetchPreview(cover);
+  if (r.state === 'ready') { await r.res.arrayBuffer(); return [{ src: abs(cover), sizes: '512x512' }]; }
+  if (!folderCover) return null;
+  const thumb = urls.preview(project, ref, folderCover, 'thumb1024');
+  r = await fetchPreview(thumb);
+  if (r.state !== 'ready') return null;
+  await r.res.arrayBuffer();
+  return [{ src: abs(thumb), sizes: '1024x1024' }];
+}
+
+async function showAudio(body, project, ref, entry, fileUrl, current, folderCover) {
   // Everything this view will ever show gets its final size now (a player the right height, a strip
   // for the file's details), so nothing below it moves as the data arrives or when you click on to
   // the next file.
@@ -97,8 +110,16 @@ async function showAudio(body, project, ref, entry, fileUrl, current) {
   // Metadata arrives on its own schedule; it never blocks or breaks the player.
   fetchPreview(urls.preview(project, ref, entry.path, 'meta')).then(async (r) => {
     if (r.state !== 'ready' || !current()) return;
-    const box = audioDetails(await r.res.json());
+    const meta = await r.res.json();
+    const box = audioDetails(meta);
     if (box) details.replaceChildren(...box.childNodes);
+    const t = meta.tags || {};
+    // Tags go to the lock screen / media controls; the file name stays the fallback title.
+    setTrackInfo(entry.file_hash, { tagTitle: t.title, artist: t.artist, album: t.album });
+  }).catch(() => {});
+  // Artwork for the lock screen: the file's embedded cover, else an image in its folder.
+  findArtwork(project, ref, entry, folderCover).then((artwork) => {
+    if (artwork && current()) setTrackInfo(entry.file_hash, { artwork });
   }).catch(() => {});
   // Scrolling past this file may already have loaded its waveform: then no waveform request is needed.
   const warm = peekWave(entry.file_hash);
