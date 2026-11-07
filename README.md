@@ -17,6 +17,8 @@ checklist, `docs/architecture.md` for how it fits together, `docs/hosting.md` fo
 
 The web UI in the light and dark themes (screenshots are taken against a throwaway store with mock data).
 
+Projects can have a cover: any photo is turned into a 1-bit dithered plate (the original is never stored), shown on the project list.
+
 | Light | Dark |
 |---|---|
 | ![Project list, light](docs/screenshots/projects-light.png) | ![Project list, dark](docs/screenshots/projects-dark.png) |
