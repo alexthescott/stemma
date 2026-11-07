@@ -110,6 +110,8 @@ export function fileDesktop(ctx) {
   function itemEl(it) {
     const thumb = h('span', { class: 'thumb', 'aria-hidden': 'true' }, icon(it.isDir ? 'dir' : it.kind));
     if (!it.isDir && it.kind === 'image' && it.origin && !it.content) lazyThumbnail(thumb, urls.preview(project, ctx.ref, it.origin, 'thumb256'));
+    // Audio shows its embedded cover art when it has some, the plain icon otherwise.
+    if (!it.isDir && it.kind === 'audio' && it.origin && !it.content) lazyThumbnail(thumb, urls.preview(project, ctx.ref, it.origin, 'cover'), { quiet: true });
     const mark = STATE_MARK[it.state];
     const text = h('span', { class: 'fname-text' }, it.name);
     const name = h('span', { class: 'fname' },

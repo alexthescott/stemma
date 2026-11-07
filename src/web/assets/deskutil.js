@@ -21,8 +21,8 @@ const KIND_NAMES = { image: 'image', audio: 'audio', video: 'video', text: 'text
 export const kindLabel = (it) => (it.isDir ? 'folder' : (KIND_NAMES[it.kind] || (extOf(it.name) ? `${extOf(it.name)} file` : 'file')));
 export const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-/** Loads an image thumbnail into `thumb` once it scrolls into view. */
-export function lazyThumbnail(thumb, url) {
+/** Loads an image thumbnail into `thumb` once it scrolls into view. `quiet`: a failure is normal (no embedded art), so keep the icon as is. */
+export function lazyThumbnail(thumb, url, { quiet = false } = {}) {
   const observer = new IntersectionObserver((seen) => {
     if (!seen.some((i) => i.isIntersecting)) return;
     observer.disconnect();
@@ -30,7 +30,7 @@ export function lazyThumbnail(thumb, url) {
     loadThumbnail(img, url, (state) => {
       if (state === 'ready') { clear(thumb); thumb.append(img); }
       else if (state === 'pending') thumb.classList.add('pending');
-      else { thumb.classList.remove('pending'); if (state === 'failed') thumb.classList.add('failed'); }
+      else { thumb.classList.remove('pending'); if (state === 'failed' && !quiet) thumb.classList.add('failed'); }
     });
   });
   observer.observe(thumb);
