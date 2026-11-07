@@ -160,7 +160,16 @@ pub fn install(spec: &Spec, home: &Path, launchctl_now: Launchctl) -> Res<PathBu
         let domain = format!("gui/{}", uid()?);
         // Replacing a loaded agent: unload the old one first. "Not loaded" is not an error.
         let _ = launchctl(&["bootout", &format!("{domain}/{}", spec.kind.label())]);
-        let out = launchctl(&["bootstrap", &domain, &path.to_string_lossy()])?;
+        // bootout returns before the old process has finished exiting (a server shuts down
+        // gracefully), and bootstrap fails with "5: Input/output error" until it has. Retry briefly.
+        let mut out = launchctl(&["bootstrap", &domain, &path.to_string_lossy()])?;
+        for _ in 0..20 {
+            if out.status.success() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            out = launchctl(&["bootstrap", &domain, &path.to_string_lossy()])?;
+        }
         if !out.status.success() {
             return Err(format!(
                 "launchctl bootstrap failed: {}",
