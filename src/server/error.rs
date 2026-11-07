@@ -29,6 +29,16 @@ impl ApiError {
             ..Self::new(StatusCode::TOO_MANY_REQUESTS, message)
         }
     }
+    /// Every streaming slot is in use (see `AppState::try_stream_slot`).
+    pub fn busy() -> Self {
+        Self {
+            retry_after: Some(5),
+            ..Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the server is busy with other transfers; try again in a moment",
+            )
+        }
+    }
     pub fn bad_request(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, message)
     }

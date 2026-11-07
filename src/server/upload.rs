@@ -208,9 +208,11 @@ async fn drain(body: Body) {
 }
 
 async fn ingest_stream(state: &AppState, body: Body) -> ApiResult<Staged> {
+    let permit = state.try_stream_slot().ok_or_else(ApiError::busy)?;
     let (tx, rx) = mpsc::channel::<Bytes>(4);
     let st = state.clone();
     let worker = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         ingest_reader(
             st.blobs(),
             ChannelReader {
@@ -247,11 +249,13 @@ impl Drop for RemoveOnDrop {
     }
 }
 
-async fn spool_to_file(body: Body, dest: std::path::PathBuf) -> ApiResult<()> {
+async fn spool_to_file(state: &AppState, body: Body, dest: std::path::PathBuf) -> ApiResult<()> {
+    let permit = state.try_stream_slot().ok_or_else(ApiError::busy)?;
     let (tx, rx) = mpsc::channel::<Bytes>(4);
     let path = dest.clone();
     let mut cleanup = RemoveOnDrop(Some(dest.clone()));
     let worker = tokio::task::spawn_blocking(move || -> io::Result<()> {
+        let _permit = permit;
         let mut f = File::create(&path)?;
         io::copy(
             &mut ChannelReader {
@@ -811,7 +815,7 @@ pub async fn zip(
         "upload-{}.zip",
         &super::session::generate_token()[..16]
     ));
-    spool_to_file(req.into_body(), tmp.clone()).await?;
+    spool_to_file(&state, req.into_body(), tmp.clone()).await?;
 
     let st = state.clone();
     let unpack_path = tmp.clone();
@@ -1233,9 +1237,11 @@ pub async fn part_append(
         ));
     }
 
+    let permit = state.try_stream_slot().ok_or_else(ApiError::busy)?;
     let (tx, rx) = mpsc::channel::<Bytes>(4);
     let part_file = p.clone();
     let worker = tokio::task::spawn_blocking(move || -> io::Result<u64> {
+        let _permit = permit;
         // Write + seek rather than append mode: on Windows an append-only handle may not
         // truncate, and the rollback below needs to.
         let mut f = OpenOptions::new().write(true).open(&part_file.file)?;

@@ -138,10 +138,11 @@ pub fn pull_project(
     let mut queue: Vec<Hash> = wanted;
     while !queue.is_empty() {
         let mut todo = Vec::new();
+        let mut queued: HashSet<Hash> = HashSet::new();
         for id in queue.drain(..) {
             if !fetched.contains_key(&id)
+                && queued.insert(id)
                 && !repo.has_snapshot(&id).map_err(e)?
-                && !todo.contains(&id)
             {
                 todo.push(id);
             }
@@ -153,6 +154,11 @@ pub fn pull_project(
                     .map_err(|x| x.to_string())
             })
         });
+        if fetched.len() + todo.len() > MAX_PULL_SNAPSHOTS {
+            return Err(format!(
+                "the peer's history is longer than {MAX_PULL_SNAPSHOTS} versions; nothing was recorded"
+            ));
+        }
         for (id, r) in todo.iter().zip(results) {
             let (bytes, snap) = r?;
             repo.blobs().put(&bytes).map_err(|x| x.to_string())?;
@@ -188,10 +194,12 @@ pub fn pull_project(
         })
     });
     let mut chunk_via: HashMap<Hash, Hash> = HashMap::new();
+    // Versions share most of their chunks; look each one up once, not once per version.
+    let mut checked: HashSet<Hash> = HashSet::new();
     for ((id, _), m) in snaps.iter().zip(manifests) {
         for entry in m?.entries() {
             for c in &entry.chunks {
-                if !blobs.has(c).map_err(|x| x.to_string())? {
+                if checked.insert(*c) && !blobs.has(c).map_err(|x| x.to_string())? {
                     chunk_via.entry(*c).or_insert(*id);
                 }
             }
@@ -235,6 +243,10 @@ pub fn pull_project(
     let known: HashSet<Hash> = snaps.iter().map(|(h, _)| *h).collect();
     for (line, head) in refs {
         let Some(head) = head else { continue };
+        // Line names come from the peer and end up in the database and on terminals.
+        if line.is_empty() || line.len() > 200 || line.chars().any(char::is_control) {
+            return Err("the peer sent a line with an unusable name; nothing was recorded".into());
+        }
         if !known.contains(&head) && !repo.has_snapshot(&head).map_err(e)? {
             return Err(format!(
                 "the peer's line {line:?} points at a version it did not send"
@@ -400,6 +412,10 @@ impl Source for HttpSource<'_> {
             .map_err(String::from)
     }
 }
+
+/// Most versions one pull will fetch. A peer can make up endless valid ancestors, each of which
+/// must hash correctly but costs us a request and some memory.
+const MAX_PULL_SNAPSHOTS: usize = 200_000;
 
 /// A manifest from a peer is untrusted input: its paths end up in checkouts and zip downloads.
 /// Ingest and upload enforce the cross-platform path rules (CLAUDE.md §8); a peer that skips them

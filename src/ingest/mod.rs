@@ -10,7 +10,7 @@ pub use ignore::IgnoreRules;
 pub use path::{component_to_nfc, normalize_relative, validate_paths, windows_problem, Problem};
 
 use crate::model::{Manifest, ManifestEntry, ModelError};
-use crate::store::{ingest_reader, BlobStore, StoreError};
+use crate::store::{BlobStore, StoreError};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{self, File};
@@ -144,10 +144,47 @@ pub fn ingest_dir(
         return Err(IngestError::Rejected(problems));
     }
 
+    // Files are independent, so several are read, chunked and hashed at once. Hashing is CPU
+    // bound and the store's flushes wait on the disk; doing both for different files overlaps
+    // them. Results are collected by position, so the output order does not depend on timing.
+    let workers = std::thread::available_parallelism()
+        .map_or(2, std::num::NonZero::get)
+        .clamp(2, 6)
+        .min(found.len().max(1));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let failed = std::sync::atomic::AtomicBool::new(false);
+    type Slot = Option<Result<crate::store::FileRecord, IngestError>>;
+    let slots: Vec<std::sync::Mutex<Slot>> =
+        found.iter().map(|_| std::sync::Mutex::new(None)).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if i >= found.len() || failed.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                let rec = File::open(&found[i].abs)
+                    .map_err(IngestError::from)
+                    .and_then(|f| {
+                        crate::store::ingest_reader_unsynced(blobs, f).map_err(IngestError::from)
+                    });
+                if rec.is_err() {
+                    failed.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                *slots[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(rec);
+            });
+        }
+    });
+    // One flush for the whole folder, before any manifest can name these chunks.
+    blobs.sync_barrier()?;
     let mut entries = Vec::with_capacity(found.len());
     let mut bytes = 0;
-    for f in &found {
-        let rec = ingest_reader(blobs, File::open(&f.abs)?)?;
+    for (f, slot) in found.iter().zip(slots) {
+        let rec = match slot.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            Some(r) => r?,
+            // Skipped after another file failed; that error is returned when reached below.
+            None => continue,
+        };
         bytes += rec.size;
         entries.push(ManifestEntry {
             path: f.rel.clone(),

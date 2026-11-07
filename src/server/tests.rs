@@ -445,6 +445,23 @@ async fn project_endpoints_list_detail_log_tree() {
         .await
         .json();
     assert_eq!(tree["snapshot"], head.as_str());
+    // A version's listing is identified by the version, so a client that has it is told so.
+    let first = get(&e.app, "/api/projects/album/tree?ref=main", &tok).await;
+    let etag = first.header("etag").to_owned();
+    assert_eq!(etag, format!("\"tree-{head}\""));
+    let again = send(
+        &e.app,
+        Method::GET,
+        "/api/projects/album/tree?ref=main",
+        Req {
+            cookie: Some(&tok),
+            extra: vec![("if-none-match", etag)],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::NOT_MODIFIED);
+    assert!(again.body.is_empty());
     let entries = tree["entries"].as_array().unwrap();
     assert_eq!(entries.len(), sample_files().len());
     let wav = entries.iter().find(|e| e["path"] == "song.wav").unwrap();
@@ -521,6 +538,29 @@ async fn content_types_and_dispositions() {
     assert!(uni
         .header("content-disposition")
         .contains("filename*=UTF-8''%C3%BCn%C3%AF.txt"));
+}
+
+#[tokio::test]
+async fn pdfs_are_inline_and_framable_only_by_the_app() {
+    let pdf = b"%PDF-1.4\n%%EOF\n".to_vec();
+    let e = env_with(|r| commit_samples(r, "album", &[("liner notes.pdf", pdf.clone())]));
+    let (tok, _) = login(&e.app).await;
+    let r = get(&e.app, &file_url("liner notes.pdf"), &tok).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(r.body == pdf);
+    assert_eq!(r.header("content-type"), "application/pdf");
+    assert!(r.header("content-disposition").starts_with("inline;"));
+    assert_eq!(r.header("x-frame-options"), "SAMEORIGIN");
+    let csp = r.header("content-security-policy");
+    assert!(csp.contains("frame-ancestors 'self'") && csp.contains("default-src 'none'"));
+    // Other files stay sandboxed and unframeable.
+    let e = album_env();
+    let (tok, _) = login(&e.app).await;
+    let svg = get(&e.app, &file_url("logo.svg"), &tok).await;
+    assert_eq!(svg.header("x-frame-options"), "DENY");
+    assert!(svg
+        .header("content-security-policy")
+        .contains("frame-ancestors 'none'"));
 }
 
 #[tokio::test]

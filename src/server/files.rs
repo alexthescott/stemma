@@ -18,6 +18,7 @@ pub enum Kind {
     Audio,
     Video,
     Text,
+    Pdf,
     Other,
 }
 
@@ -28,6 +29,7 @@ impl Kind {
             Kind::Audio => "audio",
             Kind::Video => "video",
             Kind::Text => "text",
+            Kind::Pdf => "pdf",
             Kind::Other => "other",
         }
     }
@@ -63,6 +65,7 @@ pub fn classify(name: &str) -> (&'static str, Kind, bool) {
         "mp4" | "m4v" => ("video/mp4", Kind::Video, true),
         "mov" => ("video/quicktime", Kind::Video, true),
         "webm" => ("video/webm", Kind::Video, true),
+        "pdf" => ("application/pdf", Kind::Pdf, true),
         "txt" | "md" | "markdown" | "log" | "json" | "csv" | "tsv" | "xml" | "html" | "htm"
         | "css" | "js" | "ts" | "rs" | "py" | "toml" | "yaml" | "yml" | "ini" | "cfg" | "srt"
         | "lrc" | "sh" | "rtf" => ("text/plain; charset=utf-8", Kind::Text, true),
@@ -175,7 +178,14 @@ pub async fn chunk_source(state: &AppState, chunks: &[Hash], expected: u64) -> A
         let mut out = Vec::with_capacity(chunks.len());
         let mut total = 0u64;
         for id in chunks {
-            let size = state.blobs().stat(&id)?.size;
+            let size = match state.recent_chunk_size(&id) {
+                Some(s) => s,
+                None => {
+                    let s = state.blobs().stat(&id)?.size;
+                    state.remember_chunk_size(id, s);
+                    s
+                }
+            };
             total += size;
             out.push((id, size));
         }
@@ -243,11 +253,33 @@ pub fn respond(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, max-age=3600"),
     );
+    let (csp, frame) = file_policy(&meta.content_type);
     h.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"),
+        HeaderValue::from_static(csp),
     );
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static(frame));
     res
+}
+
+/// `(Content-Security-Policy, X-Frame-Options)` for a served file.
+///
+/// Everything is sandboxed and unframeable, except PDFs: browsers refuse to run their built-in
+/// PDF viewer inside a sandboxed document, so a PDF gets no `sandbox` but may be framed by the
+/// app itself (the viewer embeds it). The PDF still loads nothing else and runs no page script;
+/// any script inside the PDF runs only in the browser's isolated viewer, never in the app origin.
+pub fn file_policy(content_type: &str) -> (&'static str, &'static str) {
+    if content_type == "application/pdf" {
+        (
+            "default-src 'none'; object-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+            "SAMEORIGIN",
+        )
+    } else {
+        (
+            "default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'none'",
+            "DENY",
+        )
+    }
 }
 
 fn build(
@@ -273,9 +305,13 @@ fn build(
     let mut res = if len == 0 {
         Response::new(Body::empty())
     } else {
+        let Some(permit) = state.try_stream_slot() else {
+            return ApiError::busy().into_response();
+        };
         let (tx, rx) = mpsc::channel::<io::Result<Bytes>>(4);
         let state = state.clone();
         tokio::task::spawn_blocking(move || {
+            let _permit = permit; // released when this transfer ends
             let result = match source {
                 Source::Chunks(chunks) => produce_chunks(&state, &chunks, start, end, &tx),
                 Source::File(path) => produce_file(&path, start, len, &tx),
@@ -394,7 +430,31 @@ mod tests {
             classify("session.als"),
             ("application/octet-stream", Kind::Other, false)
         );
-        assert!(!classify("doc.pdf").2);
+        assert_eq!(
+            classify("Liner Notes.PDF"),
+            ("application/pdf", Kind::Pdf, true)
+        );
+    }
+
+    #[test]
+    fn only_pdfs_skip_the_sandbox_and_only_the_app_may_frame_them() {
+        for ct in [
+            "image/svg+xml",
+            "text/plain; charset=utf-8",
+            "audio/wav",
+            "application/octet-stream",
+        ] {
+            let (csp, frame) = file_policy(ct);
+            assert!(
+                csp.contains("sandbox") && csp.contains("frame-ancestors 'none'"),
+                "{ct}"
+            );
+            assert_eq!(frame, "DENY");
+        }
+        let (csp, frame) = file_policy("application/pdf");
+        assert!(!csp.contains("sandbox"));
+        assert!(csp.contains("default-src 'none'") && csp.contains("frame-ancestors 'self'"));
+        assert_eq!(frame, "SAMEORIGIN");
     }
 
     #[test]

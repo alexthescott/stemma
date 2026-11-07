@@ -16,7 +16,7 @@ export const setPref = (key, v) => { try { localStorage.setItem(key, v); } catch
 /** Natural, case-insensitive name order ("track 2" before "track 10"). */
 export const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 const extOf = (name) => (name.includes('.') ? name.split('.').pop().toLowerCase() : '');
-const KIND_NAMES = { image: 'image', audio: 'audio', video: 'video', text: 'text' };
+const KIND_NAMES = { image: 'image', audio: 'audio', video: 'video', text: 'text', pdf: 'pdf' };
 /** "folder", "audio", "pdf file", ... for an item `{ name, isDir, kind }`. */
 export const kindLabel = (it) => (it.isDir ? 'folder' : (KIND_NAMES[it.kind] || (extOf(it.name) ? `${extOf(it.name)} file` : 'file')));
 export const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;

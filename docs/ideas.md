@@ -46,3 +46,24 @@ The Windows 11 plan is in BUILD_PLAN Part I.
 * Compare a text file's pending edit with the saved one (a diff).
 * Upload into a folder of a lone `.zip` (today a zip always unpacks at the top level; individual files and folders go where you drop them).
 * Folder download as .zip from the context menu (the zip endpoint is whole-version only).
+
+## Left over from the security and performance review (November 2026)
+Found by reading the code; the speed-ups below were not measured, so measure before and after.
+* Bind each signed peer request to its recipient (their public key in the signing string). Needs the
+  answerer's key at call time, so the pairing handshake (where the joiner does not know it yet) is the awkward part.
+* Editors can still save, upload and remove straight into `main` through the API; "work on a line of your own" is
+  only what the web UI does (merging into `main` is already owner-only). Decide whether the server should enforce it.
+* A per-user disk quota and a free-space floor for uploads (today only zip expansion and file counts are capped).
+* A body (idle) timeout on the HTTP client; ureq only has total timeouts, so a stalled peer can still hang a pull.
+* Peer pull: one signed request per chunk, so a batched object endpoint would cut round trips and per-request auth work.
+  A peer pulling thousands of chunks also pays `snapshot_in_project` for each.
+* Purging a project's objects holds the repository lock while it deletes files; plan under the lock, delete outside it.
+  A pool of read-only SQLite connections (WAL allows it) would stop long reads from blocking logins.
+* Store chunk sizes in the manifest (a format change) so Range requests need no per-chunk `stat` at all. A short-lived
+  in-memory cache covers most of the benefit today.
+* `stemma snapshot` hashes every file each time. A cached (size, mtime) to hash map like the sync client's would skip unchanged ones.
+* Previews copy the source file to `tmp/` before ffmpeg reads it, and decode an image once per thumbnail size.
+* Web UI: about 35 unbundled modules each revalidate on load; content-hashed URLs with long `max-age` would remove that.
+* Release profile: `lto = "fat"` and `codegen-units = 1` may give a few percent; not measured.
+* Login lockout is per name and per address, so anyone can lock a known name out for five minutes. A growing delay
+  (not a hard lock) would be kinder.

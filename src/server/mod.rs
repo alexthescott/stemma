@@ -64,6 +64,12 @@ struct Inner {
     opts: ServeOptions,
     /// Decoded manifests by snapshot id (immutable, so never stale). Small LRU.
     manifests: Mutex<Vec<(Hash, Arc<Manifest>)>>,
+    /// Limits how many downloads, zips and uploads may hold a blocking-pool thread at once. A
+    /// stalled client parks its thread for as long as it stays connected, and the same pool serves
+    /// every database call, so without a limit a few hundred slow connections starve logins too.
+    stream_slots: Arc<tokio::sync::Semaphore>,
+    /// Chunk sizes seen recently (see `files::chunk_source`).
+    chunk_sizes: Mutex<std::collections::HashMap<Hash, (u64, std::time::Instant)>>,
     uploads: upload::Uploads,
     tmp_dir: std::path::PathBuf,
     previews_dir: std::path::PathBuf,
@@ -81,7 +87,41 @@ struct Inner {
     ceremonies: Mutex<webauthn::Ceremonies>,
 }
 
+/// How long a chunk size is trusted. A chunk's bytes never change, but it can disappear (an
+/// unplugged drive, a purge), and the up-front stat is what turns that into a clean 503. A player
+/// seeking through a big file sends a burst of Range requests within seconds, which is what this
+/// short window is for.
+const CHUNK_SIZE_TTL: std::time::Duration = std::time::Duration::from_secs(5);
+const CHUNK_SIZE_MAX: usize = 65_536;
+/// Concurrent streaming transfers (see `Inner::stream_slots`). tokio's blocking pool allows 512
+/// threads, so this leaves most of them for everything else.
+const MAX_STREAMS: usize = 160;
+
 impl AppState {
+    /// A slot for one streaming transfer, or `None` when the server is at its limit. Hold the
+    /// permit for as long as the transfer holds its thread.
+    pub(crate) fn try_stream_slot(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        Arc::clone(&self.0.stream_slots).try_acquire_owned().ok()
+    }
+
+    pub(crate) fn recent_chunk_size(&self, id: &Hash) -> Option<u64> {
+        let c = self.0.chunk_sizes.lock().unwrap_or_else(|e| e.into_inner());
+        c.get(id)
+            .filter(|(_, at)| at.elapsed() < CHUNK_SIZE_TTL)
+            .map(|(s, _)| *s)
+    }
+
+    pub(crate) fn remember_chunk_size(&self, id: Hash, size: u64) {
+        let mut c = self.0.chunk_sizes.lock().unwrap_or_else(|e| e.into_inner());
+        if c.len() >= CHUNK_SIZE_MAX {
+            c.retain(|_, (_, at)| at.elapsed() < CHUNK_SIZE_TTL);
+            if c.len() >= CHUNK_SIZE_MAX {
+                c.clear();
+            }
+        }
+        c.insert(id, (size, std::time::Instant::now()));
+    }
+
     pub fn new(dd: &DataDir, opts: ServeOptions) -> Result<Self, RepoError> {
         upload::clean_stale_temp_files(&dd.tmp_dir());
         let repo = Arc::new(Mutex::new(Repo::open(dd)?));
@@ -111,6 +151,8 @@ impl AppState {
             dummy_hash: auth::hash_password("not a real password").expect("argon2 works"),
             opts,
             manifests: Mutex::new(Vec::new()),
+            chunk_sizes: Mutex::default(),
+            stream_slots: Arc::new(tokio::sync::Semaphore::new(MAX_STREAMS)),
             uploads: upload::Uploads::default(),
             tmp_dir: dd.tmp_dir(),
             previews_dir: dd.previews_dir(),

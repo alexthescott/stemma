@@ -272,6 +272,16 @@ CREATE TABLE project_covers (
     updated_at INTEGER NOT NULL
 );
 "#,
+    // v18: indexes for lookups that were full scans: a project's snapshots (purge, delete, fork
+    // bookkeeping), lines by the snapshot they were forked from, expiring sessions, and the
+    // timestamp prune that runs on every signed peer request. Pure additions.
+    r#"
+CREATE INDEX snapshots_project ON snapshots(project_id);
+CREATE INDEX lines_forked_from ON lines(forked_from_snapshot);
+CREATE INDEX sessions_expires ON sessions(expires_at);
+CREATE INDEX sessions_user ON sessions(user_id);
+CREATE INDEX peer_nonces_ts ON peer_nonces(ts);
+"#,
 ];
 
 #[derive(Debug)]

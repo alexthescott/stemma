@@ -20,6 +20,20 @@ pub struct FileRecord {
 /// Chunks `reader`, stores every chunk, and returns the file's record.
 /// An empty file has zero chunks.
 pub fn ingest_reader(store: &dyn BlobStore, reader: impl Read) -> Result<FileRecord, StoreError> {
+    let rec = ingest_reader_unsynced(store, reader)?;
+    // Everything this file refers to must be durable before the record is returned: callers go
+    // on to write a manifest that names these chunks.
+    store.sync_barrier()?;
+    Ok(rec)
+}
+
+/// Like [`ingest_reader`], but the chunks may not be durable yet. The caller must call
+/// `store.sync_barrier()` before recording anything that refers to them. For ingesting many
+/// files, where one barrier at the end replaces one per file.
+pub fn ingest_reader_unsynced(
+    store: &dyn BlobStore,
+    reader: impl Read,
+) -> Result<FileRecord, StoreError> {
     let mut file_hasher = Hasher::new();
     let mut chunks = Vec::new();
     let mut size = 0u64;
@@ -33,9 +47,6 @@ pub fn ingest_reader(store: &dyn BlobStore, reader: impl Read) -> Result<FileRec
         size += chunk.data.len() as u64;
         chunks.push(store.put_deferred(&chunk.data)?.id);
     }
-    // Everything this file refers to must be durable before the record is returned: callers go
-    // on to write a manifest that names these chunks.
-    store.sync_barrier()?;
     Ok(FileRecord {
         size,
         file_hash: file_hasher.finalize(),

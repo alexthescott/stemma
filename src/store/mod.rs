@@ -5,7 +5,9 @@ mod chunk;
 mod loose;
 
 #[allow(unused_imports)] // re-exports are consumed from M3 onward
-pub use chunk::{ingest_reader, write_file, FileRecord, AVG_CHUNK, MAX_CHUNK, MIN_CHUNK};
+pub use chunk::{
+    ingest_reader, ingest_reader_unsynced, write_file, FileRecord, AVG_CHUNK, MAX_CHUNK, MIN_CHUNK,
+};
 #[allow(unused_imports)]
 pub use loose::LooseFileStore;
 

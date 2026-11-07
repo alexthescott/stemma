@@ -116,6 +116,21 @@ impl Repo {
     /// any of its lines. Snapshot ids resolve globally, so without this check a bare id
     /// from a project you can't see would be readable through a project you can.
     pub fn snapshot_in_project(&self, project: ProjectId, snapshot: &Hash) -> Result<bool> {
+        // Two cheap checks first; most requests are for a head or for a version this project made.
+        // Only a version inherited through a fork needs the walk back through history.
+        let hex = snapshot.to_hex();
+        let direct: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT 1 WHERE EXISTS (SELECT 1 FROM lines WHERE project_id = ?1 AND head_snapshot_id = ?2)
+                    OR EXISTS (SELECT 1 FROM snapshots WHERE id = ?2 AND project_id = ?1)",
+                params![project, hex],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if direct.is_some() {
+            return Ok(true);
+        }
         Ok(self
             .conn
             .query_row(

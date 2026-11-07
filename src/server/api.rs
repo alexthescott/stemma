@@ -511,10 +511,23 @@ pub async fn tree(
     Extension(sess): Extension<Session>,
     Path(project): Path<String>,
     Query(q): Query<RefQuery>,
-) -> ApiResult<Json<Value>> {
+    headers: HeaderMap,
+) -> ApiResult<Response> {
     let (snap, manifest) = state
         .resolve_manifest(sess.who(), project, q.reference())
         .await?;
+    // A version never changes, so its listing is identified by the version alone. Access was
+    // checked by `resolve_manifest`, so answering "unchanged" here reveals nothing new. A big
+    // tree is megabytes of JSON; a reload or a return to the page now costs a header.
+    let etag = format!("tree-{}", hex(&snap));
+    if files::client_has(&headers, &format!("\"{etag}\"")) {
+        let mut res = files::not_modified(&etag);
+        res.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-cache"),
+        );
+        return Ok(res);
+    }
     let entries: Vec<Value> = manifest
         .entries()
         .iter()
@@ -525,9 +538,19 @@ pub async fn tree(
             })
         })
         .collect();
-    Ok(Json(
-        json!({ "snapshot": hex(&snap), "entries": entries, "dirs": manifest.dirs() }),
-    ))
+    use axum::response::IntoResponse;
+    let mut res =
+        Json(json!({ "snapshot": hex(&snap), "entries": entries, "dirs": manifest.dirs() }))
+            .into_response();
+    let h = res.headers_mut();
+    if let Ok(v) = HeaderValue::from_str(&format!("\"{etag}\"")) {
+        h.insert(header::ETAG, v);
+    }
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-cache"),
+    );
+    Ok(res)
 }
 
 #[derive(Deserialize)]
@@ -619,9 +642,13 @@ pub async fn zip(
     let (snap, manifest) = state
         .resolve_manifest(sess.who(), project.clone(), q.reference())
         .await?;
+    let Some(permit) = state.try_stream_slot() else {
+        return Err(ApiError::busy());
+    };
     let (tx, rx) = mpsc::channel::<io::Result<Bytes>>(4);
     let producer = state.clone();
     tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         let result = write_zip(
             &producer,
             &manifest,
@@ -775,12 +802,20 @@ pub async fn preview(
         return Ok(status_reply(StatusCode::NOT_FOUND, "unsupported"));
     }
 
+    // A retry changes state (it clears a failure and queues work), so it must not be triggerable
+    // from another site by a link or an image: browsers label such requests, and those are served
+    // as an ordinary lookup instead.
+    let cross_site = headers
+        .get("sec-fetch-site")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.eq_ignore_ascii_case("cross-site"));
+    let retry = q.retry.is_some() && !cross_site;
     let (content, kind) = (entry.file_hash, q.kind.clone());
     // Same trick as `file`: the validator is `<content hash>-<kind>`, so a client
     // that already holds this preview needs no DB lookup to be told it is current.
     // (A forced retry must still reach the lookup below.)
     let preview_etag = format!("{}-{kind}", hex(&content));
-    if q.retry.is_none() && files::client_has(&headers, &format!("\"{preview_etag}\"")) {
+    if !retry && files::client_has(&headers, &format!("\"{preview_etag}\"")) {
         return Ok(files::not_modified(&preview_etag));
     }
     let mut recorded = state
@@ -789,7 +824,7 @@ pub async fn preview(
             move |r| r.preview_get(&content, &kind)
         })
         .await?;
-    if recorded.as_ref().is_some_and(|(s, _)| s == "failed") && q.retry.is_some() {
+    if recorded.as_ref().is_some_and(|(s, _)| s == "failed") && retry {
         let kind = kind.clone();
         state
             .with_repo(move |r| r.preview_clear(&content, &kind))
