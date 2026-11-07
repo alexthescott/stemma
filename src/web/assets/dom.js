@@ -1,11 +1,14 @@
 // Tiny DOM helpers. Everything user-controlled goes through textContent /
 // createTextNode, never innerHTML, so file names cannot inject markup.
 
+// `style` takes an object of CSS properties, applied through the CSSOM. A style *attribute*
+// would be silently dropped: the page's CSP is `style-src 'self'`.
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v == null || v === false) continue;
     if (k === 'class') el.className = v;
+    else if (k === 'style') applyStyle(el, v);
     else if (k.startsWith('on')) el.addEventListener(k.slice(2).toLowerCase(), v);
     else el.setAttribute(k, v === true ? '' : v);
   }
@@ -14,6 +17,11 @@ export function h(tag, attrs, ...kids) {
     el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
   }
   return el;
+}
+
+function applyStyle(el, props) {
+  if (typeof props !== 'object') throw new TypeError('h(): style must be an object; the CSP drops style attributes');
+  Object.assign(el.style, props);
 }
 
 // The stemma mark (tools/gen_icons.py): two masked layers, so it takes the theme ink and the

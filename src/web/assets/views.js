@@ -122,7 +122,7 @@ export async function projectsView(root) {
   const { projects: archived } = await get('/api/archived-projects');
   root.append(windowBox('library', [
     h('div', { class: 'page-head' }, h('h1', null, 'projects'),
-      projects.length > 0 && h('div', { class: 'row', style: 'align-items:center' },
+      projects.length > 0 && h('div', { class: 'row center' },
         h('span', { class: 'muted proj-count' }, `${projects.length} project${projects.length === 1 ? '' : 's'}`), addBtn)),
     hero,
     projects.length ? list : null,

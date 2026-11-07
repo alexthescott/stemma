@@ -374,6 +374,34 @@ fn the_page_works_under_its_own_content_security_policy() {
 }
 
 #[test]
+fn scripts_never_write_style_attributes() {
+    // `style-src 'self'` makes the browser drop style attributes without a sound, so a
+    // script must set styles through the CSSOM (`el.style.x = …`, or `h()`'s style object).
+    let banned = [
+        "style: '",
+        "style: \"",
+        "style: `",
+        "setAttribute('style'",
+        "setAttribute(\"style\"",
+        ".cssText",
+    ];
+    for name in asset_names().iter().filter(|n| n.ends_with(".js")) {
+        for (n, line) in read_asset(name).lines().enumerate() {
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            for needle in banned {
+                assert!(
+                    !line.contains(needle),
+                    "{name}:{} writes a style attribute (`{needle}`), which the CSP drops",
+                    n + 1
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn the_frontend_never_builds_markup_from_strings() {
     // File names, project names and user names are attacker-controlled text.
     // The UI renders them via createTextNode/textContent only.

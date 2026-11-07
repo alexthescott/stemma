@@ -56,7 +56,7 @@ export function drawGraph(snapshots, { headsAt, currentSnap, snapParam, go }) {
   const rows = snapshots.map((s) => {
     const lines = headsAt.get(s.id) || [];
     const isCurrent = s.id === currentSnap;
-    return h('li', { style: `height:${ROW_H}px` },
+    return h('li', { style: { height: `${ROW_H}px` } },
       h('button', {
         type: 'button',
         class: `graph-row${isCurrent ? ' current' : ''}`,
@@ -71,6 +71,6 @@ export function drawGraph(snapshots, { headsAt, currentSnap, snapParam, go }) {
           `${s.author} \u00b7 ${new Date(s.timestamp * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' })}`)));
   });
 
-  const list = h('ol', { class: 'graph-list', style: `padding-left:${width + 6}px` }, rows);
+  const list = h('ol', { class: 'graph-list', style: { paddingLeft: `${width + 6}px` } }, rows);
   return [h('div', { class: 'graph-wrap' }, canvas, list)];
 }
