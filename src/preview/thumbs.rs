@@ -12,6 +12,10 @@ use std::time::Duration;
 /// Longest side of each thumbnail kind.
 pub const SIZES: [(&str, u32); 2] = [("thumb256", 256), ("thumb1024", 1024)];
 
+/// Most pixels we decode into memory (about 400 MB as RGBA). A tiny file can declare enormous
+/// dimensions, and four preview workers decode at once.
+const MAX_PIXELS: u64 = 100_000_000;
+
 /// Formats the `image` crate (with our enabled features) can decode.
 pub fn decodable_natively(ext: &str) -> bool {
     matches!(ext, "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp")
@@ -24,6 +28,10 @@ pub fn thumbnail_native(src: &Path, dest_stem: &Path, max: u32) -> Result<&'stat
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
     let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
+    let (w, h) = decoder.dimensions();
+    if u64::from(w) * u64::from(h) > MAX_PIXELS {
+        return Err(format!("image is too large to preview ({w}x{h})"));
+    }
     let orientation = decoder.orientation().map_err(|e| e.to_string())?;
     let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
     img.apply_orientation(orientation);
@@ -64,6 +72,8 @@ pub fn thumbnail_ffmpeg(
     ffmpeg::run(
         ffmpeg_bin,
         &[
+            OsStr::new(ffmpeg::SAFE_INPUT[0]),
+            OsStr::new(ffmpeg::SAFE_INPUT[1]),
             OsStr::new("-i"),
             src.as_os_str(),
             OsStr::new("-frames:v"),

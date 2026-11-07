@@ -70,7 +70,20 @@ pub trait BlobStore: Send + Sync {
         Ok(all[start..end].to_vec())
     }
     /// Stores `bytes` under `blake3(bytes)`. Idempotent: existing objects are skipped.
+    /// Durable when it returns.
     fn put(&self, bytes: &[u8]) -> Result<Put, StoreError>;
+    /// Like `put`, but the object may only become visible and durable at the next
+    /// [`sync_barrier`](Self::sync_barrier). For bulk writers: they store many objects, then
+    /// call the barrier once before anything refers to them, which lets the backend flush the
+    /// batch together instead of paying a full flush per object.
+    fn put_deferred(&self, bytes: &[u8]) -> Result<Put, StoreError> {
+        self.put(bytes)
+    }
+    /// Makes every object stored with `put_deferred` (by any caller) durable and visible. Call
+    /// it before recording a reference to them (a manifest, a snapshot row).
+    fn sync_barrier(&self) -> Result<(), StoreError> {
+        Ok(())
+    }
     /// Returns whether an object was removed. Only gc may call this.
     fn delete(&self, id: &Hash) -> Result<bool, StoreError>;
     fn list(&self) -> Result<Vec<Hash>, StoreError>;

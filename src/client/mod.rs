@@ -12,7 +12,8 @@ pub mod status;
 pub mod sync;
 pub mod watch;
 
-use host::{check_transport, parse_server_url, ServerUrl};
+pub(crate) use host::parse_server_url;
+use host::{check_transport, ServerUrl};
 use http::{enc, Http};
 use serde_json::json;
 use std::error::Error;

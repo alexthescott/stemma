@@ -2,10 +2,31 @@
 
 use super::{BlobStore, ObjectStat, Put, StoreError};
 use crate::model::Hash;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+
+/// A deferred object is flushed on its own once this many are waiting, or this many bytes.
+const FLUSH_COUNT: usize = 256;
+const FLUSH_BYTES: u64 = 128 << 20;
+/// Threads used to fsync a batch. A flush waits on the device, not the CPU, and drives (USB
+/// ones especially) do better with several requests in flight.
+const SYNC_THREADS: usize = 8;
+
+/// A chunk written to `tmp/` and flushed, but not yet renamed to its final path.
+struct Pending {
+    tmp: PathBuf,
+    dest: PathBuf,
+}
+
+#[derive(Default)]
+struct Deferred {
+    items: HashMap<Hash, Pending>,
+    bytes: u64,
+}
 
 /// Sets a file's modified time to now.
 fn touch(path: &Path) -> io::Result<()> {
@@ -21,6 +42,10 @@ pub struct LooseFileStore {
     objects: PathBuf,
     tmp: PathBuf,
     verify_on_read: bool,
+    deferred: Mutex<Deferred>,
+    /// Held for the whole of a flush. A caller whose objects were taken by someone else's
+    /// in-progress flush waits here, so "barrier returned" always means "my objects are durable".
+    flushing: Mutex<()>,
 }
 
 impl LooseFileStore {
@@ -33,6 +58,8 @@ impl LooseFileStore {
             objects,
             tmp,
             verify_on_read: false,
+            deferred: Mutex::default(),
+            flushing: Mutex::new(()),
         })
     }
 
@@ -44,6 +71,91 @@ impl LooseFileStore {
     pub(crate) fn path_for(&self, id: &Hash) -> PathBuf {
         let hex = id.to_hex();
         self.objects.join(&hex[..2]).join(&hex[2..])
+    }
+
+    fn tmp_path(&self) -> PathBuf {
+        let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        self.tmp.join(format!("{}-{n}.tmp", std::process::id()))
+    }
+
+    /// Flushes and publishes every waiting object: fsync the files (in parallel), rename each
+    /// into place, then fsync each shard folder once. An object that fails stays queued so the
+    /// next barrier retries it, and the first error is returned.
+    fn flush(&self) -> Result<(), StoreError> {
+        let _flushing = self.flushing.lock().unwrap_or_else(|e| e.into_inner());
+        let batch: Vec<(Hash, Pending)> = {
+            let mut d = self.deferred.lock().unwrap_or_else(|e| e.into_inner());
+            d.bytes = 0;
+            d.items.drain().collect()
+        };
+        if batch.is_empty() {
+            return Ok(());
+        }
+        // 1. File contents to disk. This must precede the rename: a rename that reaches the disk
+        //    before the data would leave a torn object at its final path after a crash.
+        let synced: Vec<io::Result<()>> = {
+            let per = batch.len().div_ceil(SYNC_THREADS).max(1);
+            std::thread::scope(|s| {
+                let handles: Vec<_> = batch
+                    .chunks(per)
+                    .map(|part| {
+                        s.spawn(move || {
+                            part.iter()
+                                .map(|(_, p)| {
+                                    OpenOptions::new().write(true).open(&p.tmp)?.sync_all()
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .flat_map(|h| h.join().expect("sync thread"))
+                    .collect()
+            })
+        };
+        // 2. Publish.
+        let mut first_err: Option<io::Error> = None;
+        let mut shards: HashSet<PathBuf> = HashSet::new();
+        let mut retry: Vec<(Hash, Pending)> = Vec::new();
+        for ((id, p), synced) in batch.into_iter().zip(synced) {
+            let res = synced.and_then(|()| {
+                let shard = p.dest.parent().expect("object path has a shard dir");
+                fs::create_dir_all(shard)?;
+                match fs::rename(&p.tmp, &p.dest) {
+                    Ok(()) => {
+                        shards.insert(shard.to_owned());
+                        Ok(())
+                    }
+                    // Windows refuses to rename over an existing file; identical bytes are
+                    // already there.
+                    Err(_) if p.dest.is_file() => {
+                        let _ = fs::remove_file(&p.tmp);
+                        Ok(())
+                    }
+                    Err(e) => Err(e),
+                }
+            });
+            if let Err(e) = res {
+                first_err.get_or_insert(e);
+                if p.tmp.is_file() {
+                    retry.push((id, p));
+                }
+            }
+        }
+        for shard in &shards {
+            sync_dir(shard);
+        }
+        if !retry.is_empty() {
+            let mut d = self.deferred.lock().unwrap_or_else(|e| e.into_inner());
+            for (id, p) in retry {
+                d.items.insert(id, p);
+            }
+        }
+        match first_err {
+            None => Ok(()),
+            Some(e) => Err(e.into()),
+        }
     }
 }
 
@@ -136,6 +248,59 @@ impl BlobStore for LooseFileStore {
         }
         sync_dir(shard);
         Ok(Put { id, created: true })
+    }
+
+    fn put_deferred(&self, bytes: &[u8]) -> Result<Put, StoreError> {
+        let id = Hash::of(bytes);
+        let dest = self.path_for(&id);
+        if dest.is_file() && (touch(&dest).is_ok() || dest.is_file()) {
+            return Ok(Put { id, created: false });
+        }
+        {
+            let d = self.deferred.lock().unwrap_or_else(|e| e.into_inner());
+            if d.items.contains_key(&id) {
+                return Ok(Put { id, created: false });
+            }
+        }
+        let tmp_path = self.tmp_path();
+        let write = || -> io::Result<()> {
+            let mut f = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp_path)?;
+            f.write_all(bytes)
+        };
+        if let Err(e) = write() {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(e.into());
+        }
+        let full = {
+            let mut d = self.deferred.lock().unwrap_or_else(|e| e.into_inner());
+            match d.items.entry(id) {
+                std::collections::hash_map::Entry::Occupied(_) => {
+                    // A concurrent caller queued the same bytes first.
+                    drop(d);
+                    let _ = fs::remove_file(&tmp_path);
+                    return Ok(Put { id, created: false });
+                }
+                std::collections::hash_map::Entry::Vacant(v) => {
+                    v.insert(Pending {
+                        tmp: tmp_path,
+                        dest,
+                    });
+                }
+            }
+            d.bytes += bytes.len() as u64;
+            d.items.len() >= FLUSH_COUNT || d.bytes >= FLUSH_BYTES
+        };
+        if full {
+            self.flush()?;
+        }
+        Ok(Put { id, created: true })
+    }
+
+    fn sync_barrier(&self) -> Result<(), StoreError> {
+        self.flush()
     }
 
     fn delete(&self, id: &Hash) -> Result<bool, StoreError> {

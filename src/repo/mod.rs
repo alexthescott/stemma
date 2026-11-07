@@ -47,7 +47,7 @@ pub use merge::{
     conflict_copy_name, three_way, AutoChange, AutoKind, Conflict, MergeOutcome, MergePreview,
     MergeState, Resolution,
 };
-pub use peers::{Peer, INVITE_TTL_SECS};
+pub use peers::{pairing_proof, pairing_secret, Peer, INVITE_TTL_SECS};
 pub use remote::{LineSync, MirrorStatus};
 pub use sigs::SigStatus;
 #[allow(unused_imports)] // used by the server

@@ -156,8 +156,8 @@ impl Repo {
             .optional()?)
     }
 
-    /// Spends an invite: sets the password, ends every existing session of that
-    /// user and returns `(user id, name)`. Single use.
+    /// Spends an invite: sets the password, ends every existing session, API token and passkey
+    /// of that user and returns `(user id, name)`. Single use.
     pub fn consume_invite(
         &mut self,
         token_hash: &str,
@@ -182,6 +182,10 @@ impl Repo {
         )?;
         tx.execute("DELETE FROM invites WHERE user_id = ?1", [id])?;
         tx.execute("DELETE FROM sessions WHERE user_id = ?1", [id])?;
+        // An invite doubles as the password-reset link, which is how an account is taken back
+        // after a compromise. Whatever the old holder could still sign in with has to go too.
+        tx.execute("DELETE FROM api_tokens WHERE user_id = ?1", [id])?;
+        tx.execute("DELETE FROM webauthn_credentials WHERE user_id = ?1", [id])?;
         tx.commit()?;
         Ok((id, name))
     }

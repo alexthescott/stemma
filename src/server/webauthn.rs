@@ -261,10 +261,47 @@ pub(super) async fn login_finish(
 
 // ---- authenticated: registering and managing passkeys ----
 
+#[derive(Deserialize)]
+pub(super) struct RegisterStart {
+    /// The account password again. Adding a passkey is a standing way back into the account, so
+    /// a stolen cookie alone must not be enough to add one.
+    password: String,
+}
+
 pub(super) async fn register_start(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
+    Json(body): Json<RegisterStart>,
 ) -> ApiResult<Json<Value>> {
+    if s.token_id.is_some() {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "passkeys can only be added from a signed-in browser",
+        ));
+    }
+    let key = format!("pw:{}", s.user_id);
+    if let Err(wait) = state.limiter().check(&key, std::time::Instant::now()) {
+        return Err(ApiError::too_many(
+            format!("too many attempts; try again in {wait}s"),
+            wait,
+        ));
+    }
+    let name = s.name.clone();
+    let stored = state.with_repo(move |r| r.user_for_login(&name)).await?;
+    let Some((_, phc)) = stored else {
+        return Err(ApiError::unauthorized());
+    };
+    let password = body.password;
+    let ok = tokio::task::spawn_blocking(move || super::auth::verify_password(&password, &phc))
+        .await
+        .map_err(ApiError::internal)?;
+    if !ok {
+        state
+            .limiter()
+            .record_failure(&key, std::time::Instant::now());
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "password is wrong"));
+    }
+    state.limiter().reset(&key);
     let user_id = s.user_id;
     let (handle, stored) = state
         .with_repo(move |r| {
@@ -307,6 +344,12 @@ pub(super) async fn register_finish(
     Extension(s): Extension<Session>,
     Json(body): Json<RegisterFinish>,
 ) -> ApiResult<Json<Value>> {
+    if s.token_id.is_some() {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "passkeys can only be added from a signed-in browser",
+        ));
+    }
     let Some(Ceremony::Register {
         user_id,
         state: ceremony,

@@ -32,6 +32,14 @@ use tokio_stream::StreamExt;
 const MAX_OPEN_UPLOADS: usize = 16;
 const UPLOAD_TTL: Duration = Duration::from_secs(12 * 3600);
 const MAX_FILES_PER_UPLOAD: usize = 200_000;
+/// Most bytes one zip may expand to, and the most it may expand relative to its own size once
+/// it is big enough for that to matter. Stops a few-megabyte zip of zeros from costing hours of
+/// hashing and, with varied content, the whole disk.
+const MAX_UNPACKED_BYTES: u64 = 4 << 40;
+const MAX_EXPANSION_RATIO: u64 = 1000;
+const RATIO_CHECK_FLOOR: u64 = 1 << 30;
+/// Most problem messages kept per upload; the rest are only counted.
+const MAX_PROBLEMS: usize = 1_000;
 const EXAMPLES: usize = 20;
 
 #[derive(Clone)]
@@ -221,9 +229,28 @@ async fn ingest_stream(state: &AppState, body: Body) -> ApiResult<Staged> {
     })
 }
 
+/// Removes a staging file when dropped, unless disarmed. A handler future is dropped when the
+/// client disconnects, which skips any cleanup written after an `.await`.
+struct RemoveOnDrop(Option<std::path::PathBuf>);
+
+impl RemoveOnDrop {
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        if let Some(p) = self.0.take() {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
 async fn spool_to_file(body: Body, dest: std::path::PathBuf) -> ApiResult<()> {
     let (tx, rx) = mpsc::channel::<Bytes>(4);
     let path = dest.clone();
+    let mut cleanup = RemoveOnDrop(Some(dest.clone()));
     let worker = tokio::task::spawn_blocking(move || -> io::Result<()> {
         let mut f = File::create(&path)?;
         io::copy(
@@ -233,18 +260,16 @@ async fn spool_to_file(body: Body, dest: std::path::PathBuf) -> ApiResult<()> {
             },
             &mut f,
         )?;
-        f.sync_all()
+        // No fsync: this is a scratch copy that is unpacked and deleted, and a crash just
+        // discards it (stale temp files are swept at startup).
+        Ok(())
     });
     let pumped = pump(body, tx).await;
     let written = worker.await.map_err(ApiError::internal)?;
-    if let Err(e) = pumped {
-        let _ = std::fs::remove_file(&dest);
-        return Err(e);
-    }
-    written.map_err(|e| {
-        let _ = std::fs::remove_file(&dest);
-        ApiError::internal(e)
-    })
+    pumped?;
+    written.map_err(ApiError::internal)?;
+    cleanup.disarm();
+    Ok(())
 }
 
 // ---- plan: what a commit would do ----
@@ -622,7 +647,9 @@ pub async fn put_file(
             drain(body).await;
             let m = msg.clone();
             with_upload(&state, &id, sess.user_id, move |u| {
-                u.problems.push(m);
+                if u.problems.len() < MAX_PROBLEMS {
+                    u.problems.push(m);
+                }
                 Ok(())
             })?;
             Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, msg))
@@ -667,11 +694,13 @@ fn unpack_zip(
     rules: &IgnoreRules,
 ) -> Result<Unpacked, String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
+    let file_len = file.metadata().map_err(|e| e.to_string())?.len();
     let mut archive = zip::ZipArchive::new(BufReader::new(file))
         .map_err(|e| format!("not a readable zip file: {e}"))?;
     if archive.len() > MAX_FILES_PER_UPLOAD {
         return Err("zip contains too many entries".into());
     }
+    let compressed = file_len;
 
     let mut out = Unpacked {
         files: Vec::new(),
@@ -681,12 +710,24 @@ fn unpack_zip(
         stripped_root: None,
     };
     let mut items: Vec<(usize, String)> = Vec::new();
+    let mut declared_total = 0u64;
     for i in 0..archive.len() {
         let entry = archive
             .by_index(i)
             .map_err(|e| format!("damaged zip entry: {e}"))?;
         if entry.is_dir() {
             continue;
+        }
+        declared_total = declared_total.saturating_add(entry.size());
+        if declared_total > MAX_UNPACKED_BYTES
+            || (declared_total > RATIO_CHECK_FLOOR
+                && declared_total / MAX_EXPANSION_RATIO > compressed)
+        {
+            return Err(
+                "this zip expands to far more than its size (or is simply too large); \
+                 upload the folder's files directly instead"
+                    .into(),
+            );
         }
         let raw = entry.name().map_or_else(
             |_| "<name is not valid text>".to_owned(),
@@ -741,7 +782,9 @@ fn unpack_zip(
             Verdict::Bad(msg) => out.problems.push(msg),
             Verdict::Keep(p) => {
                 let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
-                let rec = ingest_reader(blobs, &mut entry).map_err(store_err)?;
+                // Never read past what the entry declared, whatever its stream claims.
+                let limit = entry.size();
+                let rec = ingest_reader(blobs, &mut (&mut entry).take(limit)).map_err(store_err)?;
                 out.files.push((
                     p,
                     Staged {
@@ -1100,7 +1143,9 @@ pub async fn part_create(
         Verdict::Bad(msg) => {
             let m = msg.clone();
             with_upload(&state, &id, sess.user_id, move |u| {
-                u.problems.push(m);
+                if u.problems.len() < MAX_PROBLEMS {
+                    u.problems.push(m);
+                }
                 Ok(())
             })?;
             Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, msg))
@@ -1194,30 +1239,38 @@ pub async fn part_append(
         // Write + seek rather than append mode: on Windows an append-only handle may not
         // truncate, and the rollback below needs to.
         let mut f = OpenOptions::new().write(true).open(&part_file.file)?;
-        io::Seek::seek(&mut f, io::SeekFrom::End(0))?;
+        // Start exactly where the server's count says, dropping any stray bytes a failed or
+        // abandoned earlier request left past it.
+        f.set_len(start)?;
+        io::Seek::seek(&mut f, io::SeekFrom::Start(start))?;
         let mut reader = ChannelReader {
             rx,
             cur: Bytes::new(),
         };
         let mut buf = vec![0u8; 256 * 1024];
         let mut written = 0u64;
-        loop {
-            let n = reader.read(&mut buf)?;
-            if n == 0 {
-                break;
+        let result = (|| -> io::Result<u64> {
+            loop {
+                let n = reader.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                if start + written + n as u64 > part_file.declared {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "more data than the declared file size",
+                    ));
+                }
+                io::Write::write_all(&mut f, &buf[..n])?;
+                written += n as u64;
             }
-            if start + written + n as u64 > part_file.declared {
-                // Undo this request's bytes so a corrected retry starts clean.
-                f.set_len(start)?;
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "more data than the declared file size",
-                ));
-            }
-            io::Write::write_all(&mut f, &buf[..n])?;
-            written += n as u64;
+            Ok(written)
+        })();
+        if result.is_err() {
+            // Undo this request's bytes so a retry at the same offset starts clean.
+            let _ = f.set_len(start);
         }
-        Ok(written)
+        result
     });
     let pumped = pump(req.into_body(), tx).await;
     let written = worker.await.map_err(ApiError::internal)?;

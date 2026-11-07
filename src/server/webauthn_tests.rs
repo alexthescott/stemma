@@ -5,7 +5,7 @@
 //! the repo unit tests instead; here we check the login endpoints' framing (challenge, rate limit,
 //! cross-site refusal, unknown-challenge rejection).
 
-use super::tests::{env, get, login, post, send, Reply, Req};
+use super::tests::{env, get, login, post, send, Reply, Req, PASSWORD};
 use super::*;
 use axum::http::Method;
 use serde_json::json;
@@ -26,7 +26,14 @@ async fn register(
     auth: &mut SoftPasskey,
     label: &str,
 ) -> Reply {
-    let start = post(app, "/api/webauthn/register/start", cookie, csrf, json!({})).await;
+    let start = post(
+        app,
+        "/api/webauthn/register/start",
+        cookie,
+        csrf,
+        json!({"password": PASSWORD}),
+    )
+    .await;
     assert_eq!(start.status, StatusCode::OK, "start: {:?}", start.json());
     let start = start.json();
     let ccr: CreationChallengeResponse =
@@ -171,4 +178,19 @@ async fn login_finish_with_unknown_challenge_is_rejected() {
     )
     .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn registering_a_passkey_needs_the_password_again() {
+    let e = env();
+    let (cookie, csrf) = login(&e.app).await;
+    let r = post(
+        &e.app,
+        "/api/webauthn/register/start",
+        &cookie,
+        &csrf,
+        json!({"password": "not the password"}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
 }

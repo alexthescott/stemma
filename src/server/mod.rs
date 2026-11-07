@@ -403,8 +403,17 @@ pub fn router(state: AppState) -> Router {
         .merge(peer::routes(state.clone()))
         .merge(private)
         .fallback(assets::serve_asset)
-        .layer(tower_http::compression::CompressionLayer::new().compress_when(TextOnly))
-        .layer(middleware::from_fn(session::security_headers))
+        // A moderate level: brotli's default (11) runs around 1 MB/s, which on a big file tree
+        // listing costs seconds of CPU per request for a few percent smaller output.
+        .layer(
+            tower_http::compression::CompressionLayer::new()
+                .quality(tower_http::CompressionLevel::Precise(4))
+                .compress_when(TextOnly),
+        )
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            session::security_headers,
+        ))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             session::client_ip,
@@ -427,16 +436,30 @@ pub(crate) async fn check_credentials(
     name: &str,
     password: String,
 ) -> ApiResult<i64> {
-    let keys = [ip.0.clone(), format!("user:{}", name.to_lowercase())];
+    // Names are attacker-chosen text; only the first 64 characters take part in the key.
+    let keys = [
+        ip.0.clone(),
+        format!(
+            "user:{}",
+            name.to_lowercase().chars().take(64).collect::<String>()
+        ),
+    ];
     {
+        // Count this attempt before checking the password, in the same critical section as the
+        // check. Recording only after a failure lets a burst of parallel requests all pass the
+        // check before the first failure lands; a success resets the keys below.
         let mut limiter = state.limiter();
+        let now = Instant::now();
         for key in &keys {
-            if let Err(wait) = limiter.check(key, Instant::now()) {
+            if let Err(wait) = limiter.check(key, now) {
                 return Err(ApiError::too_many(
                     format!("too many failed logins; try again in {wait}s"),
                     wait,
                 ));
             }
+        }
+        for key in &keys {
+            limiter.record_failure(key, now);
         }
     }
 
@@ -446,15 +469,14 @@ pub(crate) async fn check_credentials(
         Some((id, hash)) => (Some(*id), hash.clone()),
         None => (None, state.0.dummy_hash.clone()),
     };
-    let verified = tokio::task::spawn_blocking(move || auth::verify_password(&password, &phc))
-        .await
-        .map_err(ApiError::internal)?;
+    let dummy = state.0.dummy_hash.clone();
+    let verified = tokio::task::spawn_blocking(move || {
+        auth::verify_password_or_dummy(&password, &phc, &dummy)
+    })
+    .await
+    .map_err(ApiError::internal)?;
 
     let Some(user_id) = user_id.filter(|_| verified) else {
-        let mut limiter = state.limiter();
-        for key in &keys {
-            limiter.record_failure(key, Instant::now());
-        }
         return Err(ApiError::new(
             StatusCode::UNAUTHORIZED,
             "invalid name or password",
@@ -564,6 +586,8 @@ mod access_tests;
 #[cfg(test)]
 mod account_tests;
 #[cfg(test)]
+mod cover_tests;
+#[cfg(test)]
 mod edit_tests;
 #[cfg(test)]
 mod filemeta_tests;
@@ -586,8 +610,6 @@ mod upload_tests;
 #[cfg(test)]
 mod webauthn_tests;
 
-mod cover_tests;
-#[cfg(test)]
 /// Compress only text-like responses (JS, CSS, HTML, JSON, SVG). Media, zips and
 /// ranged file bodies are already compressed or must keep exact byte offsets.
 #[derive(Clone, Copy)]

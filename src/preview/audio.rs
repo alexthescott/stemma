@@ -6,6 +6,8 @@ use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const SAMPLE_RATE: u32 = 8000;
@@ -55,10 +57,14 @@ fn reduce(windows: &[f32], target: usize) -> Vec<f32> {
 /// Decodes `src` with ffmpeg and returns the waveform JSON text.
 /// Peaks are scaled so the loudest is 1.0, which keeps quiet material readable.
 pub fn waveform_json(ffmpeg_bin: &Path, src: &Path) -> Result<String, String> {
-    let mut child = Command::new(ffmpeg_bin)
-        .args(["-nostdin", "-v", "error", "-i"])
+    let child = Command::new(ffmpeg_bin)
+        .args(["-nostdin", "-v", "error"])
+        .args(ffmpeg::SAFE_INPUT)
+        .arg("-i")
         .arg(src)
         .args([
+            "-t",
+            ffmpeg::MAX_MEDIA_SECS,
             "-vn",
             "-ac",
             "1",
@@ -73,7 +79,14 @@ pub fn waveform_json(ffmpeg_bin: &Path, src: &Path) -> Result<String, String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("could not start ffmpeg: {e}"))?;
-    let mut stdout = child.stdout.take().ok_or("no ffmpeg stdout")?;
+    let child = Arc::new(Mutex::new(child));
+    let done = ffmpeg::watchdog(&child, Duration::from_secs(30 * 60));
+    let mut stdout = child
+        .lock()
+        .map_err(|_| "ffmpeg handle poisoned")?
+        .stdout
+        .take()
+        .ok_or("no ffmpeg stdout")?;
 
     // Peaks are collected at the finest grain (one sample) and coarsened by merging neighbours
     // whenever the buffer fills, so memory stays bounded however long the file is.
@@ -115,7 +128,13 @@ pub fn waveform_json(ffmpeg_bin: &Path, src: &Path) -> Result<String, String> {
     if in_window > 0 {
         windows.push(peak);
     }
-    let status = child.wait().map_err(|e| e.to_string())?;
+    let status = child
+        .lock()
+        .map_err(|_| "ffmpeg handle poisoned")?
+        .wait()
+        .map_err(|e| e.to_string());
+    done.store(true, Ordering::Release);
+    let status = status?;
     if !status.success() || total == 0 {
         return Err("ffmpeg could not decode any audio".into());
     }
@@ -187,24 +206,34 @@ pub fn summarize_probe(raw: &[u8]) -> Result<String, String> {
 
 /// Runs ffprobe on `src` and returns the metadata JSON text.
 pub fn probe_json(ffprobe_bin: &Path, src: &Path) -> Result<String, String> {
-    let out = Command::new(ffprobe_bin)
-        .args([
-            "-v",
-            "error",
-            "-print_format",
-            "json",
-            "-show_format",
-            "-show_streams",
-        ])
+    let child = Command::new(ffprobe_bin)
+        .args(["-v", "error"])
+        .args(ffmpeg::SAFE_INPUT)
+        .args(["-print_format", "json", "-show_format", "-show_streams"])
         .arg(src)
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .output()
+        .spawn()
         .map_err(|e| format!("could not start ffprobe: {e}"))?;
-    if !out.status.success() {
+    let child = Arc::new(Mutex::new(child));
+    let done = ffmpeg::watchdog(&child, Duration::from_secs(60));
+    let stdout = child
+        .lock()
+        .map_err(|_| "ffprobe handle poisoned")?
+        .stdout
+        .take()
+        .ok_or("no ffprobe stdout")?;
+    // Metadata is small; a file that makes ffprobe print megabytes is not worth reading.
+    let mut raw = Vec::new();
+    let read = stdout.take(4 << 20).read_to_end(&mut raw);
+    let status = child.lock().map_err(|_| "ffprobe handle poisoned")?.wait();
+    done.store(true, Ordering::Release);
+    read.map_err(|e| e.to_string())?;
+    if !status.is_ok_and(|s| s.success()) {
         return Err("ffprobe could not read this file".into());
     }
-    summarize_probe(&out.stdout)
+    summarize_probe(&raw)
 }
 
 /// AAC in an MP4 container with the index up front, so playback starts immediately and seeks work.
@@ -212,8 +241,12 @@ pub fn make_proxy(ffmpeg_bin: &Path, src: &Path, dest: &Path) -> Result<(), Stri
     ffmpeg::run(
         ffmpeg_bin,
         &[
+            OsStr::new(ffmpeg::SAFE_INPUT[0]),
+            OsStr::new(ffmpeg::SAFE_INPUT[1]),
             OsStr::new("-i"),
             src.as_os_str(),
+            OsStr::new("-t"),
+            OsStr::new(ffmpeg::MAX_MEDIA_SECS),
             OsStr::new("-vn"),
             OsStr::new("-c:a"),
             OsStr::new("aac"),

@@ -5,6 +5,7 @@ use crate::client::host::{check_transport, parse_server_url};
 use crate::client::http::Http;
 use crate::peer::identity::{fingerprint, NodeKey};
 use crate::peer::pull::{pull_project, HttpSource, Source};
+use crate::repo::{pairing_proof, pairing_secret};
 use crate::repo::{DataDir, Repo, INVITE_TTL_SECS};
 use crate::server::peer::pairing_mac;
 use clap::Subcommand;
@@ -122,10 +123,11 @@ pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliR
             let server = parse_server_url(&url)?;
             check_transport(&server, insecure)?;
             let me = as_name.unwrap_or_else(crate::client::default_device_name);
+            let secret = pairing_secret(&code);
             let reply = Http::new(&server, None).signed(
                 "POST",
                 "/api/peer/pair",
-                Some(&json!({ "code": code, "name": me })),
+                Some(&json!({ "proof": pairing_proof(&secret, &key.public_hex()), "name": me })),
                 &key,
                 now(),
             )?;
@@ -142,7 +144,7 @@ pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliR
             );
             // Only a node that knew the code can have made this. If it doesn't match, whatever
             // answered is not the node that made the code, so nothing is stored.
-            if mac != pairing_mac(&code, pubkey, &key.public_hex()) {
+            if mac != pairing_mac(&secret, pubkey, &key.public_hex()) {
                 return Err("the other node could not prove it holds the pairing code; \
                      not paired (is something in the way of this connection?)"
                     .into());

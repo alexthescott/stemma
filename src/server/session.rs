@@ -123,6 +123,10 @@ pub fn origin_matches_host(headers: &HeaderMap) -> bool {
         .is_some_and(|host| host == origin_host)
 }
 
+/// Most keys the limiter remembers. Keys include attacker-chosen text (names, addresses), so
+/// without a cap a script cycling through them grows memory without limit.
+const MAX_TRACKED_KEYS: usize = 20_000;
+
 #[derive(Default)]
 pub struct RateLimiter {
     failures: HashMap<String, Vec<Instant>>,
@@ -147,7 +151,35 @@ impl RateLimiter {
     }
 
     pub fn record_failure(&mut self, key: &str, now: Instant) {
+        if self.failures.len() >= MAX_TRACKED_KEYS && !self.failures.contains_key(key) {
+            self.make_room(now);
+        }
         self.failures.entry(key.to_owned()).or_default().push(now);
+    }
+
+    /// Drops keys whose failures have all aged out; if that frees too little, the quietest
+    /// tenth (by most recent failure) goes too.
+    fn make_room(&mut self, now: Instant) {
+        self.failures.retain(|_, l| {
+            l.last()
+                .is_some_and(|t| now.duration_since(*t) < FAILURE_WINDOW)
+        });
+        if self.failures.len() >= MAX_TRACKED_KEYS {
+            let mut by_age: Vec<(Instant, String)> = self
+                .failures
+                .iter()
+                .filter_map(|(k, l)| l.last().map(|t| (*t, k.clone())))
+                .collect();
+            by_age.sort();
+            for (_, k) in by_age.into_iter().take(MAX_TRACKED_KEYS / 10) {
+                self.failures.remove(&k);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn tracked(&self) -> usize {
+        self.failures.len()
     }
 
     pub fn reset(&mut self, key: &str) {
@@ -168,9 +200,22 @@ pub async fn client_ip(State(state): State<AppState>, mut req: Request, next: Ne
     } else {
         peer
     };
-    req.extensions_mut()
-        .insert(ClientIp(ip.unwrap_or_else(|| "unknown".to_owned())));
+    req.extensions_mut().insert(ClientIp(
+        ip.map_or_else(|| "unknown".to_owned(), |i| limiter_ip(&i)),
+    ));
     next.run(req).await
+}
+
+/// An IPv6 address as its /64 network. One subscriber normally gets a whole /64, so keying on the
+/// full address would let a single machine mint a fresh identity for every attempt.
+pub fn limiter_ip(ip: &str) -> String {
+    match ip.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V6(v6)) => {
+            let s = v6.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+        _ => ip.to_owned(),
+    }
 }
 
 /// Last entry of `X-Forwarded-For`, if it parses as an IP address.
@@ -276,16 +321,23 @@ pub async fn require_auth(
     Ok(next.run(req).await)
 }
 
+fn set_header(h: &mut HeaderMap, name: &'static str, value: &'static str) {
+    if !h.contains_key(name) {
+        h.insert(name, axum::http::HeaderValue::from_static(value));
+    }
+}
+
 /// Headers for every response. File responses set their own stricter CSP first.
-pub async fn security_headers(req: Request, next: Next) -> Response {
+pub async fn security_headers(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let is_api = req.uri().path().starts_with("/api/");
+    let https = is_https(req.headers(), state.0.opts.secure_cookies);
     let mut res = next.run(req).await;
     let h = res.headers_mut();
-    let set = |h: &mut HeaderMap, name: &'static str, value: &'static str| {
-        if !h.contains_key(name) {
-            h.insert(name, axum::http::HeaderValue::from_static(value));
-        }
-    };
+    if https {
+        // Browsers ignore this over plain HTTP, so a forged forwarded-proto header gains nothing.
+        set_header(h, "strict-transport-security", "max-age=31536000");
+    }
+    let set = set_header;
     if is_api {
         // Account data and CSRF tokens must never sit in a shared cache.
         set(h, "cache-control", "no-store");
@@ -400,5 +452,37 @@ mod tests {
         );
         l.reset("ip");
         assert!(l.check("ip", t).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod limiter_tests {
+    use super::*;
+
+    #[test]
+    fn the_limiter_forgets_old_keys_instead_of_growing_forever() {
+        let mut l = RateLimiter::default();
+        let t0 = Instant::now();
+        for i in 0..MAX_TRACKED_KEYS + 500 {
+            l.record_failure(&format!("user:{i}"), t0);
+        }
+        assert!(l.tracked() <= MAX_TRACKED_KEYS, "{}", l.tracked());
+        // Aged-out keys go first.
+        let mut l = RateLimiter::default();
+        for i in 0..MAX_TRACKED_KEYS {
+            l.record_failure(&format!("user:{i}"), t0);
+        }
+        l.record_failure("fresh", t0 + FAILURE_WINDOW + Duration::from_secs(1));
+        assert_eq!(l.tracked(), 1);
+    }
+
+    #[test]
+    fn ipv6_addresses_share_a_limit_per_64() {
+        assert_eq!(
+            limiter_ip("2001:db8:1:2:aaaa:bbbb:cccc:dddd"),
+            limiter_ip("2001:db8:1:2::1")
+        );
+        assert_ne!(limiter_ip("2001:db8:1:3::1"), limiter_ip("2001:db8:1:2::1"));
+        assert_eq!(limiter_ip("203.0.113.9"), "203.0.113.9");
     }
 }

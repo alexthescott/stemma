@@ -169,6 +169,45 @@ pub fn restrict_to_owner(path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// The first 12 bytes of an id for display, without panicking on text from another machine that
+/// is shorter or has a multi-byte character at the cut.
+pub fn short12(s: &str) -> &str {
+    let mut end = s.len().min(12);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+/// Unix: sets `path` to `mode` (0o700 for a folder of secrets, 0o600 for a file of them).
+/// A no-op on Windows, where `restrict_to_owner` is the counterpart.
+pub fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, mode);
+        Ok(())
+    }
+}
+
+/// Unix: true when group or others can read or enter `path`.
+pub fn is_shared(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o077 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 #[cfg(windows)]
 pub mod win {
     use std::os::windows::ffi::OsStrExt;

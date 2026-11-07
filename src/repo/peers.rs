@@ -26,6 +26,25 @@ fn code_hash(code: &str) -> String {
         .to_string()
 }
 
+/// The shared secret both nodes derive from a pairing code. The code itself never crosses the
+/// wire: the joiner proves it holds it with [`pairing_proof`], and the answerer proves the same
+/// back with a MAC keyed by this secret, so a node in the middle can neither learn the code
+/// from the request nor impersonate the answerer.
+pub fn pairing_secret(code: &str) -> String {
+    code_hash(code)
+}
+
+/// What the joiner sends instead of the code: a keyed hash over its own public key.
+pub fn pairing_proof(secret: &str, joiner_pubkey: &str) -> String {
+    let key = blake3::derive_key("stemma pairing proof v2", secret.as_bytes());
+    blake3::keyed_hash(&key, joiner_pubkey.as_bytes())
+        .to_hex()
+        .to_string()
+}
+
+/// Longest peer name we store.
+const MAX_PEER_NAME: usize = 64;
+
 fn peer_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Peer> {
     Ok(Peer {
         id: r.get(0)?,
@@ -34,6 +53,43 @@ fn peer_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Peer> {
         url: r.get(3)?,
         created_at: r.get::<_, i64>(4)? as u64,
         last_seen: r.get::<_, Option<i64>>(5)?.map(|t| t as u64),
+    })
+}
+
+fn insert_peer(
+    tx: &rusqlite::Transaction<'_>,
+    name: &str,
+    pubkey: &str,
+    url: Option<&str>,
+    now: i64,
+) -> Result<Peer> {
+    super::validate_name("peer", name)?;
+    if name.len() > MAX_PEER_NAME {
+        return Err(RepoError::Invalid(format!(
+            "peer name is longer than {MAX_PEER_NAME} bytes"
+        )));
+    }
+    let taken: Option<String> = tx
+        .query_row(
+            "SELECT name FROM peers WHERE name = ?1 OR pubkey = ?2",
+            params![name, pubkey],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(t) = taken {
+        return Err(RepoError::AlreadyExists(format!("peer {t:?}")));
+    }
+    tx.execute(
+        "INSERT INTO peers (name, pubkey, url, created_at) VALUES (?1, ?2, ?3, ?4)",
+        params![name, pubkey, url, now],
+    )?;
+    Ok(Peer {
+        id: tx.last_insert_rowid(),
+        name: name.to_owned(),
+        pubkey: pubkey.to_owned(),
+        url: url.map(str::to_owned),
+        created_at: now as u64,
+        last_seen: None,
     })
 }
 
@@ -86,33 +142,52 @@ impl Repo {
     }
 
     pub fn add_peer(&mut self, name: &str, pubkey: &str, url: Option<&str>) -> Result<Peer> {
-        super::validate_name("peer", name)?;
         let now = self.now() as i64;
         let tx = self.conn.transaction()?;
-        let taken: Option<String> = tx
-            .query_row(
-                "SELECT name FROM peers WHERE name = ?1 OR pubkey = ?2",
-                params![name, pubkey],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(t) = taken {
-            return Err(RepoError::AlreadyExists(format!("peer {t:?}")));
-        }
-        tx.execute(
-            "INSERT INTO peers (name, pubkey, url, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![name, pubkey, url, now],
-        )?;
-        let id = tx.last_insert_rowid();
+        let peer = insert_peer(&tx, name, pubkey, url, now)?;
         tx.commit()?;
-        Ok(Peer {
-            id,
-            name: name.to_owned(),
-            pubkey: pubkey.to_owned(),
-            url: url.map(str::to_owned),
-            created_at: now as u64,
-            last_seen: None,
-        })
+        Ok(peer)
+    }
+
+    /// Answers a pairing request: finds the open invite whose secret matches `proof`, spends it
+    /// and records the peer, all in one transaction. A name that is already taken rolls the
+    /// whole thing back, so it doesn't burn the code. `Ok(None)` means no invite matched; this
+    /// says nothing about names or keys, so it can't be used to probe them. Returns the secret
+    /// so the caller can prove it holds the code too.
+    pub fn pair_with_proof(
+        &mut self,
+        proof: &str,
+        joiner_pubkey: &str,
+        name: &str,
+        url: Option<&str>,
+    ) -> Result<Option<(Peer, String)>> {
+        let now = self.now() as i64;
+        let tx = self.conn.transaction()?;
+        let secrets: Vec<String> = {
+            let mut st = tx.prepare("SELECT code_hash FROM peer_invites WHERE expires_at > ?1")?;
+            let rows = st.query_map(params![now], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let Some(secret) = secrets.into_iter().find(|sec| {
+            // Hash equality in blake3 is constant time.
+            let want = pairing_proof(sec, joiner_pubkey);
+            match (
+                blake3::Hash::from_hex(want.as_bytes()),
+                blake3::Hash::from_hex(proof.as_bytes()),
+            ) {
+                (Ok(a), Ok(b)) => a == b,
+                _ => false,
+            }
+        }) else {
+            return Ok(None);
+        };
+        tx.execute(
+            "DELETE FROM peer_invites WHERE code_hash = ?1",
+            params![secret],
+        )?;
+        let peer = insert_peer(&tx, name, joiner_pubkey, url, now)?;
+        tx.commit()?;
+        Ok(Some((peer, secret)))
     }
 
     pub fn peer_by_key(&self, pubkey: &str) -> Result<Option<Peer>> {
@@ -335,5 +410,40 @@ mod tests {
         let b = r.project_uid("demos").unwrap();
         assert_eq!(a.len(), 32);
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn pairing_by_proof_spends_the_code_only_on_success() {
+        let (_d, mut r, _t) = repo();
+        let code = r.create_peer_invite().unwrap();
+        let secret = pairing_secret(&code);
+        let key = "ab".repeat(32);
+        // A proof from the wrong code matches nothing.
+        let bad = pairing_proof(&pairing_secret("nope"), &key);
+        assert!(r
+            .pair_with_proof(&bad, &key, "bob", None)
+            .unwrap()
+            .is_none());
+        // A proof made for another key doesn't work for this one.
+        let other = pairing_proof(&secret, &"cd".repeat(32));
+        assert!(r
+            .pair_with_proof(&other, &key, "bob", None)
+            .unwrap()
+            .is_none());
+        // A bad name fails without burning the code.
+        let good = pairing_proof(&secret, &key);
+        assert!(r.pair_with_proof(&good, &key, " bad ", None).is_err());
+        assert!(r
+            .pair_with_proof(&good, &key, &"x".repeat(65), None)
+            .is_err());
+        let (peer, got) = r
+            .pair_with_proof(&good, &key, "bob", None)
+            .unwrap()
+            .unwrap();
+        assert_eq!((peer.name.as_str(), got), ("bob", secret));
+        assert!(r
+            .pair_with_proof(&good, &key, "again", None)
+            .unwrap()
+            .is_none());
     }
 }

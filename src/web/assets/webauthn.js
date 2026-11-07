@@ -79,9 +79,10 @@ function guardCeremony(err) {
   throw err;
 }
 
-/** Registers a new passkey for the signed-in user. `label` names the device. */
-export async function registerPasskey(label) {
-  const start = await post('/api/webauthn/register/start');
+/** Registers a new passkey for the signed-in user. `label` names the device; `password` re-confirms
+ * who is asking, so a borrowed session can't plant a passkey that outlives it. */
+export async function registerPasskey(label, password) {
+  const start = await post('/api/webauthn/register/start', { password });
   let cred;
   try {
     cred = await navigator.credentials.create({ publicKey: toCreateOptions(start.options.publicKey) });

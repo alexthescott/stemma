@@ -663,6 +663,18 @@ fn write_zip(state: &AppState, manifest: &Arc<Manifest>, out: ChannelWriter) -> 
             .map_err(io::Error::other)?;
     }
     for e in manifest.entries() {
+        // Belt and braces: ingest, upload and pull all validate paths, but an archive entry name
+        // is what a user's unzipper trusts, so never write one that could escape its folder.
+        if e.path.contains('\\')
+            || e.path.contains(':')
+            || e.path.split('/').any(|c| c == ".." || c.is_empty())
+            || e.path.starts_with('/')
+        {
+            return Err(io::Error::other(format!(
+                "unsafe path in manifest: {:?}",
+                e.path
+            )));
+        }
         // Media is already compressed; storing keeps this fast and streamable.
         let opts = SimpleFileOptions::default()
             .compression_method(CompressionMethod::Stored)

@@ -65,3 +65,4 @@ webauthn-authenticator-rs = { version = "0.6.2", features = ["softpasskey"] }
 [profile.release]
 lto = "thin"
 codegen-units = 4
+strip = "symbols"

@@ -133,6 +133,9 @@ impl DataDir {
         for sub in ["objects", "previews", "tmp"] {
             fs::create_dir_all(root.join(sub))?;
         }
+        // The folder holds password hashes, session tokens, the node key and every stored file,
+        // so keep other accounts out of it. (The mode of the folder governs what is inside.)
+        crate::platform::set_mode(root, 0o700)?;
         // config.toml is written last: its presence marks the store as initialized.
         let text =
             toml::to_string_pretty(&config).map_err(|e| DataDirError::BadConfig(e.to_string()))?;
@@ -157,6 +160,16 @@ impl DataDir {
                 "unsupported store format_version {}",
                 config.format_version
             )));
+        }
+        // Stores made before init tightened the folder: say so rather than change a layout the
+        // owner may have set up on purpose (a service account, a shared drive).
+        if crate::platform::is_shared(root) {
+            eprintln!(
+                "warning: {} can be read by other users on this computer; it holds password \
+                 hashes and the node key. Run: chmod 700 {:?}",
+                root.display(),
+                root
+            );
         }
         // tmp/ and previews/ are disposable; recreate if the drive lost them.
         fs::create_dir_all(root.join("tmp"))?;
@@ -295,5 +308,21 @@ mod tests {
             resolve_data_dir(None, None, None),
             Err(DataDirError::NoDataDir)
         ));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod permission_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_new_store_is_owner_only() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("store");
+        fs::create_dir(&root).unwrap();
+        DataDir::init(&root).unwrap();
+        let mode = fs::metadata(&root).unwrap().permissions().mode();
+        assert_eq!(mode & 0o077, 0, "mode {mode:o}");
     }
 }

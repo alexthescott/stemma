@@ -6,6 +6,7 @@
 //! never changed. A pull cut short leaves extra objects at worst, and running it again skips
 //! whatever is already stored.
 
+use crate::ingest::{normalize_relative, validate_paths};
 use crate::model::{Hash, Manifest, Snapshot};
 use crate::repo::{MetaMerge, MetaSet, Repo};
 use crate::store::{BlobStore, MAX_CHUNK};
@@ -181,6 +182,7 @@ pub fn pull_project(
     let manifests = par_map(&snaps, |(id, s)| {
         fetch_verified(src, uid, &s.manifest_id, id, MAX_MANIFEST_BYTES).and_then(|b| {
             let m = Manifest::decode(&b).map_err(|x| x.to_string())?;
+            check_peer_manifest(&m)?;
             blobs.put(&b).map_err(|x| x.to_string())?;
             Ok(m)
         })
@@ -399,6 +401,42 @@ impl Source for HttpSource<'_> {
     }
 }
 
+/// A manifest from a peer is untrusted input: its paths end up in checkouts and zip downloads.
+/// Ingest and upload enforce the cross-platform path rules (CLAUDE.md §8); a peer that skips them
+/// could otherwise plant `../x`, absolute or drive-qualified names, or paths that collide on
+/// macOS and Windows. Reject the whole pull rather than store such a manifest.
+fn check_peer_manifest(m: &Manifest) -> Result<(), String> {
+    let mut paths: Vec<String> = Vec::with_capacity(m.entries().len() + m.dirs().len());
+    for e in m.entries() {
+        paths.push(e.path.clone());
+        // Sizes can only be fully checked once chunks arrive; this catches the impossible ones.
+        let max = (e.chunks.len() as u64).saturating_mul(MAX_CHUNK as u64);
+        if (e.size == 0) != e.chunks.is_empty() || e.size > max {
+            return Err(format!(
+                "the peer sent a manifest whose file {:?} has an impossible size; nothing was recorded",
+                e.path
+            ));
+        }
+    }
+    paths.extend(m.dirs().iter().cloned());
+    for p in &paths {
+        match normalize_relative(p) {
+            Ok(n) if n == *p => {}
+            _ => {
+                return Err(format!(
+                    "the peer sent a manifest with an unsafe path {p:?}; nothing was recorded"
+                ))
+            }
+        }
+    }
+    if let Some(problem) = validate_paths(&paths).into_iter().next() {
+        return Err(format!(
+            "the peer sent a manifest that cannot be checked out on every platform ({problem}); nothing was recorded"
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -409,6 +447,34 @@ mod tests {
     use tempfile::TempDir;
 
     const KEY: &str = "pk-of-a";
+
+    fn manifest_of(paths: &[&str]) -> Manifest {
+        let entries = paths
+            .iter()
+            .map(|p| ManifestEntry {
+                path: (*p).to_owned(),
+                size: 1,
+                executable: false,
+                file_hash: Hash::of(p.as_bytes()),
+                chunks: vec![Hash::of(p.as_bytes())],
+            })
+            .collect();
+        Manifest::new(entries).unwrap()
+    }
+
+    #[test]
+    fn peer_manifests_with_unsafe_paths_are_rejected() {
+        assert!(check_peer_manifest(&manifest_of(&["a/b.wav", "c.txt"])).is_ok());
+        for bad in [
+            "../evil", "/etc/x", "a/../b", "a\\b", "C:/x", "con.txt", "x:stream", "trail.",
+        ] {
+            assert!(
+                check_peer_manifest(&manifest_of(&[bad])).is_err(),
+                "{bad} should be rejected"
+            );
+        }
+        assert!(check_peer_manifest(&manifest_of(&["Kick.wav", "kick.wav"])).is_err());
+    }
 
     fn node(name: &str) -> (TempDir, Repo) {
         let dir = TempDir::new().unwrap();

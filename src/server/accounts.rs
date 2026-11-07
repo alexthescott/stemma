@@ -25,6 +25,20 @@ fn require_admin(s: &Session) -> ApiResult<()> {
     }
 }
 
+/// Admin, and signed in through a browser. Changing accounts (invites double as password
+/// resets) is for a person at the web page, not for a token left on a laptop: a lost token
+/// must not mean losing every account.
+fn require_admin_browser(s: &Session) -> ApiResult<()> {
+    require_admin(s)?;
+    if s.token_id.is_some() {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "account changes are not available to signed-in devices; use the web page",
+        ));
+    }
+    Ok(())
+}
+
 /// `(token to give the user, hash to store)`. Only the hash is kept.
 pub fn new_invite() -> (String, String) {
     let token = session::generate_token();
@@ -56,7 +70,7 @@ pub async fn add_user(
     Extension(s): Extension<Session>,
     Json(body): Json<NewUser>,
 ) -> ApiResult<Json<Value>> {
-    require_admin(&s)?;
+    require_admin_browser(&s)?;
     let role = Role::try_parse(body.role.as_deref().unwrap_or("member"))?;
     let (token, hash) = new_invite();
     let name = body.name.clone();
@@ -78,7 +92,7 @@ pub async fn reinvite(
     Extension(s): Extension<Session>,
     Path(name): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    require_admin(&s)?;
+    require_admin_browser(&s)?;
     let (token, hash) = new_invite();
     let n = name.clone();
     let expires = state
@@ -98,7 +112,7 @@ pub async fn remove_user(
     Extension(s): Extension<Session>,
     Path(name): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    require_admin(&s)?;
+    require_admin_browser(&s)?;
     if name == s.name {
         return Err(ApiError::bad_request(
             "you can't remove your own account here",
@@ -119,7 +133,7 @@ pub async fn set_role(
     Path(name): Path<String>,
     Json(body): Json<RoleBody>,
 ) -> ApiResult<Json<Value>> {
-    require_admin(&s)?;
+    require_admin_browser(&s)?;
     let role = Role::try_parse(&body.role)?;
     state.with_repo(move |r| r.set_role(&name, role)).await?;
     Ok(Json(json!({ "ok": true })))
@@ -204,6 +218,12 @@ pub async fn accept_invite(
     Path(token): Path<String>,
     Json(body): Json<AcceptBody>,
 ) -> ApiResult<Response> {
+    if !session::origin_matches_host(&headers) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "cross-site request refused",
+        ));
+    }
     let key = format!("invite:{}", ip.0);
     if let Err(wait) = state.limiter().check(&key, Instant::now()) {
         return Err(ApiError::new(

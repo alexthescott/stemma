@@ -208,8 +208,10 @@ export async function passkeysDialog() {
     const raw = prompt('Name this passkey (e.g. the device it lives on):', deviceGuess());
     if (raw === null) return; // cancelled
     const name = raw.trim();
+    const password = prompt('Enter your password to confirm it is you:');
+    if (!password) return; // cancelled
     addBtn.disabled = true;
-    try { await registerPasskey(name || undefined); await load(); }
+    try { await registerPasskey(name || undefined, password); await load(); }
     catch (err) {
       if (err instanceof PasskeyCancelled) return;
       // The browser's own WebAuthn errors (e.g. SecurityError) explain more than a generic line.

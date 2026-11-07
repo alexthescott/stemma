@@ -1299,6 +1299,12 @@ fn serve_command(root: &Path, args: ServeArgs) -> CliResult {
             "WARNING: serving plain HTTP on {bind}. Anyone who can reach this address can attempt to log in. \
              Prefer Tailscale or a TLS-terminating reverse proxy."
         );
+        if !args.trust_proxy {
+            eprintln!(
+                "note: without --trust-proxy every client is counted by the address it connects from. \
+                 Behind a reverse proxy that is the proxy itself, so failed logins by anyone lock out everyone."
+            );
+        }
     }
     let dd = DataDir::open(root)?;
     let _lock = dd.lock_exclusive()?;

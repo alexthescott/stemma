@@ -13,8 +13,8 @@ use crate::model::{Hash, Manifest};
 use crate::peer::identity::{
     self, IdentityError, SignedHeaders, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS,
 };
+use crate::repo::Peer;
 use crate::repo::ProjectId;
-use crate::repo::{Peer, RepoError};
 use axum::body::Body;
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -166,10 +166,10 @@ pub async fn require_peer(
     Ok(next.run(req).await)
 }
 
-/// The proof, made from the pairing code, that the answering node really holds the code.
+/// The proof, made from the pairing secret, that the answering node really holds the code.
 /// A node in the middle of the exchange doesn't, so it can't swap in its own key.
-pub fn pairing_mac(code: &str, answerer_pubkey: &str, joiner_pubkey: &str) -> String {
-    let key = blake3::derive_key("stemma pairing v1", code.as_bytes());
+pub fn pairing_mac(secret: &str, answerer_pubkey: &str, joiner_pubkey: &str) -> String {
+    let key = blake3::derive_key("stemma pairing v2", secret.as_bytes());
     blake3::keyed_hash(
         &key,
         format!("{answerer_pubkey}\n{joiner_pubkey}").as_bytes(),
@@ -180,7 +180,8 @@ pub fn pairing_mac(code: &str, answerer_pubkey: &str, joiner_pubkey: &str) -> St
 
 #[derive(Deserialize)]
 struct PairBody {
-    code: String,
+    /// `pairing_proof` over the joiner's key. The code itself is never sent.
+    proof: String,
     /// What the new node calls itself; we store it under this name.
     name: String,
     #[serde(default)]
@@ -195,22 +196,16 @@ async fn pair(
     let (_parts, body, h) = open_signed(req, &ip.0, &state).await?;
     let body: PairBody =
         serde_json::from_slice(&body).map_err(|_| ApiError::bad_request("bad pairing request"))?;
-    let (joiner, name, url, code) = (h.node.clone(), body.name, body.url, body.code.clone());
-    let spent = state
-        .with_repo(move |r| {
-            if r.peer_by_key(&joiner)?.is_some() || r.peer_by_name(&name).is_ok() {
-                return Err(RepoError::AlreadyExists(format!(
-                    "a peer named {name:?} or with this key (pair again under another name with --as)"
-                )));
-            }
-            if !r.use_peer_invite(&code)? {
-                return Ok(false);
-            }
-            r.add_peer(&name, &joiner, url.as_deref())?;
-            Ok(true)
-        })
+    if let Some(u) = body.url.as_deref() {
+        if u.len() > 200 || crate::client::parse_server_url(u).is_err() {
+            return Err(ApiError::bad_request("that node address is not valid"));
+        }
+    }
+    let (joiner, name, url, proof) = (h.node.clone(), body.name, body.url, body.proof);
+    let paired = state
+        .with_repo(move |r| r.pair_with_proof(&proof, &joiner, &name, url.as_deref()))
         .await?;
-    if !spent {
+    let Some((_peer, secret)) = paired else {
         // Guessing codes is rate limited per address like passwords are.
         state
             .limiter()
@@ -219,12 +214,12 @@ async fn pair(
             StatusCode::FORBIDDEN,
             "that pairing code is wrong, already used, or expired",
         ));
-    }
+    };
     let me = state.node().public_hex();
     Ok(Json(json!({
         "pubkey": me,
         "name": state.node_name(),
-        "mac": pairing_mac(&body.code, &me, &h.node),
+        "mac": pairing_mac(&secret, &me, &h.node),
     })))
 }
 
@@ -580,7 +575,17 @@ pub async fn sync_now(
             match out {
                 Ok(o) if o.status.success() => {}
                 Ok(o) => {
-                    let msg = String::from_utf8_lossy(&o.stderr).trim().to_owned();
+                    let full = String::from_utf8_lossy(&o.stderr).trim().to_owned();
+                    eprintln!("peer sync with {peer} failed: {full}");
+                    // Anyone who can view the project sees this, so only the first line,
+                    // without the rest of whatever the command printed.
+                    let msg: String = full
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .chars()
+                        .take(200)
+                        .collect();
                     error = Some(format!("{peer}: {msg}"));
                 }
                 Err(e) => error = Some(format!("{peer}: {e}")),

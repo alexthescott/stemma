@@ -65,7 +65,10 @@ async fn pair(w: &World, key: &NodeKey, name: &str, code: &str) -> Reply {
         key,
         "POST",
         "/api/peer/pair",
-        Some(json!({ "code": code, "name": name })),
+        Some(json!({
+            "proof": crate::repo::pairing_proof(&crate::repo::pairing_secret(code), &key.public_hex()),
+            "name": name
+        })),
     )
     .await
 }
@@ -84,10 +87,21 @@ async fn pairing_exchanges_keys_and_proves_the_code() {
     let j = r.json();
     let theirs = j["pubkey"].as_str().unwrap();
     // The answer carries a proof only a holder of the code could make.
-    assert_eq!(j["mac"], pairing_mac(&w.code, theirs, &bob.public_hex()));
+    assert_eq!(
+        j["mac"],
+        pairing_mac(
+            &crate::repo::pairing_secret(&w.code),
+            theirs,
+            &bob.public_hex()
+        )
+    );
     assert_ne!(
         j["mac"],
-        pairing_mac("some other code", theirs, &bob.public_hex())
+        pairing_mac(
+            &crate::repo::pairing_secret("some other code"),
+            theirs,
+            &bob.public_hex()
+        )
     );
     // Bob is now a peer on the server side.
     let repo = Repo::open(&w.env.dd).unwrap();

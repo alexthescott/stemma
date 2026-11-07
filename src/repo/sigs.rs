@@ -56,7 +56,7 @@ impl Repo {
             verify_snapshot(signer, &id.to_hex(), sig).map_err(|_| {
                 RepoError::Invalid(format!(
                     "a signature on snapshot {id} (key {}) does not verify",
-                    &signer[..signer.len().min(12)]
+                    crate::platform::short12(signer)
                 ))
             })?;
         }

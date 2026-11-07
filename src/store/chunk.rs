@@ -31,8 +31,11 @@ pub fn ingest_reader(store: &dyn BlobStore, reader: impl Read) -> Result<FileRec
         };
         file_hasher.update(&chunk.data);
         size += chunk.data.len() as u64;
-        chunks.push(store.put(&chunk.data)?.id);
+        chunks.push(store.put_deferred(&chunk.data)?.id);
     }
+    // Everything this file refers to must be durable before the record is returned: callers go
+    // on to write a manifest that names these chunks.
+    store.sync_barrier()?;
     Ok(FileRecord {
         size,
         file_hash: file_hasher.finalize(),

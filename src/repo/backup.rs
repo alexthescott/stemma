@@ -114,7 +114,14 @@ fn copy_atomic(
         std::process::id(),
         to.file_name().and_then(|n| n.to_str()).unwrap_or("x")
     ));
-    let mut out = File::create(&staged)?;
+    // Owner-only: this copies node.key and, via the objects, every stored file.
+    let mut out = {
+        let mut o = fs::OpenOptions::new();
+        o.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        o.open(&staged)?
+    };
     let mut hasher = Hasher::new();
     let mut buf = vec![0u8; 1 << 20];
     let mut total = 0u64;
@@ -197,6 +204,7 @@ pub fn backup(
     for sub in ["objects", "tmp"] {
         fs::create_dir_all(dest_real.join(sub)).map_err(io_err)?;
     }
+    crate::platform::set_mode(&dest_real, 0o700).map_err(io_err)?;
     let tmp = dest_real.join("tmp");
     fs::write(
         dest_real.join(MARKER),
@@ -211,6 +219,7 @@ pub fn backup(
         let conn = crate::db::open(&src.db_path())?;
         conn.execute("VACUUM INTO ?1", [new_db.to_string_lossy().as_ref()])?;
     }
+    crate::platform::set_mode(&new_db, 0o600).map_err(io_err)?;
     // Opened for writing: Windows refuses to flush a file opened read-only.
     fs::OpenOptions::new()
         .write(true)

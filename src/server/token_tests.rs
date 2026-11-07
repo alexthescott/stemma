@@ -748,3 +748,31 @@ async fn tokens_carry_exactly_their_owners_permissions() {
     .into_owned();
     assert!(!body.contains("stm_") && !body.contains("argon2"), "{body}");
 }
+
+#[tokio::test]
+async fn a_token_cannot_change_accounts_or_add_passkeys() {
+    let e = env();
+    let token = token_for(&e.app, USER, PASSWORD).await;
+    // Reading is fine for an admin token...
+    let r = with_token(&e.app, Method::GET, "/api/users", &token, None).await;
+    assert_eq!(r.status, StatusCode::OK);
+    // ...but a reset link for any account, or a new way in, needs a person at a browser.
+    let r = with_token(
+        &e.app,
+        Method::POST,
+        &format!("/api/users/{USER}/invite"),
+        &token,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.json());
+    let r = with_token(
+        &e.app,
+        Method::POST,
+        "/api/webauthn/register/start",
+        &token,
+        Some(json!({"password": PASSWORD})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.json());
+}

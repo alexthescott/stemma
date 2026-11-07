@@ -2,8 +2,38 @@
 //! strings and our own temp file names; nothing user-supplied reaches a command line.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// Placed before every `-i` that reads a user's file. ffmpeg picks a demuxer by sniffing content,
+/// not by file name, so a crafted "audio" file can be a playlist or script that names other
+/// files or URLs; with only `file` and `pipe` allowed it cannot reach the network.
+pub const SAFE_INPUT: [&str; 2] = ["-protocol_whitelist", "file,pipe"];
+
+/// A hard limit on how long one media file may be decoded or encoded (6 hours of audio).
+pub const MAX_MEDIA_SECS: &str = "21600";
+
+/// Kills `child` if `done` is not set within `timeout`. Lets callers read the child's output
+/// directly while still being protected from a file that makes the decoder hang.
+pub fn watchdog(child: &Arc<Mutex<Child>>, timeout: Duration) -> Arc<AtomicBool> {
+    let done = Arc::new(AtomicBool::new(false));
+    let (child, flag) = (Arc::clone(child), Arc::clone(&done));
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        while !flag.load(Ordering::Acquire) {
+            if start.elapsed() > timeout {
+                if let Ok(mut c) = child.lock() {
+                    let _ = c.kill();
+                }
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    });
+    done
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct MediaTools {
@@ -95,6 +125,18 @@ pub fn run(ffmpeg: &Path, args: &[&std::ffi::OsStr], timeout: Duration) -> Resul
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("could not start ffmpeg: {e}"))?;
+    // Read stderr as it is written, keeping only the first few KB. If nobody reads it, a file
+    // that makes ffmpeg complain at length fills the pipe and stalls it until the timeout.
+    let stderr = child.stderr.take().map(|s| {
+        std::thread::spawn(move || {
+            use std::io::Read;
+            let mut kept = Vec::new();
+            let mut s = s;
+            let _ = (&mut s).take(4096).read_to_end(&mut kept);
+            let _ = std::io::copy(&mut s, &mut std::io::sink());
+            String::from_utf8_lossy(&kept).into_owned()
+        })
+    });
     let start = Instant::now();
     loop {
         match child.try_wait() {
@@ -102,11 +144,7 @@ pub fn run(ffmpeg: &Path, args: &[&std::ffi::OsStr], timeout: Duration) -> Resul
                 if status.success() {
                     return Ok(());
                 }
-                let mut err = String::new();
-                if let Some(s) = child.stderr.take() {
-                    use std::io::Read;
-                    let _ = s.take(4096).read_to_string(&mut err);
-                }
+                let err = stderr.and_then(|h| h.join().ok()).unwrap_or_default();
                 return Err(format!("ffmpeg failed ({status}): {}", err.trim()));
             }
             Ok(None) if start.elapsed() > timeout => {

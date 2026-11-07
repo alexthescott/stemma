@@ -125,7 +125,7 @@ fn temp_path(dest: &Path, e: &Entry) -> PathBuf {
     let path_id = &blake3::hash(e.path.as_bytes()).to_hex()[..8];
     let name = format!(
         "{path_id}-{}.stemma-part.tmp",
-        &e.hash[..e.hash.len().min(12)]
+        crate::platform::short12(&e.hash)
     );
     dest.with_file_name(name)
 }
@@ -267,6 +267,9 @@ fn download(src: &dyn Source, snapshot: &str, e: &Entry, tmp: &Path) -> Result<(
         let mut buf = vec![0u8; 256 * 1024];
         let mut total = 0u64;
         let mut io_err = None;
+        // A server that sends more than it listed would otherwise fill the disk before the size
+        // check below runs.
+        let mut reader = (&mut reader).take(e.size.saturating_add(1));
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => break,
@@ -643,7 +646,7 @@ pub fn pull_once(link: &mut Link, cfg: &Path, quiet: bool) -> ClientResult<Repor
 
     say(format!(
         "Downloading {} ...",
-        &target[..target.len().min(12)]
+        crate::platform::short12(&target)
     ));
     let source = HttpSource {
         http: &http,
@@ -1006,7 +1009,7 @@ pub fn mirror_once(
     say(format!(
         "Making {} match {} ...",
         link.dir,
-        &target[..target.len().min(12)]
+        crate::platform::short12(&target)
     ));
     let source = HttpSource {
         http: &http,
@@ -1036,7 +1039,7 @@ pub fn print_mirror_report(link: &Link, r: &MirrorReport) {
             "Already identical: {} matches {:?} (version {}).",
             link.dir,
             r.line,
-            &r.snapshot[..r.snapshot.len().min(12)]
+            crate::platform::short12(&r.snapshot)
         );
         return;
     }
@@ -1049,7 +1052,7 @@ pub fn print_mirror_report(link: &Link, r: &MirrorReport) {
         "{verb} make {} identical to {:?} (version {}):",
         link.dir,
         r.line,
-        &r.snapshot[..r.snapshot.len().min(12)]
+        crate::platform::short12(&r.snapshot)
     );
     let list = |title: String, paths: Vec<&str>| {
         println!("  {title}");
