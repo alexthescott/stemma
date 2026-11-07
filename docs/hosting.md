@@ -75,10 +75,32 @@ Notes:
 * You do **not** need `--secure-cookies`: `tailscale serve` sends `X-Forwarded-Proto: https`, so cookies
   are marked `Secure` on the Tailscale URL and stay plain on LAN HTTP. Adding the flag while you also use
   plain `http://` on the LAN would break login there.
-* Never use `tailscale funnel` for Stemma. It publishes the URL to the whole internet.
 * Everyone coming in through `tailscale serve` appears as `127.0.0.1`, so they share one login
   rate-limit bucket. That is fine for a small trusted tailnet. Do not add `--trust-proxy` while the
   port is also reachable on the LAN.
+
+### Devices without Tailscale: Funnel
+
+A phone that can't run Tailscale (for example a work phone whose own VPN can't run alongside it) can
+use **Tailscale Funnel**, which publishes the same `https://…ts.net` address to the whole internet.
+Your login page is then public, so lock Stemma down to Tailscale first:
+
+```sh
+stemma service install serve --data-dir /Volumes/<Drive>/stemma --bind 127.0.0.1:8080 --trust-proxy
+tailscale funnel --bg 8080           # replaces `tailscale serve`; `tailscale funnel --https=443 off` undoes it
+```
+
+* `--bind 127.0.0.1` means only Tailscale (on the same machine) can reach Stemma. Use the `ts.net`
+  address at home too; plain `http://<machine>.local` stops working.
+* `--trust-proxy` gives each visitor their own login rate limit. Tailscale replaces any
+  `X-Forwarded-For` the visitor sends with their real address, so it can't be forged. It is only
+  safe because of the loopback bind.
+* Passkeys keep working: the hostname is the same.
+* Funnel traffic goes through Tailscale's relays, which have bandwidth limits that Tailscale doesn't
+  publish. Browsing and audio previews are fine; very large downloads may be slower than over the
+  tailnet.
+* To test Funnel, use a device that's off your tailnet (a phone on cellular with Tailscale off).
+  Requests from the serving machine itself to its own Funnel address fail.
 * Friends: share the host machine with them from the admin console (**Machines** > the host > **Share**).
   Then create their account with the tailnet URL as the base:
   `stemma user add sam --base-url https://mac-mini.tail1234.ts.net`.
