@@ -788,6 +788,28 @@ async fn write_endpoints_need_csrf_and_work_with_it() {
     assert_eq!(created.status, StatusCode::OK);
     let bad = post(&e.app, "/api/projects", &tok, &csrf, json!({"name": " "})).await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    for name in ["a/b", "a\\b"] {
+        let r = post(
+            &e.app,
+            "/api/projects",
+            &tok,
+            &csrf,
+            json!({ "name": name }),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{name:?}");
+    }
+}
+
+#[tokio::test]
+async fn nfd_paths_find_the_nfc_file() {
+    let e = env_with(|r| commit_samples(r, "album", &[("caf\u{e9}.txt", b"x".to_vec())]));
+    let (tok, _) = login(&e.app).await;
+    let nfc = get(&e.app, "/api/projects/album/file?path=caf%C3%A9.txt", &tok).await;
+    let nfd = get(&e.app, "/api/projects/album/file?path=cafe%CC%81.txt", &tok).await;
+    assert_eq!(nfc.status, StatusCode::OK);
+    assert_eq!(nfd.status, StatusCode::OK);
+    assert_eq!(nfd.body, nfc.body);
 }
 
 #[tokio::test]

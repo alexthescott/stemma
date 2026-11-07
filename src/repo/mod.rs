@@ -193,6 +193,12 @@ fn validate_name(kind: &str, name: &str) -> Result<()> {
             "{kind} name contains control characters"
         )));
     }
+    // A project name is one URL/zip/folder path segment; line names may use '/' (e.g. "ideas/bridge").
+    if kind == "project" && name.contains(['/', '\\']) {
+        return Err(RepoError::Invalid(
+            "project name cannot contain '/' or '\\'".to_owned(),
+        ));
+    }
     // Keeps `<snapshot|line>` references unambiguous.
     if name.len() >= MIN_PREFIX && name.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')) {
         return Err(RepoError::Invalid(format!(

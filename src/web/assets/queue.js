@@ -27,6 +27,10 @@ export function orderQueue(items, tags = new Map()) {
   return keyed.map((k) => k.it);
 }
 
+/** Identity of a track in the player. Two files with the same bytes (a copy, a bounce kept twice) are
+ *  still two tracks, so the content hash alone is not enough: the file's path in the version goes with it. */
+export const trackKey = (fileHash, path) => `${fileHash}\u0000${path}`;
+
 /** The item after (`step` 1) or before (`step` -1) the one with `key`, or null at either end. */
 export function neighbour(queue, key, step) {
   const i = queue.findIndex((q) => q.key === key);

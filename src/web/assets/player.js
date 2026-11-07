@@ -88,12 +88,17 @@ export async function step(delta) {
   if (!track) return false;
   if (delta < 0 && audio.currentTime > RESTART_AFTER) { audio.currentTime = 0; return true; }
   const from = track.key;
-  const to = neighbour(queue, from, delta);
+  let to = neighbour(queue, from, delta);
   if (!to) return false;
   const onPage = [...document.querySelectorAll('.player[data-key]')].some((p) => p.dataset.key === from);
-  let loaded;
-  try { loaded = await to.load(); } catch { loaded = null; }
-  if (!loaded || !track || track.key !== from) return false; // failed, or you moved on while it loaded
+  let loaded = null;
+  // A track that can't be prepared is skipped, so one bad file doesn't end the album.
+  while (to) {
+    try { loaded = await to.load(); } catch { loaded = null; }
+    if (loaded || !track || track.key !== from) break;
+    to = neighbour(queue, to.key, delta);
+  }
+  if (!to || !loaded || !track || track.key !== from) return false; // failed, or you moved on while it loaded
   loadTrack({ key: to.key, title: to.title, src: loaded.src, href: to.href, peaks: loaded.peaks }, { play: true });
   // If the page was showing the track that just changed, move it along (without a history entry per song).
   if (onPage && to.href && location.hash !== to.href) {
@@ -104,6 +109,9 @@ export async function step(delta) {
 }
 
 audio.addEventListener('ended', () => { if (autoNext) step(1); });
+// A track that fails to play (a proxy that could not be built, a file the browser can't decode)
+// never reaches 'ended', so move on from it rather than going quiet.
+audio.addEventListener('error', () => { if (autoNext && track && audio.getAttribute('src')) step(1); });
 
 /** A button that switches auto-next on and off. */
 export function autoNextButton(signal) {

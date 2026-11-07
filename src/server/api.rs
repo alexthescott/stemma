@@ -565,11 +565,17 @@ pub fn find_entry<'a>(
     manifest: &'a Manifest,
     path: &str,
 ) -> ApiResult<&'a crate::model::ManifestEntry> {
-    manifest
-        .entries()
-        .binary_search_by(|e| e.path.as_str().cmp(path))
-        .map(|i| &manifest.entries()[i])
-        .map_err(|_| ApiError::not_found("no such file in this version"))
+    let find = |p: &str| {
+        manifest
+            .entries()
+            .binary_search_by(|e| e.path.as_str().cmp(p))
+            .map(|i| &manifest.entries()[i])
+            .ok()
+    };
+    // Paths are stored NFC; a client (macOS tools, hand-typed URLs) may send NFD.
+    find(path)
+        .or_else(|| find(&crate::ingest::nfc(path)))
+        .ok_or_else(|| ApiError::not_found("no such file in this version"))
 }
 
 pub async fn file(

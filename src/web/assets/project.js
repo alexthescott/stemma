@@ -61,6 +61,8 @@ export async function projectView(root, name, params, me) {
   metaP.catch(() => {}); // still surfaced by Promise.all below; this only silences it if `detail` throws first
   const detail = await get(urls.detail(name));
   const lineNames = detail.lines.map((l) => l.name);
+  // A link to a line that is gone is an error like a bad version id, not a silent jump to main.
+  if (params.line && !lineNames.includes(params.line)) throw new ApiError(404, `not found: line "${params.line}"`);
   const line = lineNames.includes(params.line) ? params.line : (lineNames.includes('main') ? 'main' : lineNames[0]);
   const head = detail.lines.find((l) => l.name === line)?.head;
   const ref = snapParam || line;

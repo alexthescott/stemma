@@ -5,6 +5,7 @@ import { fetchPreview } from './previews.js';
 import { renderMarkdown } from './markdown.js';
 import { waveformPlayer } from './waveform.js';
 import { peekWave, rememberWave } from './waveprefetch.js';
+import { trackKey } from './queue.js';
 import { loadTrack, refreshDock, setTrackInfo, setQueue } from './player.js';
 
 let viewSeq = 0; // a newer viewer makes slower, older ones give up
@@ -126,7 +127,7 @@ function offerQueue(project, ref, siblings) {
   if (!siblings || siblings.length < 2) return;
   const id = [project, ref, ...siblings.map((s) => s.file_hash)].join('\u0000');
   const items = siblings.map((s) => ({
-    key: s.file_hash, path: s.path, title: s.path.split('/').pop(), href: s.href, origin: s.origin,
+    key: trackKey(s.file_hash, s.origin), path: s.path, title: s.path.split('/').pop(), href: s.href, origin: s.origin,
     load: async () => {
       const wave = peekWave(s.file_hash);
       return { src: await playbackSource(project, ref, s.origin), peaks: wave?.peaks };
@@ -146,7 +147,7 @@ async function showAudio(body, project, ref, entry, fileUrl, current, folderCove
   // for the file's details), so nothing below it moves as the data arrives or when you click on to
   // the next file.
   const details = h('div', { class: 'audio-details' });
-  const player = waveformPlayer({ key: entry.file_hash, status: 'Generating waveform\u2026' });
+  const player = waveformPlayer({ key: trackKey(entry.file_hash, entry.path), status: 'Generating waveform\u2026' });
   body.append(player, details);
   refreshDock();
   // Metadata arrives on its own schedule; it never blocks or breaks the player.
@@ -157,11 +158,11 @@ async function showAudio(body, project, ref, entry, fileUrl, current, folderCove
     if (box) details.replaceChildren(...box.childNodes);
     const t = meta.tags || {};
     // Tags go to the lock screen / media controls; the file name stays the fallback title.
-    setTrackInfo(entry.file_hash, { tagTitle: t.title, artist: t.artist, album: t.album });
+    setTrackInfo(trackKey(entry.file_hash, entry.path), { tagTitle: t.title, artist: t.artist, album: t.album });
   }).catch(() => {});
   // Artwork for the lock screen: the file's embedded cover, else an image in its folder.
   findArtwork(project, ref, entry, folderCover).then((artwork) => {
-    if (artwork && current()) setTrackInfo(entry.file_hash, { artwork });
+    if (artwork && current()) setTrackInfo(trackKey(entry.file_hash, entry.path), { artwork });
   }).catch(() => {});
   // Scrolling past this file may already have loaded its waveform: then no waveform request is needed.
   const warm = peekWave(entry.file_hash);
@@ -169,7 +170,7 @@ async function showAudio(body, project, ref, entry, fileUrl, current, folderCove
   if (!current()) return;
   if (wave.state !== 'ready') {
     // No waveform, but the file still plays: a flat line, with the reason written on it.
-    loadTrack({ key: entry.file_hash, title: entry.path.split('/').pop(), src: fileUrl, href: location.hash });
+    loadTrack({ key: trackKey(entry.file_hash, entry.path), title: entry.path.split('/').pop(), src: fileUrl, href: location.hash });
     player.setData({ peaks: new Array(200).fill(0.04), duration: 0 });
     player.setStatus(wave.state === 'failed' ? 'Waveform unavailable (preview failed).' : 'Waveform unavailable.');
     refreshDock();
@@ -188,7 +189,7 @@ async function showAudio(body, project, ref, entry, fileUrl, current, folderCove
   if (!current()) return;
   rememberWave(entry.file_hash, { peaks: data.peaks, duration: data.duration });
   // Content-addressed: the same audio in another version or fork is the same track.
-  loadTrack({ key: entry.file_hash, title: entry.path.split('/').pop(), src, href: location.hash, peaks: data.peaks });
+  loadTrack({ key: trackKey(entry.file_hash, entry.path), title: entry.path.split('/').pop(), src, href: location.hash, peaks: data.peaks });
   player.setData({ peaks: data.peaks, duration: data.duration });
   refreshDock();
 }

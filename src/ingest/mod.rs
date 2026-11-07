@@ -7,7 +7,9 @@ mod ignore;
 mod path;
 
 pub use ignore::IgnoreRules;
-pub use path::{component_to_nfc, normalize_relative, validate_paths, windows_problem, Problem};
+pub use path::{
+    component_to_nfc, nfc, normalize_relative, validate_paths, windows_problem, Problem,
+};
 
 use crate::model::{Manifest, ManifestEntry, ModelError};
 use crate::store::{BlobStore, StoreError};
