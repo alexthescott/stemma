@@ -58,8 +58,9 @@ pub fn link_id(dir: &str) -> String {
 }
 
 /// True when one folder is the same as, or inside, the other.
+/// Compared by whole path components, case-insensitively where the filesystem usually is.
 pub fn overlaps(a: &Path, b: &Path) -> bool {
-    a.starts_with(b) || b.starts_with(a)
+    crate::platform::path_within(a, b) || crate::platform::path_within(b, a)
 }
 
 impl Links {
@@ -69,7 +70,7 @@ impl Links {
         let new = PathBuf::from(&link.dir);
         for l in &self.links {
             let old = Path::new(&l.dir);
-            if old == new {
+            if crate::platform::same_path(old, &new) {
                 return Err(ClientError::Refused(format!(
                     "{} is already linked to {:?} on {}; unlink it first",
                     l.dir, l.project, l.server
@@ -88,14 +89,16 @@ impl Links {
 
     /// Links matching a folder path or a project name.
     pub fn select(&self, what: &str) -> Vec<usize> {
-        let as_path = std::fs::canonicalize(what).ok();
+        let as_path = crate::platform::canonicalize(Path::new(what)).ok();
         self.links
             .iter()
             .enumerate()
             .filter(|(_, l)| {
                 l.project == what
                     || l.dir == what
-                    || as_path.as_deref().is_some_and(|p| p == Path::new(&l.dir))
+                    || as_path
+                        .as_deref()
+                        .is_some_and(|p| crate::platform::same_path(p, Path::new(&l.dir)))
             })
             .map(|(i, _)| i)
             .collect()

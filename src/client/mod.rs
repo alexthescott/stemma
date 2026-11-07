@@ -16,7 +16,7 @@ use host::{check_transport, parse_server_url, ServerUrl};
 use http::{enc, Http};
 use serde_json::json;
 use std::error::Error;
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::path::Path;
 
 type CliResult = Result<(), Box<dyn Error>>;
@@ -58,9 +58,7 @@ pub(crate) fn default_device_name() -> String {
 fn read_line_prompt(prompt: &str) -> Result<String, Box<dyn Error>> {
     eprint!("{prompt}");
     std::io::stderr().flush()?;
-    let mut line = String::new();
-    std::io::stdin().lock().read_line(&mut line)?;
-    Ok(line.trim().to_owned())
+    Ok(crate::platform::read_stdin_line()?.trim().to_owned())
 }
 
 /// Picks the stored server a command refers to: the one named, or the only one there is.
@@ -107,9 +105,7 @@ pub fn login(req: LoginRequest, dir: &Path) -> CliResult {
         return Err("no name given".into());
     }
     let password = if req.password_stdin {
-        let mut line = String::new();
-        std::io::stdin().lock().read_line(&mut line)?;
-        line.trim_end_matches(['\r', '\n']).to_owned()
+        crate::platform::read_stdin_line()?
     } else {
         rpassword::prompt_password(format!("Password for {user}: "))?
     };
@@ -283,7 +279,7 @@ fn not_signed_in_hint(server: &ServerUrl) -> String {
 pub fn link(req: LinkRequest, dir: &Path) -> CliResult {
     let creds = creds::load(dir)?;
     let (server, entry) = pick_server(&creds, req.server.as_deref())?;
-    let folder = std::fs::canonicalize(&req.dir)
+    let folder = crate::platform::canonicalize(&req.dir)
         .map_err(|e| format!("cannot use {}: {e}", req.dir.display()))?;
     if !folder.is_dir() {
         return Err(format!("{} is not a folder", folder.display()).into());
@@ -389,10 +385,20 @@ pub fn unlink(target: &str, dir: &Path) -> CliResult {
             .into());
         }
     }
+    // A sync of this folder (usually `stemma watch`) holds its lock; unlinking under it would
+    // leave the lock and cache files behind (Windows refuses to delete a locked file).
+    let id = links::link_id(&all.links[hits[0]].dir);
+    let lock = sync::lock_link(dir, &id).map_err(|e| match e {
+        error::ClientError::Refused(_) => {
+            "this folder is being synced right now (is `stemma watch` running?); stop it, then unlink"
+                .to_owned()
+        }
+        other => other.to_string(),
+    })?;
     let gone = all.links.remove(hits[0]);
     links::save(dir, &all)?;
-    let id = links::link_id(&gone.dir);
     let _ = std::fs::remove_file(dir.join(format!("cache-{id}.json")));
+    drop(lock);
     let _ = std::fs::remove_file(dir.join(format!("link-{id}.lock")));
     println!(
         "Unlinked {}. Nothing was deleted: the folder and everything already on the server stay as they are.",

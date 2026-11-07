@@ -4,7 +4,12 @@
 * Upload progress that survives a page reload; per-file retry in the upload dialog.
 * Record empty directories when ingesting a folder or syncing (the manifest has `dirs` now, and the web UI uses it; `stemma snapshot`, the sync client and `sync --down` still skip them).
 * An option to *store with a mapped name* for Windows-invalid names instead of rejecting the folder (needs a format decision).
-* Windows long-path (`\\?\`) handling in ingest and checkout.
+* Windows: a `stemma agent` that runs every link's watch loop plus status for a future tray, with a
+  single-instance guard (named mutex) and a named pipe for "sync now" / "pause" (BUILD_PLAN I2).
+* Windows: the hash cache (`cache-*.json`) lives with the credentials in `%APPDATA%\stemma` (roaming);
+  moving it to `%LOCALAPPDATA%` only matters for roaming profiles.
+* Windows: the service runs only while the user is logged on (no stored password). A Task Scheduler
+  "at startup" variant for a headless host is BUILD_PLAN I6.
 * Per-DAW "collect all and save" helpers and path-rewrite adapters (CLAUDE.md §9).
 * Debounced file-watcher auto-snapshots.
 * Signed snapshots (ed25519) and Phase 2 sync over Tailscale/iroh.

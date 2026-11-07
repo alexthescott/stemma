@@ -151,12 +151,15 @@ fn private_file(path: &Path) -> std::io::Result<fs::File> {
         .open(path)
 }
 
+/// Windows: created, then locked to its owner before the key is written into it.
 #[cfg(not(unix))]
 fn private_file(path: &Path) -> std::io::Result<fs::File> {
-    fs::OpenOptions::new()
+    let f = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(path)
+        .open(path)?;
+    crate::platform::restrict_to_owner(path)?;
+    Ok(f)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

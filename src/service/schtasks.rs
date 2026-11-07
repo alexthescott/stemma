@@ -1,0 +1,582 @@
+//! `stemma service` on Windows: a per-user Task Scheduler task that starts at log on.
+//!
+//! Task Scheduler's "restart on failure" only covers a task that cannot *start*, not a program
+//! that exits with an error, so it cannot do what launchd's KeepAlive does (bring the server back
+//! once the USB drive is plugged in again). The task therefore runs `stemma service run`, a small
+//! supervisor in this binary that keeps the agent running, writes its log, keeps the PC awake
+//! while serving, and ties the agent to itself so ending the task ends the agent too.
+//!
+//! Why a task and not a Windows Service: a service runs outside the user's session, so it cannot
+//! see the user's drive letters, mapped drives or credentials (BUILD_PLAN Part I2).
+//!
+//! The task XML and the command-line quoting are plain functions, tested everywhere. Only the
+//! calls to `schtasks.exe` and the process handling are Windows-specific.
+
+use super::{Kind, Res, Spec, State};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+/// Task Scheduler folder that holds Stemma's tasks.
+pub const FOLDER: &str = "Stemma";
+
+/// How long the supervisor waits before restarting an agent that stopped (launchd's
+/// ThrottleInterval in the macOS agent).
+pub const RESTART_PAUSE: Duration = Duration::from_secs(30);
+
+pub fn task_name(kind: Kind) -> String {
+    format!(r"\{FOLDER}\{}", kind.name())
+}
+
+fn xml(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Quotes one argument the way the Microsoft C runtime (and Rust's `std::env::args`) splits a
+/// command line: quotes when needed, backslashes doubled only before a quote.
+pub fn quote_arg(a: &str) -> String {
+    if !a.is_empty() && !a.contains([' ', '\t', '"']) {
+        return a.to_owned();
+    }
+    let mut out = String::from('"');
+    let mut slashes = 0usize;
+    for c in a.chars() {
+        match c {
+            '\\' => slashes += 1,
+            '"' => {
+                out.extend(std::iter::repeat_n('\\', slashes * 2 + 1));
+                out.push('"');
+                slashes = 0;
+            }
+            _ => {
+                out.extend(std::iter::repeat_n('\\', slashes));
+                out.push(c);
+                slashes = 0;
+            }
+        }
+    }
+    out.extend(std::iter::repeat_n('\\', slashes * 2));
+    out.push('"');
+    out
+}
+
+/// The supervisor's arguments: `service run <kind> [--keep-awake] --log <file> -- <agent args>`.
+pub fn supervisor_args(spec: &Spec) -> Vec<String> {
+    let mut args = vec!["service".into(), "run".into(), spec.kind.name().into()];
+    if spec.caffeinate {
+        args.push("--keep-awake".into());
+    }
+    args.extend(["--log".into(), spec.log.clone(), "--".into()]);
+    args.extend(spec.args.iter().cloned());
+    args
+}
+
+/// The Task Scheduler definition for `spec`, for `user` (`DOMAIN\name`).
+///
+/// It runs through `conhost.exe --headless` so no console window opens at log on. No password is
+/// stored (`InteractiveToken`: it runs only while the user is logged on), it never times out, it
+/// runs on battery, and a second start while one is running is ignored.
+pub fn task_xml(spec: &Spec, user: &str) -> String {
+    let mut argv = vec!["--headless".to_owned(), quote_arg(&spec.exe)];
+    argv.extend(supervisor_args(spec).iter().map(|a| quote_arg(a)));
+    let workdir = Path::new(&spec.exe)
+        .parent()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Stemma {name} (installed by `stemma service install {name}`)</Description>
+    <URI>{uri}</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>{user}</UserId>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>{user}</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+    <RestartOnFailure>
+      <Interval>PT1M</Interval>
+      <Count>999</Count>
+    </RestartOnFailure>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>conhost.exe</Command>
+      <Arguments>{args}</Arguments>
+      <WorkingDirectory>{workdir}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"#,
+        name = spec.kind.name(),
+        uri = xml(&task_name(spec.kind)),
+        user = xml(user),
+        args = xml(&argv.join(" ")),
+        workdir = xml(&workdir),
+    )
+}
+
+/// The account tasks are registered for: `%USERDOMAIN%\%USERNAME%`.
+pub fn current_user() -> Res<String> {
+    let name = std::env::var("USERNAME").map_err(|_| "USERNAME is not set")?;
+    Ok(match std::env::var("USERDOMAIN") {
+        Ok(d) if !d.is_empty() => format!(r"{d}\{name}"),
+        _ => name,
+    })
+}
+
+/// Where the supervisor records its process id, so `service status` can tell running from not.
+pub fn pid_path(log: &Path, kind: Kind) -> PathBuf {
+    log.with_file_name(format!("stemma-{}.pid", kind.name()))
+}
+
+fn schtasks(args: &[&str]) -> Res<std::process::Output> {
+    if !cfg!(windows) {
+        return Err("Task Scheduler is Windows only".into());
+    }
+    Ok(Command::new("schtasks.exe").args(args).output()?)
+}
+
+fn check(out: std::process::Output, what: &str) -> Res<()> {
+    if out.status.success() {
+        return Ok(());
+    }
+    let mut msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+    if msg.is_empty() {
+        msg = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    }
+    Err(format!("{what} failed: {msg}").into())
+}
+
+/// UTF-16 LE with a byte-order mark: the encoding `schtasks /Create /XML` reads reliably.
+fn utf16_file(text: &str) -> Vec<u8> {
+    let mut bytes = vec![0xFF, 0xFE];
+    for u in text.encode_utf16() {
+        bytes.extend(u.to_le_bytes());
+    }
+    bytes
+}
+
+/// Registers (or replaces) the task and, with `start_now`, (re)starts it. Returns the task name.
+pub fn install(spec: &Spec, start_now: bool) -> Res<String> {
+    let name = task_name(spec.kind);
+    if let Some(dir) = Path::new(&spec.log).parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let staged = std::env::temp_dir().join(format!(
+        "stemma-task-{}-{}.xml",
+        spec.kind.name(),
+        std::process::id()
+    ));
+    std::fs::write(&staged, utf16_file(&task_xml(spec, &current_user()?)))?;
+    // Replacing a running task: stop the old one first so the new definition is what runs.
+    if exists(spec.kind) {
+        let _ = schtasks(&["/End", "/TN", &name]);
+        wait_stopped(spec.kind)?;
+    }
+    let created = schtasks(&[
+        "/Create",
+        "/TN",
+        &name,
+        "/XML",
+        &staged.to_string_lossy(),
+        "/F",
+    ]);
+    let _ = std::fs::remove_file(&staged);
+    check(created?, "registering the task")?;
+    if start_now {
+        // The old supervisor may take a moment to exit and release the store's lock; the new
+        // one simply retries until it can (see `run`).
+        check(schtasks(&["/Run", "/TN", &name])?, "starting the task")?;
+    }
+    Ok(name)
+}
+
+/// Stops and removes the task. Returns false if it was not installed.
+pub fn uninstall(kind: Kind) -> Res<bool> {
+    let name = task_name(kind);
+    if !exists(kind) {
+        return Ok(false);
+    }
+    let _ = schtasks(&["/End", "/TN", &name]);
+    check(
+        schtasks(&["/Delete", "/TN", &name, "/F"])?,
+        "removing the task",
+    )?;
+    wait_stopped(kind)?;
+    Ok(true)
+}
+
+/// Waits (up to 10 s) for the supervisor recorded in the pid file to exit, so a caller that
+/// says "stopped" is telling the truth and the store's lock is free again.
+fn wait_stopped(kind: Kind) -> Res<()> {
+    let log = super::log_path(&super::home_dir()?, kind);
+    let Some(pid) = std::fs::read_to_string(pid_path(&log, kind))
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+    else {
+        return Ok(());
+    };
+    for _ in 0..50 {
+        if !imp::alive(pid) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Err(format!("the task was ended but stemma (pid {pid}) is still running").into())
+}
+
+fn exists(kind: Kind) -> bool {
+    schtasks(&["/Query", "/TN", &task_name(kind)]).is_ok_and(|o| o.status.success())
+}
+
+pub fn state(kind: Kind, log: &Path) -> State {
+    if !exists(kind) {
+        return State::NotInstalled;
+    }
+    let pid = std::fs::read_to_string(pid_path(log, kind))
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok());
+    match pid {
+        Some(p) if imp::alive(p) => State::Running(Some(p)),
+        _ => State::Installed,
+    }
+}
+
+/// Logs over this size are moved to `<name>.old` when the supervisor starts.
+const LOG_ROTATE_BYTES: u64 = 10 << 20;
+
+fn open_log(log: &Path) -> std::io::Result<std::fs::File> {
+    if let Some(dir) = log.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    if std::fs::metadata(log).is_ok_and(|m| m.len() > LOG_ROTATE_BYTES) {
+        let _ = std::fs::rename(log, log.with_extension("log.old"));
+    }
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)
+}
+
+fn stamp() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// `stemma service run`: the supervisor the task starts. Runs `stemma <args>` and starts it
+/// again (after [`RESTART_PAUSE`]) whenever it stops, e.g. because the data drive is not
+/// plugged in yet. Never returns unless it cannot start at all.
+pub fn run(kind: Kind, keep_awake: bool, log: &Path, args: &[String]) -> Res<()> {
+    use std::io::Write;
+    let exe = std::env::current_exe()?;
+    let mut out = open_log(log)?;
+    std::fs::write(pid_path(log, kind), std::process::id().to_string())?;
+    if keep_awake {
+        imp::keep_awake();
+    }
+    let job = imp::Job::new()?;
+    // Ending the task (`schtasks /End`, uninstall, Task Scheduler at log off) kills only the
+    // task's own process, the headless conhost; it does not take us down with it. So leave when
+    // it goes: exiting closes the job, which stops the agent too.
+    imp::exit_with_parent();
+    loop {
+        writeln!(
+            out,
+            "[{}] supervisor: starting stemma {}",
+            stamp(),
+            args.join(" ")
+        )?;
+        let mut cmd = Command::new(&exe);
+        cmd.args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(out.try_clone()?)
+            .stderr(out.try_clone()?);
+        imp::no_window(&mut cmd);
+        match cmd.spawn() {
+            Ok(mut child) => {
+                job.add(&child);
+                let status = child.wait()?;
+                writeln!(
+                    out,
+                    "[{}] supervisor: stemma stopped ({status}); starting again in {}s",
+                    stamp(),
+                    RESTART_PAUSE.as_secs()
+                )?;
+            }
+            Err(e) => writeln!(out, "[{}] supervisor: cannot start stemma: {e}", stamp())?,
+        }
+        std::thread::sleep(RESTART_PAUSE);
+    }
+}
+
+#[cfg(windows)]
+mod imp {
+    use std::os::windows::io::AsRawHandle;
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    use windows_sys::Win32::System::Power::{
+        SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, WaitForSingleObject, CREATE_NO_WINDOW, INFINITE,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+    };
+
+    /// A job object that kills every process in it when the supervisor exits, so ending the
+    /// task (which kills the supervisor) also stops the server it started.
+    pub struct Job(HANDLE);
+
+    impl Job {
+        pub fn new() -> std::io::Result<Self> {
+            // SAFETY: plain Win32 calls; the handle is owned by `Job` and closed in Drop.
+            unsafe {
+                let h = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if h.is_null() {
+                    return Err(std::io::Error::last_os_error());
+                }
+                let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                let ok = SetInformationJobObject(
+                    h,
+                    JobObjectExtendedLimitInformation,
+                    (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                );
+                if ok == 0 {
+                    let e = std::io::Error::last_os_error();
+                    CloseHandle(h);
+                    return Err(e);
+                }
+                Ok(Job(h))
+            }
+        }
+
+        pub fn add(&self, child: &std::process::Child) {
+            // SAFETY: both handles are valid for the duration of the call.
+            unsafe {
+                AssignProcessToJobObject(self.0, child.as_raw_handle() as HANDLE);
+            }
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            // SAFETY: the handle came from CreateJobObjectW and is closed once.
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+
+    pub fn no_window(cmd: &mut std::process::Command) {
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    /// Keeps the PC from sleeping while this process runs (the Windows `caffeinate -s`).
+    pub fn keep_awake() {
+        // SAFETY: no pointers involved.
+        unsafe {
+            SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+        }
+    }
+
+    /// Exits this process when its parent exits (see `run`). The handle is opened once and
+    /// kept, so a recycled process id can't fool it.
+    pub fn exit_with_parent() {
+        let Some(parent) = parent_pid() else { return };
+        // SAFETY: the handle is checked before use and lives for the rest of the process.
+        let h = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, parent) };
+        if h.is_null() {
+            return;
+        }
+        let h = h as usize; // a plain handle value is fine to move to the thread
+        std::thread::spawn(move || {
+            // SAFETY: waits on the handle opened above, which is never closed.
+            unsafe { WaitForSingleObject(h as HANDLE, INFINITE) };
+            std::process::exit(0);
+        });
+    }
+
+    fn parent_pid() -> Option<u32> {
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        };
+        let me = std::process::id();
+        // SAFETY: the snapshot handle is closed before returning; `e` is sized as required.
+        unsafe {
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snap.is_null() || snap == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
+                return None;
+            }
+            let mut e: PROCESSENTRY32W = std::mem::zeroed();
+            e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut found = None;
+            let mut ok = Process32FirstW(snap, &mut e);
+            while ok != 0 {
+                if e.th32ProcessID == me {
+                    found = Some(e.th32ParentProcessID);
+                    break;
+                }
+                ok = Process32NextW(snap, &mut e);
+            }
+            CloseHandle(snap);
+            found
+        }
+    }
+
+    pub fn alive(pid: u32) -> bool {
+        const STILL_ACTIVE: u32 = 259;
+        // SAFETY: the handle is checked and closed; `code` outlives the call.
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() {
+                return false;
+            }
+            let mut code = 0u32;
+            let ok = GetExitCodeProcess(h, &mut code);
+            CloseHandle(h);
+            ok != 0 && code == STILL_ACTIVE
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod imp {
+    pub struct Job;
+    impl Job {
+        pub fn new() -> std::io::Result<Self> {
+            Ok(Job)
+        }
+        pub fn add(&self, _child: &std::process::Child) {}
+    }
+    pub fn no_window(_cmd: &mut std::process::Command) {}
+    pub fn exit_with_parent() {}
+    pub fn keep_awake() {}
+    pub fn alive(_pid: u32) -> bool {
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(kind: Kind) -> Spec {
+        Spec {
+            kind,
+            exe: r"C:\Program Files\Stemma & Co\stemma.exe".into(),
+            args: vec![
+                "--data-dir".into(),
+                r"E:\My <Drive>\stemma".into(),
+                "serve".into(),
+            ],
+            caffeinate: true,
+            log: r"C:\Users\a\AppData\Local\stemma\logs\stemma-serve.log".into(),
+        }
+    }
+
+    #[test]
+    fn arguments_are_quoted_like_the_c_runtime_splits_them() {
+        assert_eq!(quote_arg("serve"), "serve");
+        assert_eq!(quote_arg(""), r#""""#);
+        assert_eq!(quote_arg(r"C:\My Music\x"), r#""C:\My Music\x""#);
+        assert_eq!(quote_arg(r"C:\My Music\"), r#""C:\My Music\\""#);
+        assert_eq!(quote_arg(r#"say "hi""#), r#""say \"hi\"""#);
+        assert_eq!(quote_arg(r#"a\"b c"#), r#""a\\\"b c""#);
+    }
+
+    #[test]
+    fn task_runs_the_supervisor_hidden_with_escaped_arguments() {
+        let x = task_xml(&spec(Kind::Serve), r"PC\alex");
+        assert!(x.contains(r"<URI>\Stemma\serve</URI>"));
+        assert!(x.contains("<Command>conhost.exe</Command>"));
+        assert!(x.contains(
+            r#"<Arguments>--headless &quot;C:\Program Files\Stemma &amp; Co\stemma.exe&quot; service run serve --keep-awake --log"#
+        ));
+        assert!(
+            x.contains(r#"-- --data-dir &quot;E:\My &lt;Drive&gt;\stemma&quot; serve</Arguments>"#)
+        );
+        assert!(
+            x.contains(r"<WorkingDirectory>C:\Program Files\Stemma &amp; Co</WorkingDirectory>")
+        );
+        assert!(x.contains(r"<UserId>PC\alex</UserId>"));
+        assert!(x.contains("<LogonType>InteractiveToken</LogonType>"));
+        assert!(x.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
+        assert!(x.contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"));
+    }
+
+    #[test]
+    fn keep_awake_only_when_asked() {
+        let mut s = spec(Kind::Watch);
+        s.caffeinate = false;
+        assert!(!supervisor_args(&s).contains(&"--keep-awake".to_owned()));
+        assert_eq!(&supervisor_args(&s)[..3], ["service", "run", "watch"]);
+    }
+
+    #[test]
+    fn the_task_file_is_utf16_with_a_bom() {
+        let b = utf16_file("<a/>");
+        assert_eq!(&b[..2], &[0xFF, 0xFE]);
+        assert_eq!(b.len(), 2 + 4 * 2);
+    }
+
+    /// Really registers, starts, queries and removes a task. Run by hand on Windows:
+    /// `cargo test -- --ignored scheduler_round_trip`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn scheduler_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("stemma-watch.log");
+        let s = Spec {
+            kind: Kind::Watch,
+            exe: std::env::current_exe().unwrap().display().to_string(),
+            args: vec!["--help".into()],
+            caffeinate: false,
+            log: log.display().to_string(),
+        };
+        install(&s, false).unwrap();
+        assert_eq!(state(Kind::Watch, &log), State::Installed);
+        assert!(uninstall(Kind::Watch).unwrap());
+        assert!(!uninstall(Kind::Watch).unwrap());
+        assert_eq!(state(Kind::Watch, &log), State::NotInstalled);
+    }
+}

@@ -72,7 +72,7 @@ fn resolve(p: &Path) -> io::Result<PathBuf> {
     let mut tail = Vec::new();
     let mut cur = p.to_owned();
     loop {
-        match fs::canonicalize(&cur) {
+        match crate::platform::canonicalize(&cur) {
             Ok(mut real) => {
                 real.extend(tail.iter().rev());
                 return Ok(real);
@@ -137,11 +137,9 @@ fn copy_atomic(
     if let Some(dir) = to.parent() {
         fs::create_dir_all(dir)?;
     }
-    // Windows will not rename over an existing file.
-    if cfg!(windows) {
-        let _ = fs::remove_file(to);
-    }
-    fs::rename(&staged, to)?;
+    // Rust's rename replaces an existing file on Windows too (MoveFileEx REPLACE_EXISTING), so
+    // the old copy stays in place until the new one lands. Retry briefly if a scanner has it open.
+    crate::platform::retry_in_use(|| fs::rename(&staged, to))?;
     if let Some(dir) = to.parent() {
         fsync_dir(dir);
     }
@@ -163,9 +161,11 @@ pub fn backup(
     opts: &BackupOptions,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<BackupReport, RepoError> {
-    let src_real = fs::canonicalize(src.root()).map_err(io_err)?;
+    let src_real = crate::platform::canonicalize(src.root()).map_err(io_err)?;
     let dest_real = resolve(dest).map_err(io_err)?;
-    if dest_real.starts_with(&src_real) || src_real.starts_with(&dest_real) {
+    if crate::platform::path_within(&dest_real, &src_real)
+        || crate::platform::path_within(&src_real, &dest_real)
+    {
         return Err(invalid(format!(
             "the backup folder {} and the store {} must be separate folders (neither inside the other)",
             dest.display(),
@@ -211,7 +211,10 @@ pub fn backup(
         let conn = crate::db::open(&src.db_path())?;
         conn.execute("VACUUM INTO ?1", [new_db.to_string_lossy().as_ref()])?;
     }
-    File::open(&new_db)
+    // Opened for writing: Windows refuses to flush a file opened read-only.
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&new_db)
         .and_then(|f| f.sync_all())
         .map_err(io_err)?;
 
@@ -287,10 +290,18 @@ pub fn backup(
     for ext in ["-wal", "-shm"] {
         let _ = fs::remove_file(dest_real.join(format!("meta.db{ext}")));
     }
-    if cfg!(windows) {
-        let _ = fs::remove_file(&final_db);
-    }
-    fs::rename(&new_db, &final_db).map_err(io_err)?;
+    // Replaces the old database in one step on every OS (see copy_atomic).
+    crate::platform::retry_in_use(|| fs::rename(&new_db, &final_db)).map_err(|e| {
+        if crate::platform::is_in_use(&e) {
+            invalid(format!(
+                "cannot replace {}: it is open in another program (a `stemma serve` or `verify` on \
+                 the backup folder?). Stop that and run the backup again; everything else is copied.",
+                final_db.display()
+            ))
+        } else {
+            io_err(e)
+        }
+    })?;
     fsync_dir(&dest_real);
 
     // 5. Mirror mode: drop what the store no longer has.
@@ -369,6 +380,8 @@ mod tests {
             fs::read(dd.root().join("node.key")).unwrap()
         );
 
+        // Close the copy first: Windows cannot replace a database another process has open.
+        drop(brepo);
         // Nothing changed: nothing copied. One new file: only its objects are copied.
         let r2 = run(&dd, &dest, &BackupOptions::default()).unwrap();
         assert_eq!((r2.copied, r2.copied_bytes), (0, 0));

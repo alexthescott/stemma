@@ -12,6 +12,8 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+pub mod schtasks;
+
 type Res<T> = Result<T, Box<dyn Error>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
@@ -115,18 +117,29 @@ pub fn plist_path(home: &Path, kind: Kind) -> PathBuf {
         .join(format!("{}.plist", kind.label()))
 }
 
+/// The agent's log: `~/Library/Logs` on macOS, `%LOCALAPPDATA%\stemma\logs` on Windows.
 pub fn log_path(home: &Path, kind: Kind) -> PathBuf {
-    home.join("Library/Logs")
-        .join(format!("stemma-{}.log", kind.name()))
+    let dir = if cfg!(windows) {
+        crate::platform::log_dir().unwrap_or_else(|| home.join("AppData/Local/stemma/logs"))
+    } else {
+        home.join("Library/Logs")
+    };
+    dir.join(format!("stemma-{}.log", kind.name()))
 }
 
+/// `$HOME`, else `%USERPROFILE%` (Windows sets only the latter).
 pub fn home_dir() -> Res<PathBuf> {
-    std::env::var_os("HOME")
+    ["HOME", "USERPROFILE"]
+        .iter()
+        .find_map(|k| std::env::var_os(k).filter(|v| !v.is_empty()))
         .map(PathBuf::from)
-        .ok_or_else(|| "HOME is not set".into())
+        .ok_or_else(|| "neither HOME nor USERPROFILE is set".into())
 }
 
 fn uid() -> Res<String> {
+    if !cfg!(target_os = "macos") {
+        return Err("launchd is macOS only".into());
+    }
     let out = Command::new("/usr/bin/id").arg("-u").output()?;
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
@@ -306,7 +319,12 @@ mod tests {
     fn install_writes_atomically_and_replaces_then_uninstall_removes() {
         let home = tempfile::tempdir().unwrap();
         let mut s = spec(Kind::Serve);
-        s.log = log_path(home.path(), Kind::Serve).display().to_string();
+        // Inside the temp home: on Windows log_path() is the real %LOCALAPPDATA%.
+        s.log = home
+            .path()
+            .join("Library/Logs/stemma-serve.log")
+            .display()
+            .to_string();
         let path = install(&s, home.path(), Launchctl::Skip).unwrap();
         assert_eq!(path, plist_path(home.path(), Kind::Serve));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), plist(&s));

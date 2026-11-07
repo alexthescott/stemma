@@ -46,6 +46,46 @@ launchd retries every 30 seconds until it is. Logs: `~/Library/Logs/stemma-serve
   from `target/`, which `cargo clean` removes. macOS may ask once whether `stemma` may use the removable volume.
 * The same command installs `watch` (folder sync on a laptop) and `tray` (the menu-bar icon).
 
+## 1b. At home (Windows 11)
+
+```powershell
+stemma init --data-dir E:\stemma                          # once; sets the admin password
+stemma --data-dir E:\stemma serve
+```
+
+* Format the drive **NTFS**. exFAT/FAT have no reliable crash behaviour (and no hard links, which
+  `sync --down` uses to never overwrite a file that appears mid-download).
+* USB drive letters can change between plug-ins. Give the drive a fixed letter in *Disk Management*
+  (*Change Drive Letter and Paths*), or mount it as a folder (for example `C:\Drives\Music`), and point
+  `--data-dir` there. If the letter is missing the server refuses to start rather than create an empty store.
+* Bind `0.0.0.0` on Windows only if you mean it: Defender Firewall then asks which networks to allow.
+  Allow *Private* only, and check your home Wi-Fi is marked Private; allowing *Public* would expose the
+  server on any café network the PC joins. Prefer Tailscale (section 2).
+* ffmpeg: `winget install Gyan.FFmpeg`. Stemma also looks in winget, scoop and Chocolatey folders, so a
+  server started at log on finds it even before `PATH` has been refreshed.
+
+### Start at log on (Task Scheduler)
+
+```powershell
+stemma --data-dir E:\stemma service install serve        # add --bind/--allow-remote as above; --print shows the task
+stemma service status
+stemma service uninstall serve
+```
+
+This registers a per-user Task Scheduler task `\Stemma\serve` (no administrator rights, no stored
+password) that starts at log on, hidden. It runs `stemma service run`, a small supervisor that:
+
+* restarts the server 30 seconds after it stops, so a drive that is plugged in late, or a crash, heals by
+  itself (Task Scheduler's own "restart on failure" does not cover a program that exits with an error);
+* keeps the PC from sleeping while it runs (`--no-caffeinate` turns that off; the screen may still sleep);
+* writes the log to `%LOCALAPPDATA%\stemma\logs\stemma-serve.log` (moved to `.old` past 10 MB);
+* stops the server with it when the task is ended (`schtasks /End`, `service uninstall`, or log off).
+
+It runs only while you are logged on: a user task cannot see a drive letter or credentials otherwise.
+To serve after a restart, have Windows sign in automatically (or stay signed in and lock the screen).
+`service install watch` does the same for folder sync. Run `service install` from the binary you mean to
+keep (for example `%LOCALAPPDATA%\Programs\stemma\stemma.exe`), not from `target\`.
+
 ## 2. Friends without opening ports: Tailscale
 
 Tailscale puts your devices on a private network (a "tailnet"). Your phone can then reach the Mac Mini

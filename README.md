@@ -235,7 +235,7 @@ stemma unlink MYMusic                                              # stop syncin
 
 ```sh
 stemma watch                 # leave it running; Ctrl-C stops it
-stemma service install watch # start it at login (macOS launch agent); `--print` shows it first
+stemma service install watch # start it at login (macOS launch agent / Windows scheduled task); `--print` shows it first
 ```
 
 Nothing is automatic unless you start `stemma watch`. It syncs a folder once it has been **quiet for 30 seconds**
@@ -262,10 +262,39 @@ TODO.
 
 ### Setup on Windows
 
-Not supported yet. The planned Windows 11 app (agent that starts at login, tray icon, toast notifications,
-Explorer integration and optional Files On-Demand, all on top of the same CLI) is designed in
-`docs/BUILD_PLAN.md`, Part I. Until then the CLI can be built with `cargo build --release`, but sync on
-Windows is untested.
+The CLI, the server, the web UI, folder sync and `stemma service` work on Windows 11 (built and tested
+with MSVC; the tray is macOS only for now).
+
+1. **Install the tools** (one administrator prompt, for the C++ build tools):
+   ```powershell
+   winget install -e --id Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+   winget install -e --id Rustlang.Rustup
+   winget install -e --id Gyan.FFmpeg      # optional, only for previews on a server
+   ```
+   Open a new terminal afterwards so `cargo` and `ffmpeg` are on `PATH`.
+2. **Build:** `cargo build --release` (or `.\stemma.ps1 build`). The binary is `target\release\stemma.exe`; copy it
+   somewhere stable such as `%LOCALAPPDATA%\Programs\stemma` and add that folder to your `PATH`.
+3. **Sign in:** `stemma login http://<server>:9000 --user <name> --device "<this PC>"`. On Windows the token goes into
+   **Credential Manager** (look for `stemma:<server>`); `%APPDATA%\stemma\credentials.toml` keeps only the user name,
+   device and expiry, and is readable by your account alone.
+4. **Link and sync a folder:** `stemma link <project> --dir <folder> --create`, then `stemma sync`.
+5. **Optional:** `stemma watch`, or `stemma service install watch` to start it at every log on (Task Scheduler).
+
+Windows specifics:
+
+* **Smart App Control** (Windows 11, *Windows Security > App & browser control*) may refuse to run a `stemma.exe`
+  you just built ("An Application Control policy has blocked this file"), because it is unsigned and new to
+  Microsoft's reputation service. It decides per build, so one build can run and the next be blocked; `cargo test`
+  then fails to start the test binaries. Either develop on a machine with Smart App Control off (a Windows security
+  choice only you should make), or keep a release build that runs and install from that.
+* `stemma.ps1` is the PowerShell twin of `stemma.sh` (`.\stemma.ps1 start`, `stop`, `status`, `logs`, ...).
+* Passwords piped from PowerShell (`'...' | stemma init --password-stdin`) work: PowerShell adds an invisible
+  byte-order mark, which Stemma strips.
+* A file open in another program (a DAW playing a sample) can't be replaced on Windows. `sync --down` retries for a
+  few seconds, then stops with a message naming the file; nothing is half-written, and running it again finishes.
+* Folder paths match without regard to case (`C:\Music` is `c:\music`). Long paths (over 260 characters) work
+  without changing any Windows setting. Symlinks and junctions are skipped with a warning, never followed.
+* Running a server on Windows (NTFS, fixed drive letters, start at log on): see `docs/hosting.md`, section 1b.
 
 ## Checking sync state: `stemma status` and the menu-bar tray
 
@@ -279,7 +308,7 @@ stemma service install tray   # open the tray at login
 
 The tray only shows what `stemma status --json --remote` reports (checked every minute) and runs `stemma sync`
 for "Sync now". It notifies only for a conflict (changed here and on the server), an error, or a missing server
-drive. Windows and Linux are not supported yet.
+drive. The tray is not available on Windows or Linux yet (`stemma status` is).
 
 ## Pairing nodes and pulling from a friend
 
@@ -324,7 +353,8 @@ caffeinate -s stemma serve          # keep a Mac Mini awake while serving
 ## Known limits
 
 * DAW projects that reference samples by absolute path will not relink on another machine (see CLAUDE.md §9).
-* Windows paths longer than 260 characters are untested.
+* On Windows the executable bit doesn't exist: a file keeps the bit it had in the previous version while its
+  content is unchanged, and new files are saved as not executable.
 * Empty folders are not recorded (in snapshots, uploads or folder sync).
 * `stemma sync --down` follows the folder's own line only, and restarts a file from the start after a dropped connection.
 * No comments or public share links yet.

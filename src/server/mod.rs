@@ -546,7 +546,7 @@ pub async fn serve(
         router(state).into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
+        crate::platform::shutdown_signal().await;
         println!("shutting down");
     })
     .await?;

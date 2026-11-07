@@ -24,14 +24,51 @@ fn works(path: &Path) -> bool {
         .is_ok_and(|s| s.success())
 }
 
+/// Where Windows package managers put ffmpeg: winget's links folder and its per-package folder
+/// (`Gyan.FFmpeg*\ffmpeg-*\bin`, used when it installs without admin rights), scoop and
+/// Chocolatey shims.
+fn windows_dirs() -> Vec<PathBuf> {
+    let var = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let mut dirs = Vec::new();
+    if let Some(local) = var("LOCALAPPDATA") {
+        let winget = local.join("Microsoft").join("WinGet");
+        dirs.push(winget.join("Links"));
+        let packages = winget.join("Packages");
+        for pkg in std::fs::read_dir(&packages).into_iter().flatten().flatten() {
+            if !pkg.file_name().to_string_lossy().contains("FFmpeg") {
+                continue;
+            }
+            for build in std::fs::read_dir(pkg.path())
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                dirs.push(build.path().join("bin"));
+            }
+        }
+    }
+    if let Some(home) = var("USERPROFILE") {
+        dirs.push(home.join("scoop").join("shims"));
+    }
+    if let Some(data) = var("ProgramData") {
+        dirs.push(data.join("chocolatey").join("bin"));
+    }
+    dirs
+}
+
 fn find(name: &str) -> Option<PathBuf> {
     let plain = PathBuf::from(name);
     if works(&plain) {
         return Some(plain);
     }
-    FALLBACK_DIRS
-        .iter()
-        .map(|d| Path::new(d).join(name))
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    let dirs: Vec<PathBuf> = if cfg!(windows) {
+        windows_dirs()
+    } else {
+        FALLBACK_DIRS.iter().map(PathBuf::from).collect()
+    };
+    dirs.iter()
+        .map(|d| d.join(&file))
         .find(|p| p.is_file() && works(p))
 }
 

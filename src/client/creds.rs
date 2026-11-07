@@ -31,16 +31,9 @@ pub fn config_dir() -> ClientResult<PathBuf> {
     if let Some(d) = std::env::var_os(CLIENT_DIR_ENV).filter(|d| !d.is_empty()) {
         return Ok(PathBuf::from(d));
     }
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("APPDATA").map(PathBuf::from))
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .ok_or_else(|| {
-            ClientError::Local(
-                "cannot find a config directory (set HOME or STEMMA_CLIENT_DIR)".into(),
-            )
-        })?;
+    let base = crate::platform::config_base().ok_or_else(|| {
+        ClientError::Local("cannot find a config directory (set HOME or STEMMA_CLIENT_DIR)".into())
+    })?;
     Ok(base.join(crate::APP_NAME))
 }
 
@@ -57,8 +50,35 @@ pub fn load(dir: &Path) -> ClientResult<Credentials> {
         }
     };
     warn_if_shared(&path);
-    toml::from_str(&text)
-        .map_err(|e| ClientError::Local(format!("{} is not valid: {e}", path.display())))
+    let mut creds: Credentials = toml::from_str(&text)
+        .map_err(|e| ClientError::Local(format!("{} is not valid: {e}", path.display())))?;
+    if uses_vault(dir) {
+        for (server, entry) in &mut creds.servers {
+            if entry.token.is_empty() {
+                entry.token = vault::read(&vault_target(server)).unwrap_or_default();
+            }
+        }
+    }
+    Ok(creds)
+}
+
+/// Windows keeps sign-in tokens in Credential Manager (protected by the user's login with DPAPI)
+/// rather than in the file; the file keeps the rest (user, device, expiry) with an empty token.
+/// Only for the real config folder: a `STEMMA_CLIENT_DIR` or a test's temp folder always uses
+/// the file, so tests never touch the user's vault. `STEMMA_CREDS=file` turns it off.
+fn uses_vault(dir: &Path) -> bool {
+    if !cfg!(windows)
+        || std::env::var("STEMMA_CREDS").is_ok_and(|v| v == "file")
+        || std::env::var_os(CLIENT_DIR_ENV).is_some_and(|d| !d.is_empty())
+    {
+        return false;
+    }
+    crate::platform::config_base()
+        .is_some_and(|b| crate::platform::same_path(&b.join(crate::APP_NAME), dir))
+}
+
+fn vault_target(server: &str) -> String {
+    format!("{}:{server}", crate::APP_NAME)
 }
 
 #[cfg(unix)]
@@ -79,8 +99,100 @@ fn warn_if_shared(path: &Path) {
 fn warn_if_shared(_path: &Path) {}
 
 pub fn save(dir: &Path, creds: &Credentials) -> ClientResult<()> {
-    let text = toml::to_string_pretty(creds).map_err(|e| ClientError::Local(e.to_string()))?;
-    write_private(dir, FILE, &text)
+    if !uses_vault(dir) {
+        let text = toml::to_string_pretty(creds).map_err(|e| ClientError::Local(e.to_string()))?;
+        return write_private(dir, FILE, &text);
+    }
+    // Servers signed out of since the last save lose their stored token too.
+    let before: Vec<String> = std::fs::read_to_string(dir.join(FILE))
+        .ok()
+        .and_then(|t| toml::from_str::<Credentials>(&t).ok())
+        .map(|c| c.servers.into_keys().collect())
+        .unwrap_or_default();
+    let mut on_disk = Credentials::default();
+    for (server, entry) in &creds.servers {
+        vault::write(&vault_target(server), &entry.user, &entry.token).map_err(|e| {
+            ClientError::local("cannot store the sign-in in Windows Credential Manager", e)
+        })?;
+        let mut e = entry.clone();
+        e.token.clear();
+        on_disk.servers.insert(server.clone(), e);
+    }
+    let text = toml::to_string_pretty(&on_disk).map_err(|e| ClientError::Local(e.to_string()))?;
+    write_private(dir, FILE, &text)?;
+    for gone in before.iter().filter(|s| !creds.servers.contains_key(*s)) {
+        let _ = vault::delete(&vault_target(gone));
+    }
+    Ok(())
+}
+
+/// Generic credentials in Windows Credential Manager, named `stemma:<server>`.
+#[cfg(windows)]
+mod vault {
+    use crate::platform::win::wide;
+    use std::ffi::OsStr;
+    use windows_sys::Win32::Security::Credentials::{
+        CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE,
+        CRED_TYPE_GENERIC,
+    };
+
+    pub fn write(target: &str, user: &str, secret: &str) -> std::io::Result<()> {
+        let mut t = wide(OsStr::new(target));
+        let mut u = wide(OsStr::new(user));
+        let mut blob = secret.as_bytes().to_vec();
+        // SAFETY: CREDENTIALW is plain data; every pointer in it outlives the CredWriteW call.
+        unsafe {
+            let mut c: CREDENTIALW = std::mem::zeroed();
+            c.Type = CRED_TYPE_GENERIC;
+            c.TargetName = t.as_mut_ptr();
+            c.UserName = u.as_mut_ptr();
+            c.CredentialBlobSize = blob.len() as u32;
+            c.CredentialBlob = blob.as_mut_ptr();
+            c.Persist = CRED_PERSIST_LOCAL_MACHINE;
+            if CredWriteW(&c, 0) == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn read(target: &str) -> Option<String> {
+        let t = wide(OsStr::new(target));
+        // SAFETY: on success CredReadW hands back a buffer we copy from and then free once.
+        unsafe {
+            let mut p: *mut CREDENTIALW = std::ptr::null_mut();
+            if CredReadW(t.as_ptr(), CRED_TYPE_GENERIC, 0, &mut p) == 0 {
+                return None;
+            }
+            let c = &*p;
+            let bytes = std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize)
+                .to_vec();
+            CredFree(p as _);
+            String::from_utf8(bytes).ok()
+        }
+    }
+
+    pub fn delete(target: &str) -> std::io::Result<()> {
+        let t = wide(OsStr::new(target));
+        // SAFETY: `t` is a valid NUL-terminated wide string for the call.
+        if unsafe { CredDeleteW(t.as_ptr(), CRED_TYPE_GENERIC, 0) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+mod vault {
+    pub fn write(_: &str, _: &str, _: &str) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+    pub fn read(_: &str) -> Option<String> {
+        None
+    }
+    pub fn delete(_: &str) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Writes `dir/name` atomically (temp file, fsync, rename) with owner-only permissions.
@@ -107,9 +219,12 @@ fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
         .open(path)
 }
 
+/// Windows: created, then locked to its owner before anything is written into it.
 #[cfg(not(unix))]
 fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
-    std::fs::File::create(path)
+    let f = std::fs::File::create(path)?;
+    crate::platform::restrict_to_owner(path)?;
+    Ok(f)
 }
 
 #[cfg(unix)]
@@ -123,7 +238,12 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 
 #[cfg(not(unix))]
 fn create_private_dir(dir: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)
+    let existed = dir.is_dir();
+    std::fs::create_dir_all(dir)?;
+    if !existed {
+        crate::platform::restrict_to_owner(dir)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -189,6 +309,57 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    /// `icacls` lists one ACE per line; inherited ones end in `(I)`.
+    #[cfg(windows)]
+    fn aces(path: &Path) -> Vec<String> {
+        let out = std::process::Command::new("icacls")
+            .arg(path)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).replace(&*path.to_string_lossy(), "");
+        text.lines()
+            .map(str::trim)
+            .filter(|l| l.contains(":(") && !l.starts_with("Successfully"))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn secrets_are_only_readable_by_their_owner_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("stemma");
+        let mut c = Credentials::default();
+        c.servers
+            .insert("https://a.example".into(), entry("alex", "stm_secret"));
+        save(&cfg, &c).unwrap();
+        // Not the default vault folder, so the token stays in the file.
+        assert_eq!(load(&cfg).unwrap(), c);
+        for p in [cfg.join("credentials.toml"), cfg.clone()] {
+            let a = aces(&p);
+            assert_eq!(a.len(), 1, "exactly one entry, for the owner: {a:?}");
+            assert!(!a[0].contains("(I)"), "nothing inherited: {a:?}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn credential_manager_round_trip() {
+        let target = format!("stemma-test:{}", std::process::id());
+        vault::write(&target, "alex", "stm_vault").unwrap();
+        assert_eq!(vault::read(&target).as_deref(), Some("stm_vault"));
+        vault::write(&target, "alex", "stm_new").unwrap();
+        assert_eq!(vault::read(&target).as_deref(), Some("stm_new"));
+        vault::delete(&target).unwrap();
+        assert_eq!(vault::read(&target), None);
+    }
+
+    #[test]
+    fn test_folders_never_use_the_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!uses_vault(dir.path()));
     }
 
     #[test]

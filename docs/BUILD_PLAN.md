@@ -104,7 +104,8 @@ Greenfield repo (only `CLAUDE.md` exists, no git, no `cargo` installed; `ffmpeg`
 
 ### M10 — Hardening & docs
 - [x] `docs/architecture.md`, README (Tailscale/reverse-proxy note, Mac Mini ops from §13)
-- [ ] Windows/Linux CI green (repo is private; not verifiable from the build machine, check the Actions tab)
+- [ ] Windows/Linux CI green (repo is private; not verifiable from the build machine, check the Actions tab).
+      The full suite passes locally on Windows 11 (2026-11-06).
 - [x] >4 GB handling reviewed and tested (5 GiB streaming test; zip64 verified with a 10.4 GB zip). Windows long paths documented as untested (README, ideas.md)
 - [x] Full acceptance-test checklist (tests 1–8) confirmed passing
 - [x] Manual run-through on a real library (SCOTTY_MUSIC, 1,125 files / 10.4 GB): snapshot, dedup, forks, verify, checkout diff, Range, thumbnails, 30-min waveform, streamed zip
@@ -329,32 +330,42 @@ the engine. Every GUI piece is a thin view over it, exactly as the macOS tray is
 - **Per-user, no admin.** Installs under `%LOCALAPPDATA%`, runs as the user, never as a service account,
   so it sees the user's drives and credentials.
 
-### I1: CLI parity on Windows (do first, no GUI)
-- [ ] Config and state: `%APPDATA%\stemma` (credentials, links, journal), cache in `%LOCALAPPDATA%\stemma`
-      (the `directories` convention, not `~/.config`). Hash cache keyed by size + mtime must handle NTFS
-      mtime granularity and the "racily clean" guard.
-- [ ] Credentials in **Windows Credential Manager** (DPAPI) instead of `credentials.toml`; the file stays a
-      fallback with user-only ACLs (`icacls`).
-- [ ] Paths: `\\?\` long-path handling in scan, checkout and `sync --down` (listed in ideas.md); manifest paths
-      stay NFC and forward-slash, converted only at the filesystem edge. Names Windows cannot hold are
-      already rejected on every OS; a Windows device additionally refuses to *create* ones the server has.
-- [ ] Atomic replace: `MoveFileEx(REPLACE_EXISTING|WRITE_THROUGH)` in `sync --down`; the hard-link "refuse to
-      replace" step becomes `CreateHardLink` or create-new, then rename. Open-file sharing violations (a DAW holding
-      a file) retry with backoff and are reported, never forced.
-- [ ] Ctrl+C / console close handling so a sync aborts cleanly; ANSI colour via virtual terminal mode.
-- [ ] CI already builds on Windows; add the end-to-end sync tests (real server binary, two folders) to the
-      Windows job, and a Windows "case-insensitive FS" checkout test.
+### I1: CLI parity on Windows (do first, no GUI) — done 2026-11-06, built and tested on Windows 11 x64 (MSVC)
+- [x] Config and state in `%APPDATA%\stemma` (credentials, links, hash cache, journal); `src/platform.rs` holds the
+      OS edges (config/log dirs, user name, path simplify/compare, in-use retry, owner-only ACLs, BOM strip).
+      The hash cache stays beside the credentials (not `%LOCALAPPDATA%`; see ideas.md); the "racily clean" guard
+      is unchanged and its tests pass on NTFS. `config.toml`'s `data_dir` is found there too (was `HOME` only).
+- [x] Tokens in **Windows Credential Manager** (`stemma:<server>`, DPAPI) for the real config folder;
+      `credentials.toml` keeps user/device/expiry with an empty token. A `STEMMA_CLIENT_DIR` (and every test) uses
+      the file; `STEMMA_CREDS=file` forces it. The folder, `credentials.toml` and `node.key` get an owner-only,
+      non-inherited ACL (the `chmod 600/700` counterpart).
+- [x] Paths: Rust's std already adds `\\?\` to long paths, so no code was needed; a 460-character path round-trips
+      through snapshot and checkout with `LongPathsEnabled = 0`. `canonicalize` results drop the `\\?\` prefix
+      where safe, and linked folders match case-insensitively (`C:\Music` = `c:\music`).
+- [x] Atomic replace: std `rename` already replaces (MoveFileEx REPLACE_EXISTING); `install_new` keeps
+      `hard_link`. Sharing violations (a DAW holding a file) retry about 5 s, then stop with a message naming the
+      file; nothing is half-written, the verified download is kept and the rerun finishes.
+- [x] Ctrl+C plus console close / log off / shutdown end `serve` gracefully. No ANSI colour is emitted, so no
+      VT mode is needed.
+- [x] Windows twins of the Unix-only tests: junctions and symlinks skipped, reserved names and trailing dots
+      made through `\\?\` rejected, unpaired-surrogate names rejected, ACLs, Credential Manager, exec-bit carry-over.
+      All end-to-end suites (`tests/*.rs`, real server binary, two folders) pass on Windows.
+- [x] Bugs only Windows showed: flushing a read-only handle (backup), truncating an append-only handle (upload
+      rollback), a BOM from PowerShell pipes becoming part of the password, the exec bit flipping to false on
+      re-snapshot.
 
 ### I2: Agent that starts at login
 - [ ] `stemma agent`: one long-running per-user process that runs the existing watch loop for every link
       and writes status for the tray. Replaces running `watch` and `tray` as separate things on Windows;
       same code path as `stemma watch`, so the deletion guard, mid-sync abort and branch-never-overwrite apply.
-- [ ] `stemma service install|uninstall|status` mirrors the macOS command: registers the agent and tray as a
-      **Task Scheduler "At log on" task** (or the `HKCU\...\Run` key), restart on failure, hidden window. Not a
-      Windows Service: a service cannot see the user's mapped drives or per-user credentials.
-- [ ] The server (`stemma serve`) can run the same way for a Windows host, with the data dir on a drive that
-      may be missing; the existing "drive missing, refuse to start" rule applies. Sleep: `powercfg` guidance
-      (or `SetThreadExecutionState` while serving).
+- [x] `stemma service install|uninstall|status` for `serve` and `watch`: a per-user **Task Scheduler "At log on"
+      task** `\Stemma\<kind>` (no admin, no stored password), hidden via `conhost --headless`. It runs
+      `stemma service run`, a supervisor, because Task Scheduler's restart-on-failure does not cover a program that
+      exits with an error: it restarts the agent 30 s after it stops, logs to `%LOCALAPPDATA%\stemma\logs`, holds the
+      agent in a kill-on-close job and exits with the task's conhost (so `/End` and uninstall stop everything).
+      Tested: kill → back in 30 s; store missing → refuses, retries, comes back when the store returns. (`tray` is
+      refused on Windows.)
+- [x] The server keeps the PC awake while the supervisor runs (`SetThreadExecutionState`; `--no-caffeinate` opts out).
 - [ ] Single-instance guard with a named mutex; agent and CLI talk through `status --json` and a named pipe
       (local only, current-user ACL) for "sync now" and "pause". No network listener, no telemetry.
 
@@ -407,7 +418,10 @@ mechanism as OneDrive)**.
 - [ ] **Signing, owner-decided: build and install first, like the Mac.** `stemma install` (a script plus
       `cargo build --release`) puts the binary in `%LOCALAPPDATA%\Programs\stemma`, adds it to PATH and runs
       `stemma service install`. A binary built on the machine carries no download mark, so SmartScreen
-      never sees it and no certificate is needed. The sparse package for the modern context menu does
+      never sees it and no certificate is needed. **Caveat found 2026-11-06:** with *Smart App Control* on,
+      Windows checks every unsigned executable's reputation regardless of the download mark, and blocked
+      some local builds (debug `stemma.exe`, test binaries) while allowing others. Self-built installs on
+      such machines need SAC off or a signed binary; this moves signing earlier for anyone with SAC on. The sparse package for the modern context menu does
       need a signature: on your own machines use a self-signed certificate imported once into
       *Trusted People* (`stemma install` does it, with a prompt). Real signing is only for handing a
       download to friends who do not build; options then, in order of preference: SignPath Foundation (free

@@ -8,6 +8,7 @@ mod db;
 mod ingest;
 mod model;
 mod peer;
+mod platform;
 mod preview;
 mod repo;
 mod server;

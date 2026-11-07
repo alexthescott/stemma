@@ -133,9 +133,12 @@ fn temp_path(dest: &Path, e: &Entry) -> PathBuf {
 /// `None` if the file does not exist.
 fn current_hash(p: &Path) -> Result<Option<String>, DownError> {
     match fs::symlink_metadata(p) {
-        Ok(m) if m.is_file() => scan::hash_file(p)
-            .map(Some)
-            .map_err(|e| failed(&format!("cannot read {}", p.display()), e)),
+        Ok(m) if m.is_file() => scan::hash_file(p).map(Some).map_err(|e| {
+            failed(
+                &format!("cannot read {}", p.display()),
+                crate::platform::io_text(&e),
+            )
+        }),
         Ok(_) => Err(DownError::Refused(format!(
             "{} is not a regular file (a folder or link is in the way); nothing was changed",
             p.display()
@@ -305,6 +308,20 @@ fn download(src: &dyn Source, snapshot: &str, e: &Entry, tmp: &Path) -> Result<(
     Err(DownError::Failed(format!("{}: {last}", e.path)))
 }
 
+/// The error for a file that could not be replaced or removed. On Windows a file open in another
+/// program (a DAW playing it, say) cannot be; that gets its own message, after a few retries.
+fn in_use_or_failed(verb: &str, dest: &Path, x: std::io::Error) -> DownError {
+    if crate::platform::is_in_use(&x) {
+        DownError::Failed(format!(
+            "cannot {verb} {}: it is open in another program (a DAW or media player?). Close it \
+             and run the same command again; files already done stay done.",
+            dest.display()
+        ))
+    } else {
+        failed(&format!("cannot {verb} {}", dest.display()), x)
+    }
+}
+
 /// Creates `dest` from `tmp` without ever replacing something that is already there.
 fn install_new(tmp: &Path, dest: &Path) -> Result<(), DownError> {
     match fs::hard_link(tmp, dest) {
@@ -436,8 +453,8 @@ pub fn apply(
         if expected.is_none() {
             install_new(tmp, dest)?;
         } else {
-            fs::rename(tmp, dest)
-                .map_err(|x| failed(&format!("cannot replace {}", dest.display()), x))?;
+            crate::platform::retry_in_use(|| fs::rename(tmp, dest))
+                .map_err(|x| in_use_or_failed("replace", dest, x))?;
         }
         if let Some(parent) = dest.parent() {
             sync_dir(parent);
@@ -459,8 +476,8 @@ pub fn apply(
             )))
             }
         }
-        fs::remove_file(&dest)
-            .map_err(|x| failed(&format!("cannot remove {}", dest.display()), x))?;
+        crate::platform::retry_in_use(|| fs::remove_file(&dest))
+            .map_err(|x| in_use_or_failed("remove", &dest, x))?;
         if let Some(parent) = dest.parent() {
             sync_dir(parent);
         }
@@ -778,8 +795,8 @@ fn move_to_trash(trash: &Path, rel: &str, from: &Path) -> Result<(), DownError> 
         let name = format!("{}.{n}", safe_join(trash, rel)?.display());
         to = PathBuf::from(name);
     }
-    fs::rename(from, &to)
-        .map_err(|x| failed(&format!("cannot move {} to the trash", from.display()), x))?;
+    crate::platform::retry_in_use(|| fs::rename(from, &to))
+        .map_err(|x| in_use_or_failed("move to the trash", from, x))?;
     if let Some(parent) = to.parent() {
         sync_dir(parent);
     }

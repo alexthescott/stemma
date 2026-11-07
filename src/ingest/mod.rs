@@ -227,6 +227,36 @@ fn walk(
     Ok(())
 }
 
+/// Whether this OS records the executable bit. Where it does not (Windows), a scan reports every
+/// file as not executable, so [`inherit_executable`] keeps the bit a file already had.
+pub const TRACKS_EXECUTABLE: bool = cfg!(unix);
+
+/// For a scan made where the executable bit does not exist: a file whose path and contents are
+/// unchanged since `previous` keeps the bit it had there, so re-saving a folder on Windows that
+/// came from a Mac does not record "every script lost its executable bit" as a change. New or
+/// edited files stay non-executable.
+pub fn inherit_executable(scanned: Manifest, previous: &Manifest) -> Result<Manifest, ModelError> {
+    let before: BTreeMap<&str, &ManifestEntry> = previous
+        .entries()
+        .iter()
+        .map(|e| (e.path.as_str(), e))
+        .collect();
+    let entries = scanned
+        .entries()
+        .iter()
+        .map(|e| {
+            let mut e = e.clone();
+            if let Some(old) = before.get(e.path.as_str()) {
+                if old.file_hash == e.file_hash {
+                    e.executable = old.executable;
+                }
+            }
+            e
+        })
+        .collect();
+    Manifest::with_dirs(entries, scanned.dirs().to_vec())
+}
+
 #[cfg(unix)]
 fn is_executable(meta: &fs::Metadata) -> bool {
     use std::os::unix::fs::PermissionsExt;

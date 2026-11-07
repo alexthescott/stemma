@@ -227,7 +227,12 @@ pub fn hash_files(
 
 /// Hashes a file, re-checking its size and mtime afterwards; returns `(hash, size, mtime)`.
 fn settle(f: &ScanFile) -> ClientResult<(String, u64, u64)> {
-    let cannot_read = |e| ClientError::local(format!("cannot read {}", f.rel), e);
+    let cannot_read = |e: std::io::Error| {
+        ClientError::local(
+            format!("cannot read {}", f.rel),
+            crate::platform::io_text(&e),
+        )
+    };
     for attempt in 0..3 {
         let before = fs::metadata(&f.abs).map_err(cannot_read)?;
         let hash = hash_file(&f.abs).map_err(cannot_read)?;
@@ -250,9 +255,19 @@ mod tests {
     use super::*;
 
     fn write(root: &Path, rel: &str, data: &[u8]) {
-        let p = root.join(rel);
-        fs::create_dir_all(p.parent().unwrap()).unwrap();
-        fs::write(p, data).unwrap();
+        assert!(try_write(root, rel, data), "cannot create {rel}");
+    }
+
+    /// Creates a file, through a `\\?\` path on Windows so names Explorer refuses (`CON.txt`,
+    /// a trailing dot) can still be made. False when this filesystem cannot hold the name at
+    /// all (NTFS refuses `|` and control characters even then).
+    fn try_write(root: &Path, rel: &str, data: &[u8]) -> bool {
+        let p = if cfg!(windows) {
+            fs::canonicalize(root).unwrap().join(rel.replace('/', "\\"))
+        } else {
+            root.join(rel)
+        };
+        fs::create_dir_all(p.parent().unwrap()).is_ok() && fs::write(p, data).is_ok()
     }
 
     fn rels(s: &Scan) -> Vec<&str> {
@@ -268,7 +283,8 @@ mod tests {
         write(d.path(), "._resource", b"junk");
         write(d.path(), "scratch.tmp", b"junk");
         write(d.path(), "Backup/old.als", b"autosave");
-        write(d.path(), "Icon\r", b"finder");
+        // Finder's folder-icon file; NTFS can't hold a carriage return in a name.
+        let icon = try_write(d.path(), "Icon\r", b"finder");
         write(d.path(), ".stemma/x", b"ours");
         // "é" typed as e + combining accent (what macOS often produces) is stored precomposed.
         write(d.path(), "cafe\u{301}.txt", b"nfd");
@@ -277,7 +293,7 @@ mod tests {
             rels(&s),
             vec!["Samples/kick.wav", "caf\u{e9}.txt", "song.als"]
         );
-        assert_eq!(s.ignored, 6, "{:?}", s.warnings);
+        assert_eq!(s.ignored, 5 + usize::from(icon), "{:?}", s.warnings);
         assert!(s.warnings.is_empty(), "{:?}", s.warnings);
     }
 
@@ -285,16 +301,23 @@ mod tests {
     fn names_windows_cannot_have_are_reported_and_skipped_not_renamed() {
         let d = tempfile::tempdir().unwrap();
         write(d.path(), "ok.wav", b"ok");
-        write(d.path(), "bad|name.wav", b"x");
+        // NTFS refuses `|` outright; the other two can be made through a `\\?\` path.
+        let pipe = try_write(d.path(), "bad|name.wav", b"x");
         write(d.path(), "trailing.dot./inside.wav", b"x");
         write(d.path(), "CON.txt", b"x");
         let s = scan(d.path(), &IgnoreRules::default()).unwrap();
         assert_eq!(rels(&s), vec!["ok.wav"]);
-        assert_eq!(s.warnings.len(), 3, "{:?}", s.warnings);
+        assert_eq!(s.warnings.len(), 2 + usize::from(pipe), "{:?}", s.warnings);
         assert!(s
             .warnings
             .iter()
-            .any(|w| w.contains("bad|name.wav") && w.contains("Windows")));
+            .any(|w| w.contains("CON.txt") && w.contains("Windows")));
+        if pipe {
+            assert!(s
+                .warnings
+                .iter()
+                .any(|w| w.contains("bad|name.wav") && w.contains("Windows")));
+        }
         assert!(s.warnings.iter().any(|w| w.contains("everything in it")));
     }
 
@@ -314,6 +337,36 @@ mod tests {
         let s = scan(d.path(), &IgnoreRules::default()).unwrap();
         assert_eq!(rels(&s), vec!["real.txt"]);
         assert_eq!(s.warnings.len(), 2);
+        assert!(s.warnings.iter().all(|w| w.contains("symlink")));
+    }
+
+    /// A junction (no special rights needed) is a link too; symlinks need Developer Mode.
+    #[cfg(windows)]
+    #[test]
+    fn junctions_and_windows_symlinks_are_never_followed() {
+        let d = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        write(outside.path(), "secret.txt", b"not ours");
+        write(d.path(), "real.txt", b"real");
+        let ok = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(d.path().join("junction"))
+            .arg(outside.path())
+            .output()
+            .unwrap();
+        assert!(ok.status.success(), "{ok:?}");
+        let mut expected = 1;
+        if std::os::windows::fs::symlink_file(
+            outside.path().join("secret.txt"),
+            d.path().join("linked-file"),
+        )
+        .is_ok()
+        {
+            expected += 1;
+        }
+        let s = scan(d.path(), &IgnoreRules::default()).unwrap();
+        assert_eq!(rels(&s), vec!["real.txt"]);
+        assert_eq!(s.warnings.len(), expected, "{:?}", s.warnings);
         assert!(s.warnings.iter().all(|w| w.contains("symlink")));
     }
 

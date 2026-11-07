@@ -551,7 +551,10 @@ fn changed(rel: &str) -> ClientError {
 }
 
 fn cannot_read(f: &Hashed, e: std::io::Error) -> ClientError {
-    ClientError::local(format!("cannot read {}", f.rel), e)
+    ClientError::local(
+        format!("cannot read {}", f.rel),
+        crate::platform::io_text(&e),
+    )
 }
 
 fn unchanged_since_hashing(f: &Hashed) -> ClientResult<()> {

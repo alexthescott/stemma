@@ -1191,7 +1191,10 @@ pub async fn part_append(
     let (tx, rx) = mpsc::channel::<Bytes>(4);
     let part_file = p.clone();
     let worker = tokio::task::spawn_blocking(move || -> io::Result<u64> {
-        let mut f = OpenOptions::new().append(true).open(&part_file.file)?;
+        // Write + seek rather than append mode: on Windows an append-only handle may not
+        // truncate, and the rollback below needs to.
+        let mut f = OpenOptions::new().write(true).open(&part_file.file)?;
+        io::Seek::seek(&mut f, io::SeekFrom::End(0))?;
         let mut reader = ChannelReader {
             rx,
             cur: Bytes::new(),

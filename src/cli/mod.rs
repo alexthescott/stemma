@@ -9,7 +9,6 @@ use crate::server::auth::hash_password;
 use crate::APP_NAME;
 use clap::{Args, Parser, Subcommand};
 use std::error::Error;
-use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -385,6 +384,19 @@ enum ServiceCommand {
     Uninstall { kind: crate::service::Kind },
     /// Show which agents are installed and running.
     Status,
+    /// Windows: the supervisor the scheduled task runs. Keeps `stemma <ARGS>` running.
+    #[command(hide = true)]
+    Run {
+        kind: crate::service::Kind,
+        /// Keep the PC awake while this runs.
+        #[arg(long)]
+        keep_awake: bool,
+        /// Append the agent's output here.
+        #[arg(long)]
+        log: PathBuf,
+        #[arg(last = true)]
+        args: Vec<String>,
+    },
 }
 
 const DEFAULT_BASE_URL: &str = "http://127.0.0.1:8080";
@@ -484,10 +496,11 @@ pub fn run() -> CliResult {
 }
 
 fn user_config_path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(base.join(APP_NAME).join("config.toml"))
+    Some(
+        crate::platform::config_base()?
+            .join(APP_NAME)
+            .join("config.toml"),
+    )
 }
 
 fn data_root(flag: Option<PathBuf>) -> Result<PathBuf, Box<dyn Error>> {
@@ -510,11 +523,24 @@ fn service_command(command: ServiceCommand, data_dir: Option<PathBuf>) -> CliRes
             no_load,
             print,
         } => {
-            let exe = std::env::current_exe()?.to_string_lossy().into_owned();
-            if exe.contains("/target/debug/") || exe.contains("/target/release/") {
+            if kind == Kind::Tray && !cfg!(target_os = "macos") {
+                return Err("the tray is only available on macOS for now".into());
+            }
+            let exe = crate::platform::simplify(std::env::current_exe()?)
+                .to_string_lossy()
+                .into_owned();
+            let in_build = ["debug", "release"].iter().any(|d| {
+                exe.contains(&format!("/target/{d}/")) || exe.contains(&format!("\\target\\{d}\\"))
+            });
+            if in_build {
+                let stable = if cfg!(windows) {
+                    r"%LOCALAPPDATA%\Programs\stemma"
+                } else {
+                    "/usr/local/bin"
+                };
                 eprintln!(
                     "note: this agent will run {exe}, a build-folder binary that `cargo clean` removes; \
-                     for a permanent install copy it somewhere stable (e.g. /usr/local/bin) and run `service install` from there"
+                     for a permanent install copy it somewhere stable (e.g. {stable}) and run `service install` from there"
                 );
             }
             let mut args = Vec::new();
@@ -525,7 +551,7 @@ fn service_command(command: ServiceCommand, data_dir: Option<PathBuf>) -> CliRes
                     // store, or if the drive is unplugged.
                     let root = data_root(data_dir)?;
                     DataDir::open(&root)?;
-                    let root = std::fs::canonicalize(&root)?;
+                    let root = crate::platform::canonicalize(&root)?;
                     args.extend(["--data-dir".into(), root.to_string_lossy().into_owned()]);
                     args.extend(["serve".into(), "--bind".into(), bind.to_string()]);
                     if !bind.ip().is_loopback() && !allow_remote {
@@ -557,6 +583,31 @@ fn service_command(command: ServiceCommand, data_dir: Option<PathBuf>) -> CliRes
                 caffeinate: kind == Kind::Serve && !no_caffeinate,
                 log: service::log_path(&home, kind).display().to_string(),
             };
+            if cfg!(windows) {
+                use crate::service::schtasks;
+                if print {
+                    print!("{}", schtasks::task_xml(&spec, &schtasks::current_user()?));
+                    return Ok(());
+                }
+                let name = schtasks::install(&spec, !no_load)?;
+                println!("registered Task Scheduler task {name} (runs at every log on)");
+                if no_load {
+                    println!(
+                        "not started; it starts at next log on (or: schtasks /Run /TN {name})"
+                    );
+                } else {
+                    println!("started. Log: {}", spec.log);
+                }
+                if kind == Kind::Serve {
+                    println!(
+                        "While it runs the PC will not go to sleep (pass --no-caffeinate to allow it).\n\
+                         It runs only while you are logged on; to serve after a restart, set Windows to sign in \
+                         automatically or stay signed in.\n\
+                         If the drive is unplugged the server keeps retrying every 30 seconds until it is back."
+                    );
+                }
+                return Ok(());
+            }
             if print {
                 print!("{}", service::plist(&spec));
                 return Ok(());
@@ -587,15 +638,34 @@ fn service_command(command: ServiceCommand, data_dir: Option<PathBuf>) -> CliRes
             }
         }
         ServiceCommand::Uninstall { kind } => {
-            if service::uninstall(kind, &home, Launchctl::Run)? {
+            let removed = if cfg!(windows) {
+                service::schtasks::uninstall(kind)?
+            } else {
+                service::uninstall(kind, &home, Launchctl::Run)?
+            };
+            if removed {
                 println!("{} stopped and removed", kind.label());
             } else {
                 println!("{} was not installed", kind.label());
             }
         }
+        ServiceCommand::Run {
+            kind,
+            keep_awake,
+            log,
+            args,
+        } => service::schtasks::run(kind, keep_awake, &log, &args)?,
         ServiceCommand::Status => {
             for kind in Kind::ALL {
-                let text = match service::state(kind, &home) {
+                if cfg!(windows) && kind == Kind::Tray {
+                    continue;
+                }
+                let state = if cfg!(windows) {
+                    service::schtasks::state(kind, &service::log_path(&home, kind))
+                } else {
+                    service::state(kind, &home)
+                };
+                let text = match state {
                     State::NotInstalled => "not installed".to_owned(),
                     State::Installed => "installed, not running".to_owned(),
                     State::Running(Some(pid)) => format!("running (pid {pid})"),
@@ -657,6 +727,19 @@ fn client_command(command: Command, data_dir: Option<PathBuf>) -> CliResult {
         Command::Tray {
             print_launchd: false,
         } => return crate::tray::run(),
+        Command::Watch {
+            print_launchd: true,
+            ..
+        }
+        | Command::Tray {
+            print_launchd: true,
+        } if !cfg!(target_os = "macos") => {
+            return Err(
+                "--print-launchd writes a macOS launchd agent; on this system use `stemma service install` \
+                 (add --print to see what it would set up)"
+                    .into(),
+            )
+        }
         Command::Watch {
             target,
             print_launchd: true,
@@ -855,10 +938,10 @@ fn store_command(command: Command, root: &Path) -> CliResult {
     }
 }
 
-/// `--author`, else $USER, else "unknown".
+/// `--author`, else the login name ($USER, %USERNAME%), else "unknown".
 fn author_or_user(author: Option<String>) -> String {
     author
-        .or_else(|| std::env::var("USER").ok())
+        .or_else(crate::platform::user_name)
         .unwrap_or_else(|| "unknown".into())
 }
 
@@ -959,9 +1042,15 @@ fn snapshot_command(root: &Path, args: SnapshotArgs) -> CliResult {
     let (dd, mut repo) = open_repo(root)?;
     let pid = repo.project_id(&args.project)?;
     let rules = repo.ignore_rules(pid)?;
-    let out = ingest_dir(repo.blobs(), &args.dir, &rules, &[dd.root().to_owned()])?;
+    let mut out = ingest_dir(repo.blobs(), &args.dir, &rules, &[dd.root().to_owned()])?;
     for w in &out.warnings {
         eprintln!("warning: {w}");
+    }
+    if !crate::ingest::TRACKS_EXECUTABLE {
+        if let Some(head) = repo.line_head(pid, &args.line)? {
+            out.manifest =
+                crate::ingest::inherit_executable(out.manifest, &repo.manifest_of(&head)?)?;
+        }
     }
     let author = author_or_user(args.author);
     let id = repo.commit(pid, &args.line, &out.manifest, &author, &args.message)?;
@@ -1274,9 +1363,7 @@ fn prune_previews_command(root: &Path, max_mb: u64, delete: bool) -> CliResult {
 /// Password from stdin or an echo-free prompt (asked twice), checked against the policy.
 fn read_new_password(from_stdin: bool, who: &str) -> Result<String, Box<dyn Error>> {
     let password = if from_stdin {
-        let mut line = String::new();
-        std::io::stdin().lock().read_line(&mut line)?;
-        line.trim_end_matches(['\r', '\n']).to_owned()
+        crate::platform::read_stdin_line()?
     } else {
         let first = rpassword::prompt_password(format!("{who} password: "))?;
         if first != rpassword::prompt_password("Repeat password: ")? {
@@ -1361,7 +1448,7 @@ fn password_from_file(path: &Path) -> Result<String, Box<dyn Error>> {
             path.display()
         )
     })?;
-    let password = text.lines().next().unwrap_or("").to_owned();
+    let password = crate::platform::strip_bom(text.lines().next().unwrap_or("")).to_owned();
     crate::server::auth::check_password_policy(&password)?;
     Ok(password)
 }
