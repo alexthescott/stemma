@@ -473,6 +473,8 @@ async fn assets_are_served_with_the_right_types_and_nothing_else() {
             "html" => "text/html",
             "svg" => "image/svg+xml",
             "png" => "image/png",
+            "ico" => "image/x-icon",
+            "webmanifest" => "application/manifest+json",
             "woff2" => "font/woff2",
             "txt" => "text/plain",
             other => panic!("unexpected asset type {other}"),

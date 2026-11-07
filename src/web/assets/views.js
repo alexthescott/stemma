@@ -1,5 +1,5 @@
 // Login and project list views.
-import { h, clear, windowBox, ditherBand, fmtDate } from './dom.js';
+import { h, clear, logoMark, windowBox, ditherBand, fmtDate } from './dom.js';
 import { get, post, login, urls, ApiError } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
 import { openUploadDialog, setUploadContext, collectPicked } from './upload.js';
@@ -33,7 +33,7 @@ export function loginView(root, onLoggedIn) {
   clear(root);
   root.append(h('main', { class: 'login' },
     windowBox('log in', [
-      h('h1', null, 'stemma'),
+      h('h1', null, logoMark('logo-lg'), 'stemma'),
       h('p', { class: 'tagline' }, 'every version of your work, kept. fork any of them and carry on.'),
       h('form', { class: 'stack', onsubmit: async (e) => {
         e.preventDefault();

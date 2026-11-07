@@ -1,5 +1,5 @@
 // Entry point: hash router, session bootstrap, status banner.
-import { h } from './dom.js';
+import { h, logoMark } from './dom.js';
 import { get, post, restoreSession, setUnauthorizedHandler, ApiError } from './api.js';
 import { loginView, projectsView } from './views.js';
 import { projectView } from './project.js';
@@ -65,7 +65,7 @@ function buildTopbar() {
     themeBtn.title = themeLabel();
   } }, '◐');
   const bar = h('header', { class: 'topbar' },
-    h('a', { href: '#/', class: 'brand' }, 'stemma'),
+    h('a', { href: '#/', class: 'brand' }, logoMark(), 'stemma'),
     h('nav', { 'aria-label': 'Main' }, links.projects, links.users, links.settings),
     h('span', { class: 'spacer' }),
     h('a', { href: '#/settings', class: 'toplink user-link', title: 'Your account and settings' }, user),

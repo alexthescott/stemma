@@ -16,6 +16,13 @@ export function h(tag, attrs, ...kids) {
   return el;
 }
 
+// The stemma mark (tools/gen_icons.py): two masked layers, so it takes the theme ink and the
+// user's highlight color like the rest of the UI.
+export function logoMark(cls = '') {
+  return h('span', { class: `logo ${cls}`.trim(), 'aria-hidden': 'true' },
+    h('span', { class: 'logo-ink' }), h('span', { class: 'logo-sig' }));
+}
+
 export function clear(el) {
   while (el.firstChild) el.removeChild(el.firstChild);
 }
