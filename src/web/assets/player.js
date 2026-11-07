@@ -167,12 +167,35 @@ if ('mediaSession' in navigator) {
     pause: () => audio.pause(),
     seekbackward: (d) => { audio.currentTime = Math.max(0, audio.currentTime - (d?.seekOffset || 10)); },
     seekforward: (d) => { audio.currentTime = Math.min(audio.duration || Infinity, audio.currentTime + (d?.seekOffset || 10)); },
-    seekto: (d) => { if (d && Number.isFinite(d.seekTime)) audio.currentTime = d.seekTime; },
+    seekto: (d) => { if (d && Number.isFinite(d.seekTime)) { audio.currentTime = d.seekTime; syncPosition(); } },
   };
   for (const [name, fn] of Object.entries(handlers)) {
     try { navigator.mediaSession.setActionHandler(name, fn); } catch { /* not supported here */ }
   }
 }
+
+// iOS only draws a draggable scrubber on the lock screen once it is told the duration and position.
+let lastPosSync = 0;
+function syncPosition() {
+  if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState) return;
+  const d = audio.duration;
+  try {
+    if (!track || !Number.isFinite(d) || d <= 0) { navigator.mediaSession.setPositionState(); return; }
+    navigator.mediaSession.setPositionState({
+      duration: d,
+      playbackRate: audio.playbackRate || 1,
+      position: Math.min(d, Math.max(0, audio.currentTime)),
+    });
+  } catch { /* not supported here */ }
+}
+for (const ev of ['loadedmetadata', 'durationchange', 'play', 'pause', 'seeked', 'ratechange', 'emptied']) {
+  audio.addEventListener(ev, syncPosition);
+}
+// Re-sync now and then so the lock screen can't drift.
+audio.addEventListener('timeupdate', () => {
+  const now = Date.now();
+  if (now - lastPosSync > 5000) { lastPosSync = now; syncPosition(); }
+});
 
 export function clearTrack() {
   audio.pause();
