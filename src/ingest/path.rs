@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,9 +141,57 @@ pub fn validate_paths(paths: &[String]) -> Vec<Problem> {
     problems
 }
 
+/// Joins a stored path (`Samples/kick.wav`) onto `root`, refusing anything that could land
+/// outside it or mean something else on another OS: an empty path, empty, `.` or `..`
+/// components, a leading `/`, and the characters `\\` (a separator on Windows), `:` (a drive
+/// prefix) and NUL. Every way into the store already rejects these; this guards the read side,
+/// where a manifest comes back from disk, a server or a peer. The error names the path.
+pub fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, String> {
+    let unsafe_path = || format!("{rel:?}");
+    if rel.is_empty() {
+        return Err(unsafe_path());
+    }
+    let mut joined = root.to_path_buf();
+    for part in rel.split('/') {
+        if part.is_empty() || part == "." || part == ".." || part.contains(['\\', '\0', ':']) {
+            return Err(unsafe_path());
+        }
+        joined.push(part);
+    }
+    Ok(joined)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn safe_join_keeps_every_path_inside_the_root() {
+        let root = Path::new("/data/music");
+        for bad in [
+            "",
+            ".",
+            "..",
+            "../x",
+            "a/../../x",
+            "a/./b",
+            "/etc/passwd",
+            "a//b",
+            "a/",
+            "a\\b",
+            "..\\x",
+            "c:evil",
+            "C:/x",
+            "a\0b",
+        ] {
+            assert!(safe_join(root, bad).is_err(), "{bad:?} was accepted");
+        }
+        assert_eq!(
+            safe_join(root, "Samples/kick.wav").unwrap(),
+            root.join("Samples").join("kick.wav")
+        );
+        assert_eq!(safe_join(root, "..ok").unwrap(), root.join("..ok"));
+    }
 
     fn v(paths: &[&str]) -> Vec<Problem> {
         validate_paths(&paths.iter().map(|s| s.to_string()).collect::<Vec<_>>())

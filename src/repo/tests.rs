@@ -399,25 +399,29 @@ fn checkout_reports_missing_chunk() {
 }
 
 #[test]
-fn checkout_rejects_path_escape_in_manifest() {
-    let (d, mut r) = repo();
-    let rec = ingest_reader(r.blobs(), &b"x"[..]).unwrap();
-    let evil = Manifest::new(vec![ManifestEntry {
-        path: "../escape.txt".into(),
-        size: rec.size,
-        executable: false,
-        file_hash: rec.file_hash,
-        chunks: rec.chunks,
-    }])
-    .unwrap();
-    let p = r.create_project("p").unwrap();
-    let s = r.commit(p, MAIN_LINE, &evil, "A", "evil").unwrap();
-    let dest = d.path().join("out");
-    assert!(matches!(
-        checkout(&r, &s, &dest),
-        Err(RepoError::Invalid(_))
-    ));
-    assert!(!d.path().join("escape.txt").exists());
+fn checkout_rejects_unsafe_paths_in_manifest() {
+    // `..` escapes on every OS; `\\` and `:` are a separator and a drive prefix on Windows,
+    // and a plain character on Unix, so the old Unix checkout let them through.
+    for bad in ["../escape.txt", "a\\..\\..\\escape.txt", "c:escape.txt"] {
+        let (d, mut r) = repo();
+        let rec = ingest_reader(r.blobs(), &b"x"[..]).unwrap();
+        let evil = Manifest::new(vec![ManifestEntry {
+            path: bad.into(),
+            size: rec.size,
+            executable: false,
+            file_hash: rec.file_hash,
+            chunks: rec.chunks,
+        }])
+        .unwrap();
+        let p = r.create_project("p").unwrap();
+        let s = r.commit(p, MAIN_LINE, &evil, "A", "evil").unwrap();
+        let dest = d.path().join("out");
+        assert!(
+            matches!(checkout(&r, &s, &dest), Err(RepoError::Invalid(_))),
+            "{bad:?} was checked out"
+        );
+        assert!(!d.path().join("escape.txt").exists());
+    }
 }
 
 #[test]

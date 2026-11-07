@@ -5,7 +5,7 @@ use crate::model::{Hash, Hasher};
 use crate::store::write_file;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct CheckoutReport {
@@ -30,24 +30,9 @@ impl<W: Write> Write for Tee<W> {
     }
 }
 
-/// Manifest paths are trusted data, but we still refuse anything that could
-/// escape `dest`: only plain components are accepted.
 fn safe_join(dest: &Path, rel: &str) -> Result<PathBuf, RepoError> {
-    let mut out = dest.to_owned();
-    for comp in Path::new(rel).components() {
-        match comp {
-            Component::Normal(c) => out.push(c),
-            _ => {
-                return Err(RepoError::Invalid(format!(
-                    "unsafe path in manifest: {rel:?}"
-                )))
-            }
-        }
-    }
-    if out == dest {
-        return Err(RepoError::Invalid("empty path in manifest".into()));
-    }
-    Ok(out)
+    crate::ingest::safe_join(dest, rel)
+        .map_err(|path| RepoError::Invalid(format!("unsafe path in manifest: {path}")))
 }
 
 /// Writes the snapshot's files under `dest`, which must not exist or be an empty

@@ -103,22 +103,11 @@ pub struct Applied {
 
 /// Joins a name from the server onto the folder, refusing anything that could escape it.
 pub fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, DownError> {
-    let bad = || {
+    crate::ingest::safe_join(root, rel).map_err(|path| {
         DownError::Failed(format!(
-            "the server sent a file name that is not safe to write: {rel:?}"
+            "the server sent a file name that is not safe to write: {path}"
         ))
-    };
-    if rel.is_empty() {
-        return Err(bad());
-    }
-    let mut p = root.to_path_buf();
-    for part in rel.split('/') {
-        if part.is_empty() || part == "." || part == ".." || part.contains(['\\', '\0', ':']) {
-            return Err(bad());
-        }
-        p.push(part);
-    }
-    Ok(p)
+    })
 }
 
 fn temp_path(dest: &Path, e: &Entry) -> PathBuf {
@@ -1488,28 +1477,6 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o111, 0o111);
         }
-    }
-
-    #[test]
-    fn names_from_the_server_cannot_escape_the_folder() {
-        let root = Path::new("/data/music");
-        for bad in [
-            "../x",
-            "a/../../x",
-            "/etc/passwd",
-            "a//b",
-            "a\\b",
-            "c:evil",
-            "",
-            ".",
-            "a/./b",
-        ] {
-            assert!(safe_join(root, bad).is_err(), "{bad:?}");
-        }
-        assert_eq!(
-            safe_join(root, "Samples/kick.wav").unwrap(),
-            root.join("Samples").join("kick.wav")
-        );
     }
 
     #[test]
