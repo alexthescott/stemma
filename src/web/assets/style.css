@@ -616,3 +616,8 @@ dialog.editor-dialog { width: min(920px, 96vw); }
   .as-list .item .size { grid-column: 2; text-align: left; white-space: normal; }
   .as-list .item .more { grid-row: 1 / span 2; grid-column: 3; }
 }
+
+/* ---- play queue: previous / next and the auto-next switch ---- */
+.auto-next { white-space: nowrap; }
+.auto-next[aria-pressed="true"] { background: var(--sig); color: var(--on-sig); border-color: var(--sig); }
+.dock .button.small { min-width: 40px; }

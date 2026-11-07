@@ -28,6 +28,17 @@ function findFolderCover(tr, f) {
   return null;
 }
 
+/** The audio files in `f`'s folder (saved ones only), as the player's queue wants them. */
+function audioSiblings(tr, f, hrefFor) {
+  const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/') + 1) : '';
+  const out = [];
+  for (const g of tr.files.values()) {
+    if (g.kind !== 'audio' || g.content != null || !g.origin || !g.file_hash || !g.path.startsWith(dir) || g.path.slice(dir.length).includes('/')) continue;
+    out.push({ path: g.path, origin: g.origin, file_hash: g.file_hash, href: hrefFor(g.path) });
+  }
+  return out;
+}
+
 export function hashFor(project, { line, snap, path } = {}) {
   const p = new URLSearchParams();
   if (line) p.set('line', line);
@@ -238,7 +249,7 @@ function browserWindows(c) {
     clear(viewer);
     if (f.content != null) pendingTextView(viewer, f);
     else {
-      renderViewer(viewer, { project: name, ref: tree.snapshot, entry: { ...f, path: f.origin, displayName: f.path }, folderCover: f.kind === 'audio' ? findFolderCover(tr, f) : null });
+      renderViewer(viewer, { project: name, ref: tree.snapshot, entry: { ...f, path: f.origin, displayName: f.path }, folderCover: f.kind === 'audio' ? findFolderCover(tr, f) : null, siblings: f.kind === 'audio' ? audioSiblings(tr, f, hrefFor) : null });
       viewer.append(fileMetaPanel(meta, f.file_hash));
     }
     if (desk.canEditText(f)) {

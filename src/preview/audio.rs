@@ -180,7 +180,7 @@ pub fn summarize_probe(raw: &[u8]) -> Result<String, String> {
         let key = key.to_lowercase();
         if matches!(
             key.as_str(),
-            "title" | "artist" | "album" | "date" | "genre" | "comment" | "track"
+            "title" | "artist" | "album" | "date" | "genre" | "comment" | "track" | "disc"
         ) {
             if let Some(t) = val.as_str() {
                 let t: String = t.chars().take(MAX_TAG_LEN).collect();
@@ -372,7 +372,7 @@ mod tests {
                  "channels": 2, "bits_per_raw_sample": "24"}
             ],
             "format": {"format_name": "wav", "duration": "12.5", "bit_rate": "2304000",
-                "tags": {"TITLE": "x".repeat(500), "encoder": "ignored", "Artist": "Me"}}
+                "tags": {"TITLE": "x".repeat(500), "encoder": "ignored", "Artist": "Me", "track": "3/12", "DISC": "1/2"}}
         });
         let v: serde_json::Value =
             serde_json::from_str(&summarize_probe(raw.to_string().as_bytes()).unwrap()).unwrap();
@@ -382,6 +382,8 @@ mod tests {
         assert_eq!(v["duration"], 12.5);
         assert_eq!(v["tags"]["title"].as_str().unwrap().len(), MAX_TAG_LEN);
         assert_eq!(v["tags"]["artist"], "Me");
+        assert_eq!(v["tags"]["track"], "3/12");
+        assert_eq!(v["tags"]["disc"], "1/2");
         assert!(v["tags"].get("encoder").is_none());
         assert!(summarize_probe(br#"{"streams":[],"format":{}}"#).is_err());
     }

@@ -5,7 +5,7 @@ import { fetchPreview } from './previews.js';
 import { renderMarkdown } from './markdown.js';
 import { waveformPlayer } from './waveform.js';
 import { peekWave, rememberWave } from './waveprefetch.js';
-import { loadTrack, refreshDock, setTrackInfo } from './player.js';
+import { loadTrack, refreshDock, setTrackInfo, setQueue } from './player.js';
 
 let viewSeq = 0; // a newer viewer makes slower, older ones give up
 
@@ -25,7 +25,7 @@ export function icon(entryOrKind) {
   }
 }
 
-export function renderViewer(container, { project, ref, entry, folderCover }) {
+export function renderViewer(container, { project, ref, entry, folderCover, siblings }) {
   const seq = ++viewSeq;
   clear(container);
   const name = (entry.displayName || entry.path).split('/').pop();
@@ -40,7 +40,7 @@ export function renderViewer(container, { project, ref, entry, folderCover }) {
   const fileUrl = urls.file(project, ref, entry.path);
   const e = ext(entry.path);
   if (entry.kind === 'image') showImage(body, project, ref, entry, fileUrl, e);
-  else if (entry.kind === 'audio') showAudio(body, project, ref, entry, fileUrl, () => seq === viewSeq, folderCover);
+  else if (entry.kind === 'audio') showAudio(body, project, ref, entry, fileUrl, () => seq === viewSeq, folderCover, siblings);
   else if (entry.kind === 'video') body.append(h('video', { controls: true, preload: 'metadata', src: fileUrl, class: 'media' }));
   else if (entry.kind === 'text') showText(body, entry, fileUrl, e);
   else if (entry.kind === 'pdf') showPdf(body, name, fileUrl);
@@ -110,7 +110,38 @@ async function findArtwork(project, ref, entry, folderCover) {
   return [{ src: abs(thumb), sizes: '1024x1024' }];
 }
 
-async function showAudio(body, project, ref, entry, fileUrl, current, folderCover) {
+// What to play for an audio file: the original, or the compressed copy for formats browsers can't play
+// if one is already built. (Asking is what makes the server build one, so this is only called for files
+// that are about to play.)
+async function playbackSource(project, ref, path) {
+  const fileUrl = urls.file(project, ref, path);
+  if (BROWSER_AUDIO.has(ext(path))) return fileUrl;
+  const proxy = urls.preview(project, ref, path, 'audio');
+  const r = await fetch(proxy, { credentials: 'same-origin', method: 'HEAD' }).catch(() => null);
+  return r && r.status === 200 ? proxy : fileUrl;
+}
+
+/** Tells the player which files come before and after this one. `siblings`: [{ path, origin, file_hash, href }]. */
+function offerQueue(project, ref, siblings) {
+  if (!siblings || siblings.length < 2) return;
+  const id = [project, ref, ...siblings.map((s) => s.file_hash)].join('\u0000');
+  const items = siblings.map((s) => ({
+    key: s.file_hash, path: s.path, title: s.path.split('/').pop(), href: s.href, origin: s.origin,
+    load: async () => {
+      const wave = peekWave(s.file_hash);
+      return { src: await playbackSource(project, ref, s.origin), peaks: wave?.peaks };
+    },
+  }));
+  const fetchTags = async (it) => {
+    const r = await fetchPreview(urls.preview(project, ref, it.origin, 'meta'));
+    if (r.state !== 'ready') return null;
+    return (await r.res.json()).tags || null;
+  };
+  setQueue(id, items, fetchTags);
+}
+
+async function showAudio(body, project, ref, entry, fileUrl, current, folderCover, siblings) {
+  offerQueue(project, ref, siblings);
   // Everything this view will ever show gets its final size now (a player the right height, a strip
   // for the file's details), so nothing below it moves as the data arrives or when you click on to
   // the next file.

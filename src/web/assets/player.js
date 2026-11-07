@@ -3,6 +3,7 @@
 // player in the file viewer); a docked bar shows it whenever the current page is not.
 import { h, fmtDuration } from './dom.js';
 import { visibleBars } from './wavemath.js';
+import { orderQueue, neighbour } from './queue.js';
 
 export const audio = h('audio', { preload: 'metadata' });
 let track = null; // { key, title, src, href }
@@ -10,11 +11,17 @@ const listeners = new Set();
 const emit = () => listeners.forEach((fn) => fn());
 
 export const getTrack = () => track;
-export const onChange = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
+/** Calls `fn` whenever the track, the queue or the auto-next setting changes. Pass an AbortSignal to unhook it with a view. */
+export const onChange = (fn, signal) => {
+  listeners.add(fn);
+  const off = () => listeners.delete(fn);
+  signal?.addEventListener('abort', off, { once: true });
+  return off;
+};
 
 /** Make `t` the current track. The same track again changes nothing (position and play state stay).
  *  A different one replaces it, and starts playing if something was already playing. */
-export function loadTrack(t) {
+export function loadTrack(t, { play = false } = {}) {
   if (track && track.key === t.key) {
     track = { ...track, href: t.href, title: t.title, peaks: t.peaks || track.peaks };
     syncMediaSession();
@@ -24,9 +31,100 @@ export function loadTrack(t) {
   const wasPlaying = !audio.paused && !audio.ended;
   track = { ...t, ...knownInfo.get(t.key) };
   audio.src = t.src;
-  if (wasPlaying) audio.play().catch(() => {});
+  if (wasPlaying || play) audio.play().catch(() => {});
   syncMediaSession();
   emit();
+}
+
+// ---- the queue: the audio files of the folder being viewed, in album order ----
+const AUTO_KEY = 'stemma.autoNext';
+const TAG_FETCH_LIMIT = 100; // a folder of hundreds of samples is not an album: name order, no tag lookups
+const RESTART_AFTER = 3;     // "previous" restarts the track when it is further in than this many seconds
+let autoNext = true;
+try { autoNext = localStorage.getItem(AUTO_KEY) !== 'off'; } catch { /* storage blocked: keep the default */ }
+let queue = [];     // [{ key, path, title, href, load }] in play order
+let queueId = '';
+let queueSeq = 0;
+
+export const getAutoNext = () => autoNext;
+export function setAutoNext(on) {
+  autoNext = !!on;
+  try { localStorage.setItem(AUTO_KEY, autoNext ? 'on' : 'off'); } catch { /* storage blocked */ }
+  emit();
+}
+export const hasNext = () => !!(track && neighbour(queue, track.key, 1));
+export const hasPrevious = () => !!track; // on the first track, "previous" restarts it
+
+/**
+ * Offer `items` ([{ key, path, title, href, load }], `load()` resolving to { src, peaks? }) as the queue.
+ * `fetchTags(item)` resolves to a file's tags or null. The same `id` (same folder of the same version)
+ * again changes nothing. The queue is usable at once in name order, then re-sorted by disc and track
+ * tag when the tags have arrived.
+ */
+export function setQueue(id, items, fetchTags) {
+  if (id === queueId) return;
+  queueId = id;
+  queue = orderQueue(items);
+  const seq = ++queueSeq;
+  emit();
+  syncMediaSession();
+  if (!fetchTags || items.length < 2 || items.length > TAG_FETCH_LIMIT) return;
+  Promise.all(items.map((it) => Promise.resolve(fetchTags(it)).catch(() => null))).then((all) => {
+    if (seq !== queueSeq) return;
+    const tags = new Map();
+    items.forEach((it, i) => {
+      if (!all[i]) return;
+      tags.set(it.path, all[i]);
+      setTrackInfo(it.key, { tagTitle: all[i].title, artist: all[i].artist, album: all[i].album });
+    });
+    queue = orderQueue(items, tags);
+    emit();
+    syncMediaSession();
+  });
+}
+
+/** Play the next (step 1) or previous (step -1) track of the queue. Returns false if there is none. */
+export async function step(delta) {
+  if (!track) return false;
+  if (delta < 0 && audio.currentTime > RESTART_AFTER) { audio.currentTime = 0; return true; }
+  const from = track.key;
+  const to = neighbour(queue, from, delta);
+  if (!to) return false;
+  const onPage = [...document.querySelectorAll('.player[data-key]')].some((p) => p.dataset.key === from);
+  let loaded;
+  try { loaded = await to.load(); } catch { loaded = null; }
+  if (!loaded || !track || track.key !== from) return false; // failed, or you moved on while it loaded
+  loadTrack({ key: to.key, title: to.title, src: loaded.src, href: to.href, peaks: loaded.peaks }, { play: true });
+  // If the page was showing the track that just changed, move it along (without a history entry per song).
+  if (onPage && to.href && location.hash !== to.href) {
+    history.replaceState(null, '', to.href);
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  }
+  return true;
+}
+
+audio.addEventListener('ended', () => { if (autoNext) step(1); });
+
+/** A button that switches auto-next on and off. */
+export function autoNextButton(signal) {
+  const b = h('button', { type: 'button', class: 'button small auto-next', title: 'Play the next track when this one ends',
+    onclick: () => setAutoNext(!autoNext) });
+  const paint = () => {
+    b.textContent = `auto-next ${autoNext ? 'on' : 'off'}`;
+    b.setAttribute('aria-pressed', String(autoNext));
+  };
+  paint();
+  onChange(paint, signal);
+  return b;
+}
+
+/** Previous (-1) or next (1) track button; inert when there is none. */
+export function stepButton(delta, signal, cls = 'button skip') {
+  const b = h('button', { type: 'button', class: cls, 'aria-label': delta < 0 ? 'Previous track' : 'Next track', onclick: () => { step(delta); } }, delta < 0 ? '⏮' : '⏭');
+  const paint = () => { b.disabled = !(delta < 0 ? hasPrevious() : hasNext()); };
+  paint();
+  onChange(paint, signal);
+  return b;
 }
 
 /** Add what the file's tags say (title, artist, album) to the current track, if `key` is still it. */
@@ -41,6 +139,11 @@ const knownInfo = new Map(); // tags can arrive before the track is loaded
 // Lock screen, control center and headphone buttons: show the tags and let them drive the one audio element.
 function syncMediaSession() {
   if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
+  // The lock screen only shows skip buttons that have a handler.
+  try {
+    navigator.mediaSession.setActionHandler('nexttrack', hasNext() ? () => { step(1); } : null);
+    navigator.mediaSession.setActionHandler('previoustrack', hasPrevious() ? () => { step(-1); } : null);
+  } catch { /* not supported here */ }
   if (!track) { navigator.mediaSession.metadata = null; return; }
   navigator.mediaSession.metadata = new MediaMetadata({
     title: track.tagTitle || track.title,
@@ -89,7 +192,9 @@ export function mountDock() {
     if (audio.duration) audio.currentTime = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)) * audio.duration;
   });
   const close = h('button', { type: 'button', class: 'button small', 'aria-label': 'Stop and close player', onclick: clearTrack }, '✕');
-  const dock = h('div', { class: 'dock', hidden: true, role: 'region', 'aria-label': 'Now playing' }, play, h('div', { class: 'dock-main' }, title, bar), time, close);
+  const dock = h('div', { class: 'dock', hidden: true, role: 'region', 'aria-label': 'Now playing' },
+    stepButton(-1, undefined, 'button small'), play, stepButton(1, undefined, 'button small'),
+    h('div', { class: 'dock-main' }, title, bar), time, autoNextButton(), close);
   document.body.append(dock);
 
   // Layout (bars, size) and colors are cached: they only change with the track, the dock's width or
