@@ -195,11 +195,11 @@ tests/               # integration + property tests
 5. When something here is ambiguous or a decision would be hard to reverse (on-disk format, hash encoding, schema), **ask the owner** instead of guessing. Everything in §4 and §5 is effectively a file-format commitment once real data exists.
 6. Never delete or overwrite anything in the data directory except through the documented commands. Any code path that removes objects must have a test and, where destructive, a `--dry-run` default.
 7. Keep the web UI fast and calm: plain, legible, dark-mode friendly, large touch-friendly targets. Media should be the star. No heavy frameworks.
-8. **Screenshots before every push.** Before pushing any commit that changes the web UI (or any user-visible behavior), update `README.md` with fresh screenshots (stored under `docs/screenshots/`) so the README always matches the current look. Rules:
+8. **Screenshots before every PR.** Before opening (or updating) a pull request that changes the web UI (or any user-visible behavior), update `README.md` with fresh screenshots (stored under `docs/screenshots/`) so the README always matches the current look. Rules:
    - Capture them **without taking over the user's screen**: use a headless browser (e.g. headless Chrome/Chromium/Playwright `--screenshot`) or the built-in browser pane against a throwaway server, never full-screen desktop capture or computer-use that moves the mouse, steals focus, or covers windows.
    - Run the server against a **temporary data dir seeded with mock data** (never the owner's real library or USB store), on a spare localhost port, and shut it down afterwards.
    - Cover at least: project list, project page (file tree + history), and the file viewer (audio/image). Add shots for new screens. Capture the dark and light themes if the change touches styling.
-   - Commit updated screenshots with the README change, in the same push. If screenshots genuinely can't be captured (e.g. no headless browser available), say so and ask before pushing rather than skipping silently.
+   - Commit updated screenshots with the README change, in the same PR. Individual commits and pushes to a branch don't need them. If screenshots genuinely can't be captured (e.g. no headless browser available), say so and ask before opening the PR rather than skipping silently.
    - Keep images small (downscale/optimize; PNG or WebP) so the repo doesn't bloat.
 ## 13. Running on the Mac Mini (operational notes)
  
