@@ -318,7 +318,8 @@ export function mountDock() {
 
   // ---- the sheet ----
   const sheetArt = h('div', { class: 'sheet-art', 'aria-hidden': 'true' });
-  const sheetTitle = h('h2', { class: 'sheet-title' });
+  const sheetLink = h('a', { class: 'sheet-link', title: 'Show this file in the project', onclick: () => closeSheet() });
+  const sheetTitle = h('h2', { class: 'sheet-title' }, sheetLink);
   const sheetSub = h('div', { class: 'muted sheet-sub' });
   const sheetWave = h('canvas', { class: 'sheet-wave', 'aria-hidden': 'true' });
   const sheetFill = h('div', { class: 'dock-fill' });
@@ -430,7 +431,8 @@ export function mountDock() {
       b.setAttribute('aria-label', playing ? 'Pause' : 'Play');
     }
     if (sheet && track) {
-      sheetTitle.textContent = trackTitle();
+      sheetLink.textContent = trackTitle();
+      if (track.href) sheetLink.setAttribute('href', track.href); else sheetLink.removeAttribute('href');
       sheetSub.textContent = [track.artist, track.album].filter(Boolean).join(' · ');
       setArt(sheetArt, track);
       drawQueue();

@@ -522,6 +522,8 @@ body.sheet-open { overflow: hidden; }
 .sheet-art { width: min(70vw, 42vh, 22rem); aspect-ratio: 1; align-self: center; }
 .sheet-art.empty { display: none; }
 .sheet-title { margin: 0; font-size: 1.25rem; line-height: 1.25; overflow-wrap: anywhere; }
+.sheet-link { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.sheet-link:hover, .sheet-link:focus-visible { color: var(--sig-text); }
 .sheet-sub { margin-top: -.6rem; }
 .sheet-sub:empty { display: none; }
 .sheet-bar { position: relative; height: 140px; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--ink); cursor: pointer; touch-action: none; }
