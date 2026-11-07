@@ -228,6 +228,25 @@ impl Repo {
         Ok(())
     }
 
+    /// Renames an account in place. Everything else (sessions, passkeys, API tokens, shares,
+    /// prefs) refers to the user by id, so it all carries over and nobody is signed out.
+    /// Snapshot authors and note signatures are history and keep the old name.
+    pub fn rename_user(&mut self, old: &str, new: &str) -> Result<()> {
+        validate_user_name(new)?;
+        let user = self.require_user(old)?;
+        if old == new {
+            return Ok(());
+        }
+        if self.user_by_name(new)?.is_some() {
+            return Err(RepoError::AlreadyExists(format!("user {new:?}")));
+        }
+        self.conn.execute(
+            "UPDATE users SET name = ?1 WHERE id = ?2",
+            params![new, user.id],
+        )?;
+        Ok(())
+    }
+
     pub fn remove_user(&mut self, name: &str) -> Result<()> {
         let user = self.require_user(name)?;
         if user.role == Role::Admin && self.admin_count_excluding(user.id)? == 0 {

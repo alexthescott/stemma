@@ -423,6 +423,11 @@ enum UserCommand {
         name: String,
         role: String,
     },
+    /// Rename an account. Role, password, passkeys, sessions and shares are kept.
+    Rename {
+        name: String,
+        new_name: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1335,6 +1340,10 @@ fn user_command(repo: &mut Repo, command: UserCommand) -> CliResult {
         UserCommand::Role { name, role } => {
             repo.set_role(&name, Role::try_parse(&role)?)?;
             println!("{name} is now {role}");
+        }
+        UserCommand::Rename { name, new_name } => {
+            repo.rename_user(&name, &new_name)?;
+            println!("renamed {name} to {new_name}; earlier versions still show {name} as author");
         }
     }
     Ok(())

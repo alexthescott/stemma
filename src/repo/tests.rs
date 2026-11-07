@@ -775,6 +775,40 @@ fn removing_users_and_protecting_the_last_admin() {
     assert_eq!(r.list_users().unwrap().len(), 1);
 }
 
+#[test]
+fn renaming_a_user_keeps_role_and_sessions() {
+    let (_d, mut r) = repo();
+    let id = r
+        .create_user_with_role("admin", "$argon2id$a", Role::Admin)
+        .unwrap();
+    r.add_pending_user("buddy", Role::Member).unwrap();
+    r.create_session(id, "s1", 1_700_000_100).unwrap();
+
+    r.rename_user("admin", "alex").unwrap();
+    let u = r.user_by_name("alex").unwrap().unwrap();
+    assert_eq!((u.id, u.role), (id, Role::Admin));
+    assert!(r.user_by_name("admin").unwrap().is_none());
+    assert_eq!(
+        r.session_user("s1").unwrap(),
+        Some((id, "alex".to_string(), Role::Admin)),
+        "still signed in, under the new name"
+    );
+
+    assert!(matches!(
+        r.rename_user("alex", "buddy"),
+        Err(RepoError::AlreadyExists(_))
+    ));
+    assert!(matches!(
+        r.rename_user("alex", "has space"),
+        Err(RepoError::Invalid(_))
+    ));
+    assert!(matches!(
+        r.rename_user("ghost", "x"),
+        Err(RepoError::NotFound(_))
+    ));
+    r.rename_user("alex", "alex").unwrap();
+}
+
 // ---- M13: access ----
 
 fn member(r: &mut Repo, name: &str) -> i64 {
