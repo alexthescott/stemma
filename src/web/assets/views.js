@@ -72,7 +72,8 @@ function card(p) {
   // Their own photo, dithered by the server, replaces the built-in plate. `?v=` busts the cache on change.
   if (p.cover) {
     art.dataset.cover = '1';
-    art.style.setProperty('--cover', `url(${urls.cover(p.name, p.cover)})`);
+    // Quoted: an unquoted url() is invalid CSS for a name like "Mix (remix)", and the cover silently vanishes.
+    art.style.setProperty('--cover', `url("${urls.cover(p.name, p.cover)}")`);
   }
   return h('li', null, h('a', { class: 'card project-card', href: hashFor(p.name) },
     art,
