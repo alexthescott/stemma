@@ -190,6 +190,8 @@ label input { margin-top: .25rem; }
 /* four plates x mirrored x highlight-tinted: sixteen looks, so neighbours rarely match */
 .card-art[data-flip="1"]::before { transform: scaleX(-1); }
 .card-art[data-tint="1"]::before { background-color: var(--sig); }
+/* a project's own photo, dithered server-side to the same kind of 1-bit mask; never flipped or tinted */
+.card-art[data-cover]::before { -webkit-mask-image: var(--cover); mask-image: var(--cover); transform: none; background-color: var(--ink); }
 .art-mark { display: none; }
 .card-body { display: flex; flex-direction: column; gap: .1rem; min-width: 0; }
 .card-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }

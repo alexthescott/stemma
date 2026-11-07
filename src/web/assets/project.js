@@ -1,6 +1,6 @@
 // Project page: file browser / viewer for one version, line picker, history, forks.
 import { h, clear, fmtBytes, fmtDate, shortId, windowBox } from './dom.js';
-import { get, post, del, urls, deleteProjectUrl, ApiError } from './api.js';
+import { get, post, del, sendFile, urls, deleteProjectUrl, ApiError } from './api.js';
 import { renderViewer } from './viewer.js';
 import { openUploadDialog, setUploadContext, collectDropped } from './upload.js';
 import { openShareDialog } from './share.js';
@@ -140,11 +140,25 @@ function header(name, detail, line, lineNames, ref, currentSnap, go, onDone, can
       moreMenu([
         currentSnap && { label: 'download version as .zip', href: urls.zip(name, currentSnap) },
         canMerge && { label: 'merge\u2026', onclick: () => openMergeDialog({ project: name, into: line, lines: lineNames, onDone }) },
+        canEdit && { label: detail.cover ? 'change cover photo\u2026' : 'set cover photo\u2026', onclick: () => pickCover(name, onDone) },
+        canEdit && detail.cover && { label: 'remove cover photo', onclick: async () => { try { await del(urls.cover(name)); onDone(); } catch (err) { alert(err instanceof ApiError ? err.message : 'Something went wrong'); } } },
         detail.access === 'owner' && { label: 'share', onclick: () => openShareDialog(name, me) },
         detail.access === 'owner' && { label: 'archive\u2026', onclick: () => archiveDialog(name) },
         detail.access === 'owner' && { label: 'delete permanently\u2026', danger: true, onclick: () => deleteDialog(name, detail) },
       ]),
       currentSnap && h('button', { class: 'button primary', onclick: () => forkDialog(name, currentSnap, line, canEdit) }, 'fork from this version')));
+}
+
+// Any photo works; the server turns it into the same 1-bit dithered plate the built-in covers use.
+function pickCover(name, onDone) {
+  const input = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
+    const file = input.files[0];
+    input.remove();
+    if (!file) return;
+    try { await sendFile('PUT', urls.cover(name), file); onDone(); } catch (err) { alert(err instanceof ApiError ? err.message : 'Something went wrong'); }
+  } });
+  document.body.append(input);
+  input.click();
 }
 
 // Rarely used actions live behind one "More" button so the header stays calm. Items that do not

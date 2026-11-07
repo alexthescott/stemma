@@ -117,7 +117,12 @@ impl Repo {
             "DELETE FROM project_members WHERE project_id = ?1",
             [project],
         )?;
-        for table in ["file_labels", "file_notes", "file_favorites"] {
+        for table in [
+            "file_labels",
+            "file_notes",
+            "file_favorites",
+            "project_covers",
+        ] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE project_id = ?1"),
                 [project],

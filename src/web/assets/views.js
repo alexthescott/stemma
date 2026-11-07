@@ -69,6 +69,11 @@ function card(p) {
   // A 1-bit dithered plate, picked by name so each project keeps its own.
   const n = nameHash(p.name);
   const art = h('span', { class: 'card-art', 'aria-hidden': 'true', 'data-art': String(n % 4), 'data-flip': String((n >>> 2) & 1), 'data-tint': String(((n >>> 3) & 3) === 0 ? 1 : 0) });
+  // Their own photo, dithered by the server, replaces the built-in plate. `?v=` busts the cache on change.
+  if (p.cover) {
+    art.dataset.cover = '1';
+    art.style.setProperty('--cover', `url(${urls.cover(p.name, p.cover)})`);
+  }
   return h('li', null, h('a', { class: 'card project-card', href: hashFor(p.name) },
     art,
     h('span', { class: 'card-body' },

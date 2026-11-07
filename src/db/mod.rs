@@ -262,6 +262,16 @@ CREATE TABLE device_codes (
     expires_at INTEGER NOT NULL
 );
 "#,
+    // v17: an optional cover picture per project. Only the dithered 1-bit PNG plate is kept (a few
+    // tens of KB), never the original photo. Presentation only: not part of any snapshot, not
+    // synced, and not a GC root because it references no objects.
+    r#"
+CREATE TABLE project_covers (
+    project_id INTEGER PRIMARY KEY REFERENCES projects(id),
+    plate      BLOB NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+"#,
 ];
 
 #[derive(Debug)]

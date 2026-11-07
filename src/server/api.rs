@@ -50,6 +50,7 @@ pub async fn list_projects(
                     "forked_from": p.forked_from.as_ref().map(|(pid, snap)| json!({
                         "project": names.get(pid), "snapshot": hex(snap),
                     })),
+                    "cover": r.cover_version(p.id)?,
                     "lines": lines.iter().map(|(n, h)| json!({"name": n, "head": h.as_ref().map(hex)})).collect::<Vec<_>>(),
                 }));
             }
@@ -269,6 +270,89 @@ pub async fn archive_project(
     Ok(Json(json!({ "archived": name })))
 }
 
+/// Sets the project's cover: any photo, dithered to a 1-bit plate here. The photo itself is
+/// not kept. Editors and owners may change it.
+pub async fn put_cover(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+    body: Body,
+) -> ApiResult<Json<Value>> {
+    use crate::preview::dither;
+    // Check access before reading a large body.
+    state
+        .with_repo({
+            let project = project.clone();
+            move |r| r.require(&project, sess.user_id, sess.role, Access::Editor)
+        })
+        .await?;
+    let bytes = axum::body::to_bytes(body, dither::MAX_BYTES)
+        .await
+        .map_err(|_| {
+            ApiError::new(
+                axum::http::StatusCode::PAYLOAD_TOO_LARGE,
+                "that picture is over 25 MB",
+            )
+        })?;
+    let plate = tokio::task::spawn_blocking(move || dither::plate_png(&bytes))
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(ApiError::bad_request)?;
+    let version = state
+        .with_repo(move |r| {
+            let pid = r.require(&project, sess.user_id, sess.role, Access::Editor)?;
+            r.set_cover(pid, &plate)
+        })
+        .await?;
+    Ok(Json(json!({ "ok": true, "cover": version })))
+}
+
+pub async fn delete_cover(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+) -> ApiResult<Json<Value>> {
+    state
+        .with_repo(move |r| {
+            let pid = r.require(&project, sess.user_id, sess.role, Access::Editor)?;
+            r.clear_cover(pid)
+        })
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn get_cover(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let found = state
+        .with_repo(move |r| {
+            let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
+            r.cover(pid)
+        })
+        .await?;
+    let Some((plate, version)) = found else {
+        return Err(ApiError::not_found("no cover"));
+    };
+    let etag = format!("cover-{version}");
+    if files::client_has(&headers, &format!("\"{etag}\"")) {
+        return Ok(files::not_modified(&etag));
+    }
+    let mut res = Response::new(Body::from(plate));
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, max-age=3600"),
+    );
+    if let Ok(v) = HeaderValue::from_str(&format!("\"{etag}\"")) {
+        h.insert(header::ETAG, v);
+    }
+    Ok(res)
+}
+
 pub async fn restore_project(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,
@@ -350,7 +434,7 @@ pub async fn project_detail(
             // The project's ignore rules, so a client that mirrors the server onto a folder never
             // treats a file the server deliberately skips as "extra".
             let ignore = r.ignore_rules(pid)?.patterns().to_vec();
-            Ok(json!({"name": project, "access": access.as_str(), "forked_from": forked, "lines": lines, "ignore": ignore}))
+            Ok(json!({"name": project, "access": access.as_str(), "cover": r.cover_version(pid)?, "forked_from": forked, "lines": lines, "ignore": ignore}))
         })
         .await?;
     Ok(Json(detail))

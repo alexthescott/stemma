@@ -338,6 +338,12 @@ pub fn router(state: AppState) -> Router {
             post(api::archive_project),
         )
         .route(
+            "/api/projects/{project}/cover",
+            get(api::get_cover)
+                .put(api::put_cover)
+                .delete(api::delete_cover),
+        )
+        .route(
             "/api/projects/{project}/restore",
             post(api::restore_project),
         )
@@ -580,6 +586,8 @@ mod upload_tests;
 #[cfg(test)]
 mod webauthn_tests;
 
+mod cover_tests;
+#[cfg(test)]
 /// Compress only text-like responses (JS, CSS, HTML, JSON, SVG). Media, zips and
 /// ranged file bodies are already compressed or must keep exact byte offsets.
 #[derive(Clone, Copy)]

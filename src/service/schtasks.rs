@@ -534,9 +534,12 @@ mod tests {
         assert!(
             x.contains(r#"-- --data-dir &quot;E:\My &lt;Drive&gt;\stemma&quot; serve</Arguments>"#)
         );
-        assert!(
-            x.contains(r"<WorkingDirectory>C:\Program Files\Stemma &amp; Co</WorkingDirectory>")
-        );
+        // `Path::parent` only splits on backslashes on Windows, where this task really runs.
+        if cfg!(windows) {
+            assert!(x.contains(
+                r"<WorkingDirectory>C:\Program Files\Stemma &amp; Co</WorkingDirectory>"
+            ));
+        }
         assert!(x.contains(r"<UserId>PC\alex</UserId>"));
         assert!(x.contains("<LogonType>InteractiveToken</LogonType>"));
         assert!(x.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));

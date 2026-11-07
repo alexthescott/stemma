@@ -6,6 +6,7 @@ mod access;
 mod archive;
 mod backup;
 mod checkout;
+mod covers;
 mod datadir;
 mod delete;
 pub(crate) mod edit;
