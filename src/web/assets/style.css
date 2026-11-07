@@ -604,7 +604,10 @@ body.sheet-open { overflow: hidden; }
 .item:focus-visible { outline: 2px solid var(--sig); outline-offset: -2px; }
 .item.selected, .item.selected:hover { background: var(--ink); color: var(--paper); }
 .item.selected .muted { color: var(--paper); }
-.item.viewing { border-color: var(--sig); }
+.item.viewing, .item.playing { border-color: var(--sig); box-shadow: inset 3px 0 0 var(--sig); background: var(--soft); }
+.item.viewing .fname-text, .item.playing .fname-text { font-weight: 700; }
+.item.playing .fname-text::before { content: '\25B6\FE0E '; color: var(--sig); font-size: .8em; }
+.item.selected.viewing, .item.selected.playing { background: var(--ink); }
 .item.cut { opacity: .45; }
 .item.dragging { opacity: .5; }
 .item .thumb { position: relative; display: flex; align-items: center; justify-content: center; background: var(--paper); color: var(--ink);

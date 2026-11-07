@@ -5,6 +5,8 @@
 import { h, clear, fmtBytes } from './dom.js';
 import { urls, ApiError } from './api.js';
 import { icon } from './viewer.js';
+import { getTrack, onChange as onTrackChange } from './player.js';
+import { trackKey } from './queue.js';
 import { watchAudioRows } from './waveprefetch.js';
 import { fileMarks } from './filemeta.js';
 import { openMenu } from './contextmenu.js';
@@ -187,12 +189,27 @@ export function fileDesktop(ctx) {
     return b;
   }
 
+  // "Current" files: the one open in the viewer and the one loaded in the player. Not selection.
+  function markCurrent(it) {
+    const t = getTrack();
+    const playing = !!(t && !it.isDir && it.hash && it.origin && t.key === trackKey(it.hash, it.origin));
+    it.el.classList.toggle('playing', playing);
+    it.el.classList.toggle('viewing', !it.isDir && ctx.viewed === it.path);
+  }
+  let wasShown = false;
+  const offTrack = onTrackChange(() => {
+    if (surface.isConnected) wasShown = true;
+    else if (wasShown) { offTrack(); return; } // the page moved on: stop listening
+    items.forEach(markCurrent);
+  });
+
   // Applies selection / cut / keyboard-focus state to the item elements. After the first paint
   // only the items whose state changed are touched, so a click costs O(changed), not O(folder).
   function paintSelection() {
     const cutNow = clip && clip.mode === 'cut' && clip.project === project && clip.line === line ? new Set(clip.paths) : new Set();
     const tabStop = current || items[0]?.path;
     const apply = (it) => {
+      markCurrent(it);
       const on = selected.has(it.path);
       it.el.classList.toggle('selected', on);
       it.el.setAttribute('aria-selected', String(on));
