@@ -17,6 +17,8 @@ checklist, `docs/architecture.md` for how it fits together, `docs/hosting.md` fo
 
 The web UI in the light and dark themes (screenshots are taken against a throwaway store with mock data).
 
+Audio keeps playing while you browse. The bar at the bottom has previous and next, and **auto-next** (on by default, remembered in the browser) plays the folder's tracks in album order, by disc and track tag, else by name, and skips any track that can't play.
+
 Projects can have a cover: any photo is turned into a 1-bit dithered plate (the original is never stored), shown on the project list.
 
 | Light | Dark |
@@ -25,6 +27,7 @@ Projects can have a cover: any photo is turned into a 1-bit dithered plate (the 
 | ![Project page: files and history, light](docs/screenshots/project-light.png) | ![Project page: files and history, dark](docs/screenshots/project-dark.png) |
 | ![Audio viewer with waveform, light](docs/screenshots/audio-light.png) | ![Audio viewer with waveform, dark](docs/screenshots/audio-dark.png) |
 | ![Image thumbnails in a folder, light](docs/screenshots/images-light.png) | ![Image thumbnails in a folder, dark](docs/screenshots/images-dark.png) |
+| ![Now-playing bar with auto-next while browsing a folder, light](docs/screenshots/audio-queue-light.png) | ![Now-playing bar with auto-next while browsing a folder, dark](docs/screenshots/audio-queue-dark.png) |
 
 ## Build
 
