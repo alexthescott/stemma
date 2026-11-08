@@ -228,6 +228,23 @@ impl DataDir {
         }
     }
 
+    /// The address a running server bound to, as it wrote it into LOCK after taking the lock.
+    /// `None` when nothing is recorded (no server, or one from before this was written).
+    pub fn serving_addr(root: &Path) -> Option<std::net::SocketAddr> {
+        let text = fs::read_to_string(root.join("LOCK")).ok()?;
+        text.trim().parse().ok()
+    }
+
+    /// Records the bind address in the lock file so `stemma status` can tell clients where the
+    /// local web UI is. Call only while holding the lock from [`Self::lock_exclusive`].
+    pub fn record_serving(lock: &File, addr: std::net::SocketAddr) -> io::Result<()> {
+        let mut f = lock;
+        lock.set_len(0)?;
+        io::Seek::seek(&mut f, io::SeekFrom::Start(0))?;
+        io::Write::write_all(&mut f, format!("{addr}\n").as_bytes())?;
+        lock.sync_all()
+    }
+
     /// Exclusive advisory lock; keep the returned file alive while serving.
     pub fn lock_exclusive(&self) -> Result<File, DataDirError> {
         let f = File::options()

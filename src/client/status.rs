@@ -33,6 +33,10 @@ pub struct Host {
     pub state: HostState,
     pub data_dir: Option<String>,
     pub message: String,
+    /// Where this computer's local web UI is, while a server is serving the store. Lets the tray
+    /// open the right address whatever port or interface the server was started on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web_url: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +119,24 @@ pub fn build(host: Host, links: &Links, now: u64, folder_exists: impl Fn(&Path) 
     Status { host, folders }
 }
 
+/// The URL a browser on this computer should use for a server bound to `addr`. A server bound to
+/// all interfaces is reached on loopback from here.
+pub fn local_web_url(addr: std::net::SocketAddr) -> String {
+    let ip = if addr.ip().is_unspecified() {
+        if addr.is_ipv4() {
+            "127.0.0.1".to_owned()
+        } else {
+            "[::1]".to_owned()
+        }
+    } else {
+        match addr.ip() {
+            std::net::IpAddr::V6(v6) => format!("[{v6}]"),
+            std::net::IpAddr::V4(v4) => v4.to_string(),
+        }
+    };
+    format!("http://{ip}:{}", addr.port())
+}
+
 /// Probes the data directory without changing it. `serving` is true when another process
 /// holds the store's lock.
 pub fn probe_host(data_dir: Option<&Path>, serving: impl Fn(&Path) -> Option<bool>) -> Host {
@@ -123,6 +145,7 @@ pub fn probe_host(data_dir: Option<&Path>, serving: impl Fn(&Path) -> Option<boo
             state: HostState::NotConfigured,
             data_dir: None,
             message: "no data directory configured on this computer".into(),
+            web_url: None,
         };
     };
     let shown = Some(dir.display().to_string());
@@ -131,16 +154,19 @@ pub fn probe_host(data_dir: Option<&Path>, serving: impl Fn(&Path) -> Option<boo
             state: HostState::DriveMissing,
             data_dir: shown,
             message: "not found or not an initialized store (is the drive plugged in?)".into(),
+            web_url: None,
         },
         Some(true) => Host {
             state: HostState::Serving,
             data_dir: shown,
             message: "serving".into(),
+            web_url: None,
         },
         Some(false) => Host {
             state: HostState::Stopped,
             data_dir: shown,
             message: "store present, server not running".into(),
+            web_url: None,
         },
     }
 }
@@ -314,7 +340,10 @@ pub fn run(
     remote: bool,
     config: &Path,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let host = probe_host(data_dir, crate::repo::DataDir::probe_serving);
+    let mut host = probe_host(data_dir, crate::repo::DataDir::probe_serving);
+    if let (HostState::Serving, Some(dir)) = (host.state, data_dir) {
+        host.web_url = crate::repo::DataDir::serving_addr(dir).map(local_web_url);
+    }
     let links = super::links::load(config)?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -342,6 +371,15 @@ pub fn run(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn local_web_url_uses_loopback_for_wildcard_binds() {
+        let url = |a: &str| local_web_url(a.parse().unwrap());
+        assert_eq!(url("127.0.0.1:8080"), "http://127.0.0.1:8080");
+        assert_eq!(url("0.0.0.0:8080"), "http://127.0.0.1:8080");
+        assert_eq!(url("[::]:8080"), "http://[::1]:8080");
+        assert_eq!(url("[::1]:9000"), "http://[::1]:9000");
+    }
+
     use super::super::links::Link;
     use super::*;
 
@@ -361,6 +399,7 @@ mod tests {
             state,
             data_dir: Some("/x".into()),
             message: "m".into(),
+            web_url: None,
         }
     }
 

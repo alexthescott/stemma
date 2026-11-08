@@ -150,8 +150,15 @@ pub fn tooltip(s: &Status) -> String {
     }
 }
 
-/// The web UI to open: the first linked folder's server, else this computer's default.
+/// The web UI to open. When this computer is serving the store, its own server (a folder's
+/// server may be another machine, or nothing). Otherwise the first linked folder's server, else
+/// this computer's default.
 pub fn web_url(s: &Status) -> String {
+    if s.host.state == HostState::Serving {
+        if let Some(local) = &s.host.web_url {
+            return local.clone();
+        }
+    }
     s.folders
         .first()
         .map_or_else(|| "http://127.0.0.1:8080".to_owned(), |f| f.server.clone())
@@ -249,6 +256,7 @@ mod tests {
                 state: host,
                 data_dir: None,
                 message: String::new(),
+                web_url: None,
             },
             folders: states.iter().map(|s| folder("/m/Album", *s)).collect(),
         }
@@ -319,6 +327,16 @@ mod tests {
             "http://127.0.0.1:8080"
         );
         assert_eq!(host_line(&s).as_deref(), Some("Server: not running"));
+    }
+
+    #[test]
+    fn web_url_prefers_this_computers_server_when_serving() {
+        let mut s = status(HostState::Serving, &[FolderState::Behind]);
+        s.host.web_url = Some("http://127.0.0.1:9100".into());
+        assert_eq!(web_url(&s), "http://127.0.0.1:9100");
+        // Not serving: the folder's own server is still what opens.
+        s.host.state = HostState::Stopped;
+        assert_eq!(web_url(&s), "http://nas:8090");
     }
 
     #[test]
