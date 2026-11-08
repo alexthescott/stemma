@@ -212,6 +212,7 @@ pub fn uninstall(kind: Kind, home: &Path, launchctl_now: Launchctl) -> Res<bool>
 /// Restarts every installed agent under launchd (`launchctl kickstart -k`: stop, then start).
 /// `Tray` is restarted last, because when the caller is the tray, restarting it ends the caller.
 /// Returns the kinds that were restarted; agents that are not installed are skipped.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // the macOS tray's "Restart"
 pub fn restart_all(home: &Path) -> Res<Vec<Kind>> {
     let domain = format!("gui/{}", uid()?);
     let mut done = Vec::new();
@@ -233,6 +234,7 @@ pub fn restart_all(home: &Path) -> Res<Vec<Kind>> {
     Ok(done)
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn restart_order() -> [Kind; 3] {
     [Kind::Serve, Kind::Watch, Kind::Tray]
 }

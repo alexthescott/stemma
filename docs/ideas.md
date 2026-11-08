@@ -15,11 +15,11 @@
 * Signed snapshots (ed25519) and Phase 2 sync over Tailscale/iroh.
 * Video poster frames and proxies.
 
-## Tray on Windows and Linux
-`stemma tray` is macOS only. `src/tray/model.rs` (dot, menu text, notifications) is platform
-neutral and already tested everywhere; a Windows or Linux shell only needs its own icon/menu/event
+## Tray on Linux
+`stemma tray` runs on macOS and Windows (`src/tray/shell.rs`). `src/tray/model.rs` (dot, menu text, notifications) is platform
+neutral and already tested everywhere; a Linux shell only needs its icon/menu/event
 loop and a notification call (Linux tray support varies by desktop, so check AppIndicator first).
-The Windows 11 plan is in BUILD_PLAN Part I.
+Windows toasts use PowerShell's app identity for now; a real AppUserModelID comes with the installer (BUILD_PLAN I5).
 
 ## Left over from sync (see docs/sync.md "Not done")
 * Prune mirrors of lines the peer deleted; offer it in `peer status`.

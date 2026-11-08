@@ -268,7 +268,7 @@ TODO.
 ### Setup on Windows
 
 The CLI, the server, the web UI, folder sync and `stemma service` work on Windows 11 (built and tested
-with MSVC; the tray is macOS only for now).
+with MSVC), including the tray icon.
 
 1. **Install the tools** (one administrator prompt, for the C++ build tools):
    ```powershell
@@ -283,7 +283,8 @@ with MSVC; the tray is macOS only for now).
    **Credential Manager** (look for `stemma:<server>`); `%APPDATA%\stemma\credentials.toml` keeps only the user name,
    device and expiry, and is readable by your account alone.
 4. **Link and sync a folder:** `stemma link <project> --dir <folder> --create`, then `stemma sync`.
-5. **Optional:** `stemma watch`, or `stemma service install watch` to start it at every log on (Task Scheduler).
+5. **Optional:** `stemma watch`, or `stemma service install watch` to start it at every log on (Task Scheduler), and
+   `stemma service install tray` for the status icon in the notification area.
 
 Windows specifics:
 
@@ -301,19 +302,21 @@ Windows specifics:
   without changing any Windows setting. Symlinks and junctions are skipped with a warning, never followed.
 * Running a server on Windows (NTFS, fixed drive letters, start at log on): see `docs/hosting.md`, section 1b.
 
-## Checking sync state: `stemma status` and the menu-bar tray
+## Checking sync state: `stemma status` and the tray
 
 ```
 stemma status             # this computer's server and each linked folder; offline, read-only
 stemma status --remote    # also asks the server and scans folders: pending / behind / diverged / offline
 stemma status --json      # the same, for scripts
-stemma tray               # macOS menu-bar icon: green / amber / red / grey dot, a menu of folders, "Sync now"
+stemma tray               # status icon (macOS menu bar, Windows notification area): green / amber / red / grey dot, a menu of folders, "Sync now"
 stemma service install tray   # open the tray at login
 ```
 
 The tray only shows what `stemma status --json --remote` reports (checked every minute) and runs `stemma sync`
 for "Sync now". It notifies only for a conflict (changed here and on the server), an error, or a missing server
-drive. The tray is not available on Windows or Linux yet (`stemma status` is).
+drive. On Windows, notifications are ordinary Windows toasts, and Windows 11 first puts a new icon behind the ^
+in the taskbar (pin it under *Settings > Personalization > Taskbar > Other system tray icons*); Quit from its menu
+stays quit until the next log on. The tray is not available on Linux yet (`stemma status` is).
 
 ## Pairing nodes and pulling from a friend
 

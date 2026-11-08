@@ -32,10 +32,10 @@ ureq = { version = "3.5.1", default-features = false, features = ["rustls", "jso
 webauthn-rs = { version = "0.6.2", features = ["conditional-ui"] }
 zip = { version = "9.2.2", default-features = false, features = ["deflate-flate2"] }
 
-# The macOS menu-bar status icon (`stemma tray`). tray-icon draws the icon and menu (and
-# re-exports the menu crate); tao is the event loop it needs on macOS. macOS-only, so Linux and
-# Windows builds do not pull them in.
-[target.'cfg(target_os = "macos")'.dependencies]
+# The status icon (`stemma tray`): the macOS menu bar and the Windows notification area.
+# tray-icon draws the icon and menu (and re-exports the menu crate); tao is the event loop it
+# needs. Linux builds do not pull them in.
+[target.'cfg(any(target_os = "macos", windows))'.dependencies]
 tao = "0.37"
 tray-icon = "0.26"
 

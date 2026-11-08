@@ -264,7 +264,7 @@ Goal: a small, unobtrusive app that shows what is backed up, out of date, or nee
 
 ### E4: Notifications and polish
 - [x] Notify on conflict or error only (new diverged/error folder, drive newly missing), once per change, via `osascript` with text passed as an argument; quiet by default
-- [x] Windows and Linux tray deferred (see docs/ideas.md); `stemma tray` there says so and exits
+- [x] Windows tray added in I3 (shared shell); Linux tray deferred (see docs/ideas.md), where `stemma tray` says so and exits
 
 ---
 
@@ -363,22 +363,26 @@ the engine. Every GUI piece is a thin view over it, exactly as the macOS tray is
       `stemma service run`, a supervisor, because Task Scheduler's restart-on-failure does not cover a program that
       exits with an error: it restarts the agent 30 s after it stops, logs to `%LOCALAPPDATA%\stemma\logs`, holds the
       agent in a kill-on-close job and exits with the task's conhost (so `/End` and uninstall stop everything).
-      Tested: kill → back in 30 s; store missing → refuses, retries, comes back when the store returns. (`tray` is
-      refused on Windows.)
+      Tested: kill → back in 30 s; store missing → refuses, retries, comes back when the store returns. For
+      `tray` (2026-11-07): exit 0 (Quit) stops the supervisor, like launchd's `SuccessfulExit`; exit 75 ("Restart
+      Stemma") starts it again at once; anything else waits the 30 s.
 - [x] The server keeps the PC awake while the supervisor runs (`SetThreadExecutionState`; `--no-caffeinate` opts out).
 - [ ] Single-instance guard with a named mutex; agent and CLI talk through `status --json` and a named pipe
       (local only, current-user ACL) for "sync now" and "pause". No network listener, no telemetry.
 
 ### I3: Tray app (Windows 11)
-- [ ] Reuse `src/tray/model.rs` (dot, menu text, notification rules) unchanged. Add `src/tray/win.rs` with
-      `tray-icon` + `tao` (the same crates as macOS). Colour dot drawn in code, with a distinct shape per state
-      so it is not colour-only; light and dark taskbar aware. Windows 11 hides new icons in the overflow:
-      first run says so and points at *Taskbar settings*.
-- [ ] Menu: overall state, a line per folder (state, last version time), Sync now, Pause 1 h / until tomorrow,
-      Open folder in Explorer, Open web UI, Settings, Quit. Left click opens a small flyout (a webview of
-      the existing local web UI page `/ui/tray`, later) and right click the menu.
-- [ ] Notifications via **Windows toast** (WinRT `ToastNotificationManager`; needs an AppUserModelID set by
-      the installer). Same rule as macOS: conflict or error only, once per change.
+- [x] Mac parity (2026-11-07): `src/tray/mac.rs` became `src/tray/shell.rs`, shared by macOS and Windows
+      (`tray-icon` + `tao`); only open-URL, notify and restart differ. Same dot, menu (folders, Sync now, Open
+      web UI, Refresh, Restart Stemma, Quit), one-minute poll and notification rules. Child commands run with
+      no console window. First run says new icons hide behind ^ and points at *Taskbar settings*.
+      `stemma service install tray` registers `\Stemma\tray`. Smoke-tested: the icon process starts and stays up.
+- [ ] Beyond the Mac: a distinct shape per state (not colour-only), light/dark taskbar awareness.
+- [ ] Menu extras: last version time per folder, Pause 1 h / until tomorrow, Open folder in Explorer,
+      Settings. Left click opens a small flyout (a webview of the existing local web UI page `/ui/tray`,
+      later) and right click the menu.
+- [x] Notifications via **Windows toast** (WinRT `ToastNotificationManager`), for now under PowerShell's
+      AppUserModelID (script sent as `-EncodedCommand`, text in an environment variable, XML-escaped); the
+      installer will set Stemma's own. Same rule as macOS: conflict or error only, once per change.
 - [ ] First-run window for sign-in: server address, user, password or API token, "Pick a folder to keep in
       sync" (calls `stemma login` and `stemma link --create`). Always shows the equivalent CLI command.
 - [ ] Settings page is the web UI served by the agent on loopback, not a second UI stack (no framework, per

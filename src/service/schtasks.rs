@@ -320,25 +320,73 @@ pub fn run(kind: Kind, keep_awake: bool, log: &Path, args: &[String]) -> Res<()>
         )?;
         let mut cmd = Command::new(&exe);
         cmd.args(args)
+            .env(SUPERVISED_ENV, "1")
             .stdin(std::process::Stdio::null())
             .stdout(out.try_clone()?)
             .stderr(out.try_clone()?);
         imp::no_window(&mut cmd);
+        let mut pause = RESTART_PAUSE;
         match cmd.spawn() {
             Ok(mut child) => {
                 job.add(&child);
                 let status = child.wait()?;
+                match after_exit(kind, status.code()) {
+                    Next::Stop => {
+                        writeln!(out, "[{}] supervisor: tray quit; stopping", stamp())?;
+                        return Ok(());
+                    }
+                    Next::Now => pause = Duration::ZERO,
+                    Next::Later => {}
+                }
                 writeln!(
                     out,
                     "[{}] supervisor: stemma stopped ({status}); starting again in {}s",
                     stamp(),
-                    RESTART_PAUSE.as_secs()
+                    pause.as_secs()
                 )?;
             }
             Err(e) => writeln!(out, "[{}] supervisor: cannot start stemma: {e}", stamp())?,
         }
-        std::thread::sleep(RESTART_PAUSE);
+        std::thread::sleep(pause);
     }
+}
+
+/// Set in the agent's environment by the supervisor, so the tray knows a "Restart" will be
+/// handled by starting it again.
+pub const SUPERVISED_ENV: &str = "STEMMA_SUPERVISED";
+
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    /// Do not start it again (the tray was quit from its menu, like launchd's `SuccessfulExit`).
+    Stop,
+    /// Start it again right away (the tray's "Restart Stemma").
+    Now,
+    /// Start it again after [`RESTART_PAUSE`] (a crash, or the store's drive not mounted yet).
+    Later,
+}
+
+fn after_exit(kind: Kind, code: Option<i32>) -> Next {
+    match (kind, code) {
+        (Kind::Tray, Some(0)) => Next::Stop,
+        (Kind::Tray, Some(c)) if c == crate::tray::RESTART_EXIT_CODE => Next::Now,
+        _ => Next::Later,
+    }
+}
+
+/// Stops an installed task and starts it again; a task that is not installed is left alone.
+pub fn restart(kind: Kind) -> Res<()> {
+    if !exists(kind) {
+        return Ok(());
+    }
+    let name = task_name(kind);
+    let _ = schtasks(&["/End", "/TN", &name]);
+    wait_stopped(kind)?;
+    check(schtasks(&["/Run", "/TN", &name])?, "starting the task")
+}
+
+/// Starts `cmd` without a console window of its own (Windows; a no-op elsewhere).
+pub fn no_window(cmd: &mut Command) {
+    imp::no_window(cmd);
 }
 
 #[cfg(windows)]
@@ -552,6 +600,23 @@ mod tests {
         s.caffeinate = false;
         assert!(!supervisor_args(&s).contains(&"--keep-awake".to_owned()));
         assert_eq!(&supervisor_args(&s)[..3], ["service", "run", "watch"]);
+    }
+
+    #[test]
+    fn a_quit_tray_stays_quit_and_a_restarted_one_comes_back_now() {
+        assert_eq!(after_exit(Kind::Tray, Some(0)), Next::Stop);
+        assert_eq!(
+            after_exit(Kind::Tray, Some(crate::tray::RESTART_EXIT_CODE)),
+            Next::Now
+        );
+        assert_eq!(after_exit(Kind::Tray, Some(1)), Next::Later);
+        assert_eq!(after_exit(Kind::Tray, None), Next::Later);
+        // The server and watcher always come back after the pause, even after a clean exit.
+        assert_eq!(after_exit(Kind::Serve, Some(0)), Next::Later);
+        assert_eq!(
+            after_exit(Kind::Watch, Some(crate::tray::RESTART_EXIT_CODE)),
+            Next::Later
+        );
     }
 
     #[test]

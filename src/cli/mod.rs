@@ -145,7 +145,7 @@ enum Command {
         #[arg(long)]
         remote: bool,
     },
-    /// Show sync state as a menu-bar icon (macOS): a coloured dot and a menu of folders, with
+    /// Show sync state as a tray icon (macOS menu bar, Windows notification area): a coloured dot and a menu of folders, with
     /// "Sync now". It runs `stemma status --json --remote` every minute; no sync logic of its own.
     Tray {
         /// Print a macOS launchd agent that opens the tray at login, then exit.
@@ -167,7 +167,7 @@ enum Command {
         #[arg(long)]
         print_launchd: bool,
     },
-    /// Run Stemma at login on macOS (a launchd agent): the server, folder watcher or tray.
+    /// Run Stemma at login (macOS: a launchd agent; Windows: a Task Scheduler task): the server, folder watcher or tray.
     Service {
         #[command(subcommand)]
         command: ServiceCommand,
@@ -523,8 +523,8 @@ fn service_command(command: ServiceCommand, data_dir: Option<PathBuf>) -> CliRes
             no_load,
             print,
         } => {
-            if kind == Kind::Tray && !cfg!(target_os = "macos") {
-                return Err("the tray is only available on macOS for now".into());
+            if kind == Kind::Tray && !cfg!(any(target_os = "macos", windows)) {
+                return Err("the tray is only available on macOS and Windows for now".into());
             }
             let exe = crate::platform::simplify(std::env::current_exe()?)
                 .to_string_lossy()
@@ -657,9 +657,6 @@ fn service_command(command: ServiceCommand, data_dir: Option<PathBuf>) -> CliRes
         } => service::schtasks::run(kind, keep_awake, &log, &args)?,
         ServiceCommand::Status => {
             for kind in Kind::ALL {
-                if cfg!(windows) && kind == Kind::Tray {
-                    continue;
-                }
                 let state = if cfg!(windows) {
                     service::schtasks::state(kind, &service::log_path(&home, kind))
                 } else {
