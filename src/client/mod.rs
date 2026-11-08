@@ -11,6 +11,7 @@ pub mod http;
 pub mod links;
 pub mod mergeapply;
 pub mod overview;
+pub mod progress;
 pub mod reconcile;
 pub mod scan;
 pub mod scope;

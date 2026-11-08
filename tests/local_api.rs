@@ -15,6 +15,7 @@ struct ClientServer {
     child: Child,
     port: u16,
     token: String,
+    client_dir: PathBuf,
 }
 
 impl Drop for ClientServer {
@@ -53,7 +54,12 @@ fn start_client_mode(client_dir: &Path, home: &Path) -> ClientServer {
         std::thread::sleep(Duration::from_millis(100));
     }
     let token = fs::read_to_string(&token_file).unwrap().trim().to_owned();
-    ClientServer { child, port, token }
+    ClientServer {
+        child,
+        port,
+        token,
+        client_dir: client_dir.to_path_buf(),
+    }
 }
 
 struct Reply {
@@ -256,6 +262,13 @@ fn the_ui_server_is_closed_to_anyone_without_the_token() {
         "{}",
         r.headers
     );
+    // The tray opens the address the server leaves in the config directory.
+    let left = fs::read_to_string(w.ui.client_dir.join("local-url"))
+        .expect("the server leaves its address");
+    assert_eq!(
+        left.trim(),
+        format!("http://127.0.0.1:{p}/?t={}", w.ui.token)
+    );
     // With the cookie the sync page itself is served.
     let page = w.ui.get("/local.html");
     assert_eq!(page.status, 200, "{}", page.body);
@@ -295,6 +308,12 @@ fn set_up_follow_diverge_reconcile_and_push_through_the_web_api() {
     assert!(
         names.contains(&"scotty") && names.contains(&"other-project"),
         "{names:?}"
+    );
+    // Each comes with a suggested folder (in the home folder here: this test's HOME has no Music).
+    let suggested = ov["not_following"][0]["suggested_dir"].as_str().unwrap();
+    assert!(
+        suggested.starts_with(&w.tmp.path().join("home").display().to_string()),
+        "{suggested}"
     );
 
     // Scope is a label that persists.
@@ -480,6 +499,106 @@ fn stash_and_take_theirs_work_through_the_web_api() {
         .get(&format!("/api/local/folder?dir={}", enc(&dir)))
         .json();
     assert_eq!(f["state"], "synced");
+}
+
+/// Polls a background job until it stops running; returns every progress reading along the way.
+fn wait_for_job(ui: &ClientServer, id: u64) -> (Value, Vec<Value>) {
+    let mut readings = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let j = ui.get(&format!("/api/local/job?id={id}")).json();
+        readings.push(j["progress"].clone());
+        if j["status"] != "running" {
+            return (j, readings);
+        }
+        assert!(Instant::now() < deadline, "the job never finished: {j}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn bringing_a_project_in_runs_as_a_job_with_progress() {
+    let w = world();
+    let ui = &w.ui;
+    assert_eq!(
+        ui.post(
+            "/api/local/connect",
+            json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
+        )
+        .status,
+        200
+    );
+    // A project with some bytes in it, so progress has something to count.
+    w.node_save(
+        &[
+            ("song.als", &[7u8; 300_000]),
+            ("kick.wav", &[9u8; 200_000]),
+            ("notes.md", b"# notes\n"),
+        ],
+        "bigger",
+    );
+    let dir = w.tmp.path().join("big");
+    let r = ui.post(
+        "/api/local/follow/start",
+        json!({"server": w.node_url(), "project": "scotty", "dir": dir.to_str().unwrap()}),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let id = r.json()["job"].as_u64().unwrap();
+
+    let (job, readings) = wait_for_job(ui, id);
+    assert_eq!(job["status"], "done", "{job}");
+    assert!(job["dir"].as_str().unwrap().ends_with("big"));
+    // The last reading is complete, and the counters never ran backwards or past the total.
+    let last = readings.last().unwrap();
+    assert_eq!(last["files_total"], 3);
+    assert_eq!(last["files_done"], 3);
+    assert_eq!(last["bytes_total"], 500_008);
+    assert_eq!(last["bytes_done"], 500_008);
+    let mut seen = 0;
+    for p in &readings {
+        let done = p["bytes_done"].as_u64().unwrap();
+        assert!(done >= seen && done <= 500_008, "{readings:?}");
+        seen = done;
+    }
+    assert_eq!(fs::read(dir.join("kick.wav")).unwrap(), vec![9u8; 200_000]);
+    // The folder is followed once the job is done.
+    assert_eq!(
+        ui.get("/api/local/overview").json()["folders"][0]["state"],
+        "synced"
+    );
+}
+
+#[test]
+fn a_bring_in_that_cannot_start_reports_why_and_an_unknown_job_is_not_found() {
+    let w = world();
+    let ui = &w.ui;
+    assert_eq!(
+        ui.post(
+            "/api/local/connect",
+            json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
+        )
+        .status,
+        200
+    );
+    let taken = w.tmp.path().join("taken");
+    fs::create_dir_all(&taken).unwrap();
+    fs::write(taken.join("mine.txt"), b"already here").unwrap();
+    let id = ui
+        .post(
+            "/api/local/follow/start",
+            json!({"server": w.node_url(), "project": "scotty", "dir": taken.to_str().unwrap()}),
+        )
+        .json()["job"]
+        .as_u64()
+        .unwrap();
+    let (job, _) = wait_for_job(ui, id);
+    assert_eq!(job["status"], "failed", "{job}");
+    assert!(
+        job["error"].as_str().unwrap().contains("not empty"),
+        "{job}"
+    );
+    assert_eq!(fs::read(taken.join("mine.txt")).unwrap(), b"already here");
+    assert_eq!(ui.get("/api/local/job?id=99999").status, 404);
 }
 
 #[test]

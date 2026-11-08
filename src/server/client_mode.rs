@@ -158,16 +158,19 @@ pub async fn serve(cfg: PathBuf, bind: SocketAddr) -> Result<(), Box<dyn std::er
     let listener = tokio::net::TcpListener::bind(bind).await?;
     let addr = listener.local_addr()?;
     println!("Stemma (sync only, no store on this computer) listening on http://{addr}");
-    println!("Open: http://{addr}/?t={token}");
-    axum::serve(
-        listener,
-        router(cfg, token, addr.port()).into_make_service(),
-    )
-    .with_graceful_shutdown(async {
-        crate::platform::shutdown_signal().await;
-        println!("shutting down");
-    })
-    .await?;
+    let url = format!("http://{addr}/?t={token}");
+    println!("Open: {url}");
+    // The tray opens this address; it is only good while this runs.
+    creds::write_private(&cfg, URL_FILE, &url)?;
+    let app = router(cfg.clone(), token, addr.port());
+    let served = axum::serve(listener, app.into_make_service())
+        .with_graceful_shutdown(async {
+            crate::platform::shutdown_signal().await;
+            println!("shutting down");
+        })
+        .await;
+    let _ = std::fs::remove_file(cfg.join(URL_FILE));
+    served?;
     Ok(())
 }
 

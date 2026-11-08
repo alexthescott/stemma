@@ -599,6 +599,10 @@ reconciled in the web UI. See `docs/sync-model.md` (Files-only mode) for the mod
       (`tools/ui_check.mjs`: connect, follow, diverge, preview both sides, choose, plan, apply, push, phone width)
 - [x] A followed folder that was moved or deleted: `relink` points the link at the new place (the folder must hold files; the saved
       state for the folder moves with it) and `unfollow` removes the sync and its saved state. Neither touches a file or the node
+- [x] Choosing a folder: each project not followed comes with a suggested folder (an existing one named for it, else new in
+      `~/Music`); the in-page folder list says that "use" picks the open folder. (A native OS dialog was tried and dropped:
+      the owner did not want the server running AppleScript.)
+- [x] Fix: the client-mode server now writes `local-url` for the tray to open (it never did)
 - Not done: unticking single files in the plan (a plan is applied whole; choose "mine" for a conflict instead); clearing the
   recovery folder from the UI (it is never deleted automatically); per-folder line choice in set up (folders follow `main`);
   the README screenshots for these screens (the screenshots rule applies before the PR)

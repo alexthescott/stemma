@@ -14,9 +14,11 @@ use super::error::ApiError;
 use crate::client::error::ClientError;
 use crate::client::flow;
 use crate::client::links::{self, Link};
+use crate::client::progress::Progress;
 use crate::client::reconcile::Choice;
 use crate::client::scope::{self, Scope};
 use crate::client::{device, overview, sync};
+use crate::platform::home_dir;
 use axum::body::Body;
 use axum::extract::{Extension, Query};
 use axum::http::{header, StatusCode};
@@ -28,6 +30,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -39,13 +42,33 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 pub struct LocalState {
     cfg: Arc<PathBuf>,
     latest: Arc<Mutex<Option<Value>>>,
+    jobs: Arc<Mutex<BTreeMap<u64, Job>>>,
+    next_job: Arc<AtomicU64>,
 }
+
+/// A bring-in that runs in the background so the page can show how far it has got.
+struct Job {
+    project: String,
+    status: JobStatus,
+    progress: Arc<Progress>,
+}
+
+enum JobStatus {
+    Running,
+    Done { dir: String },
+    Failed { error: String },
+}
+
+/// Finished jobs kept for the page to read; older ones are dropped.
+const KEEP_FINISHED_JOBS: usize = 20;
 
 impl LocalState {
     pub fn new(cfg: PathBuf) -> Self {
         Self {
             cfg: Arc::new(cfg),
             latest: Arc::new(Mutex::new(None)),
+            jobs: Arc::new(Mutex::new(BTreeMap::new())),
+            next_job: Arc::new(AtomicU64::new(1)),
         }
     }
 
@@ -58,6 +81,80 @@ impl LocalState {
         let v = overview::build(&self.cfg, crate::client::now_secs());
         *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(v.clone());
         v
+    }
+
+    /// Starts bringing a project in on its own thread and returns the job's id.
+    fn start_follow(&self, b: FollowBody) -> u64 {
+        let progress = Arc::new(Progress::default());
+        let id = self.next_job.fetch_add(1, Ordering::Relaxed);
+        {
+            let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+            let finished: Vec<u64> = jobs
+                .iter()
+                .filter(|(_, j)| !matches!(j.status, JobStatus::Running))
+                .map(|(id, _)| *id)
+                .collect();
+            for old in finished
+                .iter()
+                .take(finished.len().saturating_sub(KEEP_FINISHED_JOBS))
+            {
+                jobs.remove(old);
+            }
+            jobs.insert(
+                id,
+                Job {
+                    project: b.project.clone(),
+                    status: JobStatus::Running,
+                    progress: Arc::clone(&progress),
+                },
+            );
+        }
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let result = flow::follow(
+                me.cfg(),
+                &b.server,
+                &b.project,
+                Path::new(&b.dir),
+                &b.line,
+                Some(progress),
+            );
+            let status = match result {
+                Ok(link) => {
+                    me.refresh();
+                    JobStatus::Done { dir: link.dir }
+                }
+                Err(e) => JobStatus::Failed {
+                    error: e.to_string(),
+                },
+            };
+            if let Some(job) = me
+                .jobs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(&id)
+            {
+                job.status = status;
+            }
+        });
+        id
+    }
+
+    fn job_json(&self, id: u64) -> Option<Value> {
+        let jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        let job = jobs.get(&id)?;
+        let (status, dir, error) = match &job.status {
+            JobStatus::Running => ("running", None, None),
+            JobStatus::Done { dir } => ("done", Some(dir.clone()), None),
+            JobStatus::Failed { error } => ("failed", None, Some(error.clone())),
+        };
+        Some(json!({
+            "project": job.project,
+            "status": status,
+            "dir": dir,
+            "error": error,
+            "progress": job.progress.view(),
+        }))
     }
 
     fn latest(&self) -> Option<Value> {
@@ -496,12 +593,42 @@ async fn post_follow(
     Json(b): Json<FollowBody>,
 ) -> Result<Json<Value>, ApiError> {
     let link = blocking(move || {
-        let l = flow::follow(st.cfg(), &b.server, &b.project, Path::new(&b.dir), &b.line)?;
+        let l = flow::follow(
+            st.cfg(),
+            &b.server,
+            &b.project,
+            Path::new(&b.dir),
+            &b.line,
+            None,
+        )?;
         st.refresh();
         Ok(l)
     })
     .await?;
     Ok(Json(json!({ "dir": link.dir, "project": link.project })))
+}
+
+/// Starts bringing a project in and returns at once; `GET /api/local/job` reports how far it has got.
+async fn post_follow_start(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<FollowBody>,
+) -> Result<Json<Value>, ApiError> {
+    let id = st.start_follow(b);
+    Ok(Json(json!({ "job": id })))
+}
+
+#[derive(Deserialize)]
+struct JobQuery {
+    id: u64,
+}
+
+async fn get_job(
+    Extension(st): Extension<LocalState>,
+    Query(q): Query<JobQuery>,
+) -> Result<Json<Value>, ApiError> {
+    st.job_json(q.id)
+        .map(Json)
+        .ok_or_else(|| ApiError::not_found("no such job"))
 }
 
 async fn post_unfollow(
@@ -546,12 +673,6 @@ async fn post_relink(
 #[derive(Deserialize)]
 struct BrowseQuery {
     path: Option<String>,
-}
-
-fn home_dir() -> PathBuf {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map_or_else(|| PathBuf::from("/"), PathBuf::from)
 }
 
 /// The folder itself if it exists, else the closest parent that does. A folder for a project that
@@ -613,6 +734,8 @@ where
         .route("/api/local/scope", post(post_scope))
         .route("/api/local/mode", post(post_mode))
         .route("/api/local/follow", post(post_follow))
+        .route("/api/local/follow/start", post(post_follow_start))
+        .route("/api/local/job", get(get_job))
         .route("/api/local/unfollow", post(post_unfollow))
         .route("/api/local/relink", post(post_relink))
         .route("/api/local/browse", get(browse))

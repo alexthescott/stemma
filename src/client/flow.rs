@@ -14,6 +14,7 @@ use super::error::{ClientError, ClientResult};
 use super::http::{enc, Http};
 use super::links::{link_id, Link};
 use super::mergeapply::{apply_plan, PlanApplied, Target};
+use super::progress::Progress;
 use super::reconcile::{self, Change, Choice, Conflict, Plan, PlanItem};
 use super::scan;
 use super::stash::{self, StashRecord, StashSource};
@@ -591,6 +592,7 @@ pub fn follow(
     project: &str,
     dir: &Path,
     line: &str,
+    progress: Option<std::sync::Arc<Progress>>,
 ) -> ClientResult<Link> {
     use super::links;
     let server_url = super::parse_server_url(server)?;
@@ -628,7 +630,7 @@ pub fn follow(
     let mut all = links::load(cfg)?;
     all.add(link.clone())?;
     links::save(cfg, &all)?;
-    match down::pull_once(&mut link, cfg, true) {
+    match down::pull_with(&mut link, cfg, true, progress) {
         Ok(_) => {
             let mut all = links::load(cfg)?;
             if let Some(l) = all.links.iter_mut().find(|l| l.dir == link.dir) {

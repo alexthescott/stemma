@@ -26,6 +26,7 @@ use super::creds;
 use super::error::{ClientError, ClientResult};
 use super::http::{enc, Http};
 use super::links::{link_id, Link};
+use super::progress::Progress;
 use super::scan;
 use super::sync::{connect, human_bytes, lock_link};
 use crate::ingest::IgnoreRules;
@@ -92,6 +93,8 @@ pub(super) fn failed(what: &str, e: impl fmt::Display) -> DownError {
 pub struct ApplyOptions {
     /// Stop (as if the process died) after this many files were changed. Tests only.
     pub stop_after: Option<usize>,
+    /// Told how far fetching has got, for a progress bar.
+    pub progress: Option<std::sync::Arc<super::progress::Progress>>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -238,15 +241,21 @@ fn check_state(
     Ok(())
 }
 
-pub(super) fn download(
+fn download(
     src: &dyn Source,
     snapshot: &str,
     e: &Entry,
     tmp: &Path,
+    progress: Option<&Progress>,
 ) -> Result<(), DownError> {
     let mut last = String::new();
+    let mut counted = 0u64; // what the current attempt has reported
     for attempt in 0..DOWNLOAD_ATTEMPTS {
         if attempt > 0 {
+            if let Some(p) = progress {
+                p.rewind(counted);
+            }
+            counted = 0;
             std::thread::sleep(Duration::from_millis(300 * u64::from(attempt)));
         }
         let mut reader = match src.open(snapshot, e) {
@@ -270,6 +279,10 @@ pub(super) fn download(
                 Ok(n) => {
                     hasher.update(&buf[..n]);
                     total += n as u64;
+                    if let Some(p) = progress {
+                        p.add_bytes(n as u64);
+                        counted += n as u64;
+                    }
                     if let Err(x) = file.write_all(&buf[..n]) {
                         return Err(failed("cannot write a temporary file", x));
                     }
@@ -303,6 +316,41 @@ pub(super) fn download(
     }
     let _ = fs::remove_file(tmp);
     Err(DownError::Failed(format!("{}: {last}", e.path)))
+}
+
+/// Fetches `e` into `tmp` and checks it, unless a verified copy is already there (left by an
+/// interrupted run). Reports progress either way.
+pub(super) fn fetch_one(
+    src: &dyn Source,
+    snapshot: &str,
+    e: &Entry,
+    tmp: &Path,
+    progress: Option<&Progress>,
+) -> Result<(), DownError> {
+    if let Some(p) = progress {
+        p.start_file(&e.path);
+    }
+    let reusable = fs::metadata(tmp).is_ok_and(|m| m.len() == e.size)
+        && current_hash(tmp).ok().flatten().as_deref() == Some(e.hash.as_str());
+    if reusable {
+        if let Some(p) = progress {
+            p.add_bytes(e.size);
+        }
+    } else {
+        download(src, snapshot, e, tmp, progress)?;
+    }
+    if let Some(p) = progress {
+        p.finish_file();
+    }
+    Ok(())
+}
+
+/// Tells `progress`, if there is one, what a transfer of `entries` will move.
+pub(super) fn announce<'a>(progress: Option<&Progress>, entries: impl Iterator<Item = &'a Entry>) {
+    if let Some(p) = progress {
+        let (files, bytes) = entries.fold((0u64, 0u64), |(f, b), e| (f + 1, b + e.size));
+        p.set_total(files, bytes);
+    }
 }
 
 /// The error for a file that could not be replaced or removed. On Windows a file open in another
@@ -392,6 +440,8 @@ pub fn apply(
         .collect();
 
     // 1. Fetch and verify everything. Nothing real is touched yet.
+    let progress = opts.progress.as_deref();
+    announce(progress, writes.iter().copied());
     let mut temps: Vec<(&Entry, PathBuf, PathBuf)> = Vec::new();
     let mut fetched = Ok(());
     for e in &writes {
@@ -403,13 +453,9 @@ pub fn apply(
                 break;
             }
         }
-        let reusable = fs::metadata(&tmp).is_ok_and(|m| m.len() == e.size)
-            && current_hash(&tmp).ok().flatten().as_deref() == Some(e.hash.as_str());
-        if !reusable {
-            if let Err(x) = download(src, target_snapshot, e, &tmp) {
-                fetched = Err(x);
-                break;
-            }
+        if let Err(x) = fetch_one(src, target_snapshot, e, &tmp, progress) {
+            fetched = Err(x);
+            break;
         }
         temps.push((e, dest, tmp));
     }
@@ -575,6 +621,16 @@ pub struct Report {
 }
 
 pub fn pull_once(link: &mut Link, cfg: &Path, quiet: bool) -> ClientResult<Report> {
+    pull_with(link, cfg, quiet, None)
+}
+
+/// `pull_once`, reporting how far the download has got into `progress`.
+pub fn pull_with(
+    link: &mut Link,
+    cfg: &Path,
+    quiet: bool,
+    progress: Option<std::sync::Arc<Progress>>,
+) -> ClientResult<Report> {
     let say = |msg: String| {
         if !quiet {
             eprintln!("{msg}");
@@ -654,7 +710,10 @@ pub fn pull_once(link: &mut Link, cfg: &Path, quiet: bool) -> ClientResult<Repor
             resuming,
         },
         &source,
-        &ApplyOptions::default(),
+        &ApplyOptions {
+            progress,
+            ..Default::default()
+        },
         &mut || {
             let j = Journal {
                 base: last.clone(),
@@ -812,6 +871,8 @@ pub fn mirror_apply(
     opts: &ApplyOptions,
 ) -> Result<Mirrored, DownError> {
     // 1. Fetch and verify every needed file. Nothing real is touched yet.
+    let progress = opts.progress.as_deref();
+    announce(progress, plan.new_files.iter().chain(&plan.overwrites));
     let mut temps: Vec<(&Entry, PathBuf, PathBuf)> = Vec::new();
     let mut fetched = Ok(());
     for e in plan.new_files.iter().chain(&plan.overwrites) {
@@ -823,13 +884,9 @@ pub fn mirror_apply(
                 break;
             }
         }
-        let reusable = fs::metadata(&tmp).is_ok_and(|m| m.len() == e.size)
-            && current_hash(&tmp).ok().flatten().as_deref() == Some(e.hash.as_str());
-        if !reusable {
-            if let Err(x) = download(src, target_snapshot, e, &tmp) {
-                fetched = Err(x);
-                break;
-            }
+        if let Err(x) = fetch_one(src, target_snapshot, e, &tmp, progress) {
+            fetched = Err(x);
+            break;
         }
         temps.push((e, dest, tmp));
     }
@@ -1243,6 +1300,37 @@ mod tests {
     }
 
     #[test]
+    fn progress_counts_every_file_and_byte_that_is_fetched() {
+        let (d, base, target, src) = scenario();
+        let progress = std::sync::Arc::new(Progress::default());
+        let opts = ApplyOptions {
+            progress: Some(progress.clone()),
+            ..Default::default()
+        };
+        run(d.path(), &base, &target, &src, false, &opts).unwrap();
+        let v = progress.view();
+        // Three files are fetched: a.txt (6 bytes), d.txt (5) and sub2/e.txt (5).
+        assert_eq!((v.files_total, v.files_done), (3, 3));
+        assert_eq!((v.bytes_total, v.bytes_done), (16, 16));
+    }
+
+    #[test]
+    fn a_failed_download_is_not_counted_twice_when_it_is_retried() {
+        let (d, base, target, mut src) = scenario();
+        // The first copy of a.txt is corrupt on every attempt, so the run fails; what each
+        // attempt counted must have been taken back, never left over the file's size.
+        src.corrupt.push(hash(b"a-new!"));
+        let progress = std::sync::Arc::new(Progress::default());
+        let opts = ApplyOptions {
+            progress: Some(progress.clone()),
+            ..Default::default()
+        };
+        assert!(run(d.path(), &base, &target, &src, false, &opts).is_err());
+        let v = progress.view();
+        assert!(v.bytes_done <= v.bytes_total, "{v:?}");
+    }
+
+    #[test]
     fn a_folder_with_local_changes_is_left_completely_alone() {
         for change in ["edit", "add", "delete"] {
             let (d, base, target, src) = scenario();
@@ -1322,6 +1410,7 @@ mod tests {
                 false,
                 &ApplyOptions {
                     stop_after: Some(stop),
+                    ..Default::default()
                 },
             );
             assert!(matches!(r, Err(DownError::Interrupted)), "stop {stop}");
@@ -1709,6 +1798,7 @@ mod mirror_tests {
             &src,
             &ApplyOptions {
                 stop_after: Some(2),
+                ..Default::default()
             },
         );
         assert!(matches!(r, Err(DownError::Interrupted)));

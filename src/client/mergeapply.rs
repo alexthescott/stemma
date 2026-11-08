@@ -16,8 +16,8 @@
 //!   already in place no longer differ, so only the rest is left to do.
 
 use super::down::{
-    current_hash, download, failed, in_use_or_failed, install_new, prune_empty_parents, safe_join,
-    sync_dir, temp_path, ApplyOptions, DownError, Entry, Source,
+    announce, current_hash, failed, fetch_one, in_use_or_failed, install_new, prune_empty_parents,
+    safe_join, sync_dir, temp_path, ApplyOptions, DownError, Entry, Source,
 };
 use super::reconcile::{Op, PlanItem};
 use std::collections::BTreeMap;
@@ -126,6 +126,14 @@ pub fn apply_plan(target: &Target, items: &[PlanItem]) -> Result<PlanApplied, Do
     }
 
     // 1. Fetch and verify every file to write. Nothing real is touched yet.
+    let progress = opts.progress.as_deref();
+    announce(
+        progress,
+        items
+            .iter()
+            .filter(|i| i.op != Op::Delete)
+            .filter_map(|i| i.source.as_ref()),
+    );
     let mut temps: Vec<(&PlanItem, PathBuf, PathBuf)> = Vec::new();
     let mut fetched = Ok(());
     for it in items.iter().filter(|i| i.op != Op::Delete) {
@@ -138,13 +146,9 @@ pub fn apply_plan(target: &Target, items: &[PlanItem]) -> Result<PlanApplied, Do
                 break;
             }
         }
-        let reusable = fs::metadata(&tmp).is_ok_and(|m| m.len() == entry.size)
-            && current_hash(&tmp).ok().flatten().as_deref() == Some(entry.hash.as_str());
-        if !reusable {
-            if let Err(x) = download(src, snapshot, entry, &tmp) {
-                fetched = Err(x);
-                break;
-            }
+        if let Err(x) = fetch_one(src, snapshot, entry, &tmp, progress) {
+            fetched = Err(x);
+            break;
         }
         temps.push((it, dest, tmp));
     }
@@ -537,6 +541,7 @@ mod tests {
                 &choices,
                 &ApplyOptions {
                     stop_after: Some(stop),
+                    ..Default::default()
                 },
             );
             assert!(matches!(first, Err(DownError::Interrupted)), "stop {stop}");

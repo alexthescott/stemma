@@ -8,7 +8,7 @@ use super::links::{self, Link, Links};
 use super::{creds, device, parse_server_url, scope};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 fn folder_json(link: &Link, cfg: &Path) -> Value {
     let base = json!({
@@ -39,8 +39,26 @@ fn folder_json(link: &Link, cfg: &Path) -> Value {
     v
 }
 
+/// Where a project not followed yet would most likely go: a folder already named for it in the
+/// usual places (so an empty folder made ahead of time is found), else a new one in `Music` if
+/// that exists, else in the home folder.
+pub fn suggest_dir(home: &Path, project: &str) -> PathBuf {
+    let music = home.join("Music");
+    [music.join(project), home.join(project)]
+        .into_iter()
+        .find(|p| p.is_dir())
+        .unwrap_or_else(|| {
+            if music.is_dir() {
+                music.join(project)
+            } else {
+                home.join(project)
+            }
+        })
+}
+
 /// Projects the node shares that no folder here follows. `Err` carries why the node could not be asked.
 fn not_following(server: &str, token: &str, links: &Links) -> Result<Vec<Value>, String> {
+    let home = crate::platform::home_dir();
     let url = parse_server_url(server).map_err(|e| e.to_string())?;
     let reply = Http::new(&url, Some(token.to_owned()))
         .get("/api/projects")
@@ -64,6 +82,7 @@ fn not_following(server: &str, token: &str, links: &Links) -> Result<Vec<Value>,
                 "server": url.base,
                 "project": p["name"],
                 "access": p["access"],
+                "suggested_dir": suggest_dir(&home, p.get("name").and_then(Value::as_str).unwrap_or("")),
                 "lines": p["lines"].as_array().map(|a| a.iter().filter_map(|l| l["name"].as_str()).collect::<Vec<_>>()),
             })
         })
@@ -133,5 +152,27 @@ mod tests {
         let v = build(cfg.path(), 1);
         assert_eq!(v["folders"][0]["state"], "folder_missing");
         assert_eq!(v["folders"][0]["project"], "p");
+    }
+
+    #[test]
+    fn the_suggested_folder_finds_one_made_ahead_of_time() {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        // Nothing yet: a new folder in the home folder.
+        assert_eq!(suggest_dir(h, "MP3_Library"), h.join("MP3_Library"));
+        // With a Music folder, new projects go there.
+        std::fs::create_dir_all(h.join("Music")).unwrap();
+        assert_eq!(
+            suggest_dir(h, "MP3_Library"),
+            h.join("Music").join("MP3_Library")
+        );
+        // A folder already made for the project wins, wherever it is.
+        std::fs::create_dir_all(h.join("MP3_Library")).unwrap();
+        assert_eq!(suggest_dir(h, "MP3_Library"), h.join("MP3_Library"));
+        std::fs::create_dir_all(h.join("Music").join("MP3_Library")).unwrap();
+        assert_eq!(
+            suggest_dir(h, "MP3_Library"),
+            h.join("Music").join("MP3_Library")
+        );
     }
 }

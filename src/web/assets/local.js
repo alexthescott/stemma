@@ -115,6 +115,7 @@ function pickFolder(start, onPick) {
     const name = h('input', { type: 'text', placeholder: 'or a new folder name', 'aria-label': 'new folder name' });
     body.append(
       h('p', null, h('strong', null, r.path)),
+      h('p', { class: 'muted' }, 'click a folder to open it. "use" below picks the folder that is open, so open the one you want first.'),
       h('div', { class: 'ls-row' },
         r.parent ? h('button', { class: 'button small', type: 'button', onclick: () => show(r.parent) }, 'up') : null,
         h('button', { class: 'button small', type: 'button', onclick: () => show(r.home) }, 'home')),
@@ -537,16 +538,40 @@ function connectWindow(err) {
   return windowBox('connect to a node', [h('p', { class: 'muted' }, 'the node is the other stemma, for example the one on your mac mini. its address is shown where it runs.'), form]);
 }
 
+// How far a transfer has got, as a bar and a line of words. Before the totals are known (connecting,
+// comparing) it says so instead of showing an empty bar.
+function progressView(p) {
+  if (!p.files_total) return h('span', { class: 'muted' }, 'preparing…');
+  const bar = p.bytes_total
+    ? h('progress', { max: p.bytes_total, value: p.bytes_done, 'aria-label': 'bytes brought in' })
+    : h('progress', { max: p.files_total, value: p.files_done, 'aria-label': 'files brought in' });
+  return h('div', { class: 'ls-progress' }, bar,
+    h('div', { class: 'muted' }, `${p.files_done} of ${plural(p.files_total, 'file')} · ${fmtBytes(p.bytes_done)} of ${fmtBytes(p.bytes_total)}`),
+    p.current && p.files_done < p.files_total ? h('div', { class: 'muted ls-name' }, p.current) : null);
+}
+
+// Polls a background job, drawing its progress into `note`, until it finishes. Rejects with the
+// job's own error if it failed.
+async function watchJob(id, note) {
+  for (;;) {
+    const j = await get(`/api/local/job?id=${id}`);
+    if (j.status === 'failed') throw new Error(j.error);
+    clear(note);
+    if (j.status === 'done') return j;
+    note.append(progressView(j.progress));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+}
+
 async function bringInWindow(ov, r, params, err) {
   const list = ov.not_following;
   if (!list.length) return windowBox('projects on the node', h('p', { class: 'muted' }, 'nothing else is shared with you.'));
-  const home = (await get('/api/local/browse')).home;
   const inputs = new Map();
   const boxes = new Map();
   const status = new Map();
   const rows = list.map((p) => {
     const box = h('input', { type: 'checkbox', id: `p-${p.project}`, 'aria-label': `bring in ${p.project}`, checked: params.get('project') === p.project ? true : null });
-    const dir = h('input', { type: 'text', value: `${home}/${p.project}`, 'aria-label': `folder for ${p.project}` });
+    const dir = h('input', { type: 'text', value: p.suggested_dir, 'aria-label': `folder for ${p.project}` });
     const note = h('span', { class: 'muted' });
     inputs.set(p.project, dir); boxes.set(p.project, box); status.set(p.project, note);
     return h('tr', null,
@@ -561,11 +586,14 @@ async function bringInWindow(ov, r, params, err) {
     if (!picked.length) { err.textContent = 'tick a project first'; return; }
     let failed = false;
     for (const p of picked) {
-      status.get(p.project).textContent = 'bringing in…';
+      const note = status.get(p.project);
+      note.className = 'muted';
+      note.textContent = 'starting…';
       try {
-        await post('/api/local/follow', { server: r.server, project: p.project, dir: inputs.get(p.project).value.trim() });
-        status.get(p.project).textContent = 'done';
-      } catch (e) { failed = true; status.get(p.project).textContent = e.message; status.get(p.project).className = 'error'; }
+        const { job } = await post('/api/local/follow/start', { server: r.server, project: p.project, dir: inputs.get(p.project).value.trim() });
+        await watchJob(job, note);
+        note.textContent = 'done';
+      } catch (e) { failed = true; note.textContent = e.message; note.className = 'error'; }
     }
     if (!failed) location.hash = '#/';
   }) }, 'bring in selected');

@@ -4,6 +4,14 @@
 
 use std::path::{Component, Path, PathBuf};
 
+/// The person's home folder (`$HOME`, or `%USERPROFILE%` on Windows), or the filesystem root if neither is set.
+pub fn home_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|v| !v.is_empty())
+        .map_or_else(|| PathBuf::from("/"), PathBuf::from)
+}
+
 /// Base folder for per-user config: `$XDG_CONFIG_HOME`, else `%APPDATA%` (Windows), else
 /// `~/.config`. Stemma's own folder is `<base>/stemma`.
 pub fn config_base() -> Option<PathBuf> {

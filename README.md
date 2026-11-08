@@ -293,6 +293,9 @@ stemma reconcile <folder> --take-theirs --yes
 
 While the node is unreachable the folder's changes are still listed, from a small cache of the last version's file list.
 
+The folder suggested for a project not followed yet is one already named for it (in `~/Music` or your home folder), else a new
+one in `~/Music`. The "choose…" button lists folders on this computer so you can pick or add one.
+
 If you move a followed folder, the overview shows it as "folder not found": open it and choose **locate folder** to point the link at
 its new place (everything the link remembered comes with it). If it was deleted, choose **stop following**; neither touches a file
 on this computer or anything on the node, and the project is offered again as "not following" to bring in to a new folder.
