@@ -772,3 +772,25 @@ dialog.editor-dialog { width: min(920px, 96vw); }
 .avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .avatar-initials { letter-spacing: 0.02em; }
 .avatar-editor { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.75rem; }
+
+/* Sync page (sync.js): plain tables and labelled states; colour only for state. */
+.sync-summary { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
+.sync-chip { font-family: var(--mono); color: var(--mute); }
+.sync-chip strong { color: var(--ink); font-size: 1.15em; }
+.sync-kv { display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 1rem; margin: 0.5rem 0; }
+.sync-kv dt { color: var(--mute); }
+.sync-kv dd { margin: 0; overflow-wrap: anywhere; }
+.sync-table-wrap { overflow-x: auto; margin: 0.5rem 0 1rem; }
+.sync-table { width: 100%; border-collapse: collapse; font-size: 0.92em; }
+.sync-table th, .sync-table td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--rule); vertical-align: top; }
+.sync-table th { color: var(--mute); font-weight: 600; }
+.sync-state { display: inline-block; padding: 0.1rem 0.5rem; border: 1px solid currentColor; border-radius: var(--radius); white-space: nowrap; }
+.sync-in_sync { color: var(--mute); }
+.sync-fast_forward, .sync-new, .sync-ahead { color: var(--accent-text, var(--ink)); }
+.sync-diverged { color: var(--danger); }
+.sync-unknown { color: var(--mute); }
+.sync-actions { display: inline-flex; gap: 0.4rem; flex-wrap: wrap; }
+.sync-slot:not(:empty) { margin-top: 1rem; border-top: 1px dashed var(--rule); padding-top: 0.75rem; }
+.sync-legend dt { margin-top: 0.5rem; }
+.sync-legend dd { margin: 0.2rem 0 0 0; color: var(--mute); }
+.sync-peer + .sync-peer { margin-top: 1.25rem; border-top: 1px solid var(--rule); padding-top: 1rem; }

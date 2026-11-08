@@ -102,6 +102,7 @@ pub async fn list(
             "name": state.node_name(),
             "fingerprint": fingerprint(&key),
             "public_key": key,
+            "data_dir": state.data_root().display().to_string(),
         },
         "peers": peers,
         "projects": projects,

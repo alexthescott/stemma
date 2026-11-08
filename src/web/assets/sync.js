@@ -1,0 +1,178 @@
+// Sync: what this node holds, where it came from, and what a pull or push would do. Read-only
+// until you press an action, and every action reuses the existing dialog (fetch, push, merge).
+// Nothing here moves data by itself.
+import { h, clear, windowBox, fmtDate } from './dom.js';
+import { get, ApiError } from './api.js';
+import { getNodes, ago, message, enc, plural } from './jobs.js';
+import { fetchPanel } from './fetchpanel.js';
+import { openPushDialog } from './push.js';
+import { openMergeDialog } from './merge.js';
+
+// What each state means in words, and which action it offers.
+const STATES = {
+  in_sync:      { label: 'in sync',           help: 'Same version on both sides. Nothing to move.', action: null },
+  fast_forward: { label: 'pull available',    help: 'The peer is ahead and you have nothing it lacks. A pull brings its versions here; your line is not moved until you merge or fast-forward it.', action: 'pull' },
+  new:          { label: 'new from peer',     help: 'The peer has a line you do not have locally yet.', action: 'pull' },
+  ahead:        { label: 'push available',    help: 'You are ahead; the peer lacks your versions. Push sends them, and the peer gets them as a copy named for you.', action: 'push' },
+  diverged:     { label: 'diverged',          help: 'Both sides have versions the other lacks. Merging is your decision: pick files, or keep both as lines.', action: 'merge' },
+  unknown:      { label: 'not checked',       help: 'This copy has no local line to compare with yet.', action: null },
+};
+
+const short = (id) => (id ? id.slice(0, 12) : '—');
+
+export async function syncView(root, me) {
+  clear(root);
+  root.append(h('div', { class: 'page-head' }, h('h1', null, 'sync'),
+    h('span', { class: 'muted' }, 'what this node holds, what came from where, and what a push or pull would do')));
+  const loading = h('p', { class: 'muted' }, 'Reading the store…');
+  root.append(loading);
+
+  let nodes = null;
+  if (me.role === 'admin') nodes = await getNodes().catch(() => null);
+  const { projects } = await get('/api/projects');
+  const details = await Promise.all(projects.map((p) => get(`/api/projects/${enc(p.name)}`).then(
+    (d) => ({ ...p, detail: d }), (err) => ({ ...p, error: err }))));
+  // Newest version of each local line, for the "head" column.
+  const heads = new Map();
+  await Promise.all(details.flatMap((p) => (p.detail?.lines || []).filter((l) => !l.remote && l.head).map(async (l) => {
+    try {
+      const log = await get(`/api/projects/${enc(p.name)}/log?line=${enc(l.name)}`);
+      heads.set(`${p.name}\u0000${l.name}`, log.snapshots?.[0] || null);
+    } catch { heads.set(`${p.name}\u0000${l.name}`, null); }
+  })));
+
+  const refresh = () => syncView(root, me);
+  loading.remove();
+  root.append(
+    summary(details),
+    ...(nodes ? [storeWindow(nodes)] : []),
+    ...details.map((p) => projectWindow(p, heads, refresh)),
+    ...(nodes ? [peersWindow(nodes, refresh)] : []),
+    legendWindow());
+}
+
+function summary(details) {
+  let locals = 0, copies = 0, pulls = 0, pushes = 0, merges = 0;
+  for (const p of details) {
+    for (const l of p.detail?.lines || []) {
+      if (l.remote) {
+        copies++;
+        const a = STATES[l.remote.state]?.action;
+        if (a === 'pull') pulls++; else if (a === 'push') pushes++; else if (a === 'merge') merges++;
+      } else locals++;
+    }
+  }
+  const chip = (n, text) => h('span', { class: 'sync-chip' }, h('strong', null, String(n)), ' ', text);
+  return windowBox('at a glance', [
+    h('div', { class: 'sync-summary' },
+      chip(details.length, plural(details.length, 'project')),
+      chip(locals, plural(locals, 'local line')),
+      chip(copies, plural(copies, 'copy', 'copies') + ' from peers'),
+      chip(pulls, 'ready to pull'), chip(pushes, 'ready to push'), chip(merges, 'to merge')),
+  ]);
+}
+
+function storeWindow(nodes) {
+  const n = nodes.node || {};
+  return windowBox('this node', [
+    h('dl', { class: 'sync-kv' },
+      h('dt', null, 'name'), h('dd', null, n.name || '—'),
+      h('dt', null, 'fingerprint'), h('dd', null, h('code', null, n.fingerprint || '—')),
+      h('dt', null, 'store'), h('dd', null, h('code', null, n.data_dir || 'set by --data-dir on the server')),
+      h('dt', null, 'where copies live'), h('dd', null, 'as lines named line@node inside the project, in the store above. Your own lines are never overwritten by a pull.')),
+  ]);
+}
+
+function projectWindow(p, heads, refresh) {
+  if (p.error) {
+    return windowBox(p.name, [h('p', { class: 'error' }, message(p.error))]);
+  }
+  const lines = p.detail.lines || [];
+  const locals = lines.filter((l) => !l.remote);
+  const copies = lines.filter((l) => l.remote);
+  const lineNames = locals.map((l) => l.name);
+  const slot = h('div', { class: 'sync-slot' });
+  const parts = [
+    h('p', { class: 'muted' }, `${p.access || 'member'} · ${plural(locals.length, 'local line')} · ${plural(copies.length, 'copy', 'copies')} from peers`),
+    h('h3', null, 'local lines'),
+    table(['line', 'head', 'by', 'when', 'message'], locals.map((l) => {
+      const s = heads.get(`${p.name}\u0000${l.name}`);
+      return [
+        h('code', null, l.name),
+        h('code', { title: s?.id || '' }, short(s?.id || l.head)),
+        s?.author || '—',
+        s ? fmtDate(s.timestamp) : '—',
+        s?.message || '',
+      ];
+    })),
+  ];
+  if (copies.length) {
+    parts.push(h('h3', null, 'copies from peers'));
+    parts.push(table(['copy', 'from', 'state', 'what you can do'], copies.map((l) => {
+      const r = l.remote;
+      const st = STATES[r.state] || STATES.unknown;
+      return [
+        h('code', null, l.name),
+        `${r.peer || 'unpaired node'}${r.line ? ` · its ${r.line}` : ''}`,
+        h('span', { class: `sync-state sync-${r.state}`, title: st.help }, st.label),
+        actions(p.name, l.name, r, st, lineNames, refresh, slot),
+      ];
+    })));
+    parts.push(slot);
+  } else {
+    parts.push(h('p', { class: 'muted' }, 'No copies from peers yet. Pair a node and pull to see its lines here.'));
+  }
+  return windowBox(p.name, parts);
+}
+
+function actions(project, copy, r, st, lineNames, refresh, slot) {
+  const out = [];
+  if (st.action === 'pull' && r.peer) {
+    out.push(h('button', { class: 'button small', type: 'button', onclick: () => {
+      const panel = fetchPanel(r.peer, project, refresh);
+      slot.replaceChildren(h('h3', null, `pull from ${r.peer}`), panel);
+      panel.check?.();
+    } }, 'pull from ' + r.peer));
+  }
+  if (st.action === 'push' && r.peer) {
+    out.push(h('button', { class: 'button small', type: 'button', onclick: () =>
+      openPushDialog({ project, peer: r.peer, lines: [r.local || copy.split('@')[0]], onDone: refresh }) }, 'push…'));
+  }
+  if (st.action === 'merge' || st.action === 'pull') {
+    const into = r.local || copy.split('@')[0];
+    if (lineNames.includes(into)) {
+      out.push(h('button', { class: 'button small', type: 'button', onclick: () =>
+        openMergeDialog({ project, into, lines: lineNames, from: copy, onDone: refresh }) }, 'compare & merge…'));
+    }
+  }
+  return out.length ? h('span', { class: 'sync-actions' }, ...out) : h('span', { class: 'muted' }, '—');
+}
+
+function peersWindow(nodes, refresh) {
+  if (!nodes.peers?.length) {
+    return windowBox('linked nodes', [h('p', { class: 'muted' }, 'No node is linked. See nodes to pair one.')]);
+  }
+  return windowBox('linked nodes', nodes.peers.map((p) => h('div', { class: 'sync-peer' },
+    h('h3', null, p.name),
+    h('dl', { class: 'sync-kv' },
+      h('dt', null, 'address'), h('dd', null, p.url || '—'),
+      h('dt', null, 'fingerprint'), h('dd', null, h('code', null, p.fingerprint || '—'))),
+    p.activity?.length
+      ? table(['project', 'last', 'when'], p.activity.map((a) => [a.project, a.kind, `${fmtDate(a.at)} (${ago(a.at)})`]))
+      : h('p', { class: 'muted' }, 'Nothing fetched or pushed yet.'))));
+}
+
+function legendWindow() {
+  return windowBox('what the states mean', [
+    h('dl', { class: 'sync-legend' }, ...Object.entries(STATES).flatMap(([k, s]) => [
+      h('dt', null, h('span', { class: `sync-state sync-${k}` }, s.label)),
+      h('dd', null, s.help),
+    ])),
+  ]);
+}
+
+function table(head, rows) {
+  return h('div', { class: 'sync-table-wrap' }, h('table', { class: 'sync-table' },
+    h('thead', null, h('tr', null, head.map((c) => h('th', { scope: 'col' }, c)))),
+    h('tbody', null, rows.map((cells) => h('tr', null, cells.map((c) => h('td', null, c)))))));
+}

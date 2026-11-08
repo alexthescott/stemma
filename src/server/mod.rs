@@ -255,6 +255,10 @@ impl AppState {
         &self.0.node_name
     }
 
+    pub(super) fn data_root(&self) -> &std::path::Path {
+        &self.0.data_root
+    }
+
     pub fn previews(&self) -> &PreviewService {
         &self.0.previews
     }
