@@ -1,0 +1,205 @@
+// Nodes: link to other Stemma nodes, choose which way each project may move, and run the
+// explicit actions. There is no background syncing between nodes: every transfer is a press of a
+// button and moves whole versions (snapshots). Fetching only adds copies named line@node; your own
+// lines never move. Merging a copy into your line is the existing merge dialog.
+import { h, clear, windowBox, fmtDate } from './dom.js';
+import { get, post } from './api.js';
+import { getNodes, unpair, nodeUrls, message, ago } from './jobs.js';
+import { fetchPanel } from './fetchpanel.js';
+import { openPushDialog } from './push.js';
+import { hashFor } from './project.js';
+
+export async function nodesView(root) {
+  const data = await getNodes();
+  clear(root);
+  const refresh = () => nodesView(root);
+  const peerWindows = data.peers.map((p) => peerWindow(p, data.projects, refresh));
+  root.append(
+    h('div', { class: 'page-head' }, h('h1', null, 'nodes'),
+      h('span', { class: 'muted' }, 'other Stemma nodes you exchange versions with · nothing syncs by itself')),
+    thisNode(data.node, refresh),
+    bigFetch(data),
+    ...(peerWindows.length ? peerWindows : [windowBox('linked nodes', [
+      h('p', null, 'No node is linked yet.'),
+      h('p', { class: 'muted' }, 'Create an invite code here and enter it on the other node, or enter a code from the other node above.')])]));
+}
+
+// ---- this node, and linking ----
+
+function thisNode(node, refresh) {
+  const invite = h('div', { class: 'invite-out', role: 'status', 'aria-live': 'polite' });
+  const inviteBtn = h('button', { class: 'button', type: 'button', onclick: async () => {
+    inviteBtn.disabled = true;
+    try {
+      const r = await post(nodeUrls.invite);
+      invite.replaceChildren(
+        h('p', null, 'One-time code (valid ', Math.round(r.expires_in_secs / 60), ' minutes, works once):'),
+        h('p', { class: 'code-box' }, r.code),
+        h('p', { class: 'muted' }, `On the other node: Nodes ▸ “link to a node”, enter this node’s address and the code. Both screens show a fingerprint; they should match what each side shows for the other (this node: ${r.fingerprint}).`));
+    } catch (err) { invite.replaceChildren(h('p', { class: 'error' }, message(err))); }
+    inviteBtn.disabled = false;
+  } }, 'create an invite code');
+
+  const url = h('input', { type: 'text', placeholder: 'the other node\u2019s address, starting with https or http', autocomplete: 'off', spellcheck: 'false', required: true });
+  const code = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', required: true });
+  const name = h('input', { type: 'text', autocomplete: 'off', placeholder: 'optional' });
+  const mine = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: 'optional: how they can reach this node' });
+  const insecure = h('input', { type: 'checkbox' });
+  const err = h('p', { class: 'error', role: 'alert' });
+  const joinBtn = h('button', { class: 'button primary', type: 'submit' }, 'link');
+  const join = h('form', { class: 'stack join-form', onsubmit: async (e) => {
+    e.preventDefault();
+    err.textContent = '';
+    joinBtn.disabled = true;
+    try {
+      await post(nodeUrls.join, { url: url.value.trim(), code: code.value.trim(), name: name.value.trim() || undefined, my_url: mine.value.trim() || undefined, insecure: insecure.checked });
+      refresh();
+    } catch (er) { err.textContent = message(er); joinBtn.disabled = false; }
+  } },
+    h('label', null, '> their address', url),
+    h('label', null, '> their code', code),
+    h('label', null, '> call it (optional)', name),
+    h('label', null, '> your address (optional)', mine),
+    h('p', { class: 'muted' }, 'Give your address if the other node should also be able to fetch from and push to this one. Leave it empty if only this node will start transfers (a laptop behind a router, say).'),
+    h('label', { class: 'check' }, insecure, ' allow an unencrypted connection to a public address (the code could be read on the way; prefer https or a private network such as Tailscale)'),
+    err, joinBtn);
+
+  return windowBox('this node', [
+    h('p', null, h('strong', null, node.name), ' ', h('span', { class: 'badge' }, node.fingerprint)),
+    h('p', { class: 'muted' }, 'The fingerprint is this node’s identity. Compare it with what the other node shows for you before trusting a link.'),
+    h('div', { class: 'two-col' },
+      h('section', null, h('h2', null, 'let another node link to this one'), inviteBtn, invite),
+      h('section', null, h('h2', null, 'link to a node'), join))], 'node-win');
+}
+
+// ---- the big button ----
+
+function bigFetch(data) {
+  const linked = data.peers.filter((p) => p.url);
+  const out = h('div', { class: 'fetch-all' });
+  const btn = h('button', { class: 'button primary big', type: 'button', disabled: linked.length === 0, onclick: async () => {
+    btn.disabled = true;
+    out.replaceChildren();
+    const mine = linked.map((p) => {
+      const panel = fetchPanel(p.name, null, () => {});
+      out.append(h('section', { class: 'fetch-peer' }, h('h2', null, p.name), panel));
+      return panel;
+    });
+    for (const panel of mine) await panel.check();
+    btn.disabled = false;
+    btn.textContent = 'FETCH again';
+  } }, 'FETCH');
+  return windowBox('what’s new', [
+    h('p', null, linked.length
+      ? 'Fetch asks every linked node what it has that you don’t. It only looks: nothing is downloaded until you press download under a node.'
+      : 'Link a node to see what it has.'),
+    btn, out], 'fetch-win');
+}
+
+// ---- one linked node ----
+
+function peerWindow(p, projects, refresh) {
+  const remote = h('div', { class: 'remote' }, h('p', { class: 'muted' }, 'Asking the node what it allows…'));
+  const state = h('span', { class: 'badge' }, 'checking…');
+  get(nodeUrls.remote(p.name)).then((r) => fillRemote(remote, state, p, r, refresh)).catch((err) => {
+    state.textContent = 'unreachable';
+    state.className = 'badge warn';
+    remote.replaceChildren(h('p', { class: 'error' }, message(err)));
+  });
+
+  const grants = grantTable(p, projects, refresh);
+  const history = p.activity.length
+    ? h('ul', { class: 'plain' }, p.activity.map((a) => h('li', { class: 'muted' },
+      `${{ fetch: 'You fetched', push: 'You pushed', received: 'They pushed' }[a.kind] || a.kind} “${a.project}” ${ago(a.at)}`,
+      h('span', { class: 'when' }, ` (${fmtDate(a.at)})`))))
+    : h('p', { class: 'muted' }, 'No transfers with this node yet.');
+
+  return windowBox(`node ▸ ${p.name}`, [
+    h('div', { class: 'row wrap center' },
+      h('span', { class: 'badge' }, p.fingerprint), state,
+      h('span', { class: 'muted' }, p.url || 'no address (it linked to you, so you can’t reach it from here)'),
+      p.last_seen && h('span', { class: 'muted' }, `last heard from ${ago(p.last_seen)}`)),
+    h('div', { class: 'two-col' },
+      h('section', null, h('h2', null, `what ${p.name} may do here`), grants),
+      h('section', null, h('h2', null, `what you may do on ${p.name}`), remote)),
+    h('h2', null, 'history'), history,
+    addressForm(p, refresh),
+    h('div', { class: 'row end' }, h('button', { class: 'button danger small', type: 'button', onclick: async () => {
+      if (!confirm(`Unlink ${p.name}? Copies already received stay; they just can’t exchange more until you link again.`)) return;
+      try { await unpair(p.name); refresh(); } catch (err) { alert(message(err)); }
+    } }, 'unlink this node'))], 'peer-win');
+}
+
+function addressForm(p, refresh) {
+  const input = h('input', { type: 'text', value: p.url || '', spellcheck: 'false', autocomplete: 'off', 'aria-label': `Address of ${p.name}`, placeholder: 'not set' });
+  const err = h('p', { class: 'error', role: 'alert' });
+  return h('details', { class: 'address' },
+    h('summary', null, 'address'),
+    h('form', { class: 'row wrap', onsubmit: async (e) => {
+      e.preventDefault();
+      err.textContent = '';
+      try { await post(nodeUrls.address(p.name), { url: input.value.trim() || null }); refresh(); } catch (er) { err.textContent = message(er); }
+    } }, input, h('button', { class: 'button small', type: 'submit' }, 'save'), err),
+    h('p', { class: 'muted' }, 'Where this node is reached from here. Change it if its name or IP moved. The link itself (the keys) is not affected.'));
+}
+
+// Per local project: may they fetch it from me, may they push into it. Words, not just boxes.
+function grantTable(p, projects, refresh) {
+  if (!projects.length) return h('p', { class: 'muted' }, 'You have no projects yet.');
+  const err = h('p', { class: 'error', role: 'alert' });
+  const has = (list, name) => list.some((x) => x.name === name);
+  const toggle = (project, field, on) => async (e) => {
+    e.target.disabled = true;
+    err.textContent = '';
+    try { await post(nodeUrls.grants(p.name), { project, [field]: on }); refresh(); } catch (er) { err.textContent = message(er); e.target.disabled = false; }
+  };
+  const rows = projects.map((name) => {
+    const read = has(p.may_read, name);
+    const push = has(p.may_push, name);
+    const cell = (on, field, label) => h('button', {
+      class: 'button small', type: 'button', 'aria-pressed': String(on),
+      title: on ? `${p.name} ${label}. Press to stop.` : `Let ${p.name} ${label}.`,
+      onclick: toggle(name, field, !on),
+    }, on ? 'allowed' : 'no');
+    return h('tr', null,
+      h('th', { scope: 'row' }, h('a', { href: hashFor(name) }, name)),
+      h('td', { 'data-label': 'fetch from me' }, cell(read, 'read', 'fetch this from you')),
+      h('td', { 'data-label': 'push into mine' }, cell(push, 'push', 'push into this (it arrives as a copy; your lines never move)')));
+  });
+  return h('div', { class: 'table-wrap' },
+    h('table', { class: 'grid' },
+      h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'project'),
+        h('th', { scope: 'col', title: 'They download your versions' }, `↓ ${p.name} fetches`),
+        h('th', { scope: 'col', title: 'They send you lines to merge' }, `↑ ${p.name} pushes`))),
+      h('tbody', null, rows)),
+    err);
+}
+
+function fillRemote(el, state, p, r, refresh) {
+  if (!r.reachable) {
+    state.textContent = 'unreachable';
+    state.className = 'badge warn';
+    el.replaceChildren(h('p', { class: 'error' }, r.error || 'No answer.'),
+      h('p', { class: 'muted' }, 'If it is on a laptop or behind a router, it can still push to you; you can’t reach it from here.'));
+    return;
+  }
+  state.textContent = 'reachable';
+  state.className = 'badge';
+  const fetchable = r.may_fetch || [];
+  const pushable = r.may_push || [];
+  const parts = [];
+  parts.push(h('h3', null, '↓ you may fetch'));
+  if (!fetchable.length) parts.push(h('p', { class: 'muted' }, `${p.name} has not shared anything with you yet. Ask its admin to allow it under Nodes.`));
+  else {
+    const all = fetchPanel(p.name, null, refresh);
+    parts.push(h('p', null, fetchable.map((x) => x.name).join(', ')), all);
+  }
+  parts.push(h('h3', null, '↑ you may push into'));
+  if (!pushable.length) parts.push(h('p', { class: 'muted' }, `${p.name} does not accept pushes from you yet.`));
+  else {
+    parts.push(h('ul', { class: 'plain' }, pushable.map((x) => h('li', { class: 'row center' },
+      h('span', null, x.name),
+      h('button', { class: 'button small', type: 'button', onclick: () => openPushDialog({ project: x.name, peer: p.name, onDone: refresh }) }, 'push…')))));
+  }
+  el.replaceChildren(...parts);
+}

@@ -8,6 +8,7 @@ import { openMergeDialog } from './merge.js';
 import { graphPanel } from './graph.js';
 import { openRemoveDialog } from './remove.js';
 import { peerBanner, remoteOf, syncNowButton } from './peers.js';
+import { pushButton } from './push.js';
 import { loadFileMeta, fileMetaPanel } from './filemeta.js';
 import { fileDesktop } from './desktop.js';
 import { buildTree, applyAll, pendingFor, parentOf } from './editmodel.js';
@@ -117,6 +118,8 @@ export async function projectView(root, name, params, me) {
 
   const syncSlot = h('span', { class: 'sync-slot' });
   syncNowButton(name, detail, () => onDone()).then((b) => { if (b) syncSlot.append(b); }).catch(() => {});
+  // Admins can send a line of their own to a linked node (it arrives there as a copy to merge).
+  if (!onMirror && head) pushButton(name, () => onDone(), line).then((b) => { if (b) syncSlot.append(b); }).catch(() => {});
   const banner = peerBanner({ project: name, detail, line, lineNames, me, onDone });
   clear(root);
   root.append(

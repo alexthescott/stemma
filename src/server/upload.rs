@@ -629,6 +629,14 @@ pub struct FileParams {
     path: String,
 }
 
+/// The size a client announced for a request body (0 when it didn't say).
+fn announced_len(h: &axum::http::HeaderMap) -> u64 {
+    h.get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
 pub async fn put_file(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,
@@ -637,6 +645,7 @@ pub async fn put_file(
     req: Request,
 ) -> ApiResult<Json<Value>> {
     let rules = with_upload(&state, &id, sess.user_id, |u| Ok(u.rules.clone()))?;
+    let announced = announced_len(req.headers());
     let body = req.into_body();
     match classify(&rules, &q.path) {
         Verdict::Ignored => {
@@ -659,7 +668,18 @@ pub async fn put_file(
             Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, msg))
         }
         Verdict::Keep(path) => {
-            let staged = ingest_stream(&state, body).await?;
+            // Refuse before a byte is stored when the file can't fit under the storage limit.
+            if let Err(e) = state.reserve_room(announced).await {
+                drain(body).await;
+                return Err(e);
+            }
+            let staged = match ingest_stream(&state, body).await {
+                Ok(s) => s,
+                Err(e) => {
+                    state.release_room(announced);
+                    return Err(e);
+                }
+            };
             let size = staged.size;
             let file_hash = staged.file_hash.to_hex();
             let p = path.clone();
@@ -811,6 +831,11 @@ pub async fn zip(
     req: Request,
 ) -> ApiResult<Json<Value>> {
     let rules = with_upload(&state, &id, sess.user_id, |u| Ok(u.rules.clone()))?;
+    // The zip is unpacked into the store, so its size is a floor for what it will add.
+    if let Err(e) = state.reserve_room(announced_len(req.headers())).await {
+        drain(req.into_body()).await;
+        return Err(e);
+    }
     let tmp = state.0.tmp_dir.join(format!(
         "upload-{}.zip",
         &super::session::generate_token()[..16]
@@ -1155,6 +1180,7 @@ pub async fn part_create(
             Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, msg))
         }
         Verdict::Keep(path) => {
+            state.reserve_room(body.size).await?;
             let part_id = super::session::generate_token()[..24].to_owned();
             let file = state.0.tmp_dir.join(format!("up-{part_id}.part"));
             File::create(&file).map_err(ApiError::internal)?;

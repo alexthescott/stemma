@@ -1,9 +1,11 @@
 # Syncing between nodes
 
-Two Stemma nodes can copy each other's history. This is **pull-based and add-only**: a node
-fetches what a peer has and records it as copies; it never moves, merges or overwrites its own
-work. When both sides have changed the same line, that is shown as two heads and the person
-decides (merge, or keep both).
+Two Stemma nodes can copy each other's history. This is **explicit and add-only**: a node
+fetches what a peer has, or pushes lines of its own to a peer that allowed it, and the receiving
+side records them as copies; it never moves, merges or overwrites its own work. When both sides
+have changed the same line, that is shown as two heads and the person decides (merge, or keep
+both). Nothing syncs in the background: every fetch and push is a command or a button press that
+moves whole versions (snapshots).
 
 ## Model
 
@@ -13,7 +15,9 @@ decides (merge, or keep both).
   either side may rename its copy.
 * A **peer** is a node you have paired with. Pairing is one-directional in what it enables: the
   node that ran `peer add` can pull from the other. Pair the other way round to pull both ways.
-* **Grants**: a peer sees nothing until you run `peer allow <peer> <project>`.
+* **Grants**: a peer sees nothing until you run `peer allow <peer> <project>` (it may fetch the
+  project). It may push into a project only after `peer allow-push <peer> <project>`. The two are
+  independent, so a project can go one way, the other, both, or neither, per peer.
 * A copied line is stored in the same project as `<line>@<peer>` (a *mirror*, flagged in the
   database so a line you made yourself with an `@` in its name is never mistaken for one).
   Mirrors are read-only to local work, are moved only by a pull of the same peer, and are never
@@ -52,6 +56,9 @@ be accepted). Failures are rate-limited per address and the replies reveal no mo
 | `POST /api/peer/projects/{uid}/signatures` | signatures for some snapshots |
 | `GET /api/peer/projects/{uid}/objects/{hash}?in={snapshot}` | one object (Range supported) |
 | `GET /api/peer/projects/{uid}/filemeta` | the project's file labels and notes, deletions included (never favorites) |
+| `POST /api/peer/projects/{uid}/push/have` | push: which of these versions and chunks the receiver lacks, and how many bytes it can still take |
+| `PUT /api/peer/projects/{uid}/push/objects/{hash}?kind=` | push: store one version, file list or chunk (hash-checked) |
+| `POST /api/peer/projects/{uid}/push/finish` | push: record the versions and mirror lines, after everything is stored |
 
 An object is served only if it is that snapshot, its manifest, or a chunk of its manifest, for a
 snapshot in a project the caller was granted. A project that isn't shared looks like one that
@@ -71,6 +78,44 @@ So a pull that fails or is interrupted changes no rows and leaves at worst verif
 `stemma gc` can remove; running it again skips what is already stored. Chunks identical to ones
 you already hold (the same file in another project, or added independently on both sides) cost
 nothing to fetch.
+
+## A push
+
+Push is a pull turned around, with the same rules, for a node that can't be reached by the one it
+wants to give to (a laptop behind a router pushing to a Mac Mini). It needs a push grant on the
+**receiving** node, and the receiver must already have the project (matched by `uid`, e.g. from an
+earlier fetch); an ungranted project looks like one that doesn't exist.
+
+1. **Plan** (`push/have`): the sender lists the versions reachable from the lines it is pushing and
+   the chunks of the ones the receiver lacks, in batches of 5,000 ids. The receiver says which it
+   lacks and how much room it has (see *Storage limit* below). A preview (`stemma peer push --dry-run`,
+   or *preview* in the web UI) stops here and sends nothing.
+2. **Upload** (`push/objects`): the missing versions, their file lists, then chunks (four at a time,
+   three attempts each). The receiver checks every object's hash against its id and its kind (a version must
+   decode, a file list must pass the same cross-platform path rules as a pull, a chunk is bounded)
+   before storing it. A refusal (no room, not allowed) is not retried.
+3. **Finish** (`push/finish`): the receiver verifies that every version's parents are known, its file
+   list and every chunk are stored, and every signature holds, then, and only then, records the
+   versions and files each pushed line as a **mirror named `<line>@<sender>`**.
+
+So a push that fails or is interrupted changes no rows, and a rerun skips what is stored. The
+receiver never moves, merges or fast-forwards a line of its own: the people there merge the copy
+with the ordinary merge dialog. Mirrors are read-only to local work and are not passed on to third
+nodes, exactly as for a pull. A pusher can read nothing it wasn't granted: `have` only reveals
+whether specific ids are held.
+
+Request bodies are bounded: 1 MiB for control messages, 9 MiB for a version or chunk, 257 MiB
+for a file list and 32 MiB for `finish`. A body larger than 1 MiB is only read for a node that is
+already paired, so a stranger can't make this node buffer it.
+
+## Storage limit
+
+A node has an optional **storage limit** (`stemma storage --limit 500GB`, new stores start at 500 GB)
+and always keeps 1 GiB of the drive free. It governs new data only: an upload, a fetch or a push
+that would pass it is refused before anything is written. A fetch estimates its size from the
+file lists it has just read; a push asks the receiver for its room and refuses before sending
+a byte; a pushed object past the limit is refused with `507`. Existing data is never removed
+because of the limit.
 
 ### Labels and notes
 
@@ -125,11 +170,16 @@ conflict.
 | Clocks differ by more than 5 minutes | requests are refused with a message about clocks |
 | Project name already used locally by another project | the copy is named `name@peer` |
 | A line you own has the name of an incoming mirror | the pull stops; rename yours |
+| Push to a project that isn't granted, or that the receiver doesn't have | "does not accept pushes to this project"; nothing sent |
+| Push would pass the receiver's storage limit | refused before any object is sent (or `507` for a single object); nothing recorded |
+| Push interrupted | the receiver recorded nothing; rerun skips what is stored |
+| Pushed line name equals a line of the receiver's own | cannot happen: it is filed as `line@sender`; a clash with another node's mirror stops the push |
 | Peer deletes a line | the mirror stays here (not yet pruned) |
 | `stemma gc` | counts every snapshot, mirrors included, as reachable |
 | You `purge` paths from a project's history | its versions get new ids. Forks, mirrored lines and other nodes keep their old copies (and the files); nothing is pushed or pulled to erase them. How a peer's next pull treats the rewritten ids has not been tested |
 
 ## Not done
 
-Pushing, relaying through a third node as a first-class feature, per-user signing, pruning of
+Pushing a project the receiver doesn't have yet (the receiver must hold it first, from a fetch),
+resuming a single large chunk mid-object, relaying through a third node as a first-class feature, per-user signing, pruning of
 deleted remote lines, NAT traversal (use Tailscale), and streaming very large manifests.

@@ -911,11 +911,11 @@ fn a_project_always_keeps_an_owner() {
         r.remove_member(p, "olga"),
         Err(RepoError::Invalid(_))
     ));
-    // With a second owner (owners can be plural) either may leave.
+    // With a second owner (owners can be plural) she may step down; the creator may not.
     r.set_member(p, "vera", Access::Owner).unwrap();
     assert_eq!(r.owners(p).unwrap(), ["olga", "vera"]);
-    r.remove_member(p, "olga").unwrap();
-    assert_eq!(r.owners(p).unwrap(), ["vera"]);
+    r.remove_member(p, "vera").unwrap();
+    assert_eq!(r.owners(p).unwrap(), ["olga"]);
 }
 
 #[test]
@@ -2356,4 +2356,23 @@ fn merge_keeps_folders_either_side_added_unless_the_other_deleted_them() {
         crate::repo::fit_dirs(vec!["OursNew".into(), "Fine".into()], &files),
         ["Fine"]
     );
+}
+
+#[test]
+fn the_creator_cannot_be_demoted_or_removed() {
+    let (_d, mut r) = repo();
+    let (olga, sam) = (member(&mut r, "olga"), member(&mut r, "sam"));
+    let p = r.create_project_owned("olgas", olga).unwrap();
+    r.set_member_by_id(p, sam, Access::Owner).unwrap();
+    assert!(r
+        .set_member("olgas".len() as i64 as _, "olga", Access::Editor)
+        .is_err());
+    assert!(r.remove_member(p, "olga").is_err());
+    // another owner is not pinned
+    r.set_member_by_id(p, sam, Access::Editor).unwrap();
+    // projects from before the column existed (NULL) pin nobody
+    let q = r.create_project("old").unwrap();
+    r.set_member_by_id(q, sam, Access::Owner).unwrap();
+    r.set_member_by_id(q, olga, Access::Owner).unwrap();
+    r.set_member_by_id(q, sam, Access::Editor).unwrap();
 }

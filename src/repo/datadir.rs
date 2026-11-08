@@ -72,7 +72,16 @@ pub struct StoreConfig {
     /// addition, so the server's own machine can use passkeys without any config.
     #[serde(default)]
     pub passkey_origins: Vec<String>,
+    /// The most this store may hold, in bytes (the objects: chunks, manifests, versions). New
+    /// data that would pass it is refused before anything is written; existing data is never
+    /// removed because of it. Unset: only the drive's own free space limits growth.
+    #[serde(default)]
+    pub storage_limit_bytes: Option<u64>,
 }
+
+/// What `stemma init` sets as the limit: 500 GB (decimal, as drives are sold), which leaves a
+/// 1 TB USB drive room for backups, previews and the database.
+pub const DEFAULT_STORAGE_LIMIT_BYTES: u64 = 500_000_000_000;
 
 impl StoreConfig {
     /// Whether an explicit passkey relying party is configured (remote, HTTPS access). Even when
@@ -90,6 +99,7 @@ impl Default for StoreConfig {
             verify_on_read: false,
             passkey_rp_id: None,
             passkey_origins: Vec::new(),
+            storage_limit_bytes: None,
         }
     }
 }
@@ -129,7 +139,10 @@ impl DataDir {
         if Self::config_path(root).exists() || root.join("meta.db").exists() {
             return Err(DataDirError::AlreadyInitialized(root.to_owned()));
         }
-        let config = StoreConfig::default();
+        let config = StoreConfig {
+            storage_limit_bytes: Some(DEFAULT_STORAGE_LIMIT_BYTES),
+            ..StoreConfig::default()
+        };
         for sub in ["objects", "previews", "tmp"] {
             fs::create_dir_all(root.join(sub))?;
         }
@@ -178,6 +191,24 @@ impl DataDir {
             root: root.to_owned(),
             config,
         })
+    }
+
+    /// Changes the storage limit (`None` removes it). Rewrites `config.toml` through a temporary
+    /// file so a yanked drive never leaves a half-written config.
+    pub fn set_storage_limit(&mut self, limit: Option<u64>) -> Result<(), DataDirError> {
+        let mut config = self.config.clone();
+        config.storage_limit_bytes = limit;
+        let text =
+            toml::to_string_pretty(&config).map_err(|e| DataDirError::BadConfig(e.to_string()))?;
+        let tmp = self.root.join("tmp").join("config.toml.new");
+        {
+            let mut f = File::create(&tmp)?;
+            io::Write::write_all(&mut f, text.as_bytes())?;
+            f.sync_all()?;
+        }
+        fs::rename(&tmp, Self::config_path(&self.root))?;
+        self.config = config;
+        Ok(())
     }
 
     /// Read-only check for `stemma status`. `Some(true)`: a server holds the store's lock.
@@ -273,12 +304,47 @@ mod tests {
         let root = dir.path().join("store");
         DataDir::init(&root).unwrap();
         let dd = DataDir::open(&root).unwrap();
-        assert_eq!(dd.config, StoreConfig::default());
+        // A new store starts with the default limit; everything else is the plain default.
+        assert_eq!(
+            dd.config.storage_limit_bytes,
+            Some(DEFAULT_STORAGE_LIMIT_BYTES)
+        );
+        assert_eq!(
+            dd.config,
+            StoreConfig {
+                storage_limit_bytes: Some(DEFAULT_STORAGE_LIMIT_BYTES),
+                ..StoreConfig::default()
+            }
+        );
         assert!(dd.objects_dir().is_dir() && dd.tmp_dir().is_dir() && dd.previews_dir().is_dir());
         assert!(matches!(
             DataDir::init(&root),
             Err(DataDirError::AlreadyInitialized(_))
         ));
+    }
+
+    #[test]
+    fn the_limit_can_be_changed_cleared_and_survives_reopening() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("store");
+        DataDir::init(&root).unwrap();
+        let mut dd = DataDir::open(&root).unwrap();
+        dd.set_storage_limit(Some(123)).unwrap();
+        assert_eq!(
+            DataDir::open(&root).unwrap().config.storage_limit_bytes,
+            Some(123)
+        );
+        dd.set_storage_limit(None).unwrap();
+        assert_eq!(
+            DataDir::open(&root).unwrap().config.storage_limit_bytes,
+            None
+        );
+        // An older config.toml without the field means "no limit", not a parse error.
+        fs::write(root.join("config.toml"), "format_version = 1\n").unwrap();
+        assert_eq!(
+            DataDir::open(&root).unwrap().config.storage_limit_bytes,
+            None
+        );
     }
 
     #[test]

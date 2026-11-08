@@ -34,7 +34,9 @@ export async function openAccessDialog(project, me, { canManage = false } = {}) 
       h('ul', { class: 'user-list' }, sorted.map((m) => h('li', { class: 'user-row' },
         h('div', null, h('strong', null, m.user), m.user === me && h('span', { class: 'muted' }, ' (you)'),
           m.pending && h('span', { class: 'badge' }, 'invited')),
-        h('span', { class: m.access === 'owner' ? 'badge line' : 'badge' }, LEVEL_LABEL[m.access] || m.access)))));
+        h('span', null,
+          m.creator && h('span', { class: 'badge' }, 'creator'),
+          h('span', { class: m.access === 'owner' ? 'badge line' : 'badge' }, LEVEL_LABEL[m.access] || m.access))))));
   } catch (err) { body.append(h('p', { class: 'error', role: 'alert' }, message(err))); }
 }
 
@@ -43,7 +45,7 @@ export async function openShareDialog(project, me) {
   const error = h('p', { class: 'error', role: 'alert' });
   const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' },
     h('h2', null, `Share ${project}`),
-    h('p', { class: 'muted' }, 'This project is private: only the people listed here can see it, admins included. A project always keeps at least one owner.'),
+    h('p', { class: 'muted' }, 'This project is private: only the people listed here can see it, admins included. A project always keeps at least one owner, and its creator stays an owner.'),
     body, error,
     h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
   dialog.addEventListener('close', () => dialog.remove());
@@ -64,6 +66,13 @@ export async function openShareDialog(project, me) {
     const list = h('ul', { class: 'user-list' });
     if (!members.length) list.append(h('li', { class: 'muted' }, 'Nobody else has access yet.'));
     for (const m of members) {
+      // The creator always stays an owner: show that, offer nothing to change.
+      if (m.creator) {
+        list.append(h('li', { class: 'user-row' },
+          h('div', null, h('strong', null, m.user), m.user === me && h('span', { class: 'muted' }, ' (you)')),
+          h('div', { class: 'row' }, h('span', { class: 'badge' }, 'creator'), h('span', { class: 'badge line' }, 'Owner'))));
+        continue;
+      }
       const sel = levelSelect(m.access);
       sel.addEventListener('change', async () => {
         try { await post(shareUrls.members(project), { user: m.user, access: sel.value }); await render(); }

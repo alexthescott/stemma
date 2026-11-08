@@ -14,7 +14,7 @@ use std::time::Instant;
 
 pub const INVITE_TTL_SECS: u64 = 7 * 24 * 3600;
 
-fn require_admin(s: &Session) -> ApiResult<()> {
+pub(super) fn require_admin(s: &Session) -> ApiResult<()> {
     if s.role == Role::Admin {
         Ok(())
     } else {
@@ -28,7 +28,7 @@ fn require_admin(s: &Session) -> ApiResult<()> {
 /// Admin, and signed in through a browser. Changing accounts (invites double as password
 /// resets) is for a person at the web page, not for a token left on a laptop: a lost token
 /// must not mean losing every account.
-fn require_admin_browser(s: &Session) -> ApiResult<()> {
+pub(super) fn require_admin_browser(s: &Session) -> ApiResult<()> {
     require_admin(s)?;
     if s.token_id.is_some() {
         return Err(ApiError::new(

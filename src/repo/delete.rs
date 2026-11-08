@@ -122,6 +122,9 @@ impl Repo {
             "file_notes",
             "file_favorites",
             "project_covers",
+            "peer_projects",
+            "peer_push_grants",
+            "peer_activity",
         ] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE project_id = ?1"),

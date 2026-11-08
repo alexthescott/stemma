@@ -741,8 +741,8 @@ pub async fn fork_project(
         .with_repo(move |r| {
             // Viewing is enough to fork; the new project is yours.
             let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
-            let new_id = r.fork_project(pid, &body.from, &body.name)?;
-            r.set_member_by_id(new_id, sess.user_id, Access::Owner)
+            r.fork_project_owned(pid, &body.from, &body.name, sess.user_id)
+                .map(|_| ())
         })
         .await?;
     Ok(Json(json!({ "ok": true, "project": new_name })))
@@ -903,6 +903,7 @@ pub async fn members(
     Ok(Json(json!({
         "members": list.iter().map(|m| json!({
             "user": m.user, "access": m.access.as_str(), "pending": m.pending,
+            "creator": m.creator,
         })).collect::<Vec<_>>()
     })))
 }
@@ -930,6 +931,7 @@ pub async fn access_summary(
         "owners": owners,
         "members": list.iter().map(|m| json!({
             "user": m.user, "access": m.access.as_str(), "pending": m.pending,
+            "creator": m.creator,
         })).collect::<Vec<_>>()
     })))
 }

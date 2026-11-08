@@ -843,3 +843,186 @@ async fn labels_and_notes_are_served_only_for_shared_projects_and_never_favorite
     .await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 }
+
+// ---- pushes ----
+
+async fn pushing_world() -> (World, NodeKey, String) {
+    let w = world();
+    let bob = paired(&w).await;
+    let uid = Repo::open(&w.env.dd).unwrap().project_uid("album").unwrap();
+    (w, bob, uid)
+}
+
+async fn put_obj(w: &World, key: &NodeKey, uid: &str, id: &str, kind: &str, data: &[u8]) -> Reply {
+    let uri = format!("/api/peer/projects/{uid}/push/objects/{id}?kind={kind}");
+    let h = key.sign_request("PUT", &uri, data, now());
+    send(
+        &w.env.app,
+        Method::PUT,
+        &uri,
+        Req {
+            raw: Some(data.to_vec()),
+            extra: vec![
+                (HDR_NODE, h.node.clone()),
+                (HDR_TS, h.ts.to_string()),
+                (HDR_NONCE, h.nonce.clone()),
+                (HDR_SIG, h.sig.clone()),
+            ],
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+#[tokio::test]
+async fn push_endpoints_look_nonexistent_until_a_push_grant_is_given() {
+    let (w, bob, uid) = pushing_world().await;
+    // A read grant is not a push grant.
+    Repo::open(&w.env.dd)
+        .unwrap()
+        .allow_peer("bob", "album")
+        .unwrap();
+    let have = format!("/api/peer/projects/{uid}/push/have");
+    let r = call(
+        &w.env.app,
+        &bob,
+        "POST",
+        &have,
+        Some(json!({"snapshots": [], "chunks": []})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let id = crate::model::Hash::of(b"x").to_hex();
+    assert_eq!(
+        put_obj(&w, &bob, &uid, &id, "chunk", b"x").await.status,
+        StatusCode::NOT_FOUND
+    );
+    let fin = format!("/api/peer/projects/{uid}/push/finish");
+    let r = call(
+        &w.env.app,
+        &bob,
+        "POST",
+        &fin,
+        Some(json!({"snapshots": [], "lines": []})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+
+    Repo::open(&w.env.dd)
+        .unwrap()
+        .allow_push("bob", "album")
+        .unwrap();
+    let r = call(
+        &w.env.app,
+        &bob,
+        "POST",
+        &have,
+        Some(json!({"snapshots": [], "chunks": [id]})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.json()["chunks"], json!([id]), "the chunk is missing here");
+    // hello tells the pusher what it may push.
+    let r = call(&w.env.app, &bob, "GET", "/api/peer/hello", None).await;
+    assert_eq!(r.json()["push"][0]["name"], "album");
+}
+
+#[tokio::test]
+async fn pushed_objects_are_checked_against_their_id_and_kind() {
+    let (w, bob, uid) = pushing_world().await;
+    Repo::open(&w.env.dd)
+        .unwrap()
+        .allow_push("bob", "album")
+        .unwrap();
+    let id = crate::model::Hash::of(b"hello").to_hex();
+    // Wrong contents for the id.
+    let r = put_obj(&w, &bob, &uid, &id, "chunk", b"hellO").await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    // Not a version / unknown kind.
+    assert_eq!(
+        put_obj(&w, &bob, &uid, &id, "snapshot", b"hello")
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        put_obj(&w, &bob, &uid, &id, "wat", b"hello").await.status,
+        StatusCode::BAD_REQUEST
+    );
+    // A good chunk is stored, once.
+    let r = put_obj(&w, &bob, &uid, &id, "chunk", b"hello").await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.json()["stored"], true);
+    let r = put_obj(&w, &bob, &uid, &id, "chunk", b"hello").await;
+    assert_eq!(r.json()["stored"], false, "already held");
+    let repo = Repo::open(&w.env.dd).unwrap();
+    assert_eq!(repo.blobs().get(&id.parse().unwrap()).unwrap(), b"hello");
+}
+
+#[tokio::test]
+async fn pushes_past_the_storage_limit_are_refused_with_507() {
+    let (w, bob, uid) = pushing_world().await;
+    Repo::open(&w.env.dd)
+        .unwrap()
+        .allow_push("bob", "album")
+        .unwrap();
+    let (tok, csrf) = login(&w.env.app).await;
+    let r = post(
+        &w.env.app,
+        "/api/storage/limit",
+        &tok,
+        &csrf,
+        json!({"limit_bytes": 10}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let data = vec![7u8; 4096];
+    let id = crate::model::Hash::of(&data).to_hex();
+    let r = put_obj(&w, &bob, &uid, &id, "chunk", &data).await;
+    assert_eq!(
+        r.status,
+        StatusCode::INSUFFICIENT_STORAGE,
+        "{:?}",
+        String::from_utf8_lossy(&r.body)
+    );
+    assert!(r.json()["error"].as_str().unwrap().contains("limit"));
+    let repo = Repo::open(&w.env.dd).unwrap();
+    assert!(
+        !repo.blobs().has(&id.parse().unwrap()).unwrap(),
+        "nothing was stored"
+    );
+    // The pusher is told how much room is left, so it can refuse before sending.
+    let have = format!("/api/peer/projects/{uid}/push/have");
+    let r = call(
+        &w.env.app,
+        &bob,
+        "POST",
+        &have,
+        Some(json!({"snapshots": [], "chunks": []})),
+    )
+    .await;
+    assert_eq!(
+        r.json()["room"],
+        10,
+        "the empty store has the whole 10-byte limit left"
+    );
+}
+
+#[tokio::test]
+async fn only_paired_nodes_may_send_large_bodies() {
+    let (w, _bob, uid) = pushing_world().await;
+    let stranger = NodeKey::generate();
+    let id = crate::model::Hash::of(b"x").to_hex();
+    let r = put_obj(&w, &stranger, &uid, &id, "manifest", b"x").await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let fin = format!("/api/peer/projects/{uid}/push/finish");
+    let r = call(
+        &w.env.app,
+        &stranger,
+        "POST",
+        &fin,
+        Some(json!({"snapshots": [], "lines": []})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+}

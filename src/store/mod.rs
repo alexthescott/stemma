@@ -86,6 +86,19 @@ pub trait BlobStore: Send + Sync {
     fn delete(&self, id: &Hash) -> Result<bool, StoreError>;
     fn list(&self) -> Result<Vec<Hash>, StoreError>;
     fn stat(&self, id: &Hash) -> Result<ObjectStat, StoreError>;
+    /// Every object with its stored size, for the storage report. An object that vanishes
+    /// between listing and measuring (a concurrent gc) is simply left out.
+    fn list_sized(&self) -> Result<Vec<(Hash, u64)>, StoreError> {
+        let mut out = Vec::new();
+        for id in self.list()? {
+            match self.stat(&id) {
+                Ok(st) => out.push((id, st.size)),
+                Err(StoreError::Missing(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(out)
+    }
 }
 
 #[cfg(test)]

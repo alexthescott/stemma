@@ -1,0 +1,283 @@
+// Drives the web UI in a headless Edge/Chrome against a THROWAWAY pair of nodes with mock data,
+// checks the Storage and Nodes pages end to end (link, directions, fetch, push, limit) and, with
+// --shots <dir>, writes the README screenshots. It never touches a real library: it makes its own
+// temporary data directories, serves on spare localhost ports, and shuts everything down.
+//
+//   cargo build && node tools/ui_check.mjs [--shots docs/screenshots] [--keep]
+//
+// No dependencies: Node 22+ (global WebSocket) and a Chromium-family browser. Set BROWSER=/path
+// to choose one. It does not move your mouse or take over the screen (headless, DevTools only).
+
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const BIN = process.env.STEMMA_BIN || join(root, 'target/debug/stemma');
+const args = process.argv.slice(2);
+const shotsDir = args.includes('--shots') ? resolve(args[args.indexOf('--shots') + 1]) : null;
+const keep = args.includes('--keep');
+const PASSWORD = 'correct horse battery';
+const A_PORT = 18480, B_PORT = 18481, CDP_PORT = 19333;
+
+const BROWSERS = [
+  process.env.BROWSER,
+  '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/microsoft-edge',
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+].filter(Boolean);
+const browserPath = BROWSERS.find((p) => existsSync(p));
+if (!browserPath) { console.error('No Chromium-family browser found; set BROWSER=/path/to/it'); process.exit(2); }
+if (!existsSync(BIN)) { console.error(`Build first: cargo build (${BIN} not found)`); process.exit(2); }
+
+const tmp = mkdtempSync(join(tmpdir(), 'stemma-ui-'));
+const procs = [];
+let passed = 0;
+const failures = [];
+const check = (ok, what) => { if (ok) { passed++; console.log(`  ok   ${what}`); } else { failures.push(what); console.log(`  FAIL ${what}`); } };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function cli(store, argv, input) {
+  const r = spawnSync(BIN, ['--data-dir', store, ...argv], { input, encoding: 'utf8', env: { ...process.env, STEMMA_CLIENT_DIR: join(tmp, 'client') } });
+  if (r.status !== 0) throw new Error(`stemma ${argv.join(' ')} failed:\n${r.stdout}${r.stderr}`);
+  return r.stdout;
+}
+
+function noise(len, seed) {
+  const b = Buffer.alloc(len);
+  let x = (BigInt(seed) * 0x9E3779B97F4A7C15n) | 1n;
+  for (let i = 0; i < len; i++) { x ^= (x << 13n) & 0xFFFFFFFFFFFFFFFFn; x ^= x >> 7n; x ^= (x << 17n) & 0xFFFFFFFFFFFFFFFFn; b[i] = Number((x >> 24n) & 0xFFn); }
+  return b;
+}
+function folder(name, files) {
+  const dir = join(tmp, 'src', name);
+  for (const [p, data] of Object.entries(files)) {
+    const full = join(dir, p);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, data);
+  }
+  return dir;
+}
+
+function serve(store, port) {
+  const p = spawn(BIN, ['--data-dir', store, 'serve', '--bind', `127.0.0.1:${port}`, '--no-prebuild'], { stdio: 'ignore', env: { ...process.env } });
+  procs.push(p);
+  return p;
+}
+async function waitHttp(url) {
+  for (let i = 0; i < 100; i++) { try { const r = await fetch(url); if (r.ok) return; } catch { /* not yet */ } await sleep(100); }
+  throw new Error(`${url} never came up`);
+}
+
+// ---- minimal DevTools client ----
+class Page {
+  constructor(ws) { this.ws = ws; this.id = 0; this.pending = new Map(); ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && this.pending.has(d.id)) { const { res, rej } = this.pending.get(d.id); this.pending.delete(d.id); d.error ? rej(new Error(d.error.message)) : res(d.result); } }; }
+  send(method, params = {}) { const id = ++this.id; this.ws.send(JSON.stringify({ id, method, params })); return new Promise((res, rej) => this.pending.set(id, { res, rej })); }
+  async eval(expr) {
+    const r = await this.send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  }
+  async waitFor(expr, what, ms = 15000) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) { try { if (await this.eval(`!!(${expr})`)) return true; } catch { /* page navigating */ } await sleep(120); }
+    throw new Error(`timed out waiting for: ${what}`);
+  }
+  async go(hash) { await this.eval(`location.hash = ${JSON.stringify(hash)}`); await sleep(150); }
+  async click(selector, text) {
+    const ok = await this.eval(`(() => { const els = [...document.querySelectorAll(${JSON.stringify(selector)})]; const el = ${text ? `els.find((e) => e.textContent.trim().includes(${JSON.stringify(text)}))` : 'els[0]'}; if (!el) return false; el.click(); return true; })()`);
+    if (!ok) throw new Error(`nothing to click: ${selector} ${text || ''}`);
+  }
+  text(selector = 'body') { return this.eval(`document.querySelector(${JSON.stringify(selector)})?.innerText ?? ''`); }
+  async shot(name, { full = true } = {}) {
+    if (!shotsDir) return;
+    mkdirSync(shotsDir, { recursive: true });
+    const r = await this.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: full });
+    writeFileSync(join(shotsDir, name), Buffer.from(r.data, 'base64'));
+  }
+  async theme(t) {
+    await this.eval(`(async () => { const csrf = (await fetch('/api/me').then((r) => r.json())).csrf; await fetch('/api/me/prefs', { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': csrf }, body: JSON.stringify({ theme: ${JSON.stringify(t)} }) }); })()`);
+    await this.eval('location.reload()');
+    await sleep(800);
+    await this.waitFor("document.querySelector('.topbar')", 'page after changing theme');
+  }
+  async size(w, h, mobile = false) {
+    await this.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile });
+  }
+}
+
+async function main() {
+  console.log('Setting up two throwaway nodes\u2026');
+  const A = join(tmp, 'mini'), B = join(tmp, 'laptop');
+  mkdirSync(join(tmp, 'client'), { recursive: true });
+  for (const s of [A, B]) cli(s, ['init', '--password-stdin'], `${PASSWORD}\n`);
+
+  // Mock library on the Mac Mini ("A"): an album, a fork of it, and a field-recording set.
+  const album = folder('album', { 'song.wav': noise(4_200_000, 1), 'stems/drums.wav': noise(2_600_000, 2), 'notes.txt': 'first mix\n', 'cover/art.png': noise(90_000, 3) });
+  cli(A, ['project', 'create', 'Night Drive']);
+  cli(A, ['snapshot', 'Night Drive', '--dir', album, '-m', 'first mix']);
+  cli(A, ['fork-project', 'Night Drive', '--from', 'main', '--name', 'Night Drive (remix)']);
+  const field = folder('field', { 'rain.flac': noise(3_100_000, 4), 'notes.md': '# field recordings\n' });
+  cli(A, ['project', 'create', 'Field Recordings']);
+  cli(A, ['snapshot', 'Field Recordings', '--dir', field, '-m', 'rain at the pier']);
+  // The laptop ("B") has its own sketch pad.
+  const sketch = folder('sketch', { 'idea.wav': noise(1_800_000, 5), 'todo.txt': 'finish the bridge\n' });
+  cli(B, ['project', 'create', 'Sketches']);
+  cli(B, ['snapshot', 'Sketches', '--dir', sketch, '-m', 'first idea']);
+
+  serve(A, A_PORT); serve(B, B_PORT);
+  await Promise.all([waitHttp(`http://127.0.0.1:${A_PORT}/healthz`), waitHttp(`http://127.0.0.1:${B_PORT}/healthz`)]);
+  const aUrl = `http://127.0.0.1:${A_PORT}`, bUrl = `http://127.0.0.1:${B_PORT}`;
+
+  // The laptop links to the mini the usual way (invite code made in the browser below), and the mini
+  // links to the laptop from the browser so its Nodes page has something to show.
+  const bCode = cli(B, ['peer', 'invite']).match(/Pairing code: (\S+)/)[1];
+
+  console.log('Starting the browser\u2026');
+  const profile = join(tmp, 'profile');
+  const b = spawn(browserPath, ['--headless=new', `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--hide-scrollbars', '--disable-gpu', 'about:blank'], { stdio: 'ignore' });
+  procs.push(b);
+  let wsUrl;
+  for (let i = 0; i < 100 && !wsUrl; i++) { try { const l = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json(); wsUrl = l.find((t) => t.type === 'page')?.webSocketDebuggerUrl; } catch { /* starting */ } if (!wsUrl) await sleep(150); }
+  if (!wsUrl) throw new Error('browser did not start');
+  const ws = new WebSocket(wsUrl);
+  await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+  const page = new Page(ws);
+  await page.send('Page.enable'); await page.send('Runtime.enable');
+  await page.size(1280, 900);
+  const errors = [];
+  page.ws.addEventListener('message', (m) => { const d = JSON.parse(m.data); if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text); });
+
+  console.log('Sign in');
+  await page.send('Page.navigate', { url: `${aUrl}/#/login` });
+  await page.waitFor("document.querySelector('input[name=name]')", 'login form');
+  await page.eval(`(() => { document.querySelector('input[name=name]').value = 'admin'; document.querySelector('input[name=password]').value = ${JSON.stringify(PASSWORD)}; document.querySelector('form').requestSubmit(); })()`);
+  await page.waitFor("document.querySelector('.topbar')", 'top bar after login');
+  await page.theme('light'); // screenshots: light first, dark later
+  check(await page.eval("[...document.querySelectorAll('.topbar nav a')].map((a) => a.textContent).join(',')") === 'projects,storage,nodes,people,settings', 'the top bar offers storage and nodes to an admin');
+
+  // ---------- storage ----------
+  console.log('Storage');
+  await page.go('#/storage');
+  await page.waitFor("document.querySelector('table.grid')", 'storage table');
+  let t = await page.text();
+  check(/drive & limit/i.test(t) && /500 GB/.test(t), 'the drive & limit window shows the default 500 GB limit');
+  check(/Night Drive \(remix\)/.test(t) && /fork of Night Drive/.test(t), 'the fork appears in the table with its origin');
+  const rows = await page.eval(`[...document.querySelectorAll('table.grid tbody tr')].map((r) => [...r.children].map((c) => c.innerText.split('\\n')[0]))`);
+  const night = rows.find((r) => r[0] === 'Night Drive'), remix = rows.find((r) => r[0] === 'Night Drive (remix)');
+  check(night && remix && night[1] === remix[1] && night[2] === '0 B', 'a fork shares everything: same size, nothing "only here"');
+  check(await page.eval("document.documentElement.scrollWidth <= innerWidth"), 'no horizontal scroll at desktop width');
+  // Set a tiny limit, see the over-limit warning, then put it back.
+  await page.eval(`(async () => { const i = document.querySelector('.limit-form input[type=text]'); i.value = '1'; document.querySelector('.limit-form select').value = 'MB'; document.querySelector('.limit-form').requestSubmit(); })()`);
+  await page.waitFor("document.body.innerText.includes('over its limit')", 'over-limit warning');
+  check(true, 'a limit below what is stored shows the over-limit warning and says nothing was removed');
+  await page.shot('storage-over-limit-light.png');
+  await page.eval(`(async () => { const i = document.querySelector('.limit-form input[type=text]'); i.value = '500'; document.querySelector('.limit-form').requestSubmit(); })()`);
+  await page.waitFor("!document.body.innerText.includes('over its limit')", 'limit restored');
+  await page.shot('storage-light.png');
+
+  // ---------- nodes ----------
+  console.log('Nodes');
+  await page.go('#/nodes');
+  await page.waitFor("document.querySelector('.node-win')", 'nodes page');
+  check(/No node is linked yet/.test(await page.text()), 'before linking, the page says so');
+  await page.eval(`(() => { const f = document.querySelector('.join-form'); const [u, c] = f.querySelectorAll('input[type=text]'); u.value = ${JSON.stringify(bUrl)}; c.value = ${JSON.stringify(bCode)}; const t = f.querySelectorAll('input[type=text]'); t[2].value = 'laptop'; t[3].value = ${JSON.stringify(aUrl)}; f.requestSubmit(); })()`);
+  await page.waitFor("document.querySelector('.peer-win')", 'the linked node');
+  t = await page.text();
+  check(/node \u25b8 laptop/.test(t), 'joining with the code links the node');
+  await page.waitFor("document.querySelector('.peer-win .badge')?.textContent !== ''", 'status');
+  await page.waitFor("[...document.querySelectorAll('.peer-win .badge')].some((b) => b.textContent === 'reachable')", 'reachable status');
+  check(true, 'the linked node is shown as reachable');
+
+  // Because the form gave the mini\u2019s address, the laptop can reach the mini as well. Each side grants one direction.
+  const mini = cli(B, ['peer', 'list']).split(/\s+/)[0]; // what the laptop calls the mini (the mini\u2019s own name for itself)
+  cli(B, ['peer', 'allow', mini, 'Sketches']);          // the mini may fetch the laptop's sketches
+  await page.go('#/nodes');
+  await page.waitFor("document.querySelector('.peer-win .grid')", 'grant table');
+  check(/Night Drive/.test(await page.text('.peer-win .grid')), 'the direction table lists this node\u2019s projects');
+  // Allow the laptop to fetch Night Drive from the mini, in the browser.
+  await page.click('.peer-win .grid tbody tr:nth-child(2) td:nth-child(2) button');
+  await page.waitFor("document.querySelector('.peer-win .grid button[aria-pressed=true]')", 'fetch grant');
+  const pressed = await page.eval("[...document.querySelectorAll('.peer-win .grid tbody tr')].map((r) => r.querySelector('th').textContent + ':' + [...r.querySelectorAll('button')].map((b) => b.getAttribute('aria-pressed')).join('/'))");
+  check(pressed.some((r) => /Night Drive:true\/false/.test(r)), 'allowing one direction leaves the other off');
+  await page.shot('nodes-light.png');
+
+  // What the mini may fetch from the laptop: the Sketches the laptop allowed.
+  await page.waitFor("document.querySelector('.peer-win .remote .fetch-panel')", 'fetch panel for the laptop');
+  check(/Sketches/.test(await page.text('.peer-win .remote')), 'what the laptop shares appears under "what you may do on laptop"');
+
+  // ---------- the big FETCH ----------
+  console.log('Fetch');
+  await page.click('.fetch-win .big');
+  await page.waitFor("document.querySelector('.fetch-all .download')", 'a download offer', 30000);
+  t = await page.text('.fetch-all');
+  check(/Sketches/.test(t) && /new to you/.test(t) && /Nothing has been downloaded/.test(t), 'FETCH only looks: it offers the laptop\u2019s Sketches and says nothing was downloaded');
+  check(!/Sketches/.test(cli(A, ['peer', 'status', 'laptop'])), 'nothing was recorded yet: the copy does not exist until download is pressed');
+  await page.shot('nodes-fetch-light.png');
+  await page.click('.fetch-all .download');
+  await page.waitFor("document.querySelector('.fetch-all')?.innerText.includes('Done:')", 'fetch to finish', 60000);
+  check(/line@laptop|@laptop/.test(await page.text('.fetch-all')), 'after download, the lines are copies named line@laptop and the node says its own did not move');
+  const lines = cli(A, ['peer', 'status', 'laptop']);
+  check(/Sketches/.test(lines), 'the copy is in the library (peer status)');
+
+  // ---------- push ----------
+  console.log('Push');
+  // The laptop pulls Night Drive from the mini, then allows pushes into it for the mini.
+  cli(A, ['peer', 'allow', 'laptop', 'Night Drive']);
+  cli(B, ['peer', 'pull', mini, 'Night Drive']);
+  cli(B, ['peer', 'allow-push', mini, 'Night Drive']);
+  // A new line of work on the mini, to push to the laptop.
+  cli(A, ['fork', 'Night Drive', '--from', 'main', '--line', 'brighter']);
+  const brighter = folder('brighter', { 'song.wav': noise(4_200_000, 1), 'stems/drums.wav': noise(2_600_000, 2), 'notes.txt': 'brighter mix\n', 'cover/art.png': noise(90_000, 3), 'stems/synth.wav': noise(1_200_000, 8) });
+  cli(A, ['snapshot', 'Night Drive', '--dir', brighter, '--line', 'brighter', '-m', 'brighter mix with synth']);
+  await page.go('#/p/Night%20Drive?line=brighter');
+  await page.waitFor("[...document.querySelectorAll('button')].some((b) => b.textContent.trim().startsWith('push'))", 'push button on the project page');
+  check(true, 'an admin sees a push button on a line of their own');
+  await page.click('button', 'push');
+  await page.waitFor("document.querySelector('.push-dialog select')", 'push dialog with a node to pick');
+  check(/laptop/.test(await page.text('.push-dialog')), 'the dialog offers only nodes that accept pushes for this project');
+  await page.eval("[...document.querySelectorAll('.push-dialog input[type=checkbox]')].forEach((c) => { c.checked = c.value === 'brighter'; })");
+  await page.click('.push-dialog button', 'preview');
+  await page.waitFor("document.querySelector('.push-out')?.innerText.includes('would be sent')", 'push preview', 30000);
+  check(!cli(B, ['peer', 'status', mini]).includes('brighter'), 'the preview sent nothing');
+  await page.shot('push-dialog-light.png', { full: false });
+  await page.click('.push-dialog button', 'push');
+  await page.waitFor("document.querySelector('.push-out')?.innerText.includes('Pushed')", 'push to finish', 60000);
+  const arrived = cli(B, ['peer', 'status', mini]);
+  check(/brighter/.test(arrived), 'after the push the laptop holds the line as a copy it can merge');
+  check(/Pushed 1 version/.test(await page.text('.push-out')), 'the dialog reports what was sent');
+
+  // ---------- both themes, phone width, errors ----------
+  console.log('Themes and phone width');
+  await page.go('#/nodes');
+  await page.waitFor("document.querySelector('.peer-win .remote .fetch-panel, .peer-win .remote .muted')", 'nodes again');
+  await sleep(500);
+  await page.theme('dark');
+  await page.go('#/nodes');
+  await page.waitFor("document.querySelector('.peer-win .remote .fetch-panel, .peer-win .remote .muted')", 'nodes in dark');
+  await sleep(500);
+  await page.shot('nodes-dark.png');
+  await page.go('#/storage');
+  await page.waitFor("document.querySelector('table.grid')", 'storage again');
+  await page.shot('storage-dark.png');
+  await page.size(390, 844, true);
+  for (const route of ['#/storage', '#/nodes']) {
+    await page.go(route);
+    await page.waitFor("document.querySelector('.win')", 'page');
+    await sleep(500);
+    check(await page.eval('document.documentElement.scrollWidth <= innerWidth + 1'), `${route} fits a phone with no horizontal scroll`);
+  }
+  await page.shot('nodes-phone-dark.png', { full: false });
+  check(errors.length === 0, `no uncaught page errors${errors.length ? `: ${errors[0]}` : ''}`);
+}
+
+try { await main(); } catch (err) { failures.push(String(err.stack || err)); console.error(err); }
+for (const p of procs) { try { p.kill(); } catch { /* gone */ } }
+await sleep(300);
+if (!keep) { try { rmSync(tmp, { recursive: true, force: true }); } catch { /* best effort */ } }
+console.log(`\n${passed} checks passed${failures.length ? `, ${failures.length} failed:\n - ${failures.join('\n - ')}` : ''}`);
+process.exit(failures.length ? 1 : 0);

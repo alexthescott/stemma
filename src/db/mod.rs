@@ -291,6 +291,28 @@ SELECT p.id, u.id, 'owner' FROM projects p, users u
  WHERE u.role = 'admin'
    AND NOT EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.role = 'owner');
 "#,
+    // v20: who created (or forked) a project. That person always stays an owner: they can't be
+    // demoted or removed. NULL (every project from before this) means nobody is pinned.
+    r#"
+ALTER TABLE projects ADD COLUMN created_by INTEGER;
+"#,
+    // v21: pushing. `peer_push_grants` is what a peer may push *into* this node (the mirror of
+    // `peer_projects`, which is what it may read). `peer_activity` remembers when this node last
+    // fetched from, pushed to or received a push from a peer, per project, for the Nodes page.
+    r#"
+CREATE TABLE peer_push_grants (
+    peer_id    INTEGER NOT NULL REFERENCES peers(id) ON DELETE CASCADE,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    PRIMARY KEY (peer_id, project_id)
+);
+CREATE TABLE peer_activity (
+    peer_id    INTEGER NOT NULL REFERENCES peers(id) ON DELETE CASCADE,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    kind       TEXT NOT NULL,
+    at         INTEGER NOT NULL,
+    PRIMARY KEY (peer_id, project_id, kind)
+);
+"#,
 ];
 
 #[derive(Debug)]

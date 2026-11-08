@@ -16,9 +16,9 @@ use std::sync::Mutex;
 
 const FETCH_THREADS: usize = 4;
 const ATTEMPTS: u32 = 3;
-const MAX_SNAPSHOT_BYTES: u64 = 1024 * 1024;
-const MAX_MANIFEST_BYTES: u64 = 256 * 1024 * 1024;
-const MAX_CHUNK_BYTES: u64 = 2 * MAX_CHUNK as u64;
+pub(crate) const MAX_SNAPSHOT_BYTES: u64 = 1024 * 1024;
+pub(crate) const MAX_MANIFEST_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_CHUNK_BYTES: u64 = 2 * MAX_CHUNK as u64;
 
 /// What a pull needs from the other node (HTTP in real use, a fake in tests).
 pub trait Source: Sync {
@@ -109,6 +109,7 @@ fn fetch_verified(
     Err(last)
 }
 
+#[cfg(test)]
 pub fn pull_project(
     repo: &mut Repo,
     src: &dyn Source,
@@ -116,6 +117,20 @@ pub fn pull_project(
     peer_pubkey: &str,
     remote_name: &str,
     uid: &str,
+) -> Result<ProjectPull, String> {
+    pull_project_within(repo, src, peer_name, peer_pubkey, remote_name, uid, None)
+}
+
+/// Like [`pull_project`], but refuses before downloading when the new data would need more than
+/// `room` bytes.
+pub fn pull_project_within(
+    repo: &mut Repo,
+    src: &dyn Source,
+    peer_name: &str,
+    peer_pubkey: &str,
+    remote_name: &str,
+    uid: &str,
+    room: Option<u64>,
 ) -> Result<ProjectPull, String> {
     let e = |x: crate::repo::RepoError| x.to_string();
     let mut report = ProjectPull {
@@ -134,41 +149,7 @@ pub fn pull_project(
     let meta = src.file_meta(uid);
 
     // Snapshots, parents included: whatever is still unknown after following parents.
-    let mut fetched: HashMap<Hash, Snapshot> = HashMap::new();
-    let mut queue: Vec<Hash> = wanted;
-    while !queue.is_empty() {
-        let mut todo = Vec::new();
-        let mut queued: HashSet<Hash> = HashSet::new();
-        for id in queue.drain(..) {
-            if !fetched.contains_key(&id)
-                && queued.insert(id)
-                && !repo.has_snapshot(&id).map_err(e)?
-            {
-                todo.push(id);
-            }
-        }
-        let results = par_map(&todo, |id| {
-            fetch_verified(src, uid, id, id, MAX_SNAPSHOT_BYTES).and_then(|b| {
-                Snapshot::decode(&b)
-                    .map(|s| (b, s))
-                    .map_err(|x| x.to_string())
-            })
-        });
-        if fetched.len() + todo.len() > MAX_PULL_SNAPSHOTS {
-            return Err(format!(
-                "the peer's history is longer than {MAX_PULL_SNAPSHOTS} versions; nothing was recorded"
-            ));
-        }
-        for (id, r) in todo.iter().zip(results) {
-            let (bytes, snap) = r?;
-            repo.blobs().put(&bytes).map_err(|x| x.to_string())?;
-            queue.extend(snap.parents.iter().copied());
-            fetched.insert(*id, snap);
-        }
-    }
-
-    // Manifests, then every chunk we don't hold.
-    let snaps: Vec<(Hash, Snapshot)> = fetched.into_iter().collect();
+    let snaps = fetch_snapshots(repo, src, uid, wanted, true)?;
     // Signatures come with the versions. A missing one is only noted; one that doesn't verify
     // means the peer is sending something forged or damaged, so the whole pull stops here.
     let mut sigs: Vec<(Hash, String, String)> = Vec::new();
@@ -184,25 +165,22 @@ pub fn pull_project(
             sigs.push((id, signer, sig));
         }
     }
+    // Manifests, then every chunk we don't hold.
     let blobs: &dyn BlobStore = repo.blobs();
-    let manifests = par_map(&snaps, |(id, s)| {
-        fetch_verified(src, uid, &s.manifest_id, id, MAX_MANIFEST_BYTES).and_then(|b| {
-            let m = Manifest::decode(&b).map_err(|x| x.to_string())?;
-            check_peer_manifest(&m)?;
-            blobs.put(&b).map_err(|x| x.to_string())?;
-            Ok(m)
-        })
-    });
-    let mut chunk_via: HashMap<Hash, Hash> = HashMap::new();
-    // Versions share most of their chunks; look each one up once, not once per version.
-    let mut checked: HashSet<Hash> = HashSet::new();
-    for ((id, _), m) in snaps.iter().zip(manifests) {
-        for entry in m?.entries() {
-            for c in &entry.chunks {
-                if checked.insert(*c) && !blobs.has(c).map_err(|x| x.to_string())? {
-                    chunk_via.entry(*c).or_insert(*id);
-                }
-            }
+    let (chunk_via, estimate) = missing_chunks(blobs, src, uid, &snaps, true)?;
+    // Refuse before downloading a byte when the new data can't fit (the storage limit or the
+    // drive). The estimate uses file sizes, so it can overstate but never understate by much.
+    if let Some(room) = room {
+        let needed: u64 = chunk_via
+            .keys()
+            .map(|c| estimate.get(c).copied().unwrap_or(0))
+            .sum();
+        if needed > room {
+            return Err(format!(
+                "not enough room: this pull needs about {} and only {} is available under the storage limit; no file data was downloaded",
+                crate::repo::storage::human_bytes(needed),
+                crate::repo::storage::human_bytes(room)
+            ));
         }
     }
     let todo: Vec<(Hash, Hash)> = chunk_via.into_iter().collect();
@@ -269,6 +247,171 @@ pub fn pull_project(
         Err(why) => report.meta_skipped = Some(why),
     }
     Ok(report)
+}
+
+/// Fetches the snapshots in `wanted` and every ancestor we don't hold, each checked against its
+/// hash. With `store`, the snapshot objects are also written to the blob store (a pull); without,
+/// they are only read (a preview, which must leave no trace).
+fn fetch_snapshots(
+    repo: &Repo,
+    src: &dyn Source,
+    uid: &str,
+    wanted: Vec<Hash>,
+    store: bool,
+) -> Result<Vec<(Hash, Snapshot)>, String> {
+    let e = |x: crate::repo::RepoError| x.to_string();
+    let mut fetched: HashMap<Hash, Snapshot> = HashMap::new();
+    let mut queue: Vec<Hash> = wanted;
+    while !queue.is_empty() {
+        let mut todo = Vec::new();
+        let mut queued: HashSet<Hash> = HashSet::new();
+        for id in queue.drain(..) {
+            if !fetched.contains_key(&id)
+                && queued.insert(id)
+                && !repo.has_snapshot(&id).map_err(e)?
+            {
+                todo.push(id);
+            }
+        }
+        let results = par_map(&todo, |id| {
+            fetch_verified(src, uid, id, id, MAX_SNAPSHOT_BYTES).and_then(|b| {
+                Snapshot::decode(&b)
+                    .map(|s| (b, s))
+                    .map_err(|x| x.to_string())
+            })
+        });
+        if fetched.len() + todo.len() > MAX_PULL_SNAPSHOTS {
+            return Err(format!(
+                "the peer's history is longer than {MAX_PULL_SNAPSHOTS} versions; nothing was recorded"
+            ));
+        }
+        for (id, r) in todo.iter().zip(results) {
+            let (bytes, snap) = r?;
+            if store {
+                repo.blobs().put(&bytes).map_err(|x| x.to_string())?;
+            }
+            queue.extend(snap.parents.iter().copied());
+            fetched.insert(*id, snap);
+        }
+    }
+    Ok(fetched.into_iter().collect())
+}
+
+/// Reads each snapshot's manifest (checking it) and returns the chunks we lack, each with one
+/// snapshot that makes it readable, plus a size estimate per chunk (its file's size divided by
+/// the file's chunk count: exact for single-chunk files). With `store`, manifests are also stored.
+#[allow(clippy::type_complexity)]
+fn missing_chunks(
+    blobs: &dyn BlobStore,
+    src: &dyn Source,
+    uid: &str,
+    snaps: &[(Hash, Snapshot)],
+    store: bool,
+) -> Result<(HashMap<Hash, Hash>, HashMap<Hash, u64>), String> {
+    let manifests = par_map(snaps, |(id, s)| {
+        fetch_verified(src, uid, &s.manifest_id, id, MAX_MANIFEST_BYTES).and_then(|b| {
+            let m = Manifest::decode(&b).map_err(|x| x.to_string())?;
+            check_peer_manifest(&m)?;
+            if store {
+                blobs.put(&b).map_err(|x| x.to_string())?;
+            }
+            Ok::<Manifest, String>(m)
+        })
+    });
+    let mut chunk_via: HashMap<Hash, Hash> = HashMap::new();
+    let mut estimate: HashMap<Hash, u64> = HashMap::new();
+    // Versions share most of their chunks; look each one up once, not once per version.
+    let mut checked: HashSet<Hash> = HashSet::new();
+    for ((id, _), m) in snaps.iter().zip(manifests) {
+        for entry in m?.entries() {
+            let per_chunk = entry.size / (entry.chunks.len().max(1) as u64);
+            for c in &entry.chunks {
+                if checked.insert(*c) && !blobs.has(c).map_err(|x| x.to_string())? {
+                    chunk_via.entry(*c).or_insert(*id);
+                    estimate.insert(*c, per_chunk);
+                }
+            }
+        }
+    }
+    Ok((chunk_via, estimate))
+}
+
+/// What a fetch would bring, worked out without storing or changing anything.
+#[derive(Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct PullPreview {
+    pub project: String,
+    /// The first pull of this project: it would be created here.
+    pub new_project: bool,
+    pub snapshots: usize,
+    pub chunks: usize,
+    /// About how many bytes would be downloaded (see [`missing_chunks`]).
+    pub est_bytes: u64,
+    /// The peer's lines and whether each would be new here, moved, or unchanged.
+    pub lines: Vec<PreviewLine>,
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct PreviewLine {
+    pub line: String,
+    pub head: String,
+    /// `new`, `updated` or `same`, compared with the copy `<line>@<peer>` already held.
+    pub change: &'static str,
+}
+
+/// Asks the peer what it has and reports what a pull would fetch. Reads only; nothing is
+/// stored, so declining after the preview leaves the node exactly as it was.
+pub fn preview_pull(
+    repo: &Repo,
+    src: &dyn Source,
+    peer_pubkey: &str,
+    remote_name: &str,
+    uid: &str,
+) -> Result<PullPreview, String> {
+    let e = |x: crate::repo::RepoError| x.to_string();
+    let refs = src.refs(uid)?;
+    let existing = repo.project_by_uid(uid).map_err(e)?;
+    let have = match &existing {
+        Some((pid, _)) => repo.mirror_heads(*pid, peer_pubkey).map_err(e)?,
+        None => Vec::new(),
+    };
+    let held: HashMap<String, Hash> = match &existing {
+        Some((pid, _)) => repo
+            .mirror_line_heads(*pid, peer_pubkey)
+            .map_err(e)?
+            .into_iter()
+            .collect(),
+        None => HashMap::new(),
+    };
+    let wanted = src.since(uid, &have)?;
+    let snaps = fetch_snapshots(repo, src, uid, wanted, false)?;
+    let (chunk_via, estimate) = missing_chunks(repo.blobs(), src, uid, &snaps, false)?;
+    let lines = refs
+        .into_iter()
+        .filter_map(|(line, head)| {
+            let head = head?;
+            let change = match held.get(&line) {
+                None => "new",
+                Some(h) if *h == head => "same",
+                Some(_) => "updated",
+            };
+            Some(PreviewLine {
+                line,
+                head: head.to_hex(),
+                change,
+            })
+        })
+        .collect();
+    Ok(PullPreview {
+        project: remote_name.to_owned(),
+        new_project: existing.is_none(),
+        snapshots: snaps.len(),
+        chunks: chunk_via.len(),
+        est_bytes: chunk_via
+            .keys()
+            .map(|c| estimate.get(c).copied().unwrap_or(0))
+            .sum(),
+        lines,
+    })
 }
 
 /// Talks to a paired node over HTTP with signed requests.
@@ -424,7 +567,7 @@ const MAX_PULL_SNAPSHOTS: usize = 200_000;
 /// Ingest and upload enforce the cross-platform path rules (CLAUDE.md §8); a peer that skips them
 /// could otherwise plant `../x`, absolute or drive-qualified names, or paths that collide on
 /// macOS and Windows. Reject the whole pull rather than store such a manifest.
-fn check_peer_manifest(m: &Manifest) -> Result<(), String> {
+pub(crate) fn check_peer_manifest(m: &Manifest) -> Result<(), String> {
     let mut paths: Vec<String> = Vec::with_capacity(m.entries().len() + m.dirs().len());
     for e in m.entries() {
         paths.push(e.path.clone());
@@ -686,6 +829,98 @@ mod tests {
             }
         }
         assert_eq!(bob.log(pid, "main@alice").unwrap().len(), 2);
+    }
+
+    fn object_count(r: &Repo) -> usize {
+        r.blobs().list().unwrap().len()
+    }
+
+    #[test]
+    fn a_preview_reports_what_a_pull_brings_and_leaves_no_trace() {
+        let (_a, src, _head) = alice();
+        let (_b, mut bob) = node("bob");
+        let before = object_count(&bob);
+        let p = preview_pull(&bob, &src, KEY, "album", &src.uid).unwrap();
+        assert!(p.new_project);
+        assert_eq!(p.snapshots, 2);
+        let lines: Vec<_> = p
+            .lines
+            .iter()
+            .map(|l| (l.line.as_str(), l.change))
+            .collect();
+        assert_eq!(lines, [("alt", "new"), ("main", "new")]);
+        // Nothing stored, nothing recorded: declining after the preview changes nothing.
+        assert_eq!(object_count(&bob), before);
+        assert!(bob_has_nothing_of(&bob, &src.uid));
+        assert_eq!(
+            src.chunk_requests.load(Ordering::SeqCst),
+            0,
+            "a preview downloads no chunks"
+        );
+
+        // And it matches the pull that follows.
+        let r = pull(&mut bob, &src).unwrap();
+        assert_eq!(p.snapshots, r.snapshots);
+        assert_eq!(p.chunks, r.chunks);
+        // The estimate is within one chunk-sized rounding of the real download.
+        assert!(
+            p.est_bytes.abs_diff(r.bytes) < 4 * 1024 * 1024,
+            "{} vs {}",
+            p.est_bytes,
+            r.bytes
+        );
+
+        // After the pull nothing is new; once the peer adds a version only that shows up.
+        let again = preview_pull(&bob, &src, KEY, "album", &src.uid).unwrap();
+        assert_eq!(
+            (again.new_project, again.snapshots, again.chunks),
+            (false, 0, 0)
+        );
+        assert!(again.lines.iter().all(|l| l.change == "same"));
+        {
+            let mut a = src.repo.lock().unwrap();
+            let pid = src.pid(&a);
+            let m = manifest(
+                &a,
+                &[
+                    ("song.wav", noise(3_000_000, 1)),
+                    ("notes.txt", b"v3".to_vec()),
+                ],
+            );
+            a.commit(pid, "main", &m, "alice", "third").unwrap();
+        }
+        let next = preview_pull(&bob, &src, KEY, "album", &src.uid).unwrap();
+        assert_eq!(next.snapshots, 1);
+        let changed: Vec<_> = next
+            .lines
+            .iter()
+            .filter(|l| l.change != "same")
+            .map(|l| (l.line.as_str(), l.change))
+            .collect();
+        assert_eq!(changed, [("main", "updated")]);
+    }
+
+    #[test]
+    fn a_pull_that_does_not_fit_is_refused_before_any_chunk_downloads() {
+        let (_a, src, _head) = alice();
+        let (_b, mut bob) = node("bob");
+        let err = pull_project_within(&mut bob, &src, "alice", KEY, "album", &src.uid, Some(1000))
+            .unwrap_err();
+        assert!(err.contains("not enough room"), "{err}");
+        assert_eq!(src.chunk_requests.load(Ordering::SeqCst), 0);
+        assert!(bob_has_nothing_of(&bob, &src.uid), "nothing was recorded");
+        // With enough room the same pull works, including exactly-enough.
+        let r = pull_project_within(
+            &mut bob,
+            &src,
+            "alice",
+            KEY,
+            "album",
+            &src.uid,
+            Some(10_000_000),
+        )
+        .unwrap();
+        assert_eq!(r.snapshots, 2);
     }
 
     #[test]

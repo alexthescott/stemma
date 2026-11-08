@@ -151,3 +151,21 @@ inline script or style, but CSSOM property writes are fine). Signed out, it appl
 
 `cargo test` runs unit tests beside the code, `tests/cli.rs` (end-to-end CLI), and in-process HTTP tests of the whole server (`src/server/tests.rs`).
 ffmpeg-dependent tests skip themselves when ffmpeg is absent. See `acceptance.md` for the mapping to the eight acceptance tests.
+
+## Storage accounting and push (Part J)
+
+* `repo::storage` measures the store read-only: it lists object sizes once, reads each distinct manifest once, and
+  reports per project the bytes only it keeps alive (`unique`), the bytes it shares with another project (`shared`),
+  and the bytes no project refers to (`unreferenced`, what `gc` would collect). A project's versions are those
+  reachable from its lines, so a fork counts the history it started from. The server caches the report for two
+  minutes and the "bytes in use" figure for one minute, adding what it has accepted since.
+* The limit (`config.toml`: `storage_limit_bytes`) is enforced where new objects enter: web uploads (checked against
+  the announced size before ingest), pushes (per object, and up front through `push/have`'s `room`), and fetches
+  (estimated from the file lists before any chunk is downloaded).
+* `peer::push` is the receiving checks (`check_object`, `accept_finish`) and the sending flow (`plan_push`,
+  `push_with_plan`), written against small `Sink`/`Source` traits so tests run two nodes in memory and real HTTP uses
+  `HttpSink`. Receiving a push records versions only in `accept_finish`, as `line@sender` mirrors.
+* The Nodes page (`server/nodes.rs`) starts the same `stemma peer ...` commands as a child process (like "sync now") and
+  the page polls a job id; only an admin at a browser may change links, grants or start a transfer.
+* Schema v21: `peer_push_grants` (what a peer may push into this node) and `peer_activity` (when this node last fetched
+  from, pushed to, or received a push from a peer, per project).

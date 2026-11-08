@@ -52,6 +52,8 @@ pub struct Member {
     pub user: String,
     pub access: Access,
     pub pending: bool,
+    /// Created (or forked) the project: always an owner, so the UI offers no controls for them.
+    pub creator: bool,
 }
 
 impl Repo {
@@ -216,17 +218,43 @@ impl Repo {
 
     pub fn members(&self, project: ProjectId) -> Result<Vec<Member>> {
         let mut stmt = self.conn.prepare(
-            "SELECT u.name, m.role, u.password_hash = '' FROM project_members m
-             JOIN users u ON u.id = m.user_id WHERE m.project_id = ?1 ORDER BY u.name",
+            "SELECT u.name, m.role, u.password_hash = '', COALESCE(p.created_by = u.id, 0)
+             FROM project_members m
+             JOIN users u ON u.id = m.user_id
+             JOIN projects p ON p.id = m.project_id WHERE m.project_id = ?1 ORDER BY u.name",
         )?;
         let rows = stmt.query_map([project], |r| {
             Ok(Member {
                 user: r.get(0)?,
                 access: Access::parse_stored(&r.get::<_, String>(1)?),
                 pending: r.get(2)?,
+                creator: r.get(3)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn set_creator(&mut self, project: ProjectId, user_id: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE projects SET created_by = ?2 WHERE id = ?1",
+            params![project, user_id],
+        )?;
+        Ok(())
+    }
+
+    /// The person who created (or forked) the project stays an owner for good.
+    fn ensure_not_creator(&self, project: ProjectId, user_id: i64) -> Result<()> {
+        let pinned: bool = self.conn.query_row(
+            "SELECT created_by = ?2 FROM projects WHERE id = ?1",
+            params![project, user_id],
+            |r| Ok(r.get::<_, Option<bool>>(0)?.unwrap_or(false)),
+        )?;
+        if pinned {
+            return Err(RepoError::Invalid(
+                "the person who created a project always stays its owner".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// A project must keep at least one owner, or nobody could share or delete it.
@@ -257,6 +285,7 @@ impl Repo {
             ));
         }
         if access != Access::Owner {
+            self.ensure_not_creator(project, user_id)?;
             self.ensure_not_last_owner(project, user_id)?;
         }
         self.conn.execute(
@@ -278,6 +307,7 @@ impl Repo {
         let u = self
             .user_by_name(user)?
             .ok_or_else(|| RepoError::NotFound(format!("user {user:?}")))?;
+        self.ensure_not_creator(project, u.id)?;
         self.ensure_not_last_owner(project, u.id)?;
         let n = self.conn.execute(
             "DELETE FROM project_members WHERE project_id = ?1 AND user_id = ?2",

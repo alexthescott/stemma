@@ -8,9 +8,11 @@ mod edit;
 mod error;
 mod filemeta;
 mod files;
+mod nodes;
 pub(crate) mod peer;
 mod prefs;
 pub(crate) mod session;
+mod storage;
 mod tokens;
 mod upload;
 mod webauthn;
@@ -71,6 +73,9 @@ struct Inner {
     /// Chunk sizes seen recently (see `files::chunk_source`).
     chunk_sizes: Mutex<std::collections::HashMap<Hash, (u64, std::time::Instant)>>,
     uploads: upload::Uploads,
+    storage: storage::Meter,
+    /// Explicit node actions (check, fetch, push) started from the Nodes page.
+    jobs: nodes::Jobs,
     tmp_dir: std::path::PathBuf,
     previews_dir: std::path::PathBuf,
     /// This node's identity for talking to other nodes.
@@ -154,6 +159,8 @@ impl AppState {
             chunk_sizes: Mutex::default(),
             stream_slots: Arc::new(tokio::sync::Semaphore::new(MAX_STREAMS)),
             uploads: upload::Uploads::default(),
+            storage: storage::Meter::default(),
+            jobs: nodes::Jobs::default(),
             tmp_dir: dd.tmp_dir(),
             previews_dir: dd.previews_dir(),
             node: crate::peer::identity::NodeKey::load_or_create(dd.root(), &dd.tmp_dir())
@@ -363,6 +370,17 @@ pub fn router(state: AppState) -> Router {
         .route("/api/users/{name}/invite", post(accounts::reinvite))
         .route("/api/users/{name}/role", post(accounts::set_role))
         .route("/api/status", get(status))
+        .route("/api/nodes", get(nodes::list))
+        .route("/api/nodes/invite", post(nodes::invite))
+        .route("/api/nodes/join", post(nodes::join))
+        .route("/api/nodes/jobs/{id}", get(nodes::job))
+        .route("/api/nodes/{peer}", axum::routing::delete(nodes::remove))
+        .route("/api/nodes/{peer}/grants", post(nodes::set_grants))
+        .route("/api/nodes/{peer}/address", post(nodes::set_address))
+        .route("/api/nodes/{peer}/remote", get(nodes::remote))
+        .route("/api/nodes/{peer}/jobs", post(nodes::start_job))
+        .route("/api/storage", get(storage::get))
+        .route("/api/storage/limit", post(storage::set_limit))
         .route(
             "/api/projects",
             get(api::list_projects).post(api::create_project),
@@ -636,6 +654,8 @@ mod edit_tests;
 mod filemeta_tests;
 #[cfg(test)]
 mod merge_tests;
+#[cfg(test)]
+mod node_tests;
 #[cfg(test)]
 mod peer_tests;
 #[cfg(test)]

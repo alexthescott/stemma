@@ -473,6 +473,59 @@ The client already accepts plain `http://` to `100.64.0.0/10` and `*.ts.net` (Wi
 
 ---
 
+## Part J: Nodes, storage and push (owner-decided 2026-11-07)
+
+Goal: from the localhost web UI, see what is stored and how big it is, link nodes and choose the direction,
+fetch what is new, push branches, and manage projects and forks. **Every transfer is an explicit button press
+that moves snapshots.** Nothing seeds versions around in the background; `watch` stays as it is (it only makes
+`auto: ` versions on a device's own line) and node-to-node sync has no background mode.
+
+Decisions (owner):
+- **Push uploads to a mirror line.** The sender uploads snapshots, manifests and chunks; the receiver records them as
+  `line@sender`, never touching its own lines. The receiver merges on its side with the existing merge dialog. Works
+  when the pusher is behind NAT. Needs a per-project **push grant** on the receiver.
+- **Capacity is a configured limit, default 500 GB on this install**, shown next to the drive's real free space.
+  (Assumed decimal GB; say so if 500 GiB was meant.)
+- Node management is admin only. Members see their own projects' sizes and sync state.
+- No new crates. Existing rules hold: hash every object before storing it, conflicts become forks, no auto-merge.
+
+### J1: Storage numbers and the limit
+- [x] Per-project size on disk: **unique** bytes (only this project keeps them alive) and **shared** bytes (a fork or another project also uses them), so a plain sum never double-counts deduped chunks; plus **unreferenced** bytes (what `gc` would collect). Versions are those reachable from a project's lines, so a fork counts its origin's history.
+- [x] Drive figures (total, free) for the filesystem holding the data dir in `src/platform.rs` (`df -Pk` on Unix, `GetDiskFreeSpaceExW` on Windows; no new crate); the store's own bytes from one listing of `objects/`; the server caches the report (2 min) and the in-use figure (1 min) so a page load never walks a 1 TB drive.
+- [x] `GET /api/storage` (admin: whole store, drive, limit; member: only the projects they can see) and `stemma storage [--limit SIZE|none] [--json]`. Not done: the same fields in `stemma status --json` (the tray could warn near the limit), and per-snapshot added bytes.
+- [x] `storage_limit_bytes` in `config.toml`; `stemma init` writes 500 GB (decimal); an older store has none until set. Editable with `stemma storage --limit` or the admin form (`POST /api/storage/limit`, browser only); a running server re-reads it within a minute. Enforced for web uploads (announced size, before ingest), pushes (per object, and up front via `push/have`'s `room`), fetches (estimated from file lists, before any chunk is downloaded). A free-space floor of 1 GiB applies even with no limit. Existing data is never deleted by the limit. Deliberately not refused: a local `stemma snapshot` (your own act; it warns), and small in-browser text edits (<= 8 MiB).
+- [x] UI: Storage page with used/limit and drive bars, over-limit and 90% warnings, project table (size, only here, shared, lines, origin, nodes, last transfer).
+- Tests: unique/shared accounting with forks, unreferenced bytes, missing objects counted, limit arithmetic and messages, size parsing/printing, `df` parsing, limit refusal writes nothing (web upload, push, fetch), config round-trip, member scoping.
+
+### J2: Nodes page
+- [x] Admin-only view listing linked nodes: fingerprint, address, last seen, live reachability, what each may do here and what we may do there.
+- [x] Link a node: "create an invite code" and "link to a node" (address, code, optional name, optional **your address** so the other side can reach you, an explicit checkbox for plain http to a public address) over the same pairing code as the CLI (`peer::pairing::join`, shared). New: `peer add --my-url`, `POST /api/nodes/{peer}/address` to change a node's address.
+- [x] Directions as per-project toggles: "↓ node fetches" (existing `allow`) and "↑ node pushes" (new push grant, set on the receiver); the other side's view comes from `hello`, which now lists the projects we may push into.
+- Tests: grants per direction, 403 for non-admins, browser-only changes, address validation, pairing with and without an address (CLI over real HTTP), node page driven in a real browser (`tools/ui_check.mjs`).
+
+### J3: Fetch ("what's new")
+- [x] Big **FETCH** button: per linked node, asks for refs and the missing versions (reads and checks them, stores nothing) and shows new versions per project, which lines are new/updated, and about how many bytes; `stemma peer check [--json]` is the same from the CLI.
+- [x] A second press (*download*) pulls with the existing puller (as a child process, polled); only adds `line@node` copies. Refuses up front, with numbers, when the download would pass the limit (UI and puller).
+- Tests: preview matches the pull that follows and stores nothing, a refused pull downloads no chunk, a fetch under the limit works, driven in a real browser.
+
+### J4: Push
+- [x] `docs/sync.md` updated first; signed peer endpoints `push/have`, `push/objects/{hash}`, `push/finish`; bounded bodies (large ones only for paired nodes).
+- [x] Receiver hashes every object and checks its kind (manifests get the same path rules as a pull) before storing; versions, signatures and `line@sender` mirrors are recorded only in `finish`, after everything is stored and every signature verifies. Never moves the receiver's own lines, never advertised onward, refused without a push grant (ungranted looks nonexistent), refused past the storage limit (up front and `507` per object).
+- [x] `stemma peer push <node> <project> [--line L ...] [--dry-run] [--json]`, `peer allow-push|deny-push`.
+- Known limit: the receiver must already have the project (matched by `uid`); pushing a brand-new project is not supported (fetch it first). A large chunk is not resumed mid-object.
+- Tests (in memory and over real HTTP): arrives as a mirror and the host's `main` does not move, pushing again sends nothing, preview sends nothing, corrupt object rejected with nothing recorded, interrupted push resumes, forged signature / missing piece / bad line name record nothing, no room refuses before sending, ungranted 404, grants revoked, only own lines pushable, stranger can't send large bodies.
+
+### J5: Branches, merging and project management in the UI
+- [x] **Push...** on a project's page (admins), for the line being viewed, with a preview and a confirm. The receiving owner sees the incoming `feature@alex` banner and the existing merge dialog (unchanged).
+- [x] Project management table on the Storage page: size, only here, shared, lines, fork origin, which nodes may fetch (↓) or push (↑), last fetch/push, plus open / fork / archive / delete in one place.
+- Not covered by an automated browser test: merging a pushed line (the merge path is the existing, already tested one).
+
+### J6: Look and docs
+- [x] Storage and Nodes in the dither style, light and dark, phone width; checked in a headless browser against two throwaway nodes with mock data (`node tools/ui_check.mjs [--shots dir]`, 24 checks; no horizontal scroll at 390 px).
+- [x] README screenshots (storage, nodes; the push dialog is described, not pictured, since its dithered backdrop makes a large PNG); `docs/sync.md`, `docs/architecture.md`, `docs/hosting.md`, README.
+
+Build order was J1, J2, J3, J4, J5, J6.
+
 ## Verification
 - Per milestone: `cargo fmt --check && cargo clippy -- -D warnings && cargo test`.
 - After M5: scripted CLI e2e (init → snapshot → fork → checkout → `diff -r`).

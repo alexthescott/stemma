@@ -19,6 +19,7 @@ mod purge;
 pub use purge::PurgePlan;
 mod remote;
 mod sigs;
+pub(crate) mod storage;
 mod tokens;
 mod users;
 mod verify;
@@ -241,6 +242,21 @@ impl Repo {
     pub fn create_project_owned(&mut self, name: &str, owner: i64) -> Result<ProjectId> {
         let id = self.create_project(name)?;
         self.set_member_by_id(id, owner, Access::Owner)?;
+        self.set_creator(id, owner)?;
+        Ok(id)
+    }
+
+    /// Forks a project and makes `owner` both its owner and its pinned creator.
+    pub fn fork_project_owned(
+        &mut self,
+        project: ProjectId,
+        from: &str,
+        new_name: &str,
+        owner: i64,
+    ) -> Result<ProjectId> {
+        let id = self.fork_project(project, from, new_name)?;
+        self.set_member_by_id(id, owner, Access::Owner)?;
+        self.set_creator(id, owner)?;
         Ok(id)
     }
 

@@ -4,10 +4,9 @@ use super::CliResult;
 use crate::client::host::{check_transport, parse_server_url};
 use crate::client::http::Http;
 use crate::peer::identity::{fingerprint, NodeKey};
-use crate::peer::pull::{pull_project, HttpSource, Source};
-use crate::repo::{pairing_proof, pairing_secret};
+use crate::peer::pull::{preview_pull, pull_project_within, HttpSource, Source};
+use crate::peer::push::{plan_push, push_with_plan, HttpSink};
 use crate::repo::{DataDir, Repo, INVITE_TTL_SECS};
-use crate::server::peer::pairing_mac;
 use clap::Subcommand;
 use serde_json::json;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -35,6 +34,10 @@ pub enum PeerCommand {
         /// What to call the other node here (default: the name it reports).
         #[arg(long)]
         name: Option<String>,
+        /// Where the other node can reach THIS one (e.g. http://100.64.0.2:8080), so it can fetch
+        /// from and push to you too. Without it, only you can start a transfer.
+        #[arg(long)]
+        my_url: Option<String>,
         /// Allow plain http:// to a public address (the code is a secret; prefer https or a VPN).
         #[arg(long)]
         insecure: bool,
@@ -45,6 +48,36 @@ pub enum PeerCommand {
     Allow { peer: String, project: String },
     /// Stop a peer reading a project. Copies it already holds are not touched.
     Deny { peer: String, project: String },
+    /// Let a peer push versions into a project. They arrive as `<line>@<peer>` copies; none of
+    /// your own lines is ever moved by a push.
+    AllowPush { peer: String, project: String },
+    /// Stop a peer pushing into a project. What it already pushed stays.
+    DenyPush { peer: String, project: String },
+    /// Send your own lines of a project to a peer (it must have allowed pushes for the project).
+    /// They arrive there as `<line>@<you>`; the people there merge them.
+    Push {
+        peer: String,
+        project: String,
+        /// Only these lines (repeat for several); default: every line of your own.
+        #[arg(long = "line")]
+        lines: Vec<String>,
+        /// Show what would be sent, send nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Machine-readable output.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Ask a peer what it has that you don't (new versions, new lines, how much to download)
+    /// without downloading anything.
+    Check {
+        peer: String,
+        /// Only this project (by the peer's name for it); default: everything it shares.
+        project: Option<String>,
+        /// Machine-readable output.
+        #[arg(long)]
+        json: bool,
+    },
     /// Unpair a node.
     Remove { peer: String },
     /// Show how each line copied from a peer compares with your line of the same name. Works
@@ -67,6 +100,9 @@ pub enum PeerCommand {
         peer: String,
         /// Only this project (by the peer's name for it); default: everything it shares.
         project: Option<String>,
+        /// Machine-readable output.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -117,44 +153,19 @@ pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliR
             code,
             as_name,
             name,
+            my_url,
             insecure,
         } => {
             let key = node_key(dd)?;
-            let server = parse_server_url(&url)?;
-            check_transport(&server, insecure)?;
             let me = as_name.unwrap_or_else(crate::client::default_device_name);
-            let secret = pairing_secret(&code);
-            let reply = Http::new(&server, None).signed(
-                "POST",
-                "/api/peer/pair",
-                Some(&json!({ "proof": pairing_proof(&secret, &key.public_hex()), "name": me })),
-                &key,
-                now(),
-            )?;
-            if !reply.ok() {
-                return Err(reply.body["error"]
-                    .as_str()
-                    .map_or_else(|| format!("status {}", reply.status), str::to_owned)
-                    .into());
-            }
-            let (pubkey, their_name, mac) = (
-                reply.body["pubkey"].as_str().unwrap_or(""),
-                reply.body["name"].as_str().unwrap_or(""),
-                reply.body["mac"].as_str().unwrap_or(""),
-            );
-            // Only a node that knew the code can have made this. If it doesn't match, whatever
-            // answered is not the node that made the code, so nothing is stored.
-            if mac != pairing_mac(&secret, pubkey, &key.public_hex()) {
-                return Err("the other node could not prove it holds the pairing code; \
-                     not paired (is something in the way of this connection?)"
-                    .into());
-            }
-            let local = name.as_deref().unwrap_or(their_name);
-            repo.add_peer(local, pubkey, Some(&server.base))?;
+            let joined =
+                crate::peer::pairing::join(&key, &url, &code, &me, my_url.as_deref(), insecure)?;
+            let local = name.as_deref().unwrap_or(&joined.name).to_owned();
+            repo.add_peer(&local, &joined.pubkey, Some(&joined.url))?;
+            let (pubkey, server) = (joined.pubkey, joined.url);
             println!(
-                "Paired with {local:?} at {}. Its fingerprint: {}",
-                server.base,
-                fingerprint(pubkey)
+                "Paired with {local:?} at {server}. Its fingerprint: {}",
+                fingerprint(&pubkey)
             );
             println!("Check that fingerprint matches what `stemma node show` prints there.");
             println!("The other node must now run: stemma peer allow {me} <project>");
@@ -167,6 +178,11 @@ pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliR
                 return Ok(());
             }
             for p in peers {
+                let pushable: Vec<String> = repo
+                    .peer_push_projects(p.id)?
+                    .into_iter()
+                    .map(|(n, _)| n)
+                    .collect();
                 let shared: Vec<String> = repo
                     .peer_projects(p.id)?
                     .into_iter()
@@ -190,6 +206,14 @@ pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliR
                         shared.join(", ")
                     }
                 );
+                println!(
+                    "    may push into: {}",
+                    if pushable.is_empty() {
+                        "nothing".to_owned()
+                    } else {
+                        pushable.join(", ")
+                    }
+                );
             }
             Ok(())
         }
@@ -203,10 +227,38 @@ pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliR
             println!("{peer:?} may no longer read {project:?}.");
             Ok(())
         }
-        PeerCommand::Pull { peer, project } => pull_from(dd, repo, &peer, project.as_deref()),
+        PeerCommand::AllowPush { peer, project } => {
+            repo.allow_push(&peer, &project)?;
+            println!(
+                "{peer:?} may now push into {project:?} (their lines arrive as `<line>@{peer}`)."
+            );
+            Ok(())
+        }
+        PeerCommand::DenyPush { peer, project } => {
+            repo.deny_push(&peer, &project)?;
+            println!("{peer:?} may no longer push into {project:?}.");
+            Ok(())
+        }
+        PeerCommand::Push {
+            peer,
+            project,
+            lines,
+            dry_run,
+            json,
+        } => push_to(dd, repo, &peer, &project, &lines, dry_run, json),
+        PeerCommand::Check {
+            peer,
+            project,
+            json,
+        } => check_peer(dd, repo, &peer, project.as_deref(), json),
+        PeerCommand::Pull {
+            peer,
+            project,
+            json,
+        } => pull_from(dd, repo, &peer, project.as_deref(), json),
         PeerCommand::Status { peer } => print_status(repo, peer.as_deref(), false),
         PeerCommand::Sync { peer, ff } => {
-            pull_from(dd, repo, &peer, None)?;
+            pull_from(dd, repo, &peer, None, false)?;
             println!();
             print_status(repo, Some(&peer), ff)
         }
@@ -218,23 +270,39 @@ pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliR
     }
 }
 
-fn pull_from(dd: &DataDir, repo: &mut Repo, peer: &str, project: Option<&str>) -> CliResult {
+/// Opens the connection to a paired peer.
+fn connect(
+    dd: &DataDir,
+    repo: &Repo,
+    peer: &str,
+) -> Result<(crate::repo::Peer, Http, NodeKey), Box<dyn std::error::Error>> {
     let p = repo.peer_by_name(peer)?;
     let url = p.url.as_deref().ok_or(
         "this peer has no address on record (it paired with us); pair from this side \
-         with `peer invite` / `peer add` to pull from it",
+         with `peer invite` / `peer add` to reach it",
     )?;
     let server = parse_server_url(url)?;
     check_transport(&server, false)?;
     let key = node_key(dd)?;
-    let http = Http::new(&server, None);
-    let src = HttpSource {
-        http: &http,
-        key: &key,
-    };
+    Ok((p, Http::new(&server, None), key))
+}
+
+/// The room a transfer into this store has left: the storage limit and the drive's free space.
+fn room_for_new_data(dd: &DataDir, repo: &Repo) -> Result<Option<u64>, Box<dyn std::error::Error>> {
+    Ok(
+        crate::repo::storage::capacity_now(repo.blobs(), dd.config.storage_limit_bytes, dd.root())?
+            .room(),
+    )
+}
+
+fn chosen_projects(
+    src: &HttpSource<'_>,
+    peer: &str,
+    project: Option<&str>,
+) -> Result<Vec<(String, String)>, Box<dyn std::error::Error>> {
     let shared = src.projects()?;
     let chosen: Vec<_> = shared
-        .iter()
+        .into_iter()
         .filter(|(n, _)| project.is_none_or(|w| w == n))
         .collect();
     if chosen.is_empty() {
@@ -244,8 +312,37 @@ fn pull_from(dd: &DataDir, repo: &mut Repo, peer: &str, project: Option<&str>) -
         }
         .into());
     }
-    for (name, uid) in chosen {
-        let r = pull_project(repo, &src, &p.name, &p.pubkey, name, uid)?;
+    Ok(chosen)
+}
+
+fn pull_from(
+    dd: &DataDir,
+    repo: &mut Repo,
+    peer: &str,
+    project: Option<&str>,
+    json: bool,
+) -> CliResult {
+    let (p, http, key) = connect(dd, repo, peer)?;
+    let src = HttpSource {
+        http: &http,
+        key: &key,
+    };
+    let mut reports = Vec::new();
+    for (name, uid) in chosen_projects(&src, peer, project)? {
+        let room = room_for_new_data(dd, repo)?;
+        let r = pull_project_within(repo, &src, &p.name, &p.pubkey, &name, &uid, room)?;
+        if let Some((pid, _)) = repo.project_by_uid(&uid)? {
+            repo.note_peer_activity(p.id, pid, "fetch")?;
+        }
+        if json {
+            reports.push(serde_json::json!({
+                "project": r.name, "created": r.created, "snapshots": r.snapshots,
+                "chunks": r.chunks, "bytes": r.bytes,
+                "unsigned": r.unsigned, "unknown_signer": r.unknown_signer,
+                "lines": r.lines.iter().map(|(l, h)| json!({"line": l, "head": h.to_hex()})).collect::<Vec<_>>(),
+            }));
+            continue;
+        }
         println!(
             "{}{}: {} new version(s), {} chunk(s), {}",
             r.name,
@@ -273,6 +370,99 @@ fn pull_from(dd: &DataDir, repo: &mut Repo, peer: &str, project: Option<&str>) -
         for (line, head) in r.lines {
             println!("  {line} -> {}", &head.to_hex()[..12]);
         }
+    }
+    if json {
+        println!("{}", json!({ "projects": reports }));
+    }
+    Ok(())
+}
+
+/// What a fetch from this peer would bring, without downloading or changing anything.
+fn check_peer(
+    dd: &DataDir,
+    repo: &Repo,
+    peer: &str,
+    project: Option<&str>,
+    json: bool,
+) -> CliResult {
+    let (p, http, key) = connect(dd, repo, peer)?;
+    let src = HttpSource {
+        http: &http,
+        key: &key,
+    };
+    let room = room_for_new_data(dd, repo)?;
+    let mut out = Vec::new();
+    for (name, uid) in chosen_projects(&src, peer, project)? {
+        out.push(preview_pull(repo, &src, &p.pubkey, &name, &uid)?);
+    }
+    if json {
+        println!("{}", json!({ "projects": out, "room": room }));
+        return Ok(());
+    }
+    for pv in &out {
+        println!(
+            "{}{}: {} new version(s), about {} to download",
+            pv.project,
+            if pv.new_project { " (new here)" } else { "" },
+            pv.snapshots,
+            crate::client::sync::human_bytes(pv.est_bytes)
+        );
+        for l in &pv.lines {
+            println!("  {}: {}", l.line, l.change);
+        }
+    }
+    Ok(())
+}
+
+fn push_to(
+    dd: &DataDir,
+    repo: &mut Repo,
+    peer: &str,
+    project: &str,
+    lines: &[String],
+    dry_run: bool,
+    json: bool,
+) -> CliResult {
+    let (p, http, key) = connect(dd, repo, peer)?;
+    let pid = repo.project_id(project)?;
+    let uid = repo.project_uid(project)?;
+    let sink = HttpSink {
+        http: &http,
+        key: &key,
+    };
+    let plan = plan_push(repo, &sink, &uid, pid, lines)?;
+    if dry_run {
+        if json {
+            println!("{}", serde_json::to_string(&plan)?);
+        } else {
+            println!(
+                "Would send {} version(s), {} file list(s) and {} piece(s), about {}.",
+                plan.snapshots.len(),
+                plan.manifests,
+                plan.chunks,
+                crate::client::sync::human_bytes(plan.est_bytes)
+            );
+            for (l, _) in &plan.lines {
+                println!(
+                    "  {l} -> arrives as {l}@{}",
+                    crate::client::default_device_name()
+                );
+            }
+        }
+        return Ok(());
+    }
+    let report = push_with_plan(repo, &sink, &uid, &plan)?;
+    repo.note_peer_activity(p.id, pid, "push")?;
+    if json {
+        println!("{}", json!({ "report": report, "peer": p.name }));
+    } else {
+        println!(
+            "Pushed {} version(s), {} piece(s), {}. On {peer} the lines are: {}",
+            report.snapshots,
+            report.chunks,
+            crate::client::sync::human_bytes(report.bytes),
+            report.lines.join(", ")
+        );
     }
     Ok(())
 }

@@ -97,7 +97,6 @@ const PEER_COLS: &str = "id, name, pubkey, url, created_at, last_seen";
 
 impl Repo {
     /// The project's cross-node identity.
-    #[cfg(test)]
     pub fn project_uid(&self, project: &str) -> Result<String> {
         self.conn
             .query_row(
@@ -266,6 +265,100 @@ impl Repo {
             .optional()?)
     }
 
+    /// Sets (or clears) the address used to reach a peer. The address must be a valid node URL.
+    pub fn set_peer_url(&mut self, peer: &str, url: Option<&str>) -> Result<()> {
+        if let Some(u) = url {
+            if u.len() > 200 || crate::client::parse_server_url(u).is_err() {
+                return Err(RepoError::Invalid(
+                    "that is not a valid node address (use http://host:port or https://host)"
+                        .into(),
+                ));
+            }
+        }
+        let n = self.conn.execute(
+            "UPDATE peers SET url = ?1 WHERE name = ?2",
+            params![url, peer],
+        )?;
+        if n == 0 {
+            return Err(RepoError::NotFound(format!("peer {peer:?}")));
+        }
+        Ok(())
+    }
+
+    /// Lets `peer` push versions into `project` (they land as `line@peer` copies; nothing of ours
+    /// moves). Separate from [`allow_peer`](Self::allow_peer), which is about reading.
+    pub fn allow_push(&mut self, peer: &str, project: &str) -> Result<()> {
+        let p = self.peer_by_name(peer)?;
+        let pid = self.project_id(project)?;
+        self.conn.execute(
+            "INSERT OR IGNORE INTO peer_push_grants (peer_id, project_id) VALUES (?1, ?2)",
+            params![p.id, pid],
+        )?;
+        Ok(())
+    }
+
+    pub fn deny_push(&mut self, peer: &str, project: &str) -> Result<()> {
+        let p = self.peer_by_name(peer)?;
+        let pid = self.project_id(project)?;
+        self.conn.execute(
+            "DELETE FROM peer_push_grants WHERE peer_id = ?1 AND project_id = ?2",
+            params![p.id, pid],
+        )?;
+        Ok(())
+    }
+
+    /// `(name, uid)` of each project the peer may push into.
+    pub fn peer_push_projects(&self, peer_id: i64) -> Result<Vec<(String, String)>> {
+        let mut st = self.conn.prepare(
+            "SELECT p.name, p.uid FROM peer_push_grants g JOIN projects p ON p.id = g.project_id
+             WHERE g.peer_id = ?1 ORDER BY p.name",
+        )?;
+        let rows = st.query_map(params![peer_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The project with this `uid`, if (and only if) the peer may push into it.
+    pub fn peer_push_project(&self, peer_id: i64, uid: &str) -> Result<Option<super::ProjectId>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT p.id FROM peer_push_grants g JOIN projects p ON p.id = g.project_id
+                 WHERE g.peer_id = ?1 AND p.uid = ?2",
+                params![peer_id, uid],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Remembers that this node just did `kind` (`fetch`, `push` or `received`) with a peer for a
+    /// project.
+    pub fn note_peer_activity(
+        &mut self,
+        peer_id: i64,
+        project: super::ProjectId,
+        kind: &str,
+    ) -> Result<()> {
+        let now = self.now() as i64;
+        self.conn.execute(
+            "INSERT INTO peer_activity (peer_id, project_id, kind, at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (peer_id, project_id, kind) DO UPDATE SET at = excluded.at",
+            params![peer_id, project, kind, now],
+        )?;
+        Ok(())
+    }
+
+    /// `(project name, kind, when)` for everything this node has done with a peer.
+    pub fn peer_activity(&self, peer_id: i64) -> Result<Vec<(String, String, u64)>> {
+        let mut st = self.conn.prepare(
+            "SELECT p.name, a.kind, a.at FROM peer_activity a JOIN projects p ON p.id = a.project_id
+             WHERE a.peer_id = ?1 ORDER BY p.name, a.kind",
+        )?;
+        let rows = st.query_map(params![peer_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? as u64))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Records a signed request as seen. False when this peer already used this nonce (a
     /// replay). Old records are dropped once their timestamp could no longer be accepted anyway.
     pub fn claim_peer_nonce(&mut self, peer_id: i64, nonce: &str, ts: u64) -> Result<bool> {
@@ -321,6 +414,71 @@ mod tests {
         let b = r.create_peer_invite().unwrap();
         t.fetch_add(INVITE_TTL_SECS, Ordering::SeqCst);
         assert!(!pair(&mut r, &b, "late"), "expired");
+    }
+
+    #[test]
+    fn push_grants_are_separate_from_read_grants_and_go_with_the_project() {
+        let (_d, mut r, _t) = repo();
+        let p = r.add_peer("bob", &"aa".repeat(32), None).unwrap();
+        let pid = r.create_project("album").unwrap();
+        let uid = r.project_uid("album").unwrap();
+        assert_eq!(
+            r.peer_push_project(p.id, &uid).unwrap(),
+            None,
+            "nothing by default"
+        );
+        r.allow_push("bob", "album").unwrap();
+        r.allow_push("bob", "album").unwrap(); // idempotent
+        assert_eq!(r.peer_push_project(p.id, &uid).unwrap(), Some(pid));
+        assert_eq!(
+            r.peer_project(p.id, &uid).unwrap(),
+            None,
+            "pushing does not grant reading"
+        );
+        r.allow_peer("bob", "album").unwrap();
+        r.deny_peer("bob", "album").unwrap();
+        assert_eq!(
+            r.peer_push_project(p.id, &uid).unwrap(),
+            Some(pid),
+            "denying reads keeps pushes"
+        );
+        assert_eq!(
+            r.peer_push_projects(p.id).unwrap(),
+            [("album".to_owned(), uid.clone())]
+        );
+        r.deny_push("bob", "album").unwrap();
+        assert_eq!(r.peer_push_project(p.id, &uid).unwrap(), None);
+        assert!(r.allow_push("nobody", "album").is_err());
+        assert!(r.allow_push("bob", "no-such-project").is_err());
+    }
+
+    #[test]
+    fn activity_is_remembered_per_peer_and_project_and_forgotten_with_them() {
+        let (_d, mut r, t) = repo();
+        let p = r.add_peer("bob", &"aa".repeat(32), None).unwrap();
+        let pid = r.create_project("album").unwrap();
+        r.note_peer_activity(p.id, pid, "fetch").unwrap();
+        t.fetch_add(60, Ordering::SeqCst);
+        r.note_peer_activity(p.id, pid, "push").unwrap();
+        t.fetch_add(60, Ordering::SeqCst);
+        r.note_peer_activity(p.id, pid, "fetch").unwrap(); // updates, no duplicate row
+        let a = r.peer_activity(p.id).unwrap();
+        assert_eq!(
+            a,
+            [
+                ("album".to_owned(), "fetch".to_owned(), 1_700_000_120),
+                ("album".to_owned(), "push".to_owned(), 1_700_000_060),
+            ]
+        );
+        // Deleting the project (which also removes its grants) does not trip over these rows.
+        r.allow_push("bob", "album").unwrap();
+        r.allow_peer("bob", "album").unwrap();
+        let guard = std::collections::HashSet::new();
+        r.delete_project_and_reclaim(pid, &guard, std::time::Duration::from_secs(0))
+            .unwrap();
+        assert_eq!(r.peer_activity(p.id).unwrap(), []);
+        assert_eq!(r.peer_push_projects(p.id).unwrap(), []);
+        assert_eq!(r.peer_projects(p.id).unwrap(), []);
     }
 
     #[test]

@@ -70,3 +70,8 @@ Found by reading the code; the speed-ups below were not measured, so measure bef
 
 - Admin break-glass access to a private project, with an audit trail (admins currently get no implicit access).
 - Removing a user who is the sole owner of a project leaves it with no owner; reassign or block.
+
+- Storage: per-snapshot "added bytes" in the history list, and the used/limit figure in `stemma status --json` so the tray can warn near the limit.
+- Push: pushing a project the receiver has never seen (create it from the push, behind an explicit grant), and resuming a single huge chunk mid-object.
+- Nodes: show the name the other node uses for this one in the push preview (today: "line@(your name there)"); a "paused" state per node.
+- Storage: refuse (not just warn) a local `stemma snapshot` that would pass the limit, behind a flag.

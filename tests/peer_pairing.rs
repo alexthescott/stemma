@@ -811,3 +811,201 @@ fn gc_clears_the_leftovers_of_a_failed_pull_and_only_those() {
     assert_eq!(tree(&co2), tree(&src));
     n.ok(&b, &["verify"]);
 }
+
+// ---- pushing over real HTTP ----
+
+/// B has cloned A's `album` and then made a line `feature` with new work of its own, in `work`.
+fn bob_with_feature() -> (Nodes, PathBuf, PathBuf) {
+    let (n, b, src) = paired_with_album();
+    n.ok(&b, &["peer", "pull", "alice"]);
+    n.ok(
+        &b,
+        &["fork", "album", "--from", "main@alice", "--line", "feature"],
+    );
+    let work = n.tmp.path().join("work");
+    for (p, d) in tree(&src) {
+        write(&work, &p, &d);
+    }
+    write(&work, "extra.wav", &noise(1_500_000, 7));
+    write(&work, "notes.txt", b"bob's version");
+    n.ok(
+        &b,
+        &[
+            "snapshot",
+            "album",
+            "--dir",
+            work.to_str().unwrap(),
+            "--line",
+            "feature",
+            "-m",
+            "bob's feature",
+        ],
+    );
+    (n, b, work)
+}
+
+#[test]
+fn pushing_needs_a_grant_and_lands_as_a_mirror_without_moving_the_hosts_lines() {
+    let (n, b, work) = bob_with_feature();
+    let main_before = n.ok(&n.a, &["log", "album"]);
+
+    // No grant yet: the host's project looks like it doesn't exist for pushes.
+    let err = n.fails(&b, &["peer", "push", "alice", "album", "--line", "feature"]);
+    assert!(err.contains("does not accept pushes"), "{err}");
+
+    n.ok(&n.a, &["peer", "allow-push", "bob", "album"]);
+    // A dry run says what would go and sends nothing.
+    let dry = n.ok(
+        &b,
+        &[
+            "peer",
+            "push",
+            "alice",
+            "album",
+            "--line",
+            "feature",
+            "--dry-run",
+        ],
+    );
+    assert!(dry.contains("Would send 1 version(s)"), "{dry}");
+    n.fails(&n.a, &["log", "album", "--line", "feature@bob"]);
+
+    let out = n.ok(&b, &["peer", "push", "alice", "album", "--line", "feature"]);
+    assert!(out.contains("feature@bob"), "{out}");
+
+    // The host can read exactly what Bob pushed, byte for byte, and verify is clean.
+    let co = n.tmp.path().join("co-host");
+    n.ok(
+        &n.a,
+        &[
+            "checkout",
+            "album",
+            "feature@bob",
+            "--to",
+            co.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(tree(&co), tree(&work));
+    n.ok(&n.a, &["verify"]);
+    // The host's own main did not move.
+    assert_eq!(n.ok(&n.a, &["log", "album"]), main_before);
+    // And it sees the push as a copy it may merge.
+    let status = n.ok(&n.a, &["peer", "status", "bob"]);
+    assert!(status.contains("feature"), "{status}");
+
+    // Pushing again sends nothing.
+    let again = n.ok(&b, &["peer", "push", "alice", "album", "--line", "feature"]);
+    assert!(again.contains("Pushed 0 version(s), 0 piece(s)"), "{again}");
+
+    // Taking the grant away stops further pushes.
+    n.ok(&n.a, &["peer", "deny-push", "bob", "album"]);
+    let err = n.fails(&b, &["peer", "push", "alice", "album", "--line", "feature"]);
+    assert!(err.contains("does not accept pushes"), "{err}");
+}
+
+#[test]
+fn a_push_larger_than_the_hosts_storage_limit_is_refused_and_sends_nothing() {
+    let (n, b, _work) = bob_with_feature();
+    n.ok(&n.a, &["peer", "allow-push", "bob", "album"]);
+    // A already holds more than 1 MB, so there is no room left under this limit.
+    n.ok(&n.a, &["storage", "--limit", "1MB"]);
+    let before = chunk_files(&n.a).len();
+    let err = n.fails(&b, &["peer", "push", "alice", "album", "--line", "feature"]);
+    assert!(err.contains("not enough room"), "{err}");
+    assert_eq!(chunk_files(&n.a).len(), before, "nothing was stored");
+    n.fails(&n.a, &["log", "album", "--line", "feature@bob"]);
+}
+
+#[test]
+fn check_shows_what_is_new_without_downloading_and_fetch_respects_the_limit() {
+    let (n, b, src) = paired_with_album();
+    let stored = |p: &Path| -> u64 {
+        chunk_files(p)
+            .iter()
+            .map(|f| fs::metadata(f).unwrap().len())
+            .sum()
+    };
+    let before = chunk_files(&b).len();
+    let out = n.ok(&b, &["peer", "check", "alice"]);
+    assert!(out.contains("album (new here): 1 new version(s)"), "{out}");
+    assert_eq!(chunk_files(&b).len(), before, "check downloads nothing");
+    let json = n.ok(&b, &["peer", "check", "alice", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(json.trim()).unwrap();
+    assert_eq!(v["projects"][0]["snapshots"], 1);
+
+    // A fetch that cannot fit under this node's own limit stops before downloading.
+    n.ok(&b, &["storage", "--limit", "1MB"]);
+    let err = n.fails(&b, &["peer", "pull", "alice"]);
+    assert!(err.contains("not enough room"), "{err}");
+    // At most the tiny version and file-list objects were kept (gc can drop them); no file data.
+    assert!(stored(&b) < 10_000, "{} bytes stored", stored(&b));
+    n.fails(&b, &["log", "album"]);
+    n.ok(&b, &["storage", "--limit", "none"]);
+    n.ok(&b, &["peer", "pull", "alice"]);
+    let co = n.tmp.path().join("co");
+    n.ok(
+        &b,
+        &[
+            "checkout",
+            "album",
+            "main@alice",
+            "--to",
+            co.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(tree(&co), tree(&src));
+}
+
+#[test]
+fn giving_your_address_when_linking_lets_the_other_side_reach_you() {
+    let n = nodes();
+    let b = n.node("b");
+    // B links to A and says where A can find B.
+    let code = n.invite();
+    n.ok(
+        &b,
+        &[
+            "peer",
+            "add",
+            &n.url,
+            "--code",
+            &code,
+            "--as",
+            "bob",
+            "--name",
+            "alice",
+            "--my-url",
+            "http://100.64.0.77:9000",
+        ],
+    );
+    let list = n.ok(&n.a, &["peer", "list"]);
+    assert!(
+        list.contains("bob") && list.contains("http://100.64.0.77:9000"),
+        "{list}"
+    );
+    // Without it the host has no address for the joiner.
+    let code = n.invite();
+    let c = n.node("c");
+    n.ok(
+        &c,
+        &[
+            "peer", "add", &n.url, "--code", &code, "--as", "carol", "--name", "alice",
+        ],
+    );
+    assert!(n.ok(&n.a, &["peer", "list"]).contains("(no address)"));
+    // A bad address is refused by the host and nothing is paired.
+    let code = n.invite();
+    let d = n.node("d");
+    let err = n.fails(
+        &d,
+        &[
+            "peer", "add", &n.url, "--code", &code, "--as", "dave", "--name", "alice", "--my-url",
+            "nonsense",
+        ],
+    );
+    assert!(
+        err.contains("not valid") || err.contains("address"),
+        "{err}"
+    );
+    assert!(!n.ok(&n.a, &["peer", "list"]).contains("dave"));
+}

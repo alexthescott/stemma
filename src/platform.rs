@@ -75,6 +75,75 @@ pub fn simplify(p: PathBuf) -> PathBuf {
     PathBuf::from(plain)
 }
 
+/// Capacity of the drive that holds a path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiskSpace {
+    pub total: u64,
+    pub free: u64,
+}
+
+/// Total and free bytes of the filesystem holding `path`, or `None` if the OS won't say (an
+/// unplugged drive, an unusual mount). Read-only.
+pub fn disk_space(path: &Path) -> Option<DiskSpace> {
+    disk_space_impl(path)
+}
+
+#[cfg(unix)]
+fn disk_space_impl(path: &Path) -> Option<DiskSpace> {
+    // `df -Pk` is POSIX and identical on macOS and Linux; it avoids a libc dependency and the
+    // per-OS layout of `statvfs`.
+    let out = std::process::Command::new("df")
+        .args(["-Pk"])
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    parse_df(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Reads the last line of `df -Pk` output. The filesystem and mount names can contain spaces,
+/// so the numbers are found by working back from the `NN%` column.
+pub fn parse_df(text: &str) -> Option<DiskSpace> {
+    let line = text.lines().rfind(|l| !l.trim().is_empty())?;
+    let toks: Vec<&str> = line.split_whitespace().collect();
+    let pct = toks.iter().rposition(|t| {
+        t.len() > 1 && t.ends_with('%') && t[..t.len() - 1].bytes().all(|b| b.is_ascii_digit())
+    })?;
+    if pct < 3 {
+        return None;
+    }
+    let total: u64 = toks[pct - 3].parse().ok()?;
+    let free: u64 = toks[pct - 1].parse().ok()?;
+    Some(DiskSpace {
+        total: total.checked_mul(1024)?,
+        free: free.checked_mul(1024)?,
+    })
+}
+
+#[cfg(windows)]
+fn disk_space_impl(path: &Path) -> Option<DiskSpace> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let (mut free_to_caller, mut total, mut free) = (0u64, 0u64, 0u64);
+    // SAFETY: `wide` is NUL-terminated and the three out-pointers are valid for the call.
+    let ok =
+        unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free_to_caller, &mut total, &mut free) };
+    (ok != 0).then_some(DiskSpace {
+        total,
+        free: free_to_caller,
+    })
+}
+
+#[cfg(not(any(unix, windows)))]
+fn disk_space_impl(_path: &Path) -> Option<DiskSpace> {
+    None
+}
+
 /// Drops a leading byte-order mark. Windows PowerShell pipes text to programs as UTF-8 *with* a
 /// BOM, and Notepad can save one, so `'secret' | stemma init --password-stdin` would otherwise
 /// store an invisible U+FEFF as the first character of the password.
@@ -310,6 +379,35 @@ pub async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn df_output_is_read_even_with_spaces_in_names() {
+        let mac = "Filesystem   1024-blocks      Used Available Capacity  Mounted on\n/dev/disk3s5   971350180 600000000 300000000    67%    /System/Volumes/Data\n";
+        assert_eq!(
+            parse_df(mac),
+            Some(DiskSpace {
+                total: 971_350_180 * 1024,
+                free: 300_000_000 * 1024
+            })
+        );
+        let odd = "Filesystem 1024-blocks Used Available Capacity Mounted on\nmap auto home 1000 400 600 40% /Volumes/My Drive\n";
+        assert_eq!(
+            parse_df(odd),
+            Some(DiskSpace {
+                total: 1000 * 1024,
+                free: 600 * 1024
+            })
+        );
+        assert_eq!(parse_df(""), None);
+        assert_eq!(parse_df("nonsense without a percentage"), None);
+    }
+
+    #[test]
+    fn the_drive_of_a_real_folder_reports_sane_numbers() {
+        let d = tempfile::tempdir().unwrap();
+        let s = disk_space(d.path()).expect("this platform reports disk space");
+        assert!(s.total > 0 && s.free <= s.total);
+    }
 
     #[test]
     fn user_config_is_under_the_app_folder() {

@@ -374,6 +374,7 @@ fn after_exit(kind: Kind, code: Option<i32>) -> Next {
 }
 
 /// Stops an installed task and starts it again; a task that is not installed is left alone.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn restart(kind: Kind) -> Res<()> {
     if !exists(kind) {
         return Ok(());

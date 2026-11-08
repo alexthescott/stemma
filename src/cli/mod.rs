@@ -242,6 +242,16 @@ enum Command {
         #[arg(long)]
         project: Option<String>,
     },
+    /// Show how much room the store takes (per project, and the drive), and set the limit.
+    Storage {
+        /// Set the most the store may hold, e.g. `500GB` or `1.5TB`; `none` removes the limit.
+        /// New data that would pass it is refused; nothing already stored is ever removed.
+        #[arg(long, value_name = "SIZE")]
+        limit: Option<String>,
+        /// Machine-readable output.
+        #[arg(long)]
+        json: bool,
+    },
     /// Find (and with --delete, remove) objects no snapshot can reach.
     Gc {
         /// Actually delete. Without this flag gc only reports (dry run).
@@ -911,8 +921,7 @@ fn store_command(command: Command, root: &Path) -> CliResult {
             let (_dd, mut repo) = open_repo(root)?;
             let owner_id = repo.cli_owner(owner.as_deref())?;
             let pid = repo.project_id(&project)?;
-            let new_id = repo.fork_project(pid, &from, &name)?;
-            repo.set_member_by_id(new_id, owner_id, crate::repo::Access::Owner)?;
+            repo.fork_project_owned(pid, &from, &name, owner_id)?;
             println!("created project {name:?} forked from {project:?} (no data copied)");
             Ok(())
         }
@@ -935,6 +944,7 @@ fn store_command(command: Command, root: &Path) -> CliResult {
             Ok(())
         }
         Command::Verify { project } => verify_command(root, project.as_deref()),
+        Command::Storage { limit, json } => storage_command(root, limit.as_deref(), json),
         Command::Backup(args) => backup_command(root, args),
         Command::Serve(args) => serve_command(root, args),
         Command::Gc { delete, grace_secs } => gc_command(root, delete, grace_secs),
@@ -1062,6 +1072,86 @@ fn snapshot_command(root: &Path, args: SnapshotArgs) -> CliResult {
     let author = author_or_user(args.author);
     let id = repo.commit(pid, &args.line, &out.manifest, &author, &args.message)?;
     println!("{}  {} files, {} bytes", id, out.files, out.bytes);
+    // A local snapshot is the owner's own act and is never refused, but say so if it went over.
+    if let Some(limit) = dd.config.storage_limit_bytes {
+        if let Ok(used) = crate::repo::storage::used_bytes(repo.blobs()) {
+            if used > limit {
+                eprintln!(
+                    "warning: the store now holds {} and its limit is {}. Raise it with `stemma storage --limit`, or free space.",
+                    crate::repo::storage::human_bytes(used),
+                    crate::repo::storage::human_bytes(limit)
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn storage_command(root: &Path, limit: Option<&str>, json: bool) -> CliResult {
+    use crate::repo::storage::{self, human_bytes as hb};
+    let (mut dd, repo) = open_repo(root)?;
+    if let Some(text) = limit {
+        let new = if text.eq_ignore_ascii_case("none") {
+            None
+        } else {
+            Some(storage::parse_size(text)?)
+        };
+        dd.set_storage_limit(new)?;
+        match new {
+            Some(n) => println!("Storage limit set to {}.", hb(n)),
+            None => println!("Storage limit removed; only the drive's free space limits growth."),
+        }
+    }
+    let report = storage::compute(&repo.storage_inputs()?, repo.blobs())?;
+    let drive = crate::platform::disk_space(dd.root());
+    let limit = dd.config.storage_limit_bytes;
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "bytes": report.bytes, "objects": report.objects,
+                "unreferenced_bytes": report.unreferenced_bytes,
+                "limit_bytes": limit,
+                "drive_total_bytes": drive.map(|d| d.total),
+                "drive_free_bytes": drive.map(|d| d.free),
+                "projects": report.projects,
+            })
+        );
+        return Ok(());
+    }
+    match limit {
+        Some(l) => println!(
+            "Store: {} of {} limit ({}% used)",
+            hb(report.bytes),
+            hb(l),
+            report.bytes.saturating_mul(100) / l.max(1)
+        ),
+        None => println!("Store: {} (no limit set)", hb(report.bytes)),
+    }
+    if let Some(d) = drive {
+        println!("Drive: {} free of {}", hb(d.free), hb(d.total));
+    }
+    if report.unreferenced_bytes > 0 {
+        println!(
+            "Unreferenced: {} (what `stemma gc --delete` would remove)",
+            hb(report.unreferenced_bytes)
+        );
+    }
+    let mut projects = report.projects;
+    projects.sort_by_key(|p| std::cmp::Reverse(p.total_bytes));
+    println!(
+        "\n{:<32} {:>10} {:>10} {:>10}",
+        "Project", "Total", "Only here", "Shared"
+    );
+    for p in projects {
+        println!(
+            "{:<32} {:>10} {:>10} {:>10}",
+            p.name,
+            hb(p.total_bytes),
+            hb(p.unique_bytes),
+            hb(p.shared_bytes)
+        );
+    }
     Ok(())
 }
 

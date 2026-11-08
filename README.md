@@ -8,8 +8,8 @@ thumbnails, version history and cheap forks. One binary, no cloud, no telemetry.
 * **Forks** are nearly free: a new project or line pointing at an existing snapshot. No data is copied.
 * **Dedup**: files are split into content-defined chunks; unchanged chunks are stored once across versions, forks and projects.
 
-Status: Phase 1 (single node) plus accounts, sharing, merging, and folder sync from your computers to a
-server (milestones M0–M21). Node-to-node sync (Phase 2, M22+) is not built yet. See `docs/BUILD_PLAN.md` for the
+Status: Phase 1 (single node) plus accounts, sharing, merging, folder sync from your computers to a
+server (M0–M21), node-to-node fetch and push (M22–M26), and a Storage and Nodes UI with a storage limit (Part J). See `docs/BUILD_PLAN.md` for the
 checklist, `docs/architecture.md` for how it fits together, `docs/hosting.md` for exposing a server and
 `CLAUDE.md` for the full design.
 
@@ -28,6 +28,8 @@ Projects can have a cover: any photo is turned into a 1-bit dithered plate (the 
 | ![Audio viewer with waveform, light](docs/screenshots/audio-light.png) | ![Audio viewer with waveform, dark](docs/screenshots/audio-dark.png) |
 | ![Image thumbnails in a folder, light](docs/screenshots/images-light.png) | ![Image thumbnails in a folder, dark](docs/screenshots/images-dark.png) |
 | ![Now-playing bar with auto-next while browsing a folder, light](docs/screenshots/audio-queue-light.png) | ![Now-playing bar with auto-next while browsing a folder, dark](docs/screenshots/audio-queue-dark.png) |
+| ![Storage: drive, limit and every project's size, light](docs/screenshots/storage-light.png) | ![Storage, dark](docs/screenshots/storage-dark.png) |
+| ![Nodes: linking, directions, fetch, light](docs/screenshots/nodes-light.png) | ![Nodes, dark](docs/screenshots/nodes-dark.png) |
 
 ## Build
 
@@ -341,7 +343,52 @@ stemma peer status                      # where each copied line stands (works o
 A pull only adds. Your own lines are never moved or overwritten: their `main` shows up as `main@alice` next to yours,
 and when both of you have added versions they are simply two heads. The project page shows an `@alice` banner on a
 copied line with the safe next step (move forward, merge, or make a line from it) and a "Sync now" button. Pairing
-is one-directional: the node that ran `peer add` can pull from the other; pair again the other way to go both ways.
+is one-directional in what it enables: the node that ran `peer add` knows the other's address. Add `--my-url <your address>`
+when linking if the other side should be able to reach you as well (the Nodes page has a field for it).
+
+## Storage and the limit
+
+`stemma storage` (and the **storage** page in the web UI) shows what the store takes and what is left (example output):
+
+```
+Store: 126.4 GB of 500 GB limit (25% used)
+Drive: 612 GB free of 1.0 TB
+Project                               Total  Only here     Shared
+Night Drive                          41.2 GB    18.0 GB    23.2 GB
+Night Drive (remix)                  23.2 GB        0 B    23.2 GB
+```
+
+Chunks are shared between versions, forks and copies from other nodes, so a project's size is not a plain sum:
+**only here** is what deleting the project would free, **shared** is data a fork or a copy also uses. Sizes use
+drive units (1 GB = 1,000,000,000 bytes).
+
+A new store gets a **500 GB limit** (change it on the storage page, or `stemma storage --limit 750GB`, or
+`--limit none`; an older store has no limit until you set one). The limit only decides what *new* data is accepted:
+an upload, a fetch or a push that would pass it is refused **before anything is written**, with the numbers in the
+message. Nothing already stored is ever removed because of it. Stemma also keeps 1 GiB of the drive free
+no matter what, so the database and previews are never starved. A local `stemma snapshot` is your own act and is not
+refused; it prints a warning if the store ends up over its limit.
+
+## Nodes: fetch and push
+
+The **nodes** page (admins) links to other Stemma nodes and runs the exchanges. **Nothing syncs by itself:** every
+transfer is a button press that moves whole versions (snapshots), so you always know what moved and when. (The folder
+`watch` agent, which only saves versions of a folder on its own device line, is unchanged.)
+
+* **Link a node:** *create an invite code* on one node, enter its address and the code on the other. Give your own
+  address when linking if the other node should be able to reach you too; leave it out for a laptop behind a router
+  (it can still push to you). Compare the fingerprints both sides show.
+* **Directions are per project and per node.** For each of your projects: may this node **fetch** it from you (↓), may it
+  **push** into it (↑). The other half, what *you* may do on *them*, is read live from the node.
+* **FETCH** asks every linked node what it has that you don't: new versions, new lines, about how many bytes. That only
+  looks. Nothing is downloaded until you press *download*, and it refuses up front if it would not fit under your limit.
+  Fetched lines arrive as copies named `line@node`; yours never move.
+* **Push** (on a project's page, or under the node): pick a node that accepts pushes and the lines to send, preview
+  ("3 versions, about 1.2 MB"), send. They arrive on the other node as `line@you`. Its own lines never move; the people
+  there merge with the normal merge dialog. The other node must have the project already (matched by its `uid`, from an
+  earlier fetch) and must have allowed pushes for it.
+* The same from the command line: `stemma peer check|pull|push <node> ... [--dry-run] [--json]`,
+  `stemma peer allow-push|deny-push <node> <project>`. See `docs/sync.md`.
 
 ## Running the server
 

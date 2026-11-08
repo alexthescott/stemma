@@ -32,6 +32,26 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// Peer control messages are small; anything bigger is refused before it is read.
 const MAX_BODY: usize = 1024 * 1024;
+/// A pushed version, file list and chunk are bounded by the same limits a pull applies.
+const PUSH_SMALL_OBJECT_BODY: usize = 9 * 1024 * 1024;
+const PUSH_MANIFEST_BODY: usize = 257 * 1024 * 1024;
+/// The list of versions and lines that closes a push (up to 200,000 ids).
+const PUSH_FINISH_BODY: usize = 32 * 1024 * 1024;
+
+/// How much of a request body to read, by what the request is. Only push uploads may be large.
+fn body_limit(method: &str, path: &str, query: Option<&str>) -> usize {
+    if method == "PUT" && path.contains("/push/objects/") {
+        return if query.is_some_and(|q| q.contains("kind=manifest")) {
+            PUSH_MANIFEST_BODY
+        } else {
+            PUSH_SMALL_OBJECT_BODY
+        };
+    }
+    if method == "POST" && path.ends_with("/push/finish") {
+        return PUSH_FINISH_BODY;
+    }
+    MAX_BODY
+}
 
 /// The paired node a request came from (set by [`require_peer`]).
 #[derive(Clone)]
@@ -45,6 +65,12 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/api/peer/projects/{uid}/signatures", post(signatures))
         .route("/api/peer/projects/{uid}/filemeta", get(file_meta))
         .route("/api/peer/projects/{uid}/objects/{hash}", get(object))
+        .route("/api/peer/projects/{uid}/push/have", post(push_have))
+        .route(
+            "/api/peer/projects/{uid}/push/objects/{hash}",
+            axum::routing::put(push_object),
+        )
+        .route("/api/peer/projects/{uid}/push/finish", post(push_finish))
         .layer(middleware::from_fn_with_state(state, require_peer));
     Router::new()
         .route("/api/peer/pair", post(pair))
@@ -93,6 +119,7 @@ async fn open_signed(
     req: Request,
     ip: &str,
     state: &AppState,
+    max_body: usize,
 ) -> Result<(axum::http::request::Parts, axum::body::Bytes, SignedHeaders), ApiError> {
     let key = format!("peer:{ip}");
     if let Err(wait) = state.limiter().check(&key, Instant::now()) {
@@ -106,7 +133,27 @@ async fn open_signed(
         state.limiter().record_failure(&key, Instant::now());
         e
     };
-    let body = axum::body::to_bytes(body, MAX_BODY)
+    // A large body is only read for a node we are already paired with, so a stranger can't make
+    // this node buffer hundreds of megabytes just by asking.
+    if max_body > MAX_BODY {
+        let known = match header(&parts.headers, HDR_NODE) {
+            Some(node) => {
+                let node = node.to_owned();
+                state
+                    .with_repo(move |r| Ok(r.peer_by_key(&node)?.is_some()))
+                    .await
+                    .unwrap_or(false)
+            }
+            None => false,
+        };
+        if !known {
+            return Err(fail(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "this node is not paired with us",
+            )));
+        }
+    }
+    let body = axum::body::to_bytes(body, max_body)
         .await
         .map_err(|_| ApiError::bad_request("peer request body too large"))?;
     let h = signed_headers(&parts.headers).ok_or_else(|| {
@@ -131,7 +178,8 @@ pub async fn require_peer(
     next: Next,
 ) -> Result<Response, ApiError> {
     let ip = client_ip(&req);
-    let (parts, body, h) = open_signed(req, &ip, &state).await?;
+    let limit = body_limit(req.method().as_str(), req.uri().path(), req.uri().query());
+    let (parts, body, h) = open_signed(req, &ip, &state, limit).await?;
     let node = h.node.clone();
     let nonce = h.nonce.clone();
     let ts = h.ts;
@@ -194,7 +242,7 @@ async fn pair(
     Extension(ip): Extension<ClientIp>,
     req: Request,
 ) -> ApiResult<Json<Value>> {
-    let (_parts, body, h) = open_signed(req, &ip.0, &state).await?;
+    let (_parts, body, h) = open_signed(req, &ip.0, &state, MAX_BODY).await?;
     let body: PairBody =
         serde_json::from_slice(&body).map_err(|_| ApiError::bad_request("bad pairing request"))?;
     if let Some(u) = body.url.as_deref() {
@@ -229,15 +277,21 @@ async fn hello(
     Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
 ) -> ApiResult<Json<Value>> {
     let id = peer.id;
-    let projects = state.with_repo(move |r| r.peer_projects(id)).await?;
+    let (projects, push) = state
+        .with_repo(move |r| Ok((r.peer_projects(id)?, r.peer_push_projects(id)?)))
+        .await?;
+    let listing = |v: Vec<(String, String)>| {
+        v.into_iter()
+            .map(|(name, uid)| json!({ "name": name, "uid": uid }))
+            .collect::<Vec<_>>()
+    };
     Ok(Json(json!({
         "node": state.node().public_hex(),
         "name": state.node_name(),
         "you": peer.name,
-        "projects": projects
-            .into_iter()
-            .map(|(name, uid)| json!({ "name": name, "uid": uid }))
-            .collect::<Vec<_>>(),
+        "projects": listing(projects),
+        // Projects this node accepts pushes to from the caller (they land as `line@you`).
+        "push": listing(push),
     })))
 }
 
@@ -458,6 +512,101 @@ async fn object(
         }
     }
     Ok(resp)
+}
+
+// ---- pushes from a paired node ----
+
+/// The project, if this peer may push into it. Same disguise as reads: an ungranted project
+/// looks like one that doesn't exist.
+async fn push_granted(state: &AppState, peer: &Peer, uid: String) -> ApiResult<ProjectId> {
+    let id = peer.id;
+    state
+        .with_repo(move |r| r.peer_push_project(id, &uid))
+        .await?
+        .ok_or_else(|| ApiError::not_found("no such project"))
+}
+
+async fn push_have(
+    State(state): State<AppState>,
+    Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
+    Path(uid): Path<String>,
+    Json(req): Json<crate::peer::push::HaveRequest>,
+) -> ApiResult<Json<Value>> {
+    push_granted(&state, &peer, uid).await?;
+    let missing = state
+        .with_repo(move |r| {
+            crate::peer::push::receive_have(r, r.blobs(), &req)
+                .map_err(crate::repo::RepoError::Invalid)
+        })
+        .await?;
+    let room = state.capacity().await?.room();
+    Ok(Json(json!({
+        "snapshots": missing.0.iter().map(|h| h.to_hex()).collect::<Vec<_>>(),
+        "chunks": missing.1.iter().map(|h| h.to_hex()).collect::<Vec<_>>(),
+        "room": room,
+    })))
+}
+
+#[derive(Deserialize)]
+struct PushObjectQuery {
+    kind: String,
+}
+
+/// Stores one pushed object after checking its hash and kind, and that it fits.
+async fn push_object(
+    State(state): State<AppState>,
+    Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
+    Path((uid, hash)): Path<(String, String)>,
+    Query(q): Query<PushObjectQuery>,
+    body: axum::body::Bytes,
+) -> ApiResult<Json<Value>> {
+    push_granted(&state, &peer, uid).await?;
+    let id = parse_hash(&hash)?;
+    let kind = crate::peer::push::ObjectKind::parse(&q.kind)
+        .ok_or_else(|| ApiError::bad_request("unknown object kind"))?;
+    crate::peer::push::check_object(kind, &id, &body).map_err(ApiError::bad_request)?;
+    let store = state.0.blobs.clone();
+    let exists = {
+        let store = store.clone();
+        tokio::task::spawn_blocking(move || store.has(&id))
+            .await
+            .map_err(ApiError::internal)??
+    };
+    if exists {
+        return Ok(Json(json!({ "stored": false })));
+    }
+    let len = body.len() as u64;
+    state.reserve_room(len).await?;
+    let stored = tokio::task::spawn_blocking(move || store.put(&body)).await;
+    match stored {
+        Ok(Ok(_)) => Ok(Json(json!({ "stored": true }))),
+        Ok(Err(e)) => {
+            state.release_room(len);
+            Err(e.into())
+        }
+        Err(e) => {
+            state.release_room(len);
+            Err(ApiError::internal(e))
+        }
+    }
+}
+
+async fn push_finish(
+    State(state): State<AppState>,
+    Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
+    Path(uid): Path<String>,
+    Json(body): Json<crate::peer::push::FinishBody>,
+) -> ApiResult<Json<Value>> {
+    let pid = push_granted(&state, &peer, uid).await?;
+    let reply = state
+        .with_repo(move |r| {
+            let reply = crate::peer::push::accept_finish(r, pid, &peer.name, &peer.pubkey, &body)
+                .map_err(crate::repo::RepoError::Invalid)?;
+            r.note_peer_activity(peer.id, pid, "received")?;
+            Ok(reply)
+        })
+        .await?;
+    Ok(Json(json!(reply)))
 }
 
 // ---- "Sync now" from the web UI ----

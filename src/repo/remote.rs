@@ -280,6 +280,23 @@ impl Repo {
         Ok(out)
     }
 
+    /// The peer's line names (as the peer calls them) and the versions their mirrors point at.
+    pub fn mirror_line_heads(
+        &self,
+        project: super::ProjectId,
+        peer_pubkey: &str,
+    ) -> Result<Vec<(String, Hash)>> {
+        let mut st = self.conn.prepare(
+            "SELECT remote_name, head_snapshot_id FROM lines
+             WHERE project_id = ?1 AND remote_peer = ?2
+               AND remote_name IS NOT NULL AND head_snapshot_id IS NOT NULL",
+        )?;
+        let rows = st.query_map(params![project, peer_pubkey], |r| {
+            Ok((r.get::<_, String>(0)?, hash_col(r.get(1)?)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Heads of the mirrors made from one peer.
     pub fn mirror_heads(&self, project: super::ProjectId, peer_pubkey: &str) -> Result<Vec<Hash>> {
         let mut st = self.conn.prepare(

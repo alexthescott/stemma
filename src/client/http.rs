@@ -173,6 +173,28 @@ impl Http {
         finish(result, &self.base)
     }
 
+    /// A signed PUT of raw bytes (one object of a push). The signature covers the body's hash.
+    pub fn signed_put_bytes(
+        &self,
+        target: &str,
+        bytes: &[u8],
+        key: &crate::peer::identity::NodeKey,
+        now: u64,
+    ) -> ClientResult<Reply> {
+        use crate::peer::identity::{HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS};
+        let h = key.sign_request("PUT", target, bytes, now);
+        let result = self
+            .agent
+            .put(self.url(target))
+            .header(HDR_NODE, &h.node)
+            .header(HDR_TS, h.ts.to_string())
+            .header(HDR_NONCE, &h.nonce)
+            .header(HDR_SIG, &h.sig)
+            .content_type("application/octet-stream")
+            .send(bytes);
+        finish(result, &self.base)
+    }
+
     /// A signed GET whose body is raw bytes, refused if longer than `max`.
     pub fn signed_get_bytes(
         &self,

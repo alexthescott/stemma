@@ -8,6 +8,8 @@ import { inviteView, usersView } from './accounts.js';
 import { installGlobalDrop, setUploadContext } from './upload.js';
 import { mountDock, refreshDock, clearTrack } from './player.js';
 import { settingsView } from './settings.js';
+import { storageView } from './storage.js';
+import { nodesView } from './nodes.js';
 import { loadPrefs, toggleTheme, isDark } from './prefs.js';
 
 const app = document.getElementById('app');
@@ -23,6 +25,8 @@ function parseHash() {
   const inv = /^\/invite\/([^/]+)$/.exec(path);
   if (inv) return { view: 'invite', token: decodeURIComponent(inv[1]) };
   if (path === '/users') return { view: 'users' };
+  if (path === '/storage') return { view: 'storage' };
+  if (path === '/nodes') return { view: 'nodes' };
   if (path === '/settings') return { view: 'settings' };
   if (path === '/login') return { view: 'login' };
   return { view: 'projects' };
@@ -55,6 +59,8 @@ function signOut() {
 function buildTopbar() {
   const links = {
     projects: h('a', { href: '#/', class: 'toplink' }, 'projects'),
+    storage: h('a', { href: '#/storage', class: 'toplink' }, 'storage'),
+    nodes: role === 'admin' && h('a', { href: '#/nodes', class: 'toplink' }, 'nodes'),
     users: role === 'admin' && h('a', { href: '#/users', class: 'toplink' }, 'people'),
     settings: h('a', { href: '#/settings', class: 'toplink' }, 'settings'),
   };
@@ -66,7 +72,7 @@ function buildTopbar() {
   } }, '◐');
   const bar = h('header', { class: 'topbar' },
     h('a', { href: '#/', class: 'brand' }, logoMark(), 'stemma'),
-    h('nav', { 'aria-label': 'Main' }, links.projects, links.users, links.settings),
+    h('nav', { 'aria-label': 'Main' }, links.projects, links.storage, links.nodes, links.users, links.settings),
     h('span', { class: 'spacer' }),
     h('a', { href: '#/settings', class: 'toplink user-link', title: 'Your account and settings' }, user),
     themeBtn,
@@ -111,6 +117,11 @@ async function render() {
   try {
     if (route.view === 'users') await usersView(main, user, render);
     else if (route.view === 'settings') await settingsView(main, user);
+    else if (route.view === 'storage') await storageView(main, role);
+    else if (route.view === 'nodes') {
+      if (role !== 'admin') main.append(h('div', { class: 'error-box' }, h('h2', null, 'Admins only'), h('p', null, 'Linking nodes is for an admin of this node.')));
+      else await nodesView(main);
+    }
     else if (route.view === 'project') await projectView(main, route.name, route.params, user);
     else await projectsView(main);
   } catch (err) {

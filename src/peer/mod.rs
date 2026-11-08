@@ -6,4 +6,6 @@
 //! done once with a one-time code; see `docs/sync.md`.
 
 pub mod identity;
+pub mod pairing;
 pub mod pull;
+pub mod push;
