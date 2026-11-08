@@ -30,7 +30,7 @@ pub struct StashRecord {
     pub removed: Vec<String>,
 }
 
-fn record_name(id: &str) -> String {
+pub(super) fn record_name(id: &str) -> String {
     format!("stash-{id}.json")
 }
 

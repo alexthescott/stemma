@@ -597,6 +597,8 @@ reconciled in the web UI. See `docs/sync-model.md` (Files-only mode) for the mod
 - [x] Tests: unit (reconcile, mergeapply incl. a crash at every step, stash, flow, scope, overview, gate), end-to-end against a
       real server (`tests/files_only.rs`, `tests/local_api.rs`, watch in `tests/client_sync.rs`) and the headless-browser run
       (`tools/ui_check.mjs`: connect, follow, diverge, preview both sides, choose, plan, apply, push, phone width)
+- [x] A followed folder that was moved or deleted: `relink` points the link at the new place (the folder must hold files; the saved
+      state for the folder moves with it) and `unfollow` removes the sync and its saved state. Neither touches a file or the node
 - Not done: unticking single files in the plan (a plan is applied whole; choose "mine" for a conflict instead); clearing the
-  recovery folder from the UI (it is never deleted automatically); locating a moved folder; per-folder line choice in set up
-  (folders follow `main`); the README screenshots for these screens (the screenshots rule applies before the PR)
+  recovery folder from the UI (it is never deleted automatically); per-folder line choice in set up (folders follow `main`);
+  the README screenshots for these screens (the screenshots rule applies before the PR)

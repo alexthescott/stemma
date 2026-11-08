@@ -6,7 +6,7 @@
 use super::creds;
 use super::error::{ClientError, ClientResult};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const FILE: &str = "links.toml";
 
@@ -64,26 +64,53 @@ pub fn overlaps(a: &Path, b: &Path) -> bool {
 }
 
 impl Links {
-    /// Adds a link, refusing a folder that is already linked or that nests with a linked one
-    /// (two links covering the same files would fight each other).
-    pub fn add(&mut self, link: Link) -> ClientResult<()> {
-        let new = PathBuf::from(&link.dir);
-        for l in &self.links {
+    /// Refuses a folder that is already linked or that nests with a linked one (two links covering
+    /// the same files would fight each other). The link at `except`, if any, is not counted.
+    fn check_free(&self, new: &Path, except: Option<usize>) -> ClientResult<()> {
+        let others = self
+            .links
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| Some(*i) != except)
+            .map(|(_, l)| l);
+        for l in others {
             let old = Path::new(&l.dir);
-            if crate::platform::same_path(old, &new) {
+            if crate::platform::same_path(old, new) {
                 return Err(ClientError::Refused(format!(
                     "{} is already linked to {:?} on {}; unlink it first",
-                    l.dir, l.project, l.server
+                    new.display(),
+                    l.project,
+                    l.server
                 )));
             }
-            if overlaps(old, &new) {
+            if overlaps(old, new) {
                 return Err(ClientError::Refused(format!(
                     "{} overlaps {}, which is already linked to {:?}; linked folders may not contain each other",
-                    link.dir, l.dir, l.project
+                    new.display(),
+                    l.dir,
+                    l.project
                 )));
             }
         }
+        Ok(())
+    }
+
+    pub fn add(&mut self, link: Link) -> ClientResult<()> {
+        self.check_free(Path::new(&link.dir), None)?;
         self.links.push(link);
+        Ok(())
+    }
+
+    /// Points the link for `old_dir` at `new_dir`, for a folder that was moved. Everything else
+    /// about the link (project, line, the version it last matched) is kept.
+    pub fn relink(&mut self, old_dir: &str, new_dir: &str) -> ClientResult<()> {
+        let at = self
+            .links
+            .iter()
+            .position(|l| l.dir == old_dir)
+            .ok_or_else(|| ClientError::Invalid(format!("{old_dir} is not a linked folder")))?;
+        self.check_free(Path::new(new_dir), Some(at))?;
+        self.links[at].dir = new_dir.to_owned();
         Ok(())
     }
 
@@ -118,6 +145,42 @@ mod tests {
             last_synced: None,
             last_synced_at: None,
         }
+    }
+
+    #[test]
+    fn relinking_moves_the_folder_and_keeps_everything_else() {
+        let mut l = Links::default();
+        let mut a = link("/music/SCOTTY", "scotty");
+        a.last_synced = Some("v1".into());
+        l.add(a).unwrap();
+        l.add(link("/music/OTHER", "other")).unwrap();
+        l.relink("/music/SCOTTY", "/new/place/SCOTTY").unwrap();
+        assert_eq!(l.links[0].dir, "/new/place/SCOTTY");
+        assert_eq!(l.links[0].project, "scotty");
+        assert_eq!(l.links[0].last_synced.as_deref(), Some("v1"));
+        // Moving a folder somewhere inside its own old place is fine: it only has to be free of others.
+        l.relink("/new/place/SCOTTY", "/new/place/SCOTTY/inner")
+            .unwrap();
+    }
+
+    #[test]
+    fn relinking_refuses_another_links_folder_and_unknown_folders() {
+        let mut l = Links::default();
+        l.add(link("/music/SCOTTY", "scotty")).unwrap();
+        l.add(link("/music/OTHER", "other")).unwrap();
+        let e = l.relink("/music/SCOTTY", "/music/OTHER").unwrap_err();
+        assert!(
+            matches!(e, ClientError::Refused(_)) && e.to_string().contains("already linked"),
+            "{e}"
+        );
+        let e = l.relink("/music/SCOTTY", "/music/OTHER/sub").unwrap_err();
+        assert!(e.to_string().contains("overlaps"), "{e}");
+        let e = l.relink("/nowhere", "/x").unwrap_err();
+        assert!(matches!(e, ClientError::Invalid(_)), "{e}");
+        assert_eq!(
+            l.links[0].dir, "/music/SCOTTY",
+            "a refused relink changes nothing"
+        );
     }
 
     #[test]

@@ -495,7 +495,7 @@ struct Journal {
     target: String,
 }
 
-fn journal_name(id: &str) -> String {
+pub(super) fn journal_name(id: &str) -> String {
     format!("down-{id}.json")
 }
 

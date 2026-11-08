@@ -9,7 +9,7 @@
 // to choose one. It does not move your mouse or take over the screen (headless, DevTools only).
 
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, rmSync, realpathSync, readdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, rmSync, realpathSync, readdirSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -335,6 +335,34 @@ async function main() {
     await page.waitFor("document.querySelector('.sync-table')", 'overview on a phone');
     check(await page.eval("document.documentElement.scrollWidth <= innerWidth + 1"), 'the overview fits a phone without sideways scrolling');
     await page.size(1280, 900);
+
+    // A moved folder is found again through the picker; a deleted one can be removed.
+    const movedDir = join(dirname(frReal), 'SCOTTY_MUSIC_moved');
+    renameSync(frReal, movedDir);
+    await page.go('#/');
+    await page.click('button', 'check now');
+    await page.waitFor("document.body.innerText.includes('folder not found')", 'the missing folder in the overview', 30000);
+    await page.click('a', 'locate or remove');
+    await page.waitFor("[...document.querySelectorAll('button')].some((b) => b.textContent.includes('locate folder'))", 'the locate button');
+    t = await page.text();
+    check(/moved or deleted\?/.test(t) && /stop following/.test(t), 'a missing folder offers to locate it or stop following');
+    check(!/\bnull\b/.test(t), 'no stray "null" on a page with no actions');
+    await page.click('button', 'locate folder');
+    await page.waitFor("document.querySelector('.ls-modal-body .ls-dirs')", 'the folder picker');
+    await page.eval(`(() => { document.querySelector('.ls-modal-body input[type=text]').value = 'SCOTTY_MUSIC_moved'; })()`);
+    await page.click('.ls-modal-body button', 'use this folder');
+    await page.waitFor("document.body.innerText.includes('in sync') && location.hash.includes('SCOTTY_MUSIC_moved')", 'the folder linked at its new place', 30000);
+    check(true, 'pointing the link at the moved folder brings it back in sync, remembered state and all');
+    rmSync(movedDir, { recursive: true, force: true });
+    await page.go('#/');
+    await page.click('button', 'check now');
+    await page.waitFor("document.body.innerText.includes('folder not found')", 'the deleted folder reported missing', 30000);
+    await page.click('a', 'locate or remove');
+    await page.waitFor("[...document.querySelectorAll('button')].some((b) => b.textContent.includes('stop following'))", 'the stop following button');
+    await page.click('button', 'stop following');
+    await page.click('.ls-confirm button', 'yes');
+    await page.waitFor("document.body.innerText.includes('no folders yet')", 'the sync removed', 30000);
+    check(/Field Recordings/.test(await page.text()), 'after removing the sync the project is offered again as "not following"');
 
     // The server answers nobody without the token.
     const noCookie = await fetch(`http://127.0.0.1:${LOCAL_PORT}/api/local/overview`);

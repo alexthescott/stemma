@@ -509,21 +509,36 @@ async fn post_unfollow(
     Json(b): Json<DirBody>,
 ) -> Result<Json<Value>, ApiError> {
     blocking(move || {
+        let gone = find_link(st.cfg(), &b.dir)?;
         let mut all = links::load(st.cfg())?;
-        let before = all.links.len();
         all.links.retain(|l| l.dir != b.dir);
-        if all.links.len() == before {
-            return Err(ClientError::Invalid(format!(
-                "{} is not a linked folder",
-                b.dir
-            )));
-        }
         links::save(st.cfg(), &all)?;
+        flow::forget(st.cfg(), &gone);
         st.refresh();
         Ok(())
     })
     .await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct RelinkBody {
+    dir: String,
+    new_dir: String,
+}
+
+/// A followed folder was moved: point the link at where it is now.
+async fn post_relink(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<RelinkBody>,
+) -> Result<Json<Value>, ApiError> {
+    let link = blocking(move || {
+        let l = flow::relink(st.cfg(), &b.dir, Path::new(&b.new_dir))?;
+        st.refresh();
+        Ok(l)
+    })
+    .await?;
+    Ok(Json(json!({ "dir": link.dir })))
 }
 
 // ---- choosing a folder ----------------------------------------------------------------------
@@ -539,10 +554,20 @@ fn home_dir() -> PathBuf {
         .map_or_else(|| PathBuf::from("/"), PathBuf::from)
 }
 
+/// The folder itself if it exists, else the closest parent that does. A folder for a project that
+/// is not brought in yet does not exist, but choosing one should start from where it would go.
+fn nearest_existing_dir(path: &Path) -> PathBuf {
+    path.ancestors()
+        .find(|p| p.is_dir())
+        .map_or_else(home_dir, Path::to_path_buf)
+}
+
 /// Folders only, so the person can pick where a project goes. A browser cannot show real paths.
 async fn browse(Query(q): Query<BrowseQuery>) -> Result<Json<Value>, ApiError> {
     let v = tokio::task::spawn_blocking(move || -> Result<Value, String> {
-        let dir = q.path.map_or_else(home_dir, PathBuf::from);
+        let dir = q
+            .path
+            .map_or_else(home_dir, |p| nearest_existing_dir(Path::new(&p)));
         let dir = crate::platform::canonicalize(&dir)
             .map_err(|e| format!("cannot open {}: {e}", dir.display()))?;
         let mut names: Vec<String> = std::fs::read_dir(&dir)
@@ -589,6 +614,27 @@ where
         .route("/api/local/mode", post(post_mode))
         .route("/api/local/follow", post(post_follow))
         .route("/api/local/unfollow", post(post_unfollow))
+        .route("/api/local/relink", post(post_relink))
         .route("/api/local/browse", get(browse))
         .layer(Extension(state))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_that_does_not_exist_yet_opens_at_its_closest_existing_parent() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("Music")).unwrap();
+        let missing = d.path().join("Music").join("MP3_Library").join("deeper");
+        assert_eq!(nearest_existing_dir(&missing), d.path().join("Music"));
+        // One that exists is used as it is.
+        assert_eq!(nearest_existing_dir(d.path()), d.path());
+    }
+
+    #[test]
+    fn a_path_with_nothing_existing_falls_back_to_home() {
+        assert!(nearest_existing_dir(Path::new("")).is_dir());
+    }
 }

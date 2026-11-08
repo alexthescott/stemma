@@ -483,6 +483,99 @@ fn stash_and_take_theirs_work_through_the_web_api() {
 }
 
 #[test]
+fn a_moved_folder_can_be_relinked_and_a_deleted_one_removed() {
+    let w = world();
+    let ui = &w.ui;
+    assert_eq!(
+        ui.post(
+            "/api/local/connect",
+            json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
+        )
+        .status,
+        200
+    );
+    let first = w.tmp.path().join("SCOTTY_MUSIC");
+    let dir = ui
+        .post(
+            "/api/local/follow",
+            json!({"server": w.node_url(), "project": "scotty", "dir": first.to_str().unwrap()}),
+        )
+        .json()["dir"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let state = |ui: &ClientServer| {
+        ui.post("/api/local/check", json!({})).json()["folders"][0]["state"].clone()
+    };
+    assert_eq!(state(ui), "synced");
+
+    // The folder is moved: it is reported missing, and can be pointed at its new place.
+    let moved = w.tmp.path().join("Music").join("renamed");
+    fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    fs::rename(&first, &moved).unwrap();
+    assert_eq!(state(ui), "folder_missing");
+
+    // An empty folder would look like every file was deleted, so it is refused.
+    let empty = w.tmp.path().join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    let r = ui.post(
+        "/api/local/relink",
+        json!({"dir": dir, "new_dir": empty.to_str().unwrap()}),
+    );
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert!(r.body.contains("empty"), "{}", r.body);
+
+    let r = ui.post(
+        "/api/local/relink",
+        json!({"dir": dir, "new_dir": moved.to_str().unwrap()}),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let new_dir = r.json()["dir"].as_str().unwrap().to_owned();
+    assert!(new_dir.ends_with("renamed"), "{new_dir}");
+    // Everything the link remembered came along: it is in sync again, not "never synced".
+    assert_eq!(state(ui), "synced");
+    let f = ui
+        .get(&format!("/api/local/folder?dir={}", enc(&new_dir)))
+        .json();
+    assert_eq!(f["mine"], json!([]));
+    // Nothing else was linked to the old place any more.
+    let r = ui.post(
+        "/api/local/relink",
+        json!({"dir": dir, "new_dir": moved.to_str().unwrap()}),
+    );
+    assert_eq!(r.status, 400, "{}", r.body);
+
+    // The folder is deleted for good: the sync can be removed, leaving no state behind.
+    fs::remove_dir_all(&moved).unwrap();
+    assert_eq!(state(ui), "folder_missing");
+    let r = ui.post("/api/local/unfollow", json!({"dir": new_dir}));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(ui.get("/api/local/overview").json()["folders"], json!([]));
+    let leftovers: Vec<String> = fs::read_dir(&w.client_dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("base-") || n.starts_with("cache-") || n.starts_with("stash-"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+
+    // The project is offered again, and can be brought in to a new folder.
+    let ov = ui.get("/api/local/overview").json();
+    assert!(ov["not_following"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|p| p["project"] == "scotty"));
+    let fresh = w.tmp.path().join("fresh");
+    let r = ui.post(
+        "/api/local/follow",
+        json!({"server": w.node_url(), "project": "scotty", "dir": fresh.to_str().unwrap()}),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(fs::read(fresh.join("kick.wav")).unwrap(), b"kick-v1");
+}
+
+#[test]
 fn choosing_a_folder_lists_only_folders() {
     let w = world();
     let base = w.tmp.path().join("browse");
@@ -495,6 +588,20 @@ fn choosing_a_folder_lists_only_folders() {
     ));
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(r.json()["dirs"], json!(["Music"]));
+
+    // A project's default folder does not exist until it is brought in; choosing it must still
+    // open (at the closest folder that does exist) rather than fail.
+    let missing = base.join("Music").join("MP3_Library");
+    let r = w.ui.get(&format!(
+        "/api/local/browse?path={}",
+        enc(missing.to_str().unwrap())
+    ));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert!(
+        r.json()["path"].as_str().unwrap().ends_with("Music"),
+        "{}",
+        r.body
+    );
 }
 
 #[test]

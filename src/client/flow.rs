@@ -521,6 +521,69 @@ pub fn take_theirs(
     down::mirror_once(link, cfg, true, true)
 }
 
+/// The per-folder files kept in the config directory, named by the folder's id: the hash cache,
+/// the base version's file list, a waiting stash, and an unfinished download's journal.
+fn state_files(id: &str) -> [String; 4] {
+    [
+        scan::cache_name(id),
+        cache_name(id),
+        stash::record_name(id),
+        down::journal_name(id),
+    ]
+}
+
+/// Forgets a folder's saved state (it is no longer followed). The folder itself is not touched.
+pub fn forget(cfg: &Path, link: &Link) {
+    for name in state_files(&link_id(&link.dir)) {
+        let _ = fs::remove_file(cfg.join(name));
+    }
+}
+
+/// Carries a folder's saved state over to its new id after the folder moved.
+fn move_state(cfg: &Path, from: &str, to: &str) {
+    for (old, new) in state_files(from).into_iter().zip(state_files(to)) {
+        let _ = fs::rename(cfg.join(old), cfg.join(new));
+    }
+}
+
+/// Points a followed folder that was moved at its new place. The folder must exist and hold files:
+/// an empty one would look like every file had been deleted, so starting over is "stop
+/// following" and bringing the project in again.
+pub fn relink(cfg: &Path, old_dir: &str, new_dir: &Path) -> ClientResult<Link> {
+    use super::links;
+    let new = crate::platform::canonicalize(new_dir)
+        .map_err(|e| ClientError::local(format!("cannot use {}", new_dir.display()), e))?;
+    if !new.is_dir() {
+        return Err(ClientError::Invalid(format!(
+            "{} is not a folder",
+            new.display()
+        )));
+    }
+    let holds_files = fs::read_dir(&new)
+        .map_err(|e| ClientError::local(format!("cannot read {}", new.display()), e))?
+        .flatten()
+        .any(|e| e.file_name() != TRASH_DIR);
+    if !holds_files {
+        return Err(ClientError::Refused(format!(
+            "{} is empty, so it would look as if every file had been deleted. Choose the folder that \
+             holds the files, or stop following and bring the project in again to start over.",
+            new.display()
+        )));
+    }
+    let new_str = new
+        .to_str()
+        .ok_or_else(|| ClientError::Invalid("the folder's path is not valid UTF-8".into()))?
+        .to_owned();
+    let mut all = links::load(cfg)?;
+    all.relink(old_dir, &new_str)?;
+    links::save(cfg, &all)?;
+    move_state(cfg, &link_id(old_dir), &link_id(&new_str));
+    all.links
+        .into_iter()
+        .find(|l| l.dir == new_str)
+        .ok_or_else(|| ClientError::Local("the link was lost while saving".into()))
+}
+
 /// Starts following a project on the node in a new (empty or missing) folder, then brings it down.
 pub fn follow(
     cfg: &Path,
@@ -779,6 +842,7 @@ pub fn cli(req: CliRequest, cfg: &Path) -> Result<(), Box<dyn std::error::Error>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::links;
 
     #[test]
     fn base_cache_round_trips_and_only_answers_for_its_own_version() {
@@ -793,6 +857,64 @@ mod tests {
         assert_eq!(load_base_cache(cfg.path(), "id", "v1"), Some(e));
         assert_eq!(load_base_cache(cfg.path(), "id", "v2"), None);
         assert_eq!(load_base_cache(cfg.path(), "other", "v1"), None);
+    }
+
+    fn link_at(dir: &str) -> Link {
+        Link {
+            dir: dir.into(),
+            server: "http://127.0.0.1:1".into(),
+            project: "p".into(),
+            line: "main".into(),
+            last_synced: Some("v1".into()),
+            last_synced_at: None,
+        }
+    }
+
+    #[test]
+    fn a_moved_folders_saved_state_follows_it_and_forgetting_removes_it() {
+        let cfg = tempfile::tempdir().unwrap();
+        let (old, new) = (link_id("/old/place"), link_id("/new/place"));
+        for name in state_files(&old) {
+            fs::write(cfg.path().join(name), "x").unwrap();
+        }
+        move_state(cfg.path(), &old, &new);
+        for (o, n) in state_files(&old).iter().zip(state_files(&new)) {
+            assert!(!cfg.path().join(o).exists(), "{o} should have moved");
+            assert!(cfg.path().join(n).exists());
+        }
+        forget(cfg.path(), &link_at("/new/place"));
+        assert!(state_files(&new)
+            .iter()
+            .all(|n| !cfg.path().join(n).exists()));
+    }
+
+    #[test]
+    fn relinking_needs_a_folder_that_holds_files() {
+        let cfg = tempfile::tempdir().unwrap();
+        links::save(
+            cfg.path(),
+            &links::Links {
+                links: vec![link_at("/gone")],
+            },
+        )
+        .unwrap();
+        let empty = tempfile::tempdir().unwrap();
+        let e = relink(cfg.path(), "/gone", empty.path()).unwrap_err();
+        assert!(
+            matches!(e, ClientError::Refused(_)) && e.to_string().contains("empty"),
+            "{e}"
+        );
+        // Only the recovery folder inside is still "empty".
+        fs::create_dir_all(empty.path().join(TRASH_DIR)).unwrap();
+        assert!(relink(cfg.path(), "/gone", empty.path()).is_err());
+        let missing = relink(cfg.path(), "/gone", Path::new("/definitely/not/here")).unwrap_err();
+        assert!(matches!(missing, ClientError::Local(_)), "{missing}");
+
+        let moved = tempfile::tempdir().unwrap();
+        fs::write(moved.path().join("song.als"), "x").unwrap();
+        let l = relink(cfg.path(), "/gone", moved.path()).unwrap();
+        assert_eq!(l.last_synced.as_deref(), Some("v1"));
+        assert_eq!(links::load(cfg.path()).unwrap().links[0].dir, l.dir);
     }
 
     #[test]

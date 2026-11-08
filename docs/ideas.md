@@ -77,5 +77,4 @@ Found by reading the code; the speed-ups below were not measured, so measure bef
 - Storage: refuse (not just warn) a local `stemma snapshot` that would pass the limit, behind a flag.
 * Plan screen: untick single files to leave them as they are (today a plan is applied whole).
 * A "clear recovery folder" button once its contents are pushed or no longer wanted.
-* Locate a folder that moved, from the sync overview.
 * Choose the line a folder follows when bringing a project in (it follows `main`).

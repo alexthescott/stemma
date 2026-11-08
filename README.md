@@ -293,6 +293,10 @@ stemma reconcile <folder> --take-theirs --yes
 
 While the node is unreachable the folder's changes are still listed, from a small cache of the last version's file list.
 
+If you move a followed folder, the overview shows it as "folder not found": open it and choose **locate folder** to point the link at
+its new place (everything the link remembered comes with it). If it was deleted, choose **stop following**; neither touches a file
+on this computer or anything on the node, and the project is offered again as "not following" to bring in to a new folder.
+
 ### Setup on macOS
 
 Client setup for a Mac that syncs folders to a Stemma server (for example a Mac Mini on the same network, port 9000).

@@ -178,6 +178,7 @@ function foldersWindow(ov, err, refresh) {
       }
       if (f.state === 'behind') return h('a', { class: 'button small', href: `#/plan?dir=${enc(f.dir)}` }, `bring in ${f.behind}`);
       if (f.state === 'diverged') return h('a', { class: 'button small primary', href: `#/folder?dir=${enc(f.dir)}` }, 'reconcile');
+      if (f.state === 'folder_missing') return h('a', { class: 'button small primary', href: `#/folder?dir=${enc(f.dir)}` }, 'locate or remove');
       return h('a', { class: 'button small', href: `#/folder?dir=${enc(f.dir)}` }, 'open');
     })();
     return h('tr', { class: f.state === 'diverged' ? 'ls-hot' : null },
@@ -313,6 +314,24 @@ function fileBrowser(dir, rows) {
   return [windowBox(`files that differ · ${rows.length}`, [filters, list]), previewSlot];
 }
 
+// What to do about the link itself: point it at where the folder went, or stop following. Neither
+// touches any file on this computer or anything on the node.
+function folderTools(dir, f, err) {
+  const stop = confirmButton('stop following', 'stop following this project? nothing on this computer or the node is deleted.', async () => {
+    try { await post('/api/local/unfollow', { dir }); location.hash = '#/'; } catch (e) { err.textContent = e.message; }
+  });
+  const missing = f.state === 'folder_missing';
+  const locate = h('button', { class: 'button primary', type: 'button', onclick: () => pickFolder(dir, (chosen) => act(locate, err, async () => {
+    const r = await post('/api/local/relink', { dir, new_dir: chosen });
+    location.hash = `#/folder?dir=${enc(r.dir)}`;
+  })) }, 'locate folder…');
+  return windowBox(missing ? 'moved or deleted?' : 'this link', [
+    h('p', { class: 'muted' }, missing
+      ? 'if you moved the folder, point this link at its new place. if it is gone for good, stop following; you can bring the project in again to a new folder.'
+      : 'stop following to forget this folder here. the files stay where they are.'),
+    h('div', { class: 'ls-row' }, missing ? locate : null, stop)]);
+}
+
 async function folderView(root, dir) {
   const f = await get(`/api/local/folder?dir=${enc(dir)}`);
   const err = h('p', { class: 'error' });
@@ -327,12 +346,15 @@ async function folderView(root, dir) {
   if (f.stash) root.append(stashWindow(dir, f, err, redo));
 
   const settled = nothingToCompare(f);
-  if (settled) { root.append(settled); return; }
+  if (settled) { root.append(settled, folderTools(dir, f, err)); return; }
 
   const [left, right] = [changesWindows(f), fileBrowser(dir, fileRows(f))];
-  root.append(
+  // Some states offer no action; `append(null)` would write the word "null" into the page.
+  root.append(...[
     h('div', { class: 'ls-cols' }, h('div', { class: 'ls-col' }, left), h('div', { class: 'ls-col wide' }, right)),
-    actionsWindow(dir, f, err, redo));
+    actionsWindow(dir, f, err, redo),
+    folderTools(dir, f, err),
+  ].filter(Boolean));
 }
 
 function actionsWindow(dir, f, err, redo) {

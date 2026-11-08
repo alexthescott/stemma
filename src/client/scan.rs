@@ -161,8 +161,13 @@ pub struct Cache {
     files: BTreeMap<String, CacheEntry>,
 }
 
+/// The hash cache's file in the config directory.
+pub(super) fn cache_name(id: &str) -> String {
+    format!("cache-{id}.json")
+}
+
 pub fn load_cache(dir: &Path, id: &str) -> Cache {
-    fs::read_to_string(dir.join(format!("cache-{id}.json")))
+    fs::read_to_string(dir.join(cache_name(id)))
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default()
@@ -170,7 +175,7 @@ pub fn load_cache(dir: &Path, id: &str) -> Cache {
 
 pub fn save_cache(dir: &Path, id: &str, cache: &Cache) -> ClientResult<()> {
     let text = serde_json::to_string(cache).map_err(|e| ClientError::Local(e.to_string()))?;
-    super::creds::write_private(dir, &format!("cache-{id}.json"), &text)
+    super::creds::write_private(dir, &cache_name(id), &text)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
