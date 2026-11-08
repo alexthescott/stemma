@@ -133,7 +133,8 @@ async function overviewView(root) {
   const chip = (n, text) => h('span', { class: 'sync-chip' }, h('strong', null, String(n)), ' ', text);
   const checkBtn = h('button', { class: 'button small', type: 'button', onclick: () => act(checkBtn, err, async () => { await post('/api/local/check'); refresh(); }) }, 'check now');
 
-  root.append(
+  // notFollowingWindow is null when every shared project is followed: filter it out, not "null".
+  root.append(...[
     h('div', { class: 'page-head' }, h('h1', null, 'sync'),
       h('span', { class: 'muted' }, `follows ${plural(ov.folders.length, 'project')} · checked ${ago(ov.checked_at)} · nothing moves until you press a button `, checkBtn)),
     err,
@@ -142,7 +143,8 @@ async function overviewView(root) {
       chip(count('diverged'), 'diverged'), chip(ov.folders.filter((f) => ['folder_missing', 'error', 'offline'].includes(f.state)).length, 'need a look'))),
     foldersWindow(ov, err, refresh),
     notFollowingWindow(ov),
-    computerWindow(ov));
+    computerWindow(ov),
+  ].filter(Boolean));
 }
 
 function foldersWindow(ov, err, refresh) {
