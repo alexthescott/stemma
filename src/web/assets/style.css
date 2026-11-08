@@ -794,3 +794,7 @@ dialog.editor-dialog { width: min(920px, 96vw); }
 .sync-legend dt { margin-top: 0.5rem; }
 .sync-legend dd { margin: 0.2rem 0 0 0; color: var(--mute); }
 .sync-peer + .sync-peer { margin-top: 1.25rem; border-top: 1px solid var(--rule); padding-top: 1rem; }
+
+/* ---- sync page (also the tray's sync page, src/tray/page.html) ---- */
+.sync-page { max-width: 760px; margin: 0 auto; padding: 0 var(--gutter) 3rem; }
+.sync-page .modes { display: flex; gap: .5rem; flex-wrap: wrap; }

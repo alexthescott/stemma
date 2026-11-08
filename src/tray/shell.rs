@@ -3,6 +3,7 @@
 //! URL, notifications and "Restart" differ (see the `os` module at the bottom).
 
 use super::model::{self, Dot};
+use super::page::{self, Page};
 use crate::client::status::Status;
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -15,6 +16,7 @@ const POLL: Duration = Duration::from_secs(60);
 const SYNC: &str = "sync-now";
 const REFRESH: &str = "refresh";
 const OPEN: &str = "open-web";
+const OPEN_PAGE: &str = "open-page";
 const RESTART: &str = "restart";
 const QUIT: &str = "quit";
 
@@ -81,6 +83,7 @@ fn menu_for(result: &Result<Status, String>) -> Result<Menu, tray_icon::menu::Er
     }
     menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&MenuItem::with_id(SYNC, "Sync now", true, None))?;
+    menu.append(&MenuItem::with_id(OPEN_PAGE, "Open sync page", true, None))?;
     menu.append(&MenuItem::with_id(OPEN, "Open web UI", true, None))?;
     menu.append(&MenuItem::with_id(REFRESH, "Refresh", true, None))?;
     menu.append(&MenuItem::with_id(RESTART, "Restart Stemma", true, None))?;
@@ -129,6 +132,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut tray: Option<TrayIcon> = None;
     let mut last: Option<Result<Status, String>> = None;
+    // The local sync page. If it can't start, the tray still works; the menu item says so.
+    let page: Option<std::sync::Arc<Page>> = match crate::client::creds::config_dir()
+        .map_err(|e| e.to_string())
+        .and_then(|dir| page::start(dir).map_err(|e| e.to_string()))
+    {
+        Ok(p) => Some(p),
+        Err(e) => {
+            eprintln!("stemma tray: the sync page could not start: {e}");
+            None
+        }
+    };
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
@@ -147,6 +161,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 os::first_run_hint();
             }
             Event::UserEvent(Msg::Status(r)) => {
+                if let Some(p) = &page {
+                    p.set_status(&r);
+                }
                 if let Some(t) = &tray {
                     show(t, &r);
                 }
@@ -177,6 +194,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         let _ = p.send_event(Msg::Restarted);
                     });
                 }
+                OPEN_PAGE => match &page {
+                    Some(p) => os::open_url(&p.url()),
+                    None => eprintln!("stemma tray: the sync page is not running"),
+                },
                 OPEN => {
                     let url = match &last {
                         Some(Ok(s)) => model::web_url(s),

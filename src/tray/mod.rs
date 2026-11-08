@@ -7,6 +7,9 @@
 #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 pub mod model;
 
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
+pub mod page;
+
 #[cfg(any(target_os = "macos", windows))]
 mod shell;
 

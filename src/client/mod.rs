@@ -2,6 +2,7 @@
 //! milestones) sync folders with it. Nothing here touches a local object store.
 
 pub mod creds;
+pub mod device;
 pub mod down;
 pub mod error;
 pub mod host;

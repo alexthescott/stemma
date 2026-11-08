@@ -526,6 +526,41 @@ Decisions (owner):
 
 Build order was J1, J2, J3, J4, J5, J6.
 
+## Part K: Sync page in the tray (owner-decided 2026-11-07, not started)
+
+Goal: clicking the tray opens a live page on this machine (`127.0.0.1`, random port, served by the
+tray process) that shows and drives sync for this device, Google Drive style. Each device declares
+its mode once, in the page:
+
+* **Folder mode:** the device syncs linked folders to one server with its own token (`link`,
+  `sync`, `watch`). It stores no history and has no node identity.
+* **Node mode:** the device runs its own store and `node.key`, pairs with peers, and pulls or
+  pushes whole projects (`peer add/allow/pull/push`). It can also run folder links to its own store.
+
+A device may hold both: node mode with folder links to itself.
+
+K1. **Mode and local page.** DONE (uncommitted). Mode in `device.toml` in the client config dir (`src/client/device.rs`,
+default folder). The tray serves the page on `127.0.0.1` on a random port (`src/tray/page.rs`, `page.html`, std
+only). Host check, CSP, and a per-run token on every change. Menu: "Open sync page" (kept "Open web UI").
+Refreshes every 3 s from the tray's own status poll. Not yet: a port file (one tray per user), SSE (polling used),
+peer views (K2).
+K2. **Live status.** DONE (uncommitted). `stemma peer status --json [peer]` (new). In node mode the page shows
+copies from peers with each line's state, cached 5 s per request. Folder states were already live (K1). Not yet:
+SSE (polling used); peer rows are read only; no per-line actions (K3). Needs `data_dir` in the tray's user
+config to read the node's store (otherwise the page shows the error).
+K3. **Actions.** "Sync now" and "Pull" / "Push" per folder or per project, run as separate processes.
+Push and pull show a preview first, as J4 does. Every state-changing endpoint carries the CSRF check.
+K4. **Drag to link.** Drop a folder on the page to link it to a project. A project pulled from a peer
+but not linked here shows "Link to folder…".
+K5. **Differences and branches.** Per project: local, server or peer, shown side by side. Diverged
+lines show timestamps and authors. Each file has a preview (waveform and audio, image thumbnail, text
+diff). Pick a side per file or keep both, then snapshot and push or keep it local. Reuses the merge
+engine (M14, F4); new work is the UI and per-file choices.
+K6. **Docs and tests.** Test the mode and state logic and the endpoints like the existing status tests.
+Headless-browser check (`tools/ui_check.mjs`) and screenshots per the README rule.
+
+Timestamped comments on audio are dropped for now (owner, 2026-11-07). Snapshot notes stay (Part G).
+
 ## Verification
 - Per milestone: `cargo fmt --check && cargo clippy -- -D warnings && cargo test`.
 - After M5: scripted CLI e2e (init → snapshot → fork → checkout → `diff -r`).

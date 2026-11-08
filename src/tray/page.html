@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stemma sync</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <span class="brand">stemma</span>
+  <nav aria-label="Main">
+    <span class="toplink" aria-current="page">sync</span>
+  </nav>
+  <span class="spacer"></span>
+  <a class="toplink" id="openweb" href="#" hidden>open the web app</a>
+</header>
+<main class="sync-page">
+  <div class="page-head">
+    <h1>sync</h1>
+    <span class="muted" id="host">checking this computer…</span>
+  </div>
+
+  <section class="win" aria-labelledby="mode-h">
+    <div class="titlebar"><span class="title"><span class="tick" aria-hidden="true">┤ </span><span id="mode-h">this computer</span><span class="tick" aria-hidden="true"> ├</span></span></div>
+    <div class="win-body">
+      <div class="modes" role="group" aria-label="Mode">
+        <button class="button small" type="button" data-mode="folder" aria-pressed="false">folder sync</button>
+        <button class="button small" type="button" data-mode="node" aria-pressed="false">node</button>
+      </div>
+      <p class="muted" id="mode-hint"></p>
+      <p class="error" id="mode-error" hidden></p>
+    </div>
+  </section>
+
+  <section class="win" id="peers-section" aria-labelledby="peers-h" hidden>
+    <div class="titlebar"><span class="title"><span class="tick" aria-hidden="true">┤ </span><span id="peers-h">copies from nodes</span><span class="tick" aria-hidden="true"> ├</span></span></div>
+    <div class="win-body" id="peers"><p class="muted">loading…</p></div>
+  </section>
+
+  <section class="win" aria-labelledby="folders-h">
+    <div class="titlebar"><span class="title"><span class="tick" aria-hidden="true">┤ </span><span id="folders-h">linked folders</span><span class="tick" aria-hidden="true"> ├</span></span></div>
+    <div class="win-body" id="folders"><p class="muted">loading…</p></div>
+  </section>
+
+  <p class="muted" id="live" aria-live="polite"></p>
+</main>
+<script>
+"use strict";
+const TOKEN = "__STEMMA_TOKEN__";
+
+const MODE_HINT = {
+  folder: "folder sync: linked folders are sent to your server and brought down from it. this computer keeps no history of its own.",
+  node: "node: this computer keeps its own copy of projects and pairs with other nodes to pull and push them."
+};
+
+// Same state names and colours as the web app's sync page (src/web/assets/sync.js).
+const FOLDER_STATE = {
+  synced: ["in_sync", "up to date"],
+  pending: ["ahead", "local changes to send"],
+  behind: ["fast_forward", "newer on the server"],
+  diverged: ["diverged", "both sides changed"],
+  offline: ["in_sync", "server unreachable"],
+  never_synced: ["in_sync", "not synced yet"],
+  folder_missing: ["diverged", "folder is missing"],
+  error: ["diverged", "needs a look"]
+};
+const PEER_STATE = {
+  in_sync: ["in_sync", "in sync"],
+  fast_forward: ["fast_forward", "pull available"],
+  ahead: ["ahead", "push available"],
+  diverged: ["diverged", "diverged"],
+  new: ["new", "new from peer"]
+};
+
+function ago(secs) {
+  if (secs == null) return "";
+  if (secs < 60) return "just now";
+  if (secs < 3600) return Math.floor(secs / 60) + " min ago";
+  if (secs < 86400) return Math.floor(secs / 3600) + " h ago";
+  return Math.floor(secs / 86400) + " d ago";
+}
+
+function el(tag, attrs, text) {
+  const n = document.createElement(tag);
+  if (attrs) for (const k in attrs) n.setAttribute(k, attrs[k]);
+  if (text != null) n.textContent = text;
+  return n;
+}
+
+function stateChip(map, key, fallback) {
+  const [cls, label] = map[key] || [null, fallback || key];
+  return el("span", { class: "sync-state" + (cls ? " sync-" + cls : "") }, label);
+}
+
+function table(head, rows) {
+  const wrap = el("div", { class: "sync-table-wrap" });
+  const t = el("table", { class: "sync-table" });
+  const tr = el("tr");
+  for (const c of head) tr.append(el("th", { scope: "col" }, c));
+  t.append(el("thead"), el("tbody"));
+  t.querySelector("thead").append(tr);
+  for (const cells of rows) {
+    const row = el("tr");
+    for (const c of cells) {
+      const td = el("td");
+      if (c instanceof Node) td.append(c); else td.textContent = c;
+      row.append(td);
+    }
+    t.querySelector("tbody").append(row);
+  }
+  wrap.append(t);
+  return wrap;
+}
+
+function renderFolders(status) {
+  const box = document.getElementById("folders");
+  box.replaceChildren();
+  const folders = (status && status.folders) || [];
+  if (!folders.length) {
+    box.append(el("p", { class: "muted" }, "no folders linked on this computer yet. use `stemma link <project> --dir <folder>`."));
+    return;
+  }
+  box.append(table(["project", "folder", "server", "state", "last synced"], folders.map((f) => [
+    el("code", null, f.project),
+    f.dir,
+    [f.server, f.line].filter(Boolean).join(" · "),
+    stateChip(FOLDER_STATE, f.state),
+    f.age_secs != null ? ago(f.age_secs) : (f.detail || "")
+  ])));
+}
+
+function renderPeers(peers) {
+  const section = document.getElementById("peers-section");
+  const box = document.getElementById("peers");
+  section.hidden = !peers;
+  if (!peers) return;
+  box.replaceChildren();
+  if (peers.error) {
+    box.append(el("p", { class: "error" }, "could not read copies: " + peers.error));
+    return;
+  }
+  if (!peers.length) {
+    box.append(el("p", { class: "muted" }, "nothing copied from a node yet. pull with: stemma peer pull <peer>"));
+    return;
+  }
+  box.append(table(["project", "line", "from", "state"], peers.map((p) => [
+    el("code", null, p.project),
+    p.local_line || p.remote_line || "",
+    (p.peer || "a node") + (p.mirror ? " · " + p.mirror : ""),
+    stateChip(PEER_STATE, p.state)
+  ])));
+}
+
+function renderHost(status, webUrl) {
+  document.getElementById("host").textContent = (status && status.host && status.host.message) || "this computer";
+  const link = document.getElementById("openweb");
+  if (webUrl) {
+    link.href = webUrl;
+    link.hidden = false;
+  } else {
+    link.hidden = true;
+  }
+}
+
+function renderMode(mode) {
+  for (const b of document.querySelectorAll("[data-mode]")) {
+    b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
+  }
+  document.getElementById("mode-hint").textContent = MODE_HINT[mode] || "";
+}
+
+let lastMode = null;
+async function poll() {
+  try {
+    const r = await fetch("/api/state", { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const s = await r.json();
+    lastMode = s.mode;
+    renderMode(s.mode);
+    renderPeers(s.mode === "node" ? s.peers || { error: "no data" } : null);
+    if (s.status) {
+      renderHost(s.status, s.status.host && s.status.host.web_url);
+      renderFolders(s.status);
+    } else {
+      renderHost(null, null);
+      document.getElementById("host").textContent = s.error || "checking this computer…";
+      document.getElementById("folders").replaceChildren(el("p", { class: "muted" }, s.error || "checking…"));
+    }
+    document.getElementById("live").textContent = "updated " + new Date().toLocaleTimeString();
+  } catch (e) {
+    document.getElementById("live").textContent = "lost contact with the tray (" + e.message + "). reopen it from the menu.";
+  }
+}
+
+async function setMode(mode) {
+  const err = document.getElementById("mode-error");
+  err.hidden = true;
+  const buttons = document.querySelectorAll("[data-mode]");
+  buttons.forEach((b) => (b.disabled = true));
+  try {
+    const r = await fetch("/api/mode", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Stemma-Token": TOKEN },
+      body: JSON.stringify({ mode })
+    });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    await poll();
+  } catch (e) {
+    err.textContent = "could not change the mode: " + e.message;
+    err.hidden = false;
+  } finally {
+    buttons.forEach((b) => (b.disabled = false));
+  }
+}
+
+for (const b of document.querySelectorAll("[data-mode]")) {
+  b.addEventListener("click", () => {
+    if (b.dataset.mode !== lastMode) setMode(b.dataset.mode);
+  });
+}
+
+poll();
+setInterval(poll, 3000);
+</script>
+</body>
+</html>
