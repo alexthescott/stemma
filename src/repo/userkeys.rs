@@ -1,0 +1,225 @@
+//! Per-user signing keys in the repository. The key lifecycle follows the password: a key is
+//! sealed under it, so changing the password re-seals the same key, and an admin reset (no old
+//! password to open it with) retires the old key and makes a new one. See `peer::userkey` for
+//! the cryptography and `docs/sync-model.md` for the rules.
+#![allow(dead_code)] // the server and CLI calls for these land in the next step
+
+use super::{sigs, Repo, RepoError, Result};
+use crate::model::Hash;
+use crate::peer::userkey::{attest, verify_attestation, UserKey};
+use rusqlite::{params, OptionalExtension};
+
+impl Repo {
+    /// The public key of `name`, or `None` if the account has no key yet (accounts made before v23).
+    pub fn user_pubkey(&self, name: &str) -> Result<Option<String>> {
+        let row: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT user_pubkey FROM users WHERE name = ?1",
+                [name],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match row {
+            Some(k) => Ok(k),
+            None => Err(RepoError::NotFound(format!("user {name:?}"))),
+        }
+    }
+
+    /// Creates `name`'s key if it has none, sealed under `password`. Returns the public key.
+    pub fn ensure_user_key(&mut self, name: &str, password: &str) -> Result<String> {
+        if let Some(pk) = self.user_pubkey(name)? {
+            return Ok(pk);
+        }
+        let id = self.user_id(name)?;
+        self.make_user_key(id, password, None)
+    }
+
+    /// Changes the key's password. With `old_password` the same key is re-sealed under the new
+    /// one, so everything it signed stays attributable. Without it (an admin reset) the old key
+    /// is revoked and a new one is made. Returns the public key now in use.
+    pub fn rekey_user(
+        &mut self,
+        name: &str,
+        old_password: Option<&str>,
+        new_password: &str,
+    ) -> Result<String> {
+        let id = self.user_id(name)?;
+        let Some(current) = self.user_pubkey(name)? else {
+            return self.make_user_key(id, new_password, None);
+        };
+        if let Some(old) = old_password {
+            let key = self.open_stored(name, old)?;
+            let sealed = key
+                .seal(new_password)
+                .map_err(|e| RepoError::Invalid(e.to_string()))?;
+            self.conn.execute(
+                "UPDATE users SET key_sealed = ?1 WHERE id = ?2",
+                params![sealed, id],
+            )?;
+            return Ok(current);
+        }
+        self.make_user_key(id, new_password, Some(&current))
+    }
+
+    /// Opens `name`'s key with the password. Fails if the password is wrong.
+    pub fn unlock_user_key(&self, name: &str, password: &str) -> Result<UserKey> {
+        self.open_stored(name, password)
+    }
+
+    /// Whether `pubkey` is a live key that `node` attested to (not revoked, attestation verifies).
+    pub fn key_attested_by(&self, pubkey: &str, node: &str) -> Result<bool> {
+        let row: Option<(String, Option<i64>)> = self
+            .conn
+            .query_row(
+                "SELECT attest_sig, revoked_at FROM user_keys
+                 WHERE pubkey = ?1 AND node_pubkey = ?2",
+                params![pubkey, node],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        Ok(match row {
+            Some((sig, None)) => verify_attestation(node, pubkey, &sig).is_ok(),
+            _ => false,
+        })
+    }
+
+    /// Adds `key`'s signature to a snapshot made on this node. The key must be a live key of
+    /// this node; the snapshot must exist here.
+    pub fn sign_as_user(&mut self, snapshot: &Hash, key: &UserKey) -> Result<()> {
+        let pk = key.public_hex();
+        if !self.key_attested_by(&pk, &self.node.public_hex())? {
+            return Err(RepoError::Invalid(
+                "that signing key is not a live key of this node".into(),
+            ));
+        }
+        let exists: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM snapshots WHERE id = ?1)",
+            [snapshot.to_hex()],
+            |r| r.get(0),
+        )?;
+        if !exists {
+            return Err(RepoError::NotFound(format!("snapshot {snapshot}")));
+        }
+        let sig = key.sign_snapshot(&snapshot.to_hex());
+        let tx = self.conn.transaction()?;
+        sigs::insert_sig(&tx, &snapshot.to_hex(), &pk, &sig)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Records the owner's public key of a project (used for remote delete rights).
+    pub fn set_project_owner_key(&mut self, project: &str, owner_pubkey: &str) -> Result<()> {
+        let id = self.project_id(project)?;
+        self.conn.execute(
+            "UPDATE projects SET owner_key = ?1 WHERE id = ?2",
+            params![owner_pubkey, id],
+        )?;
+        Ok(())
+    }
+
+    /// May `requester` (a key, reached through node `via`) ask this node to remove `snapshot`
+    /// from its copy? Only the snapshot's uploader (a key that signed it) or the project's owner.
+    /// The requester's key must be a live key `via` attested.
+    pub fn may_delete_remotely(&self, requester: &str, via: &str, snapshot: &Hash) -> Result<bool> {
+        if !self.key_attested_by(requester, via)? {
+            return Ok(false);
+        }
+        let owner: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT p.owner_key FROM snapshots s JOIN projects p ON p.id = s.project_id
+                 WHERE s.id = ?1",
+                [snapshot.to_hex()],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        if owner.as_deref() == Some(requester) {
+            return Ok(true);
+        }
+        let uploaded: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM snapshot_sigs WHERE snapshot_id = ?1 AND signer = ?2)",
+            params![snapshot.to_hex(), requester],
+            |r| r.get(0),
+        )?;
+        Ok(uploaded)
+    }
+
+    fn user_id(&self, name: &str) -> Result<i64> {
+        self.conn
+            .query_row("SELECT id FROM users WHERE name = ?1", [name], |r| r.get(0))
+            .optional()?
+            .ok_or_else(|| RepoError::NotFound(format!("user {name:?}")))
+    }
+
+    /// Stores a fresh key sealed under `password`. A key it replaces is revoked, not deleted,
+    /// so signatures it made still show whose they were.
+    fn make_user_key(
+        &mut self,
+        user_id: i64,
+        password: &str,
+        replaces: Option<&str>,
+    ) -> Result<String> {
+        let key = UserKey::generate();
+        let public = key.public_hex();
+        let sealed = key
+            .seal(password)
+            .map_err(|e| RepoError::Invalid(e.to_string()))?;
+        let attestation = attest(&self.node, &public);
+        let node = self.node.public_hex();
+        let now = self.now() as i64;
+        let tx = self.conn.transaction()?;
+        if let Some(old) = replaces {
+            tx.execute(
+                "UPDATE user_keys SET revoked_at = ?1 WHERE pubkey = ?2",
+                params![now, old],
+            )?;
+        }
+        tx.execute(
+            "INSERT INTO user_keys (pubkey, node_pubkey, attest_sig, user_id, revoked_at)
+             VALUES (?1, ?2, ?3, ?4, NULL)",
+            params![public, node, attestation, user_id],
+        )?;
+        tx.execute(
+            "UPDATE users SET user_pubkey = ?1, key_sealed = ?2 WHERE id = ?3",
+            params![public, sealed, user_id],
+        )?;
+        tx.commit()?;
+        Ok(public)
+    }
+
+    fn open_stored(&self, name: &str, password: &str) -> Result<UserKey> {
+        let row: Option<(Option<String>, Option<String>)> = self
+            .conn
+            .query_row(
+                "SELECT user_pubkey, key_sealed FROM users WHERE name = ?1",
+                [name],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let (Some(pk), Some(sealed)) =
+            row.ok_or_else(|| RepoError::NotFound(format!("user {name:?}")))?
+        else {
+            return Err(RepoError::Invalid(format!(
+                "{name:?} has no signing key yet"
+            )));
+        };
+        UserKey::open(password, &sealed, &pk).map_err(|e| RepoError::Invalid(e.to_string()))
+    }
+}
+
+impl Repo {
+    /// Records a key of another node's user, with that node's attestation. Refused unless the
+    /// attestation verifies, so a key can't be added on a node's word alone.
+    pub fn import_user_key(&mut self, pubkey: &str, node: &str, attest_sig: &str) -> Result<()> {
+        verify_attestation(node, pubkey, attest_sig)
+            .map_err(|_| RepoError::Invalid("a user key's attestation does not verify".into()))?;
+        self.conn.execute(
+            "INSERT OR IGNORE INTO user_keys (pubkey, node_pubkey, attest_sig, user_id, revoked_at)
+             VALUES (?1, ?2, ?3, NULL, NULL)",
+            params![pubkey, node, attest_sig],
+        )?;
+        Ok(())
+    }
+}

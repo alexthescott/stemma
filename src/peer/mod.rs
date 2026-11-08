@@ -9,3 +9,4 @@ pub mod identity;
 pub mod pairing;
 pub mod pull;
 pub mod push;
+pub mod userkey;

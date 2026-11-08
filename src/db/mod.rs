@@ -322,6 +322,23 @@ CREATE TABLE user_avatars (
     updated_at INTEGER NOT NULL
 );
 "#,
+    // v23: per-user signing keys. Each account gets an ed25519 key whose secret is stored only
+    // sealed under the account's password (`key_sealed`). `user_keys` lists every public key
+    // this node knows, with this node's attestation that it belongs to this node. A snapshot can
+    // carry its maker's signature beside the node's (in `snapshot_sigs`). `projects.owner_key`
+    // is the owner's public key, so a remote delete can be checked against it.
+    r#"
+ALTER TABLE users ADD COLUMN user_pubkey TEXT;
+ALTER TABLE users ADD COLUMN key_sealed TEXT;
+CREATE TABLE user_keys (
+    pubkey     TEXT PRIMARY KEY,
+    node_pubkey TEXT NOT NULL,
+    attest_sig TEXT NOT NULL,
+    user_id    INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    revoked_at INTEGER
+);
+ALTER TABLE projects ADD COLUMN owner_key TEXT;
+"#,
 ];
 
 #[derive(Debug)]
