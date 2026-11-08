@@ -311,7 +311,11 @@ async fn healthz(State(state): State<AppState>) -> Response {
 /// Without a readable client config directory there is nothing to sync, so they are left out.
 fn local_routes() -> Router<AppState> {
     match crate::client::creds::config_dir() {
-        Ok(cfg) => local::routes(local::LocalState::new(cfg)),
+        Ok(cfg) => {
+            let state = local::LocalState::new(cfg);
+            state.start_looking();
+            local::routes(state)
+        }
         Err(_) => Router::new(),
     }
 }

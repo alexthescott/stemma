@@ -78,6 +78,16 @@ impl LocalState {
         }
     }
 
+    /// Looks at every folder now, and again every `CHECK_EVERY`, without anyone visiting the page.
+    /// Read-only: a look asks the node where its lines are and never changes a file.
+    pub fn start_looking(&self) {
+        let me = self.clone();
+        std::thread::spawn(move || loop {
+            me.look_in_background();
+            std::thread::sleep(CHECK_EVERY);
+        });
+    }
+
     /// Starts looking at every folder on another thread, unless a look is already running. For
     /// callers that want the answer on their next visit and must not wait for it now.
     fn look_in_background(&self) {
@@ -958,5 +968,26 @@ mod look_tests {
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(cfg.path().join("credentials.toml"), "").unwrap();
         assert!(!st.look_is_current());
+    }
+}
+
+#[cfg(test)]
+mod hourly_look_tests {
+    use super::*;
+
+    /// Without any visit to the page, a look still happens at startup: the first answer is ready
+    /// before anyone asks, so an open page never shows a look older than the last hour.
+    #[test]
+    fn a_look_happens_at_startup_without_a_visit() {
+        let d = tempfile::tempdir().unwrap();
+        let st = LocalState::new(d.path().to_path_buf());
+        st.start_looking();
+        for _ in 0..100 {
+            if st.latest().is_some() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        panic!("no look happened without a visit");
     }
 }

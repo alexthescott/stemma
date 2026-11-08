@@ -143,6 +143,7 @@ async fn no_theme() -> impl IntoResponse {
 
 pub fn router(cfg: PathBuf, token: String, port: u16) -> Router {
     let state = local::LocalState::new(cfg);
+    state.start_looking();
     let gate_state = Gate {
         token: Arc::new(token),
         port,
