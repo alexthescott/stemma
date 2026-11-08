@@ -542,34 +542,100 @@ async function watchJob(id, note) {
   }
 }
 
+// Compares a folder that is not followed yet with the node's line, and lets the person choose what
+// to keep where the two differ. Read-only until "bring in" is pressed.
+const COMPARE_LABEL = { same: 'same', node_only: 'node only', local_only: 'this folder only', differs: 'differs' };
+
+function comparePanel(server, project, dirInput) {
+  const box = h('div', { class: 'ls-compare' });
+  const choices = new Map();
+  let differing = [];
+  const run = async () => {
+    const dir = dirInput.value.trim();
+    choices.clear();
+    differing = [];
+    if (!dir) { box.replaceChildren(h('p', { class: 'muted' }, 'choose a folder to compare it with the node.')); return; }
+    box.replaceChildren(h('p', { class: 'muted' }, 'comparing…'));
+    try {
+      const c = await get(`/api/local/compare?server=${enc(server)}&project=${enc(project)}&dir=${enc(dir)}`);
+      const counts = { same: 0, node_only: 0, local_only: 0, differs: 0 };
+      for (const f of c.files) counts[f.status] += 1;
+      differing = c.files.filter((f) => f.status === 'differs').map((f) => f.path);
+      const chip = (n, text) => h('span', { class: 'sync-chip' }, h('strong', null, String(n)), ' ', text);
+      const rows = c.files.map((f) => {
+        const cell = f.status === 'differs'
+          ? h('select', { 'aria-label': `keep for ${f.path}`, onchange: (e) => choices.set(f.path, e.target.value) },
+            h('option', { value: '' }, 'choose…'),
+            h('option', { value: 'mine' }, 'keep this folder\u2019s'),
+            h('option', { value: 'theirs' }, 'take the node\u2019s'),
+            h('option', { value: 'both' }, 'keep both'))
+          : null;
+        return h('tr', null,
+          h('td', null, f.path),
+          h('td', null, h('span', { class: `sync-state ls-${f.status === 'same' ? 'synced' : f.status === 'differs' ? 'diverged' : 'pending'}` }, COMPARE_LABEL[f.status])),
+          h('td', null, cell));
+      });
+      box.replaceChildren(
+        h('div', { class: 'sync-summary' },
+          chip(counts.node_only, 'to come in'), chip(counts.local_only, 'only in this folder (kept, ready to push)'),
+          chip(counts.same, 'already the same'), chip(counts.differs, 'differ, choose')),
+        c.files.length ? h('div', { class: 'sync-table-wrap' }, h('table', { class: 'sync-table' },
+          h('thead', null, h('tr', null, ['file', 'compared', 'keep'].map((t) => h('th', null, t)))),
+          h('tbody', null, rows))) : h('p', { class: 'muted' }, 'nothing in this folder and nothing on the node.'));
+    } catch (e) {
+      box.replaceChildren(h('p', { class: 'error' }, e.message));
+    }
+  };
+  // The choices that the bring-in sends; null when a differing file still has no choice.
+  const settled = () => {
+    const out = {};
+    for (const path of differing) {
+      const v = choices.get(path);
+      if (!v) return null;
+      out[path] = v;
+    }
+    return out;
+  };
+  return { el: box, run, settled };
+}
+
 async function bringInWindow(ov, r, params, err) {
   const list = ov.not_following;
   if (!list.length) return windowBox('projects on the node', h('p', { class: 'muted' }, 'nothing else is shared with you.'));
   const inputs = new Map();
   const boxes = new Map();
   const status = new Map();
+  const panels = new Map();
   const rows = list.map((p) => {
     const box = h('input', { type: 'checkbox', id: `p-${p.project}`, 'aria-label': `bring in ${p.project}`, checked: params.get('project') === p.project ? true : null });
-    const dir = h('input', { type: 'text', value: p.suggested_dir, 'aria-label': `folder for ${p.project}` });
+    const dir = h('input', { type: 'text', value: p.suggested_dir, 'aria-label': `folder for ${p.project}`, onchange: () => panel.run() });
     const note = h('span', { class: 'muted' });
-    inputs.set(p.project, dir); boxes.set(p.project, box); status.set(p.project, note);
+    const panel = comparePanel(r.server, p.project, dir);
+    inputs.set(p.project, dir); boxes.set(p.project, box); status.set(p.project, note); panels.set(p.project, panel);
     return h('tr', null,
       h('td', null, box),
       h('td', null, h('label', { for: `p-${p.project}` }, h('strong', null, p.project))),
-      h('td', null, dir),
-      h('td', null, h('button', { class: 'button small', type: 'button', onclick: () => pickFolder(dir.value, (chosen) => { dir.value = chosen; }) }, 'choose…')),
-      h('td', null, note));
+      h('td', null, dir,
+        h('div', null, h('button', { class: 'button small', type: 'button', onclick: () => pickFolder(dir.value, (chosen) => { dir.value = chosen; panel.run(); }) }, 'choose…'), ' ',
+          h('button', { class: 'button small', type: 'button', onclick: () => panel.run() }, 'compare'))),
+      h('td', null, note),
+      h('td', null, h('div', null, panel.el)));
   });
+  // Projects are brought in with the table showing each; a project with no folder check yet is compared on open.
+  list.forEach((p) => panels.get(p.project).run());
   const go = h('button', { class: 'button primary', type: 'button', onclick: () => act(go, err, async () => {
     const picked = list.filter((p) => boxes.get(p.project).checked);
     if (!picked.length) { err.textContent = 'tick a project first'; return; }
+    const plans = picked.map((p) => ({ p, choices: panels.get(p.project).settled() }));
+    const unsettled = plans.find((x) => x.choices === null);
+    if (unsettled) { err.textContent = `choose what to keep for each differing file in ${unsettled.p.project}`; return; }
     let failed = false;
-    for (const p of picked) {
+    for (const { p, choices } of plans) {
       const note = status.get(p.project);
       note.className = 'muted';
       note.textContent = 'starting…';
       try {
-        const { job } = await post('/api/local/follow/start', { server: r.server, project: p.project, dir: inputs.get(p.project).value.trim() });
+        const { job } = await post('/api/local/follow/start', { server: r.server, project: p.project, dir: inputs.get(p.project).value.trim(), choices });
         await watchJob(job, note);
         note.textContent = 'done';
       } catch (e) { failed = true; note.textContent = e.message; note.className = 'error'; }
@@ -577,9 +643,9 @@ async function bringInWindow(ov, r, params, err) {
     if (!failed) location.hash = '#/folders';
   }) }, 'bring in selected');
   return windowBox(`projects on the node · ${list.length}`, [
-    h('p', { class: 'muted' }, 'folders must be new or empty. stemma never merges a bring-in into files it did not put there.'),
+    h('p', { class: 'muted' }, 'an empty folder downloads the project. a folder with files is compared first: files that differ need a choice, and files only in this folder stay here, ready to push.'),
     h('div', { class: 'sync-table-wrap' }, h('table', { class: 'sync-table' },
-      h('thead', null, h('tr', null, ['', 'project', 'local folder', '', ''].map((t) => h('th', null, t)))),
+      h('thead', null, h('tr', null, ['', 'project', 'local folder', '', 'comparison'].map((t) => h('th', null, t)))),
       h('tbody', null, rows))),
     h('div', { class: 'ls-row' }, go)]);
 }

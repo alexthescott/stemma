@@ -141,7 +141,7 @@ impl LocalState {
     }
 
     /// Starts bringing a project in on its own thread and returns the job's id.
-    fn start_follow(&self, b: FollowBody) -> u64 {
+    fn start_follow(&self, b: FollowBody, choices: BTreeMap<String, Choice>) -> u64 {
         let progress = Arc::new(Progress::default());
         let id = self.next_job.fetch_add(1, Ordering::Relaxed);
         {
@@ -174,6 +174,7 @@ impl LocalState {
                 &b.project,
                 Path::new(&b.dir),
                 &b.line,
+                &choices,
                 Some(progress),
             );
             let status = match result {
@@ -383,6 +384,54 @@ async fn get_folder(
     })
     .await?;
     Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+struct CompareQuery {
+    server: String,
+    project: String,
+    dir: String,
+    #[serde(default = "main_line")]
+    line: String,
+}
+
+/// Every file of a folder that is not followed yet, against a node line. Read-only.
+async fn get_compare(
+    Extension(st): Extension<LocalState>,
+    Query(q): Query<CompareQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let v = blocking(move || {
+        let c = flow::compare_new(st.cfg(), &q.server, &q.project, Path::new(&q.dir), &q.line)?;
+        Ok(comparison_json(&c))
+    })
+    .await?;
+    Ok(Json(v))
+}
+
+/// Each path once, with how the folder and the node have it: `same`, `node_only`, `local_only`
+/// or `differs` (a conflict that needs a choice).
+fn comparison_json(c: &flow::NewComparison) -> Value {
+    let theirs: BTreeMap<&str, &str> = c
+        .theirs
+        .iter()
+        .map(|e| (e.path.as_str(), e.hash.as_str()))
+        .collect();
+    let mut paths: std::collections::BTreeSet<&str> = theirs.keys().copied().collect();
+    paths.extend(c.local.keys().map(String::as_str));
+    let files: Vec<Value> = paths
+        .into_iter()
+        .map(|p| {
+            let (mine, node) = (c.local.get(p), theirs.get(p).copied());
+            let status = match (mine.map(String::as_str), node) {
+                (Some(a), Some(b)) if a == b => "same",
+                (Some(_), Some(_)) => "differs",
+                (None, Some(_)) => "node_only",
+                _ => "local_only",
+            };
+            json!({ "path": p, "status": status })
+        })
+        .collect();
+    json!({ "head": c.head, "files": files })
 }
 
 /// Brings changes into a folder: a preview unless `yes`. `op` is `flow::apply` or `flow::reapply`.
@@ -699,6 +748,9 @@ struct FollowBody {
     dir: String,
     #[serde(default = "main_line")]
     line: String,
+    /// Choices for files that differ, when the folder already has files (path to mine/theirs/both).
+    #[serde(default)]
+    choices: BTreeMap<String, String>,
 }
 
 fn main_line() -> String {
@@ -709,6 +761,7 @@ async fn post_follow(
     Extension(st): Extension<LocalState>,
     Json(b): Json<FollowBody>,
 ) -> Result<Json<Value>, ApiError> {
+    let choices = parse_choices(&b.choices)?;
     let link = blocking(move || {
         let l = flow::follow(
             st.cfg(),
@@ -716,6 +769,7 @@ async fn post_follow(
             &b.project,
             Path::new(&b.dir),
             &b.line,
+            &choices,
             None,
         )?;
         st.refresh();
@@ -730,7 +784,8 @@ async fn post_follow_start(
     Extension(st): Extension<LocalState>,
     Json(b): Json<FollowBody>,
 ) -> Result<Json<Value>, ApiError> {
-    let id = st.start_follow(b);
+    let choices = parse_choices(&b.choices)?;
+    let id = st.start_follow(b, choices);
     Ok(Json(json!({ "job": id })))
 }
 
@@ -840,6 +895,7 @@ where
         .route("/api/local/overview", get(get_overview))
         .route("/api/local/check", post(check_now))
         .route("/api/local/folder", get(get_folder))
+        .route("/api/local/compare", get(get_compare))
         .route("/api/local/project", get(get_project))
         .route("/api/local/apply", post(post_apply))
         .route("/api/local/push", post(post_push))

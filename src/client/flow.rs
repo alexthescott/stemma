@@ -585,13 +585,96 @@ pub fn relink(cfg: &Path, old_dir: &str, new_dir: &Path) -> ClientResult<Link> {
         .ok_or_else(|| ClientError::Local("the link was lost while saving".into()))
 }
 
-/// Starts following a project on the node in a new (empty or missing) folder, then brings it down.
+/// What a folder that is not followed yet has against a line on the node. Read-only.
+pub struct NewComparison {
+    /// The line's newest version on the node.
+    pub head: String,
+    pub theirs: Vec<Entry>,
+    /// This folder's files: path to hash. Empty when the folder does not exist yet.
+    pub local: BTreeMap<String, String>,
+}
+
+/// Compares a folder with a line on the node before following it. Changes nothing.
+pub fn compare_new(
+    cfg: &Path,
+    server: &str,
+    project: &str,
+    dir: &Path,
+    line: &str,
+) -> ClientResult<NewComparison> {
+    let server_url = super::parse_server_url(server)?;
+    let link = Link {
+        dir: dir.to_string_lossy().into_owned(),
+        server: server_url.base,
+        project: project.to_owned(),
+        line: line.to_owned(),
+        last_synced: None,
+        last_synced_at: None,
+    };
+    let (http, detail, _) = connect(&link, cfg)?;
+    let head = line_head(&detail, line)
+        .ok_or_else(|| ClientError::Refused(format!("the line {line:?} has no versions yet")))?;
+    let theirs = down::fetch_manifest(&http, project, &head)?;
+    let local = if dir.is_dir() {
+        scan_local(&link, cfg, Some(&detail["ignore"]))?.hashes
+    } else {
+        BTreeMap::new()
+    };
+    Ok(NewComparison {
+        head,
+        theirs,
+        local,
+    })
+}
+
+/// Brings the node's line into a folder that already has files, judged against nothing: files
+/// the node has and this folder lacks come in, identical files are simply matched, files only
+/// here stay as this folder's own work (ready to push), and files that differ need a choice in
+/// `choices`. Afterwards the folder counts as being at the node's version.
+fn adopt(link: &mut Link, cfg: &Path, choices: &BTreeMap<String, Choice>) -> ClientResult<()> {
+    let id = link_id(&link.dir);
+    let _lock = lock_link(cfg, &id)?;
+    let (http, detail, _) = connect(link, cfg)?;
+    let head = line_head(&detail, &link.line).ok_or_else(|| {
+        ClientError::Refused(format!("the line {:?} has no versions yet", link.line))
+    })?;
+    let theirs = down::fetch_manifest(&http, &link.project, &head)?;
+    let local = scan_local(link, cfg, Some(&detail["ignore"]))?.hashes;
+    let p = reconcile::plan(&[], &theirs, &local);
+    let (items, _open) = settle(&p, choices, "node", &local, &theirs, true)?;
+    let root = Path::new(&link.dir);
+    let trash = root.join(TRASH_DIR).join(stamp());
+    let src = HttpSource {
+        http: &http,
+        project: &link.project,
+    };
+    apply_plan(
+        &Target {
+            root,
+            local: &local,
+            base: &[],
+            snapshot: &head,
+            src: &src,
+            trash: &trash,
+            opts: &ApplyOptions::default(),
+        },
+        &items,
+    )?;
+    save_base_cache(cfg, &id, &head, &theirs);
+    link.last_synced = Some(head);
+    link.last_synced_at = Some(super::now_secs());
+    Ok(())
+}
+
+/// Starts following a project on the node in a folder, then brings it in. An empty or new folder
+/// is simply downloaded. A folder with files is reconciled with `choices` (see `compare_new`).
 pub fn follow(
     cfg: &Path,
     server: &str,
     project: &str,
     dir: &Path,
     line: &str,
+    choices: &BTreeMap<String, Choice>,
     progress: Option<std::sync::Arc<Progress>>,
 ) -> ClientResult<Link> {
     use super::links;
@@ -609,12 +692,6 @@ pub fn follow(
         .map_err(|e| ClientError::local(format!("cannot read {}", folder.display()), e))?
         .next()
         .is_some();
-    if nonempty {
-        return Err(ClientError::Refused(format!(
-            "{} is not empty. Choose an empty or new folder to bring a project into.",
-            folder.display()
-        )));
-    }
     let folder_str = folder
         .to_str()
         .ok_or_else(|| ClientError::Invalid("the folder's path is not valid UTF-8".into()))?
@@ -630,7 +707,12 @@ pub fn follow(
     let mut all = links::load(cfg)?;
     all.add(link.clone())?;
     links::save(cfg, &all)?;
-    match down::pull_with(&mut link, cfg, true, progress) {
+    let done = if nonempty {
+        adopt(&mut link, cfg, choices)
+    } else {
+        down::pull_with(&mut link, cfg, true, progress).map(|_| ())
+    };
+    match done {
         Ok(_) => {
             let mut all = links::load(cfg)?;
             if let Some(l) = all.links.iter_mut().find(|l| l.dir == link.dir) {

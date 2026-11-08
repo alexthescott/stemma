@@ -335,7 +335,8 @@ fn set_up_follow_diverge_reconcile_and_push_through_the_web_api() {
         "node"
     );
 
-    // Bring scotty in: an existing non-empty folder is refused, a new one works.
+    // Bring scotty in: a folder with files of its own is compared and reconciled first. Its own
+    // file (not on the node) stays where it is, ready to push.
     let laptop = w.tmp.path().join("SCOTTY_MUSIC");
     fs::create_dir_all(&laptop).unwrap();
     fs::write(laptop.join("mine.txt"), b"already here").unwrap();
@@ -343,21 +344,16 @@ fn set_up_follow_diverge_reconcile_and_push_through_the_web_api() {
         "/api/local/follow",
         json!({"server": w.node_url(), "project": "scotty", "dir": laptop.to_str().unwrap()}),
     );
-    assert_eq!(r.status, 409, "{}", r.body);
-    fs::remove_file(laptop.join("mine.txt")).unwrap();
-    let r = ui.post(
-        "/api/local/follow",
-        json!({"server": w.node_url(), "project": "scotty", "dir": laptop.to_str().unwrap()}),
-    );
     assert_eq!(r.status, 200, "{}", r.body);
     let dir = r.json()["dir"].as_str().unwrap().to_owned();
+    assert_eq!(fs::read(laptop.join("mine.txt")).unwrap(), b"already here");
     assert_eq!(fs::read(laptop.join("kick.wav")).unwrap(), b"kick-v1");
 
     // A project's own page can ask which folders here follow it, and the project list can peek at
     // the last look without waiting for one.
     let p = ui.get("/api/local/project?name=scotty").json();
     assert_eq!(p["folders"].as_array().unwrap().len(), 1, "{p}");
-    assert_eq!(p["folders"][0]["state"], "synced");
+    assert_eq!(p["folders"][0]["state"], "pending");
     assert_eq!(p["folders"][0]["dir"], json!(dir.clone()));
     assert_eq!(p["folders"][0]["line"], "main");
     assert_eq!(
@@ -369,7 +365,8 @@ fn set_up_follow_diverge_reconcile_and_push_through_the_web_api() {
     assert_eq!(peek["folders"][0]["project"], "scotty", "{peek}");
 
     let ov = ui.get("/api/local/overview").json();
-    assert_eq!(ov["folders"][0]["state"], "synced");
+    // Its own file is still here, so the folder has changes to push.
+    assert_eq!(ov["folders"][0]["state"], "pending");
     assert!(ov["not_following"]
         .as_array()
         .unwrap()
@@ -603,9 +600,9 @@ fn a_bring_in_that_cannot_start_reports_why_and_an_unknown_job_is_not_found() {
         .status,
         200
     );
+    // A folder path that is a file cannot be read, so the bring-in cannot start.
     let taken = w.tmp.path().join("taken");
-    fs::create_dir_all(&taken).unwrap();
-    fs::write(taken.join("mine.txt"), b"already here").unwrap();
+    fs::write(&taken, b"not a folder").unwrap();
     let id = ui
         .post(
             "/api/local/follow/start",
@@ -617,10 +614,9 @@ fn a_bring_in_that_cannot_start_reports_why_and_an_unknown_job_is_not_found() {
     let (job, _) = wait_for_job(ui, id);
     assert_eq!(job["status"], "failed", "{job}");
     assert!(
-        job["error"].as_str().unwrap().contains("not empty"),
+        job["error"].as_str().unwrap().contains("cannot read"),
         "{job}"
     );
-    assert_eq!(fs::read(taken.join("mine.txt")).unwrap(), b"already here");
     assert_eq!(ui.get("/api/local/job?id=99999").status, 404);
 }
 
@@ -824,4 +820,78 @@ fn a_configured_but_missing_store_still_refuses_to_serve() {
         None,
     );
     assert!(!out.status.success(), "{}", text(&out));
+}
+
+#[test]
+fn a_folder_with_files_is_compared_then_reconciled_before_it_is_followed() {
+    let w = world();
+    let ui = &w.ui;
+    assert_eq!(
+        ui.post(
+            "/api/local/connect",
+            json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
+        )
+        .status,
+        200
+    );
+    // This computer already has part of the project: one identical file, one that differs, one
+    // only here.
+    let dir = w.tmp.path().join("mac-copy");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("notes.md"), b"# notes\n").unwrap();
+    fs::write(dir.join("kick.wav"), b"kick-local").unwrap();
+    fs::write(dir.join("extra.wav"), b"only here").unwrap();
+    let d = enc(dir.to_str().unwrap());
+    let cmp = ui.get(&format!(
+        "/api/local/compare?server={}&project=scotty&dir={d}",
+        enc(&w.node_url())
+    ));
+    assert_eq!(cmp.status, 200, "{}", cmp.body);
+    let statuses: std::collections::BTreeMap<String, String> = cmp.json()["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            (
+                f["path"].as_str().unwrap().to_owned(),
+                f["status"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(statuses["song.als"], "node_only");
+    assert_eq!(statuses["notes.md"], "same");
+    assert_eq!(statuses["kick.wav"], "differs");
+    assert_eq!(statuses["extra.wav"], "local_only");
+    // Nothing moved yet.
+    assert_eq!(fs::read(dir.join("kick.wav")).unwrap(), b"kick-local");
+    assert!(!dir.join("song.als").exists());
+
+    // A conflict with no choice refuses to bring the project in.
+    let r = ui.post(
+        "/api/local/follow/start",
+        json!({"server": w.node_url(), "project": "scotty", "dir": dir.to_str().unwrap()}),
+    );
+    let (job, _) = wait_for_job(ui, r.json()["job"].as_u64().unwrap());
+    assert_eq!(job["status"], "failed", "{job}");
+    assert_eq!(fs::read(dir.join("kick.wav")).unwrap(), b"kick-local");
+
+    // Keeping mine for the conflict brings in the rest and keeps the folder's own files.
+    let r = ui.post(
+        "/api/local/follow/start",
+        json!({
+            "server": w.node_url(),
+            "project": "scotty",
+            "dir": dir.to_str().unwrap(),
+            "choices": {"kick.wav": "mine"}
+        }),
+    );
+    let (job, _) = wait_for_job(ui, r.json()["job"].as_u64().unwrap());
+    assert_eq!(job["status"], "done", "{job}");
+    assert_eq!(fs::read(dir.join("song.als")).unwrap(), b"v1");
+    assert_eq!(fs::read(dir.join("kick.wav")).unwrap(), b"kick-local");
+    assert_eq!(fs::read(dir.join("extra.wav")).unwrap(), b"only here");
+    // Folded in, the folder counts as the node's version: its own work is ready to push, not
+    // silently pushed.
+    let state = ui.get("/api/local/overview").json()["folders"][0]["state"].clone();
+    assert_eq!(state, "pending");
 }
