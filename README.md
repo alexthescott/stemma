@@ -244,18 +244,54 @@ stemma unlink MYMusic                                              # stop syncin
   swapped in one by one; it never overwrites or deletes anything that isn't exactly the version it last synced, and if it is
   interrupted, running it again finishes the job.
 
-### Automatic syncing (opt-in)
+### Keeping an eye on folders: `stemma watch`
 
 ```sh
-stemma watch                 # leave it running; Ctrl-C stops it
+stemma watch                 # look at every linked folder once an hour; Ctrl-C stops it
 stemma service install watch # start it at login (macOS launch agent / Windows scheduled task); `--print` shows it first
 ```
 
-Nothing is automatic unless you start `stemma watch`. It syncs a folder once it has been **quiet for 30 seconds**
-(`--quiet`), so a DAW that is still writing a bounce isn't sent half-finished. Each version it makes starts with `auto:`, and the
-web history folds runs of them into one "N automatic versions" row (the head of a line is never hidden). If the server or a
-drive is unavailable it retries with a growing delay. It uses the same safety checks as `stemma sync`; its refusals (such as
-a folder that lost most of its files) are logged and need a manual `stemma sync --force` to override.
+`stemma watch` only **looks**. It compares each folder with its node and prints a line when a folder's state is new or has
+changed ("changed here, not pushed", "diverged", "the node cannot be reached"). It never sends a version and never changes a
+file: pushing, bringing changes in and reconciling are things you do, in the web UI or with `stemma sync` and
+`stemma reconcile`.
+
+### Folders that drift apart: the sync screens and `stemma reconcile`
+
+A folder follows a line on a node. When the folder has changed **and** the node has moved on, it has *diverged*. This computer
+keeps no versions of its own (files-only mode), so what you changed is simply the folder as it is now; the node is the source of
+truth, and a folder only shows up in the node's history when you push it.
+
+The screens live at `/local.html` on any Stemma server, and on a computer with no store `stemma serve` serves just them
+(it needs no data directory; one that is configured but missing is still an error):
+
+```sh
+stemma serve --bind 127.0.0.1:9000   # no data dir configured: sync-only. Prints an address with an access token to open
+```
+
+They show which folders are followed and where each stands (in sync, changed here, node is ahead, diverged, node not reachable,
+folder not found), the projects the node shares that you are not following (nothing downloads until you bring one in), and a
+reconcile screen for a diverged folder: what changed here, what the node has, the files that differ with this folder's and the
+node's versions side by side, and four ways forward:
+
+* **bring in theirs and merge**: a three-way merge in the folder. Files only the node changed are brought in; files only you
+  changed are left alone; for a file both changed you choose mine, theirs or keep both. A plan lists every file operation first.
+  Anything it replaces that the node has never seen is kept in `.stemma-trash/` first.
+* **push mine alongside**: send the folder to the node on a line of its own; its `main` is not touched.
+* **stash my changes**: set your changed files aside, bring the folder to the node's newest version, reapply later.
+* **take theirs**: make the folder match the node. Your changes are pushed to their own line first, so nothing is lost.
+
+The same operations from the command line, as JSON (changing anything needs `--yes`; without it they preview):
+
+```sh
+stemma reconcile <folder>                                  # what changed here, what the node has, the plan
+stemma reconcile <folder> --apply --choose kick.wav=both --label sam   # preview the merge
+stemma reconcile <folder> --apply --choose kick.wav=both --label sam --yes
+stemma reconcile <folder> --stash          # then: --reapply --yes
+stemma reconcile <folder> --take-theirs --yes
+```
+
+While the node is unreachable the folder's changes are still listed, from a small cache of the last version's file list.
 
 ### Setup on macOS
 
@@ -265,7 +301,7 @@ Client setup for a Mac that syncs folders to a Stemma server (for example a Mac 
 2. **Build the client:** `cargo build --release`. The binary is `target/release/stemma`.
 3. **Sign in:** `stemma login http://<mac-mini-address>:9000 --user <name> --device "<this Mac>"` and enter the password. The token is stored in `~/.config/stemma/credentials.toml`. LAN names (`*.local`) and private IPs are allowed over plain `http://`.
 4. **Link and sync a folder:** `stemma link <project> --dir <folder> --create`, then `stemma sync`. Each Mac syncs to its own line; review and merge in the web UI.
-5. **Optional automatic sync:** `stemma watch`.
+5. **Open the sync screens:** `stemma serve --bind 127.0.0.1:9000` (on a computer with no store) and open the address it prints. Optionally `stemma watch` reports when a folder needs you.
 
 On the server Mac, start with `--allow-remote` and a non-loopback `--bind` (for example `--bind 0.0.0.0:9000 --allow-remote`), and run `caffeinate -s` to keep it awake.
 
@@ -316,12 +352,12 @@ Windows specifics:
 stemma status             # this computer's server and each linked folder; offline, read-only
 stemma status --remote    # also asks the server and scans folders: pending / behind / diverged / offline
 stemma status --json      # the same, for scripts
-stemma tray               # status icon (macOS menu bar, Windows notification area): green / amber / red / grey dot, a menu of folders, "Sync now"
+stemma tray               # status icon (macOS menu bar, Windows notification area): green / amber / red / grey dot, a menu of folders, "Open sync"
 stemma service install tray   # open the tray at login
 ```
 
-The tray only shows what `stemma status --json --remote` reports (checked every minute) and runs `stemma sync`
-for "Sync now". It notifies only for a conflict (changed here and on the server), an error, or a missing server
+The tray only shows what `stemma status --json --remote` reports (checked once an hour, or "Check now") and opens the sync
+screens; it never changes a folder. It notifies only for a conflict (changed here and on the server), an error, or a missing server
 drive. On Windows, notifications are ordinary Windows toasts, and Windows 11 first puts a new icon behind the ^
 in the taskbar (pin it under *Settings > Personalization > Taskbar > Other system tray icons*); Quit from its menu
 stays quit until the next log on. The tray is not available on Linux yet (`stemma status` is).

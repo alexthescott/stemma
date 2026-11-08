@@ -5,10 +5,16 @@ pub mod creds;
 pub mod device;
 pub mod down;
 pub mod error;
+pub mod flow;
 pub mod host;
 pub mod http;
 pub mod links;
+pub mod mergeapply;
+pub mod overview;
+pub mod reconcile;
 pub mod scan;
+pub mod scope;
+pub mod stash;
 pub mod status;
 pub mod sync;
 pub mod watch;
@@ -33,7 +39,7 @@ pub struct LoginRequest {
     pub insecure: bool,
 }
 
-fn now_secs() -> u64 {
+pub(crate) fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
@@ -95,29 +101,37 @@ fn pick_server(
     }
 }
 
-pub fn login(req: LoginRequest, dir: &Path) -> CliResult {
-    let server = parse_server_url(&req.url)?;
-    check_transport(&server, req.insecure)?;
+/// The result of a successful sign-in.
+pub struct SignedIn {
+    pub server: String,
+    pub user: String,
+    pub role: String,
+    pub device: String,
+    pub expires_at: u64,
+}
 
-    let user = match req.user {
-        Some(u) => u,
-        None => read_line_prompt("Name: ")?,
-    };
+/// Signs in with a known name and password and stores the device token. No prompts, so the
+/// command line and the local web UI share it.
+pub fn login_with(
+    url: &str,
+    user: &str,
+    password: &str,
+    device: Option<String>,
+    expires_days: Option<u64>,
+    insecure: bool,
+    dir: &Path,
+) -> Result<SignedIn, Box<dyn Error>> {
+    let server = parse_server_url(url)?;
+    check_transport(&server, insecure)?;
     if user.is_empty() {
         return Err("no name given".into());
     }
-    let password = if req.password_stdin {
-        crate::platform::read_stdin_line()?
-    } else {
-        rpassword::prompt_password(format!("Password for {user}: "))?
-    };
-
-    let device = req.device.unwrap_or_else(default_device_name);
+    let device = device.unwrap_or_else(default_device_name);
     let mut creds = creds::load(dir)?;
     let previous = creds.servers.get(&server.base).cloned();
 
     let mut body = json!({ "name": user, "password": password, "device": device });
-    if let Some(days) = req.expires_days {
+    if let Some(days) = expires_days {
         body["expires_days"] = json!(days);
     }
     let reply = Http::new(&server, None).post_json("/api/token-login", &body)?;
@@ -136,8 +150,7 @@ pub fn login(req: LoginRequest, dir: &Path) -> CliResult {
             .map(str::to_owned)
     };
     let token = field("token").ok_or("the server's reply had no token")?;
-    let who = field("user").unwrap_or(user);
-    let role = field("role").unwrap_or_default();
+    let who = field("user").unwrap_or_else(|| user.to_owned());
     let expires_at = reply
         .body
         .get("expires_at")
@@ -148,7 +161,7 @@ pub fn login(req: LoginRequest, dir: &Path) -> CliResult {
         server.base.clone(),
         creds::Entry {
             user: who.clone(),
-            token: token.clone(),
+            token,
             device: device.clone(),
             expires_at,
         },
@@ -159,16 +172,48 @@ pub fn login(req: LoginRequest, dir: &Path) -> CliResult {
     if let Some(old) = previous {
         let _ = Http::new(&server, Some(old.token)).delete("/api/tokens/current");
     }
+    Ok(SignedIn {
+        server: server.base,
+        user: who,
+        role: field("role").unwrap_or_default(),
+        device,
+        expires_at,
+    })
+}
 
-    let days = expires_at.saturating_sub(now_secs()) / 86_400;
+pub fn login(req: LoginRequest, dir: &Path) -> CliResult {
+    let user = match req.user {
+        Some(u) => u,
+        None => read_line_prompt("Name: ")?,
+    };
+    if user.is_empty() {
+        return Err("no name given".into());
+    }
+    let password = if req.password_stdin {
+        crate::platform::read_stdin_line()?
+    } else {
+        rpassword::prompt_password(format!("Password for {user}: "))?
+    };
+    let s = login_with(
+        &req.url,
+        &user,
+        &password,
+        req.device,
+        req.expires_days,
+        req.insecure,
+        dir,
+    )?;
+    let days = s.expires_at.saturating_sub(now_secs()) / 86_400;
     println!(
-        "Signed in to {} as {who}{} on \"{device}\". The token expires in about {days} days.",
-        server.base,
-        if role.is_empty() {
+        "Signed in to {} as {}{} on \"{}\". The token expires in about {days} days.",
+        s.server,
+        s.user,
+        if s.role.is_empty() {
             String::new()
         } else {
-            format!(" ({role})")
-        }
+            format!(" ({})", s.role)
+        },
+        s.device
     );
     Ok(())
 }
@@ -507,7 +552,6 @@ pub fn sync_links(
         let opts = sync::Options {
             force,
             quiet: false,
-            auto: false,
         };
         match sync::sync_once(&mut all.links[i], dir, &opts) {
             Ok(report) => {

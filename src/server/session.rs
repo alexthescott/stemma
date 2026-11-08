@@ -70,7 +70,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// Constant-time comparison (BLAKE3 hash equality is constant time).
-fn secrets_equal(a: &str, b: &str) -> bool {
+pub(super) fn secrets_equal(a: &str, b: &str) -> bool {
     blake3::hash(a.as_bytes()) == blake3::hash(b.as_bytes())
 }
 

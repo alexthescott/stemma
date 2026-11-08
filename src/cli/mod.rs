@@ -118,6 +118,43 @@ enum Command {
         #[arg(long, requires = "hard")]
         yes: bool,
     },
+    /// Look at, and reconcile, a linked folder that has drifted from its line: what changed
+    /// here, what the node has, and how to bring them together. Prints JSON. Changes nothing
+    /// unless one of the action flags is given, and those need --yes where they alter files.
+    Reconcile {
+        /// Folder path or project name of the link.
+        target: String,
+        /// Bring the node's newer version in without losing local changes (preview without --yes).
+        #[arg(long)]
+        apply: bool,
+        /// Set this folder's changes aside and bring it to the node's newest version.
+        #[arg(long, conflicts_with_all = ["apply", "reapply"])]
+        stash: bool,
+        /// Put a stash back on top of the folder (preview without --yes).
+        #[arg(long)]
+        reapply: bool,
+        /// Forget the waiting stash (the copies stay in `.stemma-trash/`).
+        #[arg(long)]
+        discard_stash: bool,
+        /// Make the folder match the node's newest version. Pushes local changes first.
+        #[arg(long)]
+        take_theirs: bool,
+        /// With --take-theirs: do not push local changes first (they stay in `.stemma-trash/`).
+        #[arg(long, requires = "take_theirs")]
+        no_push: bool,
+        /// Actually change the folder.
+        #[arg(long)]
+        yes: bool,
+        /// Name used for the node's file kept beside mine ("both"), e.g. `kick (sam).wav`.
+        #[arg(long, default_value = "theirs")]
+        label: String,
+        /// A choice for a conflicting file: `path=mine`, `path=theirs` or `path=both`. Repeatable.
+        #[arg(long = "choose")]
+        choices: Vec<String>,
+        /// Print JSON (this is the only format; the flag is accepted for scripts).
+        #[arg(long)]
+        json: bool,
+    },
     /// Permanently erase files or folders from every version of a project on the server.
     /// Shows what would happen unless --yes is given. Versions get new ids; other projects,
     /// peers and copies on other computers are not touched.
@@ -146,23 +183,24 @@ enum Command {
         remote: bool,
     },
     /// Show sync state as a tray icon (macOS menu bar, Windows notification area): a coloured dot and a menu of folders, with
-    /// "Sync now". It runs `stemma status --json --remote` every minute; no sync logic of its own.
+    /// "Open sync". It runs `stemma status --json --remote` once an hour; no sync logic of its own.
     Tray {
         /// Print a macOS launchd agent that opens the tray at login, then exit.
         #[arg(long)]
         print_launchd: bool,
     },
-    /// Keep linked folders synced automatically: a change is sent up once the folder has been
-    /// quiet for a while. Versions it makes are marked "auto:" and folded in the history.
+    /// Look at linked folders every so often and report the ones that need you (changed here,
+    /// the node moved on, or both). Read-only: it never sends or changes anything.
     Watch {
         /// Which link (folder path or project name); all of them if omitted.
         target: Option<String>,
-        /// Seconds without further edits before a change is synced.
-        #[arg(long, default_value_t = 30)]
-        quiet: u64,
-        /// Seconds between checks for changes.
-        #[arg(long, default_value_t = 5)]
-        interval: u64,
+        /// Seconds between looks (default: one hour).
+        #[arg(long)]
+        interval: Option<u64>,
+        /// Ignored. Watch used to send changes up after this many quiet seconds; it no longer
+        /// sends anything. Kept so services installed earlier keep starting.
+        #[arg(long, hide = true)]
+        quiet: Option<u64>,
         /// Print a macOS launchd agent that runs this at login, then exit.
         #[arg(long)]
         print_launchd: bool,
@@ -711,7 +749,44 @@ fn open_repo(root: &Path) -> Result<(DataDir, Repo), Box<dyn Error>> {
     Ok((dd, repo))
 }
 
+/// True when no data directory is configured anywhere (flag, environment or user config), so a
+/// plain `stemma serve` has no store to serve and runs sync-only. A directory that is configured
+/// but missing or uninitialized is not this case: that stays a clear error.
+fn no_store_configured(flag: &Option<PathBuf>) -> bool {
+    matches!(
+        resolve_data_dir(
+            flag.clone(),
+            std::env::var(DATA_DIR_ENV).ok(),
+            user_config_path().as_deref()
+        ),
+        Err(crate::repo::DataDirError::NoDataDir)
+    )
+}
+
+/// `stemma serve` with no store: the sync screens and local API for this computer's folders.
+fn serve_client_mode(args: ServeArgs) -> CliResult {
+    if !args.bind.ip().is_loopback() {
+        return Err(format!(
+            "{} is not a loopback address. Without a store on this computer, the sync screens are \
+             only served to this computer.",
+            args.bind
+        )
+        .into());
+    }
+    let cfg = crate::client::creds::config_dir()?;
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(crate::server::client_mode::serve(cfg, args.bind))
+}
+
 fn run_with(cli: Cli) -> CliResult {
+    if matches!(cli.command, Command::Serve(_)) && no_store_configured(&cli.data_dir) {
+        let Command::Serve(args) = cli.command else {
+            unreachable!("checked above")
+        };
+        return serve_client_mode(args);
+    }
     // Client commands talk to a server over HTTP and never need a local data directory.
     match cli.command {
         command @ (Command::Login { .. }
@@ -722,6 +797,7 @@ fn run_with(cli: Cli) -> CliResult {
         | Command::Links
         | Command::Unlink { .. }
         | Command::Sync { .. }
+        | Command::Reconcile { .. }
         | Command::Purge { .. }
         | Command::Watch { .. }
         | Command::Status { .. }
@@ -825,6 +901,35 @@ fn client_command(command: Command, data_dir: Option<PathBuf>) -> CliResult {
             hard,
             yes,
         } => client::sync_links(target.as_deref(), force, down, hard, yes, &cfg),
+        Command::Reconcile {
+            target,
+            apply,
+            stash,
+            reapply,
+            discard_stash,
+            take_theirs,
+            no_push,
+            yes,
+            label,
+            choices,
+            json: _,
+        } => client::flow::cli(
+            client::flow::CliRequest {
+                target,
+                action: reconcile_action(
+                    apply,
+                    stash,
+                    reapply,
+                    discard_stash,
+                    take_theirs,
+                    no_push,
+                ),
+                yes,
+                label,
+                choices,
+            },
+            &cfg,
+        ),
         Command::Purge {
             project,
             paths,
@@ -832,19 +937,45 @@ fn client_command(command: Command, data_dir: Option<PathBuf>) -> CliResult {
             server,
         } => client::purge_history(&project, &paths, yes, server.as_deref(), &cfg),
         Command::Watch {
-            target,
-            quiet,
-            interval,
-            ..
+            target, interval, ..
         } => {
             let watch_cfg = client::watch::Config {
-                interval: Duration::from_secs(interval.max(1)),
-                quiet: Duration::from_secs(quiet),
-                ..Default::default()
+                interval: interval.map_or(client::watch::DEFAULT_INTERVAL, |s| {
+                    Duration::from_secs(s.max(1))
+                }),
             };
             client::watch::watch(target.as_deref(), &watch_cfg, &cfg)
         }
         _ => unreachable!("run_with sends only client commands here"),
+    }
+}
+
+/// The one action the `reconcile` flags ask for. The first flag set wins, in the order a person
+/// would reach for them: set changes aside, put them back, forget them, take the node's, bring
+/// the node's in; with none it only looks.
+fn reconcile_action(
+    apply: bool,
+    stash: bool,
+    reapply: bool,
+    discard_stash: bool,
+    take_theirs: bool,
+    no_push: bool,
+) -> crate::client::flow::Action {
+    use crate::client::flow::Action;
+    if stash {
+        Action::Stash
+    } else if reapply {
+        Action::Reapply
+    } else if discard_stash {
+        Action::DiscardStash
+    } else if take_theirs {
+        Action::TakeTheirs {
+            push_first: !no_push,
+        }
+    } else if apply {
+        Action::Apply
+    } else {
+        Action::Inspect
     }
 }
 
@@ -872,6 +1003,7 @@ fn store_command(command: Command, root: &Path) -> CliResult {
         | Command::Links
         | Command::Unlink { .. }
         | Command::Sync { .. }
+        | Command::Reconcile { .. }
         | Command::Purge { .. }
         | Command::Watch { .. }
         | Command::Status { .. }

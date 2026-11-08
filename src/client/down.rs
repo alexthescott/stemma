@@ -40,7 +40,7 @@ use std::time::{Duration, SystemTime};
 
 const DOWNLOAD_ATTEMPTS: u32 = 3;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub path: String,
     pub size: u64,
@@ -84,7 +84,7 @@ impl From<DownError> for ClientError {
     }
 }
 
-fn failed(what: &str, e: impl fmt::Display) -> DownError {
+pub(super) fn failed(what: &str, e: impl fmt::Display) -> DownError {
     DownError::Failed(format!("{what}: {e}"))
 }
 
@@ -110,7 +110,7 @@ pub fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, DownError> {
     })
 }
 
-fn temp_path(dest: &Path, e: &Entry) -> PathBuf {
+pub(super) fn temp_path(dest: &Path, e: &Entry) -> PathBuf {
     let path_id = &blake3::hash(e.path.as_bytes()).to_hex()[..8];
     let name = format!(
         "{path_id}-{}.stemma-part.tmp",
@@ -120,7 +120,7 @@ fn temp_path(dest: &Path, e: &Entry) -> PathBuf {
 }
 
 /// `None` if the file does not exist.
-fn current_hash(p: &Path) -> Result<Option<String>, DownError> {
+pub(super) fn current_hash(p: &Path) -> Result<Option<String>, DownError> {
     match fs::symlink_metadata(p) {
         Ok(m) if m.is_file() => scan::hash_file(p).map(Some).map_err(|e| {
             failed(
@@ -138,15 +138,15 @@ fn current_hash(p: &Path) -> Result<Option<String>, DownError> {
 }
 
 #[cfg(unix)]
-fn sync_dir(dir: &Path) {
+pub(super) fn sync_dir(dir: &Path) {
     if let Ok(f) = File::open(dir) {
         let _ = f.sync_all();
     }
 }
 #[cfg(not(unix))]
-fn sync_dir(_dir: &Path) {}
+pub(super) fn sync_dir(_dir: &Path) {}
 
-fn prune_empty_parents(root: &Path, file: &Path) {
+pub(super) fn prune_empty_parents(root: &Path, file: &Path) {
     let mut dir = file.parent();
     while let Some(d) = dir {
         if d == root || !d.starts_with(root) || fs::remove_dir(d).is_err() {
@@ -238,7 +238,12 @@ fn check_state(
     Ok(())
 }
 
-fn download(src: &dyn Source, snapshot: &str, e: &Entry, tmp: &Path) -> Result<(), DownError> {
+pub(super) fn download(
+    src: &dyn Source,
+    snapshot: &str,
+    e: &Entry,
+    tmp: &Path,
+) -> Result<(), DownError> {
     let mut last = String::new();
     for attempt in 0..DOWNLOAD_ATTEMPTS {
         if attempt > 0 {
@@ -302,7 +307,7 @@ fn download(src: &dyn Source, snapshot: &str, e: &Entry, tmp: &Path) -> Result<(
 
 /// The error for a file that could not be replaced or removed. On Windows a file open in another
 /// program (a DAW playing it, say) cannot be; that gets its own message, after a few retries.
-fn in_use_or_failed(verb: &str, dest: &Path, x: std::io::Error) -> DownError {
+pub(super) fn in_use_or_failed(verb: &str, dest: &Path, x: std::io::Error) -> DownError {
     if crate::platform::is_in_use(&x) {
         DownError::Failed(format!(
             "cannot {verb} {}: it is open in another program (a DAW or media player?). Close it \
@@ -315,7 +320,7 @@ fn in_use_or_failed(verb: &str, dest: &Path, x: std::io::Error) -> DownError {
 }
 
 /// Creates `dest` from `tmp` without ever replacing something that is already there.
-fn install_new(tmp: &Path, dest: &Path) -> Result<(), DownError> {
+pub(super) fn install_new(tmp: &Path, dest: &Path) -> Result<(), DownError> {
     match fs::hard_link(tmp, dest) {
         Ok(()) => {
             let _ = fs::remove_file(tmp);
@@ -500,9 +505,9 @@ fn read_journal(cfg: &Path, id: &str) -> Option<Journal> {
         .and_then(|t| serde_json::from_str(&t).ok())
 }
 
-struct HttpSource<'a> {
-    http: &'a Http,
-    project: &'a str,
+pub(super) struct HttpSource<'a> {
+    pub(super) http: &'a Http,
+    pub(super) project: &'a str,
 }
 
 impl Source for HttpSource<'_> {
@@ -772,7 +777,7 @@ pub fn plan_mirror(
 }
 
 /// Moves `from` (a file in `root`) to `trash/<rel>`, never replacing anything already there.
-fn move_to_trash(trash: &Path, rel: &str, from: &Path) -> Result<(), DownError> {
+pub(super) fn move_to_trash(trash: &Path, rel: &str, from: &Path) -> Result<(), DownError> {
     let mut to = safe_join(trash, rel)?;
     if let Some(parent) = to.parent() {
         fs::create_dir_all(parent)
@@ -899,7 +904,7 @@ pub struct MirrorReport {
 }
 
 /// `YYYYMMDD-HHMMSS` in UTC, for naming a trash folder.
-fn utc_stamp(secs: u64) -> String {
+pub(super) fn utc_stamp(secs: u64) -> String {
     let days = (secs / 86_400) as i64;
     let rem = secs % 86_400;
     let z = days + 719_468;

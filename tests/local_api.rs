@@ -1,0 +1,517 @@
+//! End to end: a computer with no store runs `stemma serve` in client mode and its web UI's API
+//! (`/api/local/*`) signs in to a real node, follows a project, and reconciles a diverged folder.
+
+mod common;
+use common::*;
+use serde_json::{json, Value};
+use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+struct ClientServer {
+    child: Child,
+    port: u16,
+    token: String,
+}
+
+impl Drop for ClientServer {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// `stemma serve` with no data directory configured anywhere (HOME is a temp dir, so no user
+/// config file is found either).
+fn start_client_mode(client_dir: &Path, home: &Path) -> ClientServer {
+    let port = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let child = Command::new(BIN)
+        .args(["serve", "--bind"])
+        .arg(format!("127.0.0.1:{port}"))
+        .env("STEMMA_CLIENT_DIR", client_dir)
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env_remove("APPDATA")
+        .env_remove("STEMMA_DATA_DIR")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let token_file = client_dir.join("local-token");
+    loop {
+        if TcpStream::connect(("127.0.0.1", port)).is_ok() && token_file.exists() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "client mode did not start");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let token = fs::read_to_string(&token_file).unwrap().trim().to_owned();
+    ClientServer { child, port, token }
+}
+
+struct Reply {
+    status: u16,
+    body: String,
+    headers: String,
+}
+
+impl Reply {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or_else(|e| panic!("not json ({e}): {}", self.body))
+    }
+}
+
+/// A small HTTP/1.1 client with a body, so the test does not use the code it is testing.
+fn http(
+    port: u16,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: Option<&Value>,
+) -> Reply {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let payload = body.map(|b| b.to_string()).unwrap_or_default();
+    let host = headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("host"))
+        .map_or_else(|| format!("127.0.0.1:{port}"), |(_, v)| (*v).to_owned());
+    let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
+    for (k, v) in headers
+        .iter()
+        .filter(|(k, _)| !k.eq_ignore_ascii_case("host"))
+    {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    if body.is_some() {
+        req.push_str(&format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            payload.len()
+        ));
+    }
+    req.push_str("\r\n");
+    req.push_str(&payload);
+    s.write_all(req.as_bytes()).unwrap();
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).unwrap();
+    let text = String::from_utf8_lossy(&raw).into_owned();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+    let body = if head
+        .to_ascii_lowercase()
+        .contains("transfer-encoding: chunked")
+    {
+        unchunk(body)
+    } else {
+        body.to_owned()
+    };
+    Reply {
+        status,
+        body,
+        headers: head.to_owned(),
+    }
+}
+
+/// Decodes a chunked body: `<hex size>\r\n<bytes>\r\n` repeated, ending with a zero size.
+fn unchunk(mut rest: &str) -> String {
+    let mut out = String::new();
+    while let Some((size, after)) = rest.split_once("\r\n") {
+        let n = usize::from_str_radix(size.trim(), 16).unwrap_or(0);
+        if n == 0 || after.len() < n {
+            break;
+        }
+        out.push_str(&after[..n]);
+        rest = after[n..].trim_start_matches("\r\n");
+    }
+    out
+}
+
+impl ClientServer {
+    fn cookie(&self) -> String {
+        format!("stemma_local={}", self.token)
+    }
+    fn get(&self, path: &str) -> Reply {
+        http(self.port, "GET", path, &[("Cookie", &self.cookie())], None)
+    }
+    fn post(&self, path: &str, body: Value) -> Reply {
+        http(
+            self.port,
+            "POST",
+            path,
+            &[
+                ("Cookie", &self.cookie()),
+                ("X-Stemma-Local", "1"),
+                ("Origin", &format!("http://127.0.0.1:{}", self.port)),
+            ],
+            Some(&body),
+        )
+    }
+}
+
+fn enc(s: &str) -> String {
+    s.replace('%', "%25")
+        .replace(' ', "%20")
+        .replace('&', "%26")
+        .replace('#', "%23")
+}
+
+struct World {
+    tmp: tempfile::TempDir,
+    client_dir: PathBuf,
+    node: Server,
+    ui: ClientServer,
+}
+
+impl World {
+    fn node_url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.node.port)
+    }
+    fn store(&self, args: &[&str]) {
+        let store = self.tmp.path().join("store");
+        let mut full = vec!["--data-dir", store.to_str().unwrap()];
+        full.extend_from_slice(args);
+        let out = run(&full, &self.client_dir, None);
+        assert!(out.status.success(), "{args:?}: {}", text(&out));
+    }
+    /// Saves `files` as the newest version of the project's main line on the node.
+    fn node_save(&self, files: &[(&str, &[u8])], message: &str) {
+        let dir = self.tmp.path().join(format!("seed-{message}"));
+        for (rel, data) in files {
+            let p = dir.join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, data).unwrap();
+        }
+        self.store(&[
+            "snapshot",
+            "scotty",
+            "--dir",
+            dir.to_str().unwrap(),
+            "-m",
+            message,
+        ]);
+    }
+}
+
+fn world() -> World {
+    let (tmp, client_dir, node) = start();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let ui = start_client_mode(&client_dir, &home);
+    let w = World {
+        tmp,
+        client_dir,
+        node,
+        ui,
+    };
+    w.store(&["project", "create", "scotty"]);
+    w.store(&["project", "create", "other-project"]);
+    w.node_save(
+        &[
+            ("song.als", b"v1"),
+            ("notes.md", b"# notes\n"),
+            ("kick.wav", b"kick-v1"),
+        ],
+        "first",
+    );
+    w
+}
+
+#[test]
+fn the_ui_server_is_closed_to_anyone_without_the_token() {
+    let w = world();
+    let p = w.ui.port;
+    // No cookie.
+    assert_eq!(http(p, "GET", "/api/local/overview", &[], None).status, 401);
+    assert_eq!(http(p, "GET", "/local.html", &[], None).status, 401);
+    // A wrong host name (DNS rebinding) is refused even with the cookie.
+    let r = http(
+        p,
+        "GET",
+        "/api/local/overview",
+        &[("Cookie", &w.ui.cookie()), ("Host", "evil.example")],
+        None,
+    );
+    assert!(r.status == 403 || r.status == 400, "{}", r.status);
+    // Changes need the page's own header.
+    let r = http(
+        p,
+        "POST",
+        "/api/local/check",
+        &[("Cookie", &w.ui.cookie())],
+        Some(&json!({})),
+    );
+    assert_eq!(r.status, 403);
+    // The address with the token trades for a cookie and lands on the page.
+    let r = http(p, "GET", &format!("/?t={}", w.ui.token), &[], None);
+    assert_eq!(r.status, 303);
+    assert!(
+        r.headers.contains("set-cookie") && r.headers.contains("/local.html"),
+        "{}",
+        r.headers
+    );
+    // With the cookie the sync page itself is served.
+    let page = w.ui.get("/local.html");
+    assert_eq!(page.status, 200, "{}", page.body);
+}
+
+#[test]
+fn set_up_follow_diverge_reconcile_and_push_through_the_web_api() {
+    let w = world();
+    let ui = &w.ui;
+
+    // Nothing here yet.
+    let ov = ui.get("/api/local/overview").json();
+    assert_eq!(ov["folders"], json!([]));
+    assert_eq!(ov["remotes"], json!([]));
+
+    // Sign in to the node.
+    let bad = ui.post(
+        "/api/local/connect",
+        json!({"url": w.node_url(), "user": "admin", "password": "wrong"}),
+    );
+    assert_eq!(bad.status, 400, "{}", bad.body);
+    let ok = ui.post(
+        "/api/local/connect",
+        json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
+    );
+    assert_eq!(ok.status, 200, "{}", ok.body);
+
+    // Shared projects show as not following, until brought in.
+    let ov = ui.post("/api/local/check", json!({})).json();
+    assert_eq!(ov["remotes"][0]["scope"], "projects");
+    let names: Vec<&str> = ov["not_following"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["project"].as_str().unwrap())
+        .collect();
+    assert!(
+        names.contains(&"scotty") && names.contains(&"other-project"),
+        "{names:?}"
+    );
+
+    // Scope is a label that persists.
+    let r = ui.post(
+        "/api/local/scope",
+        json!({"server": w.node_url(), "scope": "node"}),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(
+        ui.get("/api/local/overview").json()["remotes"][0]["scope"],
+        "node"
+    );
+
+    // Bring scotty in: an existing non-empty folder is refused, a new one works.
+    let laptop = w.tmp.path().join("SCOTTY_MUSIC");
+    fs::create_dir_all(&laptop).unwrap();
+    fs::write(laptop.join("mine.txt"), b"already here").unwrap();
+    let r = ui.post(
+        "/api/local/follow",
+        json!({"server": w.node_url(), "project": "scotty", "dir": laptop.to_str().unwrap()}),
+    );
+    assert_eq!(r.status, 409, "{}", r.body);
+    fs::remove_file(laptop.join("mine.txt")).unwrap();
+    let r = ui.post(
+        "/api/local/follow",
+        json!({"server": w.node_url(), "project": "scotty", "dir": laptop.to_str().unwrap()}),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let dir = r.json()["dir"].as_str().unwrap().to_owned();
+    assert_eq!(fs::read(laptop.join("kick.wav")).unwrap(), b"kick-v1");
+
+    let ov = ui.get("/api/local/overview").json();
+    assert_eq!(ov["folders"][0]["state"], "synced");
+    assert!(ov["not_following"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|p| p["project"] != "scotty"));
+
+    // Diverge: the node saves new work; the laptop edits a different file and the same one.
+    w.node_save(
+        &[
+            ("song.als", b"v1"),
+            ("notes.md", b"# notes\nnode line\n"),
+            ("kick.wav", b"kick-node"),
+            ("drums.wav", b"drums"),
+        ],
+        "second",
+    );
+    fs::write(laptop.join("song.als"), b"v2 laptop").unwrap();
+    fs::write(laptop.join("kick.wav"), b"kick-laptop").unwrap();
+
+    let f = ui
+        .get(&format!("/api/local/folder?dir={}", enc(&dir)))
+        .json();
+    assert_eq!(f["state"], "diverged");
+    assert_eq!(f["plan"]["conflicts"][0]["path"], "kick.wav");
+    assert_eq!(f["theirs"][0]["message"], "second");
+
+    // Both sides of a file can be previewed.
+    let mine = ui.get(&format!(
+        "/api/local/file?dir={}&path=kick.wav&side=mine",
+        enc(&dir)
+    ));
+    assert_eq!((mine.status, mine.body.as_str()), (200, "kick-laptop"));
+    let theirs = ui.get(&format!(
+        "/api/local/file?dir={}&path=kick.wav&side=theirs",
+        enc(&dir)
+    ));
+    assert_eq!((theirs.status, theirs.body.as_str()), (200, "kick-node"));
+    let outside = ui.get(&format!(
+        "/api/local/file?dir={}&path=../../etc/passwd&side=mine",
+        enc(&dir)
+    ));
+    assert_eq!(outside.status, 400);
+
+    // A conflict needs a choice. The preview changes nothing.
+    let r = ui.post("/api/local/apply", json!({"dir": dir, "yes": true}));
+    assert_eq!(r.status, 400, "{}", r.body);
+    assert!(r.body.contains("kick.wav"));
+    let preview = ui.post(
+        "/api/local/apply",
+        json!({"dir": dir, "choices": {"kick.wav": "both"}, "label": "node"}),
+    );
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    assert!(preview.json()["applied"].is_null());
+    assert!(!laptop.join("drums.wav").exists());
+
+    let r = ui.post(
+        "/api/local/apply",
+        json!({"dir": dir, "choices": {"kick.wav": "both"}, "label": "node", "yes": true}),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(fs::read(laptop.join("drums.wav")).unwrap(), b"drums");
+    assert_eq!(fs::read(laptop.join("kick.wav")).unwrap(), b"kick-laptop");
+    assert_eq!(
+        fs::read(laptop.join("kick (node).wav")).unwrap(),
+        b"kick-node"
+    );
+    assert_eq!(fs::read(laptop.join("song.als")).unwrap(), b"v2 laptop");
+
+    let f = ui
+        .get(&format!("/api/local/folder?dir={}", enc(&dir)))
+        .json();
+    assert_eq!(f["state"], "pending");
+
+    // Push is a plain fast-forward.
+    let r = ui.post("/api/local/push", json!({"dir": dir}));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["branched"], false);
+    let ov = ui.get("/api/local/overview").json();
+    assert_eq!(ov["folders"][0]["state"], "synced");
+
+    // Unfollowing forgets the link and keeps the files.
+    let r = ui.post("/api/local/unfollow", json!({"dir": dir}));
+    assert_eq!(r.status, 200);
+    assert!(laptop.join("song.als").exists());
+    assert_eq!(ui.get("/api/local/overview").json()["folders"], json!([]));
+}
+
+#[test]
+fn stash_and_take_theirs_work_through_the_web_api() {
+    let w = world();
+    let ui = &w.ui;
+    assert_eq!(
+        ui.post(
+            "/api/local/connect",
+            json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
+        )
+        .status,
+        200
+    );
+    let laptop = w.tmp.path().join("laptop");
+    let dir = ui
+        .post(
+            "/api/local/follow",
+            json!({"server": w.node_url(), "project": "scotty", "dir": laptop.to_str().unwrap()}),
+        )
+        .json()["dir"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    w.node_save(
+        &[
+            ("song.als", b"v1"),
+            ("notes.md", b"# notes\n"),
+            ("kick.wav", b"kick-node"),
+        ],
+        "second",
+    );
+    fs::write(laptop.join("song.als"), b"mine").unwrap();
+
+    let r = ui.post("/api/local/stash", json!({"dir": dir}));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(fs::read(laptop.join("song.als")).unwrap(), b"v1");
+    assert_eq!(fs::read(laptop.join("kick.wav")).unwrap(), b"kick-node");
+    let f = ui
+        .get(&format!("/api/local/folder?dir={}", enc(&dir)))
+        .json();
+    assert_eq!(f["stash"]["files"], 1);
+
+    let r = ui.post("/api/local/reapply", json!({"dir": dir, "yes": true}));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(fs::read(laptop.join("song.als")).unwrap(), b"mine");
+    assert!(ui
+        .get(&format!("/api/local/folder?dir={}", enc(&dir)))
+        .json()["stash"]
+        .is_null());
+
+    // Take theirs after pushing mine to its own line.
+    w.node_save(
+        &[
+            ("song.als", b"v3"),
+            ("notes.md", b"# notes\n"),
+            ("kick.wav", b"kick-node"),
+        ],
+        "third",
+    );
+    let r = ui.post("/api/local/take-theirs", json!({"dir": dir}));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(fs::read(laptop.join("song.als")).unwrap(), b"v3");
+    let f = ui
+        .get(&format!("/api/local/folder?dir={}", enc(&dir)))
+        .json();
+    assert_eq!(f["state"], "synced");
+}
+
+#[test]
+fn choosing_a_folder_lists_only_folders() {
+    let w = world();
+    let base = w.tmp.path().join("browse");
+    fs::create_dir_all(base.join("Music")).unwrap();
+    fs::create_dir_all(base.join(".hidden")).unwrap();
+    fs::write(base.join("file.txt"), b"x").unwrap();
+    let r = w.ui.get(&format!(
+        "/api/local/browse?path={}",
+        enc(base.to_str().unwrap())
+    ));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["dirs"], json!(["Music"]));
+}
+
+#[test]
+fn a_configured_but_missing_store_still_refuses_to_serve() {
+    // Client mode is only for computers with no store configured. A drive that is unplugged
+    // must stay an error, never a quiet switch to sync-only.
+    let tmp = tempfile::tempdir().unwrap();
+    let out = run(
+        &[
+            "--data-dir",
+            tmp.path().join("missing").to_str().unwrap(),
+            "serve",
+            "--bind",
+            "127.0.0.1:0",
+        ],
+        &tmp.path().join("client"),
+        None,
+    );
+    assert!(!out.status.success(), "{}", text(&out));
+}

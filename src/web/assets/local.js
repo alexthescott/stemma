@@ -1,0 +1,598 @@
+// Sync: this computer's folders and the node they follow.
+//
+// The browser talks only to the Stemma on this computer (/api/local/*). That one holds the
+// device token, reads the folders and talks to the node. Nothing here moves data by itself: every
+// push, bring-in, stash and reconcile is a button, and anything that changes files shows a plan
+// first.
+import { h, clear, windowBox, fmtBytes, fmtDate, logoMark } from './dom.js';
+
+const enc = encodeURIComponent;
+let csrf = '';
+let onNode = false; // true when this page is served by a node (log-in session), false in client mode
+
+class ApiError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+async function call(method, url, body) {
+  const headers = { 'x-stemma-local': '1' };
+  if (csrf) headers['x-csrf-token'] = csrf;
+  const opts = { method, headers, credentials: 'same-origin' };
+  if (body !== undefined) {
+    headers['content-type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(url, opts);
+  if (!res.ok) {
+    let msg = res.statusText;
+    try { msg = (await res.clone().json()).error || msg; } catch { msg = (await res.text()) || msg; }
+    throw new ApiError(res.status, msg);
+  }
+  return res.json();
+}
+const get = (url) => call('GET', url);
+const post = (url, body) => call('POST', url, body ?? {});
+
+// ---- small helpers --------------------------------------------------------------------------
+
+const STATE = {
+  synced: 'in sync',
+  pending: 'changed here',
+  behind: 'node is ahead',
+  diverged: 'diverged',
+  offline: 'node not reachable',
+  folder_missing: 'folder not found',
+  never_synced: 'never synced',
+  error: 'could not check',
+};
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const basename = (p) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
+const AUDIO = /\.(wav|mp3|flac|m4a|aac|ogg|opus|aif|aiff)$/i;
+const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
+
+function ago(ts) {
+  if (!ts) return 'never';
+  const s = Math.max(0, Math.round(Date.now() / 1000 - ts));
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return `${Math.floor(s / 86400)} d ago`;
+}
+
+const tag = (state) => h('span', { class: `sync-state ls-${state}` }, STATE[state] || state);
+
+// Runs `work` for a button: disabled while it runs, errors shown in `errBox`.
+async function act(btn, errBox, work) {
+  btn.disabled = true;
+  errBox.textContent = '';
+  try { await work(); } catch (e) { errBox.textContent = e.message; } finally { btn.disabled = false; }
+}
+
+// A button that asks "sure?" in place before doing something that replaces files.
+function confirmButton(label, question, onYes, cls = '') {
+  const slot = h('span', { class: 'ls-confirm' });
+  const ask = h('button', { class: `button ${cls}`.trim(), type: 'button', onclick: () => {
+    clear(slot);
+    slot.append(h('span', { class: 'muted' }, `${question} `),
+      h('button', { class: 'button small', type: 'button', onclick: onYes }, 'yes'),
+      ' ',
+      h('button', { class: 'button small', type: 'button', onclick: () => { clear(slot); slot.append(ask); } }, 'no'));
+  } }, label);
+  slot.append(ask);
+  return slot;
+}
+
+function topbar() {
+  const here = location.hash.startsWith('#/setup') ? 'setup' : 'sync';
+  const link = (name, href, text) => h('a', { class: 'toplink', href, 'aria-current': here === name ? 'page' : null }, text);
+  return h('header', { class: 'topbar' },
+    h('a', { class: 'brand', href: '#/' }, logoMark(), ' stemma'),
+    h('nav', { 'aria-label': 'Main' }, link('sync', '#/', 'sync'), link('setup', '#/setup', 'set up'),
+      onNode ? h('a', { class: 'toplink', href: '/' }, 'projects') : null));
+}
+
+function errorBox(e, retry) {
+  return h('div', { class: 'error-box' }, h('p', { class: 'error' }, e.message),
+    retry ? h('button', { class: 'button small', type: 'button', onclick: retry }, 'try again') : null);
+}
+
+// Picks a folder on this computer (a browser cannot show real paths, so this asks the local
+// server to list them). `onPick` gets the chosen path; a new name typed below it is created later.
+function pickFolder(start, onPick) {
+  const overlay = h('div', { class: 'ls-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'choose a folder' });
+  const body = h('div', { class: 'ls-modal-body' });
+  overlay.append(body);
+  document.body.append(overlay);
+  const close = () => overlay.remove();
+  async function show(path) {
+    clear(body);
+    let r;
+    try { r = await get(`/api/local/browse${path ? `?path=${enc(path)}` : ''}`); } catch (e) {
+      body.append(h('p', { class: 'error' }, e.message), h('button', { class: 'button small', type: 'button', onclick: close }, 'close'));
+      return;
+    }
+    const name = h('input', { type: 'text', placeholder: 'or a new folder name', 'aria-label': 'new folder name' });
+    body.append(
+      h('p', null, h('strong', null, r.path)),
+      h('div', { class: 'ls-row' },
+        r.parent ? h('button', { class: 'button small', type: 'button', onclick: () => show(r.parent) }, 'up') : null,
+        h('button', { class: 'button small', type: 'button', onclick: () => show(r.home) }, 'home')),
+      h('ul', { class: 'ls-dirs plain' }, r.dirs.map((d) =>
+        h('li', null, h('button', { class: 'ls-dir', type: 'button', onclick: () => show(`${r.path.replace(/[\\/]$/, '')}/${d}`) }, `${d}/`)))),
+      name,
+      h('div', { class: 'ls-row' },
+        h('button', { class: 'button primary', type: 'button', onclick: () => {
+          const n = name.value.trim();
+          close();
+          onPick(n ? `${r.path.replace(/[\\/]$/, '')}/${n}` : r.path);
+        } }, 'use this folder'),
+        h('button', { class: 'button', type: 'button', onclick: close }, 'cancel')));
+  }
+  show(start);
+}
+
+// ---- overview -------------------------------------------------------------------------------
+
+function stateNote(f) {
+  switch (f.state) {
+    case 'synced': return 'same as the node, nothing changed here';
+    case 'pending': return `${plural(f.mine, 'file')} differ from the node. the node has not moved.`;
+    case 'behind': return `${plural(f.behind, 'new version')} on the node`;
+    case 'diverged': return `${plural(f.mine, 'file')} changed here · node +${f.behind}`;
+    default: return f.detail || '';
+  }
+}
+
+async function overviewView(root) {
+  const ov = await get('/api/local/overview');
+  if (!ov.remotes.length) { location.hash = '#/setup'; return; }
+  const refresh = () => render();
+  const err = h('p', { class: 'error' });
+
+  const count = (s) => ov.folders.filter((f) => f.state === s).length;
+  const chip = (n, text) => h('span', { class: 'sync-chip' }, h('strong', null, String(n)), ' ', text);
+  const checkBtn = h('button', { class: 'button small', type: 'button', onclick: () => act(checkBtn, err, async () => { await post('/api/local/check'); refresh(); }) }, 'check now');
+
+  root.append(
+    h('div', { class: 'page-head' }, h('h1', null, 'sync'),
+      h('span', { class: 'muted' }, `follows ${plural(ov.folders.length, 'project')} · checked ${ago(ov.checked_at)} · nothing moves until you press a button `, checkBtn)),
+    err,
+    windowBox('at a glance', h('div', { class: 'sync-summary' },
+      chip(count('synced'), 'in sync'), chip(count('pending'), 'changed here'), chip(count('behind'), 'node is ahead'),
+      chip(count('diverged'), 'diverged'), chip(ov.folders.filter((f) => ['folder_missing', 'error', 'offline'].includes(f.state)).length, 'need a look'))),
+    foldersWindow(ov, err, refresh),
+    notFollowingWindow(ov),
+    computerWindow(ov));
+}
+
+function foldersWindow(ov, err, refresh) {
+  if (!ov.folders.length) {
+    return windowBox('synced folders', h('p', { class: 'muted' }, 'no folders yet. bring a project in below.'));
+  }
+  const rows = ov.folders.map((f) => {
+    const action = (() => {
+      if (f.state === 'pending') {
+        const b = h('button', { class: 'button small', type: 'button', onclick: () => act(b, err, async () => { await post('/api/local/push', { dir: f.dir }); refresh(); }) }, `push ${plural(f.mine, 'file')}`);
+        return b;
+      }
+      if (f.state === 'behind') return h('a', { class: 'button small', href: `#/plan?dir=${enc(f.dir)}` }, `bring in ${f.behind}`);
+      if (f.state === 'diverged') return h('a', { class: 'button small primary', href: `#/folder?dir=${enc(f.dir)}` }, 'reconcile');
+      return h('a', { class: 'button small', href: `#/folder?dir=${enc(f.dir)}` }, 'open');
+    })();
+    return h('tr', { class: f.state === 'diverged' ? 'ls-hot' : null },
+      h('td', null, h('strong', null, f.project), ' ', h('span', { class: 'sync-state' }, f.line), h('br'), h('span', { class: 'muted ls-path' }, f.dir)),
+      h('td', null, tag(f.state), h('br'), h('span', { class: 'muted' }, stateNote(f))),
+      h('td', { class: 'muted' }, f.stash ? 'stash waiting' : ago(f.last_synced_at)),
+      h('td', null, action));
+  });
+  return windowBox('synced folders', h('div', { class: 'sync-table-wrap' },
+    h('table', { class: 'sync-table' },
+      h('thead', null, h('tr', null, ['project and folder', 'state', 'last synced', ''].map((t) => h('th', null, t)))),
+      h('tbody', null, rows))));
+}
+
+function notFollowingWindow(ov) {
+  if (!ov.not_following.length) return null;
+  const items = ov.not_following.map((p) =>
+    h('li', { class: 'ls-nf' },
+      h('span', null, h('strong', null, p.project), ' ', h('span', { class: 'sync-state' }, 'not following'), h('br'),
+        h('span', { class: 'muted' }, 'nothing is downloaded until you bring it in')),
+      h('a', { class: 'button small', href: `#/setup?project=${enc(p.project)}` }, 'bring in…')));
+  return windowBox(`shared with you, not following · ${ov.not_following.length}`, h('ul', { class: 'plain' }, items));
+}
+
+function computerWindow(ov) {
+  const r = ov.remotes[0];
+  return windowBox('this computer', h('dl', { class: 'sync-kv' },
+    h('dt', null, 'node'), h('dd', null, r.server, r.error ? h('span', { class: 'error' }, ` · ${r.error}`) : null),
+    h('dt', null, 'signed in as'), h('dd', null, `${r.user} on ${r.device}`),
+    h('dt', null, 'follows'), h('dd', null, r.scope === 'node' ? 'everything the node shares' : 'only the projects brought in'),
+    h('dt', null, 'keeps'), h('dd', null, ov.mode === 'node' ? 'files and full history (own node)' : 'files only (folder sync)'),
+    h('dt', null, 'change'), h('dd', null, h('a', { href: '#/setup' }, 'set up'))));
+}
+
+// ---- one folder -----------------------------------------------------------------------------
+
+const KIND_LETTER = { added: 'A', modified: 'M', deleted: 'D', add: 'A', replace: 'M', delete: 'D' };
+
+// Every file that differs, with which side changed it.
+function fileRows(f) {
+  const rows = [];
+  if (f.plan) {
+    for (const c of f.plan.conflicts) rows.push({ path: c.path, side: 'both', letter: 'M', kind: c.kind });
+    for (const i of f.plan.apply) rows.push({ path: i.path, side: 'theirs', letter: KIND_LETTER[i.op], op: i.op });
+    for (const m of f.plan.mine_only) rows.push({ path: m.path, side: 'mine', letter: KIND_LETTER[m.kind], op: m.kind });
+  } else {
+    for (const m of f.mine) rows.push({ path: m.path, side: 'mine', letter: KIND_LETTER[m.kind], op: m.kind });
+  }
+  return rows.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+// Does each side have this file?
+function existsOn(row) {
+  if (row.side === 'both') return { mine: row.kind !== 'mine_deleted', theirs: row.kind !== 'theirs_deleted' };
+  if (row.side === 'theirs') return { mine: row.op !== 'add', theirs: row.op !== 'delete' };
+  return { mine: row.op !== 'deleted', theirs: row.op !== 'added' };
+}
+
+function media(dir, path, side) {
+  const src = `/api/local/file?dir=${enc(dir)}&path=${enc(path)}&side=${side}`;
+  if (AUDIO.test(path)) return h('audio', { controls: true, preload: 'none', src, 'aria-label': `${side === 'mine' ? 'this folder' : 'the node'}: ${path}` });
+  if (IMAGE.test(path)) return h('img', { class: 'ls-img', src, alt: `${side === 'mine' ? 'this folder' : 'the node'}: ${path}`, loading: 'lazy' });
+  return h('a', { class: 'button small', href: src, download: basename(path) }, 'download');
+}
+
+function previewWindow(dir, row) {
+  if (!row) return windowBox('preview', h('p', { class: 'muted' }, 'choose a file to compare its two versions.'));
+  const has = existsOn(row);
+  const side = (label, key) => h('div', { class: 'ls-side' }, h('strong', null, label),
+    has[key] ? media(dir, row.path, key) : h('p', { class: 'muted' }, key === 'mine' ? 'not in this folder' : 'not on the node'));
+  return windowBox(row.path, h('div', { class: 'ls-sides' }, side('this folder', 'mine'), side('on the node', 'theirs')));
+}
+
+// States with nothing to compare: say so instead of showing empty columns.
+function nothingToCompare(f) {
+  const text = {
+    folder_missing: 'the folder cannot be found. is a drive unplugged? it will show up again when the folder does.',
+    never_synced: 'this folder has not been synced yet.',
+    error: f.detail,
+    synced: 'this folder matches the node and nothing has changed here.',
+  }[f.state];
+  if (text === undefined) return null;
+  return windowBox(f.state === 'synced' ? 'in sync' : 'this folder', h('p', null, f.detail || text));
+}
+
+function changesWindows(f) {
+  const kinds = ['added', 'modified', 'deleted'];
+  const mine = f.mine.length
+    ? h('p', null, kinds.map((k) => {
+      const n = f.mine.filter((m) => m.kind === k).length;
+      return n ? h('span', null, `${n} ${k}`, h('br')) : null;
+    }))
+    : h('p', { class: 'muted' }, 'nothing changed here');
+  const theirs = f.theirs.length
+    ? h('ul', { class: 'plain ls-versions' }, f.theirs.map((v) =>
+      h('li', null, h('strong', null, v.message || '(no message)'), h('br'), h('span', { class: 'muted' }, `${v.author} · ${fmtDate(v.timestamp)}`))))
+    : h('p', { class: 'muted' }, 'nothing newer on the node');
+  return [
+    windowBox(`this folder · ${plural(f.mine.length, 'file')} changed`, mine),
+    windowBox(`on the node · +${f.theirs.length}`, theirs),
+  ];
+}
+
+// The files that differ, filterable by who changed them, with a side-by-side preview of the one
+// picked. Returns the two windows; the state they share stays in here.
+function fileBrowser(dir, rows) {
+  let selected = null;
+  let filter = 'all';
+  const list = h('div');
+  const previewSlot = h('div');
+  const showPreview = () => { clear(previewSlot); previewSlot.append(previewWindow(dir, selected)); };
+  const fileButton = (r) => h('button', {
+    class: `ls-file${selected === r ? ' sel' : ''}`, type: 'button',
+    onclick: () => { selected = r; drawList(); showPreview(); },
+  },
+  h('span', { class: 'ls-letter' }, r.letter), h('span', { class: 'ls-name' }, r.path),
+  h('span', { class: `sync-state ${r.side === 'both' ? 'ls-diverged' : ''}` }, r.side === 'both' ? 'conflict' : r.side));
+  function drawList() {
+    clear(list);
+    const shown = rows.filter((r) => filter === 'all' || r.side === filter);
+    list.append(shown.length ? h('ul', { class: 'ls-files plain' }, shown.map((r) => h('li', null, fileButton(r)))) : h('p', { class: 'muted' }, 'none'));
+  }
+  const count = (s) => rows.filter((r) => s === 'all' || r.side === s).length;
+  const filters = h('div', { class: 'ls-row' }, ['all', 'mine', 'theirs', 'both'].map((s) =>
+    h('button', { class: 'button small', type: 'button', 'aria-pressed': s === filter ? 'true' : 'false', onclick: (e) => {
+      filter = s;
+      filters.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', 'false'));
+      e.currentTarget.setAttribute('aria-pressed', 'true');
+      drawList();
+    } }, `${s === 'both' ? 'conflicts' : s} ${count(s)}`)));
+  drawList();
+  showPreview();
+  return [windowBox(`files that differ · ${rows.length}`, [filters, list]), previewSlot];
+}
+
+async function folderView(root, dir) {
+  const f = await get(`/api/local/folder?dir=${enc(dir)}`);
+  const err = h('p', { class: 'error' });
+  const redo = () => render();
+  const name = basename(dir);
+
+  root.append(
+    h('div', { class: 'muted' }, h('a', { href: '#/' }, 'sync'), ` / ${name}`),
+    h('div', { class: 'page-head' }, h('h1', null, name), tag(f.state)),
+    h('p', { class: 'muted ls-path' }, dir),
+    err);
+  if (f.stash) root.append(stashWindow(dir, f, err, redo));
+
+  const settled = nothingToCompare(f);
+  if (settled) { root.append(settled); return; }
+
+  const [left, right] = [changesWindows(f), fileBrowser(dir, fileRows(f))];
+  root.append(
+    h('div', { class: 'ls-cols' }, h('div', { class: 'ls-col' }, left), h('div', { class: 'ls-col wide' }, right)),
+    actionsWindow(dir, f, err, redo));
+}
+
+function actionsWindow(dir, f, err, redo) {
+  const cards = [];
+  const card = (title, text, ...controls) => h('div', { class: 'ls-opt' }, h('h3', null, title), h('p', null, text), h('div', { class: 'ls-row' }, controls));
+  if (f.state === 'pending') {
+    const b = h('button', { class: 'button primary', type: 'button', onclick: () => act(b, err, async () => { await post('/api/local/push', { dir }); redo(); }) }, `push ${plural(f.mine.length, 'file')}`);
+    cards.push(card('push', 'send what changed here to the node as the next version of this line.', b));
+  }
+  if (f.state === 'behind') {
+    cards.push(card('bring in', `bring the node's ${plural(f.theirs.length, 'new version')} into this folder. you review a plan first.`,
+      h('a', { class: 'button primary', href: `#/plan?dir=${enc(dir)}` }, 'review plan')));
+  }
+  if (f.state === 'diverged') {
+    cards.push(card('bring in theirs and merge…', 'apply the node\'s newer versions without losing your changes. you choose mine, theirs or both for each conflict, and review a plan of every file first.',
+      h('a', { class: 'button primary', href: `#/plan?dir=${enc(dir)}` }, 'review plan')));
+    const push = h('button', { class: 'button', type: 'button', onclick: () => act(push, err, async () => {
+      const r = await post('/api/local/push', { dir });
+      err.textContent = r.branched ? `sent to its own line on the node: ${r.line}` : '';
+      redo();
+    }) }, 'push mine as its own line');
+    cards.push(card('push mine alongside', 'send this folder to the node on a line of its own. the node\'s main is not touched and this folder stays as it is.', push));
+    const stash = h('button', { class: 'button', type: 'button', onclick: () => act(stash, err, async () => { await post('/api/local/stash', { dir }); redo(); }) }, 'stash and update');
+    cards.push(card('stash my changes', 'set your changed files aside in the recovery folder and bring this folder to the node\'s newest version. reapply them later.', stash));
+    const take = (pushFirst) => async () => { await post('/api/local/take-theirs', { dir, push_first: pushFirst }); redo(); };
+    cards.push(card('take theirs', 'make this folder match the node. your changes are pushed to their own line first, so nothing is lost.',
+      confirmButton('push mine, then take theirs', 'replace this folder\'s files?', take(true))));
+  }
+  if (!cards.length) return null;
+  return windowBox('what do you want to do?', h('div', { class: 'ls-opts' }, cards));
+}
+
+function stashWindow(dir, f, err, redo) {
+  const discard = confirmButton('discard stash', 'forget it? the copies stay in the recovery folder.', async () => {
+    try { await post('/api/local/discard-stash', { dir }); redo(); } catch (e) { err.textContent = e.message; }
+  });
+  return windowBox('stashed changes', [
+    h('p', null, `${plural(f.stash.files, 'file')} changed${f.stash.removed ? ` and ${plural(f.stash.removed, 'file')} removed` : ''} were set aside ${ago(f.stash.taken_at)}.`),
+    h('div', { class: 'ls-row' }, h('a', { class: 'button primary', href: `#/plan?dir=${enc(dir)}&kind=reapply` }, 'reapply…'), discard)]);
+}
+
+// ---- the plan -------------------------------------------------------------------------------
+
+const conflictText = {
+  both_modified: 'both changed it',
+  both_added: 'both added a different file with this name',
+  theirs_deleted: 'removed on the node, changed here',
+  mine_deleted: 'removed here, changed on the node',
+};
+
+const stat = (n, text) => h('div', { class: 'ls-stat' }, h('strong', null, String(n)), text);
+
+function planStats(items, conflicts) {
+  const n = (op) => items.filter((i) => i.op === op).length;
+  return h('div', { class: 'ls-stats' }, stat(n('add'), 'added'), stat(n('replace'), 'replaced'), stat(n('delete'), 'deleted'), stat(conflicts.length, 'your choice'));
+}
+
+const CHOICES = [['mine', 'mine'], ['theirs', 'theirs'], ['both', 'keep both']];
+
+function conflictsWindow(conflicts, choices, onChoose) {
+  const row = (c) => h('li', { class: 'ls-conflict' },
+    h('div', null, h('strong', null, c.path), h('br'), h('span', { class: 'muted' }, conflictText[c.kind])),
+    h('div', { class: 'ls-row', role: 'group', 'aria-label': `choice for ${c.path}` }, CHOICES.map(([value, text]) =>
+      h('button', {
+        class: 'button small', type: 'button', 'aria-pressed': choices[c.path] === value ? 'true' : 'false',
+        onclick: () => onChoose(c.path, value),
+      }, text))));
+  return windowBox(`your choice · ${conflicts.length}`, h('ul', { class: 'plain' }, conflicts.map(row)));
+}
+
+function fileListWindow(title, items, cls = 'plain') {
+  const row = (i) => h('li', null, i.path, i.size != null ? h('span', { class: 'muted' }, ` · ${fmtBytes(i.size)}`) : null);
+  return windowBox(`${title} · ${items.length}`, h('ul', { class: cls }, items.map(row)));
+}
+
+function appliedWindow(done, dir) {
+  const a = done.applied;
+  return windowBox('done', [
+    h('p', null, `${plural(a.added, 'file')} added, ${plural(a.replaced, 'file')} replaced, ${plural(a.deleted, 'file')} deleted.`),
+    done.trash ? h('p', { class: 'muted' }, `your own versions of ${plural(a.kept, 'file')} were kept in ${done.trash}`) : null,
+    h('p', null, 'this folder now includes the node\'s changes plus what you kept. pushing is a separate step.'),
+    h('a', { class: 'button primary', href: `#/folder?dir=${enc(dir)}` }, 'review and push')]);
+}
+
+// The plan's contents, from one preview call: what will be deleted, what needs a choice, and
+// what is added or replaced without one.
+function planWindows(r, choices, onChoose) {
+  const ops = (op) => r.items.filter((i) => i.op === op);
+  const decided = new Set(r.conflicts.map((c) => c.path));
+  const plain = (op) => ops(op).filter((i) => !decided.has(i.path));
+  return [
+    planStats(r.items, r.conflicts),
+    ops('delete').length ? fileListWindow('will be deleted', ops('delete'), 'plain ls-del') : null,
+    r.conflicts.length ? conflictsWindow(r.conflicts, choices, onChoose) : null,
+    plain('add').length ? fileListWindow('will be added', plain('add')) : null,
+    plain('replace').length ? fileListWindow('will be replaced', plain('replace')) : null,
+  ];
+}
+
+async function planView(root, dir, kind) {
+  const reapply = kind === 'reapply';
+  const endpoint = reapply ? '/api/local/reapply' : '/api/local/apply';
+  const f = await get(`/api/local/folder?dir=${enc(dir)}`);
+  const err = h('p', { class: 'error' });
+  const choices = {};
+  const label = (f.theirs[0] && f.theirs[0].author) || 'theirs';
+  const folderLink = `#/folder?dir=${enc(dir)}`;
+
+  root.append(
+    h('div', { class: 'muted' }, h('a', { href: '#/' }, 'sync'), ' / ', h('a', { href: folderLink }, basename(dir)), ' / plan'),
+    h('h1', null, reapply ? 'put your stash back' : 'review before anything changes'),
+    h('p', null, 'this is exactly what will happen to ', h('span', { class: 'ls-path' }, dir), '. nothing has happened yet. anything that would be replaced and that the node has never seen is kept in the recovery folder first.'),
+    err);
+  const body = h('div');
+  root.append(body);
+
+  const choose = (path, value) => { choices[path] = value; draw().catch((e) => { err.textContent = e.message; }); };
+  const applyNow = async () => {
+    const done = await post(endpoint, { dir, choices, label, yes: true });
+    clear(body);
+    body.append(appliedWindow(done, dir));
+  };
+  async function draw() {
+    const r = await post(endpoint, { dir, choices, label });
+    const open = r.unresolved.length;
+    const go = h('button', { class: 'button primary', type: 'button', disabled: open > 0 ? true : null, onclick: () => act(go, err, applyNow) },
+      open > 0 ? `choose for ${plural(open, 'file')} first` : 'apply this plan');
+    clear(body);
+    body.append(...planWindows(r, choices, choose).filter(Boolean),
+      windowBox('apply', h('div', { class: 'ls-row' }, go, h('a', { class: 'button', href: folderLink }, 'cancel, change nothing'))));
+  }
+  await draw();
+}
+
+// ---- set up ---------------------------------------------------------------------------------
+
+async function setupView(root, params) {
+  const ov = await get('/api/local/overview');
+  const err = h('p', { class: 'error' });
+  root.append(h('div', { class: 'page-head' }, h('h1', null, 'set up this computer'),
+    h('span', { class: 'muted' }, 'choose a node, what to follow, and where folders live. nothing is sent or brought down until you press a button.')), err);
+
+  if (!ov.remotes.length) { root.append(connectWindow(err)); return; }
+  const r = ov.remotes[0];
+  root.append(windowBox('connected', h('div', { class: 'ls-row' },
+    h('span', null, h('strong', null, r.server), ' ', h('span', { class: 'muted' }, `signed in as ${r.user}`)),
+    r.error ? h('span', { class: 'error' }, r.error) : null)));
+
+  const radio = (name, value, current, title, text, onchange) => h('label', { class: `ls-card${current === value ? ' sel' : ''}` },
+    h('input', { type: 'radio', name, value, checked: current === value ? true : null, onchange: () => onchange(value) }),
+    h('span', null, h('strong', null, title), h('br'), h('span', { class: 'muted' }, text)));
+  const save = async (fn) => { try { await fn(); render(); } catch (e) { err.textContent = e.message; } };
+  root.append(
+    windowBox('what does this computer follow?', h('div', { class: 'ls-cards' },
+      radio('scope', 'node', r.scope, 'the whole node', 'everything the node shares with you is listed. you bring each project in when you want it.', (v) => save(() => post('/api/local/scope', { server: r.server, scope: v }))),
+      radio('scope', 'projects', r.scope, 'only some projects', 'follow the projects you bring in below. the rest stay on the node.', (v) => save(() => post('/api/local/scope', { server: r.server, scope: v }))))),
+    windowBox('this computer keeps', h('div', { class: 'ls-cards' },
+      radio('mode', 'folder', ov.mode, 'files only', 'real folders for your daw. history stays on the node. if you diverge, you reconcile here.', (v) => save(() => post('/api/local/mode', { mode: v }))),
+      radio('mode', 'node', ov.mode, 'files and full history', 'this computer runs its own store and can pair with other nodes (set up with stemma init).', (v) => save(() => post('/api/local/mode', { mode: v }))))));
+  root.append(await bringInWindow(ov, r, params, err));
+}
+
+function connectWindow(err) {
+  const url = h('input', { type: 'text', id: 'c-url', placeholder: 'studio-mini.local:9000', autocomplete: 'off', inputmode: 'url' });
+  const user = h('input', { type: 'text', id: 'c-user', autocomplete: 'username' });
+  const pass = h('input', { type: 'password', id: 'c-pass', autocomplete: 'current-password' });
+  const go = h('button', { class: 'button primary', type: 'submit' }, 'connect');
+  const form = h('form', { class: 'ls-form', onsubmit: (e) => {
+    e.preventDefault();
+    act(go, err, async () => {
+      await post('/api/local/connect', { url: url.value.trim(), user: user.value.trim(), password: pass.value });
+      pass.value = '';
+      render();
+    });
+  } },
+  h('label', { for: 'c-url' }, 'node address'), url,
+  h('label', { for: 'c-user' }, 'name'), user,
+  h('label', { for: 'c-pass' }, 'password'), pass,
+  go);
+  return windowBox('connect to a node', [h('p', { class: 'muted' }, 'the node is the other stemma, for example the one on your mac mini. its address is shown where it runs.'), form]);
+}
+
+async function bringInWindow(ov, r, params, err) {
+  const list = ov.not_following;
+  if (!list.length) return windowBox('projects on the node', h('p', { class: 'muted' }, 'nothing else is shared with you.'));
+  const home = (await get('/api/local/browse')).home;
+  const inputs = new Map();
+  const boxes = new Map();
+  const status = new Map();
+  const rows = list.map((p) => {
+    const box = h('input', { type: 'checkbox', id: `p-${p.project}`, 'aria-label': `bring in ${p.project}`, checked: params.get('project') === p.project ? true : null });
+    const dir = h('input', { type: 'text', value: `${home}/${p.project}`, 'aria-label': `folder for ${p.project}` });
+    const note = h('span', { class: 'muted' });
+    inputs.set(p.project, dir); boxes.set(p.project, box); status.set(p.project, note);
+    return h('tr', null,
+      h('td', null, box),
+      h('td', null, h('label', { for: `p-${p.project}` }, h('strong', null, p.project))),
+      h('td', null, dir),
+      h('td', null, h('button', { class: 'button small', type: 'button', onclick: () => pickFolder(dir.value, (chosen) => { dir.value = chosen; }) }, 'choose…')),
+      h('td', null, note));
+  });
+  const go = h('button', { class: 'button primary', type: 'button', onclick: () => act(go, err, async () => {
+    const picked = list.filter((p) => boxes.get(p.project).checked);
+    if (!picked.length) { err.textContent = 'tick a project first'; return; }
+    let failed = false;
+    for (const p of picked) {
+      status.get(p.project).textContent = 'bringing in…';
+      try {
+        await post('/api/local/follow', { server: r.server, project: p.project, dir: inputs.get(p.project).value.trim() });
+        status.get(p.project).textContent = 'done';
+      } catch (e) { failed = true; status.get(p.project).textContent = e.message; status.get(p.project).className = 'error'; }
+    }
+    if (!failed) location.hash = '#/';
+  }) }, 'bring in selected');
+  return windowBox(`projects on the node · ${list.length}`, [
+    h('p', { class: 'muted' }, 'folders must be new or empty. stemma never merges a bring-in into files it did not put there.'),
+    h('div', { class: 'sync-table-wrap' }, h('table', { class: 'sync-table' },
+      h('thead', null, h('tr', null, ['', 'project', 'local folder', '', ''].map((t) => h('th', null, t)))),
+      h('tbody', null, rows))),
+    h('div', { class: 'ls-row' }, go)]);
+}
+
+// ---- router ---------------------------------------------------------------------------------
+
+const app = document.getElementById('app');
+let drawing = 0;
+
+async function render() {
+  const mine = ++drawing;
+  const hash = location.hash.replace(/^#/, '') || '/';
+  const [path, query = ''] = hash.split('?');
+  const params = new URLSearchParams(query);
+  const page = h('main', { class: 'sync-page ls-page' });
+  const done = () => {
+    if (mine !== drawing) return; // a newer render took over
+    clear(app);
+    app.append(topbar(), page);
+  };
+  try {
+    if (path === '/setup') await setupView(page, params);
+    else if (path === '/folder') await folderView(page, params.get('dir') || '');
+    else if (path === '/plan') await planView(page, params.get('dir') || '', params.get('kind'));
+    else await overviewView(page);
+  } catch (e) {
+    clear(page);
+    page.append(errorBox(e, render));
+  }
+  done();
+}
+
+async function start() {
+  // On a node the page is served behind the normal login and needs its CSRF token; with no store
+  // the page is served by the local server and there is no such route.
+  try {
+    const me = await fetch('/api/me', { credentials: 'same-origin' });
+    if (me.ok) { csrf = (await me.json()).csrf || ''; onNode = true; }
+    else if (me.status === 401) { location.href = '/'; return; }
+  } catch { /* client mode */ }
+  window.addEventListener('hashchange', render);
+  render();
+}
+
+start();

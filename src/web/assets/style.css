@@ -795,6 +795,53 @@ dialog.editor-dialog { width: min(920px, 96vw); }
 .sync-legend dd { margin: 0.2rem 0 0 0; color: var(--mute); }
 .sync-peer + .sync-peer { margin-top: 1.25rem; border-top: 1px solid var(--rule); padding-top: 1rem; }
 
-/* ---- sync page (also the tray's sync page, src/tray/page.html) ---- */
+/* ---- local sync page (local.js): this computer's folders and the node they follow ---- */
 .sync-page { max-width: 760px; margin: 0 auto; padding: 0 var(--gutter) 3rem; }
-.sync-page .modes { display: flex; gap: .5rem; flex-wrap: wrap; }
+.ls-page { max-width: 1100px; }
+.ls-path { font-family: var(--mono); font-size: .85rem; overflow-wrap: anywhere; }
+.ls-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .5rem 0; }
+.ls-confirm { display: inline-flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.ls-synced { color: var(--mute); }
+.ls-pending, .ls-behind { color: var(--sig-text); }
+.ls-diverged, .ls-error, .ls-folder_missing { color: var(--danger); font-weight: 700; }
+.ls-offline, .ls-never_synced { color: var(--mute); border-style: dashed; }
+.ls-hot td:first-child { border-left: 4px solid var(--danger); }
+.ls-nf { display: flex; flex-wrap: wrap; gap: .5rem 1rem; justify-content: space-between; align-items: center; padding: .5rem 0; border-top: 1px dashed var(--ink); }
+.ls-nf:first-child { border-top: 0; }
+.ls-cols { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(0, 2fr); gap: 0 28px; align-items: start; }
+.ls-col { min-width: 0; }
+@media (max-width: 820px) { .ls-cols { grid-template-columns: minmax(0, 1fr); } }
+.ls-versions li + li { margin-top: .6rem; }
+.ls-files { margin: 0 -20px; border-bottom: 1px solid var(--ink); }
+.ls-file { display: grid; grid-template-columns: 1.6rem minmax(0, 1fr) auto; gap: .5rem; align-items: center; width: 100%; min-height: 44px;
+  padding: .35rem 20px; text-align: left; font: inherit; color: var(--ink); background: var(--paper); border: 0; border-top: 1px dashed var(--ink); cursor: pointer; }
+.ls-file:hover, .ls-file.sel { background: var(--ink); color: var(--paper); }
+.ls-file:hover .sync-state, .ls-file.sel .sync-state { color: var(--paper); }
+.ls-letter { font-weight: 700; }
+.ls-name { overflow-wrap: anywhere; }
+.ls-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 1rem; }
+.ls-side audio { width: 100%; margin-top: .4rem; }
+.ls-img { display: block; max-width: 100%; max-height: 260px; margin-top: .4rem; object-fit: contain; border: 1px solid var(--ink); }
+.ls-opts, .ls-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; }
+.ls-opt { display: flex; flex-direction: column; gap: .4rem; padding: .8rem 1rem; border: 1px solid var(--ink); }
+.ls-opt h3 { margin: 0; font-size: 1.4rem; font-weight: 400; }
+.ls-opt .ls-row { margin-top: auto; }
+.ls-opt p { margin: 0; }
+.ls-card { display: flex; gap: .75rem; align-items: flex-start; padding: .8rem 1rem; border: 1px solid var(--ink); cursor: pointer; }
+.ls-card.sel { background: var(--ink); color: var(--paper); }
+.ls-card.sel .muted { color: var(--soft); }
+.ls-card input { width: 20px; height: 20px; margin-top: .15rem; accent-color: var(--sig); flex: none; }
+.ls-stats { display: flex; flex-wrap: wrap; gap: .75rem; margin: .75rem 0 .25rem; }
+.ls-stat { flex: 1 1 110px; padding: .4rem .9rem; border: 1px solid var(--ink); }
+.ls-stat strong { display: block; font-size: 2rem; line-height: 1; font-weight: 400; }
+.ls-conflict { display: flex; flex-wrap: wrap; gap: .5rem 1rem; justify-content: space-between; align-items: center; padding: .6rem 0; border-top: 1px dashed var(--ink); }
+.ls-conflict:first-child { border-top: 0; }
+.ls-del li { font-weight: 700; }
+.ls-form { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .6rem 1rem; align-items: center; max-width: 560px; }
+.ls-form button { grid-column: 2; justify-self: start; }
+@media (max-width: 560px) { .ls-form { grid-template-columns: minmax(0, 1fr); } .ls-form button { grid-column: 1; } }
+.ls-modal { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 1rem; background: color-mix(in srgb, var(--paper) 82%, transparent); }
+.ls-modal-body { width: min(560px, 100%); max-height: 85vh; overflow: auto; padding: 1rem 1.25rem; background: var(--paper); border: 1px solid var(--ink); }
+.ls-dirs { max-height: 40vh; overflow: auto; margin: .5rem 0; border-top: 1px solid var(--ink); }
+.ls-dir { width: 100%; min-height: 40px; padding: .3rem .5rem; text-align: left; font: inherit; color: var(--ink); background: var(--paper); border: 0; border-bottom: 1px dashed var(--ink); cursor: pointer; }
+.ls-dir:hover { background: var(--ink); color: var(--paper); }

@@ -43,13 +43,7 @@ pub struct Options {
     /// Allow a version that removes most of the files.
     pub force: bool,
     pub quiet: bool,
-    /// Made by `stemma watch` rather than by a person: the message is marked so the history
-    /// can fold runs of these away.
-    pub auto: bool,
 }
-
-/// Messages that start with this were made by `stemma watch`. The web UI folds runs of them.
-pub const AUTO_PREFIX: &str = "auto: ";
 
 #[derive(Debug, Default)]
 pub struct Report {
@@ -227,12 +221,8 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> ClientResult<Re
     }
 
     let message = format!(
-        "{}sync: {} new, {} changed, {} removed ({})",
-        if opts.auto { AUTO_PREFIX } else { "" },
-        report.added,
-        report.modified,
-        report.removed,
-        device
+        "sync: {} new, {} changed, {} removed ({})",
+        report.added, report.modified, report.removed, device
     );
     let r = http.post_json(
         &format!("/api/uploads/{}/commit", session.id),

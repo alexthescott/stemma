@@ -526,7 +526,9 @@ Decisions (owner):
 
 Build order was J1, J2, J3, J4, J5, J6.
 
-## Part K: Sync page in the tray (owner-decided 2026-11-07, not started)
+## Part K: Sync page in the tray (owner-decided 2026-11-07; superseded by Part L)
+
+The tray's own page was removed. Its goals (mode, live state, actions, differences and branches) are the web UI's sync screens, built in Part L.
 
 Goal: clicking the tray opens a live page on this machine (`127.0.0.1`, random port, served by the
 tray process) that shows and drives sync for this device, Google Drive style. Each device declares
@@ -569,3 +571,32 @@ Timestamped comments on audio are dropped for now (owner, 2026-11-07). Snapshot 
 
 ## Open items to confirm during build
 Project name, license, fork-project vs fork-line default in UI (§15 Q2–Q4).
+
+## Part L: Files-only reconcile and the local web UI (owner-decided 2026-11-08)
+
+Designs: the "Stemma Local Sync" design canvas. A computer with no store follows folders on a node; a diverged folder is
+reconciled in the web UI. See `docs/sync-model.md` (Files-only mode) for the model.
+
+- [x] `client::reconcile`: three-way comparison (base, theirs, mine) into a plan: add / replace / delete, conflicts (both
+      modified, both added, mine or theirs deleted), mine-only; keep-both naming; `resolve` needs a choice for every conflict
+- [x] `client::mergeapply`: applies a plan. Fetch and verify everything first; re-check each file just before it changes; copies of
+      files the node has never seen go to `.stemma-trash/<time>/` first (hard link, so the destination is replaced in one step);
+      an interrupted apply is finished by planning again
+- [x] `client::stash`: set changes aside and put them back (the same three-way rules with the roles swapped)
+- [x] `client::flow`: inspect (read-only; offline via a cached base file list), apply, stash, reapply, take theirs (pushes first by
+      default), follow a project; JSON views shared by the CLI and the web API. `stemma reconcile` is the command line
+- [x] `client::scope`, `client::overview`: whole node or chosen projects; folders' states plus projects not followed
+- [x] Local API `/api/local/*` (`server::local`), mounted in a node's logged-in area and in client mode
+- [x] Client mode: `stemma serve` with no data directory configured serves `/local.html` and the local API on loopback only,
+      behind a token cookie (host check, custom header on changes, same-origin check); a configured-but-missing store is still an error
+- [x] Web: `local.html` / `local.js`: set up (connect, scope, mode, bring projects in), overview, reconcile (files that differ,
+      versions side by side, four ways forward), plan, stash banner. A "folders" link in a node's top bar
+- [x] `stemma watch` is read-only: hourly look, prints state changes, never sends or changes anything (auto-push removed;
+      `--quiet` is accepted and ignored so installed services still start). The tray polls hourly, "Check now", "Open sync"
+      replaces "Sync now" and its own page
+- [x] Tests: unit (reconcile, mergeapply incl. a crash at every step, stash, flow, scope, overview, gate), end-to-end against a
+      real server (`tests/files_only.rs`, `tests/local_api.rs`, watch in `tests/client_sync.rs`) and the headless-browser run
+      (`tools/ui_check.mjs`: connect, follow, diverge, preview both sides, choose, plan, apply, push, phone width)
+- Not done: unticking single files in the plan (a plan is applied whole; choose "mine" for a conflict instead); clearing the
+  recovery folder from the UI (it is never deleted automatically); locating a moved folder; per-folder line choice in set up
+  (folders follow `main`); the README screenshots for these screens (the screenshots rule applies before the PR)

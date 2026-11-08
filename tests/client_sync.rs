@@ -575,16 +575,19 @@ fn sync_tells_you_when_you_are_signed_out_or_the_token_was_revoked() {
     assert!(err.contains("not signed in"), "{err}");
 }
 
-/// `stemma watch` as a real process: it syncs after the quiet period, marks its versions as
-/// automatic, and stays idle (no new versions) when nothing changes.
+/// `stemma watch` as a real process only looks: it reports a folder that needs attention and
+/// never sends a version or touches a file, however long the folder sits changed.
 #[test]
-fn watch_syncs_after_quiet_and_marks_versions_automatic() {
+fn watch_only_looks_and_never_sends_or_changes_anything() {
+    use std::io::Read;
     use std::process::{Command, Stdio};
     use std::time::{Duration, Instant};
 
     let w = signed_in_world();
     w.put("song.als", b"v1");
     w.link("music");
+    w.ok(&["sync"]);
+    assert_eq!(w.versions("music", LINE), 1);
 
     struct Kill(std::process::Child);
     impl Drop for Kill {
@@ -593,52 +596,63 @@ fn watch_syncs_after_quiet_and_marks_versions_automatic() {
             let _ = self.0.wait();
         }
     }
-    let _guard = Kill(
+    let mut guard = Kill(
         Command::new(BIN)
-            .args(["watch", "--quiet", "2", "--interval", "1"])
+            .args(["watch", "--interval", "1"])
             .env("STEMMA_CLIENT_DIR", &w.client_dir)
             .env_remove("STEMMA_DATA_DIR")
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .unwrap(),
     );
-
-    let wait_for = |n: usize| {
+    let mut out = guard.0.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = out.read(&mut buf) {
+            if n == 0
+                || tx
+                    .send(String::from_utf8_lossy(&buf[..n]).into_owned())
+                    .is_err()
+            {
+                break;
+            }
+        }
+    });
+    let mut seen = String::new();
+    let mut wait_for = |needle: &str| {
         let deadline = Instant::now() + Duration::from_secs(60);
-        while w.versions("music", LINE) < n {
-            assert!(Instant::now() < deadline, "watch never made version {n}");
-            std::thread::sleep(Duration::from_millis(500));
+        while !seen.contains(needle) {
+            assert!(
+                Instant::now() < deadline,
+                "never saw {needle:?} in:\n{seen}"
+            );
+            if let Ok(s) = rx.recv_timeout(Duration::from_millis(500)) {
+                seen.push_str(&s);
+            }
         }
     };
-    wait_for(1);
+    wait_for("in sync");
+
+    // Edit and wait several rounds: it says so, but sends nothing.
     w.put("song.als", b"v2 with more");
     w.put("take2.wav", &pattern(200_000, 3));
-    wait_for(2);
-    // Idle: give it several cycles and make sure it adds nothing.
-    std::thread::sleep(Duration::from_secs(5));
+    wait_for("changed here, not pushed");
+    std::thread::sleep(Duration::from_secs(4));
     assert_eq!(
         w.versions("music", LINE),
-        2,
-        "an unchanged folder makes no versions"
+        1,
+        "watch must not send a version"
     );
-
-    let log = text(&w.store_cmd(&["log", "music", "--line", LINE]));
-    assert!(
-        log.matches("auto: sync:").count() == 2,
-        "both versions are marked automatic:\n{log}"
+    assert_eq!(
+        fs::read(w.folder.join("song.als")).unwrap(),
+        b"v2 with more"
     );
-    let expect: BTreeMap<String, Vec<u8>> = [
-        ("song.als", b"v2 with more".to_vec()),
-        ("take2.wav", pattern(200_000, 3)),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_owned(), v))
-    .collect();
-    assert!(w.server_tree("music", LINE) == expect);
-    // A manual sync afterwards finds nothing to do.
-    assert!(w.ok(&["sync"]).contains("Up to date"));
+    // A manual sync is still needed, and works.
+    assert!(w.ok(&["sync"]).contains("Synced"));
+    assert_eq!(w.versions("music", LINE), 2);
 }
 
 /// `stemma sync --down`: a second folder that shares a line follows it, only while it is clean.

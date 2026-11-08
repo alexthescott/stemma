@@ -1,0 +1,594 @@
+//! The local sync API: `/api/local/*`.
+//!
+//! The browser only ever talks to the Stemma on this computer. These routes are that computer's
+//! side of syncing: they read and change the linked folders and talk to the node on the person's
+//! behalf using the device token in the client config directory. The browser never holds a node
+//! token or a path it could not already see.
+//!
+//! The same routes are mounted in two places: in client mode (`stemma serve` with no store),
+//! behind a local access token, and inside a node's own server, behind its normal login.
+//!
+//! Everything that waits on the network or the disk runs off the async threads.
+
+use super::error::ApiError;
+use crate::client::error::ClientError;
+use crate::client::flow;
+use crate::client::links::{self, Link};
+use crate::client::reconcile::Choice;
+use crate::client::scope::{self, Scope};
+use crate::client::{device, overview, sync};
+use axum::body::Body;
+use axum::extract::{Extension, Query};
+use axum::http::{header, StatusCode};
+use axum::response::Response;
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// How often the overview is refreshed on its own. Reading only: it asks the node where its
+/// lines are and never changes a file.
+pub const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
+
+#[derive(Clone)]
+pub struct LocalState {
+    cfg: Arc<PathBuf>,
+    latest: Arc<Mutex<Option<Value>>>,
+}
+
+impl LocalState {
+    pub fn new(cfg: PathBuf) -> Self {
+        Self {
+            cfg: Arc::new(cfg),
+            latest: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub fn cfg(&self) -> &Path {
+        &self.cfg
+    }
+
+    /// Looks at every folder again and remembers the result.
+    pub fn refresh(&self) -> Value {
+        let v = overview::build(&self.cfg, crate::client::now_secs());
+        *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(v.clone());
+        v
+    }
+
+    fn latest(&self) -> Option<Value> {
+        self.latest
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+}
+
+fn api_err(e: ClientError) -> ApiError {
+    let status = match &e {
+        ClientError::Refused(_) => StatusCode::CONFLICT,
+        ClientError::Invalid(_) => StatusCode::BAD_REQUEST,
+        ClientError::SignIn(_) => StatusCode::FORBIDDEN,
+        ClientError::Local(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        ClientError::Unreachable(_) | ClientError::Server { .. } => StatusCode::BAD_GATEWAY,
+    };
+    ApiError::new(status, e.to_string())
+}
+
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, ClientError> + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(api_err)
+}
+
+/// Runs `f` on the linked folder at `dir` and saves whatever it changed about the link.
+fn with_link<T>(
+    cfg: &Path,
+    dir: &str,
+    f: impl FnOnce(&mut Link) -> Result<T, ClientError>,
+) -> Result<T, ClientError> {
+    let mut all = links::load(cfg)?;
+    let link = all
+        .links
+        .iter_mut()
+        .find(|l| l.dir == dir)
+        .ok_or_else(|| ClientError::Invalid(format!("{dir} is not a linked folder")))?;
+    let result = f(link);
+    links::save(cfg, &all)?;
+    result
+}
+
+fn find_link(cfg: &Path, dir: &str) -> Result<Link, ClientError> {
+    links::load(cfg)?
+        .links
+        .into_iter()
+        .find(|l| l.dir == dir)
+        .ok_or_else(|| ClientError::Invalid(format!("{dir} is not a linked folder")))
+}
+
+#[derive(Deserialize)]
+struct DirQuery {
+    dir: String,
+}
+
+#[derive(Deserialize)]
+struct ChoicesBody {
+    dir: String,
+    #[serde(default)]
+    choices: BTreeMap<String, String>,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    yes: bool,
+}
+
+fn parse_choices(raw: &BTreeMap<String, String>) -> Result<BTreeMap<String, Choice>, ApiError> {
+    raw.iter()
+        .map(|(path, what)| {
+            flow::parse_choice(&format!("{path}={what}")).map_err(ApiError::bad_request)
+        })
+        .collect()
+}
+
+// ---- overview -------------------------------------------------------------------------------
+
+/// Looks at every folder again, off the async threads.
+async fn refreshed(st: LocalState) -> Result<Json<Value>, ApiError> {
+    let v = tokio::task::spawn_blocking(move || st.refresh())
+        .await
+        .map_err(ApiError::internal)?;
+    Ok(Json(v))
+}
+
+async fn get_overview(Extension(st): Extension<LocalState>) -> Result<Json<Value>, ApiError> {
+    // The last look is reused for an hour (or until something changes a folder or "check now"
+    // is pressed), so opening the page never waits on every folder.
+    let fresh = |v: &Value| {
+        v["checked_at"]
+            .as_u64()
+            .is_some_and(|t| crate::client::now_secs().saturating_sub(t) < CHECK_EVERY.as_secs())
+    };
+    match st.latest().filter(fresh) {
+        Some(v) => Ok(Json(v)),
+        None => refreshed(st).await,
+    }
+}
+
+async fn check_now(Extension(st): Extension<LocalState>) -> Result<Json<Value>, ApiError> {
+    refreshed(st).await
+}
+
+// ---- one folder -----------------------------------------------------------------------------
+
+async fn get_folder(
+    Extension(st): Extension<LocalState>,
+    Query(q): Query<DirQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let v = blocking(move || {
+        let link = find_link(st.cfg(), &q.dir)?;
+        Ok(flow::inspect(&link, st.cfg())?.to_json())
+    })
+    .await?;
+    Ok(Json(v))
+}
+
+/// Brings changes into a folder: a preview unless `yes`. `op` is `flow::apply` or `flow::reapply`.
+type Reconcile = fn(
+    &mut Link,
+    &Path,
+    &BTreeMap<String, Choice>,
+    &str,
+    bool,
+) -> Result<flow::ApplyReport, ClientError>;
+
+async fn reconcile(st: LocalState, b: ChoicesBody, op: Reconcile) -> Result<Json<Value>, ApiError> {
+    let choices = parse_choices(&b.choices)?;
+    let label = b.label.unwrap_or_else(|| "theirs".to_owned());
+    let v = blocking(move || {
+        let r = with_link(st.cfg(), &b.dir, |l| {
+            op(l, st.cfg(), &choices, &label, b.yes)
+        })?;
+        if b.yes {
+            st.refresh();
+        }
+        Ok(r.to_json())
+    })
+    .await?;
+    Ok(Json(v))
+}
+
+async fn post_apply(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<ChoicesBody>,
+) -> Result<Json<Value>, ApiError> {
+    reconcile(st, b, flow::apply).await
+}
+
+async fn post_reapply(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<ChoicesBody>,
+) -> Result<Json<Value>, ApiError> {
+    reconcile(st, b, |l, cfg, choices, _label, yes| {
+        flow::reapply(l, cfg, choices, yes)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct DirBody {
+    dir: String,
+}
+
+async fn post_stash(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<DirBody>,
+) -> Result<Json<Value>, ApiError> {
+    let v = blocking(move || {
+        let rec = with_link(st.cfg(), &b.dir, |l| flow::stash_update(l, st.cfg()))?;
+        st.refresh();
+        Ok(json!({ "stashed": rec.files.len() + rec.removed.len() }))
+    })
+    .await?;
+    Ok(Json(v))
+}
+
+async fn post_discard_stash(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<DirBody>,
+) -> Result<Json<Value>, ApiError> {
+    let v = blocking(move || {
+        let link = find_link(st.cfg(), &b.dir)?;
+        flow::discard_stash(&link, st.cfg());
+        st.refresh();
+        Ok(json!({ "discarded": true }))
+    })
+    .await?;
+    Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+struct TakeTheirsBody {
+    dir: String,
+    /// Push this folder's changes to the node first (the default).
+    #[serde(default = "yes")]
+    push_first: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+async fn post_take_theirs(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<TakeTheirsBody>,
+) -> Result<Json<Value>, ApiError> {
+    let v = blocking(move || {
+        let r = with_link(st.cfg(), &b.dir, |l| {
+            flow::take_theirs(l, st.cfg(), b.push_first)
+        })?;
+        st.refresh();
+        Ok(json!({
+            "snapshot": r.snapshot,
+            "kept": r.trash.map(|p| p.display().to_string()),
+        }))
+    })
+    .await?;
+    Ok(Json(v))
+}
+
+async fn post_push(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<DirBody>,
+) -> Result<Json<Value>, ApiError> {
+    let v = blocking(move || {
+        let r = with_link(st.cfg(), &b.dir, |l| {
+            sync::sync_once(
+                l,
+                st.cfg(),
+                &sync::Options {
+                    quiet: true,
+                    ..Default::default()
+                },
+            )
+        })?;
+        st.refresh();
+        Ok(json!({
+            "snapshot": r.snapshot,
+            "line": r.line,
+            "branched": r.branched,
+            "up_to_date": r.up_to_date,
+            "added": r.added,
+            "modified": r.modified,
+            "removed": r.removed,
+            "uploaded_bytes": r.uploaded_bytes,
+            "warnings": r.warnings,
+        }))
+    })
+    .await?;
+    Ok(Json(v))
+}
+
+// ---- one file, either side ------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct FileQuery {
+    dir: String,
+    path: String,
+    /// `mine` (the folder's copy) or `theirs` (the node's newest).
+    side: String,
+}
+
+fn content_type(path: &str) -> &'static str {
+    match path
+        .rsplit('.')
+        .next()
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("wav") => "audio/wav",
+        Some("mp3") => "audio/mpeg",
+        Some("flac") => "audio/flac",
+        Some("m4a" | "aac") => "audio/mp4",
+        Some("ogg" | "opus") => "audio/ogg",
+        Some("aif" | "aiff") => "audio/aiff",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("txt" | "md") => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Streams a blocking reader to the browser without holding the file in memory.
+fn stream_reader(mut reader: Box<dyn Read + Send>) -> Body {
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(4);
+    std::thread::spawn(move || {
+        let mut buf = vec![0u8; 256 * 1024];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if tx.blocking_send(Ok(buf[..n].to_vec())).is_err() {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.blocking_send(Err(e));
+                    break;
+                }
+            }
+        }
+    });
+    Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(rx))
+}
+
+async fn get_file(
+    Extension(st): Extension<LocalState>,
+    Query(q): Query<FileQuery>,
+) -> Result<Response, ApiError> {
+    let path = q.path.clone();
+    let reader = blocking(move || {
+        let link = find_link(st.cfg(), &q.dir)?;
+        match q.side.as_str() {
+            "mine" => {
+                // The path is joined onto the linked folder by the same check that guards writes.
+                let full =
+                    crate::ingest::safe_join(Path::new(&link.dir), &q.path).map_err(|p| {
+                        ClientError::Invalid(format!("{p} is not a path inside the folder"))
+                    })?;
+                let f = std::fs::File::open(&full)
+                    .map_err(|e| ClientError::local(format!("cannot open {}", q.path), e))?;
+                Ok(Box::new(f) as Box<dyn Read + Send>)
+            }
+            "theirs" => flow::open_theirs(&link, st.cfg(), &q.path),
+            other => Err(ClientError::Invalid(format!(
+                "side must be mine or theirs, not {other:?}"
+            ))),
+        }
+    })
+    .await?;
+    Response::builder()
+        .header(header::CONTENT_TYPE, content_type(&path))
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::CONTENT_DISPOSITION, "attachment")
+        .body(stream_reader(reader))
+        .map_err(ApiError::internal)
+}
+
+// ---- setting up -----------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct ConnectBody {
+    url: String,
+    user: String,
+    password: String,
+    #[serde(default)]
+    insecure: bool,
+}
+
+async fn post_connect(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<ConnectBody>,
+) -> Result<Json<Value>, ApiError> {
+    let s = tokio::task::spawn_blocking(move || {
+        crate::client::login_with(
+            &b.url,
+            &b.user,
+            &b.password,
+            None,
+            None,
+            b.insecure,
+            st.cfg(),
+        )
+        .inspect(|_| {
+            st.refresh();
+        })
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(ApiError::bad_request)?;
+    Ok(Json(
+        json!({ "server": s.server, "user": s.user, "role": s.role }),
+    ))
+}
+
+#[derive(Deserialize)]
+struct ScopeBody {
+    server: String,
+    scope: Scope,
+}
+
+async fn post_scope(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<ScopeBody>,
+) -> Result<Json<Value>, ApiError> {
+    blocking(move || {
+        scope::save(st.cfg(), &b.server, b.scope)?;
+        st.refresh();
+        Ok(())
+    })
+    .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct ModeBody {
+    mode: device::Mode,
+}
+
+async fn post_mode(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<ModeBody>,
+) -> Result<Json<Value>, ApiError> {
+    blocking(move || {
+        device::save(st.cfg(), b.mode)?;
+        st.refresh();
+        Ok(())
+    })
+    .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct FollowBody {
+    server: String,
+    project: String,
+    dir: String,
+    #[serde(default = "main_line")]
+    line: String,
+}
+
+fn main_line() -> String {
+    "main".to_owned()
+}
+
+async fn post_follow(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<FollowBody>,
+) -> Result<Json<Value>, ApiError> {
+    let link = blocking(move || {
+        let l = flow::follow(st.cfg(), &b.server, &b.project, Path::new(&b.dir), &b.line)?;
+        st.refresh();
+        Ok(l)
+    })
+    .await?;
+    Ok(Json(json!({ "dir": link.dir, "project": link.project })))
+}
+
+async fn post_unfollow(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<DirBody>,
+) -> Result<Json<Value>, ApiError> {
+    blocking(move || {
+        let mut all = links::load(st.cfg())?;
+        let before = all.links.len();
+        all.links.retain(|l| l.dir != b.dir);
+        if all.links.len() == before {
+            return Err(ClientError::Invalid(format!(
+                "{} is not a linked folder",
+                b.dir
+            )));
+        }
+        links::save(st.cfg(), &all)?;
+        st.refresh();
+        Ok(())
+    })
+    .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+// ---- choosing a folder ----------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct BrowseQuery {
+    path: Option<String>,
+}
+
+fn home_dir() -> PathBuf {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map_or_else(|| PathBuf::from("/"), PathBuf::from)
+}
+
+/// Folders only, so the person can pick where a project goes. A browser cannot show real paths.
+async fn browse(Query(q): Query<BrowseQuery>) -> Result<Json<Value>, ApiError> {
+    let v = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let dir = q.path.map_or_else(home_dir, PathBuf::from);
+        let dir = crate::platform::canonicalize(&dir)
+            .map_err(|e| format!("cannot open {}: {e}", dir.display()))?;
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .map_err(|e| format!("cannot read {}: {e}", dir.display()))?
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| !n.starts_with('.'))
+            .collect();
+        names.sort_by_key(|n| n.to_lowercase());
+        names.truncate(500);
+        Ok(json!({
+            "path": dir.display().to_string(),
+            "parent": dir.parent().map(|p| p.display().to_string()),
+            "home": home_dir().display().to_string(),
+            "dirs": names,
+        }))
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(ApiError::bad_request)?;
+    Ok(Json(v))
+}
+
+/// All the routes. Generic over the surrounding router's state: nothing here uses it, the local
+/// state travels as an extension.
+pub fn routes<S>(state: LocalState) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    Router::new()
+        .route("/api/local/overview", get(get_overview))
+        .route("/api/local/check", post(check_now))
+        .route("/api/local/folder", get(get_folder))
+        .route("/api/local/apply", post(post_apply))
+        .route("/api/local/push", post(post_push))
+        .route("/api/local/stash", post(post_stash))
+        .route("/api/local/reapply", post(post_reapply))
+        .route("/api/local/discard-stash", post(post_discard_stash))
+        .route("/api/local/take-theirs", post(post_take_theirs))
+        .route("/api/local/file", get(get_file))
+        .route("/api/local/connect", post(post_connect))
+        .route("/api/local/scope", post(post_scope))
+        .route("/api/local/mode", post(post_mode))
+        .route("/api/local/follow", post(post_follow))
+        .route("/api/local/unfollow", post(post_unfollow))
+        .route("/api/local/browse", get(browse))
+        .layer(Extension(state))
+}

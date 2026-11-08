@@ -63,6 +63,8 @@ function buildTopbar() {
     projects: h('a', { href: '#/', class: 'toplink' }, 'projects'),
     storage: h('a', { href: '#/storage', class: 'toplink' }, 'storage'),
     sync: h('a', { href: '#/sync', class: 'toplink' }, 'sync'),
+    // This computer's own folders against a node: a page of its own, served by this same server.
+    folders: h('a', { href: '/local.html', class: 'toplink' }, 'folders'),
     nodes: role === 'admin' && h('a', { href: '#/nodes', class: 'toplink' }, 'nodes'),
     users: role === 'admin' && h('a', { href: '#/users', class: 'toplink' }, 'people'),
     settings: h('a', { href: '#/settings', class: 'toplink' }, 'settings'),
@@ -75,7 +77,7 @@ function buildTopbar() {
   } }, '◐');
   const bar = h('header', { class: 'topbar' },
     h('a', { href: '#/', class: 'brand' }, logoMark(), 'stemma'),
-    h('nav', { 'aria-label': 'Main' }, links.projects, links.storage, links.sync, links.nodes, links.users, links.settings),
+    h('nav', { 'aria-label': 'Main' }, links.projects, links.storage, links.sync, links.folders, links.nodes, links.users, links.settings),
     h('span', { class: 'spacer' }),
     h('a', { href: '#/settings', class: 'toplink user-link', title: 'Your account and settings' }, user),
     themeBtn,

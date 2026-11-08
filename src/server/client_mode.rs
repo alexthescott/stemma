@@ -1,0 +1,314 @@
+//! Client mode: `stemma serve` on a computer that has no store.
+//!
+//! A laptop that only syncs folders to a node has no data directory. It still gets the web UI,
+//! but only the sync screens and the local API (`/api/local/*`), served on loopback and reachable
+//! only with a token that stays on this computer. Nothing here opens or creates a store; a
+//! computer that has a store configured never comes this way (a missing drive stays an error).
+
+use super::{assets, local, session};
+use crate::client::creds;
+use axum::extract::{Request, State};
+use axum::http::{header, HeaderMap, Method, StatusCode};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::Router;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+const TOKEN_FILE: &str = "local-token";
+/// Where the running server leaves its address (with the token) for the tray to open.
+pub const URL_FILE: &str = "local-url";
+const COOKIE: &str = "stemma_local";
+/// Where the person lands after opening the address.
+pub const HOME_PAGE: &str = "/local.html";
+
+/// The access token for the local UI: created once, kept (owner-only) in the config directory so
+/// the tray and `stemma serve` agree on it across restarts.
+pub fn ensure_token(cfg: &Path) -> std::io::Result<String> {
+    if let Ok(t) = std::fs::read_to_string(cfg.join(TOKEN_FILE)) {
+        let t = t.trim().to_owned();
+        if t.len() >= 32 {
+            return Ok(t);
+        }
+    }
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(std::io::Error::other)?;
+    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    creds::write_private(cfg, TOKEN_FILE, &token).map_err(std::io::Error::other)?;
+    Ok(token)
+}
+
+#[derive(Clone)]
+struct Gate {
+    token: Arc<String>,
+    port: u16,
+}
+
+fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let all = headers.get(header::COOKIE)?.to_str().ok()?;
+    all.split(';')
+        .filter_map(|p| p.trim().split_once('='))
+        .find(|(k, _)| *k == name)
+        .map(|(_, v)| v)
+}
+
+fn query_param(query: &str, name: &str) -> Option<String> {
+    query
+        .split('&')
+        .filter_map(|p| p.split_once('='))
+        .find(|(k, _)| *k == name)
+        .map(|(_, v)| v.to_owned())
+}
+
+impl Gate {
+    fn host_ok(&self, headers: &HeaderMap) -> bool {
+        let host = headers
+            .get(header::HOST)
+            .and_then(|h| h.to_str().ok())
+            .unwrap_or("");
+        let p = self.port;
+        [
+            format!("127.0.0.1:{p}"),
+            format!("localhost:{p}"),
+            format!("[::1]:{p}"),
+        ]
+        .iter()
+        .any(|h| h == host)
+    }
+
+    fn authorized(&self, headers: &HeaderMap) -> bool {
+        cookie_value(headers, COOKIE).is_some_and(|c| session::secrets_equal(c, &self.token))
+    }
+}
+
+/// Keeps other sites and other computers out: only a loopback host name (stops DNS rebinding),
+/// only with the token cookie, and changes only from our own page (a custom header a cross-site
+/// form cannot send, and a same-host `Origin` when the browser sends one).
+async fn gate(State(g): State<Gate>, req: Request, next: Next) -> Response {
+    if !g.host_ok(req.headers()) {
+        return (StatusCode::FORBIDDEN, "wrong host").into_response();
+    }
+    if req.uri().path() == "/healthz" {
+        return "ok".into_response();
+    }
+    // Opening the address with the token trades it for a cookie and lands on the page.
+    if req.uri().path() == "/" {
+        if let Some(t) = req.uri().query().and_then(|q| query_param(q, "t")) {
+            if session::secrets_equal(&t, &g.token) {
+                let cookie = format!(
+                    "{COOKIE}={}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000",
+                    g.token
+                );
+                return ([(header::SET_COOKIE, cookie)], Redirect::to(HOME_PAGE)).into_response();
+            }
+        }
+    }
+    if !g.authorized(req.headers()) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            "This page needs the address that `stemma serve` printed, or the one the menu bar icon opens.",
+        )
+            .into_response();
+    }
+    let changes = !matches!(*req.method(), Method::GET | Method::HEAD);
+    if changes {
+        let own_page = req
+            .headers()
+            .get("x-stemma-local")
+            .is_some_and(|v| v == "1");
+        let origin_ok = req
+            .headers()
+            .get(header::ORIGIN)
+            .and_then(|o| o.to_str().ok())
+            .is_none_or(|o| {
+                let host = req
+                    .headers()
+                    .get(header::HOST)
+                    .and_then(|h| h.to_str().ok());
+                o.split_once("://").map(|(_, h)| h) == host
+            });
+        if !own_page || !origin_ok {
+            return (StatusCode::FORBIDDEN, "refused: not from this page").into_response();
+        }
+    }
+    next.run(req).await
+}
+
+async fn home() -> Redirect {
+    Redirect::to(HOME_PAGE)
+}
+
+pub fn router(cfg: PathBuf, token: String, port: u16) -> Router {
+    let state = local::LocalState::new(cfg);
+    let gate_state = Gate {
+        token: Arc::new(token),
+        port,
+    };
+    Router::new()
+        .merge(local::routes(state))
+        .route("/", axum::routing::get(home))
+        .fallback(assets::serve_asset)
+        .layer(middleware::from_fn_with_state(gate_state, gate))
+}
+
+/// Binds on loopback and serves until Ctrl-C.
+pub async fn serve(cfg: PathBuf, bind: SocketAddr) -> Result<(), Box<dyn std::error::Error>> {
+    let token = ensure_token(&cfg)?;
+    let listener = tokio::net::TcpListener::bind(bind).await?;
+    let addr = listener.local_addr()?;
+    println!("Stemma (sync only, no store on this computer) listening on http://{addr}");
+    println!("Open: http://{addr}/?t={token}");
+    axum::serve(
+        listener,
+        router(cfg, token, addr.port()).into_make_service(),
+    )
+    .with_graceful_shutdown(async {
+        crate::platform::shutdown_signal().await;
+        println!("shutting down");
+    })
+    .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use tower::ServiceExt;
+
+    fn app() -> (Router, String, tempfile::TempDir) {
+        let cfg = tempfile::tempdir().unwrap();
+        let token = ensure_token(cfg.path()).unwrap();
+        (
+            router(cfg.path().to_path_buf(), token.clone(), 9),
+            token,
+            cfg,
+        )
+    }
+
+    fn req(
+        method: &str,
+        uri: &str,
+        host: &str,
+        extra: &[(&str, &str)],
+    ) -> axum::http::Request<Body> {
+        let mut b = axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("host", host);
+        for (k, v) in extra {
+            b = b.header(*k, *v);
+        }
+        b.body(Body::empty()).unwrap()
+    }
+
+    #[test]
+    fn the_token_is_created_once_and_kept() {
+        let cfg = tempfile::tempdir().unwrap();
+        let a = ensure_token(cfg.path()).unwrap();
+        assert_eq!(a.len(), 64);
+        assert_eq!(ensure_token(cfg.path()).unwrap(), a);
+    }
+
+    #[tokio::test]
+    async fn only_loopback_host_names_are_answered() {
+        let (app, token, _c) = app();
+        let cookie = format!("{COOKIE}={token}");
+        for host in ["evil.example", "127.0.0.1:80", "stemma.local:9"] {
+            let r = app
+                .clone()
+                .oneshot(req(
+                    "GET",
+                    "/api/local/overview",
+                    host,
+                    &[("cookie", &cookie)],
+                ))
+                .await
+                .unwrap();
+            assert_eq!(r.status(), StatusCode::FORBIDDEN, "{host}");
+        }
+        let ok = app
+            .oneshot(req(
+                "GET",
+                "/api/local/overview",
+                "localhost:9",
+                &[("cookie", &cookie)],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(ok.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn nothing_but_healthz_works_without_the_token() {
+        let (app, _t, _c) = app();
+        for path in ["/api/local/overview", "/local.html", "/style.css"] {
+            let r = app
+                .clone()
+                .oneshot(req("GET", path, "127.0.0.1:9", &[]))
+                .await
+                .unwrap();
+            assert_eq!(r.status(), StatusCode::UNAUTHORIZED, "{path}");
+        }
+        let h = app
+            .oneshot(req("GET", "/healthz", "127.0.0.1:9", &[]))
+            .await
+            .unwrap();
+        assert_eq!(h.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn the_address_with_the_token_sets_a_cookie_and_wrong_tokens_do_not() {
+        let (app, token, _c) = app();
+        let r = app
+            .clone()
+            .oneshot(req("GET", &format!("/?t={token}"), "127.0.0.1:9", &[]))
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::SEE_OTHER);
+        let set = r.headers()[header::SET_COOKIE].to_str().unwrap();
+        assert!(
+            set.contains(&token) && set.contains("HttpOnly") && set.contains("SameSite=Strict")
+        );
+        let bad = app
+            .oneshot(req("GET", "/?t=nope", "127.0.0.1:9", &[]))
+            .await
+            .unwrap();
+        assert_eq!(bad.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn changes_need_our_own_page_and_a_matching_origin() {
+        let (app, token, _c) = app();
+        let cookie = format!("{COOKIE}={token}");
+        let post = |extra: &[(&str, &str)]| {
+            let mut all = vec![("cookie", cookie.as_str())];
+            all.extend_from_slice(extra);
+            req("POST", "/api/local/unfollow", "127.0.0.1:9", &all)
+        };
+        // No marker header: refused before the handler.
+        let r = app.clone().oneshot(post(&[])).await.unwrap();
+        assert_eq!(r.status(), StatusCode::FORBIDDEN);
+        // A page on another site: refused even with the marker.
+        let r = app
+            .clone()
+            .oneshot(post(&[
+                ("x-stemma-local", "1"),
+                ("origin", "http://evil.example"),
+            ]))
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::FORBIDDEN);
+        // Our own page gets through to the handler (which rejects the empty body, not the gate).
+        let r = app
+            .oneshot(post(&[
+                ("x-stemma-local", "1"),
+                ("origin", "http://127.0.0.1:9"),
+            ]))
+            .await
+            .unwrap();
+        assert_ne!(r.status(), StatusCode::FORBIDDEN);
+        assert_ne!(r.status(), StatusCode::UNAUTHORIZED);
+    }
+}

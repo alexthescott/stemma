@@ -75,3 +75,7 @@ Found by reading the code; the speed-ups below were not measured, so measure bef
 - Push: pushing a project the receiver has never seen (create it from the push, behind an explicit grant), and resuming a single huge chunk mid-object.
 - Nodes: show the name the other node uses for this one in the push preview (today: "line@(your name there)"); a "paused" state per node.
 - Storage: refuse (not just warn) a local `stemma snapshot` that would pass the limit, behind a flag.
+* Plan screen: untick single files to leave them as they are (today a plan is applied whole).
+* A "clear recovery folder" button once its contents are pushed or no longer wanted.
+* Locate a folder that moved, from the sync overview.
+* Choose the line a folder follows when bringing a project in (it follows `main`).

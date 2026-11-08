@@ -3,7 +3,6 @@
 //! URL, notifications and "Restart" differ (see the `os` module at the bottom).
 
 use super::model::{self, Dot};
-use super::page::{self, Page};
 use crate::client::status::Status;
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -12,11 +11,11 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
-const POLL: Duration = Duration::from_secs(60);
-const SYNC: &str = "sync-now";
+/// How often the tray looks. Reading only: it asks where each folder stands and changes nothing.
+const POLL: Duration = Duration::from_secs(60 * 60);
 const REFRESH: &str = "refresh";
 const OPEN: &str = "open-web";
-const OPEN_PAGE: &str = "open-page";
+const OPEN_SYNC: &str = "open-sync";
 const RESTART: &str = "restart";
 const QUIT: &str = "quit";
 
@@ -53,6 +52,13 @@ fn stemma(args: &[&str]) -> std::io::Result<Command> {
     Ok(cmd)
 }
 
+/// The address `stemma serve` left when it runs without a store (it includes its access token).
+fn client_mode_url() -> Option<String> {
+    let dir = crate::client::creds::config_dir().ok()?;
+    let url = std::fs::read_to_string(dir.join(crate::server::client_mode::URL_FILE)).ok()?;
+    Some(url.trim().to_owned()).filter(|u| !u.is_empty())
+}
+
 /// Runs this same binary as `stemma status --json --remote`.
 fn fetch_status() -> Result<Status, String> {
     let out = stemma(&["status", "--json", "--remote"])
@@ -82,10 +88,9 @@ fn menu_for(result: &Result<Status, String>) -> Result<Menu, tray_icon::menu::Er
         Err(e) => menu.append(&disabled(&format!("Status unavailable: {e}")))?,
     }
     menu.append(&PredefinedMenuItem::separator())?;
-    menu.append(&MenuItem::with_id(SYNC, "Sync now", true, None))?;
-    menu.append(&MenuItem::with_id(OPEN_PAGE, "Open sync page", true, None))?;
+    menu.append(&MenuItem::with_id(OPEN_SYNC, "Open sync", true, None))?;
     menu.append(&MenuItem::with_id(OPEN, "Open web UI", true, None))?;
-    menu.append(&MenuItem::with_id(REFRESH, "Refresh", true, None))?;
+    menu.append(&MenuItem::with_id(REFRESH, "Check now", true, None))?;
     menu.append(&MenuItem::with_id(RESTART, "Restart Stemma", true, None))?;
     menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&MenuItem::with_id(QUIT, "Quit Stemma Tray", true, None))?;
@@ -120,7 +125,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         let _ = p.send_event(Msg::Menu(e.id));
     }));
 
-    // Polls on a timer, and as soon as it is nudged (after Sync now / Refresh).
+    // Polls on a timer, and as soon as it is nudged ("Check now").
     let (nudge, wake) = std::sync::mpsc::channel::<()>();
     let p = proxy.clone();
     std::thread::spawn(move || loop {
@@ -132,17 +137,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut tray: Option<TrayIcon> = None;
     let mut last: Option<Result<Status, String>> = None;
-    // The local sync page. If it can't start, the tray still works; the menu item says so.
-    let page: Option<std::sync::Arc<Page>> = match crate::client::creds::config_dir()
-        .map_err(|e| e.to_string())
-        .and_then(|dir| page::start(dir).map_err(|e| e.to_string()))
-    {
-        Ok(p) => Some(p),
-        Err(e) => {
-            eprintln!("stemma tray: the sync page could not start: {e}");
-            None
-        }
-    };
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
@@ -161,9 +155,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 os::first_run_hint();
             }
             Event::UserEvent(Msg::Status(r)) => {
-                if let Some(p) = &page {
-                    p.set_status(&r);
-                }
                 if let Some(t) = &tray {
                     show(t, &r);
                 }
@@ -194,29 +185,25 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         let _ = p.send_event(Msg::Restarted);
                     });
                 }
-                OPEN_PAGE => match &page {
-                    Some(p) => os::open_url(&p.url()),
-                    None => eprintln!("stemma tray: the sync page is not running"),
-                },
+                OPEN_SYNC => {
+                    let client_url = client_mode_url();
+                    let url = match &last {
+                        Some(Ok(s)) => model::sync_url(s, client_url.as_deref()),
+                        _ => client_url,
+                    };
+                    match url {
+                        Some(u) => os::open_url(&u),
+                        None => eprintln!(
+                            "stemma tray: the sync screens are not running (start `stemma serve`)"
+                        ),
+                    }
+                }
                 OPEN => {
                     let url = match &last {
                         Some(Ok(s)) => model::web_url(s),
                         _ => "http://127.0.0.1:8080".to_owned(),
                     };
                     os::open_url(&url);
-                }
-                SYNC => {
-                    // Run the real commands in the background (send changes up, then bring
-                    // newer work down; each refuses by itself when unsafe), then refresh.
-                    let nudge = nudge.clone();
-                    std::thread::spawn(move || {
-                        for args in [&["sync"][..], &["sync", "--down"][..]] {
-                            if let Ok(mut c) = stemma(args) {
-                                let _ = c.stdout(Stdio::null()).stderr(Stdio::null()).status();
-                            }
-                        }
-                        let _ = nudge.send(());
-                    });
                 }
                 _ => {}
             },

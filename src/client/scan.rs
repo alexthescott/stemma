@@ -40,6 +40,20 @@ pub struct Scan {
     pub ignored: usize,
 }
 
+/// What a folder holds, as comparisons need it: each file's content hash, and its size and
+/// executable bit (the parts of a version's file list that a hash alone does not carry).
+#[derive(Debug, Default)]
+pub struct LocalFiles {
+    pub hashes: std::collections::BTreeMap<String, String>,
+    pub meta: std::collections::BTreeMap<String, FileMeta>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FileMeta {
+    pub size: u64,
+    pub executable: bool,
+}
+
 pub fn mtime_ns(meta: &fs::Metadata) -> u64 {
     meta.modified()
         .ok()

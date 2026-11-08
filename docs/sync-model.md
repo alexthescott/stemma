@@ -76,5 +76,27 @@ Nothing is removed until the person confirms. Declining changes nothing.
 ## Open issues
 
 1. **Shared-node accounts.** Resolved by per-user keys (see Keys). Remaining work is wiring, listed above.
-2. **Watch mode.** `stemma watch` auto-syncs a folder today. Under this model it should
-   auto-snapshot locally and leave push to the person. Not yet changed.
+2. **Watch mode.** Resolved: `stemma watch` only looks (hourly, read-only) and never sends or changes anything.
+
+## Files-only mode (built)
+
+A computer that only syncs folders keeps **no store**. The node holds all history; the folder is the only copy of work
+that has not been pushed. A folder follows a line and remembers the version it last matched (its *base*) in the client
+config directory, with a small cache of that version's file list so changes can be listed offline.
+
+States, from the folder against the base and the base against the line's head: in sync, changed here, node is ahead,
+diverged, plus node not reachable and folder not found. A background look (hourly, read-only) may refresh them; it never
+moves data. Everything that does is a button or a command:
+
+| Op | Effect |
+|---|---|
+| **push** | send the folder as the next version of the line; if the line moved, to a line of its own (`<line>-diverged-<id>`) |
+| **bring in** | three-way merge in the folder (base, the node's head, the folder). Only the node changed it: applied. Only you: left alone. Both: you choose mine, theirs or both. A plan of every file operation is shown first. |
+| **stash / reapply** | set changed files aside in `.stemma-trash/`, bring the folder to the node's head; put them back later with the same three-way rules |
+| **take theirs** | make the folder match the head. Local changes are pushed to their own line first unless told not to |
+
+Nothing the person made is lost: before a file the node has never seen is replaced or deleted, it is kept in
+`.stemma-trash/<time>/` (a hard link where the filesystem allows). Each file is re-checked right before it changes, and an
+interrupted apply is finished by planning again from the folder as it is. After a merge the folder counts as being at the
+node's head, so what still differs is exactly what was kept of the folder's own work, ready to push as a normal fast-forward.
+A node host's own folders follow the same rules, through the same screens.

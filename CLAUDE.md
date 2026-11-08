@@ -210,7 +210,11 @@ tests/               # integration + property tests
 - A single USB drive is a single point of failure. Until Phase 2 gives us a second node, keep a periodic second copy of `<data_dir>` on another drive or offsite (rsync, or Backblaze B2 at roughly $7/TB/month). `stemma verify` should be run before backing up.
 ## 13a. Status tray (owner-approved, Phase 1.5)
 
-A small menu-bar app (macOS first; Windows and Linux deferred) that shows backup and sync state, like Google Drive's tray icon, for both the hosting node and a syncing client. It is a thin view over `stemma status --json`; no sync logic lives in the tray. Built in `docs/BUILD_PLAN.md` Part E. Local IPC only, no telemetry.
+A small menu-bar app (macOS first; Windows and Linux deferred) that shows backup and sync state, like Google Drive's tray icon, for both the hosting node and a syncing client. It is a thin view over `stemma status --json`; no sync logic lives in the tray, and it never changes a folder (it opens the web UI's sync screens). Built in `docs/BUILD_PLAN.md` Part E. Local IPC only, no telemetry.
+
+## 13a2. Files-only sync and the local web UI (owner-approved)
+
+A computer that only syncs folders keeps no store; the node is the source of truth. A diverged folder is reconciled in the web UI (`/local.html`, served by any server, or by `stemma serve` with no data directory configured), with `stemma reconcile` as the same thing on the command line. Pushing, bringing changes in, stashing and taking theirs are always explicit; the only background work is a read-only hourly look. Anything that would replace a file the node has never seen keeps a copy in `.stemma-trash/` first. See `docs/sync-model.md` (Files-only mode) and `docs/BUILD_PLAN.md` Part L.
 
 ## 13b. Working notes for Claude (learned from past sessions)
 

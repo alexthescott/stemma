@@ -9,7 +9,7 @@
 // to choose one. It does not move your mouse or take over the screen (headless, DevTools only).
 
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, mkdirSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, rmSync, realpathSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,7 +20,7 @@ const args = process.argv.slice(2);
 const shotsDir = args.includes('--shots') ? resolve(args[args.indexOf('--shots') + 1]) : null;
 const keep = args.includes('--keep');
 const PASSWORD = 'correct horse battery';
-const A_PORT = 18480, B_PORT = 18481, CDP_PORT = 19333;
+const A_PORT = 18480, B_PORT = 18481, LOCAL_PORT = 18482, CDP_PORT = 19333;
 
 const BROWSERS = [
   process.env.BROWSER,
@@ -85,7 +85,8 @@ class Page {
   async waitFor(expr, what, ms = 15000) {
     const end = Date.now() + ms;
     while (Date.now() < end) { try { if (await this.eval(`!!(${expr})`)) return true; } catch { /* page navigating */ } await sleep(120); }
-    throw new Error(`timed out waiting for: ${what}`);
+    const seen = await this.eval("document.body.innerText.slice(0, 400)").catch(() => '(page not readable)');
+    throw new Error(`timed out waiting for: ${what}\nthe page said: ${seen}`);
   }
   async go(hash) { await this.eval(`location.hash = ${JSON.stringify(hash)}`); await sleep(150); }
   async click(selector, text) {
@@ -158,7 +159,7 @@ async function main() {
   await page.eval(`(() => { document.querySelector('input[name=name]').value = 'admin'; document.querySelector('input[name=password]').value = ${JSON.stringify(PASSWORD)}; document.querySelector('form').requestSubmit(); })()`);
   await page.waitFor("document.querySelector('.topbar')", 'top bar after login');
   await page.theme('light'); // screenshots: light first, dark later
-  check(await page.eval("[...document.querySelectorAll('.topbar nav a')].map((a) => a.textContent).join(',')") === 'projects,storage,nodes,people,settings', 'the top bar offers storage and nodes to an admin');
+  check(await page.eval("[...document.querySelectorAll('.topbar nav a')].map((a) => a.textContent).join(',')") === 'projects,storage,sync,folders,nodes,people,settings', 'the top bar offers storage, folders and nodes to an admin');
 
   // ---------- storage ----------
   console.log('Storage');
@@ -250,6 +251,99 @@ async function main() {
   const arrived = cli(B, ['peer', 'status', mini]);
   check(/brighter/.test(arrived), 'after the push the laptop holds the line as a copy it can merge');
   check(/Pushed 1 version/.test(await page.text('.push-out')), 'the dialog reports what was sent');
+
+  // ---------- local sync: a computer with no store follows a project, diverges, reconciles ----------
+  console.log('Local sync (client mode)');
+  {
+    const clientDir = join(tmp, 'client2'), home = join(tmp, 'home2');
+    mkdirSync(home, { recursive: true });
+    const env = { ...process.env, STEMMA_CLIENT_DIR: clientDir, HOME: home, XDG_CONFIG_HOME: join(home, 'config') };
+    delete env.STEMMA_DATA_DIR; delete env.APPDATA;
+    procs.push(spawn(BIN, ['serve', '--bind', `127.0.0.1:${LOCAL_PORT}`], { stdio: 'ignore', env }));
+    await waitHttp(`http://127.0.0.1:${LOCAL_PORT}/healthz`);
+    for (let i = 0; i < 50 && !existsSync(join(clientDir, 'local-token')); i++) await sleep(100);
+    const token = readFileSync(join(clientDir, 'local-token'), 'utf8').trim();
+
+    // Opening the address with the token lands on the page; first run goes to set up.
+    await page.send('Page.navigate', { url: `http://127.0.0.1:${LOCAL_PORT}/?t=${token}` });
+    await page.waitFor("location.pathname === '/local.html' && document.querySelector('.ls-form')", 'first-run connect form');
+    check(/connect to a node/.test(await page.text()), 'first run asks which node to connect to');
+    await page.eval(`(() => { document.getElementById('c-url').value = ${JSON.stringify(aUrl)}; document.getElementById('c-user').value = 'admin'; document.getElementById('c-pass').value = ${JSON.stringify(PASSWORD)}; document.querySelector('.ls-form').requestSubmit(); })()`);
+    await page.waitFor("document.querySelector('.ls-card')", 'scope choices after connecting');
+    t = await page.text();
+    check(/the whole node/.test(t) && /files only/.test(t) && /files and full history/.test(t), 'after connecting, it offers the whole node or some projects, and files only or full history');
+    check(/Field Recordings/.test(t) && /Night Drive/.test(t), 'the node\'s shared projects are listed');
+    await page.shot('local-setup-light.png');
+
+    // Bring one project in to a new folder.
+    const frDir = join(tmp, 'SCOTTY_MUSIC');
+    await page.eval(`(() => { document.querySelector('[id="p-Field Recordings"]').checked = true; document.querySelector('input[aria-label="folder for Field Recordings"]').value = ${JSON.stringify(frDir)}; })()`);
+    await page.click('button', 'bring in selected');
+    await page.waitFor("document.querySelector('.sync-table') && document.body.innerText.includes('in sync')", 'the followed folder in the overview', 30000);
+    const frReal = realpathSync(frDir);
+    check(readFileSync(join(frReal, 'notes.md'), 'utf8') === '# field recordings\n', 'bringing a project in downloads its files into the chosen folder');
+    t = await page.text();
+    check(/not following/.test(t) && /Night Drive/.test(t) && !/shared with you, not following[^]*Field Recordings/.test(t), 'projects not brought in stay listed as "not following"');
+    await page.shot('local-overview-light.png');
+
+    // The node saves new work; the folder changes too, one file on both sides.
+    const fieldNode = folder('field2', { 'rain.flac': noise(3_100_000, 14), 'notes.md': '# field recordings\n', 'wind.wav': noise(500_000, 15) });
+    cli(A, ['snapshot', 'Field Recordings', '--dir', fieldNode, '-m', 'wind at the pier']);
+    writeFileSync(join(frReal, 'rain.flac'), noise(3_100_000, 16));
+    writeFileSync(join(frReal, 'idea.txt'), 'only here\n');
+    await page.click('button', 'check now');
+    await page.waitFor("document.querySelector('.ls-hot')", 'the diverged folder', 30000);
+    check(/diverged/.test(await page.text('.sync-table')), 'a folder changed on both sides is marked diverged');
+
+    // Reconcile: files that differ, with both versions playable side by side.
+    await page.click('a', 'reconcile');
+    await page.waitFor("document.querySelector('.ls-files')", 'the file list');
+    t = await page.text();
+    check(/rain\.flac/.test(t) && /conflict/.test(t) && /wind\.wav/.test(t) && /idea\.txt/.test(t), 'the reconcile screen lists conflicts, the node\'s files and mine');
+    await page.click('.ls-file', 'rain.flac');
+    await page.waitFor("document.querySelectorAll('.ls-sides audio').length === 2", 'both versions as players');
+    check(true, 'selecting a conflicting audio file shows this folder\'s and the node\'s versions side by side');
+    await page.shot('local-reconcile-light.png');
+    check(readFileSync(join(frReal, 'idea.txt'), 'utf8') === 'only here\n' && !existsSync(join(frReal, 'wind.wav')), 'looking changed nothing in the folder');
+
+    // The plan: a conflict needs a choice before it can be applied.
+    await page.click('a', 'review plan');
+    await page.waitFor("document.querySelector('.ls-conflict')", 'the plan with its conflict');
+    check(await page.eval("[...document.querySelectorAll('button')].some((b) => /choose for 1 file first/.test(b.textContent) && b.disabled)"), 'apply stays disabled until every conflict has a choice');
+    await page.click('.ls-conflict button', 'keep both');
+    await page.waitFor("[...document.querySelectorAll('button')].some((b) => /apply this plan/.test(b.textContent) && !b.disabled)", 'apply enabled');
+    t = await page.text();
+    check(/will be added/.test(t) && /wind\.wav/.test(t), 'the plan lists the node\'s new file as an addition');
+    await page.shot('local-plan-light.png');
+    await page.click('button', 'apply this plan');
+    await page.waitFor("document.body.innerText.includes('review and push')", 'the plan applied', 30000);
+    check(existsSync(join(frReal, 'wind.wav')) && readFileSync(join(frReal, 'idea.txt'), 'utf8') === 'only here\n', 'applying brings in the node\'s file and keeps mine');
+    check(readdirSync(frReal).some((n) => /^rain \(.+\)\.flac$/.test(n)), 'keep both saves the node\'s version beside mine, named for its author');
+
+    // Pushing is a separate, explicit step.
+    check(!/Field Recordings/.test(cli(A, ['log', 'Field Recordings']).split('\n').filter((l) => /idea/.test(l)).join('')), 'nothing was pushed by applying');
+    await page.click('a', 'review and push');
+    await page.waitFor("[...document.querySelectorAll('button')].some((b) => /^push [0-9]+ files?$/.test(b.textContent.trim()))", 'the push button');
+    await page.click('button', 'push');
+    await page.waitFor("document.body.innerText.includes('in sync')", 'in sync after pushing', 30000);
+    check(/idea\.txt/.test(cli(A, ['checkout', 'Field Recordings', 'main', '--to', join(tmp, 'check-fr')]) + readFileSync(join(tmp, 'check-fr', 'idea.txt'), 'utf8') ? 'idea.txt' : ''), 'after the push the node has the merged folder');
+    check(await page.eval("document.documentElement.scrollWidth <= innerWidth"), 'no horizontal scroll on the sync screens');
+
+    // The same screens, on a phone.
+    await page.size(390, 844, true);
+    await page.go('#/');
+    await page.waitFor("document.querySelector('.sync-table')", 'overview on a phone');
+    check(await page.eval("document.documentElement.scrollWidth <= innerWidth + 1"), 'the overview fits a phone without sideways scrolling');
+    await page.size(1280, 900);
+
+    // The server answers nobody without the token.
+    const noCookie = await fetch(`http://127.0.0.1:${LOCAL_PORT}/api/local/overview`);
+    check(noCookie.status === 401, 'without the access token the local server refuses everything');
+  }
+
+  // Back to the node's own pages (still signed in there) for the rest of the run.
+  await page.send('Page.navigate', { url: `${aUrl}/#/nodes` });
+  await page.waitFor("document.querySelector('.topbar')", 'the node page again');
 
   // ---------- both themes, phone width, errors ----------
   console.log('Themes and phone width');

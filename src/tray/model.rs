@@ -164,6 +164,18 @@ pub fn web_url(s: &Status) -> String {
         .map_or_else(|| "http://127.0.0.1:8080".to_owned(), |f| f.server.clone())
 }
 
+/// Where the sync screens are. When this computer serves a store they are part of that server;
+/// otherwise they are served by `stemma serve` in client mode, whose address (with its access
+/// token) it leaves in `client_mode_url`. `None` when neither is running.
+pub fn sync_url(s: &Status, client_mode_url: Option<&str>) -> Option<String> {
+    if s.host.state == HostState::Serving {
+        if let Some(local) = &s.host.web_url {
+            return Some(format!("{local}/local.html"));
+        }
+    }
+    client_mode_url.map(str::to_owned)
+}
+
 fn xml(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -327,6 +339,22 @@ mod tests {
             "http://127.0.0.1:8080"
         );
         assert_eq!(host_line(&s).as_deref(), Some("Server: not running"));
+    }
+
+    #[test]
+    fn sync_url_is_the_nodes_own_page_when_serving_else_client_mode() {
+        let mut s = status(HostState::Serving, &[]);
+        s.host.web_url = Some("http://127.0.0.1:9100".into());
+        assert_eq!(
+            sync_url(&s, Some("http://127.0.0.1:1/?t=x")).as_deref(),
+            Some("http://127.0.0.1:9100/local.html")
+        );
+        let s = status(HostState::NotConfigured, &[]);
+        assert_eq!(
+            sync_url(&s, Some("http://127.0.0.1:1/?t=x")).as_deref(),
+            Some("http://127.0.0.1:1/?t=x")
+        );
+        assert_eq!(sync_url(&s, None), None);
     }
 
     #[test]

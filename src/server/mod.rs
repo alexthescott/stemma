@@ -5,10 +5,12 @@ mod api;
 mod assets;
 pub mod auth;
 mod avatar;
+pub mod client_mode;
 mod edit;
 mod error;
 mod filemeta;
 mod files;
+pub mod local;
 mod nodes;
 pub(crate) mod peer;
 mod prefs;
@@ -305,6 +307,15 @@ async fn healthz(State(state): State<AppState>) -> Response {
     }
 }
 
+/// The local sync routes, for a node host's own linked folders. Behind the same login as the rest.
+/// Without a readable client config directory there is nothing to sync, so they are left out.
+fn local_routes() -> Router<AppState> {
+    match crate::client::creds::config_dir() {
+        Ok(cfg) => local::routes(local::LocalState::new(cfg)),
+        Err(_) => Router::new(),
+    }
+}
+
 pub fn router(state: AppState) -> Router {
     let public = Router::new()
         .route("/healthz", get(healthz))
@@ -346,6 +357,7 @@ pub fn router(state: AppState) -> Router {
             post(upload::part_finish),
         )
         .route("/api/me", get(me))
+        .merge(local_routes())
         .route("/api/me/prefs", get(prefs::get).post(prefs::set))
         .route(
             "/api/me/avatar",
