@@ -5,6 +5,8 @@ import { h, clear, windowBox, ditherBand } from './dom.js';
 import { ApiError } from './api.js';
 import { passwordDialog, passkeysDialog, devicesDialog } from './accounts.js';
 import { loadPrefs, savePrefs, currentPrefs } from './prefs.js';
+import { avatarEditor } from './avatar.js';
+import { get } from './api.js';
 
 const THEMES = [['light', 'light'], ['dark', 'dark'], ['system', 'follow system']];
 
@@ -70,7 +72,9 @@ export async function settingsView(root, user) {
   ]);
 
   // ---- account (moved here from the top bar) ----
+  const me = await get('/api/me').catch(() => ({ user, id: null }));
   const account = windowBox('account', [
+    avatarEditor(me, () => settingsView(root, user)),
     h('p', { class: 'tagline' }, `Signed in as ${user}.`),
     h('div', { class: 'theme-picks' },
       h('button', { type: 'button', class: 'button', onclick: () => passwordDialog() }, 'change password'),

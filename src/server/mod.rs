@@ -4,6 +4,7 @@ pub(crate) mod accounts;
 mod api;
 mod assets;
 pub mod auth;
+mod avatar;
 mod edit;
 mod error;
 mod filemeta;
@@ -342,6 +343,11 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/me", get(me))
         .route("/api/me/prefs", get(prefs::get).post(prefs::set))
+        .route(
+            "/api/me/avatar",
+            axum::routing::put(avatar::put_mine).delete(avatar::delete_mine),
+        )
+        .route("/api/users/{id}/avatar", get(avatar::get_for_user))
         .route("/api/webauthn/credentials", get(webauthn::list_credentials))
         .route(
             "/api/webauthn/credentials/{id}",
@@ -607,7 +613,7 @@ async fn logout(State(state): State<AppState>, headers: HeaderMap) -> ApiResult<
 }
 
 async fn me(Extension(s): Extension<Session>) -> Json<serde_json::Value> {
-    Json(json!({ "user": s.name, "csrf": s.csrf, "role": s.role.as_str() }))
+    Json(json!({ "id": s.user_id, "user": s.name, "csrf": s.csrf, "role": s.role.as_str() }))
 }
 
 async fn status(State(state): State<AppState>) -> Json<serde_json::Value> {
@@ -646,6 +652,8 @@ pub async fn serve(
 mod access_tests;
 #[cfg(test)]
 mod account_tests;
+#[cfg(test)]
+mod avatar_tests;
 #[cfg(test)]
 mod cover_tests;
 #[cfg(test)]

@@ -4,6 +4,7 @@
 
 mod access;
 mod archive;
+mod avatars;
 mod backup;
 mod checkout;
 mod covers;

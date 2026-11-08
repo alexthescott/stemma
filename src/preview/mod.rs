@@ -6,6 +6,7 @@
 //! never retried automatically.
 
 pub mod audio;
+pub mod avatar;
 pub mod dither;
 pub mod ffmpeg;
 pub mod prebuild;

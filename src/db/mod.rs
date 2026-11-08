@@ -313,6 +313,15 @@ CREATE TABLE peer_activity (
     PRIMARY KEY (peer_id, project_id, kind)
 );
 "#,
+    // v22: profile pictures. One square PNG per user (see preview::avatar), never the original
+    // photo. Presentation only: not part of any snapshot, not synced, not a GC root.
+    r#"
+CREATE TABLE user_avatars (
+    user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    png        BLOB NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+"#,
 ];
 
 #[derive(Debug)]

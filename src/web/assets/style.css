@@ -765,3 +765,10 @@ dialog.editor-dialog { width: min(920px, 96vw); }
 .auto-next { white-space: nowrap; }
 .auto-next[aria-pressed="true"] { background: var(--sig); color: var(--on-sig); border-color: var(--sig); }
 .dock .button.small { min-width: 40px; }
+
+/* Profile pictures (avatar.js). Round; initials show until a picture is set. */
+.avatar { display: inline-grid; place-items: center; border-radius: 50%; overflow: hidden; flex: none;
+  background: var(--soft); color: var(--ink); font-weight: 600; font-size: 0.8em; line-height: 1; vertical-align: middle; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar-initials { letter-spacing: 0.02em; }
+.avatar-editor { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.75rem; }
