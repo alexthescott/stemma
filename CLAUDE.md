@@ -212,6 +212,24 @@ tests/               # integration + property tests
 
 A small menu-bar app (macOS first; Windows and Linux deferred) that shows backup and sync state, like Google Drive's tray icon, for both the hosting node and a syncing client. It is a thin view over `stemma status --json`; no sync logic lives in the tray. Built in `docs/BUILD_PLAN.md` Part E. Local IPC only, no telemetry.
 
+## 13b. Working notes for Claude (learned from past sessions)
+
+**The live instance on this Mac** is run by launchd, not by hand: `app.stemma.serve` (127.0.0.1:9000, store `/Volumes/Stemma/stemma`), `app.stemma.watch`, `app.stemma.tray`. Logs: `~/Library/Logs/stemma-{serve,watch,tray}.log`. The installed binary is `~/.local/bin/stemma`. Never run a second `stemma serve` against the live store.
+
+**Regression rule**: every bug fix lands with a test that fails without it (Rust test for logic/server, a `check()` in `tools/ui_check.mjs` for UI). Run `/regress` (quick) before every commit and `/regress --full` when `src/web/` or `src/server/` changed.
+
+**Skills (in `.claude/skills/`)**: `/regress` (tools/regress.sh battery), `/redeploy` (build release, install, kickstart services), `/check-logs` (scan the service logs), `/screenshots` (UI check + README images). Use them instead of improvising the commands.
+
+**Environment gotchas**
+- `cargo` is not on the default PATH: prefix with `export PATH=/opt/homebrew/opt/rustup/bin:$PATH`.
+- Install the binary with copy-to-`.new` then `mv`, never `cp` over the running file.
+- Scratch/test data goes in the session scratchpad, never the live store. Test servers use spare ports (18480+), never 9000.
+- Schema changes are append-only migrations in `src/db/mod.rs`; migrations run on startup, so "migrate and re-serve" is just `/redeploy`.
+
+**Git conventions (as practiced)**: "commit" means commit only; push only when the user says push. Work happens on feature branches; when asked to "make sure it's all in main", verify every origin branch is merged before deleting WIP branches. Run `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test` before commits.
+
+**Frontend**: no build step; run `node --check` on every `src/web/assets/*.js` you touch. The UI must work on iOS Safari (no double-tap zoom on buttons, lock-screen media controls, safe-area insets) and stay lowercase/1-bit per the design memory.
+
 ## 14. Roadmap (context only, do not build now)
  
 - **Phase 2: two-node sync.** Exchange snapshot graphs, fetch missing chunks by hash (resumable, verified), divergent heads surface as forks. Per-user ed25519 identity with signed snapshots. Connectivity via Tailscale first, later `iroh` for NAT traversal.
