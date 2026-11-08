@@ -3,6 +3,7 @@ import { h, clear, logoMark, windowBox, ditherBand, fmtDate } from './dom.js';
 import { get, post, login, urls, ApiError } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
 import { openUploadDialog, setUploadContext, collectPicked } from './upload.js';
+import { localFollows, followLine } from './localfolders.js';
 import { passkeysSupported, loginWithPasskey, PasskeyCancelled } from './webauthn.js';
 
 export function loginView(root, onLoggedIn) {
@@ -63,7 +64,7 @@ function nameHash(name) {
   return n;
 }
 
-function card(p) {
+function card(p, follows) {
   const main = p.lines.find((l) => l.name === 'main');
   const lines = `${p.lines.length} line${p.lines.length === 1 ? '' : 's'}`;
   // A 1-bit dithered plate, picked by name so each project keeps its own.
@@ -84,6 +85,7 @@ function card(p) {
       h('span', { class: 'muted' }, main?.head || p.lines.some((l) => l.head) ? lines : `${lines} \u00b7 empty`),
       p.forked_from && h('span', { class: 'muted' }, 'from ', p.forked_from.project || 'another project'),
       h('span', { class: 'muted' }, ownerLine(p)),
+      follows.get(p.name) && followLine(follows.get(p.name)),
       p.access !== 'owner' && h('span', { class: 'badges' }, h('span', { class: 'badge' }, p.access === 'viewer' ? 'view only' : p.access)))));
 }
 
@@ -96,7 +98,7 @@ function ownerLine(p) {
 }
 
 export async function projectsView(root) {
-  const { projects } = await get('/api/projects');
+  const [{ projects }, follows] = await Promise.all([get('/api/projects'), localFollows()]);
   clear(root);
   const onDone = (_line, project) => { location.hash = hashFor(project); };
   // Dropping a folder anywhere on this page starts a project from it.
@@ -127,7 +129,7 @@ export async function projectsView(root) {
     addBtn.setAttribute('aria-expanded', String(!hero.hidden));
     addBtn.textContent = hero.hidden ? 'add project' : 'close';
   } }, 'add project');
-  const list = h('ul', { class: 'project-list' }, projects.map(card));
+  const list = h('ul', { class: 'project-list' }, projects.map((p) => card(p, follows)));
   const { projects: archived } = await get('/api/archived-projects');
   root.append(windowBox('library', [
     h('div', { class: 'page-head' }, h('h1', null, 'projects'),

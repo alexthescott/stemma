@@ -170,7 +170,7 @@ pub fn web_url(s: &Status) -> String {
 pub fn sync_url(s: &Status, client_mode_url: Option<&str>) -> Option<String> {
     if s.host.state == HostState::Serving {
         if let Some(local) = &s.host.web_url {
-            return Some(format!("{local}/local.html"));
+            return Some(format!("{local}/#/folders"));
         }
     }
     client_mode_url.map(str::to_owned)
@@ -347,7 +347,7 @@ mod tests {
         s.host.web_url = Some("http://127.0.0.1:9100".into());
         assert_eq!(
             sync_url(&s, Some("http://127.0.0.1:1/?t=x")).as_deref(),
-            Some("http://127.0.0.1:9100/local.html")
+            Some("http://127.0.0.1:9100/#/folders")
         );
         let s = status(HostState::NotConfigured, &[]);
         assert_eq!(

@@ -21,7 +21,7 @@ const TOKEN_FILE: &str = "local-token";
 pub const URL_FILE: &str = "local-url";
 const COOKIE: &str = "stemma_local";
 /// Where the person lands after opening the address.
-pub const HOME_PAGE: &str = "/local.html";
+pub const HOME_PAGE: &str = "/#/folders";
 
 /// The access token for the local UI: created once, kept (owner-only) in the config directory so
 /// the tray and `stemma serve` agree on it across restarts.
@@ -135,8 +135,10 @@ async fn gate(State(g): State<Gate>, req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
-async fn home() -> Redirect {
-    Redirect::to(HOME_PAGE)
+/// The main app asks for the signed-in user's theme here. With no accounts there is none, so it
+/// gets an empty script and the browser's own light or dark setting applies.
+async fn no_theme() -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, "text/javascript")], "")
 }
 
 pub fn router(cfg: PathBuf, token: String, port: u16) -> Router {
@@ -147,7 +149,7 @@ pub fn router(cfg: PathBuf, token: String, port: u16) -> Router {
     };
     Router::new()
         .merge(local::routes(state))
-        .route("/", axum::routing::get(home))
+        .route("/theme.js", axum::routing::get(no_theme))
         .fallback(assets::serve_asset)
         .layer(middleware::from_fn_with_state(gate_state, gate))
 }

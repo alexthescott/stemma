@@ -322,6 +322,72 @@ fn an_emptied_folder_is_refused_until_forced() {
     assert_eq!(w.versions("takes", LINE), 3);
 }
 
+/// Reorganizing a folder moves every file to a new path. By path that looks like every file was
+/// removed, but the files are all still here: nothing is lost, so it must not be refused.
+#[test]
+fn moving_files_into_new_folders_is_not_a_mass_removal() {
+    let w = signed_in_world();
+    for i in 0..40 {
+        w.put(
+            &format!("library/track-{i:02}.mp3"),
+            format!("track {i}").as_bytes(),
+        );
+    }
+    w.link("library");
+    w.ok(&["sync"]);
+    assert_eq!(w.versions("library", LINE), 1);
+
+    // Every file moves into new folders, and a few new ones appear.
+    for i in 0..40 {
+        let from = w.folder.join(format!("library/track-{i:02}.mp3"));
+        let to = w.folder.join(format!("sorted/{}/track-{i:02}.mp3", i % 4));
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::rename(from, to).unwrap();
+    }
+    for i in 0..3 {
+        w.put(
+            &format!("sorted/new-{i}.mp3"),
+            format!("new {i}").as_bytes(),
+        );
+    }
+    // No --force: 40 of 40 paths are gone, but none of the files are.
+    let out = w.ok(&["sync"]);
+    assert!(out.contains("Synced"), "{out}");
+    assert_eq!(w.versions("library", LINE), 2);
+    let on_server = w.server_tree("library", LINE);
+    assert_eq!(on_server.len(), 43);
+    assert_eq!(on_server["sorted/3/track-39.mp3"], b"track 39");
+    // The moved files were adopted by content, not uploaded again.
+    assert!(out.contains("3 file"), "only the 3 new files go up: {out}");
+}
+
+/// Moves do not hide real deletions: removing most of the files is still refused.
+#[test]
+fn moving_some_files_and_deleting_most_is_still_refused() {
+    let w = signed_in_world();
+    for i in 0..40 {
+        w.put(
+            &format!("library/track-{i:02}.mp3"),
+            format!("track {i}").as_bytes(),
+        );
+    }
+    w.link("library");
+    w.ok(&["sync"]);
+    for i in 0..40 {
+        let from = w.folder.join(format!("library/track-{i:02}.mp3"));
+        if i < 10 {
+            let to = w.folder.join(format!("moved/track-{i:02}.mp3"));
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::rename(from, to).unwrap();
+        } else if i < 36 {
+            fs::remove_file(from).unwrap(); // 26 genuinely gone
+        }
+    }
+    let err = w.fails(&["sync"]);
+    assert!(err.contains("would remove 26 of"), "{err}");
+    assert_eq!(w.versions("library", LINE), 1, "nothing was saved");
+}
+
 #[test]
 fn a_line_that_moved_on_the_server_is_branched_never_overwritten() {
     let w = signed_in_world();

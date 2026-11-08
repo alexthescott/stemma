@@ -14,6 +14,7 @@
 //!   instead of replacing the newer work.
 
 use super::creds;
+use super::down::Entry;
 use super::error::{ClientError, ClientResult};
 use super::host::{check_transport, parse_server_url};
 use super::http::{enc, Http};
@@ -217,7 +218,8 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> ClientResult<Re
         return Ok(report);
     }
     if !opts.force {
-        refuse_mass_removal(&report, hashed.is_empty())?;
+        let lost = files_lost(&http, link, &base, &hashed, &report);
+        refuse_mass_removal(&report, lost, hashed.is_empty())?;
     }
 
     let message = format!(
@@ -398,21 +400,44 @@ fn summarize_upload(http: &Http, sid: &str, report: &mut Report) -> ClientResult
     Ok(sum.body["can_commit"] == json!(true))
 }
 
-/// Refuses a sync that would remove most of the files: usually an unplugged drive or a wrong
-/// path rather than an intended deletion.
-fn refuse_mass_removal(report: &Report, folder_empty: bool) -> ClientResult<()> {
+/// Refuses a sync that would lose most of the files: usually an unplugged drive or a wrong path
+/// rather than an intended deletion. `lost` counts files whose content is really gone; a file that
+/// only moved or was renamed is not lost (see [`files_lost`]).
+fn refuse_mass_removal(report: &Report, lost: u64, folder_empty: bool) -> ClientResult<()> {
     let before = report.unchanged + report.modified + report.removed;
-    if report.removed > 0
-        && (folder_empty || (report.removed >= BIG_REMOVAL && report.removed * 2 > before))
-    {
+    if lost > 0 && (folder_empty || (lost >= BIG_REMOVAL && lost * 2 > before)) {
         return Err(ClientError::Refused(format!(
-            "this would remove {} of {before} files from the synced version. That looks like a missing or \
-             emptied folder (is a drive unplugged, or is the folder path wrong?). Nothing was changed. \
-             If it is really what you want, run again with --force.",
-            report.removed
+            "this would remove {lost} of {before} files from the synced version. That looks like a missing or \
+             emptied folder (is a drive unplugged, or is the folder path wrong?). Files that were only moved \
+             or renamed are not counted. Nothing was changed. If it is really what you want, run again with \
+             --force."
         )));
     }
     Ok(())
+}
+
+/// How many files of the version being replaced have really gone: not at their old path, and not
+/// anywhere else in the folder under the same content. A moved or renamed file is still here.
+fn count_lost(base: &[Entry], local: &[Hashed]) -> u64 {
+    let paths: HashSet<&str> = local.iter().map(|h| h.rel.as_str()).collect();
+    let contents: HashSet<&str> = local.iter().map(|h| h.hash.as_str()).collect();
+    base.iter()
+        .filter(|e| !paths.contains(e.path.as_str()) && !contents.contains(e.hash.as_str()))
+        .count() as u64
+}
+
+/// The number the removal guard should judge. By path, reorganizing a folder looks like removing
+/// every file, so when the guard could trip it looks at what the previous version held and counts
+/// only content that is gone. If that version can't be read, the path count stands (the cautious
+/// answer).
+fn files_lost(http: &Http, link: &Link, base: &str, local: &[Hashed], report: &Report) -> u64 {
+    if report.removed < BIG_REMOVAL || base.is_empty() || local.is_empty() {
+        return report.removed;
+    }
+    match super::down::fetch_manifest(http, &link.project, base) {
+        Ok(previous) => count_lost(&previous, local),
+        Err(_) => report.removed,
+    }
 }
 
 /// Remembers the new version (and the line, if the server branched) after a commit.
@@ -719,6 +744,46 @@ mod tests {
     }
 
     use super::*;
+
+    fn entry(path: &str, hash: &str) -> Entry {
+        Entry {
+            path: path.into(),
+            size: 1,
+            hash: hash.into(),
+            executable: false,
+        }
+    }
+
+    fn here(rel: &str, hash: &str) -> Hashed {
+        Hashed {
+            rel: rel.into(),
+            abs: rel.into(),
+            size: 1,
+            mtime_ns: 0,
+            hash: hash.into(),
+        }
+    }
+
+    #[test]
+    fn moved_and_renamed_files_are_not_lost_but_missing_content_is() {
+        let base = [
+            entry("a.mp3", "h1"),
+            entry("b.mp3", "h2"),
+            entry("c.mp3", "h3"),
+        ];
+        // a moved, b renamed, c gone.
+        let local = [here("sorted/a.mp3", "h1"), here("b-final.mp3", "h2")];
+        assert_eq!(count_lost(&base, &local), 1);
+        // Everything where it was: nothing lost.
+        let same = [
+            here("a.mp3", "h1"),
+            here("b.mp3", "h2"),
+            here("c.mp3", "h3"),
+        ];
+        assert_eq!(count_lost(&base, &same), 0);
+        // An emptied folder loses everything.
+        assert_eq!(count_lost(&base, &[]), 3);
+    }
 
     #[test]
     fn sizes_read_naturally() {

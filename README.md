@@ -262,14 +262,15 @@ A folder follows a line on a node. When the folder has changed **and** the node 
 keeps no versions of its own (files-only mode), so what you changed is simply the folder as it is now; the node is the source of
 truth, and a folder only shows up in the node's history when you push it.
 
-The screens live at `/local.html` on any Stemma server, and on a computer with no store `stemma serve` serves just them
-(it needs no data directory; one that is configured but missing is still an error):
+The screens are the **folders** section of the main web app (`#/folders`): on a node they sit in the same app, top bar and theme as
+projects. On a computer with no store, `stemma serve` serves the same app with a short nav (folders and set up) and no sign-in; it
+needs no data directory (one that is configured but missing is still an error):
 
 ```sh
 stemma serve --bind 127.0.0.1:9000   # no data dir configured: sync-only. Prints an address with an access token to open
 ```
 
-They show which folders are followed and where each stands (in sync, changed here, node is ahead, diverged, node not reachable,
+The folders page shows which folders are followed and where each stands (in sync, changed here, node is ahead, diverged, node not reachable,
 folder not found), the projects the node shares that you are not following (nothing downloads until you bring one in), and a
 reconcile screen for a diverged folder: what changed here, what the node has, the files that differ with this folder's and the
 node's versions side by side, and four ways forward:
@@ -290,6 +291,9 @@ stemma reconcile <folder> --apply --choose kick.wav=both --label sam --yes
 stemma reconcile <folder> --stash          # then: --reapply --yes
 stemma reconcile <folder> --take-theirs --yes
 ```
+
+A project's own page also shows the folder on this computer that follows it, next to the node's version (what the node has, what
+changed here, and what to do about it), and the project list shows what follows what.
 
 While the node is unreachable the folder's changes are still listed, from a small cache of the last version's file list.
 

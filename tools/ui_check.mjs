@@ -64,7 +64,8 @@ function folder(name, files) {
 }
 
 function serve(store, port) {
-  const p = spawn(BIN, ['--data-dir', store, 'serve', '--bind', `127.0.0.1:${port}`, '--no-prebuild'], { stdio: 'ignore', env: { ...process.env } });
+  // A node reads the client config directory for its own folder links; keep it to this run's, never the real one.
+  const p = spawn(BIN, ['--data-dir', store, 'serve', '--bind', `127.0.0.1:${port}`, '--no-prebuild'], { stdio: 'ignore', env: { ...process.env, STEMMA_CLIENT_DIR: join(tmp, 'client') } });
   procs.push(p);
   return p;
 }
@@ -252,6 +253,52 @@ async function main() {
   check(/brighter/.test(arrived), 'after the push the laptop holds the line as a copy it can merge');
   check(/Pushed 1 version/.test(await page.text('.push-out')), 'the dialog reports what was sent');
 
+  // ---------- folders inside the node's own pages ----------
+  console.log('Folders inside projects');
+  {
+    const clientDir = join(tmp, 'client'); // the node here reads the same client config the checks use
+    const here = join(tmp, 'night-drive-here');
+    const run = (argv, input) => {
+      const r = spawnSync(BIN, argv, { input, encoding: 'utf8', env: { ...process.env, STEMMA_CLIENT_DIR: clientDir } });
+      if (r.status !== 0) throw new Error(`stemma ${argv.join(' ')} failed:\n${r.stdout}${r.stderr}`);
+      return r.stdout;
+    };
+    run(['login', aUrl, '--user', 'admin', '--password-stdin', '--device', 'ui-check'], `${PASSWORD}\n`);
+    mkdirSync(here, { recursive: true });
+    run(['link', 'Night Drive', '--dir', here, '--line', 'main']);
+    run(['sync', here, '--down']);
+    writeFileSync(join(here, 'notes.txt'), 'edited on this computer\n');
+    writeFileSync(join(here, 'idea.txt'), 'only here\n');
+
+    // The project page shows the node's version next to the local one.
+    await page.go('#/p/Night%20Drive');
+    await page.waitFor("document.querySelector('.local-folder-win')", 'the local folder on the project page', 30000);
+    t = await page.text('.local-folder-win');
+    check(/on the node/.test(t) && /on this computer/.test(t), 'a project followed by a folder here shows the node\'s version and the local one together');
+    check(/changed here/.test(t) && /notes\.txt/.test(t) && /idea\.txt/.test(t), 'the project page lists what changed in the local folder');
+    check(await page.eval("[...document.querySelectorAll('.local-folder-win a')].some((a) => a.getAttribute('href').startsWith('#/folders/folder?dir='))"), 'and links to that folder\'s own screen');
+    await page.eval('location.reload()'); // a dialog from the section before may still be open
+    await page.waitFor("document.querySelector('.local-folder-win')", 'the local folder after reloading', 30000);
+    await sleep(500);
+    await page.shot('project-local-folder-light.png');
+
+    // The project list says what follows what (from the last look, which the first visit starts).
+    let seen = false;
+    for (let i = 0; i < 12 && !seen; i++) {
+      await page.eval('location.hash = "#/"; location.reload()');
+      await sleep(900);
+      seen = await page.eval("!!document.querySelector('.ls-follow')");
+    }
+    check(seen && /night-drive-here/.test(await page.text('.project-list')), 'the project list shows which projects have a folder on this computer');
+
+    // The folders screens are part of the node's own app: same top bar, no separate page.
+    await page.go('#/folders');
+    await page.waitFor("document.querySelector('.sync-table')", 'the folders overview inside the node app', 30000);
+    check(await page.eval("[...document.querySelectorAll('.topbar nav a')].some((a) => a.textContent === 'projects') && location.pathname === '/'"), 'on a node, folders sits inside the same app and top bar as projects');
+    check(/Night Drive/.test(await page.text('.sync-table')), 'the node\'s own folders page lists the followed project');
+    await page.go('#/');
+  }
+
   // ---------- local sync: a computer with no store follows a project, diverges, reconciles ----------
   console.log('Local sync (client mode)');
   {
@@ -266,7 +313,9 @@ async function main() {
 
     // Opening the address with the token lands on the page; first run goes to set up.
     await page.send('Page.navigate', { url: `http://127.0.0.1:${LOCAL_PORT}/?t=${token}` });
-    await page.waitFor("location.pathname === '/local.html' && document.querySelector('.ls-form')", 'first-run connect form');
+    await page.waitFor("location.pathname === '/' && location.hash.startsWith('#/folders') && document.querySelector('.ls-form')", 'first-run connect form');
+    check(await page.eval("[...document.querySelectorAll('.topbar nav a')].map((a) => a.textContent).join(',')") === 'folders,set up', 'with no store the main app shows a short nav: folders and set up');
+    check(!/log out/.test(await page.text('.topbar')), 'with no store there is nothing to sign in to');
     check(/connect to a node/.test(await page.text()), 'first run asks which node to connect to');
     await page.eval(`(() => { document.getElementById('c-url').value = ${JSON.stringify(aUrl)}; document.getElementById('c-user').value = 'admin'; document.getElementById('c-pass').value = ${JSON.stringify(PASSWORD)}; document.querySelector('.ls-form').requestSubmit(); })()`);
     await page.waitFor("document.querySelector('.ls-card')", 'scope choices after connecting');
@@ -331,7 +380,7 @@ async function main() {
 
     // The same screens, on a phone.
     await page.size(390, 844, true);
-    await page.go('#/');
+    await page.go('#/folders');
     await page.waitFor("document.querySelector('.sync-table')", 'overview on a phone');
     check(await page.eval("document.documentElement.scrollWidth <= innerWidth + 1"), 'the overview fits a phone without sideways scrolling');
     await page.size(1280, 900);
@@ -339,7 +388,7 @@ async function main() {
     // A moved folder is found again through the picker; a deleted one can be removed.
     const movedDir = join(dirname(frReal), 'SCOTTY_MUSIC_moved');
     renameSync(frReal, movedDir);
-    await page.go('#/');
+    await page.go('#/folders');
     await page.click('button', 'check now');
     await page.waitFor("document.body.innerText.includes('folder not found')", 'the missing folder in the overview', 30000);
     await page.click('a', 'locate or remove');
@@ -354,7 +403,7 @@ async function main() {
     await page.waitFor("document.body.innerText.includes('in sync') && location.hash.includes('SCOTTY_MUSIC_moved')", 'the folder linked at its new place', 30000);
     check(true, 'pointing the link at the moved folder brings it back in sync, remembered state and all');
     rmSync(movedDir, { recursive: true, force: true });
-    await page.go('#/');
+    await page.go('#/folders');
     await page.click('button', 'check now');
     await page.waitFor("document.body.innerText.includes('folder not found')", 'the deleted folder reported missing', 30000);
     await page.click('a', 'locate or remove');

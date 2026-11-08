@@ -16,7 +16,11 @@ async function request(method, url, body) {
     opts.headers['content-type'] = 'application/json';
     opts.body = JSON.stringify(body);
   }
-  if (method !== 'GET') opts.headers['x-csrf-token'] = csrf;
+  if (method !== 'GET') {
+    opts.headers['x-csrf-token'] = csrf;
+    // With no store the page is served by the local server, which accepts changes only from its own page.
+    opts.headers['x-stemma-local'] = '1';
+  }
   const res = await fetch(url, opts);
   if (res.status === 401 && !url.endsWith('/api/login')) {
     onUnauthorized();

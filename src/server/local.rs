@@ -44,6 +44,10 @@ pub struct LocalState {
     latest: Arc<Mutex<Option<Value>>>,
     jobs: Arc<Mutex<BTreeMap<u64, Job>>>,
     next_job: Arc<AtomicU64>,
+    /// A look is running in the background, so another is not started on top of it.
+    looking: Arc<std::sync::atomic::AtomicBool>,
+    /// When the files the last look was based on were last changed (see `config_stamp`).
+    looked_at_config: Arc<Mutex<Option<std::time::SystemTime>>>,
 }
 
 /// A bring-in that runs in the background so the page can show how far it has got.
@@ -69,7 +73,27 @@ impl LocalState {
             latest: Arc::new(Mutex::new(None)),
             jobs: Arc::new(Mutex::new(BTreeMap::new())),
             next_job: Arc::new(AtomicU64::new(1)),
+            looking: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            looked_at_config: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Starts looking at every folder on another thread, unless a look is already running. For
+    /// callers that want the answer on their next visit and must not wait for it now.
+    fn look_in_background(&self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        if self
+            .looking
+            .compare_exchange(false, true, SeqCst, SeqCst)
+            .is_err()
+        {
+            return;
+        }
+        let me = self.clone();
+        std::thread::spawn(move || {
+            me.refresh();
+            me.looking.store(false, SeqCst);
+        });
     }
 
     pub fn cfg(&self) -> &Path {
@@ -78,9 +102,42 @@ impl LocalState {
 
     /// Looks at every folder again and remembers the result.
     pub fn refresh(&self) -> Value {
+        // Read before looking: a change made during the look then shows up as out of date.
+        let stamp = self.config_stamp();
         let v = overview::build(&self.cfg, crate::client::now_secs());
         *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(v.clone());
+        *self
+            .looked_at_config
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = stamp;
         v
+    }
+
+    /// When the files that say what is followed, and where, were last changed. Linking a folder or
+    /// signing in from the command line changes them, so the last look can't be trusted after that.
+    fn config_stamp(&self) -> Option<std::time::SystemTime> {
+        [
+            "links.toml",
+            "credentials.toml",
+            "scope.toml",
+            "device.toml",
+        ]
+        .iter()
+        .filter_map(|n| {
+            std::fs::metadata(self.cfg.join(n))
+                .and_then(|m| m.modified())
+                .ok()
+        })
+        .max()
+    }
+
+    /// Is the last look still based on the current links and sign-ins?
+    fn look_is_current(&self) -> bool {
+        *self
+            .looked_at_config
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            == self.config_stamp()
     }
 
     /// Starts bringing a project in on its own thread and returns the job's id.
@@ -244,7 +301,25 @@ async fn refreshed(st: LocalState) -> Result<Json<Value>, ApiError> {
     Ok(Json(v))
 }
 
-async fn get_overview(Extension(st): Extension<LocalState>) -> Result<Json<Value>, ApiError> {
+#[derive(Deserialize)]
+struct OverviewQuery {
+    /// Any value: answer from the last look only, never start a new one. For pages that just want
+    /// to decorate themselves (a project list showing which folders follow what).
+    peek: Option<String>,
+}
+
+async fn get_overview(
+    Extension(st): Extension<LocalState>,
+    Query(q): Query<OverviewQuery>,
+) -> Result<Json<Value>, ApiError> {
+    if q.peek.is_some() {
+        let nothing_yet = json!({ "checked_at": null, "mode": null, "remotes": [], "folders": [], "not_following": [] });
+        let last = st.latest();
+        if last.is_none() || !st.look_is_current() {
+            st.look_in_background(); // nothing yet, or out of date: have something for the next visit
+        }
+        return Ok(Json(last.unwrap_or(nothing_yet)));
+    }
     // The last look is reused for an hour (or until something changes a folder or "check now"
     // is pressed), so opening the page never waits on every folder.
     let fresh = |v: &Value| {
@@ -252,7 +327,7 @@ async fn get_overview(Extension(st): Extension<LocalState>) -> Result<Json<Value
             .as_u64()
             .is_some_and(|t| crate::client::now_secs().saturating_sub(t) < CHECK_EVERY.as_secs())
     };
-    match st.latest().filter(fresh) {
+    match st.latest().filter(|v| fresh(v) && st.look_is_current()) {
         Some(v) => Ok(Json(v)),
         None => refreshed(st).await,
     }
@@ -260,6 +335,40 @@ async fn get_overview(Extension(st): Extension<LocalState>) -> Result<Json<Value
 
 async fn check_now(Extension(st): Extension<LocalState>) -> Result<Json<Value>, ApiError> {
     refreshed(st).await
+}
+
+#[derive(Deserialize)]
+struct ProjectQuery {
+    name: String,
+}
+
+/// The folders on this computer that follow the project `name`, each with where it stands against
+/// the node: for a project's own page, which shows the node's version and the local one together.
+async fn get_project(
+    Extension(st): Extension<LocalState>,
+    Query(q): Query<ProjectQuery>,
+) -> Result<Json<Value>, ApiError> {
+    let v = blocking(move || {
+        let all = links::load(st.cfg())?;
+        let folders: Vec<Value> = all
+            .links
+            .iter()
+            .filter(|l| l.project == q.name)
+            .map(|l| {
+                let mut v = flow::inspect(l, st.cfg()).map_or_else(
+                    |e| json!({ "state": "error", "detail": e.to_string() }),
+                    |i| i.to_json(),
+                );
+                v["dir"] = json!(l.dir);
+                v["server"] = json!(l.server);
+                v["line"] = json!(l.line);
+                v
+            })
+            .collect();
+        Ok(json!({ "folders": folders }))
+    })
+    .await?;
+    Ok(Json(v))
 }
 
 // ---- one folder -----------------------------------------------------------------------------
@@ -380,9 +489,17 @@ async fn post_take_theirs(
     Ok(Json(v))
 }
 
+#[derive(Deserialize)]
+struct PushBody {
+    dir: String,
+    /// Go ahead even if this would remove most of the files (the person has been asked).
+    #[serde(default)]
+    force: bool,
+}
+
 async fn post_push(
     Extension(st): Extension<LocalState>,
-    Json(b): Json<DirBody>,
+    Json(b): Json<PushBody>,
 ) -> Result<Json<Value>, ApiError> {
     let v = blocking(move || {
         let r = with_link(st.cfg(), &b.dir, |l| {
@@ -391,7 +508,7 @@ async fn post_push(
                 st.cfg(),
                 &sync::Options {
                     quiet: true,
-                    ..Default::default()
+                    force: b.force,
                 },
             )
         })?;
@@ -723,6 +840,7 @@ where
         .route("/api/local/overview", get(get_overview))
         .route("/api/local/check", post(check_now))
         .route("/api/local/folder", get(get_folder))
+        .route("/api/local/project", get(get_project))
         .route("/api/local/apply", post(post_apply))
         .route("/api/local/push", post(post_push))
         .route("/api/local/stash", post(post_stash))
@@ -759,5 +877,30 @@ mod tests {
     #[test]
     fn a_path_with_nothing_existing_falls_back_to_home() {
         assert!(nearest_existing_dir(Path::new("")).is_dir());
+    }
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::*;
+
+    #[test]
+    fn a_look_goes_out_of_date_when_links_or_sign_ins_change() {
+        let cfg = tempfile::tempdir().unwrap();
+        let st = LocalState::new(cfg.path().to_path_buf());
+        st.refresh();
+        assert!(st.look_is_current());
+        // Linking a folder from the command line writes links.toml.
+        std::fs::write(cfg.path().join("links.toml"), "").unwrap();
+        assert!(
+            !st.look_is_current(),
+            "a new links file means the last look is stale"
+        );
+        st.refresh();
+        assert!(st.look_is_current());
+        // Signing in or out changes credentials.toml.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(cfg.path().join("credentials.toml"), "").unwrap();
+        assert!(!st.look_is_current());
     }
 }

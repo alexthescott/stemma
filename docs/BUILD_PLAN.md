@@ -587,10 +587,17 @@ reconciled in the web UI. See `docs/sync-model.md` (Files-only mode) for the mod
       default), follow a project; JSON views shared by the CLI and the web API. `stemma reconcile` is the command line
 - [x] `client::scope`, `client::overview`: whole node or chosen projects; folders' states plus projects not followed
 - [x] Local API `/api/local/*` (`server::local`), mounted in a node's logged-in area and in client mode
-- [x] Client mode: `stemma serve` with no data directory configured serves `/local.html` and the local API on loopback only,
+- [x] Client mode: `stemma serve` with no data directory configured serves the main app (folders only) and the local API on loopback only,
       behind a token cookie (host check, custom header on changes, same-origin check); a configured-but-missing store is still an error
-- [x] Web: `local.html` / `local.js`: set up (connect, scope, mode, bring projects in), overview, reconcile (files that differ,
-      versions side by side, four ways forward), plan, stash banner. A "folders" link in a node's top bar
+- [x] Web: `folders.js`, the `#/folders` section of the main app: set up (connect, scope, mode, bring projects in), overview,
+      reconcile (files that differ, versions side by side, four ways forward), plan, stash banner. One app, one top bar and theme;
+      with no store the app boots without sign-in and shows a short nav (folders, set up). `/local.html` only redirects
+- [x] Folders inside projects: a project's page shows the folder(s) following it beside the node's version (`GET /api/local/project`);
+      the project list shows what follows what (`GET /api/local/overview?peek=1`, which never waits for a look)
+- [x] The last look is out of date when links.toml, credentials.toml, scope.toml or device.toml change, so a folder linked from the
+      command line shows up at once
+- [x] Push guard counts files whose content is really gone, not paths: reorganizing a folder (every file moved) is not a mass
+      removal; a real one is still refused, and the page offers "push anyway" (`force` on `/api/local/push`)
 - [x] `stemma watch` is read-only: hourly look, prints state changes, never sends or changes anything (auto-push removed;
       `--quiet` is accepted and ignored so installed services still start). The tray polls hourly, "Check now", "Open sync"
       replaces "Sync now" and its own page

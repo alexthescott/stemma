@@ -214,7 +214,7 @@ A small menu-bar app (macOS first; Windows and Linux deferred) that shows backup
 
 ## 13a2. Files-only sync and the local web UI (owner-approved)
 
-A computer that only syncs folders keeps no store; the node is the source of truth. A diverged folder is reconciled in the web UI (`/local.html`, served by any server, or by `stemma serve` with no data directory configured), with `stemma reconcile` as the same thing on the command line. Pushing, bringing changes in, stashing and taking theirs are always explicit; the only background work is a read-only hourly look. Anything that would replace a file the node has never seen keeps a copy in `.stemma-trash/` first. See `docs/sync-model.md` (Files-only mode) and `docs/BUILD_PLAN.md` Part L.
+A computer that only syncs folders keeps no store; the node is the source of truth. A diverged folder is reconciled in the web UI (the `#/folders` section of the main app, served by any server, or by `stemma serve` with no data directory configured; a project's page shows its local folder beside the node's version), with `stemma reconcile` as the same thing on the command line. Pushing, bringing changes in, stashing and taking theirs are always explicit; the only background work is a read-only hourly look. Anything that would replace a file the node has never seen keeps a copy in `.stemma-trash/` first. See `docs/sync-model.md` (Files-only mode) and `docs/BUILD_PLAN.md` Part L.
 
 ## 13b. Working notes for Claude (learned from past sessions)
 

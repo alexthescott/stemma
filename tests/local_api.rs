@@ -258,7 +258,7 @@ fn the_ui_server_is_closed_to_anyone_without_the_token() {
     let r = http(p, "GET", &format!("/?t={}", w.ui.token), &[], None);
     assert_eq!(r.status, 303);
     assert!(
-        r.headers.contains("set-cookie") && r.headers.contains("/local.html"),
+        r.headers.contains("set-cookie") && r.headers.contains("/#/folders"),
         "{}",
         r.headers
     );
@@ -269,9 +269,17 @@ fn the_ui_server_is_closed_to_anyone_without_the_token() {
         left.trim(),
         format!("http://127.0.0.1:{p}/?t={}", w.ui.token)
     );
-    // With the cookie the sync page itself is served.
-    let page = w.ui.get("/local.html");
-    assert_eq!(page.status, 200, "{}", page.body);
+    // With the cookie the main app itself is served (there is no separate page), and the old
+    // address still lands on it.
+    let app = w.ui.get("/");
+    assert_eq!(app.status, 200, "{}", app.body);
+    assert!(app.body.contains("id=\"app\""), "{}", app.body);
+    let old = w.ui.get("/local.html");
+    assert_eq!(old.status, 200);
+    assert!(old.body.contains("/#/folders"), "{}", old.body);
+    // With no accounts there is no theme to apply: an empty script, not a 404.
+    let theme = w.ui.get("/theme.js");
+    assert_eq!((theme.status, theme.body.as_str()), (200, ""));
 }
 
 #[test]
@@ -344,6 +352,21 @@ fn set_up_follow_diverge_reconcile_and_push_through_the_web_api() {
     assert_eq!(r.status, 200, "{}", r.body);
     let dir = r.json()["dir"].as_str().unwrap().to_owned();
     assert_eq!(fs::read(laptop.join("kick.wav")).unwrap(), b"kick-v1");
+
+    // A project's own page can ask which folders here follow it, and the project list can peek at
+    // the last look without waiting for one.
+    let p = ui.get("/api/local/project?name=scotty").json();
+    assert_eq!(p["folders"].as_array().unwrap().len(), 1, "{p}");
+    assert_eq!(p["folders"][0]["state"], "synced");
+    assert_eq!(p["folders"][0]["dir"], json!(dir.clone()));
+    assert_eq!(p["folders"][0]["line"], "main");
+    assert_eq!(
+        ui.get("/api/local/project?name=other-project").json()["folders"],
+        json!([])
+    );
+    ui.post("/api/local/check", json!({}));
+    let peek = ui.get("/api/local/overview?peek=1").json();
+    assert_eq!(peek["folders"][0]["project"], "scotty", "{peek}");
 
     let ov = ui.get("/api/local/overview").json();
     assert_eq!(ov["folders"][0]["state"], "synced");
@@ -692,6 +715,67 @@ fn a_moved_folder_can_be_relinked_and_a_deleted_one_removed() {
     );
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(fs::read(fresh.join("kick.wav")).unwrap(), b"kick-v1");
+}
+
+/// Reorganizing a folder is not a mass removal; really deleting most of it is, and then the page
+/// can push anyway on purpose.
+#[test]
+fn pushing_a_reorganized_folder_works_and_a_mass_deletion_needs_force() {
+    let w = world();
+    let ui = &w.ui;
+    assert_eq!(
+        ui.post(
+            "/api/local/connect",
+            json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
+        )
+        .status,
+        200
+    );
+    // A project with plenty of files, made on the node.
+    w.store(&["project", "create", "library"]);
+    let seed = w.tmp.path().join("seed-library");
+    for i in 0..40 {
+        fs::create_dir_all(&seed).unwrap();
+        fs::write(seed.join(format!("track-{i:02}.mp3")), format!("track {i}")).unwrap();
+    }
+    w.store(&[
+        "snapshot",
+        "library",
+        "--dir",
+        seed.to_str().unwrap(),
+        "-m",
+        "first",
+    ]);
+    let folder = w.tmp.path().join("MP3_Library");
+    let dir = ui
+        .post(
+            "/api/local/follow",
+            json!({"server": w.node_url(), "project": "library", "dir": folder.to_str().unwrap()}),
+        )
+        .json()["dir"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Every file moves into new folders: pushes without force.
+    for i in 0..40 {
+        let to = folder.join(format!("sorted/{}/track-{i:02}.mp3", i % 4));
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::rename(folder.join(format!("track-{i:02}.mp3")), to).unwrap();
+    }
+    let r = ui.post("/api/local/push", json!({"dir": dir}));
+    assert_eq!(r.status, 200, "{}", r.body);
+
+    // Now really delete most of them: refused, and nothing is sent, until forced.
+    for i in 0..30 {
+        fs::remove_file(folder.join(format!("sorted/{}/track-{i:02}.mp3", i % 4))).unwrap();
+    }
+    let r = ui.post("/api/local/push", json!({"dir": dir}));
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert!(r.body.contains("would remove 30 of 40"), "{}", r.body);
+    let r = ui.post("/api/local/push", json!({"dir": dir, "force": true}));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["removed"], 30);
 }
 
 #[test]

@@ -11,6 +11,7 @@ import { peerBanner, remoteOf, syncNowButton } from './peers.js';
 import { pushButton } from './push.js';
 import { loadFileMeta, fileMetaPanel } from './filemeta.js';
 import { fileDesktop } from './desktop.js';
+import { localFolderWindows } from './localfolders.js';
 import { buildTree, applyAll, pendingFor, parentOf } from './editmodel.js';
 import { renderMarkdown } from './markdown.js';
 
@@ -121,10 +122,18 @@ export async function projectView(root, name, params, me) {
   // Admins can send a line of their own to a linked node (it arrives there as a copy to merge).
   if (!onMirror && head) pushButton(name, () => onDone(), line).then((b) => { if (b) syncSlot.append(b); }).catch(() => {});
   const banner = peerBanner({ project: name, detail, line, lineNames, me, onDone });
+  // Folders on this computer that follow this project, shown beside the node's version. Filled in
+  // when ready: looking at a folder can take a moment, and the page must not wait for it.
+  const localSlot = h('div', { class: 'local-slot' });
+  const headFor = (l) => (l === line
+    ? Promise.resolve(log?.snapshots?.[0])
+    : get(urls.log(name, l)).then((x) => x.snapshots?.[0]).catch(() => null));
+  localFolderWindows(name, headFor).then((ws) => localSlot.append(...ws)).catch(() => {});
   clear(root);
   root.append(
     windowBox(`library \u25b8 ${name}`, header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge, syncSlot), 'head-win'),
     ...(banner ? [banner] : []), // append(null) would print the text "null"
+    localSlot,
     h('div', { class: 'project-layout' },
       h('div', { class: 'main-col' }, ...browserWindows({
         name, tree, line, snapParam, go, canEdit, edit, readOnlyWhy, upload, removal, meta, onDone, path: params.path || '',

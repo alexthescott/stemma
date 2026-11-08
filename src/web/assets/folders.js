@@ -1,37 +1,14 @@
-// Sync: this computer's folders and the node they follow.
+// Folders: this computer's folders and the node they follow, inside the main app.
 //
 // The browser talks only to the Stemma on this computer (/api/local/*). That one holds the
 // device token, reads the folders and talks to the node. Nothing here moves data by itself: every
 // push, bring-in, stash and reconcile is a button, and anything that changes files shows a plan
-// first.
-import { h, clear, windowBox, fmtBytes, fmtDate, logoMark } from './dom.js';
+// first. app.js routes `#/folders...` here; this module owns no page chrome and no router.
+import { h, clear, windowBox, fmtBytes, fmtDate } from './dom.js';
+import { get, post } from './api.js';
 
 const enc = encodeURIComponent;
-let csrf = '';
-let onNode = false; // true when this page is served by a node (log-in session), false in client mode
-
-class ApiError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
-}
-
-async function call(method, url, body) {
-  const headers = { 'x-stemma-local': '1' };
-  if (csrf) headers['x-csrf-token'] = csrf;
-  const opts = { method, headers, credentials: 'same-origin' };
-  if (body !== undefined) {
-    headers['content-type'] = 'application/json';
-    opts.body = JSON.stringify(body);
-  }
-  const res = await fetch(url, opts);
-  if (!res.ok) {
-    let msg = res.statusText;
-    try { msg = (await res.clone().json()).error || msg; } catch { msg = (await res.text()) || msg; }
-    throw new ApiError(res.status, msg);
-  }
-  return res.json();
-}
-const get = (url) => call('GET', url);
-const post = (url, body) => call('POST', url, body ?? {});
+let render = () => {};
 
 // ---- small helpers --------------------------------------------------------------------------
 
@@ -46,12 +23,12 @@ const STATE = {
   error: 'could not check',
 };
 
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const basename = (p) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
+export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+export const basename = (p) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
 const AUDIO = /\.(wav|mp3|flac|m4a|aac|ogg|opus|aif|aiff)$/i;
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 
-function ago(ts) {
+export function ago(ts) {
   if (!ts) return 'never';
   const s = Math.max(0, Math.round(Date.now() / 1000 - ts));
   if (s < 60) return 'just now';
@@ -60,7 +37,7 @@ function ago(ts) {
   return `${Math.floor(s / 86400)} d ago`;
 }
 
-const tag = (state) => h('span', { class: `sync-state ls-${state}` }, STATE[state] || state);
+export const tag = (state) => h('span', { class: `sync-state ls-${state}` }, STATE[state] || state);
 
 // Runs `work` for a button: disabled while it runs, errors shown in `errBox`.
 async function act(btn, errBox, work) {
@@ -81,20 +58,6 @@ function confirmButton(label, question, onYes, cls = '') {
   } }, label);
   slot.append(ask);
   return slot;
-}
-
-function topbar() {
-  const here = location.hash.startsWith('#/setup') ? 'setup' : 'sync';
-  const link = (name, href, text) => h('a', { class: 'toplink', href, 'aria-current': here === name ? 'page' : null }, text);
-  return h('header', { class: 'topbar' },
-    h('a', { class: 'brand', href: '#/' }, logoMark(), ' stemma'),
-    h('nav', { 'aria-label': 'Main' }, link('sync', '#/', 'sync'), link('setup', '#/setup', 'set up'),
-      onNode ? h('a', { class: 'toplink', href: '/' }, 'projects') : null));
-}
-
-function errorBox(e, retry) {
-  return h('div', { class: 'error-box' }, h('p', { class: 'error' }, e.message),
-    retry ? h('button', { class: 'button small', type: 'button', onclick: retry }, 'try again') : null);
 }
 
 // Picks a folder on this computer (a browser cannot show real paths, so this asks the local
@@ -133,6 +96,21 @@ function pickFolder(start, onPick) {
   show(start);
 }
 
+// Pushes a folder. When the safety check refuses because most files would be removed, say so and
+// offer to go ahead for a person who means it, instead of leaving them with an error they cannot act on.
+async function pushDir(dir, err, redo) {
+  try {
+    return await post('/api/local/push', { dir });
+  } catch (e) {
+    if (e.status !== 409 || !/would remove/.test(e.message)) throw e;
+    err.textContent = e.message.replace(/\s*If it is really what you want, run again with --force\./, '');
+    err.after(confirmButton('push anyway', 'remove those files from the node\'s next version?', async () => {
+      try { await post('/api/local/push', { dir, force: true }); redo(); } catch (x) { err.textContent = x.message; }
+    }));
+    return null;
+  }
+}
+
 // ---- overview -------------------------------------------------------------------------------
 
 function stateNote(f) {
@@ -147,7 +125,7 @@ function stateNote(f) {
 
 async function overviewView(root) {
   const ov = await get('/api/local/overview');
-  if (!ov.remotes.length) { location.hash = '#/setup'; return; }
+  if (!ov.remotes.length) { location.hash = '#/folders/setup'; return; }
   const refresh = () => render();
   const err = h('p', { class: 'error' });
 
@@ -174,13 +152,13 @@ function foldersWindow(ov, err, refresh) {
   const rows = ov.folders.map((f) => {
     const action = (() => {
       if (f.state === 'pending') {
-        const b = h('button', { class: 'button small', type: 'button', onclick: () => act(b, err, async () => { await post('/api/local/push', { dir: f.dir }); refresh(); }) }, `push ${plural(f.mine, 'file')}`);
+        const b = h('button', { class: 'button small', type: 'button', onclick: () => act(b, err, async () => { if (await pushDir(f.dir, err, refresh)) refresh(); }) }, `push ${plural(f.mine, 'file')}`);
         return b;
       }
-      if (f.state === 'behind') return h('a', { class: 'button small', href: `#/plan?dir=${enc(f.dir)}` }, `bring in ${f.behind}`);
-      if (f.state === 'diverged') return h('a', { class: 'button small primary', href: `#/folder?dir=${enc(f.dir)}` }, 'reconcile');
-      if (f.state === 'folder_missing') return h('a', { class: 'button small primary', href: `#/folder?dir=${enc(f.dir)}` }, 'locate or remove');
-      return h('a', { class: 'button small', href: `#/folder?dir=${enc(f.dir)}` }, 'open');
+      if (f.state === 'behind') return h('a', { class: 'button small', href: `#/folders/plan?dir=${enc(f.dir)}` }, `bring in ${f.behind}`);
+      if (f.state === 'diverged') return h('a', { class: 'button small primary', href: `#/folders/folder?dir=${enc(f.dir)}` }, 'reconcile');
+      if (f.state === 'folder_missing') return h('a', { class: 'button small primary', href: `#/folders/folder?dir=${enc(f.dir)}` }, 'locate or remove');
+      return h('a', { class: 'button small', href: `#/folders/folder?dir=${enc(f.dir)}` }, 'open');
     })();
     return h('tr', { class: f.state === 'diverged' ? 'ls-hot' : null },
       h('td', null, h('strong', null, f.project), ' ', h('span', { class: 'sync-state' }, f.line), h('br'), h('span', { class: 'muted ls-path' }, f.dir)),
@@ -200,7 +178,7 @@ function notFollowingWindow(ov) {
     h('li', { class: 'ls-nf' },
       h('span', null, h('strong', null, p.project), ' ', h('span', { class: 'sync-state' }, 'not following'), h('br'),
         h('span', { class: 'muted' }, 'nothing is downloaded until you bring it in')),
-      h('a', { class: 'button small', href: `#/setup?project=${enc(p.project)}` }, 'bring in…')));
+      h('a', { class: 'button small', href: `#/folders/setup?project=${enc(p.project)}` }, 'bring in…')));
   return windowBox(`shared with you, not following · ${ov.not_following.length}`, h('ul', { class: 'plain' }, items));
 }
 
@@ -211,7 +189,7 @@ function computerWindow(ov) {
     h('dt', null, 'signed in as'), h('dd', null, `${r.user} on ${r.device}`),
     h('dt', null, 'follows'), h('dd', null, r.scope === 'node' ? 'everything the node shares' : 'only the projects brought in'),
     h('dt', null, 'keeps'), h('dd', null, ov.mode === 'node' ? 'files and full history (own node)' : 'files only (folder sync)'),
-    h('dt', null, 'change'), h('dd', null, h('a', { href: '#/setup' }, 'set up'))));
+    h('dt', null, 'change'), h('dd', null, h('a', { href: '#/folders/setup' }, 'set up'))));
 }
 
 // ---- one folder -----------------------------------------------------------------------------
@@ -319,12 +297,12 @@ function fileBrowser(dir, rows) {
 // touches any file on this computer or anything on the node.
 function folderTools(dir, f, err) {
   const stop = confirmButton('stop following', 'stop following this project? nothing on this computer or the node is deleted.', async () => {
-    try { await post('/api/local/unfollow', { dir }); location.hash = '#/'; } catch (e) { err.textContent = e.message; }
+    try { await post('/api/local/unfollow', { dir }); location.hash = '#/folders'; } catch (e) { err.textContent = e.message; }
   });
   const missing = f.state === 'folder_missing';
   const locate = h('button', { class: 'button primary', type: 'button', onclick: () => pickFolder(dir, (chosen) => act(locate, err, async () => {
     const r = await post('/api/local/relink', { dir, new_dir: chosen });
-    location.hash = `#/folder?dir=${enc(r.dir)}`;
+    location.hash = `#/folders/folder?dir=${enc(r.dir)}`;
   })) }, 'locate folder…');
   return windowBox(missing ? 'moved or deleted?' : 'this link', [
     h('p', { class: 'muted' }, missing
@@ -340,7 +318,7 @@ async function folderView(root, dir) {
   const name = basename(dir);
 
   root.append(
-    h('div', { class: 'muted' }, h('a', { href: '#/' }, 'sync'), ` / ${name}`),
+    h('div', { class: 'muted' }, h('a', { href: '#/folders' }, 'sync'), ` / ${name}`),
     h('div', { class: 'page-head' }, h('h1', null, name), tag(f.state)),
     h('p', { class: 'muted ls-path' }, dir),
     err);
@@ -362,18 +340,19 @@ function actionsWindow(dir, f, err, redo) {
   const cards = [];
   const card = (title, text, ...controls) => h('div', { class: 'ls-opt' }, h('h3', null, title), h('p', null, text), h('div', { class: 'ls-row' }, controls));
   if (f.state === 'pending') {
-    const b = h('button', { class: 'button primary', type: 'button', onclick: () => act(b, err, async () => { await post('/api/local/push', { dir }); redo(); }) }, `push ${plural(f.mine.length, 'file')}`);
+    const b = h('button', { class: 'button primary', type: 'button', onclick: () => act(b, err, async () => { if (await pushDir(dir, err, redo)) redo(); }) }, `push ${plural(f.mine.length, 'file')}`);
     cards.push(card('push', 'send what changed here to the node as the next version of this line.', b));
   }
   if (f.state === 'behind') {
     cards.push(card('bring in', `bring the node's ${plural(f.theirs.length, 'new version')} into this folder. you review a plan first.`,
-      h('a', { class: 'button primary', href: `#/plan?dir=${enc(dir)}` }, 'review plan')));
+      h('a', { class: 'button primary', href: `#/folders/plan?dir=${enc(dir)}` }, 'review plan')));
   }
   if (f.state === 'diverged') {
     cards.push(card('bring in theirs and merge…', 'apply the node\'s newer versions without losing your changes. you choose mine, theirs or both for each conflict, and review a plan of every file first.',
-      h('a', { class: 'button primary', href: `#/plan?dir=${enc(dir)}` }, 'review plan')));
+      h('a', { class: 'button primary', href: `#/folders/plan?dir=${enc(dir)}` }, 'review plan')));
     const push = h('button', { class: 'button', type: 'button', onclick: () => act(push, err, async () => {
-      const r = await post('/api/local/push', { dir });
+      const r = await pushDir(dir, err, redo);
+      if (!r) return;
       err.textContent = r.branched ? `sent to its own line on the node: ${r.line}` : '';
       redo();
     }) }, 'push mine as its own line');
@@ -394,7 +373,7 @@ function stashWindow(dir, f, err, redo) {
   });
   return windowBox('stashed changes', [
     h('p', null, `${plural(f.stash.files, 'file')} changed${f.stash.removed ? ` and ${plural(f.stash.removed, 'file')} removed` : ''} were set aside ${ago(f.stash.taken_at)}.`),
-    h('div', { class: 'ls-row' }, h('a', { class: 'button primary', href: `#/plan?dir=${enc(dir)}&kind=reapply` }, 'reapply…'), discard)]);
+    h('div', { class: 'ls-row' }, h('a', { class: 'button primary', href: `#/folders/plan?dir=${enc(dir)}&kind=reapply` }, 'reapply…'), discard)]);
 }
 
 // ---- the plan -------------------------------------------------------------------------------
@@ -437,7 +416,7 @@ function appliedWindow(done, dir) {
     h('p', null, `${plural(a.added, 'file')} added, ${plural(a.replaced, 'file')} replaced, ${plural(a.deleted, 'file')} deleted.`),
     done.trash ? h('p', { class: 'muted' }, `your own versions of ${plural(a.kept, 'file')} were kept in ${done.trash}`) : null,
     h('p', null, 'this folder now includes the node\'s changes plus what you kept. pushing is a separate step.'),
-    h('a', { class: 'button primary', href: `#/folder?dir=${enc(dir)}` }, 'review and push')]);
+    h('a', { class: 'button primary', href: `#/folders/folder?dir=${enc(dir)}` }, 'review and push')]);
 }
 
 // The plan's contents, from one preview call: what will be deleted, what needs a choice, and
@@ -462,10 +441,10 @@ async function planView(root, dir, kind) {
   const err = h('p', { class: 'error' });
   const choices = {};
   const label = (f.theirs[0] && f.theirs[0].author) || 'theirs';
-  const folderLink = `#/folder?dir=${enc(dir)}`;
+  const folderLink = `#/folders/folder?dir=${enc(dir)}`;
 
   root.append(
-    h('div', { class: 'muted' }, h('a', { href: '#/' }, 'sync'), ' / ', h('a', { href: folderLink }, basename(dir)), ' / plan'),
+    h('div', { class: 'muted' }, h('a', { href: '#/folders' }, 'sync'), ' / ', h('a', { href: folderLink }, basename(dir)), ' / plan'),
     h('h1', null, reapply ? 'put your stash back' : 'review before anything changes'),
     h('p', null, 'this is exactly what will happen to ', h('span', { class: 'ls-path' }, dir), '. nothing has happened yet. anything that would be replaced and that the node has never seen is kept in the recovery folder first.'),
     err);
@@ -595,7 +574,7 @@ async function bringInWindow(ov, r, params, err) {
         note.textContent = 'done';
       } catch (e) { failed = true; note.textContent = e.message; note.className = 'error'; }
     }
-    if (!failed) location.hash = '#/';
+    if (!failed) location.hash = '#/folders';
   }) }, 'bring in selected');
   return windowBox(`projects on the node · ${list.length}`, [
     h('p', { class: 'muted' }, 'folders must be new or empty. stemma never merges a bring-in into files it did not put there.'),
@@ -605,44 +584,15 @@ async function bringInWindow(ov, r, params, err) {
     h('div', { class: 'ls-row' }, go)]);
 }
 
-// ---- router ---------------------------------------------------------------------------------
+// ---- entry ----------------------------------------------------------------------------------
 
-const app = document.getElementById('app');
-let drawing = 0;
-
-async function render() {
-  const mine = ++drawing;
-  const hash = location.hash.replace(/^#/, '') || '/';
-  const [path, query = ''] = hash.split('?');
-  const params = new URLSearchParams(query);
-  const page = h('main', { class: 'sync-page ls-page' });
-  const done = () => {
-    if (mine !== drawing) return; // a newer render took over
-    clear(app);
-    app.append(topbar(), page);
-  };
-  try {
-    if (path === '/setup') await setupView(page, params);
-    else if (path === '/folder') await folderView(page, params.get('dir') || '');
-    else if (path === '/plan') await planView(page, params.get('dir') || '', params.get('kind'));
-    else await overviewView(page);
-  } catch (e) {
-    clear(page);
-    page.append(errorBox(e, render));
-  }
-  done();
+// Draws the folders page for `#/folders/<sub>?<params>` into `root`. `again` redraws the same
+// route (after a push, say). `params` is a plain object of the query string.
+export async function foldersView(root, sub, params, again) {
+  render = again;
+  const q = new URLSearchParams(params);
+  if (sub === 'setup') await setupView(root, q);
+  else if (sub === 'folder') await folderView(root, q.get('dir') || '');
+  else if (sub === 'plan') await planView(root, q.get('dir') || '', q.get('kind'));
+  else await overviewView(root);
 }
-
-async function start() {
-  // On a node the page is served behind the normal login and needs its CSRF token; with no store
-  // the page is served by the local server and there is no such route.
-  try {
-    const me = await fetch('/api/me', { credentials: 'same-origin' });
-    if (me.ok) { csrf = (await me.json()).csrf || ''; onNode = true; }
-    else if (me.status === 401) { location.href = '/'; return; }
-  } catch { /* client mode */ }
-  window.addEventListener('hashchange', render);
-  render();
-}
-
-start();

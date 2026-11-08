@@ -11,11 +11,15 @@ import { settingsView } from './settings.js';
 import { storageView } from './storage.js';
 import { nodesView } from './nodes.js';
 import { syncView } from './sync.js';
+import { foldersView } from './folders.js';
 import { loadPrefs, toggleTheme, isDark } from './prefs.js';
 
 const app = document.getElementById('app');
 let user = null;
 let role = 'member';
+// True when this server has no store (a computer that only syncs folders): there are no accounts or
+// projects, only the folders screens, so the page skips sign-in and shows a short nav.
+let clientMode = false;
 
 function parseHash() {
   const raw = location.hash.replace(/^#/, '') || '/';
@@ -29,6 +33,8 @@ function parseHash() {
   if (path === '/storage') return { view: 'storage' };
   if (path === '/nodes') return { view: 'nodes' };
   if (path === '/sync') return { view: 'sync' };
+  const folders = /^\/folders(?:\/([a-z]+))?$/.exec(path);
+  if (folders) return { view: 'folders', sub: folders[1] || '', params };
   if (path === '/settings') return { view: 'settings' };
   if (path === '/login') return { view: 'login' };
   return { view: 'projects' };
@@ -58,13 +64,28 @@ function signOut() {
   clearTrack();
 }
 
+// The short nav for a computer with no store: its folders, and setting them up.
+function buildClientTopbar() {
+  const folders = h('a', { href: '#/folders', class: 'toplink' }, 'folders');
+  const setup = h('a', { href: '#/folders/setup', class: 'toplink' }, 'set up');
+  const bar = h('header', { class: 'topbar' },
+    h('a', { href: '#/folders', class: 'brand' }, logoMark(), 'stemma'),
+    h('nav', { 'aria-label': 'Main' }, folders, setup));
+  bar.setCurrent = (view, route) => {
+    const on = route?.sub === 'setup' ? setup : folders;
+    for (const a of [folders, setup]) { if (a === on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }
+  };
+  return bar;
+}
+
 function buildTopbar() {
+  if (clientMode) return buildClientTopbar();
   const links = {
     projects: h('a', { href: '#/', class: 'toplink' }, 'projects'),
     storage: h('a', { href: '#/storage', class: 'toplink' }, 'storage'),
     sync: h('a', { href: '#/sync', class: 'toplink' }, 'sync'),
     // This computer's own folders against a node: a page of its own, served by this same server.
-    folders: h('a', { href: '/local.html', class: 'toplink' }, 'folders'),
+    folders: h('a', { href: '#/folders', class: 'toplink' }, 'folders'),
     nodes: role === 'admin' && h('a', { href: '#/nodes', class: 'toplink' }, 'nodes'),
     users: role === 'admin' && h('a', { href: '#/users', class: 'toplink' }, 'people'),
     settings: h('a', { href: '#/settings', class: 'toplink' }, 'settings'),
@@ -114,9 +135,17 @@ async function render() {
     return;
   }
   if (!user) {
-    try { const me = await restoreSession(); user = me.user; role = me.role; } catch { if (!stale()) location.hash = '#/login'; return; }
+    try {
+      const me = await restoreSession();
+      user = me.user; role = me.role;
+    } catch (err) {
+      // No such route: this server has no store, so there is nobody to sign in.
+      if (err instanceof ApiError && err.status === 404) { clientMode = true; user = 'this computer'; }
+      else { if (!stale()) location.hash = '#/login'; return; }
+    }
     if (stale()) return;
   }
+  if (clientMode && route.view !== 'folders') { location.hash = '#/folders'; return; } // the only thing to show
   const main = h('main', { class: 'content' });
   const notePending = frame ? null : banner(); // runs alongside the view's own requests
   try {
@@ -124,6 +153,7 @@ async function render() {
     else if (route.view === 'settings') await settingsView(main, user);
     else if (route.view === 'storage') await storageView(main, role);
     else if (route.view === 'sync') await syncView(main, { role, user });
+    else if (route.view === 'folders') await foldersView(main, route.sub, route.params, render);
     else if (route.view === 'nodes') {
       if (role !== 'admin') main.append(h('div', { class: 'error-box' }, h('h2', null, 'Admins only'), h('p', null, 'Linking nodes is for an admin of this node.')));
       else await nodesView(main);
@@ -142,7 +172,7 @@ async function render() {
     frame = { page, topbar: buildTopbar(), note };
     app.replaceChildren(frame.topbar, page);
   }
-  frame.topbar.setCurrent(route.view);
+  frame.topbar.setCurrent(route.view, route);
   frame.page.replaceChildren(...[frame.note, main].filter(Boolean));
   refreshDock();
 }
