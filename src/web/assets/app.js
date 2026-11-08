@@ -40,6 +40,17 @@ function parseHash() {
   return { view: 'projects' };
 }
 
+// One banner for the page's life: its listener is added once, not on every render.
+let nodeBannerEl = null;
+function nodeBannerElement() {
+  if (!nodeBannerEl) {
+    nodeBannerEl = h('div', { class: 'node-banner', role: 'status', hidden: true },
+      'the node is unreachable from this computer. showing what has been synced here; pulls and pushes wait until it answers.');
+    window.addEventListener('stemma:node', (e) => { nodeBannerEl.hidden = !e.detail.offline; });
+  }
+  return nodeBannerEl;
+}
+
 async function banner() {
   try {
     const s = await get('/api/status');
@@ -155,9 +166,7 @@ async function render() {
   if (clientMode && route.view !== 'folders') { location.hash = '#/folders'; return; } // the only thing to show
   const main = h('main', { class: 'content' });
   // Shown while the node is unreachable: folders still work, projects are the last ones received.
-  const nodeBanner = h('div', { class: 'node-banner', role: 'status', hidden: true },
-    'the node is unreachable from this computer. showing what has been synced here; pulls and pushes wait until it answers.');
-  window.addEventListener('stemma:node', (e) => { nodeBanner.hidden = !e.detail.offline; });
+  const nodeBanner = nodeBannerElement();
   const notePending = frame ? null : banner(); // runs alongside the view's own requests
   try {
     if (route.view === 'users') await usersView(main, user, render);
