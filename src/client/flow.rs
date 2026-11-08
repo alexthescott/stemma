@@ -630,8 +630,14 @@ pub fn compare_new(
 /// Brings the node's line into a folder that already has files, judged against nothing: files
 /// the node has and this folder lacks come in, identical files are simply matched, files only
 /// here stay as this folder's own work (ready to push), and files that differ need a choice in
-/// `choices`. Afterwards the folder counts as being at the node's version.
-fn adopt(link: &mut Link, cfg: &Path, choices: &BTreeMap<String, Choice>) -> ClientResult<()> {
+/// `choices`. Afterwards the folder counts as being at the node's version. `progress` is told
+/// what the transfer will move, so a page can show a bar instead of "preparing…".
+pub fn adopt(
+    link: &mut Link,
+    cfg: &Path,
+    choices: &BTreeMap<String, Choice>,
+    progress: Option<std::sync::Arc<Progress>>,
+) -> ClientResult<()> {
     let id = link_id(&link.dir);
     let _lock = lock_link(cfg, &id)?;
     let (http, detail, _) = connect(link, cfg)?;
@@ -656,7 +662,10 @@ fn adopt(link: &mut Link, cfg: &Path, choices: &BTreeMap<String, Choice>) -> Cli
             snapshot: &head,
             src: &src,
             trash: &trash,
-            opts: &ApplyOptions::default(),
+            opts: &ApplyOptions {
+                progress,
+                ..ApplyOptions::default()
+            },
         },
         &items,
     )?;
@@ -708,7 +717,7 @@ pub fn follow(
     all.add(link.clone())?;
     links::save(cfg, &all)?;
     let done = if nonempty {
-        adopt(&mut link, cfg, choices)
+        adopt(&mut link, cfg, choices, progress)
     } else {
         down::pull_with(&mut link, cfg, true, progress).map(|_| ())
     };

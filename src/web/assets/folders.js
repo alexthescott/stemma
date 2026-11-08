@@ -326,6 +326,10 @@ async function folderView(root, dir) {
     err);
   if (f.stash) root.append(stashWindow(dir, f, err, redo));
 
+  if (f.state === 'never_synced') {
+    root.append(neverSyncedWindow(dir, f, err, redo), folderTools(dir, f, err));
+    return;
+  }
   const settled = nothingToCompare(f);
   if (settled) { root.append(settled, folderTools(dir, f, err)); return; }
 
@@ -336,6 +340,26 @@ async function folderView(root, dir) {
     actionsWindow(dir, f, err, redo),
     folderTools(dir, f, err),
   ].filter(Boolean));
+}
+
+// A folder linked to a project that has never come down: what the node has against what is here,
+// and a bring-in that settles the files that differ.
+function neverSyncedWindow(dir, f, err, redo) {
+  const pane = comparePanel(f.server, f.project, { value: dir }, f.line);
+  const note = h('div', { class: 'muted', role: 'status' });
+  const go = h('button', { class: 'button primary', type: 'button', onclick: () => act(go, err, async () => {
+    const choices = pane.settled();
+    if (choices === null) { err.textContent = 'choose what to keep for each file that differs'; return; }
+    note.textContent = 'starting…';
+    const { job } = await post('/api/local/adopt', { dir, choices });
+    await watchJob(job, note);
+    redo();
+  }) }, 'bring in from the node');
+  pane.run();
+  return windowBox('not synced yet', [
+    h('p', { class: 'muted' }, 'nothing from the node has come down to this folder yet. the list shows what the node has and what is already here.'),
+    pane.el,
+    h('div', { class: 'ls-row' }, go, note)]);
 }
 
 function actionsWindow(dir, f, err, redo) {
@@ -548,7 +572,7 @@ async function watchJob(id, note) {
 // to keep where the two differ. Read-only until "bring in" is pressed.
 const COMPARE_LABEL = { same: 'same', node_only: 'node only', local_only: 'this folder only', differs: 'differs' };
 
-function comparePanel(server, project, dirInput) {
+function comparePanel(server, project, dirInput, line = null) {
   const box = h('div', { class: 'ls-compare' });
   const choices = new Map();
   let differing = [];
@@ -559,7 +583,8 @@ function comparePanel(server, project, dirInput) {
     if (!dir) { box.replaceChildren(h('p', { class: 'muted' }, 'choose a folder to compare it with the node.')); return; }
     box.replaceChildren(h('p', { class: 'muted' }, 'comparing…'));
     try {
-      const c = await get(`/api/local/compare?server=${enc(server)}&project=${enc(project)}&dir=${enc(dir)}`);
+      const lineQ = line ? `&line=${enc(line)}` : '';
+      const c = await get(`/api/local/compare?server=${enc(server)}&project=${enc(project)}&dir=${enc(dir)}${lineQ}`);
       const counts = { same: 0, node_only: 0, local_only: 0, differs: 0 };
       for (const f of c.files) counts[f.status] += 1;
       differing = c.files.filter((f) => f.status === 'differs').map((f) => f.path);

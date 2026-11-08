@@ -895,3 +895,70 @@ fn a_folder_with_files_is_compared_then_reconciled_before_it_is_followed() {
     let state = ui.get("/api/local/overview").json()["folders"][0]["state"].clone();
     assert_eq!(state, "pending");
 }
+
+#[test]
+fn bringing_in_a_folder_that_was_already_synced_is_refused_at_once() {
+    let w = world();
+    let ui = &w.ui;
+    assert_eq!(
+        ui.post(
+            "/api/local/connect",
+            json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
+        )
+        .status,
+        200
+    );
+    let dir = w.tmp.path().join("synced-already");
+    let id = ui
+        .post(
+            "/api/local/follow/start",
+            json!({"server": w.node_url(), "project": "scotty", "dir": dir.to_str().unwrap()}),
+        )
+        .json()["job"]
+        .as_u64()
+        .unwrap();
+    let (done, _) = wait_for_job(ui, id);
+    assert_eq!(done["status"], "done");
+    // The folder is known by its canonical path, the one the page uses.
+    let dir = done["dir"].as_str().unwrap().to_owned();
+
+    // Refused at once, before anything is brought in.
+    let r = ui.post("/api/local/adopt", json!({"dir": dir, "choices": {}}));
+    assert_eq!(r.status, 409, "{}", r.body);
+    assert!(r.body.contains("synced before"), "{}", r.body);
+}
+
+#[test]
+fn bringing_in_a_never_synced_folder_reports_progress() {
+    let w = world();
+    let ui = &w.ui;
+    assert_eq!(
+        ui.post(
+            "/api/local/connect",
+            json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
+        )
+        .status,
+        200
+    );
+    w.node_save(
+        &[("song.als", &[7u8; 300_000]), ("notes.md", b"# notes\n")],
+        "bigger",
+    );
+    // Not synced yet, but with files in it, so it is brought in by adopting the line.
+    let dir = w.tmp.path().join("never-synced");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("notes.md"), b"# notes\n").unwrap();
+    fs::write(dir.join("extra.wav"), b"only here").unwrap();
+    let r = ui.post(
+        "/api/local/follow/start",
+        json!({"server": w.node_url(), "project": "scotty", "dir": dir.to_str().unwrap()}),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let id = r.json()["job"].as_u64().unwrap();
+    let (job, readings) = wait_for_job(ui, id);
+    assert_eq!(job["status"], "done", "{job}");
+    // The page shows "preparing…" until the totals are known; they must reach the job.
+    let last = readings.last().unwrap();
+    assert_eq!(last["files_total"], 1, "{readings:?}");
+    assert_eq!(last["bytes_total"], 300_000, "{readings:?}");
+}

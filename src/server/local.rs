@@ -208,6 +208,45 @@ impl LocalState {
         id
     }
 
+    /// Brings a never-synced folder in on its own thread, reported through the same job endpoint.
+    fn start_adopt(&self, project: String, dir: String, choices: BTreeMap<String, Choice>) -> u64 {
+        let id = self.next_job.fetch_add(1, Ordering::Relaxed);
+        let progress = Arc::new(Progress::default());
+        self.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            id,
+            Job {
+                project,
+                status: JobStatus::Running,
+                progress: Arc::clone(&progress),
+            },
+        );
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let result = with_link(me.cfg(), &dir, |link| {
+                flow::adopt(link, me.cfg(), &choices, Some(progress))?;
+                Ok(link.dir.clone())
+            });
+            let status = match result {
+                Ok(dir) => {
+                    me.refresh();
+                    JobStatus::Done { dir }
+                }
+                Err(e) => JobStatus::Failed {
+                    error: e.to_string(),
+                },
+            };
+            if let Some(job) = me
+                .jobs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(&id)
+            {
+                job.status = status;
+            }
+        });
+        id
+    }
+
     fn job_json(&self, id: u64) -> Option<Value> {
         let jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
         let job = jobs.get(&id)?;
@@ -390,7 +429,12 @@ async fn get_folder(
 ) -> Result<Json<Value>, ApiError> {
     let v = blocking(move || {
         let link = find_link(st.cfg(), &q.dir)?;
-        Ok(flow::inspect(&link, st.cfg())?.to_json())
+        let mut v = flow::inspect(&link, st.cfg())?.to_json();
+        // The page needs to know where the folder's project lives, to compare with the node.
+        v["server"] = json!(link.server);
+        v["project"] = json!(link.project);
+        v["line"] = json!(link.line);
+        Ok(v)
     })
     .await?;
     Ok(Json(v))
@@ -403,6 +447,40 @@ struct CompareQuery {
     dir: String,
     #[serde(default = "main_line")]
     line: String,
+}
+
+#[derive(Deserialize)]
+struct AdoptBody {
+    dir: String,
+    #[serde(default)]
+    choices: BTreeMap<String, String>,
+}
+
+/// Brings the node's line into a linked folder that has never been synced, in the background.
+/// The choices settle the files that differ. Refused once the folder has been synced, since it
+/// then follows the ordinary pull and push. `GET /api/local/job` reports how far it has got.
+async fn post_adopt(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<AdoptBody>,
+) -> Result<Json<Value>, ApiError> {
+    let choices = parse_choices(&b.choices)?;
+    let project = blocking({
+        let st = st.clone();
+        let dir = b.dir.clone();
+        move || {
+            let link = find_link(st.cfg(), &dir)?;
+            if link.last_synced.is_some() {
+                return Err(ClientError::Refused(
+                    "this folder has been synced before; pull and merge from its page instead"
+                        .into(),
+                ));
+            }
+            Ok(link.project)
+        }
+    })
+    .await?;
+    let id = st.start_adopt(project, b.dir, choices);
+    Ok(Json(json!({ "job": id })))
 }
 
 /// Every file of a folder that is not followed yet, against a node line. Read-only.
@@ -906,6 +984,7 @@ where
         .route("/api/local/check", post(check_now))
         .route("/api/local/folder", get(get_folder))
         .route("/api/local/compare", get(get_compare))
+        .route("/api/local/adopt", post(post_adopt))
         .route("/api/local/project", get(get_project))
         .route("/api/local/apply", post(post_apply))
         .route("/api/local/push", post(post_push))
