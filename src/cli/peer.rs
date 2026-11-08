@@ -90,6 +90,9 @@ pub enum PeerCommand {
     Status {
         /// Only lines copied from this peer.
         peer: Option<String>,
+        /// Print a JSON array (for the sync page and scripts) instead of text.
+        #[arg(long)]
+        json: bool,
     },
     /// Pull from a peer, then show where you stand. Your own lines never move unless you pass
     /// `--ff`, which moves only lines that are strictly behind the peer's (nothing is lost).
@@ -267,11 +270,11 @@ pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliR
             project,
             json,
         } => pull_from(dd, repo, &peer, project.as_deref(), json),
-        PeerCommand::Status { peer } => print_status(repo, peer.as_deref(), false),
+        PeerCommand::Status { peer, json } => print_status(repo, peer.as_deref(), false, json),
         PeerCommand::Sync { peer, ff } => {
             pull_from(dd, repo, &peer, None, false)?;
             println!();
-            print_status(repo, Some(&peer), ff)
+            print_status(repo, Some(&peer), ff, false)
         }
         PeerCommand::Remove { peer } => {
             repo.remove_peer(&peer)?;
@@ -479,8 +482,32 @@ fn push_to(
 }
 
 /// Prints each mirror's state; with `ff`, first moves the local lines that are simply behind.
-fn print_status(repo: &mut Repo, peer: Option<&str>, ff: bool) -> CliResult {
+fn print_status(repo: &mut Repo, peer: Option<&str>, ff: bool, json: bool) -> CliResult {
     use crate::repo::LineSync;
+    if json {
+        let key = match peer {
+            Some(p) => Some(repo.peer_by_name(p)?.pubkey),
+            None => None,
+        };
+        let mut rows = Vec::new();
+        for project in repo.projects()? {
+            for m in repo.mirror_status(project.id)? {
+                if key.as_ref().is_some_and(|k| *k != m.peer_pubkey) {
+                    continue;
+                }
+                rows.push(json!({
+                    "project": project.name,
+                    "peer": m.peer_name,
+                    "mirror": m.mirror,
+                    "remote_line": m.remote_line,
+                    "local_line": m.local,
+                    "state": m.state.as_str(),
+                }));
+            }
+        }
+        println!("{}", serde_json::to_string(&rows)?);
+        return Ok(());
+    }
     let key = match peer {
         Some(p) => Some(repo.peer_by_name(p)?.pubkey),
         None => None,
