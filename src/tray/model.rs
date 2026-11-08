@@ -164,16 +164,16 @@ pub fn web_url(s: &Status) -> String {
         .map_or_else(|| "http://127.0.0.1:8080".to_owned(), |f| f.server.clone())
 }
 
-/// Where the sync screens are. When this computer serves a store they are part of that server;
-/// otherwise they are served by `stemma serve` in client mode, whose address (with its access
-/// token) it leaves in `client_mode_url`. `None` when neither is running.
-pub fn sync_url(s: &Status, client_mode_url: Option<&str>) -> Option<String> {
+/// The web UI this computer's person should see. The client's own screens (`stemma serve` in
+/// client mode, address and access token in `client_mode_url`) come first. This computer's node is
+/// used only when it serves a store here. Falls back to `web_url` when neither is running.
+pub fn ui_url(s: &Status, client_mode_url: Option<&str>) -> String {
     if s.host.state == HostState::Serving {
         if let Some(local) = &s.host.web_url {
-            return Some(format!("{local}/#/folders"));
+            return local.clone();
         }
     }
-    client_mode_url.map(str::to_owned)
+    client_mode_url.map_or_else(|| web_url(s), str::to_owned)
 }
 
 fn xml(s: &str) -> String {
@@ -342,19 +342,19 @@ mod tests {
     }
 
     #[test]
-    fn sync_url_is_the_nodes_own_page_when_serving_else_client_mode() {
+    fn ui_url_is_the_client_unless_this_computer_serves_a_node() {
         let mut s = status(HostState::Serving, &[]);
         s.host.web_url = Some("http://127.0.0.1:9100".into());
         assert_eq!(
-            sync_url(&s, Some("http://127.0.0.1:1/?t=x")).as_deref(),
-            Some("http://127.0.0.1:9100/#/folders")
+            ui_url(&s, Some("http://127.0.0.1:1/?t=x")),
+            "http://127.0.0.1:9100"
         );
         let s = status(HostState::NotConfigured, &[]);
         assert_eq!(
-            sync_url(&s, Some("http://127.0.0.1:1/?t=x")).as_deref(),
-            Some("http://127.0.0.1:1/?t=x")
+            ui_url(&s, Some("http://127.0.0.1:1/?t=x")),
+            "http://127.0.0.1:1/?t=x"
         );
-        assert_eq!(sync_url(&s, None), None);
+        assert_eq!(ui_url(&s, None), web_url(&s));
     }
 
     #[test]

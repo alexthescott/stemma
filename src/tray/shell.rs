@@ -15,7 +15,6 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 const POLL: Duration = Duration::from_secs(60 * 60);
 const REFRESH: &str = "refresh";
 const OPEN: &str = "open-web";
-const OPEN_SYNC: &str = "open-sync";
 const RESTART: &str = "restart";
 const QUIT: &str = "quit";
 
@@ -88,7 +87,6 @@ fn menu_for(result: &Result<Status, String>) -> Result<Menu, tray_icon::menu::Er
         Err(e) => menu.append(&disabled(&format!("Status unavailable: {e}")))?,
     }
     menu.append(&PredefinedMenuItem::separator())?;
-    menu.append(&MenuItem::with_id(OPEN_SYNC, "Open sync", true, None))?;
     menu.append(&MenuItem::with_id(OPEN, "Open web UI", true, None))?;
     menu.append(&MenuItem::with_id(REFRESH, "Check now", true, None))?;
     menu.append(&MenuItem::with_id(RESTART, "Restart Stemma", true, None))?;
@@ -185,23 +183,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         let _ = p.send_event(Msg::Restarted);
                     });
                 }
-                OPEN_SYNC => {
+                OPEN => {
                     let client_url = client_mode_url();
                     let url = match &last {
-                        Some(Ok(s)) => model::sync_url(s, client_url.as_deref()),
-                        _ => client_url,
-                    };
-                    match url {
-                        Some(u) => os::open_url(&u),
-                        None => eprintln!(
-                            "stemma tray: the sync screens are not running (start `stemma serve`)"
-                        ),
-                    }
-                }
-                OPEN => {
-                    let url = match &last {
-                        Some(Ok(s)) => model::web_url(s),
-                        _ => "http://127.0.0.1:8080".to_owned(),
+                        Some(Ok(s)) => model::ui_url(s, client_url.as_deref()),
+                        _ => client_url.unwrap_or_else(|| "http://127.0.0.1:8080".to_owned()),
                     };
                     os::open_url(&url);
                 }
