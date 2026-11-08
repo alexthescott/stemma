@@ -20,7 +20,12 @@ pub enum NodeCommand {
 #[derive(Subcommand)]
 pub enum PeerCommand {
     /// Make a one-time code (valid 15 minutes) for another node to pair with this one.
-    Invite,
+    Invite {
+        /// The address the other node should use to reach this one (e.g. the HTTPS Tailscale
+        /// name). Defaults to this node's first `passkey_origins` entry when one is configured.
+        #[arg(long)]
+        address: Option<String>,
+    },
     /// Pair with another node using a code made by its `peer invite`. Run on the joining node.
     Add {
         /// Address of the other node, e.g. https://stemma.example.org or http://100.64.0.1:8080.
@@ -135,8 +140,9 @@ pub fn node_command(dd: &DataDir, command: NodeCommand) -> CliResult {
 
 pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliResult {
     match command {
-        PeerCommand::Invite => {
+        PeerCommand::Invite { address } => {
             let key = node_key(dd)?;
+            let address = address.or_else(|| dd.config.passkey_origins.first().cloned());
             let code = repo.create_peer_invite()?;
             println!("Pairing code: {code}");
             println!(
@@ -145,7 +151,12 @@ pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliR
                 fingerprint(&key.public_hex())
             );
             println!("On the other node (it must be able to reach this one):");
-            println!("  stemma peer add <this node's address> --code {code}");
+            match address {
+                Some(a) => println!("  stemma peer add {a} --code {code}"),
+                None => println!(
+                    "  stemma peer add <this node's address> --code {code}\n  (no address known: rerun with --address <https address of this node>)"
+                ),
+            }
             Ok(())
         }
         PeerCommand::Add {
