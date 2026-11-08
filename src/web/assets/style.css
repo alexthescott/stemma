@@ -850,3 +850,7 @@ dialog.editor-dialog { width: min(920px, 96vw); }
 .ls-dirs { max-height: 40vh; overflow: auto; margin: .5rem 0; border-top: 1px solid var(--ink); }
 .ls-dir { width: 100%; min-height: 40px; padding: .3rem .5rem; text-align: left; font: inherit; color: var(--ink); background: var(--paper); border: 0; border-bottom: 1px dashed var(--ink); cursor: pointer; }
 .ls-dir:hover { background: var(--ink); color: var(--paper); }
+
+/* The node is unreachable: say so once, above the page, without hiding what can still be used. */
+.node-banner { margin: .5rem 0; padding: .6rem .8rem; border: 1px dashed var(--danger); color: var(--danger); }
+.node-banner[hidden] { display: none; }

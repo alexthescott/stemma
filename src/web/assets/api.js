@@ -22,6 +22,12 @@ async function request(method, url, body) {
     opts.headers['x-stemma-local'] = '1';
   }
   const res = await fetch(url, opts);
+  // This computer's own server says when the node it uses cannot be reached (see app.js's banner).
+  if (res.status === 503 || res.headers.get('x-stemma-offline')) {
+    window.dispatchEvent(new CustomEvent('stemma:node', { detail: { offline: true } }));
+  } else if (res.ok && url.startsWith('/api/')) {
+    window.dispatchEvent(new CustomEvent('stemma:node', { detail: { offline: false } }));
+  }
   if (res.status === 401 && !url.endsWith('/api/login')) {
     onUnauthorized();
     throw new ApiError(401, 'Please log in');

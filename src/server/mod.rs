@@ -11,6 +11,7 @@ mod error;
 mod filemeta;
 mod files;
 pub mod local;
+pub mod node_proxy;
 mod nodes;
 pub(crate) mod peer;
 mod prefs;

@@ -141,12 +141,23 @@ async function render() {
     } catch (err) {
       // No such route: this server has no store, so there is nobody to sign in.
       if (err instanceof ApiError && err.status === 404) { clientMode = true; user = 'this computer'; }
+      else if (err instanceof ApiError && err.status === 503) {
+        // This computer's own server is up but no node answers. With no node signed in there is
+        // nothing else to show; with one, the page stays whole and the banner says it is offline.
+        const nodes = await get('/api/local/nodes').catch(() => ({ nodes: [] }));
+        if (!nodes.nodes.length) clientMode = true;
+        user = 'this computer';
+      }
       else { if (!stale()) location.hash = '#/login'; return; }
     }
     if (stale()) return;
   }
   if (clientMode && route.view !== 'folders') { location.hash = '#/folders'; return; } // the only thing to show
   const main = h('main', { class: 'content' });
+  // Shown while the node is unreachable: folders still work, projects are the last ones received.
+  const nodeBanner = h('div', { class: 'node-banner', role: 'status', hidden: true },
+    'the node is unreachable from this computer. showing what has been synced here; pulls and pushes wait until it answers.');
+  window.addEventListener('stemma:node', (e) => { nodeBanner.hidden = !e.detail.offline; });
   const notePending = frame ? null : banner(); // runs alongside the view's own requests
   try {
     if (route.view === 'users') await usersView(main, user, render);
@@ -173,7 +184,7 @@ async function render() {
     app.replaceChildren(frame.topbar, page);
   }
   frame.topbar.setCurrent(route.view, route);
-  frame.page.replaceChildren(...[frame.note, main].filter(Boolean));
+  frame.page.replaceChildren(...[frame.note, nodeBanner, main].filter(Boolean));
   refreshDock();
 }
 

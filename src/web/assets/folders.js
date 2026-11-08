@@ -496,7 +496,7 @@ async function setupView(root, params) {
     windowBox('this computer keeps', h('div', { class: 'ls-cards' },
       radio('mode', 'folder', ov.mode, 'files only', 'real folders for your daw. history stays on the node. if you diverge, you reconcile here.', (v) => save(() => post('/api/local/mode', { mode: v }))),
       radio('mode', 'node', ov.mode, 'files and full history', 'this computer runs its own store and can pair with other nodes (set up with stemma init).', (v) => save(() => post('/api/local/mode', { mode: v }))))));
-  root.append(await bringInWindow(ov, r, params, err));
+  root.append(await nodeOrderWindow(err), await bringInWindow(ov, r, params, err));
 }
 
 function connectWindow(err) {
@@ -599,6 +599,29 @@ function comparePanel(server, project, dirInput) {
     return out;
   };
   return { el: box, run, settled };
+}
+
+// Which signed-in node this computer tries first. The first one that answers is used; the rest
+// are tried in this order when it does not.
+async function nodeOrderWindow(err) {
+  const data = await get('/api/local/nodes');
+  const rows = data.nodes.map((n, i) => {
+    const move = (to) => async () => {
+      const order = data.nodes.map((x) => x.server);
+      [order[i], order[to]] = [order[to], order[i]];
+      try { await post('/api/local/nodes/order', { order }); render(); } catch (e) { err.textContent = e.message; }
+    };
+    return h('li', { class: 'ls-nodeorder' },
+      h('span', null, h('strong', null, `${n.rank}. ${n.user}`), ' ', h('span', { class: 'ls-path' }, n.server), ' ',
+        h('span', { class: `sync-state ${n.reachable ? 'ls-synced' : 'ls-offline'}` }, n.reachable ? 'answers' : 'unreachable'),
+        n.in_use ? h('span', { class: 'sync-state' }, ' in use') : null),
+      h('span', { class: 'ls-row' },
+        i > 0 ? h('button', { class: 'button small', type: 'button', onclick: move(i - 1) }, 'try first') : null,
+        i < data.nodes.length - 1 ? h('button', { class: 'button small', type: 'button', onclick: move(i + 1) }, 'try later') : null));
+  });
+  return windowBox('nodes this computer uses', rows.length
+    ? [h('p', { class: 'muted' }, 'folders sync with the first node that answers, in this order. nothing moves between them by itself.'), h('ul', { class: 'plain' }, rows)]
+    : h('p', { class: 'muted' }, 'no node is signed in yet. connect one above.'));
 }
 
 async function bringInWindow(ov, r, params, err) {

@@ -5,7 +5,7 @@
 //! only with a token that stays on this computer. Nothing here opens or creates a store; a
 //! computer that has a store configured never comes this way (a missing drive stays an error).
 
-use super::{assets, local, session};
+use super::{assets, local, node_proxy, session};
 use crate::client::creds;
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
@@ -142,6 +142,7 @@ async fn no_theme() -> impl IntoResponse {
 }
 
 pub fn router(cfg: PathBuf, token: String, port: u16) -> Router {
+    let nodes = Arc::new(node_proxy::Nodes::new(cfg.clone()));
     let state = local::LocalState::new(cfg);
     state.start_looking();
     let gate_state = Gate {
@@ -150,6 +151,8 @@ pub fn router(cfg: PathBuf, token: String, port: u16) -> Router {
     };
     Router::new()
         .merge(local::routes(state))
+        .merge(node_proxy::local_routes(nodes.clone()))
+        .merge(node_proxy::proxy_routes(nodes))
         .route("/theme.js", axum::routing::get(no_theme))
         .fallback(assets::serve_asset)
         .layer(middleware::from_fn_with_state(gate_state, gate))
