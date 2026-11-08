@@ -168,6 +168,35 @@ pub fn backup(
     opts: &BackupOptions,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<BackupReport, RepoError> {
+    let dest_real = prepare_destination(src, dest)?;
+    let tmp = dest_real.join("tmp");
+
+    // The database snapshot is taken before the objects are listed (see the module docs).
+    let new_db = snapshot_database(src, &tmp)?;
+    copy_top_level_files(src, &dest_real, &tmp)?;
+
+    let from = LooseFileStore::new(src.objects_dir(), src.tmp_dir()).map_err(io_err)?;
+    let to = LooseFileStore::new(dest_real.join("objects"), &tmp).map_err(io_err)?;
+    let ids = from.list()?;
+    let mut report = copy_objects(&from, &to, &ids, &tmp, opts, progress)?;
+
+    // A damaged source means this backup would not be a faithful copy: leave the previous
+    // database in place and say so.
+    if !report.is_ok() {
+        let _ = fs::remove_file(&new_db);
+        return Ok(report);
+    }
+
+    install_database(&new_db, &dest_real)?;
+    if opts.mirror {
+        report.removed = prune_removed(&to, &ids)?;
+    }
+    Ok(report)
+}
+
+/// Checks that `dest` is a safe place to back up to and lays out its folders. Returns the real
+/// destination path.
+fn prepare_destination(src: &DataDir, dest: &Path) -> Result<PathBuf, RepoError> {
     let src_real = crate::platform::canonicalize(src.root()).map_err(io_err)?;
     let dest_real = resolve(dest).map_err(io_err)?;
     if crate::platform::path_within(&dest_real, &src_real)
@@ -179,8 +208,22 @@ pub fn backup(
             src.root().display()
         )));
     }
-    // Only ever write into a folder that is empty or already one of our backups.
-    match fs::read_dir(&dest_real) {
+    require_empty_or_backup(dest, &dest_real)?;
+    for sub in ["objects", "tmp"] {
+        fs::create_dir_all(dest_real.join(sub)).map_err(io_err)?;
+    }
+    crate::platform::set_mode(&dest_real, 0o700).map_err(io_err)?;
+    fs::write(
+        dest_real.join(MARKER),
+        "This folder is a Stemma backup. `stemma verify --data-dir <this folder>` checks it.\n",
+    )
+    .map_err(io_err)?;
+    Ok(dest_real)
+}
+
+/// Only ever write into a folder that is empty or already one of our backups.
+fn require_empty_or_backup(dest: &Path, dest_real: &Path) -> Result<(), RepoError> {
+    match fs::read_dir(dest_real) {
         Ok(mut entries) => {
             if entries.next().is_some() && !dest_real.join(MARKER).is_file() {
                 return Err(invalid(format!(
@@ -201,18 +244,11 @@ pub fn backup(
         }
         Err(e) => return Err(io_err(e)),
     }
-    for sub in ["objects", "tmp"] {
-        fs::create_dir_all(dest_real.join(sub)).map_err(io_err)?;
-    }
-    crate::platform::set_mode(&dest_real, 0o700).map_err(io_err)?;
-    let tmp = dest_real.join("tmp");
-    fs::write(
-        dest_real.join(MARKER),
-        "This folder is a Stemma backup. `stemma verify --data-dir <this folder>` checks it.\n",
-    )
-    .map_err(io_err)?;
+    Ok(())
+}
 
-    // 1. A consistent snapshot of the database, taken before the objects are listed.
+/// A consistent, fsynced snapshot of the database in `tmp`. Returns its path.
+fn snapshot_database(src: &DataDir, tmp: &Path) -> Result<PathBuf, RepoError> {
     let new_db = tmp.join("meta.db.new");
     let _ = fs::remove_file(&new_db);
     {
@@ -226,8 +262,11 @@ pub fn backup(
         .open(&new_db)
         .and_then(|f| f.sync_all())
         .map_err(io_err)?;
+    Ok(new_db)
+}
 
-    // 2. Loose top-level files: config.toml, node.key, and anything a later version adds.
+/// Loose top-level files: config.toml, node.key, and anything a later version adds.
+fn copy_top_level_files(src: &DataDir, dest_real: &Path, tmp: &Path) -> Result<(), RepoError> {
     for entry in fs::read_dir(src.root()).map_err(io_err)? {
         let entry = entry.map_err(io_err)?;
         let name = entry.file_name();
@@ -238,40 +277,24 @@ pub fn backup(
             || n.starts_with('.')
             || !entry.file_type().map_err(io_err)?.is_file();
         if !skip {
-            copy_atomic(&entry.path(), &dest_real.join(&name), &tmp, None).map_err(io_err)?;
+            copy_atomic(&entry.path(), &dest_real.join(&name), tmp, None).map_err(io_err)?;
         }
     }
+    Ok(())
+}
 
-    // 3. Objects.
-    let from = LooseFileStore::new(src.objects_dir(), src.tmp_dir()).map_err(io_err)?;
-    let to = LooseFileStore::new(dest_real.join("objects"), &tmp).map_err(io_err)?;
-    let ids = from.list()?;
+fn copy_objects(
+    from: &LooseFileStore,
+    to: &LooseFileStore,
+    ids: &[Hash],
+    tmp: &Path,
+    opts: &BackupOptions,
+    progress: &mut dyn FnMut(Progress),
+) -> Result<BackupReport, RepoError> {
     let mut report = BackupReport::default();
     let mut last = Instant::now();
     for (i, id) in ids.iter().enumerate() {
-        let from_path = from.path_for(id);
-        let to_path = to.path_for(id);
-        let want = match fs::metadata(&from_path) {
-            Ok(m) => m.len(),
-            // Removed since we listed (a permanent delete): nothing to back up.
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(io_err(e)),
-        };
-        let have = fs::metadata(&to_path).map(|m| m.len()).ok();
-        let present = have == Some(want) && (!opts.deep || file_matches(&to_path, id));
-        if present {
-            report.already_there += 1;
-        } else {
-            match copy_atomic(&from_path, &to_path, &tmp, Some(id)) {
-                Ok(Some(n)) => {
-                    report.copied += 1;
-                    report.copied_bytes += n;
-                }
-                Ok(None) => report.corrupt.push(*id),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => return Err(io_err(e)),
-            }
-        }
+        copy_one_object(from, to, id, tmp, opts.deep, &mut report)?;
         if last.elapsed() >= Duration::from_secs(1) {
             last = Instant::now();
             progress(Progress {
@@ -286,21 +309,51 @@ pub fn backup(
         total: ids.len(),
         copied_bytes: report.copied_bytes,
     });
+    Ok(report)
+}
 
-    // A damaged source means this backup would not be a faithful copy: leave the previous
-    // database in place and say so.
-    if !report.is_ok() {
-        let _ = fs::remove_file(&new_db);
-        return Ok(report);
+/// Copies one object unless the backup already has it, and records what happened in `report`.
+fn copy_one_object(
+    from: &LooseFileStore,
+    to: &LooseFileStore,
+    id: &Hash,
+    tmp: &Path,
+    deep: bool,
+    report: &mut BackupReport,
+) -> Result<(), RepoError> {
+    let from_path = from.path_for(id);
+    let to_path = to.path_for(id);
+    let want = match fs::metadata(&from_path) {
+        Ok(m) => m.len(),
+        // Removed since we listed (a permanent delete): nothing to back up.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(io_err(e)),
+    };
+    let have = fs::metadata(&to_path).map(|m| m.len()).ok();
+    if have == Some(want) && (!deep || file_matches(&to_path, id)) {
+        report.already_there += 1;
+        return Ok(());
     }
+    match copy_atomic(&from_path, &to_path, tmp, Some(id)) {
+        Ok(Some(n)) => {
+            report.copied += 1;
+            report.copied_bytes += n;
+        }
+        Ok(None) => report.corrupt.push(*id),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(io_err(e)),
+    }
+    Ok(())
+}
 
-    // 4. The database goes in last.
+/// The database goes in last, so an interrupted backup leaves the previous one intact.
+fn install_database(new_db: &Path, dest_real: &Path) -> Result<(), RepoError> {
     let final_db = dest_real.join("meta.db");
     for ext in ["-wal", "-shm"] {
         let _ = fs::remove_file(dest_real.join(format!("meta.db{ext}")));
     }
     // Replaces the old database in one step on every OS (see copy_atomic).
-    crate::platform::retry_in_use(|| fs::rename(&new_db, &final_db)).map_err(|e| {
+    crate::platform::retry_in_use(|| fs::rename(new_db, &final_db)).map_err(|e| {
         if crate::platform::is_in_use(&e) {
             invalid(format!(
                 "cannot replace {}: it is open in another program (a `stemma serve` or `verify` on \
@@ -311,18 +364,20 @@ pub fn backup(
             io_err(e)
         }
     })?;
-    fsync_dir(&dest_real);
+    fsync_dir(dest_real);
+    Ok(())
+}
 
-    // 5. Mirror mode: drop what the store no longer has.
-    if opts.mirror {
-        let keep: HashSet<Hash> = ids.iter().copied().collect();
-        for id in to.list()? {
-            if !keep.contains(&id) && to.delete(&id)? {
-                report.removed += 1;
-            }
+/// Mirror mode: drops the objects the store no longer has. Returns how many were removed.
+fn prune_removed(to: &LooseFileStore, kept: &[Hash]) -> Result<usize, RepoError> {
+    let keep: HashSet<Hash> = kept.iter().copied().collect();
+    let mut removed = 0;
+    for id in to.list()? {
+        if !keep.contains(&id) && to.delete(&id)? {
+            removed += 1;
         }
     }
-    Ok(report)
+    Ok(removed)
 }
 
 #[cfg(test)]

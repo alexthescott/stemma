@@ -12,15 +12,17 @@ import { fileMarks } from './filemeta.js';
 import { openMenu } from './contextmenu.js';
 import { openTextEditor } from './texteditor.js';
 import {
-  applyAll, listDir, uniqueName, nameProblem, parentOf, baseName, join, within, splitName,
+  applyAll, uniqueName, nameProblem, parentOf, baseName, join, within, splitName,
 } from './editmodel.js';
+import { pref, setPref, kindLabel, plural, lazyThumbnail } from './deskutil.js';
 import {
-  pref, setPref, byName, kindLabel, plural, lazyThumbnail,
-} from './deskutil.js';
+  buildListing, planPaste, planDuplicate, planMove, rangeBetween, navIndex, typedSoFar,
+} from './deskplan.js';
 import { drawPendingBar } from './pendingbar.js';
 import { pickFolder } from './movepicker.js';
 import { openInfo as showInfo } from './fileinfo.js';
 import { fileMenuItems } from './deskmenu.js';
+import { attachLongPress, attachRubberBand } from './deskgestures.js';
 
 // What was cut or copied. Lives for the page session, so it survives moving into another folder.
 let clip = null; // { project, line, mode: 'cut' | 'copy', paths }
@@ -87,25 +89,7 @@ export function fileDesktop(ctx) {
   const refuse = () => { flash(ctx.readOnlyWhy || 'You can’t change this version.', true); };
 
   // ---- the shown list ----
-  function listing() {
-    const { dirs, files } = listDir(staged, ctx.dir, baseDirs);
-    const out = [];
-    for (const d of dirs) out.push({ path: d.path, name: d.name, isDir: true, size: d.size, count: d.count, state: d.state });
-    for (const f of files) {
-      const moved = f.origin && f.origin !== f.path;
-      out.push({
-        path: f.path, name: f.name, isDir: false, size: f.size, kind: f.kind, hash: f.file_hash, origin: f.origin, content: f.content,
-        state: f.edited ? (f.origin ? 'edited' : 'new') : (!f.origin ? 'new' : (moved ? 'moved' : '')),
-      });
-    }
-    const dirFirst = (a, b) => (a.isDir === b.isDir ? 0 : (a.isDir ? -1 : 1));
-    const key = {
-      name: (a, b) => byName(a.name, b.name),
-      size: (a, b) => (b.size - a.size) || byName(a.name, b.name),
-      kind: (a, b) => byName(kindLabel(a), kindLabel(b)) || byName(a.name, b.name),
-    }[sort];
-    return out.sort((a, b) => dirFirst(a, b) || key(a, b));
-  }
+  const listing = () => buildListing(staged, ctx.dir, baseDirs, sort);
 
   const STATE_MARK = { new: ['+', 'New, not saved yet'], edited: ['~', 'Edited, not saved yet'], moved: ['→', 'Moved or renamed, not saved yet'] };
 
@@ -323,55 +307,39 @@ export function fileDesktop(ctx) {
     flash(`${plural(paths.length, 'item')} ${mode === 'cut' ? 'cut' : 'copied'}. Open a folder and paste.`);
   }
 
+  /** Stages `plan` (from deskplan.js) and selects what it made; says why when it can't. */
+  function stagePlan(plan, { emptyText, after }) {
+    if (plan.error) return flash(plan.error, true);
+    if (!plan.ops.length) return emptyText ? flash(emptyText) : undefined;
+    if (stage(...plan.ops)) after(plan.ops);
+  }
+
   function pasteInto(dir = ctx.dir) {
     if (!canEdit) return refuse();
     if (!clip || clip.project !== project || clip.line !== line) {
       return flash('Nothing to paste here. Cut or copy something in this project first.', true);
     }
-    const ops = [];
-    let trial = staged;
-    for (const from of clip.paths) {
-      if (!trial.exists(from)) continue;
-      if (clip.mode === 'cut' && parentOf(from) === dir) continue; // already there
-      if (within(dir, from) || dir === from) { return flash('A folder can’t be pasted into itself.', true); }
-      const name = uniqueName(trial, dir, baseName(from), clip.mode === 'copy' ? ' copy' : '');
-      const op = { op: clip.mode === 'cut' ? 'move' : 'copy', from, to: join(dir, name) };
-      try { trial = applyAll(trial, [op]); } catch (e) { return flash(e.message, true); }
-      ops.push(op);
-    }
-    if (!ops.length) return flash('Nothing to paste.');
-    if (stage(...ops)) {
-      const moved = clip.mode === 'cut';
-      if (moved) clip = null;
-      select(ops.map((o) => o.to).filter((p) => parentOf(p) === ctx.dir), { focus: false });
-    }
+    const cut = clip.mode === 'cut';
+    stagePlan(planPaste(staged, clip, dir), {
+      emptyText: 'Nothing to paste.',
+      after: (ops) => {
+        if (cut) clip = null;
+        select(ops.map((o) => o.to).filter((p) => parentOf(p) === ctx.dir), { focus: false });
+      },
+    });
   }
 
   function duplicate() {
     if (!canEdit) return refuse();
-    const paths = targets();
-    const ops = [];
-    let trial = staged;
-    for (const from of paths) {
-      const to = join(parentOf(from), uniqueName(trial, parentOf(from), baseName(from), ' copy'));
-      const op = { op: 'copy', from, to };
-      try { trial = applyAll(trial, [op]); } catch (e) { return flash(e.message, true); }
-      ops.push(op);
-    }
-    if (stage(...ops)) select(ops.map((o) => o.to), { focus: false });
+    stagePlan(planDuplicate(staged, targets()), {
+      after: (ops) => select(ops.map((o) => o.to), { focus: false }),
+    });
   }
 
   function moveTo(paths, dir) {
-    const ops = [];
-    let trial = staged;
-    for (const from of paths) {
-      if (parentOf(from) === dir) continue;
-      if (dir === from || within(dir, from)) return flash('A folder can’t go inside itself.', true);
-      const op = { op: 'move', from, to: join(dir, baseName(from)) };
-      try { trial = applyAll(trial, [op]); } catch (e) { return flash(e.message, true); }
-      ops.push(op);
-    }
-    if (ops.length && stage(...ops)) { selected.clear(); paintSelection(); }
+    stagePlan(planMove(staged, paths, dir), {
+      after: () => { selected.clear(); paintSelection(); },
+    });
   }
 
   function copyTo(paths, dir) {
@@ -478,11 +446,8 @@ export function fileDesktop(ctx) {
     if (!it) return;
     if (lastPointer === 'touch' && !e.shiftKey && !selected.size) { select([it.path]); open(it); return; }
     if (e.shiftKey && anchor !== null) {
-      const a = items.findIndex((i) => i.path === anchor);
-      const b = items.findIndex((i) => i.path === it.path);
-      const [lo, hi] = a < b ? [a, b] : [b, a];
       selected.clear();
-      for (const i of items.slice(lo, hi + 1)) selected.add(i.path);
+      for (const p of rangeBetween(items, anchor, it.path)) selected.add(p);
       current = it.path;
       paintSelection();
       node.focus();
@@ -518,52 +483,17 @@ export function fileDesktop(ctx) {
     showMenu(e.clientX, e.clientY, node || surface);
   });
 
-  // Long-press opens the menu on touch screens, where there is no right button.
-  let press = null;
-  surface.addEventListener('pointerdown', (e) => {
-    if (e.pointerType !== 'touch') return;
-    const node = e.target.closest('.item');
-    clearTimeout(press);
-    press = setTimeout(() => {
-      press = null;
-      if (node) { const it = itemOf(node.dataset.path); if (it && !selected.has(it.path)) select([it.path], { focus: false }); }
-      showMenu(e.clientX, e.clientY, node || surface);
-    }, 550);
+  attachLongPress(surface, (e, node) => {
+    const it = node && itemOf(node.dataset.path);
+    if (it && !selected.has(it.path)) select([it.path], { focus: false });
+    showMenu(e.clientX, e.clientY, node || surface);
   });
-  for (const t of ['pointerup', 'pointercancel', 'pointermove']) surface.addEventListener(t, () => { clearTimeout(press); press = null; });
 
-  // Rubber band: drag on empty space to select what you sweep over.
-  surface.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || e.pointerType === 'touch' || e.target.closest('.item,.colhead,input')) return;
-    const box = surface.getBoundingClientRect();
-    const start = { x: e.clientX, y: e.clientY };
-    const keep = (e.metaKey || e.ctrlKey || e.shiftKey) ? new Set(selected) : new Set();
-    let band = null;
-    surface.setPointerCapture(e.pointerId);
-    const move = (m) => {
-      if (!band && Math.hypot(m.clientX - start.x, m.clientY - start.y) < 4) return;
-      if (!band) { band = h('div', { class: 'band' }); surface.append(band); }
-      const x1 = Math.min(start.x, m.clientX), x2 = Math.max(start.x, m.clientX);
-      const y1 = Math.min(start.y, m.clientY), y2 = Math.max(start.y, m.clientY);
-      Object.assign(band.style, { left: `${x1 - box.left}px`, top: `${y1 - box.top}px`, width: `${x2 - x1}px`, height: `${y2 - y1}px` });
-      selected.clear();
-      for (const k of keep) selected.add(k);
-      for (const it of items) {
-        const r = it.el.getBoundingClientRect();
-        if (r.left < x2 && r.right > x1 && r.top < y2 && r.bottom > y1) selected.add(it.path);
-      }
-      paintSelection();
-    };
-    const up = () => {
-      surface.removeEventListener('pointermove', move);
-      surface.removeEventListener('pointerup', up);
-      surface.removeEventListener('pointercancel', up);
-      if (band) band.remove();
-      else { selected.clear(); paintSelection(); surface.focus({ preventScroll: true }); }
-    };
-    surface.addEventListener('pointermove', move);
-    surface.addEventListener('pointerup', up);
-    surface.addEventListener('pointercancel', up);
+  attachRubberBand(surface, {
+    selected,
+    getItems: () => items,
+    paint: paintSelection,
+    onClickAway: () => { selected.clear(); paintSelection(); surface.focus({ preventScroll: true }); },
   });
 
   // ---- drag and drop ----
@@ -625,10 +555,8 @@ export function fileDesktop(ctx) {
       const next = items[Math.max(0, Math.min(items.length - 1, n))];
       if (e.shiftKey) {
         if (anchor === null) anchor = current ?? next.path;
-        const a = items.findIndex((x) => x.path === anchor);
-        const b = items.indexOf(next);
         selected.clear();
-        for (const x of items.slice(Math.min(a, b), Math.max(a, b) + 1)) selected.add(x.path);
+        for (const p of rangeBetween(items, anchor, next.path)) selected.add(p);
         current = next.path;
         paintSelection();
         next.el.focus();
@@ -643,12 +571,8 @@ export function fileDesktop(ctx) {
       const top = items[0].el.offsetTop;
       return Math.max(1, items.filter((x) => x.el.offsetTop === top).length);
     };
-    if (k === 'ArrowDown') go(i < 0 ? 0 : i + cols());
-    else if (k === 'ArrowUp') go(i < 0 ? 0 : i - cols());
-    else if (k === 'ArrowRight' && view === 'icons') go(i < 0 ? 0 : i + 1);
-    else if (k === 'ArrowLeft' && view === 'icons') go(i < 0 ? 0 : i - 1);
-    else if (k === 'Home') go(0);
-    else if (k === 'End') go(items.length - 1);
+    const target = navIndex(k, { at: i, view, count: items.length, columns: cols });
+    if (target !== null) go(target);
     else if (k === 'Enter' && !mod) { const it = itemOf(current); if (it) { e.preventDefault(); open(it); } }
     else if (k === ' ' && !mod) { const it = itemOf(current); if (it && !it.isDir) { e.preventDefault(); open(it); } }
     else if (k === 'F2') { e.preventDefault(); if (targets().length === 1) startRename(targets()[0]); }
@@ -669,7 +593,7 @@ export function fileDesktop(ctx) {
     else if (!mod && !e.altKey && k.length === 1) {
       // Type a few letters to jump to a name.
       const now = Date.now();
-      typed = now - typedAt > 700 ? k.toLowerCase() : typed + k.toLowerCase();
+      typed = typedSoFar(typed, typedAt, k, now);
       typedAt = now;
       const hit = items.find((x) => x.name.toLowerCase().startsWith(typed));
       if (hit) { select([hit.path]); anchor = hit.path; }
