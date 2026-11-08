@@ -7,7 +7,7 @@ use std::path::Path;
 
 /// Append-only. Each entry migrates from version `index` to `index + 1`,
 /// tracked in `PRAGMA user_version`. Never edit an entry that has shipped.
-const MIGRATIONS: &[&str] = &[
+pub(crate) const MIGRATIONS: &[&str] = &[
     r#"
 CREATE TABLE projects (
     id                    INTEGER PRIMARY KEY,
@@ -281,6 +281,15 @@ CREATE INDEX lines_forked_from ON lines(forked_from_snapshot);
 CREATE INDEX sessions_expires ON sessions(expires_at);
 CREATE INDEX sessions_user ON sessions(user_id);
 CREATE INDEX peer_nonces_ts ON peer_nonces(ts);
+"#,
+    // v19: admins no longer see every project implicitly. So that nothing becomes unreachable,
+    // every project that has no owner yet is handed to all current admins; they can drop
+    // themselves from it afterwards.
+    r#"
+INSERT OR IGNORE INTO project_members (project_id, user_id, role)
+SELECT p.id, u.id, 'owner' FROM projects p, users u
+ WHERE u.role = 'admin'
+   AND NOT EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.role = 'owner');
 "#,
 ];
 

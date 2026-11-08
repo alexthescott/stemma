@@ -47,6 +47,8 @@ pub async fn list_projects(
                 out.push(json!({
                     "name": p.name,
                     "access": access.as_str(),
+                    "owners": r.owners(p.id)?,
+                    "member_count": r.members(p.id)?.len(),
                     "forked_from": p.forked_from.as_ref().map(|(pid, snap)| json!({
                         "project": names.get(pid), "snapshot": hex(snap),
                     })),
@@ -434,7 +436,7 @@ pub async fn project_detail(
             // The project's ignore rules, so a client that mirrors the server onto a folder never
             // treats a file the server deliberately skips as "extra".
             let ignore = r.ignore_rules(pid)?.patterns().to_vec();
-            Ok(json!({"name": project, "access": access.as_str(), "cover": r.cover_version(pid)?, "forked_from": forked, "lines": lines, "ignore": ignore}))
+            Ok(json!({"name": project, "access": access.as_str(), "owners": r.owners(pid)?, "cover": r.cover_version(pid)?, "forked_from": forked, "lines": lines, "ignore": ignore}))
         })
         .await?;
     Ok(Json(detail))
@@ -899,6 +901,33 @@ pub async fn members(
         })
         .await?;
     Ok(Json(json!({
+        "members": list.iter().map(|m| json!({
+            "user": m.user, "access": m.access.as_str(), "pending": m.pending,
+        })).collect::<Vec<_>>()
+    })))
+}
+
+/// Who owns this project and who else can see it. Anyone who can see the project may ask:
+/// the answer to "who can see my work?" shouldn't depend on being an owner.
+pub async fn access_summary(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let (you, list) = state
+        .with_repo(move |r| {
+            let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
+            Ok((r.access(pid, sess.user_id, sess.role)?, r.members(pid)?))
+        })
+        .await?;
+    let owners: Vec<&str> = list
+        .iter()
+        .filter(|m| m.access == Access::Owner)
+        .map(|m| m.user.as_str())
+        .collect();
+    Ok(Json(json!({
+        "you": you.as_str(),
+        "owners": owners,
         "members": list.iter().map(|m| json!({
             "user": m.user, "access": m.access.as_str(), "pending": m.pending,
         })).collect::<Vec<_>>()

@@ -83,7 +83,16 @@ function card(p) {
         p.forked_from && h('span', { class: 'badge fork' }, 'fork')),
       h('span', { class: 'muted' }, main?.head || p.lines.some((l) => l.head) ? lines : `${lines} \u00b7 empty`),
       p.forked_from && h('span', { class: 'muted' }, 'from ', p.forked_from.project || 'another project'),
+      h('span', { class: 'muted' }, ownerLine(p)),
       p.access !== 'owner' && h('span', { class: 'badges' }, h('span', { class: 'badge' }, p.access === 'viewer' ? 'view only' : p.access)))));
+}
+
+// "owned by alice · just you" / "owned by alice, bob · shared with 3"
+function ownerLine(p) {
+  const owners = p.owners || [];
+  const who = owners.length ? `owned by ${owners.join(', ')}` : 'no owner';
+  const n = p.member_count || 0;
+  return `${who} · ${n <= 1 ? 'private' : `shared with ${n}`}`;
 }
 
 export async function projectsView(root) {

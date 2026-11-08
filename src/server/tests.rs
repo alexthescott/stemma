@@ -15,15 +15,34 @@ pub struct Env {
     pub app: Router,
 }
 
-/// Fresh store with one user; `setup` can add projects/snapshots before the server starts.
+/// Fresh store with one admin; `setup` can add projects/snapshots before the server starts.
+/// The admin owns every project `setup` made, so tests that are about something else than
+/// privacy can ignore membership. Use [`env_private`] when membership is the point.
 pub fn env_with(setup: impl FnOnce(&mut Repo)) -> Env {
+    env_build(setup, true)
+}
+
+/// Like [`env_with`] but nobody is made an owner: projects belong only to whoever `setup`
+/// gave them to, admin or not.
+pub fn env_private(setup: impl FnOnce(&mut Repo)) -> Env {
+    env_build(setup, false)
+}
+
+fn env_build(setup: impl FnOnce(&mut Repo), admin_owns_all: bool) -> Env {
     let dir = TempDir::new().unwrap();
     let dd = DataDir::init(&dir.path().join("store")).unwrap();
     {
         let mut repo = Repo::open(&dd).unwrap();
         repo.create_user(USER, &auth::hash_password(PASSWORD).unwrap())
             .unwrap();
+        let admin = repo.user_by_name(USER).unwrap().unwrap().id;
         setup(&mut repo);
+        if admin_owns_all {
+            for p in repo.projects().unwrap() {
+                repo.set_member_by_id(p.id, admin, crate::repo::Access::Owner)
+                    .unwrap();
+            }
+        }
     }
     let app = router(AppState::new(&dd, ServeOptions::default()).unwrap());
     Env { _dir: dir, dd, app }

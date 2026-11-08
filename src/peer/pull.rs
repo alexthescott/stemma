@@ -228,7 +228,10 @@ pub fn pull_project(
             };
             report.created = true;
             report.name = name.clone();
-            repo.create_project_with_uid(&name, uid).map_err(e)?
+            let pid = repo.create_project_with_uid(&name, uid).map_err(e)?;
+            // Pulling is an admin's act; without an owner the project would be invisible.
+            repo.grant_admins_owner(pid).map_err(e)?;
+            pid
         }
     };
     repo.import_snapshots(pid, &snaps).map_err(e)?;

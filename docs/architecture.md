@@ -55,7 +55,8 @@ Objects are immutable and idempotent to write, which is what makes forks free an
 
 `users.role` is `admin` or `member`. People are created by **invite**: a 256-bit single-use token (stored hashed, 7-day expiry) whose
 acceptance sets the password; the same flow resets passwords and ends the person's other sessions. `project_members` maps
-`(project, user)` to viewer / editor / owner; admins are implicitly owners of everything. Every project route goes through
+`(project, user)` to viewer / editor / owner; only a membership row grants access (admins manage accounts but are not implicit
+owners; migration v19 handed ownerless projects to the admins), and a project always keeps at least one owner. Every project route goes through
 `Repo::require(project, user, role, needed)`, which answers *not found* when you have no access (indistinguishable from a missing
 project) and *forbidden* when you have some but not enough. Snapshot references are resolved with `resolve_in`, which also requires
 the snapshot to be reachable from the project's own line heads, because ids resolve globally and would otherwise let a viewer of

@@ -1,4 +1,4 @@
-// Share dialog: who can see and change a project (owners and admins only).
+// Share dialog: who can see and change a project (owners only).
 import { h, clear } from './dom.js';
 import { get, post, del, shareUrls, ApiError } from './api.js';
 
@@ -9,12 +9,41 @@ const LEVELS = [
 ];
 const message = (err) => (err instanceof ApiError ? err.message : 'Something went wrong');
 
+const LEVEL_LABEL = { owner: 'Owner', editor: 'Editor', viewer: 'Viewer' };
+
+// Read-only view of who owns a project and who else can see it. Any member may open it;
+// owners get a button through to the share dialog.
+export async function openAccessDialog(project, me, { canManage = false } = {}) {
+  const body = h('div', { class: 'stack' });
+  const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' },
+    h('h2', null, `Who can see ${project}`),
+    body,
+    h('div', { class: 'row end' },
+      canManage && h('button', { class: 'button', onclick: () => { dialog.close(); openShareDialog(project, me); } }, 'manage sharing…'),
+      h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+  try {
+    const { you, members } = await get(shareUrls.access(project));
+    const order = { owner: 0, editor: 1, viewer: 2 };
+    const sorted = [...members].sort((a, b) => order[a.access] - order[b.access] || a.user.localeCompare(b.user));
+    body.append(
+      h('p', null, `You are ${you === 'owner' ? 'an owner' : you === 'editor' ? 'an editor' : 'a viewer'} of this project.`),
+      h('p', { class: 'muted' }, 'It is private: only the people below can see it, admins included.'),
+      h('ul', { class: 'user-list' }, sorted.map((m) => h('li', { class: 'user-row' },
+        h('div', null, h('strong', null, m.user), m.user === me && h('span', { class: 'muted' }, ' (you)'),
+          m.pending && h('span', { class: 'badge' }, 'invited')),
+        h('span', { class: m.access === 'owner' ? 'badge line' : 'badge' }, LEVEL_LABEL[m.access] || m.access)))));
+  } catch (err) { body.append(h('p', { class: 'error', role: 'alert' }, message(err))); }
+}
+
 export async function openShareDialog(project, me) {
   const body = h('div', { class: 'stack' });
   const error = h('p', { class: 'error', role: 'alert' });
   const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' },
     h('h2', null, `Share ${project}`),
-    h('p', { class: 'muted' }, 'Admins always have access. Everyone else sees only what is shared with them.'),
+    h('p', { class: 'muted' }, 'This project is private: only the people listed here can see it, admins included. A project always keeps at least one owner.'),
     body, error,
     h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
   dialog.addEventListener('close', () => dialog.remove());

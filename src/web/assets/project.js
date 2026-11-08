@@ -3,7 +3,7 @@ import { h, clear, fmtBytes, fmtDate, shortId, windowBox } from './dom.js';
 import { get, post, del, sendFile, urls, deleteProjectUrl, ApiError } from './api.js';
 import { renderViewer } from './viewer.js';
 import { openUploadDialog, setUploadContext, collectDropped } from './upload.js';
-import { openShareDialog } from './share.js';
+import { openShareDialog, openAccessDialog } from './share.js';
 import { openMergeDialog } from './merge.js';
 import { graphPanel } from './graph.js';
 import { openRemoveDialog } from './remove.js';
@@ -142,6 +142,10 @@ function header(name, detail, line, lineNames, ref, currentSnap, go, onDone, can
       h('a', { href: '#/', class: 'crumb' }, 'projects'), ' / ',
       h('h1', { class: 'inline' }, name),
       detail.access === 'viewer' && h('span', { class: 'badge' }, 'view only'),
+      h('button', {
+        class: 'badge access-chip', type: 'button', title: 'See who can access this project',
+        onclick: () => openAccessDialog(name, me, { canManage: detail.access === 'owner' }),
+      }, `🔒 ${ownersText(detail)}`),
       forkedFrom && h('span', { class: 'badge fork' },
         'forked from ',
         forkedFrom.project ? h('a', { href: hashFor(forkedFrom.project, { snap: forkedFrom.snapshot }) }, forkedFrom.project) : 'unknown',
@@ -160,6 +164,13 @@ function header(name, detail, line, lineNames, ref, currentSnap, go, onDone, can
         detail.access === 'owner' && { label: 'delete permanently\u2026', danger: true, onclick: () => deleteDialog(name, detail) },
       ]),
       currentSnap && h('button', { class: 'button primary', onclick: () => forkDialog(name, currentSnap, line, canEdit) }, 'fork from this version')));
+}
+
+// "private · owned by you" / "private · owned by alice, bob"
+function ownersText(detail) {
+  const owners = detail.owners || [];
+  const text = owners.length ? `owned by ${owners.join(', ')}` : 'no owner';
+  return `private · ${text}`;
 }
 
 // Any photo works; the server turns it into the same 1-bit dithered plate the built-in covers use.

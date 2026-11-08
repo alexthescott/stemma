@@ -522,8 +522,151 @@ async fn members_can_create_their_own_projects() {
     }
     assert_eq!(
         status(&w, "admin", Method::GET, "/api/projects/sams-beats", None).await,
-        OK
+        NO,
+        "being an admin is not membership"
     );
+}
+
+/// Nothing is shared with the admin: they get the same not-found as anyone else, on every
+/// route, and the project never shows in their list.
+#[tokio::test]
+async fn admins_see_only_projects_they_are_members_of() {
+    let hash = auth::hash_password(PW).unwrap();
+    let e = env_private(|r| {
+        commit_samples(r, "boss-own", &sample_files());
+        commit_samples(r, "olgas", &sample_files());
+        r.create_user_with_role("olga", &hash, Role::Member)
+            .unwrap();
+        let (boss, olga) = (
+            r.user_by_name(USER).unwrap().unwrap().id,
+            r.user_by_name("olga").unwrap().unwrap().id,
+        );
+        r.set_member_by_id(r.project_id("boss-own").unwrap(), boss, Access::Owner)
+            .unwrap();
+        r.set_member_by_id(r.project_id("olgas").unwrap(), olga, Access::Owner)
+            .unwrap();
+    });
+    let (tok, _) = login(&e.app).await;
+
+    let list = get(&e.app, "/api/projects", &tok).await.json();
+    let names: Vec<_> = list["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["boss-own"]);
+    assert_eq!(list["projects"][0]["owners"], json!([USER]));
+
+    for uri in [
+        "/api/projects/olgas",
+        "/api/projects/olgas/tree",
+        "/api/projects/olgas/log",
+        "/api/projects/olgas/members",
+        "/api/projects/olgas/access",
+    ] {
+        assert_eq!(get(&e.app, uri, &tok).await.status, NO, "{uri}");
+    }
+    assert_eq!(get(&e.app, "/api/projects/boss-own", &tok).await.status, OK);
+}
+
+/// Anyone who can see a project can see who owns it and who else is in; non-members can't.
+#[tokio::test]
+async fn the_access_summary_names_owners_and_members() {
+    let w = world().await;
+    for who in ["olga", "eddie", "vera"] {
+        let (tok, _) = who_tok(&w, who);
+        let r = get(&w.e.app, "/api/projects/shared/access", tok).await;
+        assert_eq!(r.status, OK, "{who}");
+        let j = r.json();
+        assert!(
+            j["owners"].as_array().unwrap().contains(&json!("olga")),
+            "{who}"
+        );
+        let members = j["members"].as_array().unwrap();
+        assert!(members
+            .iter()
+            .any(|m| m["user"] == "vera" && m["access"] == "viewer"));
+        assert_eq!(
+            j["you"],
+            if who == "olga" {
+                "owner"
+            } else if who == "eddie" {
+                "editor"
+            } else {
+                "viewer"
+            }
+        );
+    }
+    assert_eq!(
+        status(&w, "sam", Method::GET, "/api/projects/shared/access", None).await,
+        NO
+    );
+    let detail = get(&w.e.app, "/api/projects/shared", &w.vera.0)
+        .await
+        .json();
+    assert!(detail["owners"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("olga")));
+}
+
+fn who_tok<'a>(w: &'a World, name: &str) -> (&'a str, &'a str) {
+    let (t, c) = who(w, name);
+    (t.as_str(), c.as_str())
+}
+
+/// A project can have several owners, but never none.
+#[tokio::test]
+async fn a_project_keeps_at_least_one_owner() {
+    let w = world().await;
+    // "secret" is owned by the admin alone.
+    let (tok, csrf) = (&w.admin.0, &w.admin.1);
+    // They can't demote or remove themselves while they are the only owner...
+    let demote = post(
+        &w.e.app,
+        "/api/projects/secret/members",
+        tok,
+        csrf,
+        json!({"user": USER, "access": "viewer"}),
+    )
+    .await;
+    assert_eq!(demote.status, StatusCode::BAD_REQUEST);
+    let remove = send(
+        &w.e.app,
+        Method::DELETE,
+        &format!("/api/projects/secret/members/{USER}"),
+        Req {
+            cookie: Some(tok),
+            csrf: Some(csrf),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(remove.status, StatusCode::BAD_REQUEST);
+    // ...but once there is a second owner they can step down.
+    let promote = post(
+        &w.e.app,
+        "/api/projects/secret/members",
+        tok,
+        csrf,
+        json!({"user": "olga", "access": "owner"}),
+    )
+    .await;
+    assert_eq!(promote.status, OK);
+    let demote = post(
+        &w.e.app,
+        "/api/projects/secret/members",
+        tok,
+        csrf,
+        json!({"user": USER, "access": "viewer"}),
+    )
+    .await;
+    assert_eq!(demote.status, OK);
+    let j = get(&w.e.app, "/api/projects/secret/access", &w.olga.0)
+        .await
+        .json();
+    assert_eq!(j["owners"], json!(["olga"]));
 }
 
 #[tokio::test]

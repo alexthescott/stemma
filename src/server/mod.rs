@@ -431,6 +431,7 @@ pub fn router(state: AppState) -> Router {
             "/api/projects/{project}/members",
             get(api::members).post(api::set_member),
         )
+        .route("/api/projects/{project}/access", get(api::access_summary))
         .route(
             "/api/projects/{project}/members/{user}",
             axum::routing::delete(api::remove_member),

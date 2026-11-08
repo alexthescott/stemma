@@ -839,9 +839,13 @@ fn access_levels_and_require() {
 
     assert_eq!(
         r.access(p, admin, Role::Admin).unwrap(),
-        Access::Owner,
-        "admins own everything"
+        Access::None,
+        "being an admin grants no access to other people's projects"
     );
+    assert!(matches!(
+        r.require("album", admin, Role::Admin, Access::Viewer),
+        Err(RepoError::NotFound(_))
+    ));
     assert_eq!(r.access(p, olga, Role::Member).unwrap(), Access::Owner);
     assert_eq!(r.access(p, vera, Role::Member).unwrap(), Access::Viewer);
     assert_eq!(r.access(p, sam, Role::Member).unwrap(), Access::None);
@@ -893,6 +897,74 @@ fn access_levels_and_require() {
 }
 
 #[test]
+fn a_project_always_keeps_an_owner() {
+    let (_d, mut r) = repo();
+    let (olga, _vera) = (member(&mut r, "olga"), member(&mut r, "vera"));
+    let p = r.create_project_owned("album", olga).unwrap();
+    assert_eq!(r.owners(p).unwrap(), ["olga"]);
+    // The only owner can't step down or be removed.
+    assert!(matches!(
+        r.set_member(p, "olga", Access::Editor),
+        Err(RepoError::Invalid(_))
+    ));
+    assert!(matches!(
+        r.remove_member(p, "olga"),
+        Err(RepoError::Invalid(_))
+    ));
+    // With a second owner (owners can be plural) either may leave.
+    r.set_member(p, "vera", Access::Owner).unwrap();
+    assert_eq!(r.owners(p).unwrap(), ["olga", "vera"]);
+    r.remove_member(p, "olga").unwrap();
+    assert_eq!(r.owners(p).unwrap(), ["vera"]);
+}
+
+#[test]
+fn cli_owner_defaults_to_the_only_admin() {
+    let (_d, mut r) = repo();
+    let boss = r
+        .create_user_with_role("boss", "$argon2id$x", Role::Admin)
+        .unwrap();
+    member(&mut r, "olga");
+    assert_eq!(r.cli_owner(None).unwrap(), boss);
+    r.create_user_with_role("second", "$argon2id$x", Role::Admin)
+        .unwrap();
+    assert!(matches!(r.cli_owner(None), Err(RepoError::Invalid(_))));
+    assert!(r.cli_owner(Some("olga")).is_ok());
+    assert!(matches!(
+        r.cli_owner(Some("ghost")),
+        Err(RepoError::NotFound(_))
+    ));
+}
+
+#[test]
+fn migration_hands_ownerless_projects_to_admins() {
+    use rusqlite::Connection;
+    let conn = Connection::open_in_memory().unwrap();
+    for m in &crate::db::MIGRATIONS[..18] {
+        conn.execute_batch(m).unwrap();
+    }
+    conn.execute_batch(
+        "INSERT INTO users (id, name, password_hash, created_at, role) VALUES
+            (1,'boss','x',0,'admin'), (2,'olga','x',0,'member');
+         INSERT INTO projects (id, name, created_at, uid) VALUES (1,'orphan',0,'a'), (2,'owned',0,'b');
+         INSERT INTO project_members VALUES (2, 2, 'owner');",
+    )
+    .unwrap();
+    conn.execute_batch(crate::db::MIGRATIONS[18]).unwrap();
+    let owners = |p: i64| -> Vec<i64> {
+        let mut s = conn
+            .prepare("SELECT user_id FROM project_members WHERE project_id = ?1 AND role='owner' ORDER BY 1")
+            .unwrap();
+        s.query_map([p], |r| r.get(0))
+            .unwrap()
+            .map(|x| x.unwrap())
+            .collect()
+    };
+    assert_eq!(owners(1), [1], "orphan goes to the admin");
+    assert_eq!(owners(2), [2], "an owned project is left alone");
+}
+
+#[test]
 fn projects_for_filters_by_access() {
     let (_d, mut r) = repo();
     let (olga, sam) = (member(&mut r, "olga"), member(&mut r, "sam"));
@@ -905,10 +977,14 @@ fn projects_for_filters_by_access() {
         ["olgas"]
     );
     assert!(r.projects_for(sam, Role::Member).unwrap().is_empty());
-    assert_eq!(
-        names(r.projects_for(sam, Role::Admin).unwrap()),
-        ["nobodys", "olgas"]
-    );
+    // An admin is just another person here: nothing is theirs until it is shared with them.
+    let boss = r
+        .create_user_with_role("boss", "$argon2id$x", Role::Admin)
+        .unwrap();
+    assert!(r.projects_for(boss, Role::Admin).unwrap().is_empty());
+    r.set_member(r.project_id("olgas").unwrap(), "boss", Access::Viewer)
+        .unwrap();
+    assert_eq!(names(r.projects_for(boss, Role::Admin).unwrap()), ["olgas"]);
 }
 
 #[test]
@@ -1642,7 +1718,8 @@ fn manifest_chunks(r: &Repo, m: &Manifest, path: &str) -> HashSet<Hash> {
 #[test]
 fn archiving_hides_a_project_but_keeps_everything() {
     let (_d, mut r) = repo();
-    let p = r.create_project("album").unwrap();
+    let olga = member(&mut r, "olga");
+    let p = r.create_project_owned("album", olga).unwrap();
     let m = manifest(&r, &[("a.txt", b"one")]);
     r.commit(p, MAIN_LINE, &m, "Alex", "first").unwrap();
     let before = object_count(&r);
@@ -1651,15 +1728,16 @@ fn archiving_hides_a_project_but_keeps_everything() {
     assert!(r.projects().unwrap().is_empty(), "hidden from the list");
     assert!(r.is_archived(p).unwrap());
     assert!(matches!(
-        r.require("album", 0, Role::Admin, Access::Viewer),
+        r.require("album", olga, Role::Member, Access::Viewer),
         Err(RepoError::Forbidden(m)) if m.contains("archived")
     ));
     assert!(r
-        .require_incl_archived("album", 0, Role::Admin, Access::Owner)
+        .require_incl_archived("album", olga, Role::Member, Access::Owner)
         .is_ok());
-    let listed = r.archived_projects_for(0, Role::Admin).unwrap();
+    let listed = r.archived_projects_for(olga, Role::Member).unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].project.name, "album");
+    assert_eq!(r.archived_projects_all().unwrap().len(), 1);
     // The name stays taken, and archiving twice does not move the date.
     assert!(matches!(
         r.create_project("album"),
@@ -1672,7 +1750,9 @@ fn archiving_hides_a_project_but_keeps_everything() {
 
     r.restore_project(p).unwrap();
     assert_eq!(r.projects().unwrap().len(), 1);
-    assert!(r.require("album", 0, Role::Admin, Access::Owner).is_ok());
+    assert!(r
+        .require("album", olga, Role::Member, Access::Owner)
+        .is_ok());
     assert!(r.restore_project(p).is_err());
     assert_eq!(r.log(p, MAIN_LINE).unwrap().len(), 1, "history intact");
 }

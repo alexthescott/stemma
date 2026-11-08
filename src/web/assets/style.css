@@ -219,6 +219,8 @@ label input { margin-top: .25rem; }
 .badge.fork::before { content: "\2442\00a0"; content: "\2442\00a0" / ""; }
 .badge.line { background: var(--sig); color: var(--on-sig); border-color: var(--sig); margin: 0 .3rem 0 0; }
 .badge.note { margin: 0 0 .6rem; white-space: normal; }
+button.access-chip { font-family: inherit; cursor: pointer; min-height: 1.75rem; }
+button.access-chip:hover, button.access-chip:focus-visible { background: var(--ink); color: var(--paper); }
 .badge.warn { border-color: var(--danger); color: var(--danger); }
 .project-card .badges { display: flex; flex-wrap: wrap; gap: .3rem; margin: .15rem 0 0; }
 .project-card .badge { margin-left: 0; }

@@ -7,7 +7,7 @@ type Result<T> = std::result::Result<T, RepoError>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
-    /// Sees every project and manages users.
+    /// Manages users and peers. Sees only the projects they are a member of, like anyone else.
     Admin,
     /// Sees only the projects shared with them.
     Member,

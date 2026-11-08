@@ -60,6 +60,15 @@ impl Repo {
 
     /// Archived projects this person can see, newest archive first.
     pub fn archived_projects_for(&self, user_id: i64, role: Role) -> Result<Vec<ArchivedProject>> {
+        self.archived_projects_impl(Some((user_id, role)))
+    }
+
+    /// Every archived project, for the local operator (the CLI), who is not a web user.
+    pub fn archived_projects_all(&self) -> Result<Vec<ArchivedProject>> {
+        self.archived_projects_impl(None)
+    }
+
+    fn archived_projects_impl(&self, who: Option<(i64, Role)>) -> Result<Vec<ArchivedProject>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, name, forked_from_project, forked_from_snapshot, archived_at
                FROM projects WHERE archived_at IS NOT NULL ORDER BY archived_at DESC, name",
@@ -76,7 +85,10 @@ impl Repo {
         let mut out = Vec::new();
         for row in rows {
             let (id, name, from_project, from_snapshot, archived_at) = row?;
-            let access = self.access(id, user_id, role)?;
+            let access = match who {
+                Some((user_id, role)) => self.access(id, user_id, role)?,
+                None => Access::Owner,
+            };
             if access == Access::None {
                 continue;
             }

@@ -137,11 +137,17 @@ stemma project share album sam --access editor           # viewer | editor | own
 stemma project members album
 ```
 
-Or do both in the browser: **People** (admins) to invite, **Share** on a project (owners and admins) to grant access.
+Or do both in the browser: **People** (admins) to invite, **Share** on a project (owners) to grant access.
 The invite link lets them choose their own password; the same mechanism resets a forgotten one
 (`stemma user invite sam`, or **Reset password link**).
 
-* **Admins** see every project and manage people. **Members** see only what has been shared with them.
+* **Projects are private to their members.** Everyone, admins included, sees only the projects they own or that were shared
+  with them; **admins** additionally manage people. A project has one or more **owners** (never zero), and clicking the
+  lock chip next to a project's name shows who owns it and who else can see it.
+* Projects made on the command line need an owner: `stemma project create album --owner alex` (the only admin is assumed
+  if you leave `--owner` out; with several admins it is required). Same for `stemma fork-project ... --owner`.
+  Projects pulled from a paired node are owned by the admins.
+* Upgrading: any existing project that has no owner is handed to all current admins, so nothing becomes unreachable.
 * **Viewer**: browse, download, preview, and fork into a project of their own. **Editor**: also upload new versions and create lines.
   **Owner**: also share the project. A project someone can't see answers exactly like one that doesn't exist.
 * Members can create their own projects (they own them). Forking makes you the owner of the fork.

@@ -67,3 +67,6 @@ Found by reading the code; the speed-ups below were not measured, so measure bef
 * Release profile: `lto = "fat"` and `codegen-units = 1` may give a few percent; not measured.
 * Login lockout is per name and per address, so anyone can lock a known name out for five minutes. A growing delay
   (not a hard lock) would be kinder.
+
+- Admin break-glass access to a private project, with an audit trail (admins currently get no implicit access).
+- Removing a user who is the sole owner of a project leaves it with no owner; reassign or block.

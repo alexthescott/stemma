@@ -1,6 +1,7 @@
-//! Per-project access. Admins are implicitly owners of everything; everyone
-//! else needs a membership row. "No access" is reported as not-found so the
-//! existence of a project is not revealed to people who can't see it.
+//! Per-project access. Everyone, admins included, needs a membership row; a
+//! project is private to its members. Admins manage accounts, not other people's
+//! projects. "No access" is reported as not-found so the existence of a project
+//! is not revealed to people who can't see it.
 
 use super::{ProjectId, ProjectInfo, Repo, RepoError, Role};
 use crate::model::Hash;
@@ -54,10 +55,10 @@ pub struct Member {
 }
 
 impl Repo {
-    pub fn access(&self, project: ProjectId, user_id: i64, role: Role) -> Result<Access> {
-        if role == Role::Admin {
-            return Ok(Access::Owner);
-        }
+    /// What this person may do to the project. Only a membership row counts: being an
+    /// account admin grants no access to anyone's projects (`_role` is kept so callers
+    /// don't change, and so a future policy can use it).
+    pub fn access(&self, project: ProjectId, user_id: i64, _role: Role) -> Result<Access> {
         let stored: Option<String> = self
             .conn
             .query_row(
@@ -169,6 +170,50 @@ impl Repo {
         Ok(out)
     }
 
+    /// Who should own a project made from the command line: the named user, or, when none is
+    /// named, the only admin. With several admins it must be named, so a project never ends up
+    /// owned by someone by accident (or by nobody, which would hide it from everyone).
+    pub fn cli_owner(&self, named: Option<&str>) -> Result<i64> {
+        if let Some(name) = named {
+            return Ok(self
+                .user_by_name(name)?
+                .ok_or_else(|| RepoError::NotFound(format!("user {name:?}")))?
+                .id);
+        }
+        let admins: Vec<_> = self
+            .list_users()?
+            .into_iter()
+            .filter(|u| u.role == Role::Admin)
+            .collect();
+        match admins.as_slice() {
+            [only] => Ok(only.id),
+            _ => Err(RepoError::Invalid(
+                "there is more than one admin, so say who owns the project with --owner <user>"
+                    .into(),
+            )),
+        }
+    }
+
+    /// Makes every admin an owner (used for projects that arrive from a paired node).
+    pub fn grant_admins_owner(&mut self, project: ProjectId) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO project_members (project_id, user_id, role)
+             SELECT ?1, id, 'owner' FROM users WHERE role = 'admin'",
+            [project],
+        )?;
+        Ok(())
+    }
+
+    /// Names of the project's owners.
+    pub fn owners(&self, project: ProjectId) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT u.name FROM project_members m JOIN users u ON u.id = m.user_id
+             WHERE m.project_id = ?1 AND m.role = 'owner' ORDER BY u.name",
+        )?;
+        let rows = stmt.query_map([project], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn members(&self, project: ProjectId) -> Result<Vec<Member>> {
         let mut stmt = self.conn.prepare(
             "SELECT u.name, m.role, u.password_hash = '' FROM project_members m
@@ -184,6 +229,22 @@ impl Repo {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// A project must keep at least one owner, or nobody could share or delete it.
+    fn ensure_not_last_owner(&self, project: ProjectId, user_id: i64) -> Result<()> {
+        let (is_owner, owners): (bool, i64) = self.conn.query_row(
+            "SELECT COALESCE(SUM(user_id = ?2), 0) > 0, COUNT(*) FROM project_members
+             WHERE project_id = ?1 AND role = 'owner'",
+            params![project, user_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if is_owner && owners <= 1 {
+            return Err(RepoError::Invalid(
+                "a project needs at least one owner; make someone else an owner first".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn set_member_by_id(
         &mut self,
         project: ProjectId,
@@ -194,6 +255,9 @@ impl Repo {
             return Err(RepoError::Invalid(
                 "use remove_member to take access away".into(),
             ));
+        }
+        if access != Access::Owner {
+            self.ensure_not_last_owner(project, user_id)?;
         }
         self.conn.execute(
             "INSERT INTO project_members (project_id, user_id, role) VALUES (?1, ?2, ?3)
@@ -214,6 +278,7 @@ impl Repo {
         let u = self
             .user_by_name(user)?
             .ok_or_else(|| RepoError::NotFound(format!("user {user:?}")))?;
+        self.ensure_not_last_owner(project, u.id)?;
         let n = self.conn.execute(
             "DELETE FROM project_members WHERE project_id = ?1 AND user_id = ?2",
             params![project, u.id],

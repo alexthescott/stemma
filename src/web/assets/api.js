@@ -129,6 +129,7 @@ export async function acceptInvite(token, password) {
 }
 
 export const shareUrls = {
+  access: (project) => `${proj(project)}/access`,
   members: (project) => `${proj(project)}/members`,
   member: (project, user) => `${proj(project)}/members/${encodeURIComponent(user)}`,
   people: '/api/people',

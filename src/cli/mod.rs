@@ -216,6 +216,9 @@ enum Command {
         from: String,
         #[arg(long)]
         name: String,
+        /// Who owns the new project (default: the only admin).
+        #[arg(long)]
+        owner: Option<String>,
     },
     /// Bring one line's work into another, file by file. Shows what would happen unless
     /// --yes is given. Files only one side changed are taken automatically; files both sides
@@ -446,6 +449,9 @@ enum UserCommand {
 enum ProjectCommand {
     Create {
         name: String,
+        /// Who owns it (default: the only admin). The project is private to its owners.
+        #[arg(long)]
+        owner: Option<String>,
     },
     List,
     /// Give someone access to a project (default: view only).
@@ -900,10 +906,13 @@ fn store_command(command: Command, root: &Path) -> CliResult {
             project,
             from,
             name,
+            owner,
         } => {
             let (_dd, mut repo) = open_repo(root)?;
+            let owner_id = repo.cli_owner(owner.as_deref())?;
             let pid = repo.project_id(&project)?;
-            repo.fork_project(pid, &from, &name)?;
+            let new_id = repo.fork_project(pid, &from, &name)?;
+            repo.set_member_by_id(new_id, owner_id, crate::repo::Access::Owner)?;
             println!("created project {name:?} forked from {project:?} (no data copied)");
             Ok(())
         }
@@ -944,8 +953,9 @@ fn author_or_user(author: Option<String>) -> String {
 
 fn project_command(repo: &mut Repo, command: ProjectCommand) -> CliResult {
     match command {
-        ProjectCommand::Create { name } => {
-            repo.create_project(&name)?;
+        ProjectCommand::Create { name, owner } => {
+            let owner_id = repo.cli_owner(owner.as_deref())?;
+            repo.create_project_owned(&name, owner_id)?;
             println!("created project {name:?} with line {MAIN_LINE:?}");
         }
         ProjectCommand::Share { name, user, access } => {
@@ -963,7 +973,7 @@ fn project_command(repo: &mut Repo, command: ProjectCommand) -> CliResult {
             let pid = repo.project_id(&name)?;
             let members = repo.members(pid)?;
             if members.is_empty() {
-                println!("(only admins)");
+                println!("(no owners; grant one with `stemma project share {name} <user> --access owner`)");
             }
             for m in members {
                 let note = if m.pending {
@@ -1003,7 +1013,7 @@ fn project_command(repo: &mut Repo, command: ProjectCommand) -> CliResult {
                     None => println!("{}", p.name),
                 }
             }
-            for a in repo.archived_projects_for(0, crate::repo::Role::Admin)? {
+            for a in repo.archived_projects_all()? {
                 println!("{}  (archived)", a.project.name);
             }
         }
