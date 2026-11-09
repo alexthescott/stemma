@@ -169,21 +169,12 @@ async function showAudio(body, project, ref, entry, fileUrl, current, folderCove
     }).catch(() => { });
     // Scrolling past this file may already have loaded its waveform: then no waveform request is needed.
     const warm = peekWave(entry.file_hash);
-    const wave = warm ? { state: 'ready', res: { json: async () => warm } } : await fetchPreview(urls.preview(project, ref, entry.path, 'waveform'));
-    if (!current())
-        return;
-    if (wave.state !== 'ready') {
-        // No waveform, but the file still plays: a flat line, with the reason written on it.
-        loadTrack({ key: trackKey(entry.file_hash, entry.path), title: entry.path.split('/').pop(), src: fileUrl, href: location.hash });
-        player.setData({ peaks: new Array(200).fill(0.04), duration: 0 });
-        player.setStatus(wave.state === 'failed' ? 'Waveform unavailable (preview failed).' : 'Waveform unavailable.');
-        refreshDock();
-        return;
-    }
+    const key = trackKey(entry.file_hash, entry.path);
+    const title = entry.path.split('/').pop();
+    // The waveform is slow to build (ffmpeg decodes the whole file), so the track starts without it
+    // and the peaks are added when they arrive. Only a format browsers cannot play waits, for its proxy.
+    const wavePromise = warm ? null : fetchPreview(urls.preview(project, ref, entry.path, 'waveform'));
     let src = fileUrl;
-    // Use the compressed proxy for playback if it is already built; the original otherwise. (Asking is
-    // what makes the server build one, so it happens here, for files you open, and not for formats that
-    // never need one.)
     if (!BROWSER_AUDIO.has(ext(entry.path))) {
         const proxy = await fetch(urls.preview(project, ref, entry.path, 'audio'), { credentials: 'same-origin', method: 'HEAD' }).catch(() => null);
         if (!current())
@@ -191,12 +182,29 @@ async function showAudio(body, project, ref, entry, fileUrl, current, folderCove
         if (proxy && proxy.status === 200)
             src = urls.preview(project, ref, entry.path, 'audio');
     }
+    loadTrack({ key, title, src, href: location.hash, peaks: warm?.peaks });
+    if (warm) {
+        player.setData({ peaks: warm.peaks, duration: warm.duration });
+        refreshDock();
+        return;
+    }
+    refreshDock();
+    const wave = await wavePromise;
+    if (!current())
+        return;
+    if (wave.state !== 'ready') {
+        // No waveform, but the file still plays: a flat line, with the reason written on it.
+        player.setData({ peaks: new Array(200).fill(0.04), duration: 0 });
+        player.setStatus(wave.state === 'failed' ? 'Waveform unavailable (preview failed).' : 'Waveform unavailable.');
+        refreshDock();
+        return;
+    }
     const data = await wave.res.json();
     if (!current())
         return;
     rememberWave(entry.file_hash, { peaks: data.peaks, duration: data.duration });
     // Content-addressed: the same audio in another version or fork is the same track.
-    loadTrack({ key: trackKey(entry.file_hash, entry.path), title: entry.path.split('/').pop(), src, href: location.hash, peaks: data.peaks });
+    loadTrack({ key, title, src, href: location.hash, peaks: data.peaks });
     player.setData({ peaks: data.peaks, duration: data.duration });
     refreshDock();
 }
