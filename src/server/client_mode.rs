@@ -13,28 +13,20 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::Router;
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-const TOKEN_FILE: &str = "local-token";
 /// Where the running server leaves its address (with the token) for the tray to open.
 pub const URL_FILE: &str = "local-url";
 const COOKIE: &str = "stemma_local";
 /// Where the person lands after opening the address.
 pub const HOME_PAGE: &str = "/#/folders";
 
-/// The access token for the local UI: created once, kept (owner-only) in the config directory so
-/// the tray and `stemma serve` agree on it across restarts.
-pub fn ensure_token(cfg: &Path) -> std::io::Result<String> {
-    if let Ok(t) = std::fs::read_to_string(cfg.join(TOKEN_FILE)) {
-        let t = t.trim().to_owned();
-        if t.len() >= 32 {
-            return Ok(t);
-        }
-    }
-    let token = session::generate_token();
-    creds::write_private(cfg, TOKEN_FILE, &token).map_err(std::io::Error::other)?;
-    Ok(token)
+/// The access token for the local UI. A new one for every run of the server: it lives in memory
+/// and in the `local-url` file the tray reads, so a restart locks out any address or cookie that
+/// leaked (browser history, a backup of the config directory) and the tray simply reads the new one.
+pub fn new_token() -> String {
+    session::generate_token()
 }
 
 #[derive(Clone)]
@@ -87,10 +79,7 @@ async fn gate(State(g): State<Gate>, req: Request, next: Next) -> Response {
     if req.uri().path() == "/" {
         if let Some(t) = req.uri().query().and_then(|q| query_param(q, "t")) {
             if session::secrets_equal(&t, &g.token) {
-                let cookie = format!(
-                    "{COOKIE}={}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000",
-                    g.token
-                );
+                let cookie = format!("{COOKIE}={}; HttpOnly; SameSite=Strict; Path=/", g.token);
                 return ([(header::SET_COOKIE, cookie)], Redirect::to(HOME_PAGE)).into_response();
             }
         }
@@ -182,7 +171,7 @@ pub fn router(cfg: PathBuf, cache: Option<PathBuf>, token: String, port: u16) ->
 
 /// Binds on loopback and serves until Ctrl-C.
 pub async fn serve(cfg: PathBuf, bind: SocketAddr) -> Result<(), Box<dyn std::error::Error>> {
-    let token = ensure_token(&cfg)?;
+    let token = new_token();
     let listener = tokio::net::TcpListener::bind(bind).await?;
     let addr = listener.local_addr()?;
     println!("Stemma (sync only, no store on this computer) listening on http://{addr}");
@@ -210,7 +199,7 @@ mod tests {
 
     fn app() -> (Router, String, tempfile::TempDir) {
         let cfg = tempfile::tempdir().unwrap();
-        let token = ensure_token(cfg.path()).unwrap();
+        let token = new_token();
         (
             router(cfg.path().to_path_buf(), None, token.clone(), 9),
             token,
@@ -235,11 +224,10 @@ mod tests {
     }
 
     #[test]
-    fn the_token_is_created_once_and_kept() {
-        let cfg = tempfile::tempdir().unwrap();
-        let a = ensure_token(cfg.path()).unwrap();
+    fn every_run_gets_its_own_token() {
+        let (a, b) = (new_token(), new_token());
         assert_eq!(a.len(), 64);
-        assert_eq!(ensure_token(cfg.path()).unwrap(), a);
+        assert_ne!(a, b);
     }
 
     #[tokio::test]

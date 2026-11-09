@@ -418,8 +418,9 @@ async function main() {
     delete env.STEMMA_DATA_DIR; delete env.APPDATA;
     procs.push(spawn(BIN, ['serve', '--bind', `127.0.0.1:${LOCAL_PORT}`], { stdio: 'ignore', env }));
     await waitHttp(`http://127.0.0.1:${LOCAL_PORT}/healthz`);
-    for (let i = 0; i < 50 && !existsSync(join(clientDir, 'local-token')); i++) await sleep(100);
-    const token = readFileSync(join(clientDir, 'local-token'), 'utf8').trim();
+    for (let i = 0; i < 50 && !existsSync(join(clientDir, 'local-url')); i++) await sleep(100);
+    // A new token for every run, left in the address the tray opens.
+    const token = readFileSync(join(clientDir, 'local-url'), 'utf8').trim().split('?t=')[1];
 
     // Opening the address with the token lands on the page; first run goes to set up.
     await page.send('Page.navigate', { url: `http://127.0.0.1:${LOCAL_PORT}/?t=${token}` });

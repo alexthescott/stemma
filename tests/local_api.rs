@@ -45,7 +45,8 @@ fn start_client_mode(client_dir: &Path, home: &Path) -> ClientServer {
         .spawn()
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);
-    let token_file = client_dir.join("local-token");
+    // The server makes a new token for every run and leaves it in the address the tray opens.
+    let token_file = client_dir.join("local-url");
     loop {
         if TcpStream::connect(("127.0.0.1", port)).is_ok() && token_file.exists() {
             break;
@@ -53,7 +54,13 @@ fn start_client_mode(client_dir: &Path, home: &Path) -> ClientServer {
         assert!(Instant::now() < deadline, "client mode did not start");
         std::thread::sleep(Duration::from_millis(100));
     }
-    let token = fs::read_to_string(&token_file).unwrap().trim().to_owned();
+    let token = fs::read_to_string(&token_file)
+        .unwrap()
+        .rsplit_once("?t=")
+        .expect("the address carries the token")
+        .1
+        .trim()
+        .to_owned();
     ClientServer {
         child,
         port,
