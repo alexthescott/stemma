@@ -1,38 +1,92 @@
-// Sync, folders and nodes are one subject (what is where, and what moves when), so they share a
-// page: this one. Each section is the screen it always was, shown under a common heading; the
+// Sync, folders and nodes are one subject (what is out of step, and what moves when), so they are one
+// page, ordered by urgency instead of by kind of object:
+//   needs you   folders that wait for a decision (diverged, line gone, node ahead, merged up)
+//   folders     every folder on this computer beside its project
+//   projects    what this node holds and what a push or pull would do
+//   nodes       other nodes; configuration, so it is collapsed until opened
+// The old tab addresses (#/sync/folders, #/sync/nodes) still work: they scroll to their section. The
 // drill-down screens of a single folder (#/folders/folder, plan, setup) keep their own routes.
-import { h, clear, tabStrip } from './dom.js';
+import { h, windowBox } from './dom.js';
+import { get } from './api.js';
 import { syncView } from './sync.js';
 import { foldersView } from './folders.js';
 import { nodesView } from './nodes.js';
-import type { Role } from './model.js';
+import type { LocalOverview, FolderSummary, Role } from './model.js';
 
 export type HubTab = 'overview' | 'folders' | 'nodes';
 
-const DESCRIPTION: Record<HubTab, string> = {
-  overview: 'what this node holds, what came from where, and what a push or pull would do',
-  folders: 'folders on the computer hosting this node, kept beside their projects',
-  nodes: 'other Stemma nodes you exchange versions with · nothing syncs by itself',
-};
+const enc = encodeURIComponent;
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const base = (p: string) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
+
+/** What each waiting folder needs, as a sentence and the one button that starts it. */
+function waiting(f: FolderSummary): { text: string; href: string; label: string; primary: boolean } | null {
+  const folder = `#/folders/folder?dir=${enc(f.dir)}`;
+  switch (f.state) {
+    case 'diverged':
+      return { text: `${f.merged_into ? `merged into ${f.merged_into} · ` : ''}diverged: ${plural(f.mine, 'file')} changed here, node +${f.behind}`, href: folder,
+        label: f.merged_into ? `reconcile with ${f.merged_into}` : 'reconcile', primary: true };
+    case 'line_gone':
+      return { text: `line “${f.line}” was deleted on the node · files here are untouched`, href: folder, label: 'choose a line', primary: true };
+    case 'behind':
+      return { text: `${f.merged_into ? `merged into ${f.merged_into} · ` : ''}node is ahead by ${plural(f.behind, 'version')}`, href: `#/folders/plan?dir=${enc(f.dir)}`, label: `bring in ${f.behind}`, primary: false };
+    case 'pending':
+    case 'synced':
+      return f.merged_into ? { text: `line “${f.line}” was merged into ${f.merged_into}`, href: folder, label: `follow ${f.merged_into}…`, primary: false } : null;
+    default: return null;
+  }
+}
+
+function needsYou(folders: FolderSummary[]) {
+  const rows = folders.map((f) => ({ f, w: waiting(f) })).filter((x) => x.w);
+  if (!rows.length) return null;
+  // Decisions first (diverged, line gone), then the rest.
+  rows.sort((a, b) => Number(b.w!.primary) - Number(a.w!.primary));
+  return windowBox(`needs you · ${rows.length}`, h('div', { class: 'hub-needs' }, rows.map(({ f, w }) =>
+    h('div', { class: `hub-need${w!.primary ? ' hot' : ''}` },
+      h('div', null, h('strong', null, f.project), ' ', h('span', { class: 'muted' }, base(f.dir)), h('br'), h('span', null, w!.text)),
+      h('a', { class: `button small${w!.primary ? ' primary' : ''}`, href: w!.href }, w!.label)))), 'hub-needs-win');
+}
 
 export async function syncHubView(root: HTMLElement, tab: HubTab, me: { role: Role; user: string | null }, again: () => unknown) {
   const admin = me.role === 'admin';
-  const body = h('div', { class: 'hub-body' });
-  clear(root);
-  root.append(
-    h('div', { class: 'page-head' }, h('h1', null, 'sync'), h('span', { class: 'muted' }, DESCRIPTION[tab])),
-    // Folders and nodes belong to whoever administers the computer; everyone else has the overview.
-    ...(admin ? [tabStrip('Sync', [
-      { href: '#/sync', label: 'overview', current: tab === 'overview' },
-      { href: '#/sync/folders', label: 'folders', current: tab === 'folders' },
-      { href: '#/sync/nodes', label: 'nodes', current: tab === 'nodes' },
-    ])] : []),
-    body);
-  if (tab !== 'overview' && !admin) {
-    body.append(h('div', { class: 'error-box' }, h('h2', null, 'Admins only'), h('p', null, 'Folders and linking nodes are for an admin of this node.')));
-    return;
+  const section = (id: string) => h('div', { class: 'hub-section', id: `hub-${id}` });
+  const needs = h('div', { class: 'hub-needs-slot' });
+  const folders = section('folders');
+  const projects = section('projects');
+  const nodes = h('details', { class: 'hub-section hub-nodes', id: 'hub-nodes', open: tab === 'nodes' });
+  const nodesBody = h('div', { class: 'hub-section' });
+  nodes.append(h('summary', { class: 'button' }, 'nodes · other Stemma nodes you exchange versions with'), nodesBody);
+
+  const jump = (id: string, label: string) => h('a', {
+    class: 'tab', href: `#/sync/${id === 'projects' ? '' : id}`,
+    onclick: (e: Event) => {
+      e.preventDefault();
+      if (id === 'nodes') nodes.open = true;
+      document.getElementById(`hub-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      history.replaceState(null, '', `#/sync/${id === 'projects' ? '' : id}`);
+    },
+  }, label);
+
+  root.replaceChildren(
+    h('div', { class: 'page-head' }, h('h1', null, 'sync'),
+      h('span', { class: 'muted' }, 'what is out of step, and what moves when · nothing syncs by itself')),
+    h('nav', { class: 'tabs', 'aria-label': 'Jump to' },
+      ...(admin ? [jump('folders', 'folders')] : []), jump('projects', 'projects'), ...(admin ? [jump('nodes', 'nodes')] : [])),
+    needs, ...(admin ? [folders] : []), projects, ...(admin ? [nodes] : []));
+
+  const jobs: Promise<unknown>[] = [syncView(projects, me)];
+  if (admin) {
+    jobs.push(foldersView(folders, '', {}, again));
+    jobs.push(get<LocalOverview>('/api/local/overview').then((ov) => {
+      const w = needsYou(ov.folders || []);
+      if (w) needs.append(w);
+    }, () => {}));
+    let loaded = false;
+    const loadNodes = () => { if (!loaded && nodes.open) { loaded = true; nodesView(nodesBody).catch((e) => nodesBody.append(h('p', { class: 'error' }, String(e)))); } };
+    nodes.addEventListener('toggle', loadNodes);
+    loadNodes();
   }
-  if (tab === 'folders') await foldersView(body, '', {}, again);
-  else if (tab === 'nodes') await nodesView(body);
-  else await syncView(body, me);
+  await Promise.all(jobs);
+  if (tab === 'folders' || tab === 'nodes') document.getElementById(`hub-${tab}`)?.scrollIntoView({ block: 'start' });
 }

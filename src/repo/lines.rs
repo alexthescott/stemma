@@ -64,8 +64,10 @@ impl Repo {
         let mut out = Vec::new();
         for (i, (name, head, mirror, anc)) in lines.iter().enumerate() {
             let others = || lines.iter().enumerate().filter(|(j, _)| *j != i);
+            // `main` is never deletable, so "merged into" would only be noise on it (it is an
+            // ancestor of any line that was merged into it, or that grew from it).
             let merged_into = match head {
-                Some(h) => {
+                Some(h) if name != MAIN_LINE => {
                     let mut hits: Vec<&str> = others()
                         .filter(|(_, (_, _, m, a))| !m && a.contains(h))
                         .map(|(_, (n, ..))| n.as_str())
@@ -73,7 +75,7 @@ impl Repo {
                     hits.sort_by_key(|n| (*n != MAIN_LINE, n.to_string()));
                     hits.first().map(|n| n.to_string())
                 }
-                None => None,
+                _ => None,
             };
             let theirs: HashSet<&Hash> = others().flat_map(|(_, (_, _, _, a))| a.iter()).collect();
             out.push(LineStanding {
@@ -168,6 +170,60 @@ impl Repo {
         )?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Moves `line` back to `to`, an earlier version of its own history (undoing a merge). The
+    /// version it leaves is kept on a new line, `undo-<line>-<short id>`, so nothing is lost.
+    /// Returns that line's name.
+    pub fn rewind_line(
+        &mut self,
+        project: super::ProjectId,
+        line: &str,
+        to: &Hash,
+    ) -> Result<String> {
+        let head = self
+            .line_head(project, line)?
+            .ok_or_else(|| RepoError::Invalid(format!("{line:?} has no versions yet")))?;
+        if self.is_remote_line(project, line)? {
+            return Err(RepoError::Invalid(format!(
+                "{line:?} mirrors another node's line"
+            )));
+        }
+        if &head == to || !self.is_ancestor(to, &head)? {
+            return Err(RepoError::Invalid(format!(
+                "{} is not an earlier version of {line:?}",
+                to.to_hex()
+            )));
+        }
+        let saved = format!("undo-{line}-{}", &head.to_hex()[..8]);
+        let now = (self.clock)() as i64;
+        let tx = self.conn.transaction()?;
+        let taken = tx
+            .query_row(
+                "SELECT 1 FROM lines WHERE project_id = ?1 AND name = ?2",
+                params![project, saved],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if !taken {
+            tx.execute(
+                "INSERT INTO lines (project_id, name, head_snapshot_id, created_at, forked_from_snapshot)
+                 VALUES (?1, ?2, ?3, ?4, ?3)",
+                params![project, saved, head.to_hex(), now],
+            )?;
+        }
+        let moved = tx.execute(
+            "UPDATE lines SET head_snapshot_id = ?1 WHERE project_id = ?2 AND name = ?3 AND head_snapshot_id = ?4",
+            params![to.to_hex(), project, line, head.to_hex()],
+        )?;
+        if moved != 1 {
+            return Err(RepoError::Invalid(format!(
+                "{line:?} changed meanwhile; try again"
+            )));
+        }
+        tx.commit()?;
+        Ok(saved)
     }
 
     /// Drops deleted lines older than the retention period. Returns how many.

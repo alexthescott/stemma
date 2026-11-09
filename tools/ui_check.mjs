@@ -126,6 +126,15 @@ async function main() {
   const field = folder('field', { 'rain.flac': noise(3_100_000, 4), 'notes.md': '# field recordings\n' });
   cli(A, ['project', 'create', 'Field Recordings']);
   cli(A, ['snapshot', 'Field Recordings', '--dir', field, '-m', 'rain at the pier']);
+  // A project with two lines that both edited notes.txt, for the merge flow and line deletion.
+  const l0 = folder('lines0', { 'notes.txt': 'one\n', 'kick.txt': 'kick\n' });
+  const l1 = folder('lines1', { 'notes.txt': 'main edit\n', 'kick.txt': 'kick\n' });
+  const l2 = folder('lines2', { 'notes.txt': 'take edit\n', 'kick.txt': 'kick\n', 'new.txt': 'only on take-2\n' });
+  cli(A, ['project', 'create', 'Lines Test']);
+  cli(A, ['snapshot', 'Lines Test', '--dir', l0, '-m', 'base']);
+  cli(A, ['fork', 'Lines Test', '--from', 'main', '--line', 'take-2']);
+  cli(A, ['snapshot', 'Lines Test', '--dir', l1, '-m', 'main edit']);
+  cli(A, ['snapshot', 'Lines Test', '--dir', l2, '--line', 'take-2', '-m', 'take edit']);
   // The laptop ("B") has its own sketch pad.
   const sketch = folder('sketch', { 'idea.wav': noise(1_800_000, 5), 'todo.txt': 'finish the bridge\n' });
   cli(B, ['project', 'create', 'Sketches']);
@@ -211,11 +220,58 @@ async function main() {
   await page.click('.info-pane summary');
   check(await page.eval("document.querySelector('.info-pane').open && document.querySelectorAll('.info-pane dt').length >= 5"), 'opening the info pane lists what each state means');
 
+  // ---------- merge flow and deleting a line ----------
+  console.log('Lines');
+  await page.go('#/p/Lines%20Test');
+  await page.waitFor("document.querySelector('.project-head select')", 'the Lines Test page');
+  const opts = await page.eval("[...document.querySelectorAll('.project-head select option')].map((o) => o.textContent).join('|')");
+  check(/take-2 \u00b7 1 ahead/.test(opts), 'the line picker says a line is ahead of the others');
+  // Deleting a line that holds versions nobody else has asks for its name; it can be restored.
+  await page.go('#/p/Lines%20Test?line=take-2');
+  await page.waitFor("document.querySelector('.menu summary')", 'menu');
+  await page.eval("document.querySelector('.menu summary').click()");
+  await page.click('.menu-item', 'delete this line');
+  await page.waitFor("document.querySelector('dialog.line-dialog input[type=text]')", 'the delete dialog');
+  check(/in no other line/.test(await page.text('dialog.line-dialog')) && await page.eval("document.querySelector('dialog.line-dialog button[type=submit]').disabled"), 'deleting a line that holds versions nobody else has asks for its name first');
+  await page.eval("(() => { const i = document.querySelector('dialog.line-dialog input[type=text]'); i.value = 'take-2'; i.dispatchEvent(new Event('input')); })()");
+  await page.eval("document.querySelector('dialog.line-dialog form').requestSubmit()");
+  await page.waitFor("!document.querySelector('dialog.line-dialog') && !/take-2/.test([...document.querySelectorAll('.project-head select option')].map((o) => o.textContent).join())", 'the line disappears from the picker');
+  check(true, 'a deleted line leaves the picker');
+  await page.eval("document.querySelector('.menu summary').click()");
+  await page.click('.menu-item', 'deleted lines');
+  await page.waitFor("document.querySelector('dialog.line-dialog .deleted-line')", 'the deleted lines list');
+  check(/14 days|days left|day left/.test(await page.text('dialog.line-dialog')), 'a deleted line is listed with the time left to restore it');
+  await page.click('dialog.line-dialog button', 'restore');
+  await page.waitFor("!document.querySelector('dialog.line-dialog .deleted-line')", 'restore');
+  await page.click('dialog.line-dialog button', 'close');
+
+  await page.go('#/p/Lines%20Test');
+  await page.waitFor("document.querySelector('.project-head select')", 'the Lines Test page again');
+  await page.eval("document.querySelector('.menu summary').click()");
+  await page.click('.menu-item', 'merge');
+  await page.waitFor("document.querySelector('dialog.merge-flow .merge-headline')", 'the merge preview');
+  await page.eval("(() => { const s = document.querySelector('dialog.merge-flow select'); s.value = 'take-2'; s.dispatchEvent(new Event('change')); })()");
+  await page.waitFor("/need/.test(document.querySelector('dialog.merge-flow .merge-headline')?.textContent || '')", 'the preview names what needs a decision');
+  check(/1 file needs you/.test(await page.text('dialog.merge-flow .merge-headline')), 'the merge preview says how many files need a decision, before anything changes');
+  await page.click('dialog.merge-flow button', 'review the 1 file');
+  await page.waitFor("document.querySelector('dialog.merge-flow .merge-pair')", 'the side-by-side step');
+  check(await page.eval("document.querySelector('dialog.merge-flow .merge-text')?.textContent !== undefined && [...document.querySelectorAll('dialog.merge-flow button')].find((b) => /^merge/.test(b.textContent)).disabled"), 'merge stays off until every file has a choice');
+  await page.eval("document.querySelector('dialog.merge-flow input[value=theirs]').click()");
+  await page.waitFor("![...document.querySelectorAll('dialog.merge-flow button')].find((b) => /^merge/.test(b.textContent)).disabled", 'merge enabled after choosing');
+  await page.click('dialog.merge-flow button', 'merge \u2192');
+  await page.waitFor("document.querySelector('dialog.merge-flow .merge-headline.done')", 'the done step');
+  check(/take-2 is now in main/.test(await page.text('dialog.merge-flow .merge-headline')), 'after merging the dialog says what is now in what');
+  check(await page.eval("!!document.querySelector('#merge-tidy')"), 'the done step offers to delete the merged line, unticked');
+  await page.click('dialog.merge-flow button', 'move main back');
+  await page.waitFor("/is back at/.test(document.querySelector('dialog.merge-flow .merge-headline')?.textContent || '')", 'undo');
+  check(/undo-main-/.test(await page.text('dialog.merge-flow')), 'undoing a merge keeps the result on a line of its own');
+  await page.click('dialog.merge-flow button', 'close');
   // ---------- nodes ----------
   console.log('Nodes');
   await page.go('#/sync/nodes');
   await page.waitFor("document.querySelector('.node-win')", 'nodes page');
-  check(await page.eval("[...document.querySelectorAll('.tabs a')].map((a) => a.textContent).join(',')") === 'overview,folders,nodes', 'the sync page offers overview, folders and nodes together');
+  check(await page.eval("[...document.querySelectorAll('.tabs a')].map((a) => a.textContent).join(',')") === 'folders,projects,nodes', 'the sync page is one page with jump links to folders, projects and nodes');
+  check(await page.eval("['hub-folders', 'hub-projects', 'hub-nodes'].every((id) => !!document.getElementById(id)) && document.getElementById('hub-nodes').open"), 'the folders, projects and nodes sections are all on the page, and the one asked for is open');
   check(/No node is linked yet/.test(await page.text()), 'before linking, the page says so');
   await page.eval(`(() => { const f = document.querySelector('.join-form'); const [u, c] = f.querySelectorAll('input[type=text]'); u.value = ${JSON.stringify(bUrl)}; c.value = ${JSON.stringify(bCode)}; const t = f.querySelectorAll('input[type=text]'); t[2].value = 'laptop'; t[3].value = ${JSON.stringify(aUrl)}; f.requestSubmit(); })()`);
   await page.waitFor("document.querySelector('.peer-win')", 'the linked node');
@@ -232,7 +288,7 @@ async function main() {
   await page.waitFor("document.querySelector('.peer-win .grid')", 'grant table');
   check(/Night Drive/.test(await page.text('.peer-win .grid')), 'the direction table lists this node\u2019s projects');
   // Allow the laptop to fetch Night Drive from the mini, in the browser.
-  await page.click('.peer-win .grid tbody tr:nth-child(2) td:nth-child(2) button');
+  await page.eval("[...document.querySelectorAll('.peer-win .grid tbody tr')].find((r) => r.querySelector('th').textContent === 'Night Drive').querySelector('td:nth-child(2) button').click()");
   await page.waitFor("document.querySelector('.peer-win .grid button[aria-pressed=true]')", 'fetch grant');
   const pressed = await page.eval("[...document.querySelectorAll('.peer-win .grid tbody tr')].map((r) => r.querySelector('th').textContent + ':' + [...r.querySelectorAll('button')].map((b) => b.getAttribute('aria-pressed')).join('/'))");
   check(pressed.some((r) => /Night Drive:true\/false/.test(r)), 'allowing one direction leaves the other off');

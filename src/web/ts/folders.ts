@@ -32,6 +32,7 @@ const STATE: Record<string, string> = {
   pending: 'changed here',
   behind: 'node is ahead',
   diverged: 'diverged',
+  line_gone: 'line gone',
   offline: 'node not reachable',
   folder_missing: 'folder not found',
   never_synced: 'never synced',
@@ -160,11 +161,17 @@ async function pushDir(dir: string, err: HTMLElement, redo: Redraw) {
 // ---- overview -------------------------------------------------------------------------------
 
 function stateNote(f: FolderSummary) {
+  const merged = f.merged_into && f.state !== 'line_gone' ? ` · merged into ${f.merged_into}` : '';
+  return stateNoteBase(f) + merged;
+}
+
+function stateNoteBase(f: FolderSummary) {
   switch (f.state) {
     case 'synced': return 'same as the node, nothing changed here';
     case 'pending': return `${plural(f.mine, 'file')} differ from the node. the node has not moved.`;
     case 'behind': return `${plural(f.behind, 'new version')} on the node`;
     case 'diverged': return `${plural(f.mine, 'file')} changed here · node +${f.behind}`;
+    case 'line_gone': return `line "${f.line}" was deleted on the node · files here are untouched`;
     default: return f.detail || '';
   }
 }
@@ -202,7 +209,15 @@ function watchOverview(root: HTMLElement, checkedAt: number, label: HTMLElement,
 
 async function overviewView(root: HTMLElement) {
   const ov = await get<LocalOverview>('/api/local/overview');
-  if (!ov.remotes.length) { location.hash = '#/folders/setup'; return; }
+  if (!ov.remotes.length) {
+    // Inside the sync page there is nothing to leave for: say how to start instead of navigating away.
+    if (root.classList.contains('hub-section')) {
+      root.append(windowBox('folders on this computer', h('p', { class: 'muted' }, 'no node is connected to this computer yet. ', h('a', { href: '#/folders/setup' }, 'set up a folder'), ' to keep a project beside your files.')));
+      return;
+    }
+    location.hash = '#/folders/setup';
+    return;
+  }
   const refresh = () => render();
   const err = h('p', { class: 'error' });
 
@@ -222,7 +237,7 @@ async function overviewView(root: HTMLElement) {
     err,
     windowBox('at a glance', h('div', { class: 'sync-summary' },
       chip(count('synced'), 'in sync'), chip(count('pending'), 'changed here'), chip(count('behind'), 'node is ahead'),
-      chip(count('diverged'), 'diverged'), chip(ov.folders.filter((f) => ['folder_missing', 'error', 'offline'].includes(f.state)).length, 'need a look'),
+      chip(count('diverged'), 'diverged'), chip(ov.folders.filter((f) => ['folder_missing', 'error', 'offline', 'line_gone'].includes(f.state)).length, 'need a look'),
       // Live: counted from the same activity reading that marks the rows, and hidden when nothing moves.
       h('span', { class: 'sync-chip live-count', hidden: true }, h('strong', null, '0'), ' syncing now'))),
     foldersWindow(ov, err, refresh),
@@ -245,6 +260,8 @@ function foldersWindow(ov: LocalOverview, err: HTMLElement, refresh: Redraw) {
       if (f.state === 'behind') return h('a', { class: 'button small', href: `#/folders/plan?dir=${enc(f.dir)}` }, `bring in ${f.behind}`);
       if (f.state === 'diverged') return h('a', { class: 'button small primary', href: `#/folders/folder?dir=${enc(f.dir)}` }, 'reconcile');
       if (f.state === 'folder_missing') return h('a', { class: 'button small primary', href: `#/folders/folder?dir=${enc(f.dir)}` }, 'locate or remove');
+      if (f.state === 'line_gone') return h('a', { class: 'button small primary', href: `#/folders/folder?dir=${enc(f.dir)}` }, 'choose a line');
+      if (f.merged_into) return h('a', { class: 'button small', href: `#/folders/folder?dir=${enc(f.dir)}` }, `follow ${f.merged_into}…`);
       return h('a', { class: 'button small', href: `#/folders/folder?dir=${enc(f.dir)}` }, 'open');
     })();
     // The row names its project and state so the live "syncing now" band can mark it while it moves.
@@ -339,6 +356,28 @@ function previewWindow(dir: string, row: FileRow | null) {
   const side = (label: string, key: Side) => h('div', { class: 'ls-side' }, h('strong', null, label),
     has[key] ? media(dir, row.path, key) : h('p', { class: 'muted' }, key === 'mine' ? 'not in this folder' : 'not on the node'));
   return windowBox(row.path, h('div', { class: 'ls-sides' }, side('this folder', 'mine'), side('on the node', 'theirs')));
+}
+
+// The folder's line was merged into another, or deleted. Following another line changes no file:
+// the folder then shows how it differs from that line, with the usual plan.
+function lineWindow(dir: string, f: FolderDetail, err: HTMLElement, redo: Redraw) {
+  const gone = f.state === 'line_gone';
+  if (!gone && !f.merged_into) return null;
+  const target = f.merged_into || 'main';
+  const follow: HTMLButtonElement = h('button', { class: 'button primary', type: 'button', onclick: () => act(follow, err, async () => {
+    await post('/api/local/follow-line', { dir, line: target });
+    redo();
+  }) }, `follow ${target}…`);
+  const restore: HTMLButtonElement = h('button', { class: 'button', type: 'button', onclick: () => act(restore, err, async () => {
+    await post('/api/local/restore-line', { dir });
+    redo();
+  }) }, `restore \u201c${f.line}\u201d`);
+  return windowBox(gone ? 'its line was deleted' : 'its line was merged',
+    h('div', { class: 'stack' },
+      h('p', null, gone
+        ? `\u201c${f.line}\u201d was deleted on the node. every file here is untouched. you can follow another line, or bring the line back (a deleted line is kept for 14 days).`
+        : `\u201c${f.line}\u201d was merged into \u201c${f.merged_into}\u201d. you can follow \u201c${f.merged_into}\u201d instead; you see what differs before any file changes.`),
+      h('div', { class: 'row wrap' }, follow, gone ? restore : null)));
 }
 
 // States with nothing to compare: say so instead of showing empty columns.
@@ -447,8 +486,10 @@ async function folderView(root: HTMLElement, dir: string) {
     return;
   }
   band.replaceWith(activityBand(markLiveRows));
-  const settled = nothingToCompare(f);
-  if (settled) { root.append(settled, folderTools(dir, f, err)); return; }
+  const moved = lineWindow(dir, f, err, redo);
+  if (moved) root.append(moved);
+  const settled = f.state === 'line_gone' ? changesWindows(f) : nothingToCompare(f);
+  if (settled) { root.append(...[settled].flat(), folderTools(dir, f, err)); return; }
 
   const [left, right] = [changesWindows(f), fileBrowser(dir, fileRows(f))];
   // Some states offer no action; `append(null)` would write the word "null" into the page.

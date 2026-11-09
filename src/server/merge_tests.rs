@@ -618,3 +618,50 @@ async fn deleting_lines_follows_the_merge_rules_and_is_restorable() {
         .json();
     assert!(l["lines"].as_array().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_merge_can_be_undone_and_the_result_is_kept_on_its_own_line() {
+    let w = world().await;
+    upload(
+        &w,
+        "eddie",
+        "eddie",
+        Some("main"),
+        &[("idea.txt", b"hello")],
+        "idea",
+    )
+    .await;
+    let before = heads(&w).await["main"].clone();
+    let m = merge(&w, "olga", json!({"from": "eddie", "into": "main"})).await;
+    assert_eq!(m.status, OK);
+    assert_eq!(m.json()["previous"], json!(before));
+    let after = heads(&w).await["main"].clone();
+    assert_ne!(before, after);
+
+    // Only someone who may merge into main may undo it; a version that isn't earlier is refused.
+    let body = json!({"line": "main", "to": before});
+    assert_eq!(
+        line_op(&w, "eddie", "undo-merge", body.clone())
+            .await
+            .status,
+        DENIED
+    );
+    assert_eq!(
+        line_op(
+            &w,
+            "olga",
+            "undo-merge",
+            json!({"line": "main", "to": after})
+        )
+        .await
+        .status,
+        StatusCode::BAD_REQUEST
+    );
+
+    let u = line_op(&w, "olga", "undo-merge", body).await;
+    assert_eq!(u.status, OK, "{}", String::from_utf8_lossy(&u.body));
+    let saved = u.json()["saved_as"].as_str().unwrap().to_owned();
+    let h = heads(&w).await;
+    assert_eq!(h["main"], before);
+    assert_eq!(h[&saved], after, "the merged result is not lost");
+}

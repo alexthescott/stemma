@@ -1201,13 +1201,44 @@ pub async fn merge(
         message
     };
     let author = sess.name.clone();
-    let outcome = state
+    let (outcome, previous) = state
         .with_repo(move |r| {
             let pid = require_merge_into(r, &sess, &project, &body.into)?;
-            r.apply_merge(pid, &body.into, &body.from, &resolutions, &author, &message)
+            let previous = r.line_head(pid, &body.into)?;
+            let out =
+                r.apply_merge(pid, &body.into, &body.from, &resolutions, &author, &message)?;
+            Ok((out, previous))
         })
         .await?;
-    Ok(Json(
-        json!({ "snapshot": hex(&outcome.snapshot), "fast_forward": outcome.fast_forward }),
-    ))
+    Ok(Json(json!({
+        "snapshot": hex(&outcome.snapshot),
+        "fast_forward": outcome.fast_forward,
+        // Where the line was before, so the merge can be undone.
+        "previous": previous.as_ref().map(hex),
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct UndoMergeBody {
+    line: String,
+    /// The version to put the line back at (the `previous` a merge reported).
+    to: String,
+}
+
+/// Puts a line back at an earlier version, e.g. just after a merge. The version it leaves is kept
+/// on a new `undo-...` line. Same permission as merging into that line.
+pub async fn undo_merge(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+    Json(body): Json<UndoMergeBody>,
+) -> ApiResult<Json<Value>> {
+    let saved = state
+        .with_repo(move |r| {
+            let pid = require_merge_into(r, &sess, &project, &body.line)?;
+            let to = r.resolve_in(pid, &body.to)?;
+            r.rewind_line(pid, &body.line, &to)
+        })
+        .await?;
+    Ok(Json(json!({ "ok": true, "saved_as": saved })))
 }

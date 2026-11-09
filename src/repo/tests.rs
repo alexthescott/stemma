@@ -2419,8 +2419,8 @@ fn standing_says_where_a_line_was_merged_and_what_only_it_holds() {
     assert_eq!(e.merged_into.as_deref(), Some(MAIN_LINE));
     assert_eq!(e.only_here, 0);
     assert!(
-        find(&r, MAIN_LINE).merged_into.is_some(),
-        "equal heads count as merged both ways"
+        find(&r, MAIN_LINE).merged_into.is_none(),
+        "main is never reported as merged into anything"
     );
 }
 

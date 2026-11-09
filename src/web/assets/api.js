@@ -138,6 +138,13 @@ export const shareUrls = {
     member: (project, user) => `${proj(project)}/members/${encodeURIComponent(user)}`,
     people: '/api/people',
 };
+export const lineUrls = {
+    remove: (project) => `${proj(project)}/delete-line`,
+    deleted: (project) => `${proj(project)}/deleted-lines`,
+    restore: (project) => `${proj(project)}/restore-line`,
+    purge: (project) => `${proj(project)}/purge-line`,
+    undoMerge: (project) => `${proj(project)}/undo-merge`,
+};
 export const mergeUrls = {
     preview: (project, from, into) => `${proj(project)}/merge-preview?${q({ from, into })}`,
     merge: (project) => `${proj(project)}/merge`,

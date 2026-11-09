@@ -116,6 +116,23 @@ interrupted apply is finished by planning again from the folder as it is. After 
 node's head, so what still differs is exactly what was kept of the folder's own work, ready to push as a normal fast-forward.
 A node host's own folders follow the same rules, through the same screens.
 
+### Lines that move or go away
+
+A folder follows one line. The node can change that line under it without touching any file here:
+
+- **merged into.** A line whose head is in another line's history reports `merged_into` (computed, nothing stored; `main`
+  never reports it). The folder shows "merged into main" and offers *follow main*.
+- **line gone.** The line was deleted. The folder keeps every file and shows `line_gone`, with *follow another line* and
+  *restore the line*.
+- **follow another line.** Changes only which line the link names and keeps the base. The base is in both lines' history, so
+  the usual three-way plan applies and nothing changes on disk until it is accepted.
+
+Deleting a line moves its row to `deleted_lines`; no snapshot or object is touched (gc keeps every indexed snapshot), so a
+deleted line is restorable for 14 days. Expired rows are dropped lazily. *Delete permanently* drops the row now and still
+deletes no version or file. Owners may delete any line but `main`; an editor may delete the line named after them once it is
+merged into another. A line holding versions no other line has asks for its name. A merge can be undone: the line returns to
+its earlier version and the merged result is kept on an `undo-<line>-<id>` line.
+
 ### Live status: how the page and the tray read it
 
 The page and the tray must show the same state. There are two separate readings, with different costs, and each has

@@ -35,6 +35,7 @@ function stateText(f: FolderDetail) {
     case 'pending': return `${plural(f.mine.length, 'file')} changed here, not pushed`;
     case 'behind': return `the node is ahead by ${plural(f.theirs.length, 'version')}`;
     case 'diverged': return `${plural(f.mine.length, 'file')} changed here and the node is ahead by ${plural(f.theirs.length, 'version')}`;
+    case 'line_gone': return `its line was deleted on the node; files here are untouched`;
     default: return f.detail || '';
   }
 }
@@ -47,7 +48,8 @@ function actions(f: FolderDetail) {
     case 'behind': return [link(`#/folders/plan?dir=${enc(f.dir)}`, `bring in ${f.theirs.length}`, 'button small primary')];
     case 'diverged': return [link(open, 'reconcile', 'button small primary')];
     case 'folder_missing': return [link(open, 'locate or remove', 'button small primary')];
-    default: return [link(open, 'open')];
+    case 'line_gone': return [link(open, 'choose a line', 'button small primary')];
+    default: return f.merged_into ? [link(open, `follow ${f.merged_into}…`)] : [link(open, 'open')];
   }
 }
 

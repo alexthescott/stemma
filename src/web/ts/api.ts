@@ -147,6 +147,14 @@ export const shareUrls = {
   people: '/api/people',
 };
 
+export const lineUrls = {
+  remove: (project: string) => `${proj(project)}/delete-line`,
+  deleted: (project: string) => `${proj(project)}/deleted-lines`,
+  restore: (project: string) => `${proj(project)}/restore-line`,
+  purge: (project: string) => `${proj(project)}/purge-line`,
+  undoMerge: (project: string) => `${proj(project)}/undo-merge`,
+};
+
 export const mergeUrls = {
   preview: (project: string, from: string, into: string) => `${proj(project)}/merge-preview?${q({ from, into })}`,
   merge: (project: string) => `${proj(project)}/merge`,

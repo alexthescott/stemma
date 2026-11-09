@@ -553,6 +553,7 @@ pub fn router(state: AppState) -> Router {
             get(api::merge_preview),
         )
         .route("/api/projects/{project}/merge", post(api::merge))
+        .route("/api/projects/{project}/undo-merge", post(api::undo_merge))
         .route("/api/projects/{project}/edit", post(edit::edit))
         .route("/api/projects/{project}/filemeta", get(filemeta::get))
         .route(

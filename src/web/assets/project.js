@@ -5,6 +5,7 @@ import { renderViewer } from './viewer.js';
 import { openUploadDialog, setUploadContext, collectDropped } from './upload.js';
 import { openShareDialog, openAccessDialog } from './share.js';
 import { openMergeDialog } from './merge.js';
+import { openDeleteLineDialog, openDeletedLinesDialog, canDeleteLine, lineNote } from './lines.js';
 import { graphPanel } from './graph.js';
 import { openRemoveDialog } from './remove.js';
 import { peerBanner, remoteOf, syncNowButton } from './peers.js';
@@ -150,14 +151,28 @@ function header(name, detail, line, lineNames, ref, currentSnap, go, onDone, can
     const picker = h('select', {
         'aria-label': 'Line',
         onchange: (e) => { location.hash = hashFor(name, { line: e.target.value }); },
-    }, lineNames.map((n) => h('option', { value: n, selected: n === line }, n)));
+    }, detail.lines.map((l) => h('option', { value: l.name, selected: l.name === line }, lineNote(l) ? `${l.name} \u00b7 ${lineNote(l)}` : l.name)));
+    const standing = detail.lines.find((l) => l.name === line);
+    const removal = standing ? canDeleteLine(detail.access, me, standing) : { ok: false, why: '' };
+    const goneTo = (gone) => { if (gone === line)
+        location.hash = hashFor(name, {});
+    else
+        onDone(); };
     const forkedFrom = detail.forked_from;
     return h('div', { class: 'project-head' }, h('div', null, h('a', { href: '#/', class: 'crumb' }, 'projects'), ' / ', h('h1', { class: 'inline' }, name), detail.access === 'viewer' && h('span', { class: 'badge' }, 'view only'), h('button', {
         class: 'badge access-chip', type: 'button', title: 'See who can access this project',
         onclick: () => openAccessDialog(name, me, { canManage: detail.access === 'owner' }),
-    }, `🔒 ${ownersText(detail)}`), forkedFrom && h('span', { class: 'badge fork' }, 'forked from ', forkedFrom.project ? h('a', { href: hashFor(forkedFrom.project, { snap: forkedFrom.snapshot }) }, forkedFrom.project) : 'unknown', ` @ ${shortId(forkedFrom.snapshot)}`)), h('div', { class: 'toolbar' }, h('label', { class: 'picker' }, 'line ', picker), canEdit && h('button', { class: 'button', onclick: () => openUploadDialog({ project: name, ...upload, onDone }) }, 'upload new version'), syncBtn, moreMenu([
+    }, `🔒 ${ownersText(detail)}`), forkedFrom && h('span', { class: 'badge fork' }, 'forked from ', forkedFrom.project ? h('a', { href: hashFor(forkedFrom.project, { snap: forkedFrom.snapshot }) }, forkedFrom.project) : 'unknown', ` @ ${shortId(forkedFrom.snapshot)}`)), h('div', { class: 'toolbar' }, h('label', { class: 'picker' }, 'line ', picker), standing?.merged_into && h('span', { class: 'badge line-note', title: 'Everything on this line is also in the other line' }, `merged into ${standing.merged_into}`), canEdit && h('button', { class: 'button', onclick: () => openUploadDialog({ project: name, ...upload, onDone }) }, 'upload new version'), syncBtn, moreMenu([
         currentSnap && { label: 'download version as .zip', href: urls.zip(name, currentSnap) },
-        canMerge && { label: 'merge\u2026', onclick: () => openMergeDialog({ project: name, into: line, lines: lineNames, onDone }) },
+        canMerge && { label: 'merge\u2026', onclick: () => openMergeDialog({
+                project: name, into: line, lines: lineNames, onDone,
+                // Once merged, a line may be deleted by an owner, or by the editor it is named after.
+                deletable: (l) => { const x = detail.lines.find((y) => y.name === l); return !!x && canDeleteLine(detail.access, me, { ...x, merged_into: line }).ok; },
+            }) },
+        canEdit && standing && line !== 'main' && !standing.remote && (removal.ok
+            ? { label: 'delete this line\u2026', onclick: () => openDeleteLineDialog({ project: name, line: standing, onDone: goneTo }) }
+            : { label: `delete this line (${removal.why})`, disabled: true }),
+        (detail.deleted_lines || 0) > 0 && canEdit && { label: `deleted lines (${detail.deleted_lines})\u2026`, onclick: () => openDeletedLinesDialog({ project: name, onDone: () => onDone() }) },
         canEdit && { label: detail.cover ? 'change cover photo\u2026' : 'set cover photo\u2026', onclick: () => pickCover(name, onDone) },
         canEdit && detail.cover && { label: 'remove cover photo', onclick: async () => { try {
                 await del(urls.cover(name));
@@ -208,7 +223,7 @@ function moreMenu(items) {
         const cls = `menu-item${it.danger ? ' danger' : ''}${it.danger && i ? ' sep' : ''}`;
         list.append(it.href
             ? h('a', { class: cls, href: it.href, download: '', onclick: close }, it.label)
-            : h('button', { class: cls, type: 'button', onclick: () => { close(); it.onclick(); } }, it.label));
+            : h('button', { class: cls, type: 'button', disabled: !!it.disabled, onclick: () => { close(); it.onclick?.(); } }, it.label));
     });
     menu.append(list);
     menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') {

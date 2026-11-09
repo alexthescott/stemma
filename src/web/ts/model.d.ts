@@ -6,7 +6,24 @@ export type Role = 'admin' | 'member';
 export interface SignedIn { user: string; role: Role; csrf?: string; id?: number | string | null }
 
 export interface LineCopy { peer?: string | null; line?: string; local?: string; state: string }
-export interface ProjectLine { name: string; head?: string | null; remote?: LineCopy | null }
+export interface ProjectLine {
+  name: string;
+  head?: string | null;
+  remote?: LineCopy | null;
+  /** Another line whose history includes this line's head (it was merged there). */
+  merged_into?: string | null;
+  /** Versions on this line that no other line has. */
+  only_here?: number;
+}
+export interface DeletedLine {
+  name: string;
+  head?: string | null;
+  deleted_at: number;
+  deleted_by: string;
+  seconds_left: number;
+  only_here: number;
+  merged_into?: string | null;
+}
 export interface ForkOrigin { project?: string | null; snapshot: string }
 
 export interface Project {
@@ -17,6 +34,7 @@ export interface Project {
   cover?: string | null;
   owners?: string[];
   member_count?: number;
+  deleted_lines?: number;
 }
 export interface ArchivedProject { name: string; access: Access; archived_at: number }
 
@@ -99,7 +117,8 @@ export interface NodeJob {
 export interface MergeSide { size: number }
 export interface MergeConflict { path: string; ours?: MergeSide | null; theirs?: MergeSide | null }
 export interface MergeChange { path: string; kind: 'added' | 'modified' | 'deleted' }
-export interface MergePreview { state: string; auto: MergeChange[]; conflicts: MergeConflict[]; base?: string | null }
+export interface MergePreview { state: string; auto: MergeChange[]; conflicts: MergeConflict[]; base?: string | null; ours?: string | null; theirs?: string }
+export interface MergeResult { snapshot: string; fast_forward: boolean; previous?: string | null }
 
 export interface ProjectMember { user: string; access: Access; pending?: boolean; creator?: boolean }
 
@@ -162,6 +181,7 @@ export interface FolderDetail {
   plan?: FolderPlan | null;
   stash?: FolderStash | null;
   interrupted?: Interrupted | null;
+  merged_into?: string | null;
 }
 export interface FolderSummary {
   dir: string;
@@ -174,6 +194,7 @@ export interface FolderSummary {
   stash?: unknown;
   last_synced_at?: number | null;
   interrupted?: Interrupted | null;
+  merged_into?: string | null;
 }
 export interface LocalRemote { server: string; user: string; device: string; scope: string; error?: string }
 export interface NotFollowed { project: string; suggested_dir: string }
