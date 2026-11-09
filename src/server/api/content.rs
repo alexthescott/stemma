@@ -12,7 +12,8 @@ use axum::http::{header, HeaderMap, HeaderValue};
 use axum::response::Response;
 use axum::{Extension, Json};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde::Serialize;
+use serde_json::json;
 use std::io::{self, Write};
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -30,6 +31,22 @@ impl RefQuery {
             .clone()
             .unwrap_or_else(|| DEFAULT_REF.to_owned())
     }
+}
+
+#[derive(Serialize)]
+struct TreeEntry<'a> {
+    executable: bool,
+    file_hash: String,
+    kind: &'static str,
+    path: &'a str,
+    size: u64,
+}
+
+#[derive(Serialize)]
+struct TreeReply<'a> {
+    dirs: &'a [String],
+    entries: Vec<TreeEntry<'a>>,
+    snapshot: String,
 }
 
 pub async fn tree(
@@ -54,20 +71,24 @@ pub async fn tree(
         );
         return Ok(res);
     }
-    let entries: Vec<Value> = manifest
+    let entries = manifest
         .entries()
         .iter()
-        .map(|e| {
-            json!({
-                "path": e.path, "size": e.size, "executable": e.executable,
-                "file_hash": hex(&e.file_hash), "kind": files::classify(&e.path).1.as_str(),
-            })
+        .map(|e| TreeEntry {
+            executable: e.executable,
+            file_hash: hex(&e.file_hash),
+            kind: files::classify(&e.path).1.as_str(),
+            path: &e.path,
+            size: e.size,
         })
         .collect();
     use axum::response::IntoResponse;
-    let mut res =
-        Json(json!({ "snapshot": hex(&snap), "entries": entries, "dirs": manifest.dirs() }))
-            .into_response();
+    let mut res = Json(TreeReply {
+        dirs: manifest.dirs(),
+        entries,
+        snapshot: hex(&snap),
+    })
+    .into_response();
     let h = res.headers_mut();
     if let Ok(v) = HeaderValue::from_str(&format!("\"{etag}\"")) {
         h.insert(header::ETAG, v);
