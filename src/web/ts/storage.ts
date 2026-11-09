@@ -5,7 +5,7 @@ import { h, clear, windowBox } from './dom.js';
 import { get, post, urls } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
 import { asciiBar, ago, message, getNodes, plural, fmtSize as fmtBytes } from './jobs.js';
-import type { NodesOverview, Project, ProjectStorage, Role, StorageReport, StoreStatus } from './model.js';
+import type { NodesOverview, PreviewCache, Project, ProjectStorage, Role, StorageReport, StoreStatus } from './model.js';
 
 type Refresh = () => void;
 type Nodes = NodesOverview | null;
@@ -23,12 +23,12 @@ export async function storageView(root: HTMLElement, role: Role) {
   const info = new Map(list.projects.map((p) => [p.name, p]));
   const rows = storage.projects;
   const total = rows.reduce((n, p) => n + p.total_bytes, 0);
-  const body: HTMLElement[] = [h('div', { class: 'page-head' }, h('h1', null, 'storage'),
-    h('span', { class: 'muted' }, admin ? 'this node’s drive and every project on it' : 'the projects you can open'))];
+  const body: HTMLElement[] = [];
 
   if (admin && storage.store) body.push(storeWindow(storage.store, () => storageView(root, role)));
   else body.push(windowBox('your projects', [h('p', null, `${plural(rows.length, 'project')}, ${fmtBytes(total)} counting shared data once per project.`)]));
 
+  if (admin) body.push(await previewCacheWindow(() => storageView(root, role)));
   body.push(windowBox('projects', [projectTable(rows, info, nodes, role, () => storageView(root, role))], 'storage-table'));
   root.append(...body);
 }
@@ -91,6 +91,48 @@ function limitForm(limit: number | null | undefined, refresh: Refresh) {
     h('button', { class: 'button', type: 'button', onclick: () => apply(null) }, 'no limit'),
     h('button', { class: 'button', type: 'button', onclick: async () => { try { await get('/api/storage?refresh=true'); refresh(); } catch (e) { err.textContent = message(e); } } }, 'measure again'),
     err);
+}
+
+// ---- the preview cache ----
+
+const KIND_NAMES: Record<string, string> = {
+  thumb256: 'small thumbnails', thumb1024: 'large thumbnails', waveform: 'waveforms',
+  audio: 'playback copies', meta: 'file details', cover: 'cover art',
+};
+
+// Everything here is derived from the stored files, so clearing costs only the time to make it again.
+async function previewCacheWindow(refresh: Refresh) {
+  const cache = await get<PreviewCache>('/api/storage/previews').catch(() => null);
+  if (!cache) return windowBox('preview cache', [h('p', { class: 'muted' }, 'The cache could not be read.')], 'cache-win');
+  const err = h('p', { class: 'error', role: 'alert' });
+  const clearing = async (btn: HTMLButtonElement, kind: string | null, question: string) => {
+    if (!confirm(question)) return;
+    btn.disabled = true;
+    err.textContent = '';
+    try { await post('/api/storage/previews/clear', kind ? { kind } : {}); refresh(); } catch (e) { btn.disabled = false; err.textContent = message(e); }
+  };
+  const rows = cache.kinds.map((k) => {
+    const btn: HTMLButtonElement = h('button', { class: 'button small', type: 'button', 'aria-label': `Clear ${KIND_NAMES[k.kind] || k.kind}`,
+      onclick: () => clearing(btn, k.kind, `Clear ${plural(k.files, 'file')} of ${KIND_NAMES[k.kind] || k.kind}? They are made again when needed. No project data is touched.`) }, 'clear…');
+    return h('tr', null,
+      h('th', { scope: 'row' }, KIND_NAMES[k.kind] || k.kind),
+      h('td', { class: 'num', 'data-label': 'files' }, String(k.files)),
+      h('td', { class: 'num', 'data-label': 'size' }, fmtBytes(k.bytes)),
+      h('td', { class: 'actions' }, btn));
+  });
+  const all: HTMLButtonElement = h('button', { class: 'button danger', type: 'button', disabled: cache.files === 0,
+    onclick: () => clearing(all, null, `Clear the whole preview cache (${plural(cache.files, 'file')}, ${fmtBytes(cache.bytes)})? Thumbnails, waveforms and playback copies are made again when needed. No project data is touched.`) }, 'clear all…');
+  return windowBox('preview cache', [
+    h('p', null, cache.files ? `${plural(cache.files, 'file')}, ${fmtBytes(cache.bytes)}.` : 'Nothing cached.',
+      cache.building ? ` ${cache.building} being made now.` : ''),
+    cache.files ? h('div', { class: 'table-wrap' }, h('table', { class: 'grid' },
+      h('thead', null, h('tr', null, ['kind', 'files', 'size', ''].map((c) => h('th', { scope: 'col' }, c)))),
+      h('tbody', null, rows))) : null,
+    h('p', { class: 'muted' }, 'Thumbnails, waveforms and playback copies, made from the stored files and shared by every version and fork. ',
+      cache.prebuild ? 'While the server runs they are built ahead of time, newest first, one at a time, so a file is usually ready before you open it. After a clear they are rebuilt the same way.'
+        : 'Building ahead of time is off on this server (it was started with --no-prebuild), so they are made when a file is opened.'),
+    h('div', { class: 'row' }, all), err,
+  ], 'cache-win');
 }
 
 // ---- the project table ----

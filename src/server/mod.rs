@@ -488,6 +488,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/nodes/{peer}/jobs", post(nodes::start_job))
         .route("/api/storage", get(storage::get))
         .route("/api/storage/limit", post(storage::set_limit))
+        .route("/api/storage/previews", get(storage::previews))
+        .route("/api/storage/previews/clear", post(storage::clear_previews))
         .route(
             "/api/projects",
             get(api::list_projects).post(api::create_project),
@@ -762,6 +764,8 @@ mod node_tests;
 mod peer_tests;
 #[cfg(test)]
 mod prefs_tests;
+#[cfg(test)]
+mod preview_cache_tests;
 #[cfg(test)]
 mod security_tests;
 #[cfg(test)]

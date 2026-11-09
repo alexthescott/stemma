@@ -187,6 +187,64 @@ pub async fn get(
     })))
 }
 
+/// `GET /api/storage/previews`: what the preview cache holds, by kind. Admin only. The cache is
+/// derived data (thumbnails, waveforms, playback copies), always rebuilt from the stored files.
+pub async fn previews(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+) -> ApiResult<Json<Value>> {
+    super::accounts::require_admin(&sess)?;
+    let dir = state.0.previews_dir.clone();
+    let kinds = tokio::task::spawn_blocking(move || crate::preview::prune::summarize(&dir))
+        .await
+        .map_err(ApiError::internal)?;
+    let files: usize = kinds.iter().map(|k| k.files).sum();
+    let bytes: u64 = kinds.iter().map(|k| k.bytes).sum();
+    Ok(Json(json!({
+        "files": files,
+        "bytes": bytes,
+        "kinds": kinds.iter().map(|k| json!({ "kind": k.kind, "files": k.files, "bytes": k.bytes })).collect::<Vec<_>>(),
+        "building": state.previews().inflight_len(),
+        "prebuild": state.0.opts.prebuild_previews,
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct ClearBody {
+    /// One kind of preview, or all of them when absent.
+    kind: Option<String>,
+}
+
+/// `POST /api/storage/previews/clear`: deletes derived previews only (never chunks, manifests or
+/// snapshots) and forgets their records, failed ones too, so they are built again when wanted.
+pub async fn clear_previews(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Json(body): Json<ClearBody>,
+) -> ApiResult<Json<Value>> {
+    require_admin_browser(&sess)?;
+    if let Some(k) = &body.kind {
+        if !crate::preview::KINDS.contains(&k.as_str()) {
+            return Err(ApiError::bad_request("unknown kind of preview"));
+        }
+    }
+    let dir = state.0.previews_dir.clone();
+    let kind = body.kind.clone();
+    // Files first, without the writer lock; then the records.
+    let (files, bytes) = tokio::task::spawn_blocking(move || {
+        crate::preview::prune::clear_files(&dir, kind.as_deref())
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(ApiError::internal)?;
+    let kind = body.kind;
+    state
+        .with_repo(move |r| r.previews_clear(kind.as_deref()))
+        .await?;
+    state.previews().note_cleared();
+    Ok(Json(json!({ "files": files, "bytes": bytes })))
+}
+
 #[derive(Deserialize)]
 pub struct LimitBody {
     /// Bytes, or `null` to remove the limit.

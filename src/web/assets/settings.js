@@ -1,14 +1,26 @@
 // Settings: the highlight color and theme, per user (this node). Changes save and apply at once;
 // there is no separate save step. The server validates every value (see repo/prefs.rs) and
 // computes readable text shades for custom colors, so this page only shows and sends choices.
-import { h, clear, windowBox, ditherBand } from './dom.js';
+import { h, clear, windowBox, ditherBand, tabStrip } from './dom.js';
+import { storageView } from './storage.js';
 import { ApiError } from './api.js';
 import { passwordDialog, passkeysDialog, devicesDialog } from './accounts.js';
 import { loadPrefs, savePrefs, currentPrefs } from './prefs.js';
 import { avatarEditor } from './avatar.js';
 import { get } from './api.js';
 const THEMES = [['light', 'light'], ['dark', 'dark'], ['system', 'follow system']];
-export async function settingsView(root, user) {
+const sections = (current) => tabStrip('Settings', [
+    { href: '#/settings', label: 'look & account', current: current === 'look' },
+    { href: '#/settings/storage', label: 'storage', current: current === 'storage' },
+]);
+export async function settingsView(root, user, role = 'member', section = '') {
+    if (section === 'storage') {
+        const body = h('div', { class: 'hub-body' });
+        clear(root);
+        root.append(h('div', { class: 'page-head' }, h('h1', null, 'settings'), h('span', { class: 'muted' }, role === 'admin' ? 'this node’s drive, its preview cache and every project on it' : 'the projects you can open')), sections('storage'), body);
+        await storageView(body, role);
+        return;
+    }
     const prefs = (await loadPrefs()) || currentPrefs();
     if (!prefs)
         throw new Error('Could not load your settings.');
@@ -65,11 +77,11 @@ export async function settingsView(root, user) {
     // ---- account (moved here from the top bar) ----
     const me = await get('/api/me').catch(() => ({ user, id: null }));
     const account = windowBox('account', [
-        avatarEditor(me, () => settingsView(root, user)),
+        avatarEditor(me, () => settingsView(root, user, role)),
         h('p', { class: 'tagline' }, `Signed in as ${user}.`),
         h('div', { class: 'theme-picks' }, h('button', { type: 'button', class: 'button', onclick: () => passwordDialog() }, 'change password'), h('button', { type: 'button', class: 'button', title: 'Sign in with Touch ID, Face ID or your phone', onclick: () => passkeysDialog() }, 'passkeys'), h('button', { type: 'button', class: 'button', title: 'Computers signed in with the stemma command', onclick: () => devicesDialog() }, 'devices')),
     ]);
-    root.append(h('div', { class: 'page-head' }, h('h1', null, 'settings'), h('span', { class: 'muted' }, `${user} · saved on this node · applies to every page`)), h('div', { class: 'settings-layout' }, h('div', null, highlight, msg, theme, account), h('div', { 'aria-label': 'Preview', role: 'region' }, previewPane('light'), previewPane('dark'))));
+    root.append(h('div', { class: 'page-head' }, h('h1', null, 'settings'), h('span', { class: 'muted' }, `${user} · saved on this node · applies to every page`)), sections('look'), h('div', { class: 'settings-layout' }, h('div', null, highlight, msg, theme, account), h('div', { 'aria-label': 'Preview', role: 'region' }, previewPane('light'), previewPane('dark'))));
     function paint(p) {
         for (const { id, btn } of picks)
             btn.setAttribute('aria-pressed', String(p.accent === id));

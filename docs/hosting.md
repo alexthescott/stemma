@@ -213,7 +213,7 @@ their own that the owner reviews and merges.
 ## Storage limit and the drive
 
 New stores start with a **500 GB** limit (see `config.toml`, `storage_limit_bytes`; an older store has none
-until you set one). Change it with `stemma storage --limit 750GB` (or `none`), or on the **storage** page. A running
+until you set one). Change it with `stemma storage --limit 750GB` (or `none`), or on the **storage** tab of settings. A running
 server picks a change up within a minute. The limit refuses *new* data (uploads, fetches, pushes) before anything
 is written; it never deletes. Stemma also keeps 1 GiB of the drive free regardless, so the database and previews are
 never starved: on a 1 TB USB drive, 500 GB leaves room for a backup copy of the previews, the database and growth you

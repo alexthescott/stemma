@@ -71,6 +71,12 @@ export function windowBox(title: Kid, body: Kid, cls = '') {
 }
 
 // A strip of ordered dither, for edges and empty space. `density` is one of 6 12 25 50 75 88.
+/** A row of links that switch between the sections of one page; the current one is marked. */
+export function tabStrip(label: string, tabs: { href: string; label: string; current: boolean }[]) {
+  return h('nav', { class: 'tabs', 'aria-label': label },
+    tabs.map((t) => h('a', { href: t.href, class: 'tab', 'aria-current': t.current ? 'page' : null }, t.label)));
+}
+
 export function ditherBand(density = 25, cls = '') {
   return h('div', { class: `dz d${density} dither-band ${cls}`.trim(), 'aria-hidden': 'true' });
 }

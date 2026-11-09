@@ -106,7 +106,14 @@ pub fn start(svc: PreviewService, repo: Arc<Mutex<Repo>>, blobs: Arc<dyn BlobSto
         .spawn(move || {
             let mut seen = Seen::default();
             let mut todo: VecDeque<Job> = VecDeque::new();
+            let mut epoch = svc.epoch();
             loop {
+                if svc.epoch() != epoch {
+                    // The cache was cleared: forget what was already built and start over.
+                    epoch = svc.epoch();
+                    seen = Seen::default();
+                    todo.clear();
+                }
                 todo.extend(discover(&repo, &*blobs, &svc, &mut seen));
                 while let Some(job) = todo.pop_front() {
                     while svc.inflight_len() >= MAX_INFLIGHT {

@@ -768,6 +768,17 @@ impl Repo {
         Ok(())
     }
 
+    /// Forgets the recorded previews (all kinds, or one), failed ones included, so they are built
+    /// again when next wanted. Returns how many rows went.
+    pub fn previews_clear(&mut self, kind: Option<&str>) -> Result<usize> {
+        Ok(match kind {
+            Some(k) => self
+                .conn
+                .execute("DELETE FROM previews WHERE kind = ?1", [k])?,
+            None => self.conn.execute("DELETE FROM previews", [])?,
+        })
+    }
+
     /// Per-project ignore rules; the built-in defaults until customized.
     pub fn ignore_rules(&self, project: ProjectId) -> Result<IgnoreRules> {
         let stored: Option<Option<String>> = self

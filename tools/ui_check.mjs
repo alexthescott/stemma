@@ -160,13 +160,23 @@ async function main() {
   await page.eval(`(() => { document.querySelector('input[name=name]').value = 'admin'; document.querySelector('input[name=password]').value = ${JSON.stringify(PASSWORD)}; document.querySelector('form').requestSubmit(); })()`);
   await page.waitFor("document.querySelector('.topbar')", 'top bar after login');
   await page.theme('light'); // screenshots: light first, dark later
-  check(await page.eval("[...document.querySelectorAll('.topbar nav a')].map((a) => a.textContent).join(',')") === 'projects,storage,sync,folders,nodes,people,settings', 'the top bar offers storage, folders and nodes to an admin');
+  check(await page.eval("[...document.querySelectorAll('.topbar nav a')].map((a) => a.textContent).join(',')") === 'projects,sync,people,settings', 'the top bar has one sync entry (folders and nodes sit inside it) and no storage entry (it is in settings)');
 
   // ---------- storage ----------
   console.log('Storage');
-  await page.go('#/storage');
+  await page.go('#/settings/storage');
   await page.waitFor("document.querySelector('table.grid')", 'storage table');
   let t = await page.text();
+  check(await page.eval("[...document.querySelectorAll('.tabs a')].map((a) => a.textContent).join(',')") === 'look & account,storage', 'settings has a look & account tab and a storage tab');
+  // The preview cache: listed, and clearing removes derived files only.
+  check(/preview cache/i.test(t) && await page.eval("!!document.querySelector('.cache-win button')"), 'the storage tab shows the preview cache with a clear button');
+  const cacheBefore = await page.eval("fetch('/api/storage/previews').then((r) => r.json())");
+  const cleared = await page.eval("fetch('/api/me').then((r) => r.json()).then((m) => fetch('/api/storage/previews/clear', { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': m.csrf }, body: '{}' })).then((r) => r.json())");
+  check(cacheBefore.files === 0 || cleared.files > 0, 'clearing the cache removes the derived files');
+  await page.go('#/storage'); // the old address still lands on it
+  await page.waitFor("document.querySelector('.cache-win')", 'the old storage address opens the storage tab');
+  check(true, 'the old storage address opens the storage tab of settings');
+
   check(/drive & limit/i.test(t) && /500 GB/.test(t), 'the drive & limit window shows the default 500 GB limit');
   check(/Night Drive \(remix\)/.test(t) && /fork of Night Drive/.test(t), 'the fork appears in the table with its origin');
   const rows = await page.eval(`[...document.querySelectorAll('table.grid tbody tr')].map((r) => [...r.children].map((c) => c.innerText.split('\\n')[0]))`);
@@ -184,8 +194,9 @@ async function main() {
 
   // ---------- nodes ----------
   console.log('Nodes');
-  await page.go('#/nodes');
+  await page.go('#/sync/nodes');
   await page.waitFor("document.querySelector('.node-win')", 'nodes page');
+  check(await page.eval("[...document.querySelectorAll('.tabs a')].map((a) => a.textContent).join(',')") === 'overview,folders,nodes', 'the sync page offers overview, folders and nodes together');
   check(/No node is linked yet/.test(await page.text()), 'before linking, the page says so');
   await page.eval(`(() => { const f = document.querySelector('.join-form'); const [u, c] = f.querySelectorAll('input[type=text]'); u.value = ${JSON.stringify(bUrl)}; c.value = ${JSON.stringify(bCode)}; const t = f.querySelectorAll('input[type=text]'); t[2].value = 'laptop'; t[3].value = ${JSON.stringify(aUrl)}; f.requestSubmit(); })()`);
   await page.waitFor("document.querySelector('.peer-win')", 'the linked node');
@@ -198,7 +209,7 @@ async function main() {
   // Because the form gave the mini\u2019s address, the laptop can reach the mini as well. Each side grants one direction.
   const mini = cli(B, ['peer', 'list']).split(/\s+/)[0]; // what the laptop calls the mini (the mini\u2019s own name for itself)
   cli(B, ['peer', 'allow', mini, 'Sketches']);          // the mini may fetch the laptop's sketches
-  await page.go('#/nodes');
+  await page.go('#/sync/nodes');
   await page.waitFor("document.querySelector('.peer-win .grid')", 'grant table');
   check(/Night Drive/.test(await page.text('.peer-win .grid')), 'the direction table lists this node\u2019s projects');
   // Allow the laptop to fetch Night Drive from the mini, in the browser.
@@ -294,6 +305,7 @@ async function main() {
     // The folders screens are part of the node's own app: same top bar, no separate page.
     await page.go('#/folders');
     await page.waitFor("document.querySelector('.sync-table')", 'the folders overview inside the node app', 30000);
+    check(await page.eval("location.hash") === '#/sync/folders', 'on a node the folders list is the folders section of the sync page');
     check(await page.eval("[...document.querySelectorAll('.topbar nav a')].some((a) => a.textContent === 'projects') && location.pathname === '/'"), 'on a node, folders sits inside the same app and top bar as projects');
     check(/Night Drive/.test(await page.text('.sync-table')), 'the node\'s own folders page lists the followed project');
     check(await page.eval("(() => { const c = document.querySelector('.live-count'); return !!c && c.hidden === true; })()"), 'the at-a-glance strip hides "syncing now" while nothing moves');
@@ -446,19 +458,19 @@ async function main() {
 
   // ---------- both themes, phone width, errors ----------
   console.log('Themes and phone width');
-  await page.go('#/nodes');
+  await page.go('#/sync/nodes');
   await page.waitFor("document.querySelector('.peer-win .remote .fetch-panel, .peer-win .remote .muted')", 'nodes again');
   await sleep(500);
   await page.theme('dark');
-  await page.go('#/nodes');
+  await page.go('#/sync/nodes');
   await page.waitFor("document.querySelector('.peer-win .remote .fetch-panel, .peer-win .remote .muted')", 'nodes in dark');
   await sleep(500);
   await page.shot('nodes-dark.png');
-  await page.go('#/storage');
+  await page.go('#/settings/storage');
   await page.waitFor("document.querySelector('table.grid')", 'storage again');
   await page.shot('storage-dark.png');
   await page.size(390, 844, true);
-  for (const route of ['#/storage', '#/nodes']) {
+  for (const route of ['#/settings/storage', '#/sync/nodes']) {
     await page.go(route);
     await page.waitFor("document.querySelector('.win')", 'page');
     await sleep(500);
@@ -481,6 +493,12 @@ async function main() {
   const ranged = await page.eval(`fetch('/api/projects/Night%20Drive/file?ref=main&path=notes.txt', { headers: { range: 'bytes=0-3' } }).then((r) => r.status)`);
   check(ranged === 206, 'a Range request is answered by the node, as a range');
   check(!(await page.eval(`${dataKeys}.then((k) => k.some((u) => u.includes('/file?')))`)), 'original files are never kept by the worker');
+  // A song plays without waiting for its waveform: hold every waveform request open and open one.
+  await page.eval(`(() => { const real = window.fetch; window.__realFetch = real; window.fetch = (u, o) => String(u?.url ?? u).includes('kind=waveform') ? new Promise(() => {}) : real(u, o); const d = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src'); Object.defineProperty(HTMLMediaElement.prototype, 'src', { ...d, set(v) { window.__audioSrc = v; d.set.call(this, v); } }); })()`);
+  await page.go(`#/p/${encodeURIComponent('Night Drive')}?path=song.wav`);
+  await page.waitFor("String(window.__audioSrc || '').includes('song.wav')", 'the song to be loaded while its waveform is still pending');
+  check(true, 'a song is loaded into the player without waiting for its waveform');
+  await page.eval('window.fetch = window.__realFetch');
   await nodeA.kill();
   await sleep(500);
   await page.send('Page.reload', { ignoreCache: false });

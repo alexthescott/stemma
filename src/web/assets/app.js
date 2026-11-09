@@ -8,9 +8,7 @@ import { inviteView, usersView } from './accounts.js';
 import { installGlobalDrop, setUploadContext } from './upload.js';
 import { mountDock, refreshDock, clearTrack } from './player.js';
 import { settingsView } from './settings.js';
-import { storageView } from './storage.js';
-import { nodesView } from './nodes.js';
-import { syncView } from './sync.js';
+import { syncHubView } from './synchub.js';
 import { foldersView } from './folders.js';
 import { loadPrefs, toggleTheme, isDark } from './prefs.js';
 const app = document.getElementById('app');
@@ -31,17 +29,20 @@ function parseHash() {
         return { view: 'invite', token: decodeURIComponent(inv[1]) };
     if (path === '/users')
         return { view: 'users' };
+    // Storage lives in settings, and nodes and folders on the sync page; the old addresses still land there.
     if (path === '/storage')
-        return { view: 'storage' };
+        return { view: 'settings', sub: 'storage' };
     if (path === '/nodes')
-        return { view: 'nodes' };
-    if (path === '/sync')
-        return { view: 'sync' };
+        return { view: 'sync', sub: 'nodes' };
+    const sync = /^\/sync(?:\/(folders|nodes))?$/.exec(path);
+    if (sync)
+        return { view: 'sync', sub: sync[1] || '' };
     const folders = /^\/folders(?:\/([a-z]+))?$/.exec(path);
     if (folders)
         return { view: 'folders', sub: folders[1] || '', params };
-    if (path === '/settings')
-        return { view: 'settings' };
+    const settings = /^\/settings(?:\/(storage))?$/.exec(path);
+    if (settings)
+        return { view: 'settings', sub: settings[1] || '' };
     if (path === '/login')
         return { view: 'login' };
     return { view: 'projects' };
@@ -100,11 +101,7 @@ function buildTopbar() {
         return buildClientTopbar();
     const links = {
         projects: h('a', { href: '#/', class: 'toplink' }, 'projects'),
-        storage: h('a', { href: '#/storage', class: 'toplink' }, 'storage'),
         sync: h('a', { href: '#/sync', class: 'toplink' }, 'sync'),
-        // The folders of the computer hosting this node, so only its admin has them.
-        folders: role === 'admin' && h('a', { href: '#/folders', class: 'toplink' }, 'folders'),
-        nodes: role === 'admin' && h('a', { href: '#/nodes', class: 'toplink' }, 'nodes'),
         users: role === 'admin' && h('a', { href: '#/users', class: 'toplink' }, 'people'),
         settings: h('a', { href: '#/settings', class: 'toplink' }, 'settings'),
     };
@@ -117,7 +114,7 @@ function buildTopbar() {
             themeBtn.setAttribute('aria-label', themeLabel());
             themeBtn.title = themeLabel();
         } }, '◐');
-    const bar = h('header', { class: 'topbar' }, h('a', { href: '#/', class: 'brand' }, logoMark(), 'stemma'), h('nav', { 'aria-label': 'Main' }, links.projects, links.storage, links.sync, links.folders, links.nodes, links.users, links.settings), h('span', { class: 'spacer' }), h('a', { href: '#/settings', class: 'toplink user-link', title: 'Your account and settings' }, user), themeBtn, h('button', { class: 'button small logout-btn', onclick: async () => {
+    const bar = h('header', { class: 'topbar' }, h('a', { href: '#/', class: 'brand' }, logoMark(), 'stemma'), h('nav', { 'aria-label': 'Main' }, links.projects, links.sync, links.users, links.settings), h('span', { class: 'spacer' }), h('a', { href: '#/settings', class: 'toplink user-link', title: 'Your account and settings' }, user), themeBtn, h('button', { class: 'button small logout-btn', onclick: async () => {
             try {
                 await post('/api/logout');
             }
@@ -127,7 +124,7 @@ function buildTopbar() {
         } }, 'log out'));
     // Marks the current section; called on every navigation.
     bar.setCurrent = (view) => {
-        const key = view === 'project' ? 'projects' : view;
+        const key = view === 'project' ? 'projects' : (view === 'folders' || view === 'nodes') ? 'sync' : view === 'storage' ? 'settings' : view;
         for (const [k, a] of Object.entries(links)) {
             if (a) {
                 if (k === key)
@@ -193,6 +190,11 @@ async function render() {
         location.hash = '#/folders';
         return;
     } // the only thing to show
+    // On a node the folders list is a section of the sync page (the drill-down screens keep their routes).
+    if (route.view === 'folders' && !route.sub && !clientMode) {
+        location.replace('#/sync/folders');
+        return;
+    }
     const main = h('main', { class: 'content' });
     // Shown while the node is unreachable: folders still work, listings and previews are the ones kept.
     const nodeBanner = nodeBannerElement();
@@ -201,19 +203,11 @@ async function render() {
         if (route.view === 'users')
             await usersView(main, user, render);
         else if (route.view === 'settings')
-            await settingsView(main, user);
-        else if (route.view === 'storage')
-            await storageView(main, role);
+            await settingsView(main, user, role, route.sub);
         else if (route.view === 'sync')
-            await syncView(main, { role, user });
+            await syncHubView(main, (route.sub || 'overview'), { role, user }, render);
         else if (route.view === 'folders')
             await foldersView(main, route.sub, route.params, render);
-        else if (route.view === 'nodes') {
-            if (role !== 'admin')
-                main.append(h('div', { class: 'error-box' }, h('h2', null, 'Admins only'), h('p', null, 'Linking nodes is for an admin of this node.')));
-            else
-                await nodesView(main);
-        }
         else if (route.view === 'project')
             await projectView(main, route.name, route.params, user);
         else

@@ -263,7 +263,7 @@ A folder follows a line on a node. When the folder has changed **and** the node 
 keeps no versions of its own (files-only mode), so what you changed is simply the folder as it is now; the node is the source of
 truth, and a folder only shows up in the node's history when you push it.
 
-The screens are the **folders** section of the main web app (`#/folders`): on a node they sit in the same app, top bar and theme as
+The screens are the **folders** section of the sync page in the main web app (`#/sync/folders`, with `#/folders` still working): on a node they sit in the same app, top bar and theme as
 projects. On a computer with no store, `stemma serve` serves the same app with a short nav (folders and set up) and no sign-in; it
 needs no data directory (one that is configured but missing is still an error):
 
@@ -425,11 +425,11 @@ A pull only adds. Your own lines are never moved or overwritten: their `main` sh
 and when both of you have added versions they are simply two heads. The project page shows an `@alice` banner on a
 copied line with the safe next step (move forward, merge, or make a line from it) and a "Sync now" button. Pairing
 is one-directional in what it enables: the node that ran `peer add` knows the other's address. Add `--my-url <your address>`
-when linking if the other side should be able to reach you as well (the Nodes page has a field for it).
+when linking if the other side should be able to reach you as well (the nodes section of the sync page has a field for it).
 
 ## Storage and the limit
 
-`stemma storage` (and the **storage** page in the web UI) shows what the store takes and what is left (example output):
+`stemma storage` (and the **storage** tab of settings in the web UI) shows what the store takes and what is left (example output):
 
 ```
 Store: 126.4 GB of 500 GB limit (25% used)
@@ -443,7 +443,7 @@ Chunks are shared between versions, forks and copies from other nodes, so a proj
 **only here** is what deleting the project would free, **shared** is data a fork or a copy also uses. Sizes use
 drive units (1 GB = 1,000,000,000 bytes).
 
-A new store gets a **500 GB limit** (change it on the storage page, or `stemma storage --limit 750GB`, or
+A new store gets a **500 GB limit** (change it on the storage tab of settings, or `stemma storage --limit 750GB`, or
 `--limit none`; an older store has no limit until you set one). The limit only decides what *new* data is accepted:
 an upload, a fetch or a push that would pass it is refused **before anything is written**, with the numbers in the
 message. Nothing already stored is ever removed because of it. Stemma also keeps 1 GiB of the drive free
@@ -454,7 +454,7 @@ refused; it prints a warning if the store ends up over its limit.
 
 ## Nodes: fetch and push
 
-The **nodes** page (admins) links to other Stemma nodes and runs the exchanges. **Nothing syncs by itself:** every
+The **nodes** section of the sync page (admins) links to other Stemma nodes and runs the exchanges. **Nothing syncs by itself:** every
 transfer is a button press that moves whole versions (snapshots), so you always know what moved and when. (The folder
 `watch` agent, which only saves versions of a folder on its own device line, is unchanged.)
 

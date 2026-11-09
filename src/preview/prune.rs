@@ -76,6 +76,52 @@ fn scan(dir: &Path) -> Vec<Entry> {
     out
 }
 
+/// What the cache holds for one kind of preview.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KindTotal {
+    pub kind: String,
+    pub files: usize,
+    pub bytes: u64,
+}
+
+/// File counts and sizes per kind, in the order of [`super::KINDS`]; kinds with nothing are left out.
+pub fn summarize(dir: &Path) -> Vec<KindTotal> {
+    let entries = scan(dir);
+    super::KINDS
+        .iter()
+        .filter_map(|kind| {
+            let mine = entries.iter().filter(|e| e.kind == *kind);
+            let (files, bytes) = mine.fold((0, 0), |(n, b), e| (n + 1, b + e.size));
+            (files > 0).then(|| KindTotal {
+                kind: (*kind).to_owned(),
+                files,
+                bytes,
+            })
+        })
+        .collect()
+}
+
+/// Deletes the derived files (all of them, or one kind) without touching the database, so the
+/// writer lock is not held while thousands of files go. Returns (files removed, bytes freed).
+/// Only files named like previews are touched.
+pub fn clear_files(dir: &Path, kind: Option<&str>) -> std::io::Result<(usize, u64)> {
+    let (mut files, mut bytes) = (0, 0);
+    for e in scan(dir)
+        .into_iter()
+        .filter(|e| kind.is_none_or(|k| e.kind == k))
+    {
+        match fs::remove_file(&e.path) {
+            Ok(()) => {
+                files += 1;
+                bytes += e.size;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok((files, bytes))
+}
+
 /// Oldest-first eviction until the total is at most `max_bytes`.
 pub fn plan(dir: &Path, max_bytes: u64) -> PrunePlan {
     let mut entries = scan(dir);
@@ -167,6 +213,26 @@ mod tests {
         let paths: Vec<_> = p.evict.iter().map(|e| e.path.clone()).collect();
         assert_eq!(paths, vec![old, mid]);
         assert!(new.exists());
+    }
+
+    #[test]
+    fn summarizes_and_clears_by_kind_leaving_foreign_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let wave = put(tmp.path(), 1, "waveform", 10, 5);
+        let thumb = put(tmp.path(), 2, "thumb256", 100, 5);
+        put(tmp.path(), 3, "thumb256", 50, 5);
+        fs::write(tmp.path().join("stray.bin"), vec![0u8; 1000]).unwrap();
+        let s = summarize(tmp.path());
+        assert_eq!(
+            s.iter()
+                .map(|k| (k.kind.as_str(), k.files, k.bytes))
+                .collect::<Vec<_>>(),
+            vec![("thumb256", 2, 150), ("waveform", 1, 10)]
+        );
+        assert_eq!(clear_files(tmp.path(), Some("waveform")).unwrap(), (1, 10));
+        assert!(!wave.exists() && thumb.exists());
+        assert_eq!(clear_files(tmp.path(), None).unwrap(), (2, 150));
+        assert!(tmp.path().join("stray.bin").exists());
     }
 
     #[test]

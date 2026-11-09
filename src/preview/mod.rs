@@ -84,6 +84,8 @@ struct Shared {
     blobs: Arc<dyn BlobStore>,
     repo: Arc<Mutex<Repo>>,
     inflight: Mutex<HashSet<(Hash, Class)>>,
+    /// Bumped when the cache is cleared, so the pre-builder starts over.
+    epoch: AtomicU64,
 }
 
 #[derive(Clone)]
@@ -107,6 +109,7 @@ impl PreviewService {
             blobs,
             repo,
             inflight: Mutex::new(HashSet::new()),
+            epoch: AtomicU64::new(0),
         });
         let (tx, rx) = sync_channel::<Job>(QUEUE_DEPTH);
         let rx = Arc::new(Mutex::new(rx));
@@ -118,6 +121,16 @@ impl PreviewService {
                 .expect("spawn preview worker");
         }
         Self { shared, tx }
+    }
+
+    /// Changes whenever the cache is cleared.
+    pub fn epoch(&self) -> u64 {
+        self.shared.epoch.load(Ordering::Relaxed)
+    }
+
+    /// Tells the pre-builder the cache was cleared, so it looks at everything again.
+    pub fn note_cleared(&self) {
+        self.shared.epoch.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Jobs queued or running right now.

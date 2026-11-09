@@ -861,3 +861,10 @@ dialog.editor-dialog { width: min(920px, 96vw); }
 /* The node is unreachable: say so once, above the page, without hiding what can still be used. */
 .node-banner { margin: .5rem 0; padding: .6rem .8rem; border: 1px dashed var(--danger); color: var(--danger); }
 .node-banner[hidden] { display: none; }
+
+/* Sections of one page (sync: overview, folders, nodes; settings: look, storage). */
+.tabs { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 1.25rem; }
+.tab { padding: .55rem .9rem; border: 1px solid var(--ink); text-decoration: none; min-height: 44px; display: inline-flex; align-items: center; }
+.tab[aria-current="page"] { background: var(--ink); color: var(--paper); }
+/* Each section brings its own heading; the page's own stands in for all of them. */
+.hub-body > .page-head { display: none; }

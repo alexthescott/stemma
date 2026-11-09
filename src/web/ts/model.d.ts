@@ -123,6 +123,8 @@ export interface StoreStatus {
   unreferenced_bytes: number;
 }
 export interface ProjectStorage { name: string; total_bytes: number; unique_bytes: number; shared_bytes: number }
+export interface PreviewKindTotal { kind: string; files: number; bytes: number }
+export interface PreviewCache { files: number; bytes: number; kinds: PreviewKindTotal[]; building: number; prebuild: boolean }
 export interface StorageReport { projects: ProjectStorage[]; store?: StoreStatus | null }
 
 export interface AccountRow { name: string; role: Role; pending?: boolean; created_at: number }

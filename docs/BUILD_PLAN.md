@@ -621,3 +621,7 @@ reconciled in the web UI. See `docs/sync-model.md` (Files-only mode) for the mod
 - Not done: unticking single files in the plan (a plan is applied whole; choose "mine" for a conflict instead); clearing the
   recovery folder from the UI (it is never deleted automatically); per-folder line choice in set up (folders follow `main`);
   the README screenshots for these screens (the screenshots rule applies before the PR)
+
+### Pages merged, preview cache visible
+- [x] Storage moved into settings (`#/settings/storage`); sync, folders and nodes share one page (`#/sync`, `#/sync/folders`, `#/sync/nodes`). `#/storage`, `#/nodes` and `#/folders` still land there; a folder's own screens (`#/folders/folder`, `plan`, `setup`) keep their routes. A computer with no store still shows only the folders screens.
+- [x] Preview cache window on the storage tab: files and bytes per kind, clear one kind or all (derived files only; failed records are forgotten too, and the pre-builder starts over). `GET /api/storage/previews`, `POST /api/storage/previews/clear` (admin).
