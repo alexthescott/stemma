@@ -466,11 +466,25 @@ async fn a_zip_that_expands_past_the_limit_is_refused_before_anything_is_stored(
     let limit = |v: serde_json::Value| {
         let (app, tok, csrf) = (e.app.clone(), tok.clone(), csrf.clone());
         async move {
-            post(&app, "/api/storage/limit", &tok, &csrf, json!({ "limit_bytes": v })).await
+            post(
+                &app,
+                "/api/storage/limit",
+                &tok,
+                &csrf,
+                json!({ "limit_bytes": v }),
+            )
+            .await
         }
     };
     assert_eq!(limit(json!(1000)).await.status, StatusCode::OK);
-    let r = post(&e.app, "/api/projects/album/uploads", &tok, &csrf, json!({})).await;
+    let r = post(
+        &e.app,
+        "/api/projects/album/uploads",
+        &tok,
+        &csrf,
+        json!({}),
+    )
+    .await;
     let id = r.json()["id"].as_str().unwrap().to_owned();
 
     let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
