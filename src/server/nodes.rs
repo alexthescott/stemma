@@ -437,15 +437,7 @@ pub async fn start_job(
             Ok(o) => {
                 let full = String::from_utf8_lossy(&o.stderr).trim().to_owned();
                 eprintln!("node job failed: {full}");
-                // Only the first line, without the rest of whatever the command printed.
-                let msg: String = full
-                    .lines()
-                    .next()
-                    .unwrap_or("")
-                    .chars()
-                    .take(300)
-                    .collect();
-                (None, Some(msg))
+                (None, Some(job_failure_reason(&full)))
             }
             Err(e) => (None, Some(e.to_string())),
         };
@@ -460,6 +452,15 @@ pub async fn start_job(
     Ok((StatusCode::ACCEPTED, Json(json!({ "id": id }))))
 }
 
+/// The one line worth showing from a failed job's stderr: the first that is not a warning, since
+/// startup warnings (such as loose permissions on the store) print before the actual error.
+fn job_failure_reason(stderr: &str) -> String {
+    let is_reason = |line: &&str| !line.trim().is_empty() && !line.starts_with("warning:");
+    let reason = stderr.lines().find(is_reason);
+    let line = reason.or_else(|| stderr.lines().next()).unwrap_or("");
+    line.chars().take(300).collect()
+}
+
 /// `GET /api/nodes/jobs/{id}`: where an action is, and its result when it has finished.
 pub async fn job(
     State(state): State<AppState>,
@@ -472,4 +473,32 @@ pub async fn job(
         .get(&id)
         .ok_or_else(|| ApiError::not_found("no such job"))?;
     Ok(Json(j.json(&id)))
+}
+
+#[cfg(test)]
+mod job_failure_reason_tests {
+    use super::job_failure_reason;
+
+    #[test]
+    fn a_startup_warning_does_not_hide_the_error() {
+        let stderr =
+            "warning: the store can be read by other users\nerror: this node is not paired with us";
+        assert_eq!(
+            job_failure_reason(stderr),
+            "error: this node is not paired with us"
+        );
+    }
+
+    #[test]
+    fn warnings_alone_are_still_reported() {
+        assert_eq!(
+            job_failure_reason("warning: only this"),
+            "warning: only this"
+        );
+    }
+
+    #[test]
+    fn the_reason_is_capped() {
+        assert_eq!(job_failure_reason(&"x".repeat(500)).len(), 300);
+    }
 }
