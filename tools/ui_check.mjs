@@ -192,6 +192,13 @@ async function main() {
   await page.waitFor("!document.body.innerText.includes('over its limit')", 'limit restored');
   await page.shot('storage-light.png');
 
+  // ---------- sync overview ----------
+  await page.go('#/sync');
+  await page.waitFor("document.querySelector('.info-pane')", 'the sync overview');
+  check(await page.eval("!document.querySelector('.info-pane').open && !document.querySelector('.win .sync-legend')"), 'the explanation of the sync states is an info pane, closed until asked for');
+  await page.click('.info-pane summary');
+  check(await page.eval("document.querySelector('.info-pane').open && document.querySelectorAll('.info-pane dt').length >= 5"), 'opening the info pane lists what each state means');
+
   // ---------- nodes ----------
   console.log('Nodes');
   await page.go('#/sync/nodes');

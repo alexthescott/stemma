@@ -868,3 +868,9 @@ dialog.editor-dialog { width: min(920px, 96vw); }
 .tab[aria-current="page"] { background: var(--ink); color: var(--paper); }
 /* Each section brings its own heading; the page's own stands in for all of them. */
 .hub-body > .page-head { display: none; }
+
+/* Help that stays closed until asked for. */
+.info-pane { margin: 0 0 1rem; }
+.info-pane > summary { cursor: pointer; color: var(--mute); min-height: 44px; display: flex; align-items: center; width: fit-content; }
+.info-pane[open] > summary { color: var(--ink); }
+.info-pane > :not(summary) { border-left: 2px solid var(--ink); padding-left: 1rem; margin-left: .25rem; }

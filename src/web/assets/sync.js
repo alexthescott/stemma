@@ -40,7 +40,7 @@ export async function syncView(root, me) {
     })));
     const refresh = () => syncView(root, me);
     loading.remove();
-    root.append(summary(details), ...(nodes ? [storeWindow(nodes)] : []), ...details.map((p) => projectWindow(p, heads, refresh)), ...(nodes ? [peersWindow(nodes, refresh)] : []), legendWindow());
+    root.append(summary(details), legendPane(), ...(nodes ? [storeWindow(nodes)] : []), ...details.map((p) => projectWindow(p, heads, refresh)), ...(nodes ? [peersWindow(nodes, refresh)] : []));
 }
 function summary(details) {
     let locals = 0, copies = 0, pulls = 0, pushes = 0, merges = 0;
@@ -141,13 +141,12 @@ function peersWindow(nodes, refresh) {
         ? table(['project', 'last', 'when'], p.activity.map((a) => [a.project, a.kind, `${fmtDate(a.at)} (${ago(a.at)})`]))
         : h('p', { class: 'muted' }, 'Nothing fetched or pushed yet.'))));
 }
-function legendWindow() {
-    return windowBox('what the states mean', [
-        h('dl', { class: 'sync-legend' }, ...Object.entries(STATES).flatMap(([k, s]) => [
-            h('dt', null, h('span', { class: `sync-state sync-${k}` }, s.label)),
-            h('dd', null, s.help),
-        ])),
-    ]);
+// Reference, not content: closed until asked for.
+function legendPane() {
+    return h('details', { class: 'info-pane' }, h('summary', null, 'ⓘ what the states mean'), h('dl', { class: 'sync-legend' }, ...Object.entries(STATES).flatMap(([k, s]) => [
+        h('dt', null, h('span', { class: `sync-state sync-${k}` }, s.label)),
+        h('dd', null, s.help),
+    ])));
 }
 function table(head, rows) {
     return h('div', { class: 'sync-table-wrap' }, h('table', { class: 'sync-table' }, h('thead', null, h('tr', null, head.map((c) => h('th', { scope: 'col' }, c)))), h('tbody', null, rows.map((cells) => h('tr', null, cells.map((c) => h('td', null, c)))))));

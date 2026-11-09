@@ -52,10 +52,10 @@ export async function syncView(root: HTMLElement, me: { role: Role; user: string
   loading.remove();
   root.append(
     summary(details),
+    legendPane(),
     ...(nodes ? [storeWindow(nodes)] : []),
     ...details.map((p) => projectWindow(p, heads, refresh)),
-    ...(nodes ? [peersWindow(nodes, refresh)] : []),
-    legendWindow());
+    ...(nodes ? [peersWindow(nodes, refresh)] : []));
 }
 
 function summary(details: ProjectDetails[]) {
@@ -169,13 +169,14 @@ function peersWindow(nodes: NodesOverview, refresh: Refresh) {
       : h('p', { class: 'muted' }, 'Nothing fetched or pushed yet.'))));
 }
 
-function legendWindow() {
-  return windowBox('what the states mean', [
+// Reference, not content: closed until asked for.
+function legendPane() {
+  return h('details', { class: 'info-pane' },
+    h('summary', null, 'ⓘ what the states mean'),
     h('dl', { class: 'sync-legend' }, ...Object.entries(STATES).flatMap(([k, s]) => [
       h('dt', null, h('span', { class: `sync-state sync-${k}` }, s.label)),
       h('dd', null, s.help),
-    ])),
-  ]);
+    ])));
 }
 
 function table(head: string[], rows: Kid[][]) {
