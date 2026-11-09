@@ -7,6 +7,7 @@
 
 use super::{assets, files, local, node_proxy, session};
 use crate::client::creds;
+use crate::client::URL_FILE;
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
@@ -16,8 +17,6 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Where the running server leaves its address (with the token) for the tray to open.
-pub const URL_FILE: &str = "local-url";
 const COOKIE: &str = "stemma_local";
 /// Where the person lands after opening the address.
 pub const HOME_PAGE: &str = "/#/folders";

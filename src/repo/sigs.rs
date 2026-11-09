@@ -3,8 +3,8 @@
 //! let a person see who vouched for a version and notice one nobody vouched for.
 
 use super::{Repo, RepoError, Result};
+use crate::identity::verify_snapshot;
 use crate::model::Hash;
-use crate::peer::identity::verify_snapshot;
 use rusqlite::params;
 use std::collections::HashMap;
 
@@ -124,8 +124,8 @@ impl Repo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::identity::NodeKey;
     use crate::model::{Manifest, ManifestEntry};
-    use crate::peer::identity::NodeKey;
     use crate::repo::{DataDir, MAIN_LINE};
     use crate::store::ingest_reader;
 

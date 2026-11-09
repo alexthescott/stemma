@@ -4,10 +4,7 @@
 pub mod creds;
 pub mod device;
 pub mod down;
-pub mod error;
 pub mod flow;
-pub mod host;
-pub mod http;
 pub mod links;
 pub mod mergeapply;
 pub mod overview;
@@ -22,7 +19,12 @@ pub mod sync;
 pub mod watch;
 pub mod webcache;
 
+pub use crate::net::{error, host, http};
+
 pub(crate) use host::parse_server_url;
+
+/// Where the running server leaves its address (with the token) for the tray to open.
+pub const URL_FILE: &str = "local-url";
 use host::{check_transport, ServerUrl};
 use http::{enc, Http};
 use serde_json::json;

@@ -3,8 +3,10 @@
 mod cli;
 mod client;
 mod db;
+mod identity;
 mod ingest;
 mod model;
+mod net;
 mod peer;
 mod platform;
 mod preview;

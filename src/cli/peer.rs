@@ -1,10 +1,10 @@
 //! `stemma node` and `stemma peer`: this node's identity, and pairing with other nodes.
 
 use super::CliResult;
-use crate::client::host::{check_transport, parse_server_url};
-use crate::client::http::Http;
-use crate::peer::identity::SignFor;
-use crate::peer::identity::{fingerprint, NodeKey};
+use crate::identity::SignFor;
+use crate::identity::{fingerprint, NodeKey};
+use crate::net::host::{check_transport, parse_server_url};
+use crate::net::http::Http;
 use crate::peer::pull::{preview_pull, pull_project_within, HttpSource, Source};
 use crate::peer::push::{plan_push, push_with_plan, HttpSink};
 use crate::repo::{DataDir, Repo, INVITE_TTL_SECS};
@@ -135,7 +135,7 @@ pub fn node_command(dd: &DataDir, command: NodeCommand) -> CliResult {
             println!("Public key:  {pk}");
             println!(
                 "Key file:    {} (keep it private; it is this node's identity)",
-                dd.root().join(crate::peer::identity::KEY_FILE).display()
+                dd.root().join(crate::identity::KEY_FILE).display()
             );
             Ok(())
         }

@@ -159,7 +159,7 @@ pub fn pull_project_within(
             if !batch.contains(&id) {
                 continue;
             }
-            super::identity::verify_snapshot(&signer, &id.to_hex(), &sig).map_err(|_| {
+            crate::identity::verify_snapshot(&signer, &id.to_hex(), &sig).map_err(|_| {
                 format!("the peer sent a signature on version {id} that does not verify; nothing was recorded")
             })?;
             sigs.push((id, signer, sig));
@@ -416,8 +416,8 @@ pub fn preview_pull(
 
 /// Talks to a paired node over HTTP with signed requests.
 pub struct HttpSource<'a> {
-    pub http: &'a crate::client::http::Http,
-    pub signer: super::identity::SignFor<'a>,
+    pub http: &'a crate::net::http::Http,
+    pub signer: crate::identity::SignFor<'a>,
 }
 
 fn now() -> u64 {
@@ -426,7 +426,7 @@ fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-fn ok_json(r: crate::client::http::Reply) -> Result<serde_json::Value, String> {
+fn ok_json(r: crate::net::http::Reply) -> Result<serde_json::Value, String> {
     if r.ok() {
         Ok(r.body)
     } else {

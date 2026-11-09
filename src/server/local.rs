@@ -12,13 +12,13 @@
 //! Everything that waits on the network or the disk runs off the async threads.
 
 use super::error::ApiError;
-use crate::client::error::ClientError;
 use crate::client::flow;
 use crate::client::links::{self, Link};
 use crate::client::progress::Progress;
 use crate::client::reconcile::Choice;
 use crate::client::scope::{self, Scope};
 use crate::client::{device, down, overview, resume, sync};
+use crate::net::error::ClientError;
 use crate::platform::home_dir;
 use axum::body::Body;
 use axum::extract::{Extension, Query};

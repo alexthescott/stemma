@@ -1,5 +1,7 @@
 //! The node key and the request-signing scheme (pure: no clock, no network, no database).
 
+pub mod userkey;
+
 use crate::model::to_hex as hex;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use std::fmt;

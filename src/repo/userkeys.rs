@@ -5,8 +5,8 @@
 #![allow(dead_code)] // the server and CLI calls for these land in the next step
 
 use super::{sigs, Repo, RepoError, Result};
+use crate::identity::userkey::{attest, verify_attestation, UserKey};
 use crate::model::Hash;
-use crate::peer::userkey::{attest, verify_attestation, UserKey};
 use rusqlite::{params, OptionalExtension};
 
 impl Repo {

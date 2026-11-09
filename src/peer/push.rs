@@ -303,7 +303,7 @@ pub fn record_finish(
         if !belongs(&id) {
             continue;
         }
-        super::identity::verify_snapshot(&s.signer, &id.to_hex(), &s.sig).map_err(|_| {
+        crate::identity::verify_snapshot(&s.signer, &id.to_hex(), &s.sig).map_err(|_| {
             format!("a signature on version {id} does not verify; nothing was recorded")
         })?;
         sigs.push((id, s.signer.clone(), s.sig.clone()));
@@ -656,8 +656,8 @@ pub fn push_project(
 
 /// Pushes to a paired node over HTTP with signed requests.
 pub struct HttpSink<'a> {
-    pub http: &'a crate::client::http::Http,
-    pub signer: super::identity::SignFor<'a>,
+    pub http: &'a crate::net::http::Http,
+    pub signer: crate::identity::SignFor<'a>,
 }
 
 fn now() -> u64 {
@@ -666,7 +666,7 @@ fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-fn reply_json<T: serde::de::DeserializeOwned>(r: crate::client::http::Reply) -> Result<T, String> {
+fn reply_json<T: serde::de::DeserializeOwned>(r: crate::net::http::Reply) -> Result<T, String> {
     if !r.ok() {
         // 404 is also what an ungranted project looks like; say what to do about it.
         if r.status == 404 {

@@ -233,7 +233,7 @@ impl Repo {
         let text = text.trim();
         validate_note_text(text)?;
         let note = Note {
-            id: crate::peer::identity::random_hex(16),
+            id: crate::identity::random_hex(16),
             hash: *hash,
             author: author.to_owned(),
             node: self.node.public_hex(),
@@ -473,7 +473,7 @@ pub(super) fn copy_for_fork(tx: &Transaction, from: ProjectId, to: ProjectId) ->
         tx.execute(
             "INSERT INTO file_notes (project_id, id, content_hash, author, user_id, node, created_at, text)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![to, crate::peer::identity::random_hex(16), hash, author, user_id, node, at, text],
+            params![to, crate::identity::random_hex(16), hash, author, user_id, node, at, text],
         )?;
     }
     tx.execute(

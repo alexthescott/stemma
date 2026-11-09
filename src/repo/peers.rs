@@ -2,7 +2,7 @@
 //! single-use record of signed requests. Everything here is local metadata; no objects move.
 
 use super::{Repo, RepoError, Result};
-use crate::peer::identity::{random_hex, MAX_SKEW_SECS};
+use crate::identity::{random_hex, MAX_SKEW_SECS};
 use rusqlite::{params, OptionalExtension};
 
 /// A pairing code stays valid this long.
@@ -274,7 +274,7 @@ impl Repo {
     /// Sets (or clears) the address used to reach a peer. The address must be a valid node URL.
     pub fn set_peer_url(&mut self, peer: &str, url: Option<&str>) -> Result<()> {
         if let Some(u) = url {
-            if u.len() > 200 || crate::client::parse_server_url(u).is_err() {
+            if u.len() > 200 || crate::net::host::parse_server_url(u).is_err() {
                 return Err(RepoError::Invalid(
                     "that is not a valid node address (use http://host:port or https://host)"
                         .into(),

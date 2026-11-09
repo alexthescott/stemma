@@ -1,11 +1,11 @@
 //! Pairing and signed peer requests: wrong keys, replays, stale requests and strangers.
 
-use super::peer::pairing_mac;
 use super::tests::*;
-use crate::peer::identity::{
+use crate::identity::{
     NodeKey, SignedHeaders, HDR_BODY, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS, MAX_SKEW_SECS,
     PAIRING_AUDIENCE,
 };
+use crate::peer::pairing::pairing_mac;
 use crate::repo::Repo;
 use axum::http::{Method, StatusCode};
 use serde_json::{json, Value};
@@ -717,7 +717,7 @@ async fn signatures_are_served_only_for_shared_snapshots() {
     assert_eq!(sigs[0]["snapshot"], s.album_head);
     let key = Repo::open(&s.env.dd).unwrap().node_pubkey();
     assert_eq!(sigs[0]["signer"], key);
-    assert!(crate::peer::identity::verify_snapshot(
+    assert!(crate::identity::verify_snapshot(
         &key,
         &s.album_head,
         sigs[0]["sig"].as_str().unwrap()
@@ -786,7 +786,7 @@ async fn the_log_says_who_vouches_for_each_version() {
     assert_eq!(sig["state"], "unknown_key");
     assert_eq!(
         sig["fingerprint"],
-        crate::peer::identity::fingerprint(&stranger.public_hex())
+        crate::identity::fingerprint(&stranger.public_hex())
     );
     let r = get(&e.app, "/api/projects/album/log?line=u@alice", &tok).await;
     assert_eq!(r.json()["snapshots"][0]["signature"]["state"], "unsigned");

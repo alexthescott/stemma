@@ -11,11 +11,12 @@ use super::error::{ApiError, ApiResult};
 use super::session::ClientIp;
 use super::AppState;
 use crate::client::now_secs as now;
-use crate::model::{Hash, Manifest};
-use crate::peer::identity::{
+use crate::identity::{
     self, IdentityError, SignedHeaders, HDR_BODY, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS,
     PAIRING_AUDIENCE,
 };
+use crate::model::{Hash, Manifest};
+use crate::peer::pairing::pairing_mac;
 use crate::peer::push;
 use crate::repo::Peer;
 use crate::repo::{ProjectId, RepoError};
@@ -215,18 +216,6 @@ pub async fn require_peer(
     Ok(next.run(req).await)
 }
 
-/// The proof, made from the pairing secret, that the answering node really holds the code.
-/// A node in the middle of the exchange doesn't, so it can't swap in its own key.
-pub fn pairing_mac(secret: &str, answerer_pubkey: &str, joiner_pubkey: &str) -> String {
-    let key = blake3::derive_key("stemma pairing v2", secret.as_bytes());
-    blake3::keyed_hash(
-        &key,
-        format!("{answerer_pubkey}\n{joiner_pubkey}").as_bytes(),
-    )
-    .to_hex()
-    .to_string()
-}
-
 #[derive(Deserialize)]
 struct PairBody {
     /// `pairing_proof` over the joiner's key. The code itself is never sent.
@@ -248,7 +237,7 @@ async fn pair(
     let body: PairBody =
         serde_json::from_slice(&body).map_err(|_| ApiError::bad_request("bad pairing request"))?;
     if let Some(u) = body.url.as_deref() {
-        if u.len() > 200 || crate::client::parse_server_url(u).is_err() {
+        if u.len() > 200 || crate::net::host::parse_server_url(u).is_err() {
             return Err(ApiError::bad_request("that node address is not valid"));
         }
     }

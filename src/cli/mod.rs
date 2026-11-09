@@ -787,7 +787,7 @@ fn sig_text(s: &crate::repo::SigStatus) -> String {
         Peer(n) => format!("by peer {n}"),
         UnknownKey(k) => format!(
             "by a key you have not paired with ({})",
-            crate::peer::identity::fingerprint(k)
+            crate::identity::fingerprint(k)
         ),
         Unsigned => "no (nobody vouches for this version)".to_owned(),
     }

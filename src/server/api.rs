@@ -482,7 +482,7 @@ pub async fn log(
                         Some(SigStatus::Peer(n)) => json!({ "state": "peer", "peer": n }),
                         Some(SigStatus::UnknownKey(k)) => json!({
                             "state": "unknown_key",
-                            "fingerprint": crate::peer::identity::fingerprint(k),
+                            "fingerprint": crate::identity::fingerprint(k),
                         }),
                         _ => json!({ "state": "unsigned" }),
                     };

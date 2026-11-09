@@ -8,7 +8,7 @@
 //! user's detached signature, which proves *who* made it, not whether they may do anything.
 #![allow(dead_code)] // the server and CLI calls for these land in the next step
 
-use super::identity::{snapshot_signing_string, verify, IdentityError, NodeKey};
+use super::{snapshot_signing_string, verify, IdentityError, NodeKey};
 use crate::model::to_hex as hex;
 use argon2::Argon2;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};

@@ -58,7 +58,7 @@ fn stemma(args: &[&str]) -> std::io::Result<Command> {
 /// The address `stemma serve` left when it runs without a store (it includes its access token).
 fn client_mode_url() -> Option<String> {
     let dir = crate::client::creds::config_dir().ok()?;
-    let url = std::fs::read_to_string(dir.join(crate::server::client_mode::URL_FILE)).ok()?;
+    let url = std::fs::read_to_string(dir.join(crate::client::URL_FILE)).ok()?;
     Some(url.trim().to_owned()).filter(|u| !u.is_empty())
 }
 

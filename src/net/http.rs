@@ -2,9 +2,7 @@
 
 use super::error::{ClientError, ClientResult};
 use super::host::ServerUrl;
-use crate::peer::identity::{
-    SignFor, SignedHeaders, HDR_BODY, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS,
-};
+use crate::identity::{SignFor, SignedHeaders, HDR_BODY, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS};
 use serde_json::Value;
 use std::time::Duration;
 

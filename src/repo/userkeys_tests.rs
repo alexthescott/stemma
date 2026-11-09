@@ -1,7 +1,7 @@
 use super::*;
+use crate::identity::userkey::attest;
+use crate::identity::NodeKey;
 use crate::model::ManifestEntry;
-use crate::peer::identity::NodeKey;
-use crate::peer::userkey::attest;
 use crate::store::ingest_reader;
 use tempfile::TempDir;
 
@@ -96,7 +96,7 @@ fn only_live_keys_of_this_node_can_sign() {
     assert!(sigs.iter().any(|(signer, _)| *signer == sam.public_hex()));
 
     // A key this node never made (a stranger's) is refused, and so is a revoked one.
-    let stranger = crate::peer::userkey::UserKey::generate();
+    let stranger = crate::identity::userkey::UserKey::generate();
     assert!(r.sign_as_user(&snap, &stranger).is_err());
     r.rekey_user("sam", None, "pw2").unwrap();
     assert!(
@@ -128,7 +128,7 @@ fn remote_delete_is_for_uploader_or_owner_only() {
         "uploader"
     );
     assert!(r.may_delete_remotely(&owen, &node, &snap).unwrap(), "owner");
-    let other = crate::peer::userkey::UserKey::generate().public_hex();
+    let other = crate::identity::userkey::UserKey::generate().public_hex();
     assert!(
         !r.may_delete_remotely(&other, &node, &snap).unwrap(),
         "stranger"
@@ -146,7 +146,7 @@ fn a_friends_user_key_is_accepted_only_with_their_attestation() {
     let (_d, mut r) = repo();
     let pid = r.create_project("album").unwrap();
     let friend = NodeKey::generate();
-    let carla = crate::peer::userkey::UserKey::generate();
+    let carla = crate::identity::userkey::UserKey::generate();
     let carla_pub = carla.public_hex();
     let good = attest(&friend, &carla_pub);
     assert!(r

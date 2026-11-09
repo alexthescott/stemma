@@ -89,7 +89,7 @@ struct Inner {
     tmp_dir: std::path::PathBuf,
     previews_dir: std::path::PathBuf,
     /// This node's identity for talking to other nodes.
-    node: crate::peer::identity::NodeKey,
+    node: crate::identity::NodeKey,
     node_name: String,
     data_root: std::path::PathBuf,
     /// Background "sync now" runs by project name (see `peer_sync`).
@@ -234,7 +234,7 @@ impl AppState {
             jobs: nodes::Jobs::default(),
             tmp_dir: dd.tmp_dir(),
             previews_dir: dd.previews_dir(),
-            node: crate::peer::identity::NodeKey::load_or_create(dd.root(), &dd.tmp_dir())
+            node: crate::identity::NodeKey::load_or_create(dd.root(), &dd.tmp_dir())
                 .map_err(|e| RepoError::Invalid(e.to_string()))?,
             node_name: crate::client::default_device_name(),
             data_root: dd.root().to_owned(),
@@ -332,7 +332,7 @@ impl AppState {
         self.0.blobs.as_ref()
     }
 
-    pub(super) fn node(&self) -> &crate::peer::identity::NodeKey {
+    pub(super) fn node(&self) -> &crate::identity::NodeKey {
         &self.0.node
     }
 

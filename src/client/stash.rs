@@ -10,7 +10,7 @@ use super::down::{safe_join, DownError, Entry, Source, TRASH_DIR};
 use super::reconcile::{self, Change, ChangeKind, Plan};
 use super::scan::LocalFiles;
 use crate::client::creds;
-use crate::client::error::{ClientError, ClientResult};
+use crate::net::error::{ClientError, ClientResult};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, File};

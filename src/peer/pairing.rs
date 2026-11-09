@@ -1,11 +1,22 @@
 //! The joining side of pairing, shared by `stemma peer add` and the web UI's "Join a node".
 
-use super::identity::{NodeKey, SignFor, PAIRING_AUDIENCE};
-use crate::client::host::{check_transport, parse_server_url};
-use crate::client::http::Http;
+use crate::identity::{NodeKey, SignFor, PAIRING_AUDIENCE};
+use crate::net::host::{check_transport, parse_server_url};
+use crate::net::http::Http;
 use crate::repo::{pairing_proof, pairing_secret};
-use crate::server::peer::pairing_mac;
 use serde_json::json;
+
+/// The proof, made from the pairing secret, that the answering node really holds the code.
+/// A node in the middle of the exchange doesn't, so it can't swap in its own key.
+pub fn pairing_mac(secret: &str, answerer_pubkey: &str, joiner_pubkey: &str) -> String {
+    let key = blake3::derive_key("stemma pairing v2", secret.as_bytes());
+    blake3::keyed_hash(
+        &key,
+        format!("{answerer_pubkey}\n{joiner_pubkey}").as_bytes(),
+    )
+    .to_hex()
+    .to_string()
+}
 
 /// The node that answered a pairing request, once it has proved it holds the code.
 #[derive(Debug, PartialEq, Eq)]

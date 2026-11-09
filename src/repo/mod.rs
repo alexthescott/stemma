@@ -145,7 +145,7 @@ pub struct Repo {
     conn: Connection,
     blobs: Arc<dyn BlobStore>,
     /// Signs the snapshots this node creates.
-    node: crate::peer::identity::NodeKey,
+    node: crate::identity::NodeKey,
     clock: Box<dyn Fn() -> u64 + Send>,
 }
 
@@ -204,7 +204,7 @@ impl Repo {
                 .map_err(StoreError::from)?
                 .with_verify_on_read(dd.config.verify_on_read),
         );
-        let node = crate::peer::identity::NodeKey::load_or_create(dd.root(), &dd.tmp_dir())
+        let node = crate::identity::NodeKey::load_or_create(dd.root(), &dd.tmp_dir())
             .map_err(|e| RepoError::Invalid(e.to_string()))?;
         Ok(Self {
             conn,
@@ -240,7 +240,7 @@ impl Repo {
         }
         tx.execute(
             "INSERT INTO projects (name, created_at, uid) VALUES (?1, ?2, ?3)",
-            params![name, now, crate::peer::identity::random_hex(16)],
+            params![name, now, crate::identity::random_hex(16)],
         )?;
         let id = tx.last_insert_rowid();
         tx.execute(
@@ -502,7 +502,7 @@ impl Repo {
                 now,
                 origin,
                 snap.to_hex(),
-                crate::peer::identity::random_hex(16)
+                crate::identity::random_hex(16)
             ],
         )?;
         let id = tx.last_insert_rowid();

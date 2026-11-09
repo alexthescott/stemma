@@ -15,7 +15,7 @@ use super::error::{ApiError, ApiResult};
 use super::session::Session;
 use super::AppState;
 use crate::client::now_secs as now;
-use crate::peer::identity::fingerprint;
+use crate::identity::fingerprint;
 use crate::repo::Peer;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -268,15 +268,15 @@ pub async fn remote(
     let st = state.clone();
     let to = p.pubkey.clone();
     let reply = tokio::task::spawn_blocking(move || -> Result<Value, String> {
-        let server = crate::client::host::parse_server_url(&url).map_err(|e| e.to_string())?;
-        crate::client::host::check_transport(&server, false).map_err(|e| e.to_string())?;
-        let http = crate::client::http::Http::new(&server, None);
+        let server = crate::net::host::parse_server_url(&url).map_err(|e| e.to_string())?;
+        crate::net::host::check_transport(&server, false).map_err(|e| e.to_string())?;
+        let http = crate::net::http::Http::new(&server, None);
         let r = http
             .signed(
                 "GET",
                 "/api/peer/hello",
                 None,
-                &crate::peer::identity::SignFor {
+                &crate::identity::SignFor {
                     key: st.node(),
                     to: &to,
                 },
