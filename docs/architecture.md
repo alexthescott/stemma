@@ -22,7 +22,9 @@ ingest (walk, NFC,        db (SQLite,         |  (ffmpeg, image)    |
 |---|---|
 | `model` | `Hash` (BLAKE3), `Manifest`, `Snapshot`, canonical JSON encoding. Pure, no I/O. Format spec: `encoding.md`. |
 | `store` | `BlobStore` trait (`has/get/put/delete/list/stat`), `LooseFileStore` (atomic writes), streaming FastCDC chunker and reassembly. `get` can return `Missing` so a future lazy/remote backend slots in. |
-| `db` | SQLite schema as an append-only migration list (`PRAGMA user_version`), WAL, `synchronous=FULL`. |
+| `db` | SQLite schema as an append-only migration list (`PRAGMA user_version`), WAL, `synchronous=NORMAL`. |
+| `identity` | Node and user keys, request signing. Pure: no clock, network or database. |
+| `net` | The HTTP client, server addresses and client errors. |
 | `repo` | Operations spanning store + db: projects, lines, commit, fork, resolve refs, checkout, verify, gc, users/sessions/preview index, the data-dir layout and `LOCK`. |
 | `ingest` | Folder walk, NFC normalization, collision and Windows-name validation, ignore rules. Validates before reading any content. |
 | `preview` | Worker pool, thumbnails, waveform, AAC proxy, ffmpeg discovery. |
@@ -83,7 +85,7 @@ endpoints require a session and CSRF. The `conditional-ui` feature is enabled; r
 
 ## Nodes, pairing and signatures
 Each data directory has an ed25519 node key (`node.key`, mode 0600). Nodes pair once with a
-one-time code, then talk through signed, replay-protected requests (`src/peer/identity.rs`,
+one-time code, then talk through signed, replay-protected requests (`src/identity/mod.rs`,
 `src/server/peer.rs`). A peer sees only projects it has been allowed. A pull
 (`src/peer/pull.rs`) only adds: objects are hashed before they are stored, the database learns of
 them afterwards, and the peer's lines become mirrors (`main@alice`) that only a pull of that peer

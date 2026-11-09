@@ -6,7 +6,7 @@
 //! that have no recorded preview, and feeds them to the normal worker pool one at a time. It
 //! keeps at most [`MAX_INFLIGHT`] jobs queued, so a person opening a file never waits behind a
 //! long backlog, and it skips anything already recorded, failed ones included: nothing is
-//! retried automatically (CLAUDE.md §6).
+//! retried automatically (docs/spec.md §6).
 
 use super::{class_of_ext, kinds_for, Job, PreviewService};
 use crate::model::Hash;

@@ -560,7 +560,7 @@ impl Source for HttpSource<'_> {
 const MAX_PULL_SNAPSHOTS: usize = 200_000;
 
 /// A manifest from a peer is untrusted input: its paths end up in checkouts and zip downloads.
-/// Ingest and upload enforce the cross-platform path rules (CLAUDE.md §8); a peer that skips them
+/// Ingest and upload enforce the cross-platform path rules (docs/spec.md §8); a peer that skips them
 /// could otherwise plant `../x`, absolute or drive-qualified names, or paths that collide on
 /// macOS and Windows. Reject the whole pull rather than store such a manifest.
 pub(crate) fn check_peer_manifest(m: &Manifest) -> Result<(), String> {

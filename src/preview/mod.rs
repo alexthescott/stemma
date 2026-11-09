@@ -1,4 +1,4 @@
-//! Derived previews (CLAUDE.md §6): thumbnails, waveforms, audio proxies.
+//! Derived previews (docs/spec.md §6): thumbnails, waveforms, audio proxies.
 //!
 //! Keyed by *content hash* + kind, so versions, forks and (later) nodes share
 //! them. Everything under `previews/` is regenerable and safe to delete. A

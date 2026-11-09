@@ -151,7 +151,7 @@ every window on that server, and by the tray once the tray reads it.
 "Check now", and in the background once an hour (`stemma watch`, and the server's own hourly look). It is read-only: it never
 moves a file.
 
-Fetch sequence for the tray (implemented in `src/tray/shell.rs`; the Mac mini check is still open, see BUILD_PLAN Part L):
+Fetch sequence for the tray (implemented in `src/tray/shell.rs`; the Mac mini check is still open, see `docs/archive/BUILD_PLAN.md` Part L):
 
 1. Start: read `local-url` from the config directory. It holds the server address and its access token. No token, no server:
    the tray falls back to `stemma status --json --remote` alone.

@@ -1,6 +1,6 @@
 //! Looking at a local folder: what files are in it, and what is each one's hash.
 //!
-//! Rules (CLAUDE.md §8): symlinks are never followed, junk is skipped, names that can't exist
+//! Rules (docs/spec.md §8): symlinks are never followed, junk is skipped, names that can't exist
 //! on every platform are reported and skipped (never silently renamed), and names that differ
 //! only by case are an error because they could not be checked out on macOS or Windows.
 //!

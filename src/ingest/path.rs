@@ -1,4 +1,4 @@
-//! Path normalization and cross-platform validity checks (CLAUDE.md §8).
+//! Path normalization and cross-platform validity checks (docs/spec.md §8).
 //! Pure functions, so they are testable on any filesystem.
 
 use std::collections::BTreeMap;

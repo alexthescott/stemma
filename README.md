@@ -10,9 +10,9 @@ thumbnails, version history and cheap forks. One binary, no cloud, no telemetry.
 
 Status: Phase 1 (single node) plus accounts, sharing, merging, folder sync from your computers to a
 server (M0–M21), node-to-node fetch and push (M22–M26), a Storage and Nodes UI with a storage limit (Part J), and files-only computers
-with a local web UI that keeps working when the node can't be reached (Part L). See `docs/BUILD_PLAN.md` for the
+with a local web UI that keeps working when the node can't be reached (Part L). See `docs/archive/BUILD_PLAN.md` for the
 checklist, `docs/architecture.md` for how it fits together, `docs/hosting.md` for exposing a server and
-`CLAUDE.md` for the full design.
+`docs/spec.md` for the full design.
 
 ## A look around
 
@@ -500,7 +500,7 @@ caffeinate -s stemma serve          # keep a Mac Mini awake while serving
 
 ## Known limits
 
-* DAW projects that reference samples by absolute path will not relink on another machine (see CLAUDE.md §9).
+* DAW projects that reference samples by absolute path will not relink on another machine (see docs/spec.md §9).
 * On Windows the executable bit doesn't exist: a file keeps the bit it had in the previous version while its
   content is unchanged, and new files are saved as not executable.
 * Empty folders are not recorded (in snapshots, uploads or folder sync).

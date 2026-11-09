@@ -1,4 +1,4 @@
-# Acceptance tests (CLAUDE.md §7)
+# Acceptance tests (docs/spec.md §7)
 
 | # | Requirement | Test(s) |
 |---|---|---|
