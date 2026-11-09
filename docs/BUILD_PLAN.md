@@ -618,6 +618,19 @@ reconciled in the web UI. See `docs/sync-model.md` (Files-only mode) for the mod
 - [x] Transfers that are cut off keep what moved and can be resumed: fetched files and partials stay as temporary files (Range to carry on, hash over the
       whole file), `client::resume` notes the operation and how far it got per folder, the node's upload session is kept and re-declaring a received file
       does not ask for it again, a big file carries on with its part when the content matches, `POST /api/local/resume` runs it as a job with a button
+> **TODO (Mac mini): live tray, matched to the web UI.** Run these on the Mac mini, with the drive attached and the
+> live services, not in the dev environment.
+>
+> - [ ] **Tray reads activity.** The tray reads `local-url` (server address and token) and polls `GET /api/local/activity` (1 s while busy,
+>       4 s idle) and shows uploads and downloads with the page's progress line. Flow: `docs/sync-model.md`, "Live status".
+> - [ ] **Tray "Check now" also refreshes the server's look.** `POST /api/local/check` with the token, then read the look from the
+>       response, so the tray and the page agree at once. The token removes the auth problem that blocked this before. Background
+>       look stays hourly (owner-approved design, §13a2); only the on-demand path changes.
+> - [ ] **Verify on the Mac mini:** copy a file into a followed folder, check the tray and page within a minute; start a download in
+>       the page and check the tray shows it (dot amber, row with progress); then check the page and tray match. Check the logs
+>       (`/check-logs`) for errors.
+> - [ ] **Decide:** the tray's poll interval for the look (hourly now). Changing it moves the background look away from §13a2.
+
 - Not done: unticking single files in the plan (a plan is applied whole; choose "mine" for a conflict instead); clearing the
   recovery folder from the UI (it is never deleted automatically); per-folder line choice in set up (folders follow `main`);
   the README screenshots for these screens (the screenshots rule applies before the PR)
