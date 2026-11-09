@@ -396,9 +396,16 @@ fn local_routes(config: Option<std::path::PathBuf>) -> Router<AppState> {
     let Some(config) = config else {
         return Router::new();
     };
+    // The set-up screen also lists and orders the nodes this computer signs in to.
+    let nodes = std::sync::Arc::new(node_proxy::Nodes::new(
+        config.clone(),
+        crate::client::creds::cache_dir(),
+    ));
     let state = local::LocalState::new(config);
     state.start_looking();
-    local::routes(state).route_layer(middleware::from_fn(session::require_host_admin))
+    local::routes(state)
+        .merge(node_proxy::local_routes(nodes))
+        .route_layer(middleware::from_fn(session::require_host_admin))
 }
 
 pub fn router(state: AppState) -> Router {

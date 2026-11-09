@@ -737,6 +737,40 @@ async fn only_the_admin_at_a_browser_can_reach_the_hosts_own_folders() {
     assert_eq!(admin.status, OK);
 }
 
+/// The set-up screen lists the nodes this computer uses. On a node host that route was missing,
+/// so "set up this computer" showed "Not Found"; it must answer for the admin and stay closed to
+/// everyone else.
+#[tokio::test]
+async fn the_set_up_screens_node_list_exists_on_a_node_host_for_its_admin_only() {
+    let w = world().await;
+    let cfg = tempfile::tempdir().unwrap();
+    let app = with_local_routes(&w, cfg.path());
+    let get_nodes = |cookie: String| {
+        let app = app.clone();
+        async move {
+            send(
+                &app,
+                Method::GET,
+                "/api/local/nodes",
+                Req {
+                    cookie: Some(&cookie),
+                    ..Default::default()
+                },
+            )
+            .await
+        }
+    };
+    let admin = get_nodes(w.admin.0.clone()).await;
+    assert_eq!(admin.status, OK);
+    assert!(admin.json()["nodes"].is_array());
+    for session in [&w.olga, &w.eddie, &w.sam] {
+        assert_eq!(
+            get_nodes(session.0.clone()).await.status,
+            StatusCode::FORBIDDEN
+        );
+    }
+}
+
 #[tokio::test]
 async fn an_admins_device_token_cannot_reach_the_hosts_own_folders() {
     let w = world().await;
