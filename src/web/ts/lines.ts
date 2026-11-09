@@ -24,6 +24,61 @@ export function canDeleteLine(access: string, me: string, l: ProjectLine): { ok:
   return { ok: false, why: 'ask an owner' };
 }
 
+/** "deleted line X · undo": stays on screen for a while, above whatever page is shown, so a delete
+ * that was a slip can be taken back. `lines` are restored together. */
+export function showUndoToast(project: string, lines: string[]) {
+  document.querySelector('.undo-toast')?.remove();
+  const text = lines.length === 1 ? `deleted line \u201c${lines[0]}\u201d` : `deleted ${lines.length} lines`;
+  const msg = h('span', null, text, ' \u00b7 restorable for 14 days');
+  const toast: HTMLDivElement = h('div', { class: 'undo-toast', role: 'status' }, msg,
+    h('button', { type: 'button', class: 'button small', onclick: async () => {
+      try {
+        for (const l of lines) await post(lineUrls.restore(project), { line: l });
+        toast.remove();
+        window.dispatchEvent(new HashChangeEvent('hashchange')); // redraw the page behind with the line back
+      } catch (err) { msg.textContent = message(err); }
+    } }, 'undo'),
+    h('button', { type: 'button', class: 'button small', 'aria-label': 'dismiss', onclick: () => toast.remove() }, '\u00d7'));
+  document.body.append(toast);
+  setTimeout(() => toast.remove(), 20_000);
+}
+
+export interface TidyOptions { project: string; lines: ProjectLine[]; onDone: (gone: string[]) => void }
+
+/** Every line already merged into another, with the ones to delete ticked. Nothing is lost by it. */
+export function openTidyDialog({ project, lines, onDone }: TidyOptions) {
+  const error = h('p', { class: 'error', role: 'alert' });
+  const boxes = lines.map((l) => ({ l, box: h('input', { type: 'checkbox', checked: true }) }));
+  const go = h('button', { type: 'button', class: 'button primary' }, 'delete ticked lines');
+  const dialog: HTMLDialogElement = h('dialog', { class: 'wide line-dialog' }, h('div', { class: 'stack' },
+    h('h2', null, 'Tidy up merged lines'),
+    h('p', { class: 'muted' }, 'Every version on these lines is also in another line, so nothing is lost. They stay restorable for 14 days.'),
+    ...boxes.map(({ l, box }) => h('label', { class: 'radio compact' }, box, h('span', null, h('strong', null, l.name), ` \u00b7 merged into ${l.merged_into}`))),
+    error,
+    h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), go)));
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    const gone: string[] = [];
+    try {
+      for (const { l, box } of boxes) {
+        if (!box.checked) continue;
+        await post(lineUrls.remove(project), { line: l.name });
+        gone.push(l.name);
+      }
+      dialog.close();
+      if (gone.length) showUndoToast(project, gone);
+      onDone(gone);
+    } catch (err) {
+      error.textContent = message(err);
+      go.disabled = false;
+      if (gone.length) onDone(gone);
+    }
+  });
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 export interface DeleteLineOptions { project: string; line: ProjectLine; followers?: string[]; onDone: (gone: string) => void }
 
 export function openDeleteLineDialog({ project, line, onDone }: DeleteLineOptions) {
@@ -39,6 +94,7 @@ export function openDeleteLineDialog({ project, line, onDone }: DeleteLineOption
     try {
       await post(lineUrls.remove(project), { line: line.name, confirm: holds ? typed.value : undefined });
       dialog.close();
+      showUndoToast(project, [line.name]);
       onDone(line.name);
     } catch (err) { error.textContent = message(err); go.disabled = holds > 0 && typed.value !== line.name; }
   } },

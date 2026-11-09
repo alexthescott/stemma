@@ -794,7 +794,7 @@ dialog.editor-dialog { width: min(920px, 96vw); }
 .sync-diverged { color: var(--danger); }
 .sync-unknown { color: var(--mute); }
 .sync-actions { display: inline-flex; gap: 0.4rem; flex-wrap: wrap; }
-.sync-slot:not(:empty) { margin-top: 1rem; border-top: 1px dashed var(--rule); padding-top: 0.75rem; }
+.sync-slot { display: contents; }
 .sync-legend dt { margin-top: 0.5rem; }
 .sync-legend dd { margin: 0.2rem 0 0 0; color: var(--mute); }
 .sync-peer + .sync-peer { margin-top: 1.25rem; border-top: 1px solid var(--rule); padding-top: 1rem; }
@@ -918,3 +918,33 @@ dialog.merge-flow { width: min(960px, 96vw); }
 .hub-needs { display: grid; }
 .hub-need { display: flex; justify-content: space-between; align-items: center; gap: .75rem; flex-wrap: wrap; padding: .7rem 0; border-bottom: 1px solid var(--rule); }
 .hub-need.hot { background-image: repeating-linear-gradient(135deg, transparent 0 6px, var(--soft) 6px 8px); padding-left: .5rem; padding-right: .5rem; }
+
+/* ---- project header: identity, this line, and where the copies stand ---- */
+.head-win .win-body { padding: 18px 0 0; }
+.ph-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 22px; }
+.ph-row + .ph-row { border-top: 1px solid var(--rule); }
+.ph-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .6rem; min-width: 0; overflow-wrap: anywhere; }
+.ph-which, .ph-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.copies { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); border-top: 2px solid var(--ink); }
+.copy { padding: 12px 22px; min-width: 0; overflow-wrap: anywhere; }
+.copy details summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; }
+.copy-mid { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 10px 22px; text-align: center;
+  border-left: 1px solid var(--ink); border-right: 1px solid var(--ink); background-image: repeating-linear-gradient(135deg, transparent 0 6px, var(--soft) 6px 8px); }
+.copies.not-kept .copy-mid { background-image: none; }
+.copy-note { font-size: .8rem; max-width: 22ch; }
+.copies + .copies { border-top: 1px solid var(--rule); }
+.undo-toast { position: fixed; z-index: 60; left: 50%; bottom: 1.25rem; transform: translateX(-50%); display: flex; align-items: center; gap: .6rem; flex-wrap: wrap;
+  max-width: 94vw; padding: .5rem .8rem; background: var(--paper); border: 1px solid var(--ink); box-shadow: 6px 6px 0 var(--ink); }
+@media (max-width: 600px) {
+  .head-win .win-body { padding: 16px 0 0; }
+  .ph-row { padding: 10px 14px; }
+  .ph-actions { width: 100%; }
+  .ph-actions .button { flex: 1 1 40%; }
+  .ph-actions .button.primary { flex: 1 1 100%; }
+  .ph-which { width: 100%; }
+  .ph-which .picker { flex: 1; }
+  .copies { grid-template-columns: minmax(0, 1fr); }
+  .copy-mid { order: -1; border: 0; border-bottom: 1px solid var(--ink); padding: 12px 14px; }
+  .copy { padding: 10px 14px; border-top: 1px solid var(--rule); }
+  .copy-note { max-width: none; }
+}

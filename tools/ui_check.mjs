@@ -223,8 +223,8 @@ async function main() {
   // ---------- merge flow and deleting a line ----------
   console.log('Lines');
   await page.go('#/p/Lines%20Test');
-  await page.waitFor("document.querySelector('.project-head select')", 'the Lines Test page');
-  const opts = await page.eval("[...document.querySelectorAll('.project-head select option')].map((o) => o.textContent).join('|')");
+  await page.waitFor("document.querySelector('.proj-head select')", 'the Lines Test page');
+  const opts = await page.eval("[...document.querySelectorAll('.proj-head select option')].map((o) => o.textContent).join('|')");
   check(/take-2 \u00b7 1 ahead/.test(opts), 'the line picker says a line is ahead of the others');
   // Deleting a line that holds versions nobody else has asks for its name; it can be restored.
   await page.go('#/p/Lines%20Test?line=take-2');
@@ -235,7 +235,7 @@ async function main() {
   check(/in no other line/.test(await page.text('dialog.line-dialog')) && await page.eval("document.querySelector('dialog.line-dialog button[type=submit]').disabled"), 'deleting a line that holds versions nobody else has asks for its name first');
   await page.eval("(() => { const i = document.querySelector('dialog.line-dialog input[type=text]'); i.value = 'take-2'; i.dispatchEvent(new Event('input')); })()");
   await page.eval("document.querySelector('dialog.line-dialog form').requestSubmit()");
-  await page.waitFor("!document.querySelector('dialog.line-dialog') && !/take-2/.test([...document.querySelectorAll('.project-head select option')].map((o) => o.textContent).join())", 'the line disappears from the picker');
+  await page.waitFor("!document.querySelector('dialog.line-dialog') && !/take-2/.test([...document.querySelectorAll('.proj-head select option')].map((o) => o.textContent).join())", 'the line disappears from the picker');
   check(true, 'a deleted line leaves the picker');
   await page.eval("document.querySelector('.menu summary').click()");
   await page.click('.menu-item', 'deleted lines');
@@ -246,9 +246,10 @@ async function main() {
   await page.click('dialog.line-dialog button', 'close');
 
   await page.go('#/p/Lines%20Test');
-  await page.waitFor("document.querySelector('.project-head select')", 'the Lines Test page again');
-  await page.eval("document.querySelector('.menu summary').click()");
-  await page.click('.menu-item', 'merge');
+  await page.waitFor("document.querySelector('.proj-head select')", 'the Lines Test page again');
+  check(await page.eval("document.querySelectorAll('.proj-head .ph-row').length === 2 && !!document.querySelector('.proj-head .ph-line .ph-actions')"), 'the project header is one block: identity, then the line and its actions');
+  check(await page.eval("[...document.querySelectorAll('.ph-actions button')].some((b) => /^merge/.test(b.textContent))"), 'merge is a visible button beside upload and fork, not buried in a menu');
+  await page.click('.ph-actions button', 'merge');
   await page.waitFor("document.querySelector('dialog.merge-flow .merge-headline')", 'the merge preview');
   await page.eval("(() => { const s = document.querySelector('dialog.merge-flow select'); s.value = 'take-2'; s.dispatchEvent(new Event('change')); })()");
   await page.waitFor("/need/.test(document.querySelector('dialog.merge-flow .merge-headline')?.textContent || '')", 'the preview names what needs a decision');
@@ -266,6 +267,21 @@ async function main() {
   await page.waitFor("/is back at/.test(document.querySelector('dialog.merge-flow .merge-headline')?.textContent || '')", 'undo');
   check(/undo-main-/.test(await page.text('dialog.merge-flow')), 'undoing a merge keeps the result on a line of its own');
   await page.click('dialog.merge-flow button', 'close');
+  // After the undo, take-2 is contained in the kept result, so it counts as merged and can be tidied.
+  await page.waitFor("!document.querySelector('dialog.merge-flow')", 'the merge dialog closing');
+  await sleep(500); // closing sends the page to the merged line; let that settle before going elsewhere
+  await page.go('#/p/Lines%20Test?line=take-2');
+  await page.waitFor("document.querySelector('.ph-line .line-note')", 'the merged note on the line');
+  check(/merged into undo-main-/.test(await page.text('.ph-line')), 'a merged line says where it went, beside the picker');
+  await page.click('.ph-which button', 'delete line');
+  await page.waitFor("document.querySelector('dialog.line-dialog')", 'delete dialog for a merged line');
+  check(!await page.eval("!!document.querySelector('dialog.line-dialog input[type=text]')") && /Nothing is lost/.test(await page.text('dialog.line-dialog')), 'deleting a merged line needs no typing and says nothing is lost');
+  await page.eval("document.querySelector('.undo-toast')?.remove()"); // the earlier delete's toast must not satisfy the wait
+  await page.eval("document.querySelector('dialog.line-dialog form').requestSubmit()");
+  await page.waitFor("document.querySelector('.undo-toast')", 'the undo toast');
+  check(/restorable for 14 days/.test(await page.text('.undo-toast')), 'after a delete a toast offers undo');
+  await page.click('.undo-toast button', 'undo');
+  await page.waitFor("!document.querySelector('.undo-toast')", 'toast gone after undo');
   // ---------- nodes ----------
   console.log('Nodes');
   await page.go('#/sync/nodes');
@@ -359,6 +375,8 @@ async function main() {
     // The project page shows the node's version next to the local one.
     await page.go('#/p/Night%20Drive');
     await page.waitFor("document.querySelector('.local-folder-win')", 'the local folder on the project page', 30000);
+    check(/2 files changed/.test(await page.text('.local-folder-win')), 'the folder row says how many files changed, and opens to list them');
+    await page.eval("document.querySelectorAll('.local-folder-win details').forEach((d) => { d.open = true; })");
     t = await page.text('.local-folder-win');
     check(/on the node/.test(t) && /on this computer/.test(t), 'a project followed by a folder here shows the node\'s version and the local one together');
     check(/changed here/.test(t) && /notes\.txt/.test(t) && /idea\.txt/.test(t), 'the project page lists what changed in the local folder');

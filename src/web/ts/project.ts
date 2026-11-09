@@ -5,7 +5,7 @@ import { renderViewer } from './viewer.js';
 import { openUploadDialog, setUploadContext, collectDropped } from './upload.js';
 import { openShareDialog, openAccessDialog } from './share.js';
 import { openMergeDialog } from './merge.js';
-import { openDeleteLineDialog, openDeletedLinesDialog, canDeleteLine, lineNote } from './lines.js';
+import { openDeleteLineDialog, openDeletedLinesDialog, openTidyDialog, canDeleteLine, lineNote } from './lines.js';
 import { graphPanel } from './graph.js';
 import { openRemoveDialog } from './remove.js';
 import { peerBanner, remoteOf, syncNowButton } from './peers.js';
@@ -19,7 +19,7 @@ import { renderMarkdown } from './markdown.js';
 import type { Kid } from './dom.js';
 import type { Tree, StagedFile } from './editmodel.js';
 import type { FileMeta } from './filemeta.js';
-import type { Project, ProjectLog, Snapshot, SnapshotSignature, VersionTree } from './model.js';
+import type { Project, ProjectLine, ProjectLog, Snapshot, SnapshotSignature, VersionTree } from './model.js';
 import type { AudioSibling, ViewedEntry } from './viewer.js';
 
 export interface PageTarget { line?: string; snap?: string; path?: string }
@@ -164,16 +164,15 @@ export async function projectView(root: HTMLElement, name: string, params: Recor
   const banner = peerBanner({ project: name, detail, line, lineNames, me, onDone });
   // Folders on this computer that follow this project, shown beside the node's version. Filled in
   // when ready: looking at a folder can take a moment, and the page must not wait for it.
-  const localSlot = h('div', { class: 'local-slot' });
+  const localSlot = h('div', { class: 'copies-slot' });
   const headFor = (l: string) => (l === line
     ? Promise.resolve(log?.snapshots?.[0])
     : get<ProjectLog>(urls.log(name, l)).then((x) => x.snapshots?.[0]).catch(() => null));
-  localFolderWindows(name, headFor).then((ws) => localSlot.append(...ws)).catch(() => {});
+  localFolderWindows(name, headFor, line).then((ws) => localSlot.append(...ws)).catch(() => {});
   clear(root);
   root.append(
-    windowBox(`library \u25b8 ${name}`, header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge, syncSlot), 'head-win'),
+    windowBox(`library \u25b8 ${name}`, header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge, syncSlot, localSlot), 'head-win'),
     ...(banner ? [banner] : []), // append(null) would print the text "null"
-    localSlot,
     h('div', { class: 'project-layout' },
       h('div', { class: 'main-col' }, ...browserWindows({
         name, tree, line, snapParam, go, canEdit, edit, readOnlyWhy, upload, removal, meta, onDone, path: params.path || '',
@@ -182,18 +181,25 @@ export async function projectView(root: HTMLElement, name: string, params: Recor
   );
 }
 
-function header(name: string, detail: Project, line: string, lineNames: string[], ref: string, currentSnap: string | undefined, go: Go, onDone: OnDone, canEdit: boolean, me: string, upload: UploadTarget, canMerge: boolean, syncBtn: HTMLElement) {
+function header(name: string, detail: Project, line: string, lineNames: string[], ref: string, currentSnap: string | undefined, go: Go, onDone: OnDone, canEdit: boolean, me: string, upload: UploadTarget, canMerge: boolean, syncBtn: HTMLElement, copiesSlot: HTMLElement) {
+  // Lines that are fully merged into another and may be deleted by this person: grouped in the
+  // picker so a project that collects them can be tidied at a glance.
+  const tidy = detail.lines.filter((l) => l.name !== line && l.merged_into && canDeleteLine(detail.access, me, l).ok);
+  const option = (l: ProjectLine) => h('option', { value: l.name, selected: l.name === line }, lineNote(l) ? `${l.name} \u00b7 ${lineNote(l)}` : l.name);
+  const rest = detail.lines.filter((l) => !tidy.includes(l));
   const picker = h('select', {
     'aria-label': 'Line',
     onchange: (e) => { location.hash = hashFor(name, { line: e.target.value }); },
-  }, detail.lines.map((l) => h('option', { value: l.name, selected: l.name === line }, lineNote(l) ? `${l.name} \u00b7 ${lineNote(l)}` : l.name)));
+  }, rest.map(option), tidy.length ? h('optgroup', { label: 'merged, safe to delete' }, tidy.map(option)) : null);
   const standing = detail.lines.find((l) => l.name === line);
   const removal = standing ? canDeleteLine(detail.access, me, standing) : { ok: false, why: '' };
   const goneTo = (gone: string) => { if (gone === line) location.hash = hashFor(name, {}); else onDone(); };
-
+  const deleteHere = () => standing && openDeleteLineDialog({ project: name, line: standing, onDone: goneTo });
   const forkedFrom = detail.forked_from;
-  return h('div', { class: 'project-head' },
-    h('div', null,
+
+  // Row 1: which project, and who it belongs to. Rare actions live behind "more".
+  const identity = h('div', { class: 'ph-row ph-identity' },
+    h('div', { class: 'ph-title' },
       h('a', { href: '#/', class: 'crumb' }, 'projects'), ' / ',
       h('h1', { class: 'inline' }, name),
       detail.access === 'viewer' && h('span', { class: 'badge' }, 'view only'),
@@ -205,29 +211,39 @@ function header(name: string, detail: Project, line: string, lineNames: string[]
         'forked from ',
         forkedFrom.project ? h('a', { href: hashFor(forkedFrom.project, { snap: forkedFrom.snapshot }) }, forkedFrom.project) : 'unknown',
         ` @ ${shortId(forkedFrom.snapshot)}`)),
-    h('div', { class: 'toolbar' },
+    moreMenu([
+      currentSnap && { label: 'download version as .zip', href: urls.zip(name, currentSnap) },
+      canEdit && standing && line !== 'main' && !standing.remote && (removal.ok
+        ? { label: 'delete this line\u2026', onclick: deleteHere }
+        : { label: `delete this line (${removal.why})`, disabled: true }),
+      tidy.length > 1 && { label: `tidy up merged lines (${tidy.length})\u2026`, onclick: () => openTidyDialog({ project: name, lines: tidy, onDone: () => onDone() }) },
+      (detail.deleted_lines || 0) > 0 && canEdit && { label: `deleted lines (${detail.deleted_lines})\u2026`, onclick: () => openDeletedLinesDialog({ project: name, onDone: () => onDone() }) },
+      canEdit && { label: detail.cover ? 'change cover photo\u2026' : 'set cover photo\u2026', onclick: () => pickCover(name, onDone) },
+      canEdit && detail.cover && { label: 'remove cover photo', onclick: async () => { try { await del(urls.cover(name)); onDone(); } catch (err) { alert(err instanceof ApiError ? err.message : 'Something went wrong'); } } },
+      detail.access === 'owner' && { label: 'share', onclick: () => openShareDialog(name, me) },
+      detail.access === 'owner' && { label: 'archive\u2026', onclick: () => archiveDialog(name) },
+      detail.access === 'owner' && { label: 'delete permanently\u2026', danger: true, onclick: () => deleteDialog(name, detail) },
+    ] as MoreMenuItem[]));
+
+  // Row 2: this line, and what can be done to it.
+  const lineRow = h('div', { class: 'ph-row ph-line' },
+    h('div', { class: 'ph-which' },
       h('label', { class: 'picker' }, 'line ', picker),
       standing?.merged_into && h('span', { class: 'badge line-note', title: 'Everything on this line is also in the other line' }, `merged into ${standing.merged_into}`),
+      // A merged line is done with: the way to be rid of it is one click away, not in a menu.
+      canEdit && standing?.merged_into && removal.ok && h('button', { class: 'button small', type: 'button', onclick: deleteHere }, 'delete line\u2026')),
+    h('div', { class: 'ph-actions' },
       canEdit && h('button', { class: 'button', onclick: () => openUploadDialog({ project: name, ...upload, onDone }) }, 'upload new version'),
+      canMerge && h('button', { class: 'button', type: 'button', onclick: () => openMergeDialog({
+        project: name, into: line, lines: lineNames, onDone,
+        // Once merged, a line may be deleted by an owner, or by the editor it is named after.
+        deletable: (l) => { const x = detail.lines.find((y) => y.name === l); return !!x && canDeleteLine(detail.access, me, { ...x, merged_into: line }).ok; },
+      }) }, 'merge\u2026'),
       syncBtn,
-      moreMenu([
-        currentSnap && { label: 'download version as .zip', href: urls.zip(name, currentSnap) },
-        canMerge && { label: 'merge\u2026', onclick: () => openMergeDialog({
-          project: name, into: line, lines: lineNames, onDone,
-          // Once merged, a line may be deleted by an owner, or by the editor it is named after.
-          deletable: (l) => { const x = detail.lines.find((y) => y.name === l); return !!x && canDeleteLine(detail.access, me, { ...x, merged_into: line }).ok; },
-        }) },
-        canEdit && standing && line !== 'main' && !standing.remote && (removal.ok
-          ? { label: 'delete this line\u2026', onclick: () => openDeleteLineDialog({ project: name, line: standing, onDone: goneTo }) }
-          : { label: `delete this line (${removal.why})`, disabled: true }),
-        (detail.deleted_lines || 0) > 0 && canEdit && { label: `deleted lines (${detail.deleted_lines})\u2026`, onclick: () => openDeletedLinesDialog({ project: name, onDone: () => onDone() }) },
-        canEdit && { label: detail.cover ? 'change cover photo\u2026' : 'set cover photo\u2026', onclick: () => pickCover(name, onDone) },
-        canEdit && detail.cover && { label: 'remove cover photo', onclick: async () => { try { await del(urls.cover(name)); onDone(); } catch (err) { alert(err instanceof ApiError ? err.message : 'Something went wrong'); } } },
-        detail.access === 'owner' && { label: 'share', onclick: () => openShareDialog(name, me) },
-        detail.access === 'owner' && { label: 'archive\u2026', onclick: () => archiveDialog(name) },
-        detail.access === 'owner' && { label: 'delete permanently\u2026', danger: true, onclick: () => deleteDialog(name, detail) },
-      ] as MoreMenuItem[]),
       currentSnap && h('button', { class: 'button primary', onclick: () => forkDialog(name, currentSnap, line, canEdit) }, 'fork from this version')));
+
+  // Row 3: where the copies stand (the node's, and any folder on this computer), filled in when known.
+  return h('div', { class: 'proj-head' }, identity, lineRow, copiesSlot);
 }
 
 // "private · owned by you" / "private · owned by alice, bob"

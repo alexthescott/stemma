@@ -1,7 +1,7 @@
 // Folders on this computer that follow a project, shown where the project is: its own page shows
 // the node's version next to the local one, and the project list shows what follows what.
 // All of it is read-only decoration; changing anything happens in the folders screens.
-import { h, windowBox, fmtDate, shortId } from './dom.js';
+import { h, shortId } from './dom.js';
 import { get } from './api.js';
 import { plural, basename, tag } from './folders.js';
 const enc = encodeURIComponent;
@@ -39,11 +39,11 @@ function actions(f) {
     const open = `#/folders/folder?dir=${enc(f.dir)}`;
     const link = (href, text, cls = 'button small') => h('a', { class: cls, href }, text);
     switch (f.state) {
-        case 'pending': return [link(open, 'push…', 'button small primary')];
+        case 'pending': return [link(open, `push ${plural(f.mine.length, 'file')}…`, 'button small primary')];
         case 'behind': return [link(`#/folders/plan?dir=${enc(f.dir)}`, `bring in ${f.theirs.length}`, 'button small primary')];
         case 'diverged': return [link(open, 'reconcile', 'button small primary')];
         case 'folder_missing': return [link(open, 'locate or remove', 'button small primary')];
-        case 'line_gone': return [link(open, 'choose a line', 'button small primary')];
+        case 'line_gone': return [link(open, 'follow another line…', 'button small primary')];
         default: return f.merged_into ? [link(open, `follow ${f.merged_into}…`)] : [link(open, 'open')];
     }
 }
@@ -54,24 +54,30 @@ function changedFiles(f) {
     const more = f.mine.length - SHOWN;
     return h('ul', { class: 'plain ls-changed' }, rows, more > 0 ? h('li', { class: 'muted' }, `and ${more} more`) : null);
 }
-// The node's side is the project's own newest version on the line the folder follows (`head`, from
-// the log the page already has); the folder's side is what the comparison found.
-function folderWindow(f, head) {
-    const node = h('div', { class: 'ls-side' }, h('strong', null, `on the node · ${f.line}`), head
-        ? h('p', null, h('strong', null, head.message || '(no message)'), h('br'), h('span', { class: 'muted' }, `${head.author} · ${fmtDate(head.timestamp)} · ${shortId(head.id)}`))
-        : h('p', { class: 'muted' }, 'no versions yet'), f.theirs?.length ? h('p', { class: 'muted' }, `${plural(f.theirs.length, 'version')} newer than this computer has`) : null);
-    const local = h('div', { class: 'ls-side' }, h('strong', null, 'on this computer'), h('p', { class: 'ls-path' }, f.dir), h('p', null, tag(f.state), ' ', h('span', { class: 'muted' }, stateText(f))), f.base ? h('p', { class: 'muted' }, `last matched ${shortId(f.base)}`) : null, changedFiles(f));
-    return windowBox(`this computer ▸ ${basename(f.dir)}`, [
-        h('div', { class: 'ls-sides' }, node, local),
-        h('div', { class: 'ls-row' }, actions(f))
-    ], 'local-folder-win');
+// Row three of the project header: the node's copy on the left, the folder on this computer on the
+// right, and between them the state and the one action that fits it. The node's side is the project's
+// own newest version on the line the folder follows (`head`, from the log the page already has).
+function copiesRow(f, head) {
+    const merged = f.merged_into && f.state !== 'line_gone' ? h('span', { class: 'badge line-note' }, `merged into ${f.merged_into}`) : null;
+    const node = h('div', { class: 'copy node-copy' }, h('div', { class: 'muted' }, 'on the node'), f.state === 'line_gone'
+        ? h('div', null, h('strong', null, f.line), ' \u00b7 deleted')
+        : head
+            ? h('div', null, h('strong', null, f.line), ' \u00b7 ', head.message || '(no message)', ' ', merged)
+            : h('div', { class: 'muted' }, 'no versions yet'), head && f.state !== 'line_gone' ? h('div', { class: 'muted' }, `${head.author} \u00b7 ${shortId(head.id)}`) : null, f.theirs?.length ? h('div', { class: 'muted' }, `${plural(f.theirs.length, 'version')} since this computer's copy`) : null);
+    const middle = h('div', { class: `copy-mid state-${f.state}` }, tag(f.state), ...actions(f), h('span', { class: 'muted copy-note' }, stateText(f)));
+    const local = h('div', { class: 'copy local-copy' }, h('div', { class: 'muted' }, 'on this computer'), h('div', null, h('strong', null, basename(f.dir))), h('div', { class: 'muted ls-path' }, f.base ? `${f.dir} \u00b7 matched ${shortId(f.base)}` : f.dir), f.mine.length ? h('details', null, h('summary', null, plural(f.mine.length, 'file') + ' changed'), changedFiles(f)) : null);
+    return h('div', { class: 'copies local-folder-win' }, node, middle, local);
+}
+// A project nobody here keeps a copy of: say so, and how to start.
+function notKeptRow(name, head, line) {
+    return h('div', { class: 'copies local-folder-win not-kept' }, h('div', { class: 'copy node-copy' }, h('div', { class: 'muted' }, 'on the node'), head ? h('div', null, h('strong', null, line), ' \u00b7 ', head.message || '(no message)') : h('div', { class: 'muted' }, 'no versions yet')), h('div', { class: 'copy-mid' }, h('a', { class: 'button small', href: `#/folders/setup?project=${enc(name)}` }, 'bring in to a folder\u2026')), h('div', { class: 'copy local-copy muted' }, h('div', null, 'on this computer'), h('div', null, 'not kept here. the files stay on the node.')));
 }
 /**
- * The windows for a project's page: one per folder here that follows it (none if there is none).
- * `headFor(line)` gives the newest version of a line, since a folder follows its own line, which
- * may not be the one the page is showing.
+ * The rows for a project's header: one per folder here that follows it, or a "not kept here" row if
+ * this computer can answer and none does (nothing if it cannot). `headFor(line)` gives the newest
+ * version of a line, since a folder follows its own line, which may not be the one the page shows.
  */
-export async function localFolderWindows(name, headFor) {
+export async function localFolderWindows(name, headFor, currentLine = 'main') {
     let r;
     try {
         r = await get(`/api/local/project?name=${enc(name)}`);
@@ -79,5 +85,7 @@ export async function localFolderWindows(name, headFor) {
     catch {
         return [];
     }
-    return Promise.all(r.folders.map(async (f) => folderWindow(f, await headFor(f.line))));
+    if (!r.folders.length)
+        return [notKeptRow(name, await headFor(currentLine), currentLine)];
+    return Promise.all(r.folders.map(async (f) => copiesRow(f, await headFor(f.line))));
 }
