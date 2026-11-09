@@ -452,3 +452,64 @@ async fn a_nodes_address_can_be_changed_cleared_and_must_be_valid() {
     .await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 }
+
+/// A zip is charged for what it unpacks to, not for its compressed size: a few hundred bytes of
+/// deflate can stand for far more than the limit allows.
+#[tokio::test]
+async fn a_zip_that_expands_past_the_limit_is_refused_before_anything_is_stored() {
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    let e = env_with(|r| {
+        commit_samples(r, "album", &[("a.txt", b"hi".to_vec())]);
+    });
+    let (tok, csrf) = login(&e.app).await;
+    let limit = |v: serde_json::Value| {
+        let (app, tok, csrf) = (e.app.clone(), tok.clone(), csrf.clone());
+        async move {
+            post(&app, "/api/storage/limit", &tok, &csrf, json!({ "limit_bytes": v })).await
+        }
+    };
+    assert_eq!(limit(json!(1000)).await.status, StatusCode::OK);
+    let r = post(&e.app, "/api/projects/album/uploads", &tok, &csrf, json!({})).await;
+    let id = r.json()["id"].as_str().unwrap().to_owned();
+
+    let mut zw = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    zw.start_file(
+        "bomb.bin",
+        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated),
+    )
+    .unwrap();
+    zw.write_all(&vec![7u8; 200_000]).unwrap();
+    let bytes = zw.finish().unwrap().into_inner();
+    assert!(bytes.len() < 500, "the zip itself is tiny: {}", bytes.len());
+
+    let n0 = walk(&e.dd.objects_dir());
+    let zip = |data: Vec<u8>| {
+        let (app, tok, csrf, id) = (e.app.clone(), tok.clone(), csrf.clone(), id.clone());
+        async move {
+            send(
+                &app,
+                Method::POST,
+                &format!("/api/uploads/{id}/zip"),
+                Req {
+                    cookie: Some(&tok),
+                    csrf: Some(&csrf),
+                    raw: Some(data),
+                    ..Default::default()
+                },
+            )
+            .await
+        }
+    };
+    let r = zip(bytes.clone()).await;
+    assert_eq!(
+        r.status,
+        StatusCode::INSUFFICIENT_STORAGE,
+        "{:?}",
+        String::from_utf8_lossy(&r.body)
+    );
+    assert_eq!(walk(&e.dd.objects_dir()), n0, "nothing reached the store");
+    // With the limit lifted the same zip is accepted.
+    assert_eq!(limit(json!(null)).await.status, StatusCode::OK);
+    assert_eq!(zip(bytes).await.status, StatusCode::OK);
+}

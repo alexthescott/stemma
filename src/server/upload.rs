@@ -741,13 +741,41 @@ fn store_err(e: StoreError) -> String {
     e.to_string()
 }
 
+/// Why a zip could not be unpacked: it is not acceptable, or the store has no room for it.
+enum UnpackError {
+    Bad(String),
+    NoRoom(ApiError),
+}
+
+impl From<String> for UnpackError {
+    fn from(m: String) -> Self {
+        Self::Bad(m)
+    }
+}
+
+impl From<&str> for UnpackError {
+    fn from(m: &str) -> Self {
+        Self::Bad(m.to_owned())
+    }
+}
+
+impl From<UnpackError> for ApiError {
+    fn from(e: UnpackError) -> Self {
+        match e {
+            UnpackError::Bad(m) => ApiError::bad_request(m),
+            UnpackError::NoRoom(e) => e,
+        }
+    }
+}
+
 /// Reads every entry of the zip at `path` into the store. Names are validated like
 /// any other upload; entries that would escape the project (`../x`) are problems.
 fn unpack_zip(
     blobs: &dyn crate::store::BlobStore,
     path: &FsPath,
     rules: &IgnoreRules,
-) -> Result<Unpacked, String> {
+    reserve: &dyn Fn(u64) -> Result<(), ApiError>,
+) -> Result<Unpacked, UnpackError> {
     let file = File::open(path).map_err(|e| e.to_string())?;
     let file_len = file.metadata().map_err(|e| e.to_string())?.len();
     let mut archive = zip::ZipArchive::new(BufReader::new(file))
@@ -810,6 +838,10 @@ fn unpack_zip(
         }
     }
 
+    // The archive is charged for what it unpacks to, before a byte of it is hashed or written:
+    // its own length (reserved on arrival) says little about a compressed archive.
+    reserve(declared_total).map_err(UnpackError::NoRoom)?;
+
     // Like `stemma snapshot <folder>`, the folder a zip was made from is not part of the paths.
     let is_junk =
         |name: &str| name.split('/').any(|c| c == "__MACOSX") || rules.is_path_ignored(name);
@@ -863,7 +895,8 @@ pub async fn zip(
 ) -> ApiResult<Json<Value>> {
     let rules = with_upload(&state, &id, sess.user_id, |u| Ok(u.rules.clone()))?;
     // The zip is unpacked into the store, so its size is a floor for what it will add.
-    if let Err(e) = state.reserve_room(announced_len(req.headers())).await {
+    let compressed = announced_len(req.headers());
+    if let Err(e) = state.reserve_room(compressed).await {
         drain(req.into_body()).await;
         return Err(e);
     }
@@ -875,14 +908,27 @@ pub async fn zip(
 
     let st = state.clone();
     let unpack_path = tmp.clone();
+    let runtime = tokio::runtime::Handle::current();
+    let reserved = Arc::new(AtomicU64::new(0));
+    let counted = reserved.clone();
     let result = tokio::task::spawn_blocking(move || {
-        let r = unpack_zip(st.blobs(), &unpack_path, &rules);
+        let reserve = |n: u64| {
+            runtime.block_on(st.reserve_room(n))?;
+            counted.fetch_add(n, Ordering::Relaxed);
+            Ok(())
+        };
+        let r = unpack_zip(st.blobs(), &unpack_path, &rules, &reserve);
         let _ = std::fs::remove_file(&unpack_path);
         r
     })
     .await
     .map_err(ApiError::internal)?;
-    let unpacked = result.map_err(ApiError::bad_request)?;
+    // The archive file is gone now; what it unpacked to is what counts.
+    state.release_room(compressed);
+    let unpacked = result.map_err(|e| {
+        state.release_room(reserved.load(Ordering::Relaxed));
+        ApiError::from(e)
+    })?;
 
     let (added, root) = (unpacked.files.len(), unpacked.stripped_root.clone());
     with_upload(&state, &id, sess.user_id, move |u| {
