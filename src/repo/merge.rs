@@ -122,20 +122,19 @@ pub fn three_way(base: Option<&Manifest>, ours: &Manifest, theirs: &Manifest) ->
     };
     for path in paths {
         let (bb, oo, tt) = (b.get(path), o.get(path), t.get(path));
-        let (bb, oo, tt) = (bb, oo, tt);
         if same(&oo, &tt) {
             out.merged.extend(oo.cloned());
         } else if same(&oo, &bb) {
             // Only they changed it.
             let kind = match (bb, tt) {
-                (None, Some(_)) => Some(AutoKind::Added),
-                (Some(_), None) => Some(AutoKind::Deleted),
-                _ => Some(AutoKind::Modified),
+                (None, Some(_)) => AutoKind::Added,
+                (Some(_), None) => AutoKind::Deleted,
+                _ => AutoKind::Modified,
             };
             out.merged.extend(tt.cloned());
             out.auto.push(AutoChange {
                 path: path.clone(),
-                kind: kind.unwrap(),
+                kind,
             });
         } else if same(&tt, &bb) {
             // Only we changed it.

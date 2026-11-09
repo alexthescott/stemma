@@ -22,6 +22,16 @@ services:
       - stemma-data:/data
     expose:
       - "8080"
+    # Hardening: the app only needs to write under /data (and scratch space for ffmpeg), so
+    # nothing else in the container is writable, it keeps no Linux capabilities, and it cannot
+    # gain any (setuid binaries and the like).
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
 
   caddy:
     image: caddy:2
@@ -32,6 +42,8 @@ services:
       - "80:80"
       - "443:443"
       - "443:443/udp"
+    security_opt:
+      - no-new-privileges:true
     environment:
       STEMMA_DOMAIN: ${STEMMA_DOMAIN:-localhost}
     volumes:

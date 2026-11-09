@@ -1079,10 +1079,10 @@ pub async fn commit(
     // Claim the session so a double-click can't commit twice; put it back unless it succeeded.
     let up = {
         let mut map = state.0.uploads.lock();
-        match map.get(&id) {
-            Some(u) if u.user_id == sess.user_id => map.remove(&id).unwrap(),
-            _ => return Err(not_found()),
+        if !map.get(&id).is_some_and(|u| u.user_id == sess.user_id) {
+            return Err(not_found());
         }
+        map.remove(&id).ok_or_else(not_found)?
     };
     let up2 = up.clone();
     let outcome = state
