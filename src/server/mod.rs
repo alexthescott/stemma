@@ -5,6 +5,7 @@ mod api;
 mod assets;
 pub mod auth;
 mod avatar;
+mod cache;
 pub mod client_mode;
 mod edit;
 mod error;

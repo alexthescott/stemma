@@ -1,5 +1,6 @@
 //! The state every route shares: the database connections, blob store and small caches.
 
+use super::cache::BoundedCache;
 use super::error::{ApiError, ApiResult};
 use super::session::RateLimiter;
 use super::{auth, nodes, peer, session, storage, upload, webauthn};
@@ -46,7 +47,7 @@ pub(super) struct Inner {
     pub(super) dummy_hash: String,
     pub(super) opts: ServeOptions,
     /// Decoded manifests by snapshot id (immutable, so never stale). Small LRU.
-    pub(super) manifests: Mutex<Vec<(Hash, Arc<Manifest>)>>,
+    pub(super) manifests: Mutex<BoundedCache<Hash, Arc<Manifest>>>,
     /// Limits how many downloads, zips and uploads may hold a blocking-pool thread at once. A
     /// stalled client parks its thread for as long as it stays connected, and the same pool serves
     /// every database call, so without a limit a few hundred slow connections starve logins too.
@@ -66,11 +67,11 @@ pub(super) struct Inner {
     /// Background "sync now" runs by project name (see `peer_sync`).
     pub(super) peer_sync: Mutex<std::collections::HashMap<String, peer::SyncRun>>,
     /// Chunk ids of the few snapshots peers are currently pulling (see `peer::object`).
-    pub(super) peer_chunks: Mutex<Vec<(Hash, Arc<std::collections::HashSet<Hash>>)>>,
+    pub(super) peer_chunks: Mutex<BoundedCache<Hash, Arc<std::collections::HashSet<Hash>>>>,
     /// Objects each peer has actually sent for a project, for the push they are making.
     pub(super) push_received: peer::ReceivedSets,
     /// What the projects being pushed to already hold, by a fingerprint of their file lists.
-    pub(super) push_known: Mutex<Vec<(blake3::Hash, Arc<std::collections::HashSet<Hash>>)>>,
+    pub(super) push_known: Mutex<BoundedCache<blake3::Hash, Arc<std::collections::HashSet<Hash>>>>,
     /// The passkey relying party (fixed at startup from config, or a localhost dev fallback).
     pub(super) webauthn: Arc<::webauthn_rs::Webauthn>,
     /// In-flight passkey ceremonies (registration + login challenges), by opaque state id.
@@ -79,6 +80,9 @@ pub(super) struct Inner {
 
 /// How many reads can run at once. More would only queue on the same disk.
 const READ_CONNECTIONS: usize = 4;
+
+/// How many decoded manifests to keep.
+const MANIFESTS_CACHED: usize = 32;
 
 /// Read-only database connections, lent out one at a time.
 pub(super) struct ReadPool {
@@ -199,7 +203,7 @@ impl AppState {
             limiter: Mutex::new(RateLimiter::default()),
             dummy_hash: auth::hash_password("not a real password").expect("argon2 works"),
             opts,
-            manifests: Mutex::new(Vec::new()),
+            manifests: Mutex::new(BoundedCache::new(MANIFESTS_CACHED)),
             chunk_sizes: Mutex::default(),
             stream_slots: Arc::new(tokio::sync::Semaphore::new(MAX_STREAMS)),
             uploads: upload::Uploads::default(),
@@ -212,9 +216,9 @@ impl AppState {
             node_name: crate::client::default_device_name(),
             data_root: dd.root().to_owned(),
             peer_sync: Mutex::new(std::collections::HashMap::new()),
-            peer_chunks: Mutex::new(Vec::new()),
+            peer_chunks: Mutex::new(BoundedCache::new(super::peer::PEER_CHUNKS_CACHED)),
             push_received: peer::ReceivedSets::default(),
-            push_known: Mutex::new(Vec::new()),
+            push_known: Mutex::new(BoundedCache::new(super::peer::PUSH_KNOWN_CACHED)),
             webauthn: Arc::new(webauthn),
             ceremonies: Mutex::new(webauthn::Ceremonies::default()),
         })))
@@ -269,9 +273,7 @@ impl AppState {
                         .manifests
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
-                        .iter()
-                        .find(|(h, _)| *h == snap)
-                        .map(|(_, m)| m.clone());
+                        .get(&snap);
                     if let Some(m) = cached {
                         return Ok((snap, Err(m)));
                     }
@@ -290,11 +292,11 @@ impl AppState {
                 .map_err(|e| ApiError::from(RepoError::from(e)))?;
             let manifest =
                 Arc::new(Manifest::decode(&bytes).map_err(|e| ApiError::from(RepoError::from(e)))?);
-            let mut cache = inner.manifests.lock().unwrap_or_else(|e| e.into_inner());
-            if cache.len() >= 32 {
-                cache.remove(0);
-            }
-            cache.push((snap, manifest.clone()));
+            inner
+                .manifests
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(snap, manifest.clone());
             Ok((snap, manifest))
         })
         .await

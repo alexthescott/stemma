@@ -660,11 +660,7 @@ pub struct HttpSink<'a> {
     pub signer: crate::identity::SignFor<'a>,
 }
 
-fn now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
+use crate::platform::now_secs as now;
 
 fn reply_json<T: serde::de::DeserializeOwned>(r: crate::net::http::Reply) -> Result<T, String> {
     if !r.ok() {

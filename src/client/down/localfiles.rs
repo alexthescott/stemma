@@ -4,7 +4,7 @@ use super::super::scan;
 use super::mirror::TRASH_DIR;
 use super::{failed, DownError, Entry, PART_SUFFIX};
 use std::collections::HashSet;
-use std::fs::{self, File};
+use std::fs::{self};
 use std::path::{Path, PathBuf};
 
 /// Joins a name from the server onto the folder, refusing anything that could escape it.
@@ -118,15 +118,7 @@ pub(in crate::client) fn current_hash(p: &Path) -> Result<Option<String>, DownEr
     }
 }
 
-#[cfg(unix)]
-pub(in crate::client) fn sync_dir(dir: &Path) {
-    if let Ok(f) = File::open(dir) {
-        let _ = f.sync_all();
-    }
-}
-
-#[cfg(not(unix))]
-pub(in crate::client) fn sync_dir(_dir: &Path) {}
+pub(in crate::client) use crate::platform::sync_dir;
 
 pub(in crate::client) fn prune_empty_parents(root: &Path, file: &Path) {
     let mut dir = file.parent();

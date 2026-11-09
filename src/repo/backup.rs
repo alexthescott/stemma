@@ -90,14 +90,7 @@ fn resolve(p: &Path) -> io::Result<PathBuf> {
     }
 }
 
-fn fsync_dir(dir: &Path) {
-    #[cfg(unix)]
-    if let Ok(d) = File::open(dir) {
-        let _ = d.sync_all();
-    }
-    #[cfg(not(unix))]
-    let _ = dir;
-}
+use crate::platform::sync_dir as fsync_dir;
 
 /// Copies `from` to `to` through a temp file in `tmp`: fsynced, then renamed into place.
 /// Returns the byte count, or `None` (and places nothing) when `expect` is given and the bytes

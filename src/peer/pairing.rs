@@ -28,11 +28,7 @@ pub struct Joined {
     pub url: String,
 }
 
-fn now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
+use crate::platform::now_secs as now;
 
 /// Asks the node at `url` to pair using its one-time `code`. `me` is what it should call us, and
 /// `my_url` (optional) is the address it can use to reach us.

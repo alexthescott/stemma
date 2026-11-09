@@ -5,6 +5,23 @@
 use std::path::{Component, Path, PathBuf};
 
 /// The person's home folder (`$HOME`, or `%USERPROFILE%` on Windows), or the filesystem root if neither is set.
+/// Seconds since the Unix epoch; 0 if the system clock is set before it.
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Flushes a folder's entries to disk. Best effort: Windows can't open folders for this.
+pub fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
+    if let Ok(d) = std::fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
 pub fn home_dir() -> PathBuf {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))

@@ -10,7 +10,6 @@ use crate::peer::push::{plan_push, push_with_plan, HttpSink};
 use crate::repo::{DataDir, Repo, INVITE_TTL_SECS};
 use clap::Subcommand;
 use serde_json::json;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Subcommand)]
 pub enum NodeCommand {
@@ -115,11 +114,7 @@ pub enum PeerCommand {
     },
 }
 
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
+use crate::platform::now_secs as now;
 
 pub fn node_key(dd: &DataDir) -> Result<NodeKey, Box<dyn std::error::Error>> {
     Ok(NodeKey::load_or_create(dd.root(), &dd.tmp_dir())?)

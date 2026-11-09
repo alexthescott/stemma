@@ -159,15 +159,7 @@ impl LooseFileStore {
     }
 }
 
-fn sync_dir(dir: &Path) {
-    // Best effort: directories cannot be opened for fsync on Windows.
-    #[cfg(unix)]
-    if let Ok(d) = fs::File::open(dir) {
-        let _ = d.sync_all();
-    }
-    #[cfg(not(unix))]
-    let _ = dir;
-}
+use crate::platform::sync_dir;
 
 impl BlobStore for LooseFileStore {
     fn has(&self, id: &Hash) -> Result<bool, StoreError> {

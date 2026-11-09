@@ -408,15 +408,14 @@ struct ObjectQuery {
 
 /// Chunk ids of one snapshot's manifest, cached for the few being pulled right now.
 async fn chunk_set(state: &AppState, snapshot: Hash) -> ApiResult<Arc<HashSet<Hash>>> {
-    {
-        let cache = state
-            .0
-            .peer_chunks
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if let Some((_, set)) = cache.iter().find(|(h, _)| *h == snapshot) {
-            return Ok(set.clone());
-        }
+    let cached = state
+        .0
+        .peer_chunks
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&snapshot);
+    if let Some(set) = cached {
+        return Ok(set);
     }
     let manifest_id = state
         .with_read(move |r| Ok(r.snapshot(&snapshot)?.snapshot.manifest_id))
@@ -438,15 +437,12 @@ async fn chunk_set(state: &AppState, snapshot: Hash) -> ApiResult<Arc<HashSet<Ha
     })
     .await
     .map_err(ApiError::internal)??;
-    let mut cache = state
+    state
         .0
         .peer_chunks
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    if cache.len() >= 4 {
-        cache.remove(0);
-    }
-    cache.push((snapshot, set.clone()));
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(snapshot, set.clone());
     Ok(set)
 }
 
@@ -537,7 +533,10 @@ type ReceivedByPeer = HashMap<(i64, ProjectId), (Arc<HashSet<Hash>>, Instant)>;
 /// A push left unfinished for this long has to send its objects again.
 const RECEIVED_TTL: Duration = Duration::from_secs(24 * 3600);
 /// How many projects' contents are kept for pushes in progress.
-const PUSH_KNOWN_CACHED: usize = 2;
+pub(super) const PUSH_KNOWN_CACHED: usize = 2;
+
+/// How many snapshots' chunk sets to keep while peers pull them.
+pub(super) const PEER_CHUNKS_CACHED: usize = 4;
 
 impl AppState {
     fn received_sets(&self) -> std::sync::MutexGuard<'_, ReceivedByPeer> {
@@ -580,8 +579,9 @@ impl AppState {
         }
         let fingerprint = fingerprint.finalize();
         let lock = || self.0.push_known.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((_, objects)) = lock().iter().find(|(f, _)| *f == fingerprint) {
-            return Ok((snapshots, Arc::clone(objects)));
+        let cached = lock().get(&fingerprint);
+        if let Some(objects) = cached {
+            return Ok((snapshots, objects));
         }
         let store = self.0.blobs.clone();
         let objects = Arc::new(
@@ -589,11 +589,7 @@ impl AppState {
                 .await
                 .map_err(ApiError::internal)?,
         );
-        let mut cache = lock();
-        if cache.len() >= PUSH_KNOWN_CACHED {
-            cache.remove(0);
-        }
-        cache.push((fingerprint, Arc::clone(&objects)));
+        lock().insert(fingerprint, Arc::clone(&objects));
         Ok((snapshots, objects))
     }
 }

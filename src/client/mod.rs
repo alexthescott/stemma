@@ -44,11 +44,7 @@ pub struct LoginRequest {
     pub insecure: bool,
 }
 
-pub(crate) fn now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
+pub(crate) use crate::platform::now_secs;
 
 /// This computer's name, for the server's list of signed-in devices.
 pub(crate) fn default_device_name() -> String {

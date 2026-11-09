@@ -55,7 +55,6 @@ use crate::store::{BlobStore, LooseFileStore, StoreError};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::fmt;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub type ProjectId = i64;
 pub const MAIN_LINE: &str = "main";
@@ -149,12 +148,7 @@ pub struct Repo {
     clock: Box<dyn Fn() -> u64 + Send>,
 }
 
-fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
+use crate::platform::now_secs;
 
 fn hash_col(s: String) -> rusqlite::Result<Hash> {
     s.parse().map_err(|_| {
