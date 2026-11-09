@@ -1145,6 +1145,36 @@ async fn audio_cover_is_extracted_when_embedded_and_failed_when_not() {
 }
 
 #[tokio::test]
+async fn a_build_s_assets_can_be_kept_for_good_but_only_that_build_s() {
+    let e = env();
+    let page = send(&e.app, Method::GET, "/", Req::default()).await;
+    assert_eq!(page.header("cache-control"), "no-cache");
+    let html = String::from_utf8_lossy(&page.body).into_owned();
+    let start = html.find("/v/").expect("the page names versioned assets");
+    let id = html[start + 3..].split('/').next().unwrap().to_owned();
+
+    let pinned = format!("/v/{id}/app.js");
+    assert!(html.contains(&format!("\"{pinned}\"")), "{html}");
+    let asset = send(&e.app, Method::GET, &pinned, Req::default()).await;
+    assert_eq!(asset.status, StatusCode::OK);
+    assert!(asset.header("cache-control").contains("immutable"));
+    let plain = send(&e.app, Method::GET, "/app.js", Req::default()).await;
+    assert_eq!(asset.body, plain.body);
+
+    // An address from an earlier build still answers, but must not be kept.
+    let old = send(&e.app, Method::GET, "/v/earlier/app.js", Req::default()).await;
+    assert_eq!(old.status, StatusCode::OK);
+    assert_eq!(old.header("cache-control"), "no-cache");
+
+    // Nothing outside the embedded files is reachable through the prefix.
+    let bad = format!("/v/{id}/../../Cargo.toml");
+    assert_eq!(
+        send(&e.app, Method::GET, &bad, Req::default()).await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
 async fn static_assets_revalidate_with_etag_and_compress_text() {
     let e = env();
     let first = send(&e.app, Method::GET, "/app.js", Req::default()).await;

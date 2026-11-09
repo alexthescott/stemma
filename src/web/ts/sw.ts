@@ -121,6 +121,11 @@ worker.addEventListener('message', (e) => {
   e.waitUntil((async () => {
     const cache = await caches.open(SHELL);
     await Promise.all(urls.map((u) => cache.add(String(u)).catch(() => {})));
+    // Each build's assets have their own addresses, so the earlier builds' would pile up.
+    const wanted = new Set(urls.map((u) => new URL(String(u), worker.location.origin).pathname));
+    await Promise.all((await cache.keys())
+      .filter((r) => { const p = new URL(r.url).pathname; return p.startsWith('/v/') && !wanted.has(p); })
+      .map((r) => cache.delete(r)));
   })());
 });
 

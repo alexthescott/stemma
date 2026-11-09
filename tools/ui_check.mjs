@@ -602,6 +602,11 @@ async function main() {
   const frame2 = await page.eval("document.querySelector('canvas.waveform').toDataURL()");
   check(frame1 !== frame2, 'the waveform placeholder animates while the waveform is being made');
   await page.eval('window.fetch = window.__realFetch');
+  await page.send('Page.reload', { ignoreCache: false });
+  await page.waitFor("document.body.innerText.includes('song.wav')", 'the project page after a reload', 20000);
+  await page.waitFor("performance.getEntriesByType('resource').some((r) => r.name.includes('/v/'))", 'the assets of the reloaded page');
+  const fetched = await page.eval("performance.getEntriesByType('resource').filter((r) => r.name.includes('/v/') && r.transferSize > 0).map((r) => r.name)");
+  check(fetched.length === 0, `a reload asks the node for no versioned assets (asked for: ${fetched.slice(0, 3).join(', ')})`);
   await nodeA.kill();
   await sleep(500);
   await page.send('Page.reload', { ignoreCache: false });
