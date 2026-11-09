@@ -1,0 +1,301 @@
+//! Browser uploads: files are streamed into a per-user staging session, then
+//! committed as one new snapshot. Nothing touches a line until `commit`.
+//!
+//! Staged files are already in the chunk store (content-addressed, so a
+//! re-upload of unchanged data costs no extra disk); until committed they are
+//! unreferenced objects that gc's grace period protects.
+
+use super::error::{ApiError, ApiResult};
+use super::session::Session;
+use super::AppState;
+use crate::ingest::{normalize_relative, windows_problem, IgnoreRules};
+use crate::model::Hash;
+use crate::repo::{Access, RepoError};
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::{Extension, Json};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path as FsPath;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+mod committing;
+mod declare;
+mod diffing;
+mod parts;
+mod transfer;
+mod zipfile;
+pub use committing::*;
+pub use declare::*;
+pub use diffing::*;
+pub use parts::*;
+pub use transfer::*;
+pub use zipfile::*;
+
+const MAX_OPEN_UPLOADS: usize = 16;
+
+const UPLOAD_TTL: Duration = Duration::from_secs(12 * 3600);
+
+const MAX_FILES_PER_UPLOAD: usize = 200_000;
+
+/// Most bytes one zip may expand to, and the most it may expand relative to its own size once
+/// it is big enough for that to matter. Stops a few-megabyte zip of zeros from costing hours of
+/// hashing and, with varied content, the whole disk.
+const MAX_UNPACKED_BYTES: u64 = 4 << 40;
+
+const MAX_EXPANSION_RATIO: u64 = 1000;
+
+const RATIO_CHECK_FLOOR: u64 = 1 << 30;
+
+/// Most problem messages kept per upload; the rest are only counted.
+const MAX_PROBLEMS: usize = 1_000;
+
+const EXAMPLES: usize = 20;
+
+#[derive(Clone)]
+struct Staged {
+    size: u64,
+    file_hash: Hash,
+    chunks: Vec<Hash>,
+}
+
+/// A big file being uploaded in pieces. Lives in `tmp/`; the file is removed when the
+/// last reference goes away (upload committed, cancelled, expired, or server restarted).
+struct PartFile {
+    file: std::path::PathBuf,
+    /// Normalized project path this will become.
+    path: String,
+    declared: u64,
+    /// The whole file's hash, when the client said: a later attempt at the same content carries on.
+    file_hash: Option<String>,
+    len: AtomicU64,
+    busy: AtomicBool,
+}
+
+impl Drop for PartFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.file);
+    }
+}
+
+/// Only one request at a time may append to a part.
+struct PartGuard(Arc<PartFile>);
+
+impl PartGuard {
+    fn acquire(part: &Arc<PartFile>) -> Option<Self> {
+        part.busy
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .ok()
+            .map(|_| Self(part.clone()))
+    }
+}
+
+impl Drop for PartGuard {
+    fn drop(&mut self) {
+        self.0.busy.store(false, Ordering::Release);
+    }
+}
+
+#[derive(Clone)]
+pub struct Upload {
+    user_id: i64,
+    project: String,
+    line: String,
+    rules: IgnoreRules,
+    files: BTreeMap<String, Staged>,
+    problems: Vec<String>,
+    warnings: Vec<String>,
+    skipped: usize,
+    stripped_root: Option<String>,
+    parts: HashMap<String, Arc<PartFile>>,
+    created: Instant,
+}
+
+#[derive(Default)]
+pub struct Uploads(Mutex<HashMap<String, Upload>>);
+
+impl Uploads {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Upload>> {
+        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        map.retain(|_, u| u.created.elapsed() < UPLOAD_TTL);
+        map
+    }
+}
+
+impl Uploads {
+    /// Every chunk that staged (not yet committed) uploads rely on. A permanent project delete
+    /// must not remove these, even though no snapshot reaches them yet.
+    pub(super) fn staged_chunks(&self) -> std::collections::HashSet<Hash> {
+        self.lock()
+            .values()
+            .flat_map(|u| u.files.values())
+            .flat_map(|f| f.chunks.iter().copied())
+            .collect()
+    }
+}
+
+fn not_found() -> ApiError {
+    ApiError::not_found("no such upload (it may have expired)")
+}
+
+/// Runs `f` on the caller's own upload session.
+fn with_upload<T>(
+    state: &AppState,
+    id: &str,
+    user: i64,
+    f: impl FnOnce(&mut Upload) -> ApiResult<T>,
+) -> ApiResult<T> {
+    let mut map = state.0.uploads.lock();
+    match map.get_mut(id) {
+        Some(u) if u.user_id == user => f(u),
+        _ => Err(not_found()),
+    }
+}
+
+// ---- path classification ----
+
+enum Verdict {
+    Keep(String),
+    Ignored,
+    Bad(String),
+}
+
+/// Same rules as folder ingest: ignore junk, normalize to NFC, reject names that
+/// cannot exist on every platform. Ignore rules are checked on the raw name first
+/// so Finder's `Icon\r` is skipped rather than flagged.
+fn classify(rules: &IgnoreRules, raw: &str) -> Verdict {
+    let junk = |c: &str| c == "__MACOSX" || c == ".stemma";
+    if raw.split('/').any(junk) || rules.is_path_ignored(raw) {
+        return Verdict::Ignored;
+    }
+    let norm = match normalize_relative(raw) {
+        Ok(n) => n,
+        Err(e) => return Verdict::Bad(e),
+    };
+    for comp in norm.split('/') {
+        if let Some(reason) = windows_problem(comp) {
+            return Verdict::Bad(format!(
+                "{norm}: component {comp:?} {reason} (invalid on Windows; rename it)"
+            ));
+        }
+    }
+    Verdict::Keep(norm)
+}
+
+fn snapshot_of(state: &AppState, id: &str, user: i64) -> ApiResult<Upload> {
+    with_upload(state, id, user, |u| Ok(u.clone()))
+}
+
+// ---- handlers ----
+
+#[derive(Deserialize)]
+pub struct CreateBody {
+    line: Option<String>,
+    /// If `line` doesn't exist yet, start it from this line or snapshot (an editor's
+    /// own line is created from `main` the first time they upload).
+    create_from: Option<String>,
+    /// If `line` doesn't exist and there is nothing to start it from, make it empty.
+    create_empty: Option<bool>,
+}
+
+pub async fn create(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+    Json(body): Json<CreateBody>,
+) -> ApiResult<Json<Value>> {
+    let line = body.line.unwrap_or_else(|| "main".to_owned());
+    let (p, l) = (project.clone(), line.clone());
+    let create_from = body.create_from.clone();
+    let create_empty = body.create_empty.unwrap_or(false);
+    let (uid, role) = (sess.user_id, sess.role);
+    let (rules, head) = state
+        .with_repo(move |r| {
+            let pid = r.require(&p, uid, role, Access::Editor)?;
+            let exists = r.lines(pid)?.iter().any(|(n, _)| *n == l);
+            if !exists {
+                match &create_from {
+                    Some(from) => {
+                        r.fork_line(pid, from, &l)?;
+                    }
+                    None if create_empty => r.create_empty_line(pid, &l)?,
+                    None => return Err(RepoError::NotFound(format!("line {l:?}"))),
+                }
+            }
+            let head = r.line_head(pid, &l)?;
+            Ok((r.ignore_rules(pid)?, head))
+        })
+        .await?;
+
+    let id = super::session::generate_token()[..32].to_owned();
+    let mut map = state.0.uploads.lock();
+    if map.values().filter(|u| u.user_id == sess.user_id).count() >= MAX_OPEN_UPLOADS {
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many unfinished uploads; cancel or finish one first",
+        ));
+    }
+    map.insert(
+        id.clone(),
+        Upload {
+            user_id: sess.user_id,
+            project,
+            line: line.clone(),
+            rules,
+            files: BTreeMap::new(),
+            problems: Vec::new(),
+            warnings: Vec::new(),
+            skipped: 0,
+            stripped_root: None,
+            parts: HashMap::new(),
+            created: Instant::now(),
+        },
+    );
+    // `head` is what the line stood at when this upload began: a sync client sends it back as
+    // `base` when committing, so a line that moved in the meantime is noticed.
+    Ok(Json(json!({
+        "id": id,
+        "line": line,
+        "has_versions": head.is_some(),
+        "head": head.map(|h| h.to_hex()),
+    })))
+}
+
+impl From<UnpackError> for ApiError {
+    fn from(e: UnpackError) -> Self {
+        match e {
+            UnpackError::Bad(m) => ApiError::bad_request(m),
+            UnpackError::NoRoom(e) => e,
+        }
+    }
+}
+
+pub async fn abort(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let mut map = state.0.uploads.lock();
+    if map.get(&id).is_some_and(|u| u.user_id == sess.user_id) {
+        map.remove(&id);
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Temp files from uploads that were in flight when the server last stopped. Sessions
+/// live in memory only, so nothing can still refer to them.
+pub fn clean_stale_temp_files(tmp: &FsPath) {
+    let Ok(entries) = std::fs::read_dir(tmp) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("up-") || name.starts_with("upload-") || name.starts_with("pv-") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}

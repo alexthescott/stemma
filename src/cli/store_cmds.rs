@@ -1,0 +1,690 @@
+//! Commands that read or change a store.
+
+use super::args::{
+    BackupArgs, Command, MergeArgs, PreviewsCommand, ProjectCommand, ServeArgs, SnapshotArgs,
+};
+use super::peer;
+use super::users::{init, user_command};
+use super::{human_bytes, open_repo, short, CliResult};
+use crate::ingest::{ingest_dir, IgnoreRules};
+use crate::repo::{checkout, gc_execute, gc_plan, verify, DataDir, Repo, MAIN_LINE};
+use std::error::Error;
+use std::path::Path;
+use std::time::Duration;
+
+/// How `stemma log` words who vouches for a version.
+fn sig_text(s: &crate::repo::SigStatus) -> String {
+    use crate::repo::SigStatus::*;
+    match s {
+        ThisNode => "by this node".to_owned(),
+        Peer(n) => format!("by peer {n}"),
+        UnknownKey(k) => format!(
+            "by a key you have not paired with ({})",
+            crate::identity::fingerprint(k)
+        ),
+        Unsigned => "no (nobody vouches for this version)".to_owned(),
+    }
+}
+
+/// Commands that work on the store in the local data directory.
+pub(super) fn store_command(command: Command, root: &Path) -> CliResult {
+    match command {
+        Command::Login { .. }
+        | Command::Logout { .. }
+        | Command::Whoami { .. }
+        | Command::Projects { .. }
+        | Command::Link { .. }
+        | Command::Links
+        | Command::Unlink { .. }
+        | Command::Sync { .. }
+        | Command::Reconcile { .. }
+        | Command::Purge { .. }
+        | Command::Watch { .. }
+        | Command::Status { .. }
+        | Command::Service { .. }
+        | Command::Tray { .. } => {
+            unreachable!("client commands return before a data directory is resolved")
+        }
+        Command::Init {
+            admin_name,
+            password_stdin,
+        } => init(root, &admin_name, password_stdin),
+        Command::User { command } => {
+            let (_dd, mut repo) = open_repo(root)?;
+            user_command(&mut repo, command)
+        }
+        Command::Node { command } => {
+            let dd = DataDir::open(root)?;
+            peer::node_command(&dd, command)
+        }
+        Command::Peer { command } => {
+            let (dd, mut repo) = open_repo(root)?;
+            peer::peer_command(&dd, &mut repo, command)
+        }
+        Command::Project { command } => {
+            let (_dd, mut repo) = open_repo(root)?;
+            project_command(&mut repo, command)
+        }
+        Command::Snapshot(args) => snapshot_command(root, args),
+        Command::Log { project, line } => log_command(root, &project, &line),
+        Command::Fork {
+            project,
+            from,
+            line,
+        } => {
+            let (_dd, mut repo) = open_repo(root)?;
+            let pid = repo.project_id(&project)?;
+            let snap = repo.fork_line(pid, &from, &line)?;
+            println!("line {line:?} now points at {}", short(&snap));
+            Ok(())
+        }
+        Command::DeleteLine {
+            project,
+            line,
+            confirm,
+        } => {
+            let (_dd, mut repo) = open_repo(root)?;
+            let pid = repo.project_id(&project)?;
+            let only_here = repo
+                .line_standings(pid)?
+                .into_iter()
+                .find(|l| l.name == line)
+                .map_or(0, |l| l.only_here);
+            if only_here > 0 && !confirm {
+                return Err(format!(
+                    "{line:?} holds {only_here} version(s) no other line has. They stay on the node \
+                     and the line can be restored for 14 days. Run again with --confirm to delete it."
+                )
+                .into());
+            }
+            repo.purge_expired_lines()?;
+            repo.delete_line(pid, &line, "cli")?;
+            println!("line {line:?} deleted; restore it within 14 days with: stemma restore-line {project} {line}");
+            Ok(())
+        }
+        Command::DeletedLines { project } => {
+            let (_dd, mut repo) = open_repo(root)?;
+            let pid = repo.project_id(&project)?;
+            repo.purge_expired_lines()?;
+            for d in repo.deleted_lines(pid)? {
+                println!(
+                    "{}  {} day(s) left  {} version(s) only here{}",
+                    d.name,
+                    d.seconds_left.div_ceil(86_400),
+                    d.only_here,
+                    d.merged_into
+                        .map_or(String::new(), |m| format!("  merged into {m}"))
+                );
+            }
+            Ok(())
+        }
+        Command::RestoreLine {
+            project,
+            line,
+            as_name,
+        } => {
+            let (_dd, mut repo) = open_repo(root)?;
+            let pid = repo.project_id(&project)?;
+            let name = repo.restore_line(pid, &line, as_name.as_deref())?;
+            println!("line {name:?} restored");
+            Ok(())
+        }
+        Command::PurgeLine { project, line } => {
+            let (_dd, mut repo) = open_repo(root)?;
+            let pid = repo.project_id(&project)?;
+            repo.purge_deleted_line(pid, &line)?;
+            println!("line {line:?} removed for good (no version or file was deleted)");
+            Ok(())
+        }
+        Command::ForkProject {
+            project,
+            from,
+            name,
+            owner,
+        } => {
+            let (_dd, mut repo) = open_repo(root)?;
+            let owner_id = repo.cli_owner(owner.as_deref())?;
+            let pid = repo.project_id(&project)?;
+            repo.fork_project_owned(pid, &from, &name, owner_id)?;
+            println!("created project {name:?} forked from {project:?} (no data copied)");
+            Ok(())
+        }
+        Command::Merge(args) => merge_command(root, args),
+        Command::Checkout {
+            project,
+            reference,
+            to,
+        } => {
+            let (_dd, repo) = open_repo(root)?;
+            let pid = repo.project_id(&project)?;
+            let snap = repo.resolve(pid, &reference)?;
+            let r = checkout(&repo, &snap, &to)?;
+            println!(
+                "restored {} files ({} bytes) to {}",
+                r.files,
+                r.bytes,
+                to.display()
+            );
+            Ok(())
+        }
+        Command::Verify { project } => verify_command(root, project.as_deref()),
+        Command::Storage { limit, json } => storage_command(root, limit.as_deref(), json),
+        Command::Backup(args) => backup_command(root, args),
+        Command::Serve(args) => serve_command(root, args),
+        Command::Gc { delete, grace_secs } => gc_command(root, delete, grace_secs),
+        Command::Previews {
+            command: PreviewsCommand::Prune { max_mb, delete },
+        } => prune_previews_command(root, max_mb, delete),
+    }
+}
+
+/// `--author`, else the login name ($USER, %USERNAME%), else "unknown".
+fn author_or_user(author: Option<String>) -> String {
+    author
+        .or_else(crate::platform::user_name)
+        .unwrap_or_else(|| "unknown".into())
+}
+
+fn project_command(repo: &mut Repo, command: ProjectCommand) -> CliResult {
+    match command {
+        ProjectCommand::Create { name, owner } => {
+            let owner_id = repo.cli_owner(owner.as_deref())?;
+            repo.create_project_owned(&name, owner_id)?;
+            println!("created project {name:?} with line {MAIN_LINE:?}");
+        }
+        ProjectCommand::Share { name, user, access } => {
+            let pid = repo.project_id(&name)?;
+            let level = crate::repo::Access::parse_grantable(&access)?;
+            repo.set_member(pid, &user, level)?;
+            println!("{user} now has {} access to {name:?}", level.as_str());
+        }
+        ProjectCommand::Unshare { name, user } => {
+            let pid = repo.project_id(&name)?;
+            repo.remove_member(pid, &user)?;
+            println!("{user} no longer has access to {name:?}");
+        }
+        ProjectCommand::Members { name } => {
+            let pid = repo.project_id(&name)?;
+            let members = repo.members(pid)?;
+            if members.is_empty() {
+                println!("(no owners; grant one with `stemma project share {name} <user> --access owner`)");
+            }
+            for m in members {
+                let note = if m.pending {
+                    "  (invited, not set up yet)"
+                } else {
+                    ""
+                };
+                println!("{:<24} {}{note}", m.user, m.access.as_str());
+            }
+        }
+        ProjectCommand::Archive { name } => {
+            let pid = repo.project_id(&name)?;
+            repo.archive_project(pid)?;
+            println!("archived {name:?}: hidden and read-only; history and files are kept (undo: stemma project restore {name:?})");
+        }
+        ProjectCommand::Restore { name } => {
+            let pid = repo.project_id(&name)?;
+            repo.restore_project(pid)?;
+            println!("restored {name:?}");
+        }
+        ProjectCommand::Delete { name, yes } => delete_project(repo, &name, yes)?,
+        ProjectCommand::Ignore { name, add } => {
+            let pid = repo.project_id(&name)?;
+            let mut patterns = repo.ignore_rules(pid)?.patterns().to_vec();
+            if !add.is_empty() {
+                patterns.extend(add);
+                repo.set_ignore_rules(pid, &IgnoreRules::new(patterns.clone()))?;
+            }
+            for p in repo.ignore_rules(pid)?.patterns() {
+                println!("{}", p.escape_debug());
+            }
+        }
+        ProjectCommand::List => {
+            for p in repo.projects()? {
+                match p.forked_from {
+                    Some((_, snap)) => println!("{}  (forked from {})", p.name, short(&snap)),
+                    None => println!("{}", p.name),
+                }
+            }
+            for a in repo.archived_projects_all()? {
+                println!("{}  (archived)", a.project.name);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `project delete`: a dry run unless `yes`.
+fn delete_project(repo: &mut Repo, name: &str, yes: bool) -> CliResult {
+    let pid = repo.project_id(name)?;
+    let plan = if yes {
+        repo.delete_project(pid)?
+    } else {
+        repo.plan_delete_project(pid)?
+    };
+    let verb = if yes { "deleted" } else { "would delete" };
+    println!(
+        "{verb} project {name:?}: {} snapshot(s) removed, {} kept because other projects' history runs through them",
+        plan.snapshots_removed, plan.snapshots_kept
+    );
+    if !plan.forks.is_empty() {
+        println!("forks of it keep working: {}", plan.forks.join(", "));
+    }
+    if yes {
+        println!("files stay on disk until `stemma gc --delete`");
+    } else {
+        println!("dry run: nothing deleted (pass --yes to delete)");
+    }
+    Ok(())
+}
+
+fn snapshot_command(root: &Path, args: SnapshotArgs) -> CliResult {
+    let (dd, mut repo) = open_repo(root)?;
+    let pid = repo.project_id(&args.project)?;
+    let rules = repo.ignore_rules(pid)?;
+    let mut out = ingest_dir(repo.blobs(), &args.dir, &rules, &[dd.root().to_owned()])?;
+    for w in &out.warnings {
+        eprintln!("warning: {w}");
+    }
+    if !crate::ingest::TRACKS_EXECUTABLE {
+        if let Some(head) = repo.line_head(pid, &args.line)? {
+            out.manifest =
+                crate::ingest::inherit_executable(out.manifest, &repo.manifest_of(&head)?)?;
+        }
+    }
+    let author = author_or_user(args.author);
+    let id = repo.commit(pid, &args.line, &out.manifest, &author, &args.message)?;
+    println!("{}  {} files, {} bytes", id, out.files, out.bytes);
+    // A local snapshot is the owner's own act and is never refused, but say so if it went over.
+    if let Some(limit) = dd.config.storage_limit_bytes {
+        if let Ok(used) = crate::repo::storage::used_bytes(repo.blobs()) {
+            if used > limit {
+                eprintln!(
+                    "warning: the store now holds {} and its limit is {}. Raise it with `stemma storage --limit`, or free space.",
+                    crate::repo::storage::human_bytes(used),
+                    crate::repo::storage::human_bytes(limit)
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn storage_command(root: &Path, limit: Option<&str>, json: bool) -> CliResult {
+    use crate::repo::storage::{self, human_bytes as hb};
+    let (mut dd, repo) = open_repo(root)?;
+    if let Some(text) = limit {
+        let new = if text.eq_ignore_ascii_case("none") {
+            None
+        } else {
+            Some(storage::parse_size(text)?)
+        };
+        dd.set_storage_limit(new)?;
+        match new {
+            Some(n) => println!("Storage limit set to {}.", hb(n)),
+            None => println!("Storage limit removed; only the drive's free space limits growth."),
+        }
+    }
+    let report = storage::compute(&repo.storage_inputs()?, repo.blobs())?;
+    let drive = crate::platform::disk_space(dd.root());
+    let limit = dd.config.storage_limit_bytes;
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({
+                "bytes": report.bytes, "objects": report.objects,
+                "unreferenced_bytes": report.unreferenced_bytes,
+                "limit_bytes": limit,
+                "drive_total_bytes": drive.map(|d| d.total),
+                "drive_free_bytes": drive.map(|d| d.free),
+                "projects": report.projects,
+            })
+        );
+        return Ok(());
+    }
+    match limit {
+        Some(l) => println!(
+            "Store: {} of {} limit ({}% used)",
+            hb(report.bytes),
+            hb(l),
+            report.bytes.saturating_mul(100) / l.max(1)
+        ),
+        None => println!("Store: {} (no limit set)", hb(report.bytes)),
+    }
+    if let Some(d) = drive {
+        println!("Drive: {} free of {}", hb(d.free), hb(d.total));
+    }
+    if report.unreferenced_bytes > 0 {
+        println!(
+            "Unreferenced: {} (what `stemma gc --delete` would remove)",
+            hb(report.unreferenced_bytes)
+        );
+    }
+    let mut projects = report.projects;
+    projects.sort_by_key(|p| std::cmp::Reverse(p.total_bytes));
+    println!(
+        "\n{:<32} {:>10} {:>10} {:>10}",
+        "Project", "Total", "Only here", "Shared"
+    );
+    for p in projects {
+        println!(
+            "{:<32} {:>10} {:>10} {:>10}",
+            p.name,
+            hb(p.total_bytes),
+            hb(p.unique_bytes),
+            hb(p.shared_bytes)
+        );
+    }
+    Ok(())
+}
+
+fn log_command(root: &Path, project: &str, line: &str) -> CliResult {
+    let (_dd, repo) = open_repo(root)?;
+    let pid = repo.project_id(project)?;
+    let log = repo.log(pid, line)?;
+    if log.is_empty() {
+        println!("(no versions yet)");
+    }
+    let ids: Vec<_> = log.iter().map(|i| i.id).collect();
+    let sigs = repo.signature_status(&ids)?;
+    for info in log {
+        let s = &info.snapshot;
+        println!("snapshot {}", info.id);
+        println!("author   {}", s.author);
+        println!("signed   {}", sig_text(&sigs[&info.id]));
+        println!("date     {}", s.timestamp);
+        if let Some(first) = s.parents.first() {
+            println!("parent   {}", short(first));
+        }
+        println!("\n    {}\n", s.message);
+    }
+    Ok(())
+}
+
+fn merge_command(root: &Path, args: MergeArgs) -> CliResult {
+    use crate::repo::MergeState;
+    let (_dd, mut repo) = open_repo(root)?;
+    let pid = repo.project_id(&args.project)?;
+    let preview = repo.merge_preview(pid, &args.into, &args.from)?;
+    let resolutions = merge_resolutions(&args, &preview)?;
+    let (from, into) = (&args.from, &args.into);
+    match preview.state {
+        MergeState::UpToDate => {
+            println!("{into:?} already contains everything in {from:?}; nothing to do");
+            return Ok(());
+        }
+        MergeState::FastForward => println!(
+            "{into:?} has nothing {from:?} lacks, so it just moves forward to {} (no new version)",
+            short(&preview.theirs)
+        ),
+        MergeState::Diverged => print_divergence(from, into, &preview, &resolutions),
+    }
+    let unresolved = preview
+        .conflicts
+        .iter()
+        .filter(|c| !resolutions.contains_key(&c.path))
+        .count();
+    if unresolved > 0 {
+        println!(
+            "{unresolved} conflict(s) need a choice: --ours/--theirs/--both <path>, or --take ours|theirs|both for all"
+        );
+    }
+    if !args.yes {
+        println!("dry run: nothing merged (pass --yes to merge)");
+        return Ok(());
+    }
+    if unresolved > 0 {
+        return Err("resolve the conflicts above first".into());
+    }
+    let author = author_or_user(args.author);
+    let message = args
+        .message
+        .unwrap_or_else(|| format!("Merge {from} into {into}"));
+    let out = repo.apply_merge(pid, into, from, &resolutions, &author, &message)?;
+    if out.fast_forward {
+        println!("{into:?} moved forward to {}", short(&out.snapshot));
+    } else {
+        println!("merged into {into:?} as {}", short(&out.snapshot));
+    }
+    Ok(())
+}
+
+/// The per-path choices from --ours/--theirs/--both, with --take filling in the rest.
+fn merge_resolutions(
+    args: &MergeArgs,
+    preview: &crate::repo::MergePreview,
+) -> Result<std::collections::HashMap<String, crate::repo::Resolution>, Box<dyn Error>> {
+    use crate::repo::Resolution;
+    let mut resolutions = std::collections::HashMap::new();
+    let default = match args.take.as_deref() {
+        None => None,
+        Some("ours") => Some(Resolution::Ours),
+        Some("theirs") => Some(Resolution::Theirs),
+        Some("both") => Some(Resolution::Both),
+        Some(other) => {
+            return Err(format!("--take must be ours, theirs or both, not {other:?}").into())
+        }
+    };
+    for (paths, r) in [
+        (&args.ours, Resolution::Ours),
+        (&args.theirs, Resolution::Theirs),
+        (&args.both, Resolution::Both),
+    ] {
+        for p in paths {
+            if !preview.conflicts.iter().any(|c| &c.path == p) {
+                return Err(format!("{p:?} is not one of the conflicting files").into());
+            }
+            if resolutions.insert(p.clone(), r).is_some() {
+                return Err(format!("{p:?} was given more than one choice").into());
+            }
+        }
+    }
+    if let Some(r) = default {
+        for c in &preview.conflicts {
+            resolutions.entry(c.path.clone()).or_insert(r);
+        }
+    }
+    Ok(resolutions)
+}
+
+/// What a diverged merge takes automatically, and each conflict with its chosen side.
+fn print_divergence(
+    from: &str,
+    into: &str,
+    preview: &crate::repo::MergePreview,
+    resolutions: &std::collections::HashMap<String, crate::repo::Resolution>,
+) {
+    use crate::repo::{AutoKind, Resolution};
+    println!("{from:?} and {into:?} both have changes the other lacks.");
+    for a in &preview.auto {
+        let verb = match a.kind {
+            AutoKind::Added => "adds",
+            AutoKind::Modified => "changes",
+            AutoKind::Deleted => "removes",
+        };
+        println!("  {from} {verb} {}", a.path);
+    }
+    let side = |e: &Option<crate::model::ManifestEntry>| match e {
+        Some(e) => format!("{} bytes", e.size),
+        None => "deleted".to_owned(),
+    };
+    for c in &preview.conflicts {
+        let chosen = match resolutions.get(&c.path) {
+            Some(Resolution::Ours) => "-> keep ours",
+            Some(Resolution::Theirs) => "-> take theirs",
+            Some(Resolution::Both) => "-> keep both",
+            None => "-> CHOOSE",
+        };
+        println!(
+            "  CONFLICT {}  (ours: {}, theirs: {})  {chosen}",
+            c.path,
+            side(&c.ours),
+            side(&c.theirs)
+        );
+    }
+}
+
+fn verify_command(root: &Path, project: Option<&str>) -> CliResult {
+    let (_dd, repo) = open_repo(root)?;
+    let pid = project.map(|p| repo.project_id(p)).transpose()?;
+    let report = verify(&repo, pid)?;
+    for issue in &report.issues {
+        println!("PROBLEM: {issue}");
+    }
+    println!(
+        "checked {} snapshots, {} chunk reads: {}",
+        report.snapshots,
+        report.chunks_checked,
+        if report.is_ok() {
+            "all OK".to_owned()
+        } else {
+            format!("{} problem(s)", report.issues.len())
+        }
+    );
+    if report.is_ok() {
+        Ok(())
+    } else {
+        Err("verification failed".into())
+    }
+}
+
+fn backup_command(root: &Path, args: BackupArgs) -> CliResult {
+    let dd = DataDir::open(root)?;
+    let options = crate::repo::BackupOptions {
+        mirror: args.mirror,
+        deep: args.deep,
+    };
+    let report = crate::repo::backup(&dd, &args.to, &options, &mut |p| {
+        eprintln!(
+            "  {}/{} objects checked, {} copied so far",
+            p.done,
+            p.total,
+            human_bytes(p.copied_bytes)
+        )
+    })?;
+    println!(
+        "copied {} objects ({}), {} already in the backup{}",
+        report.copied,
+        human_bytes(report.copied_bytes),
+        report.already_there,
+        if args.mirror {
+            format!(", {} removed", report.removed)
+        } else {
+            String::new()
+        }
+    );
+    if !report.is_ok() {
+        for id in &report.corrupt {
+            println!("PROBLEM: object {id} in the store is corrupt; not copied");
+        }
+        return Err(
+            "the store has damaged objects, so the backup was not completed (the previous backup is untouched). Run `stemma verify`".into(),
+        );
+    }
+    if args.verify {
+        verify_backup(&args.to)
+    } else {
+        println!(
+            "done. Check it any time with: stemma verify --data-dir {}",
+            args.to.display()
+        );
+        Ok(())
+    }
+}
+
+fn verify_backup(to: &Path) -> CliResult {
+    let bdd = DataDir::open(to)?;
+    let brepo = Repo::open(&bdd)?;
+    let v = verify(&brepo, None)?;
+    for issue in &v.issues {
+        println!("PROBLEM in backup: {issue}");
+    }
+    if !v.is_ok() {
+        return Err("the backup failed verification".into());
+    }
+    println!("backup verified: {} snapshots, all OK", v.snapshots);
+    Ok(())
+}
+
+fn serve_command(root: &Path, args: ServeArgs) -> CliResult {
+    let bind = args.bind;
+    if !bind.ip().is_loopback() {
+        if !args.allow_remote {
+            return Err(format!(
+                "{bind} is not a loopback address; pass --allow-remote to expose Stemma beyond this machine"
+            )
+            .into());
+        }
+        eprintln!(
+            "WARNING: serving plain HTTP on {bind}. Anyone who can reach this address can attempt to log in. \
+             Prefer Tailscale or a TLS-terminating reverse proxy."
+        );
+        if !args.trust_proxy {
+            eprintln!(
+                "note: without --trust-proxy every client is counted by the address it connects from. \
+                 Behind a reverse proxy that is the proxy itself, so failed logins by anyone lock out everyone."
+            );
+        }
+    }
+    let dd = DataDir::open(root)?;
+    let _lock = dd.lock_exclusive()?;
+    DataDir::record_serving(&_lock, bind)?;
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(crate::server::serve(
+        &dd,
+        bind,
+        crate::server::ServeOptions {
+            secure_cookies: args.secure_cookies,
+            trust_proxy: args.trust_proxy,
+            passkey_localhost_port: None,
+            prebuild_previews: !args.no_prebuild,
+            local_sync_config: crate::client::creds::config_dir().ok(),
+        },
+    ))
+}
+
+fn gc_command(root: &Path, delete: bool, grace_secs: u64) -> CliResult {
+    let dd = DataDir::open(root)?;
+    // Exclusive: no server may be running while objects are removed.
+    let _lock = dd.lock_exclusive()?;
+    let repo = Repo::open(&dd)?;
+    let plan = gc_plan(&repo, Duration::from_secs(grace_secs))?;
+    println!(
+        "{} objects reachable; {} unreachable ({} bytes); {} unreachable but too recent to touch",
+        plan.reachable,
+        plan.garbage.len(),
+        plan.garbage_bytes(),
+        plan.too_young
+    );
+    if !delete {
+        println!("dry run: nothing deleted (pass --delete to remove the unreachable objects)");
+    } else {
+        println!("deleted {} objects", gc_execute(&repo, &plan)?);
+    }
+    Ok(())
+}
+
+fn prune_previews_command(root: &Path, max_mb: u64, delete: bool) -> CliResult {
+    let dd = DataDir::open(root)?;
+    // Exclusive: the server's preview workers must not be writing meanwhile.
+    let _lock = dd.lock_exclusive()?;
+    let mut repo = Repo::open(&dd)?;
+    let plan = crate::preview::prune::plan(&dd.previews_dir(), max_mb.saturating_mul(1 << 20));
+    println!(
+        "{} preview files ({} bytes); {} to evict ({} bytes)",
+        plan.total_files,
+        plan.total_bytes,
+        plan.evict.len(),
+        plan.evict_bytes()
+    );
+    if !delete {
+        println!("dry run: nothing deleted (pass --delete to evict them)");
+    } else {
+        let n = crate::preview::prune::execute(&mut repo, &plan)?;
+        println!("deleted {n} files; they will be regenerated when next viewed");
+    }
+    Ok(())
+}

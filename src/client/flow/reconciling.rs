@@ -1,0 +1,314 @@
+//! Pushing, stashing and taking theirs: the explicit ways to settle a folder.
+
+use super::super::down::{self, ApplyOptions, Entry, HttpSource, TRASH_DIR};
+use super::super::error::{ClientError, ClientResult};
+use super::super::http::enc;
+use super::super::links::{link_id, Link};
+use super::super::mergeapply::{apply_plan, PlanApplied, Target};
+use super::super::progress::Progress;
+use super::super::reconcile::{self, Choice, Conflict, Plan, PlanItem};
+use super::super::resume;
+use super::super::stash::{self, StashRecord, StashSource};
+use super::super::sync::{connect, lock_link};
+use super::inspecting::{base_entries, inspect, line_head, save_base_cache, scan_local};
+use super::report::{conflicts_json, items_json};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+// ---------------------------------------------------------------------------------------------
+// Applying
+
+#[derive(Debug)]
+pub struct ApplyReport {
+    /// Everything that was (or, for a preview, would be) done.
+    pub items: Vec<PlanItem>,
+    pub conflicts: Vec<Conflict>,
+    /// Conflicts still waiting for a choice. Only a preview can have any: applying needs every
+    /// one settled.
+    pub unresolved: Vec<String>,
+    /// True when putting a stash back, where the folder's side is the node's version.
+    pub swapped: bool,
+    /// `None` for a preview.
+    pub applied: Option<PlanApplied>,
+    pub trash: Option<PathBuf>,
+}
+
+impl ApplyReport {
+    /// A report of what would be done; applying fills in `applied` and `trash`.
+    fn preview(
+        items: Vec<PlanItem>,
+        conflicts: Vec<Conflict>,
+        unresolved: Vec<String>,
+        swapped: bool,
+    ) -> Self {
+        ApplyReport {
+            items,
+            conflicts,
+            unresolved,
+            swapped,
+            applied: None,
+            trash: None,
+        }
+    }
+}
+
+pub(super) fn stamp() -> String {
+    down::utc_stamp(super::super::now_secs())
+}
+
+fn unresolved(e: reconcile::PlanError) -> ClientError {
+    ClientError::Invalid(e.to_string())
+}
+
+/// Settles the conflicts in `p` with `choices`. A preview (`yes` false) may leave some open and
+/// then reports them; applying needs every one decided.
+pub(super) fn settle(
+    p: &Plan,
+    choices: &BTreeMap<String, Choice>,
+    label: &str,
+    local: &BTreeMap<String, String>,
+    incoming: &[Entry],
+    yes: bool,
+) -> ClientResult<(Vec<PlanItem>, Vec<String>)> {
+    match reconcile::resolve(p, choices, label, local, incoming) {
+        Ok(items) => Ok((items, Vec::new())),
+        Err(reconcile::PlanError::Unresolved(open)) if !yes => Ok((p.apply.clone(), open)),
+        Err(e) => Err(unresolved(e)),
+    }
+}
+
+/// Brings the node's newer version into the folder without losing local changes. Every conflict
+/// needs a choice. Without `yes` it only reports the plan. The folder then counts as being at
+/// the node's version, so what remains different is exactly what was kept of this folder's own
+/// work, ready to push.
+pub fn apply(
+    link: &mut Link,
+    cfg: &Path,
+    choices: &BTreeMap<String, Choice>,
+    label: &str,
+    yes: bool,
+) -> ClientResult<ApplyReport> {
+    apply_with(link, cfg, choices, label, yes, None)
+}
+
+/// [`apply`], telling `progress` how far it has got.
+pub fn apply_with(
+    link: &mut Link,
+    cfg: &Path,
+    choices: &BTreeMap<String, Choice>,
+    label: &str,
+    yes: bool,
+    progress: Option<std::sync::Arc<Progress>>,
+) -> ClientResult<ApplyReport> {
+    let id = link_id(&link.dir);
+    let _lock = lock_link(cfg, &id)?;
+    let last = link.last_synced.clone().ok_or_else(|| {
+        ClientError::Refused(
+            "this folder has never been synced, so there is nothing to merge".into(),
+        )
+    })?;
+    let (http, detail, _) = connect(link, cfg)?;
+    let head = line_head(&detail, &link.line).ok_or_else(|| {
+        ClientError::Refused(format!("the line {:?} has no versions yet", link.line))
+    })?;
+    if head == last {
+        return Err(ClientError::Refused(
+            "the node has nothing newer than this folder's version".into(),
+        ));
+    }
+    let base = base_entries(&http, link, cfg, &id, &last)?;
+    let theirs = down::fetch_manifest(&http, &link.project, &head)?;
+    let local = scan_local(link, cfg, Some(&detail["ignore"]))?.hashes;
+    let p = reconcile::plan(&base, &theirs, &local);
+    let (items, open) = settle(&p, choices, label, &local, &theirs, yes)?;
+    let mut report = ApplyReport::preview(items.clone(), p.conflicts.clone(), open, false);
+    if !yes {
+        return Ok(report);
+    }
+    let root = Path::new(&link.dir);
+    let trash = root.join(TRASH_DIR).join(stamp());
+    let src = HttpSource {
+        http: &http,
+        project: &link.project,
+    };
+    let progress = progress.unwrap_or_default();
+    let op = resume::Op::Apply {
+        choices: choices.clone(),
+        label: label.to_owned(),
+    };
+    let done = resume::track(cfg, &id, op, &progress, || {
+        apply_plan(
+            &Target {
+                root,
+                local: &local,
+                base: &base,
+                snapshot: &head,
+                src: &src,
+                trash: &trash,
+                opts: &ApplyOptions {
+                    progress: Some(std::sync::Arc::clone(&progress)),
+                    ..ApplyOptions::default()
+                },
+            },
+            &items,
+        )
+        .map_err(ClientError::from)
+    })?;
+    save_base_cache(cfg, &id, &head, &theirs);
+    link.last_synced = Some(head);
+    link.last_synced_at = Some(super::super::now_secs());
+    report.trash = trash.exists().then_some(trash);
+    report.applied = Some(done);
+    Ok(report)
+}
+
+/// Opens the node's newest copy of one file for reading (for previews next to the folder's own).
+pub fn open_theirs(
+    link: &Link,
+    cfg: &Path,
+    path: &str,
+) -> ClientResult<Box<dyn std::io::Read + Send>> {
+    let (http, _, _) = connect(link, cfg)?;
+    http.open(&format!(
+        "/api/projects/{}/file?path={}&ref={}&download=1",
+        enc(&link.project),
+        enc(path),
+        enc(&link.line)
+    ))
+}
+
+/// Sets this folder's changes aside and brings it to the node's newest version.
+pub fn stash_update(link: &mut Link, cfg: &Path) -> ClientResult<StashRecord> {
+    let id = link_id(&link.dir);
+    let rec = {
+        let _lock = lock_link(cfg, &id)?;
+        let last = link.last_synced.clone().ok_or_else(|| {
+            ClientError::Refused(
+                "this folder has never been synced, so there is nothing to stash".into(),
+            )
+        })?;
+        let (http, detail, _) = connect(link, cfg)?;
+        let base = base_entries(&http, link, cfg, &id, &last)?;
+        let files = scan_local(link, cfg, Some(&detail["ignore"]))?;
+        stash::take(
+            Path::new(&link.dir),
+            cfg,
+            &id,
+            &last,
+            &base,
+            &files,
+            &stamp(),
+        )?
+    };
+    // The folder is moved to the node's version by the existing hard pull, which keeps anything
+    // it replaces in the recovery folder too.
+    down::mirror_once(link, cfg, true, true)?;
+    Ok(rec)
+}
+
+/// The user-facing choices for a reapply say "mine" for the stashed file; the engine sees the
+/// folder (the node's version) as "mine", so they are swapped.
+pub(super) fn flip(c: Choice) -> Choice {
+    match c {
+        Choice::Mine => Choice::Theirs,
+        Choice::Theirs => Choice::Mine,
+        Choice::Both => Choice::Both,
+    }
+}
+
+/// Puts a stash back on top of the folder's current content.
+pub fn reapply(
+    link: &mut Link,
+    cfg: &Path,
+    choices: &BTreeMap<String, Choice>,
+    yes: bool,
+) -> ClientResult<ApplyReport> {
+    let id = link_id(&link.dir);
+    let _lock = lock_link(cfg, &id)?;
+    let rec = stash::load(cfg, &id)
+        .ok_or_else(|| ClientError::Refused("there is no stash waiting for this folder".into()))?;
+    let (http, detail, _) = connect(link, cfg)?;
+    let base = base_entries(&http, link, cfg, &id, &rec.base)?;
+    let local = scan_local(link, cfg, Some(&detail["ignore"]))?.hashes;
+    let p = stash::plan(&rec, &base, &local);
+    let flipped: BTreeMap<String, Choice> =
+        choices.iter().map(|(k, v)| (k.clone(), flip(*v))).collect();
+    let incoming = stash::incoming(&rec, &base);
+    let (items, open) = settle(&p, &flipped, "mine", &local, &incoming, yes)?;
+    let mut report = ApplyReport::preview(items.clone(), p.conflicts.clone(), open, true);
+    if !yes {
+        return Ok(report);
+    }
+    let root = Path::new(&link.dir);
+    let trash = root.join(TRASH_DIR).join(stamp());
+    // What the folder holds now is the node's version, so that is the "base" for what is replaced.
+    let current_base: Vec<Entry> = match link.last_synced.as_deref() {
+        Some(l) => base_entries(&http, link, cfg, &id, l).unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let src = StashSource {
+        root: root.join(&rec.dir),
+    };
+    let done = apply_plan(
+        &Target {
+            root,
+            local: &local,
+            base: &current_base,
+            snapshot: "stash",
+            src: &src,
+            trash: &trash,
+            opts: &ApplyOptions::default(),
+        },
+        &items,
+    )?;
+    stash::clear(cfg, &id);
+    report.trash = trash.exists().then_some(trash);
+    report.applied = Some(done);
+    Ok(report)
+}
+
+/// Throws the stash away. The copies stay in the recovery folder; only the record goes.
+pub fn discard_stash(link: &Link, cfg: &Path) {
+    stash::clear(cfg, &link_id(&link.dir));
+}
+
+/// Makes the folder match the node's newest version. If the folder has changes the node has
+/// never seen, they are pushed first (to their own line) unless `push_first` is false, so the
+/// default loses nothing.
+pub fn take_theirs(
+    link: &mut Link,
+    cfg: &Path,
+    push_first: bool,
+) -> ClientResult<down::MirrorReport> {
+    if push_first {
+        let before = inspect(link, cfg)?;
+        if !before.mine.is_empty() {
+            let original_line = link.line.clone();
+            let head = before.head.clone();
+            let r =
+                super::super::sync::sync_once(link, cfg, &super::super::sync::Options::default())?;
+            if r.branched {
+                // The push went to its own line; the folder goes on following the original.
+                link.line = original_line;
+                link.last_synced = head;
+            }
+        }
+    }
+    down::mirror_once(link, cfg, true, true)
+}
+
+impl ApplyReport {
+    pub fn to_json(&self) -> Value {
+        serde_json::json!({
+            "items": items_json(&self.items),
+            "conflicts": conflicts_json(&self.conflicts, self.swapped),
+            "unresolved": self.unresolved,
+            "applied": self.applied.as_ref().map(|a| serde_json::json!({
+                "added": a.added, "replaced": a.replaced, "deleted": a.deleted,
+                "kept": a.kept, "bytes": a.bytes,
+            })),
+            "trash": self.trash.as_ref().map(|p| p.display().to_string()),
+        })
+    }
+}

@@ -1,0 +1,147 @@
+//! Signing in and out, and who is asking.
+
+use super::error::{ApiError, ApiResult};
+use super::session::{ClientIp, Session};
+use super::state::AppState;
+use super::{auth, session};
+use crate::repo::Role;
+use axum::extract::State;
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+use serde::Deserialize;
+use serde_json::json;
+use std::time::Instant;
+
+#[derive(Deserialize)]
+pub(super) struct LoginRequest {
+    name: String,
+    password: String,
+}
+
+/// Checks a name and password the same way for every way of signing in: per-address and
+/// per-name rate limits, constant-ish timing for unknown names, identical error either way.
+/// Returns the user id.
+pub(crate) async fn check_credentials(
+    state: &AppState,
+    ip: &ClientIp,
+    name: &str,
+    password: String,
+) -> ApiResult<i64> {
+    // Names are attacker-chosen text; only the first 64 characters take part in the key.
+    let keys = [
+        ip.0.clone(),
+        format!(
+            "user:{}",
+            name.to_lowercase().chars().take(64).collect::<String>()
+        ),
+    ];
+    state
+        .limiter()
+        .begin_attempt(&keys, Instant::now())
+        .map_err(|wait| {
+            ApiError::too_many(
+                format!("too many failed logins; try again in {wait}s"),
+                wait,
+            )
+        })?;
+
+    let who = name.to_owned();
+    let user = state.with_repo(move |r| r.user_for_login(&who)).await?;
+    let (user_id, phc) = match &user {
+        Some((id, hash)) => (Some(*id), hash.clone()),
+        None => (None, state.0.dummy_hash.clone()),
+    };
+    let dummy = state.0.dummy_hash.clone();
+    let verified = tokio::task::spawn_blocking(move || {
+        auth::verify_password_or_dummy(&password, &phc, &dummy)
+    })
+    .await
+    .map_err(ApiError::internal)?;
+
+    let Some(user_id) = user_id.filter(|_| verified) else {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "invalid name or password",
+        ));
+    };
+    // Clearing the address too would let anyone with an account try other people's names
+    // forever, by signing in as themselves every few guesses.
+    let [address, account] = &keys;
+    let mut limiter = state.limiter();
+    limiter.forgive_latest(address);
+    limiter.reset(account);
+    Ok(user_id)
+}
+
+pub(super) async fn login(
+    State(state): State<AppState>,
+    Extension(ip): Extension<ClientIp>,
+    headers: HeaderMap,
+    Json(body): Json<LoginRequest>,
+) -> ApiResult<Response> {
+    if !session::origin_matches_host(&headers) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "cross-site login refused",
+        ));
+    }
+    let user_id = check_credentials(&state, &ip, &body.name, body.password).await?;
+    issue_session(&state, user_id, &body.name, &headers).await
+}
+
+/// Starts a session for `user_id` and returns the cookie + CSRF token response.
+pub(crate) async fn issue_session(
+    state: &AppState,
+    user_id: i64,
+    name: &str,
+    headers: &HeaderMap,
+) -> ApiResult<Response> {
+    let token = session::generate_token();
+    let hash = session::token_hash(&token);
+    let who = name.to_owned();
+    let role = state
+        .with_repo(move |r| {
+            let expires = r.now() + session::SESSION_TTL_SECS;
+            r.purge_expired_sessions()?;
+            r.create_session(user_id, &hash, expires)?;
+            Ok(r.user_by_name(&who)?.map_or(Role::Member, |u| u.role))
+        })
+        .await?;
+
+    let secure = session::is_https(headers, state.0.opts.secure_cookies);
+    Ok((
+        [(header::SET_COOKIE, session::session_cookie(&token, secure))],
+        Json(json!({ "user": name, "role": role.as_str(), "csrf": session::csrf_for(&token) })),
+    )
+        .into_response())
+}
+
+pub(super) async fn logout(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    if let Some(token) = session::cookie_token(&headers) {
+        let hash = session::token_hash(&token);
+        state.with_repo(move |r| r.delete_session(&hash)).await?;
+    }
+    let secure = session::is_https(&headers, state.0.opts.secure_cookies);
+    Ok((
+        [(header::SET_COOKIE, session::clear_cookie(secure))],
+        Json(json!({ "ok": true })),
+    )
+        .into_response())
+}
+
+pub(super) async fn me(Extension(s): Extension<Session>) -> Json<serde_json::Value> {
+    Json(json!({ "id": s.user_id, "user": s.name, "csrf": s.csrf, "role": s.role.as_str() }))
+}
+
+pub(super) async fn status(State(state): State<AppState>) -> Json<serde_json::Value> {
+    let tools = state.previews().tools();
+    Json(json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "ffmpeg": tools.ffmpeg.is_some(),
+        "ffprobe": tools.ffprobe.is_some(),
+    }))
+}

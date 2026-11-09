@@ -1,7 +1,8 @@
 //! The preview cache screen: what it reports, and that clearing removes derived files only.
 
+use super::auth;
 use super::tests::*;
-use super::{auth, Hash};
+use crate::model::Hash;
 use axum::http::StatusCode;
 use serde_json::json;
 

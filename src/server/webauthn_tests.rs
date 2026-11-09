@@ -6,8 +6,9 @@
 //! cross-site refusal, unknown-challenge rejection).
 
 use super::tests::{env, get, login, post, send, Reply, Req, PASSWORD};
-use super::*;
 use axum::http::Method;
+use axum::http::StatusCode;
+use axum::Router;
 use serde_json::json;
 use webauthn_authenticator_rs::softpasskey::SoftPasskey;
 use webauthn_authenticator_rs::WebauthnAuthenticator;

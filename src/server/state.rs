@@ -1,0 +1,352 @@
+//! The state every route shares: the database connections, blob store and small caches.
+
+use super::error::{ApiError, ApiResult};
+use super::session::RateLimiter;
+use super::{auth, nodes, peer, session, storage, upload, webauthn};
+use crate::model::{Hash, Manifest};
+use crate::preview::{ffmpeg::MediaTools, PreviewService};
+use crate::repo::{Access, DataDir, Repo, RepoError};
+use crate::store::{BlobStore, LooseFileStore};
+use axum::http::{header, HeaderMap};
+use std::sync::{Arc, Condvar, Mutex};
+
+#[derive(Clone, Debug, Default)]
+pub struct ServeOptions {
+    /// Always set `Secure` on cookies (otherwise only when a proxy says HTTPS).
+    pub secure_cookies: bool,
+    /// Behind a reverse proxy we control, take the client address from the last
+    /// `X-Forwarded-For` entry (the one the proxy appended) so login rate limiting is per
+    /// client instead of per proxy. Never enable this when the server is directly reachable:
+    /// anyone could then forge the header.
+    pub trust_proxy: bool,
+    /// The port passkeys use for the `http://localhost:<port>` dev origin when no passkey host is
+    /// configured. `serve` fills this from the bind address; left unset it falls back to 8080.
+    pub passkey_localhost_port: Option<u16>,
+    /// Build waveforms and thumbnails in the background as versions appear (and for the existing
+    /// library), instead of only when someone first opens a file. Off by default so tests see
+    /// previews only when they ask for them.
+    pub prebuild_previews: bool,
+    /// The client config directory of the person hosting this node, for the local sync routes
+    /// (`/api/local/*`). `None` leaves those routes out.
+    pub local_sync_config: Option<std::path::PathBuf>,
+}
+
+#[derive(Clone)]
+pub struct AppState(pub(super) Arc<Inner>);
+
+pub(super) struct Inner {
+    /// The one connection that writes. A long purge holds this for as long as it runs.
+    pub(super) repo: Arc<Mutex<Repo>>,
+    /// Connections for reading, so sign-ins and listings carry on during a long write.
+    pub(super) readers: ReadPool,
+    pub(super) blobs: Arc<dyn BlobStore>,
+    pub(super) previews: PreviewService,
+    pub(super) limiter: Mutex<RateLimiter>,
+    /// Verified against for unknown users so login timing doesn't reveal them.
+    pub(super) dummy_hash: String,
+    pub(super) opts: ServeOptions,
+    /// Decoded manifests by snapshot id (immutable, so never stale). Small LRU.
+    pub(super) manifests: Mutex<Vec<(Hash, Arc<Manifest>)>>,
+    /// Limits how many downloads, zips and uploads may hold a blocking-pool thread at once. A
+    /// stalled client parks its thread for as long as it stays connected, and the same pool serves
+    /// every database call, so without a limit a few hundred slow connections starve logins too.
+    pub(super) stream_slots: Arc<tokio::sync::Semaphore>,
+    /// Chunk sizes seen recently (see `files::chunk_source`).
+    pub(super) chunk_sizes: Mutex<std::collections::HashMap<Hash, (u64, std::time::Instant)>>,
+    pub(super) uploads: upload::Uploads,
+    pub(super) storage: storage::Meter,
+    /// Explicit node actions (check, fetch, push) started from the Nodes page.
+    pub(super) jobs: nodes::Jobs,
+    pub(super) tmp_dir: std::path::PathBuf,
+    pub(super) previews_dir: std::path::PathBuf,
+    /// This node's identity for talking to other nodes.
+    pub(super) node: crate::identity::NodeKey,
+    pub(super) node_name: String,
+    pub(super) data_root: std::path::PathBuf,
+    /// Background "sync now" runs by project name (see `peer_sync`).
+    pub(super) peer_sync: Mutex<std::collections::HashMap<String, peer::SyncRun>>,
+    /// Chunk ids of the few snapshots peers are currently pulling (see `peer::object`).
+    pub(super) peer_chunks: Mutex<Vec<(Hash, Arc<std::collections::HashSet<Hash>>)>>,
+    /// Objects each peer has actually sent for a project, for the push they are making.
+    pub(super) push_received: peer::ReceivedSets,
+    /// What the projects being pushed to already hold, by a fingerprint of their file lists.
+    pub(super) push_known: Mutex<Vec<(blake3::Hash, Arc<std::collections::HashSet<Hash>>)>>,
+    /// The passkey relying party (fixed at startup from config, or a localhost dev fallback).
+    pub(super) webauthn: Arc<::webauthn_rs::Webauthn>,
+    /// In-flight passkey ceremonies (registration + login challenges), by opaque state id.
+    pub(super) ceremonies: Mutex<webauthn::Ceremonies>,
+}
+
+/// How many reads can run at once. More would only queue on the same disk.
+const READ_CONNECTIONS: usize = 4;
+
+/// Read-only database connections, lent out one at a time.
+pub(super) struct ReadPool {
+    idle: Mutex<Vec<Repo>>,
+    returned: Condvar,
+}
+
+impl ReadPool {
+    fn open(dd: &DataDir) -> Result<Self, RepoError> {
+        let idle = (0..READ_CONNECTIONS)
+            .map(|_| Repo::open_reader(dd))
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            idle: Mutex::new(idle),
+            returned: Condvar::new(),
+        })
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&Repo) -> T) -> T {
+        let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+        let repo = loop {
+            match idle.pop() {
+                Some(repo) => break repo,
+                None => idle = self.returned.wait(idle).unwrap_or_else(|e| e.into_inner()),
+            }
+        };
+        drop(idle);
+        let lent = Lent {
+            pool: self,
+            repo: Some(repo),
+        };
+        f(lent.repo.as_ref().expect("held until dropped"))
+    }
+}
+
+/// Puts a connection back when the work is done, even if the work panics.
+struct Lent<'a> {
+    pool: &'a ReadPool,
+    repo: Option<Repo>,
+}
+
+impl Drop for Lent<'_> {
+    fn drop(&mut self) {
+        if let Some(repo) = self.repo.take() {
+            let mut idle = self.pool.idle.lock().unwrap_or_else(|e| e.into_inner());
+            idle.push(repo);
+            self.pool.returned.notify_one();
+        }
+    }
+}
+
+/// How long a chunk size is trusted. A chunk's bytes never change, but it can disappear (an
+/// unplugged drive, a purge), and the up-front stat is what turns that into a clean 503. A player
+/// seeking through a big file sends a burst of Range requests within seconds, which is what this
+/// short window is for.
+const CHUNK_SIZE_TTL: std::time::Duration = std::time::Duration::from_secs(5);
+
+const CHUNK_SIZE_MAX: usize = 65_536;
+
+/// Concurrent streaming transfers (see `Inner::stream_slots`). tokio's blocking pool allows 512
+/// threads, so this leaves most of them for everything else.
+const MAX_STREAMS: usize = 160;
+
+impl AppState {
+    /// A slot for one streaming transfer, or `None` when the server is at its limit. Hold the
+    /// permit for as long as the transfer holds its thread.
+    pub(crate) fn try_stream_slot(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        Arc::clone(&self.0.stream_slots).try_acquire_owned().ok()
+    }
+
+    pub(crate) fn recent_chunk_size(&self, id: &Hash) -> Option<u64> {
+        let c = self.0.chunk_sizes.lock().unwrap_or_else(|e| e.into_inner());
+        c.get(id)
+            .filter(|(_, at)| at.elapsed() < CHUNK_SIZE_TTL)
+            .map(|(s, _)| *s)
+    }
+
+    pub(crate) fn remember_chunk_size(&self, id: Hash, size: u64) {
+        let mut c = self.0.chunk_sizes.lock().unwrap_or_else(|e| e.into_inner());
+        if c.len() >= CHUNK_SIZE_MAX {
+            c.retain(|_, (_, at)| at.elapsed() < CHUNK_SIZE_TTL);
+            if c.len() >= CHUNK_SIZE_MAX {
+                c.clear();
+            }
+        }
+        c.insert(id, (size, std::time::Instant::now()));
+    }
+
+    pub fn new(dd: &DataDir, opts: ServeOptions) -> Result<Self, RepoError> {
+        upload::clean_stale_temp_files(&dd.tmp_dir());
+        let repo = Arc::new(Mutex::new(Repo::open(dd)?));
+        // After the writer: opening it is what migrates the database.
+        let readers = ReadPool::open(dd)?;
+        let blobs: Arc<dyn BlobStore> = Arc::new(
+            LooseFileStore::new(dd.objects_dir(), dd.tmp_dir())
+                .map_err(crate::store::StoreError::from)?
+                .with_verify_on_read(dd.config.verify_on_read),
+        );
+        let previews = PreviewService::start(
+            MediaTools::detect(),
+            dd.previews_dir(),
+            dd.tmp_dir(),
+            blobs.clone(),
+            repo.clone(),
+        );
+        previews.set_policy(dd.config.previews_enabled, &dd.config.previews_off);
+        let webauthn =
+            webauthn::build_webauthn(&dd.config, opts.passkey_localhost_port.unwrap_or(8080))
+                .map_err(RepoError::Invalid)?;
+        if opts.prebuild_previews {
+            crate::preview::prebuild::start(previews.clone(), repo.clone(), blobs.clone());
+        }
+        Ok(Self(Arc::new(Inner {
+            repo,
+            readers,
+            blobs,
+            previews,
+            limiter: Mutex::new(RateLimiter::default()),
+            dummy_hash: auth::hash_password("not a real password").expect("argon2 works"),
+            opts,
+            manifests: Mutex::new(Vec::new()),
+            chunk_sizes: Mutex::default(),
+            stream_slots: Arc::new(tokio::sync::Semaphore::new(MAX_STREAMS)),
+            uploads: upload::Uploads::default(),
+            storage: storage::Meter::default(),
+            jobs: nodes::Jobs::default(),
+            tmp_dir: dd.tmp_dir(),
+            previews_dir: dd.previews_dir(),
+            node: crate::identity::NodeKey::load_or_create(dd.root(), &dd.tmp_dir())
+                .map_err(|e| RepoError::Invalid(e.to_string()))?,
+            node_name: crate::client::default_device_name(),
+            data_root: dd.root().to_owned(),
+            peer_sync: Mutex::new(std::collections::HashMap::new()),
+            peer_chunks: Mutex::new(Vec::new()),
+            push_received: peer::ReceivedSets::default(),
+            push_known: Mutex::new(Vec::new()),
+            webauthn: Arc::new(webauthn),
+            ceremonies: Mutex::new(webauthn::Ceremonies::default()),
+        })))
+    }
+
+    /// Runs a closure against the repo on a blocking thread (SQLite is synchronous).
+    pub async fn with_repo<T, F>(&self, f: F) -> ApiResult<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Repo) -> Result<T, RepoError> + Send + 'static,
+    {
+        let inner = self.0.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut repo = inner.repo.lock().unwrap_or_else(|e| e.into_inner());
+            f(&mut repo)
+        })
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(ApiError::from)
+    }
+
+    /// Runs a read-only closure on a blocking thread, without waiting for the writer.
+    pub async fn with_read<T, F>(&self, f: F) -> ApiResult<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Repo) -> Result<T, RepoError> + Send + 'static,
+    {
+        let inner = self.0.clone();
+        tokio::task::spawn_blocking(move || inner.readers.with(f))
+            .await
+            .map_err(ApiError::internal)?
+            .map_err(ApiError::from)
+    }
+
+    /// Resolves `reference` (line or snapshot id) in `project` and returns its manifest.
+    pub async fn resolve_manifest(
+        &self,
+        who: session::Who,
+        project: String,
+        reference: String,
+    ) -> ApiResult<(Hash, Arc<Manifest>)> {
+        let inner = self.0.clone();
+        // Only the DB lookups hold the repo lock; reading and decoding the manifest
+        // from disk (slow on a USB drive, and on a cache miss) happens after it is released.
+        let (snap, found) = self
+            .with_read({
+                let inner = inner.clone();
+                move |r| {
+                    let pid = r.require(&project, who.user_id, who.role, Access::Viewer)?;
+                    let snap = r.resolve_in(pid, &reference)?;
+                    let cached = inner
+                        .manifests
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .iter()
+                        .find(|(h, _)| *h == snap)
+                        .map(|(_, m)| m.clone());
+                    if let Some(m) = cached {
+                        return Ok((snap, Err(m)));
+                    }
+                    Ok((snap, Ok(r.snapshot(&snap)?.snapshot.manifest_id)))
+                }
+            })
+            .await?;
+        let manifest_id = match found {
+            Err(cached) => return Ok((snap, cached)),
+            Ok(id) => id,
+        };
+        tokio::task::spawn_blocking(move || {
+            let bytes = inner
+                .blobs
+                .get(&manifest_id)
+                .map_err(|e| ApiError::from(RepoError::from(e)))?;
+            let manifest =
+                Arc::new(Manifest::decode(&bytes).map_err(|e| ApiError::from(RepoError::from(e)))?);
+            let mut cache = inner.manifests.lock().unwrap_or_else(|e| e.into_inner());
+            if cache.len() >= 32 {
+                cache.remove(0);
+            }
+            cache.push((snap, manifest.clone()));
+            Ok((snap, manifest))
+        })
+        .await
+        .map_err(ApiError::internal)?
+    }
+
+    pub fn blobs(&self) -> &dyn BlobStore {
+        self.0.blobs.as_ref()
+    }
+
+    pub(crate) fn node(&self) -> &crate::identity::NodeKey {
+        &self.0.node
+    }
+
+    pub(crate) fn node_name(&self) -> &str {
+        &self.0.node_name
+    }
+
+    pub(crate) fn data_root(&self) -> &std::path::Path {
+        &self.0.data_root
+    }
+
+    pub fn previews(&self) -> &PreviewService {
+        &self.0.previews
+    }
+
+    pub(crate) fn limiter(&self) -> std::sync::MutexGuard<'_, RateLimiter> {
+        self.0.limiter.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn webauthn(&self) -> &Arc<::webauthn_rs::Webauthn> {
+        &self.0.webauthn
+    }
+
+    pub(crate) fn ceremonies(&self) -> std::sync::MutexGuard<'_, webauthn::Ceremonies> {
+        self.0.ceremonies.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether a browser on this request's host can use passkeys (its host is one the relying
+    /// party was built for). Used only to decide whether to show the passkey button.
+    pub(crate) fn passkey_host_allowed(&self, headers: &HeaderMap) -> bool {
+        let Some(host) = headers
+            .get(header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .map(|h| h.split(':').next().unwrap_or(h).to_ascii_lowercase())
+        else {
+            return false;
+        };
+        self.0
+            .webauthn
+            .get_allowed_origins()
+            .iter()
+            .any(|o| o.host_str().is_some_and(|h| h.eq_ignore_ascii_case(&host)))
+    }
+}

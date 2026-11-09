@@ -1,0 +1,1019 @@
+//! `stemma sync --down`: bring a linked folder up to the latest version of its line.
+//!
+//! This is the one place the client writes into the person's working folder, so it is built
+//! to be boring and hard to get wrong:
+//!
+//! * **Only onto a clean folder.** The folder must match the version it was last synced to
+//!   exactly (same files, same bytes). Any local edit, new file or missing file means the
+//!   folder is left completely alone and the person is told why.
+//! * **Divergence changes nothing.** If the folder has unsynced work *and* the server moved on,
+//!   neither side is touched. `stemma sync` then saves the local work on its own line (the
+//!   server never overwrites a moved line), and the incoming work stays on the original line.
+//! * **Download everything first.** Every needed file is fetched into a temporary file next to
+//!   its destination and checked against its hash before the first real file is touched, so a
+//!   dropped connection or a corrupt transfer changes nothing. Those temporary files stay after
+//!   a failure: the next run reuses each finished one and carries on from where a partial one
+//!   stopped, and removes any that no longer belong to what it is fetching.
+//! * **Atomic, no-clobber commit.** Each file arrives by rename (replacing a file we have just
+//!   re-verified is still the synced one) or by hard link (which refuses to replace anything
+//!   unexpected). Nothing outside the previous synced version is ever deleted, and nothing is
+//!   removed recursively.
+//! * **Crash-safe by being idempotent.** Before the first change a small journal (in the config
+//!   directory, never in the folder) records "from version A to version B". Every file is
+//!   always in one of two states, the old content or the new content, so after a crash,
+//!   unplugged drive or Ctrl-C the same command simply finishes the job. A file that is
+//!   neither old nor new (edited meanwhile) stops the run and is never overwritten.
+
+use super::error::ClientError;
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::io::Read;
+
+mod applying;
+mod localfiles;
+mod mirror;
+mod pulling;
+mod transfer;
+pub use applying::*;
+pub use localfiles::*;
+pub use mirror::*;
+pub use pulling::*;
+pub(in crate::client) use transfer::*;
+
+/// Every temporary download ends with this.
+pub(in crate::client) const PART_SUFFIX: &str = ".stemma-part.tmp";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    pub path: String,
+    pub size: u64,
+    pub hash: String,
+    pub executable: bool,
+}
+
+/// Where file bytes come from (the server, or a fake in tests).
+pub trait Source {
+    fn open(&self, snapshot: &str, entry: &Entry) -> Result<Box<dyn Read + Send>, String>;
+
+    /// The file from byte `offset` on, or `None` if this source cannot do that.
+    fn open_from(
+        &self,
+        _snapshot: &str,
+        _entry: &Entry,
+        _offset: u64,
+    ) -> Result<Option<Box<dyn Read + Send>>, String> {
+        Ok(None)
+    }
+}
+
+#[derive(Debug)]
+pub enum DownError {
+    /// The folder or the situation is not safe to change; nothing (further) was touched.
+    Refused(String),
+    /// Something went wrong (network, disk); safe to run again.
+    Failed(String),
+    /// Test hook: stopped on purpose to simulate a crash.
+    Interrupted,
+}
+
+impl fmt::Display for DownError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DownError::Refused(m) | DownError::Failed(m) => f.write_str(m),
+            DownError::Interrupted => f.write_str("interrupted"),
+        }
+    }
+}
+
+/// A download failure, as the client reports it: refusals stay refusals; anything else is a
+/// local failure that is safe to retry.
+impl From<DownError> for ClientError {
+    fn from(e: DownError) -> Self {
+        match e {
+            DownError::Refused(m) => ClientError::Refused(m),
+            DownError::Failed(m) => ClientError::Local(m),
+            DownError::Interrupted => ClientError::Local(e.to_string()),
+        }
+    }
+}
+
+pub(in crate::client) fn failed(what: &str, e: impl fmt::Display) -> DownError {
+    DownError::Failed(format!("{what}: {e}"))
+}
+
+#[derive(Default)]
+pub struct ApplyOptions {
+    /// Stop (as if the process died) after this many files were changed. Tests only.
+    pub stop_after: Option<usize>,
+    /// Told how far fetching has got, for a progress bar.
+    pub progress: Option<std::sync::Arc<super::progress::Progress>>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Applied {
+    pub written: usize,
+    pub removed: usize,
+    pub bytes: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use super::super::progress::Progress;
+
+    use super::super::scan;
+
+    use crate::ingest::IgnoreRules;
+
+    use std::collections::BTreeMap;
+
+    use std::fs::{self};
+    use std::io::Read;
+    use std::path::{Path, PathBuf};
+
+    use std::collections::HashMap;
+    use std::io::Cursor;
+
+    struct Fake {
+        /// hash -> content
+        blobs: HashMap<String, Vec<u8>>,
+        /// Serve wrong bytes for these hashes.
+        corrupt: Vec<String>,
+    }
+    impl Source for Fake {
+        fn open(&self, _s: &str, e: &Entry) -> Result<Box<dyn Read + Send>, String> {
+            let mut data = self.blobs.get(&e.hash).cloned().ok_or("not found")?;
+            if self.corrupt.contains(&e.hash) {
+                data[0] ^= 0xff;
+            }
+            Ok(Box::new(Cursor::new(data)))
+        }
+    }
+
+    fn hash(b: &[u8]) -> String {
+        blake3::hash(b).to_hex().to_string()
+    }
+    fn entry(path: &str, data: &[u8]) -> Entry {
+        Entry {
+            path: path.into(),
+            size: data.len() as u64,
+            hash: hash(data),
+            executable: false,
+        }
+    }
+    fn fake(files: &[&[u8]]) -> Fake {
+        Fake {
+            blobs: files.iter().map(|d| (hash(d), d.to_vec())).collect(),
+            corrupt: vec![],
+        }
+    }
+    #[cfg(unix)]
+    #[test]
+    fn nothing_is_written_through_a_symlinked_folder() {
+        let outside = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join("Samples")).unwrap();
+        let err = write_path(root.path(), "Samples/kick.wav").unwrap_err();
+        assert!(matches!(err, DownError::Refused(_)), "{err}");
+        // Deeper down too, and a real folder or one not made yet is fine.
+        assert!(write_path(root.path(), "Samples/a/b.wav").is_err());
+        fs::create_dir(root.path().join("real")).unwrap();
+        assert!(write_path(root.path(), "real/kick.wav").is_ok());
+        assert!(write_path(root.path(), "later/kick.wav").is_ok());
+        // The file's own name being a link is a different matter: only the link gets replaced.
+        std::os::unix::fs::symlink("nowhere", root.path().join("loop.wav")).unwrap();
+        assert!(write_path(root.path(), "loop.wav").is_ok());
+    }
+
+    fn write(root: &Path, rel: &str, data: &[u8]) {
+        let p = root.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, data).unwrap();
+    }
+    fn local_of(root: &Path) -> BTreeMap<String, String> {
+        let sc = scan::scan(root, &IgnoreRules::default()).unwrap();
+        sc.files
+            .iter()
+            .map(|f| (f.rel.clone(), scan::hash_file(&f.abs).unwrap()))
+            .collect()
+    }
+    fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
+        fn walk(d: &Path, prefix: &str, out: &mut BTreeMap<String, Vec<u8>>) {
+            for e in fs::read_dir(d).unwrap() {
+                let e = e.unwrap();
+                let name = format!("{prefix}{}", e.file_name().to_string_lossy());
+                if e.path().is_dir() {
+                    walk(&e.path(), &format!("{name}/"), out);
+                } else {
+                    out.insert(name, fs::read(e.path()).unwrap());
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        walk(root, "", &mut out);
+        out
+    }
+    fn run(
+        root: &Path,
+        base: &[Entry],
+        target: &[Entry],
+        src: &Fake,
+        resuming: bool,
+        opts: &ApplyOptions,
+    ) -> Result<Applied, DownError> {
+        apply(
+            root,
+            &local_of(root),
+            Transition {
+                base,
+                target,
+                target_snapshot: "snap",
+                resuming,
+            },
+            src,
+            opts,
+            &mut || Ok(()),
+        )
+    }
+
+    /// Old version: a, b, sub/c.   New version: a edited, b gone, sub/c gone, d new, sub2/e new.
+    fn scenario() -> (tempfile::TempDir, Vec<Entry>, Vec<Entry>, Fake) {
+        let d = tempfile::tempdir().unwrap();
+        write(d.path(), "a.txt", b"a-old");
+        write(d.path(), "b.txt", b"b-old");
+        write(d.path(), "sub/c.txt", b"c-old");
+        let base = vec![
+            entry("a.txt", b"a-old"),
+            entry("b.txt", b"b-old"),
+            entry("sub/c.txt", b"c-old"),
+        ];
+        let target = vec![
+            entry("a.txt", b"a-new!"),
+            entry("d.txt", b"d-new"),
+            entry("sub2/e.txt", b"e-new"),
+        ];
+        let src = fake(&[b"a-new!", b"d-new", b"e-new"]);
+        (d, base, target, src)
+    }
+
+    fn expected_new() -> BTreeMap<String, Vec<u8>> {
+        [
+            ("a.txt", b"a-new!".to_vec()),
+            ("d.txt", b"d-new".to_vec()),
+            ("sub2/e.txt", b"e-new".to_vec()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect()
+    }
+
+    /// Serves files whole, or fails `broken` files after `cut` bytes, and can carry on from a byte.
+    struct Flaky {
+        blobs: BTreeMap<String, Vec<u8>>,
+        broken: std::sync::Mutex<Vec<String>>,
+        cut: usize,
+        ranged: bool,
+        opened: std::sync::Mutex<Vec<(String, u64)>>,
+    }
+
+    /// Gives `cut` bytes, then a dropped connection.
+    struct CutOff(Cursor<Vec<u8>>);
+    impl Read for CutOff {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            match self.0.read(buf)? {
+                0 => Err(std::io::Error::other("timed out")),
+                n => Ok(n),
+            }
+        }
+    }
+
+    impl Flaky {
+        fn new(files: &[&[u8]], cut: usize, ranged: bool) -> Self {
+            Self {
+                blobs: files.iter().map(|f| (hash(f), f.to_vec())).collect(),
+                broken: std::sync::Mutex::new(Vec::new()),
+                cut,
+                ranged,
+                opened: std::sync::Mutex::new(Vec::new()),
+            }
+        }
+        fn serve(&self, e: &Entry, offset: u64) -> Result<Box<dyn Read + Send>, String> {
+            self.opened.lock().unwrap().push((e.path.clone(), offset));
+            let data = self.blobs[&e.hash][offset as usize..].to_vec();
+            if self.broken.lock().unwrap().contains(&e.path) {
+                return Ok(Box::new(CutOff(Cursor::new(data[..self.cut].to_vec()))));
+            }
+            Ok(Box::new(Cursor::new(data)))
+        }
+        fn opened(&self) -> Vec<(String, u64)> {
+            self.opened.lock().unwrap().clone()
+        }
+    }
+
+    impl Source for Flaky {
+        fn open(&self, _s: &str, e: &Entry) -> Result<Box<dyn Read + Send>, String> {
+            self.serve(e, 0)
+        }
+        fn open_from(
+            &self,
+            _s: &str,
+            e: &Entry,
+            offset: u64,
+        ) -> Result<Option<Box<dyn Read + Send>>, String> {
+            if self.ranged {
+                self.serve(e, offset).map(Some)
+            } else {
+                Ok(None)
+            }
+        }
+    }
+
+    fn temp_of(root: &Path, e: &Entry) -> PathBuf {
+        temp_path(&root.join(&e.path), e)
+    }
+
+    #[test]
+    fn a_partly_downloaded_file_carries_on_from_where_it_stopped() {
+        let d = tempfile::tempdir().unwrap();
+        let data = vec![7u8; 1000];
+        let e = entry("big.wav", &data);
+        let src = Flaky::new(&[&data], 300, true);
+        src.broken.lock().unwrap().push("big.wav".into());
+        let tmp = temp_of(d.path(), &e);
+        assert!(fetch_one(&src, "s", &e, &tmp, None).is_err());
+        let kept = fs::metadata(&tmp).expect("what arrived is kept").len();
+        assert!(kept > 0 && kept < 1000, "{kept}");
+
+        src.broken.lock().unwrap().clear();
+        let progress = Progress::default();
+        fetch_one(&src, "s", &e, &tmp, Some(&progress)).unwrap();
+        assert_eq!(fs::read(&tmp).unwrap(), data);
+        assert_eq!(
+            src.opened().last().unwrap().1,
+            kept,
+            "carried on, not restarted"
+        );
+        let v = progress.view();
+        assert_eq!((v.bytes_done, v.bytes_resumed), (1000, kept));
+    }
+
+    #[test]
+    fn a_server_that_cannot_send_part_of_a_file_sends_it_whole() {
+        let d = tempfile::tempdir().unwrap();
+        let data = vec![9u8; 500];
+        let e = entry("a.wav", &data);
+        let tmp = temp_of(d.path(), &e);
+        fs::write(&tmp, &data[..200]).unwrap();
+        let src = Flaky::new(&[&data], 0, false);
+        let progress = Progress::default();
+        fetch_one(&src, "s", &e, &tmp, Some(&progress)).unwrap();
+        assert_eq!(fs::read(&tmp).unwrap(), data);
+        assert_eq!(progress.view().bytes_done, 500);
+    }
+
+    #[test]
+    fn bad_bytes_left_by_an_earlier_run_are_thrown_away_and_fetched_again() {
+        let d = tempfile::tempdir().unwrap();
+        let data = vec![5u8; 800];
+        let e = entry("a.wav", &data);
+        let tmp = temp_of(d.path(), &e);
+        fs::write(&tmp, vec![1u8; 300]).unwrap();
+        let src = Flaky::new(&[&data], 0, true);
+        fetch_one(&src, "s", &e, &tmp, None).unwrap();
+        assert_eq!(fs::read(&tmp).unwrap(), data);
+        assert_eq!(
+            src.opened(),
+            vec![("a.wav".to_owned(), 300), ("a.wav".to_owned(), 0)]
+        );
+    }
+
+    #[test]
+    fn a_timeout_keeps_every_finished_file_for_the_next_run() {
+        let d = tempfile::tempdir().unwrap();
+        let (one, two): (&[u8], &[u8]) = (b"the first file", b"the second file");
+        let target = vec![entry("a.wav", one), entry("b.wav", two)];
+        let src = Flaky::new(&[one, two], 3, true);
+        src.broken.lock().unwrap().push("b.wav".into());
+        let run = |src: &Flaky| {
+            apply(
+                d.path(),
+                &BTreeMap::new(),
+                Transition {
+                    base: &[],
+                    target: &target,
+                    target_snapshot: "s",
+                    resuming: false,
+                },
+                src,
+                &ApplyOptions::default(),
+                &mut || Ok(()),
+            )
+        };
+        assert!(run(&src).is_err());
+        assert!(!d.path().join("a.wav").exists(), "nothing real was touched");
+        assert!(
+            temp_of(d.path(), &target[0]).exists(),
+            "the finished one is kept"
+        );
+
+        src.broken.lock().unwrap().clear();
+        let before = src.opened().len();
+        run(&src).unwrap();
+        assert_eq!(fs::read(d.path().join("a.wav")).unwrap(), one);
+        assert_eq!(fs::read(d.path().join("b.wav")).unwrap(), two);
+        let again = src.opened();
+        assert!(
+            again[before..].iter().all(|(p, _)| p == "b.wav"),
+            "the finished file was not fetched again: {again:?}"
+        );
+    }
+
+    #[test]
+    fn temporary_downloads_nothing_will_use_are_cleared_and_other_files_are_not() {
+        let d = tempfile::tempdir().unwrap();
+        let e = entry("sub/a.wav", b"x");
+        fs::create_dir_all(d.path().join("sub")).unwrap();
+        let wanted = temp_of(d.path(), &e);
+        let stale = d.path().join("sub/abcdef01-0123456789ab.stemma-part.tmp");
+        let mine = d.path().join("sub/my-notes.stemma-part.tmp");
+        for f in [&wanted, &stale, &mine] {
+            fs::write(f, b"x").unwrap();
+        }
+        clear_stale_parts(d.path(), &parts_for(d.path(), [&e].into_iter()));
+        assert!(wanted.exists());
+        assert!(!stale.exists());
+        assert!(mine.exists(), "a name we did not make is left alone");
+    }
+
+    #[test]
+    fn fast_forwards_a_clean_folder_and_tidies_empty_directories() {
+        let (d, base, target, src) = scenario();
+        let r = run(
+            d.path(),
+            &base,
+            &target,
+            &src,
+            false,
+            &ApplyOptions::default(),
+        )
+        .unwrap();
+        assert_eq!((r.written, r.removed), (3, 2));
+        assert_eq!(tree(d.path()), expected_new());
+        assert!(!d.path().join("sub").exists(), "emptied folder is removed");
+        // No temporary files are left behind.
+        assert!(tree(d.path()).keys().all(|k| !k.contains("stemma-part")));
+    }
+
+    #[test]
+    fn progress_counts_every_file_and_byte_that_is_fetched() {
+        let (d, base, target, src) = scenario();
+        let progress = std::sync::Arc::new(Progress::default());
+        let opts = ApplyOptions {
+            progress: Some(progress.clone()),
+            ..Default::default()
+        };
+        run(d.path(), &base, &target, &src, false, &opts).unwrap();
+        let v = progress.view();
+        // Three files are fetched: a.txt (6 bytes), d.txt (5) and sub2/e.txt (5).
+        assert_eq!((v.files_total, v.files_done), (3, 3));
+        assert_eq!((v.bytes_total, v.bytes_done), (16, 16));
+    }
+
+    #[test]
+    fn a_failed_download_is_not_counted_twice_when_it_is_retried() {
+        let (d, base, target, mut src) = scenario();
+        // The first copy of a.txt is corrupt on every attempt, so the run fails; what each
+        // attempt counted must have been taken back, never left over the file's size.
+        src.corrupt.push(hash(b"a-new!"));
+        let progress = std::sync::Arc::new(Progress::default());
+        let opts = ApplyOptions {
+            progress: Some(progress.clone()),
+            ..Default::default()
+        };
+        assert!(run(d.path(), &base, &target, &src, false, &opts).is_err());
+        let v = progress.view();
+        assert!(v.bytes_done <= v.bytes_total, "{v:?}");
+    }
+
+    #[test]
+    fn a_folder_with_local_changes_is_left_completely_alone() {
+        for change in ["edit", "add", "delete"] {
+            let (d, base, target, src) = scenario();
+            match change {
+                "edit" => write(d.path(), "b.txt", b"my edit"),
+                "add" => write(d.path(), "mine.wav", b"unsynced take"),
+                _ => fs::remove_file(d.path().join("a.txt")).unwrap(),
+            }
+            let before = tree(d.path());
+            let e = run(
+                d.path(),
+                &base,
+                &target,
+                &src,
+                false,
+                &ApplyOptions::default(),
+            )
+            .unwrap_err();
+            assert!(matches!(e, DownError::Refused(_)), "{change}: {e}");
+            assert!(e.to_string().contains("stemma sync"), "{e}");
+            assert_eq!(tree(d.path()), before, "{change}: folder untouched");
+        }
+    }
+
+    #[test]
+    fn something_unseen_where_a_new_file_goes_is_never_overwritten() {
+        let (d, base, target, src) = scenario();
+        // An empty folder is invisible to the scan (only files are recorded), so only a look at
+        // the disk notices it is in the way of the new d.txt.
+        fs::create_dir(d.path().join("d.txt")).unwrap();
+        let e = run(
+            d.path(),
+            &base,
+            &target,
+            &src,
+            false,
+            &ApplyOptions::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(e, DownError::Refused(_)), "{e}");
+        assert!(e.to_string().contains("d.txt"), "{e}");
+        assert_eq!(
+            fs::read(d.path().join("a.txt")).unwrap(),
+            b"a-old",
+            "nothing changed"
+        );
+    }
+
+    #[test]
+    fn a_corrupt_download_changes_nothing() {
+        let (d, base, target, mut src) = scenario();
+        src.corrupt.push(hash(b"d-new"));
+        let before = tree(d.path());
+        let e = run(
+            d.path(),
+            &base,
+            &target,
+            &src,
+            false,
+            &ApplyOptions::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(e, DownError::Failed(_)), "{e}");
+        assert!(e.to_string().contains("did not match"), "{e}");
+        let real = |t: BTreeMap<String, Vec<u8>>| -> BTreeMap<String, Vec<u8>> {
+            t.into_iter()
+                .filter(|(k, _)| !k.ends_with(PART_SUFFIX))
+                .collect()
+        };
+        assert_eq!(real(tree(d.path())), before, "no real file changed");
+        // Bad bytes are not kept to carry on from. (A finished, checked file before it may be.)
+        for (name, bytes) in tree(d.path()) {
+            if name.ends_with(PART_SUFFIX) {
+                assert!(
+                    target.iter().any(|e| e.hash == hash(&bytes)),
+                    "{name} holds bytes that do not match any wanted file"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_crash_midway_is_finished_by_running_again() {
+        for stop in 1..=4 {
+            let (d, base, target, src) = scenario();
+            let r = run(
+                d.path(),
+                &base,
+                &target,
+                &src,
+                false,
+                &ApplyOptions {
+                    stop_after: Some(stop),
+                    ..Default::default()
+                },
+            );
+            assert!(matches!(r, Err(DownError::Interrupted)), "stop {stop}");
+            // Whatever state it died in, every file is old or new, never torn.
+            for (p, data) in tree(d.path()) {
+                if p.contains("stemma-part") {
+                    continue;
+                }
+                let ok = [
+                    &b"a-old"[..],
+                    b"a-new!",
+                    b"b-old",
+                    b"c-old",
+                    b"d-new",
+                    b"e-new",
+                ]
+                .contains(&data.as_slice());
+                assert!(ok, "stop {stop}: {p} is torn: {data:?}");
+            }
+            // Without the journal's say-so a half-applied folder is not "clean"...
+            let e = run(
+                d.path(),
+                &base,
+                &target,
+                &src,
+                false,
+                &ApplyOptions::default(),
+            )
+            .unwrap_err();
+            assert!(matches!(e, DownError::Refused(_)), "stop {stop}: {e}");
+            // ...but resuming finishes the same job.
+            let r = run(
+                d.path(),
+                &base,
+                &target,
+                &src,
+                true,
+                &ApplyOptions::default(),
+            )
+            .unwrap();
+            assert!(r.written + r.removed <= 5);
+            assert_eq!(tree(d.path()), expected_new(), "stop {stop}");
+        }
+    }
+
+    #[test]
+    fn a_local_edit_during_the_apply_is_never_overwritten() {
+        let (d, base, target, src) = scenario();
+        let root = d.path().to_path_buf();
+        // The person edits b.txt after the downloads are verified but before they are applied.
+        // a.txt (earlier in order) is replaced; deleting b.txt is then refused.
+        let r = apply(
+            &root,
+            &local_of(&root),
+            Transition {
+                base: &base,
+                target: &target,
+                target_snapshot: "snap",
+                resuming: false,
+            },
+            &src,
+            &ApplyOptions::default(),
+            &mut || {
+                fs::write(root.join("b.txt"), b"edited while syncing").unwrap();
+                Ok(())
+            },
+        );
+        let e = r.unwrap_err();
+        assert!(matches!(e, DownError::Refused(_)), "{e}");
+        assert!(e.to_string().contains("b.txt"), "{e}");
+        assert_eq!(
+            fs::read(root.join("b.txt")).unwrap(),
+            b"edited while syncing"
+        );
+        assert_eq!(
+            fs::read(root.join("sub/c.txt")).unwrap(),
+            b"c-old",
+            "stopped there"
+        );
+        // Running again (resuming) still refuses and still keeps the edit.
+        let e = run(&root, &base, &target, &src, true, &ApplyOptions::default()).unwrap_err();
+        assert!(matches!(e, DownError::Refused(_)), "{e}");
+        assert_eq!(
+            fs::read(root.join("b.txt")).unwrap(),
+            b"edited while syncing"
+        );
+    }
+
+    #[test]
+    fn a_file_replaced_during_the_apply_is_never_overwritten() {
+        let (d, base, target, src) = scenario();
+        let root = d.path().to_path_buf();
+        let e = apply(
+            &root,
+            &local_of(&root),
+            Transition {
+                base: &base,
+                target: &target,
+                target_snapshot: "snap",
+                resuming: false,
+            },
+            &src,
+            &ApplyOptions::default(),
+            &mut || {
+                fs::write(root.join("a.txt"), b"my newer a").unwrap();
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(e, DownError::Refused(_)), "{e}");
+        assert_eq!(fs::read(root.join("a.txt")).unwrap(), b"my newer a");
+        assert_eq!(fs::read(root.join("b.txt")).unwrap(), b"b-old");
+    }
+
+    #[test]
+    fn a_first_download_into_an_empty_folder_works_and_empty_means_empty() {
+        let d = tempfile::tempdir().unwrap();
+        let target = vec![entry("x/y.txt", b"hi"), entry("z.txt", b"yo")];
+        let src = fake(&[b"hi", b"yo"]);
+        let r = run(
+            d.path(),
+            &[],
+            &target,
+            &src,
+            false,
+            &ApplyOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(r.written, 2);
+        // A non-empty folder that was never synced is not clean.
+        let d2 = tempfile::tempdir().unwrap();
+        write(d2.path(), "mine.txt", b"mine");
+        let e = run(
+            d2.path(),
+            &[],
+            &target,
+            &src,
+            false,
+            &ApplyOptions::default(),
+        )
+        .unwrap_err();
+        assert!(matches!(e, DownError::Refused(_)));
+    }
+
+    #[test]
+    fn executable_bit_is_restored() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let d = tempfile::tempdir().unwrap();
+            let mut e = entry("run.sh", b"#!/bin/sh");
+            e.executable = true;
+            let src = fake(&[b"#!/bin/sh"]);
+            run(d.path(), &[], &[e], &src, false, &ApplyOptions::default()).unwrap();
+            let mode = fs::metadata(d.path().join("run.sh"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o111, 0o111);
+        }
+    }
+
+    #[test]
+    fn leftover_temp_files_are_invisible_to_a_sync_scan() {
+        let d = tempfile::tempdir().unwrap();
+        let e = entry("a.txt", b"x");
+        let tmp = temp_path(&d.path().join("a.txt"), &e);
+        fs::write(&tmp, b"partial").unwrap();
+        assert!(local_of(d.path()).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod mirror_tests {
+    use super::*;
+
+    use super::super::scan;
+
+    use crate::ingest::IgnoreRules;
+
+    use std::collections::BTreeMap;
+
+    use std::fs::{self};
+    use std::io::Read;
+    use std::path::Path;
+
+    use std::collections::HashMap;
+    use std::io::Cursor;
+
+    struct Fake {
+        blobs: HashMap<String, Vec<u8>>,
+        corrupt: Vec<String>,
+    }
+    impl Source for Fake {
+        fn open(&self, _s: &str, e: &Entry) -> Result<Box<dyn Read + Send>, String> {
+            let mut data = self.blobs.get(&e.hash).cloned().ok_or("not found")?;
+            if self.corrupt.contains(&e.hash) {
+                data[0] ^= 0xff;
+            }
+            Ok(Box::new(Cursor::new(data)))
+        }
+    }
+    fn hash(b: &[u8]) -> String {
+        blake3::hash(b).to_hex().to_string()
+    }
+    fn entry(path: &str, data: &[u8]) -> Entry {
+        Entry {
+            path: path.into(),
+            size: data.len() as u64,
+            hash: hash(data),
+            executable: false,
+        }
+    }
+    fn fake(files: &[&[u8]]) -> Fake {
+        Fake {
+            blobs: files.iter().map(|d| (hash(d), d.to_vec())).collect(),
+            corrupt: vec![],
+        }
+    }
+    fn write(root: &Path, rel: &str, data: &[u8]) {
+        let p = root.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, data).unwrap();
+    }
+    fn local_of(root: &Path) -> BTreeMap<String, String> {
+        let sc = scan::scan(root, &IgnoreRules::default()).unwrap();
+        sc.files
+            .iter()
+            .map(|f| (f.rel.clone(), scan::hash_file(&f.abs).unwrap()))
+            .collect()
+    }
+    fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
+        local_of(root)
+            .keys()
+            .map(|k| (k.clone(), fs::read(root.join(k)).unwrap()))
+            .collect()
+    }
+    fn trash_files(root: &Path) -> BTreeMap<String, Vec<u8>> {
+        fn walk(d: &Path, prefix: &str, out: &mut BTreeMap<String, Vec<u8>>) {
+            for e in fs::read_dir(d).into_iter().flatten().flatten() {
+                let name = format!("{prefix}{}", e.file_name().to_string_lossy());
+                if e.path().is_dir() {
+                    walk(&e.path(), &format!("{name}/"), out);
+                } else {
+                    out.insert(name, fs::read(e.path()).unwrap());
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        // Skip the timestamp folder level so tests can ask for plain relative paths.
+        for stamp in fs::read_dir(root.join(TRASH_DIR))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            walk(&stamp.path(), "", &mut out);
+        }
+        out
+    }
+
+    /// The server's version: a.txt, dir/b.txt, c.txt.
+    fn target() -> Vec<Entry> {
+        vec![
+            entry("a.txt", b"A"),
+            entry("c.txt", b"C"),
+            entry("dir/b.txt", b"B"),
+        ]
+    }
+
+    fn run(
+        root: &Path,
+        synced: &BTreeMap<String, String>,
+        src: &Fake,
+        opts: &ApplyOptions,
+    ) -> Result<(MirrorPlan, Mirrored), DownError> {
+        let local = local_of(root);
+        let plan = plan_mirror(&local, synced, &target());
+        let trash = root.join(TRASH_DIR).join("t1");
+        let done = mirror_apply(root, &local, &plan, "snap", src, &trash, opts)?;
+        Ok((plan, done))
+    }
+
+    #[test]
+    fn a_hard_pull_makes_the_folder_identical_and_trashes_what_it_replaces() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        write(root, "a.txt", b"A"); // already right
+        write(root, "c.txt", b"C-edited locally"); // differs
+        write(root, "extra/new.wav", b"never synced"); // not on the server
+        write(root, "old.txt", b"was synced once"); // not on the server
+                                                    // b.txt is missing locally.
+        let synced: BTreeMap<String, String> = [
+            ("a.txt".to_owned(), hash(b"A")),
+            ("c.txt".to_owned(), hash(b"C")),
+            ("old.txt".to_owned(), hash(b"was synced once")),
+        ]
+        .into();
+
+        let (plan, done) = run(
+            root,
+            &synced,
+            &fake(&[b"A", b"B", b"C"]),
+            &ApplyOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(plan.new_files.len(), 1);
+        assert_eq!(plan.overwrites.len(), 1);
+        assert_eq!(plan.extras, ["extra/new.wav", "old.txt"]);
+        // The edited file and the never-synced file are flagged; the once-synced one is not.
+        assert_eq!(plan.unsynced, ["c.txt", "extra/new.wav"]);
+        assert_eq!((done.written, done.trashed), (2, 3));
+
+        let expect: BTreeMap<String, Vec<u8>> = [
+            ("a.txt", b"A".to_vec()),
+            ("c.txt", b"C".to_vec()),
+            ("dir/b.txt", b"B".to_vec()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect();
+        assert_eq!(
+            tree(root),
+            expect,
+            "the folder now matches the version exactly"
+        );
+        // Nothing was deleted: every replaced or removed file is in the trash, byte for byte.
+        let trash = trash_files(root);
+        assert_eq!(trash["c.txt"], b"C-edited locally");
+        assert_eq!(trash["extra/new.wav"], b"never synced");
+        assert_eq!(trash["old.txt"], b"was synced once");
+        assert!(!root.join("extra").exists(), "the emptied folder is pruned");
+        // The trash is invisible to the next scan, so it is never synced or re-trashed.
+        assert!(local_of(root).keys().all(|k| !k.starts_with(TRASH_DIR)));
+        let again = plan_mirror(&local_of(root), &BTreeMap::new(), &target());
+        assert!(again.is_empty());
+    }
+
+    #[test]
+    fn a_corrupt_download_changes_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        write(root, "c.txt", b"mine");
+        write(root, "extra.txt", b"mine too");
+        let mut src = fake(&[b"A", b"B", b"C"]);
+        src.corrupt.push(hash(b"B"));
+        let before = tree(root);
+        let r = run(root, &BTreeMap::new(), &src, &ApplyOptions::default());
+        assert!(matches!(r, Err(DownError::Failed(_))));
+        let real: BTreeMap<_, _> = tree(root)
+            .into_iter()
+            .filter(|(k, _)| !k.ends_with(PART_SUFFIX))
+            .collect();
+        assert_eq!(real, before, "nothing touched");
+        assert!(!root.join(TRASH_DIR).exists());
+        // The corrupt file's bytes are not kept; the good one fetched before it is, for next time.
+        let good = hash(b"B");
+        assert!(
+            tree(root)
+                .iter()
+                .filter(|(k, _)| k.ends_with(PART_SUFFIX))
+                .all(|(_, b)| hash(b) != good && !b.is_empty()),
+            "a temp file holds the corrupt download"
+        );
+    }
+
+    #[test]
+    fn a_file_edited_after_the_scan_is_left_alone() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        write(root, "extra.txt", b"as scanned");
+        write(root, "c.txt", b"as scanned too");
+        let local = local_of(root);
+        let plan = plan_mirror(&local, &BTreeMap::new(), &target());
+        // Edited between the scan and the apply.
+        write(root, "extra.txt", b"edited just now");
+        let r = mirror_apply(
+            root,
+            &local,
+            &plan,
+            "snap",
+            &fake(&[b"A", b"B", b"C"]),
+            &root.join(TRASH_DIR).join("t1"),
+            &ApplyOptions::default(),
+        );
+        assert!(matches!(r, Err(DownError::Refused(_))), "{r:?}");
+        assert_eq!(
+            fs::read(root.join("extra.txt")).unwrap(),
+            b"edited just now"
+        );
+    }
+
+    #[test]
+    fn an_interrupted_hard_pull_finishes_when_run_again() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        write(root, "c.txt", b"mine");
+        write(root, "extra.txt", b"extra");
+        let src = fake(&[b"A", b"B", b"C"]);
+        let r = run(
+            root,
+            &BTreeMap::new(),
+            &src,
+            &ApplyOptions {
+                stop_after: Some(2),
+                ..Default::default()
+            },
+        );
+        assert!(matches!(r, Err(DownError::Interrupted)));
+        // Run again from whatever state it was left in.
+        run(root, &BTreeMap::new(), &src, &ApplyOptions::default()).unwrap();
+        let t = tree(root);
+        assert_eq!(t.len(), 3);
+        assert_eq!(t["c.txt"], b"C");
+        let trash = trash_files(root);
+        assert_eq!(trash["c.txt"], b"mine");
+        assert_eq!(trash["extra.txt"], b"extra");
+    }
+
+    #[test]
+    fn utc_stamp_formats_known_instants() {
+        assert_eq!(utc_stamp(0), "19700101-000000");
+        assert_eq!(utc_stamp(951_782_400 + 3_661), "20000229-010101");
+        assert_eq!(utc_stamp(1_762_128_000), "20251103-000000");
+        assert_eq!(utc_stamp(1_762_129_000), "20251103-001640");
+    }
+}

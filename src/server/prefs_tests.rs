@@ -1,9 +1,10 @@
 //! Interface preferences over HTTP: per user, validated, CSRF-protected, and applied by
 //! `/theme.js` before the page paints.
 
+use super::auth;
 use super::tests::*;
-use super::{auth, Router};
 use axum::http::{Method, StatusCode};
+use axum::Router;
 use serde_json::json;
 
 const OTHER: &str = "bo";

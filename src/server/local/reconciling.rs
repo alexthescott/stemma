@@ -1,0 +1,181 @@
+//! Settling a folder that has diverged from its node.
+
+use super::super::error::ApiError;
+use super::{blocking, find_link, with_link, LocalState};
+use crate::client::flow;
+use crate::client::links::Link;
+use crate::client::reconcile::Choice;
+use crate::client::sync;
+use crate::net::error::ClientError;
+use axum::extract::Extension;
+use axum::Json;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+#[derive(Deserialize)]
+pub(super) struct ChoicesBody {
+    dir: String,
+    #[serde(default)]
+    choices: BTreeMap<String, String>,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    yes: bool,
+}
+
+pub(super) fn parse_choices(
+    raw: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, Choice>, ApiError> {
+    raw.iter()
+        .map(|(path, what)| {
+            flow::parse_choice(&format!("{path}={what}")).map_err(ApiError::bad_request)
+        })
+        .collect()
+}
+
+/// Brings changes into a folder: a preview unless `yes`. `op` is `flow::apply` or `flow::reapply`.
+type Reconcile = fn(
+    &mut Link,
+    &Path,
+    &BTreeMap<String, Choice>,
+    &str,
+    bool,
+) -> Result<flow::ApplyReport, ClientError>;
+
+async fn reconcile(st: LocalState, b: ChoicesBody, op: Reconcile) -> Result<Json<Value>, ApiError> {
+    let choices = parse_choices(&b.choices)?;
+    let label = b.label.unwrap_or_else(|| "theirs".to_owned());
+    let v = blocking(move || {
+        let r = with_link(st.cfg(), &b.dir, |l| {
+            op(l, st.cfg(), &choices, &label, b.yes)
+        })?;
+        if b.yes {
+            st.refresh();
+        }
+        Ok(r.to_json())
+    })
+    .await?;
+    Ok(Json(v))
+}
+
+pub(super) async fn post_apply(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<ChoicesBody>,
+) -> Result<Json<Value>, ApiError> {
+    reconcile(st, b, flow::apply).await
+}
+
+pub(super) async fn post_reapply(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<ChoicesBody>,
+) -> Result<Json<Value>, ApiError> {
+    reconcile(st, b, |l, cfg, choices, _label, yes| {
+        flow::reapply(l, cfg, choices, yes)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub(super) struct DirBody {
+    pub(super) dir: String,
+}
+
+pub(super) async fn post_stash(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<DirBody>,
+) -> Result<Json<Value>, ApiError> {
+    let v = blocking(move || {
+        let rec = with_link(st.cfg(), &b.dir, |l| flow::stash_update(l, st.cfg()))?;
+        st.refresh();
+        Ok(json!({ "stashed": rec.files.len() + rec.removed.len() }))
+    })
+    .await?;
+    Ok(Json(v))
+}
+
+pub(super) async fn post_discard_stash(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<DirBody>,
+) -> Result<Json<Value>, ApiError> {
+    let v = blocking(move || {
+        let link = find_link(st.cfg(), &b.dir)?;
+        flow::discard_stash(&link, st.cfg());
+        st.refresh();
+        Ok(json!({ "discarded": true }))
+    })
+    .await?;
+    Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+pub(super) struct TakeTheirsBody {
+    dir: String,
+    /// Push this folder's changes to the node first (the default).
+    #[serde(default = "yes")]
+    push_first: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+pub(super) async fn post_take_theirs(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<TakeTheirsBody>,
+) -> Result<Json<Value>, ApiError> {
+    let v = blocking(move || {
+        let r = with_link(st.cfg(), &b.dir, |l| {
+            flow::take_theirs(l, st.cfg(), b.push_first)
+        })?;
+        st.refresh();
+        Ok(json!({
+            "snapshot": r.snapshot,
+            "kept": r.trash.map(|p| p.display().to_string()),
+        }))
+    })
+    .await?;
+    Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+pub(super) struct PushBody {
+    dir: String,
+    /// Go ahead even if this would remove most of the files (the person has been asked).
+    #[serde(default)]
+    force: bool,
+}
+
+pub(super) async fn post_push(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<PushBody>,
+) -> Result<Json<Value>, ApiError> {
+    let v = blocking(move || {
+        let r = with_link(st.cfg(), &b.dir, |l| {
+            sync::sync_once(
+                l,
+                st.cfg(),
+                &sync::Options {
+                    quiet: true,
+                    force: b.force,
+                    progress: None,
+                },
+            )
+        })?;
+        st.refresh();
+        Ok(json!({
+            "snapshot": r.snapshot,
+            "line": r.line,
+            "branched": r.branched,
+            "up_to_date": r.up_to_date,
+            "added": r.added,
+            "modified": r.modified,
+            "removed": r.removed,
+            "uploaded_bytes": r.uploaded_bytes,
+            "warnings": r.warnings,
+        }))
+    })
+    .await?;
+    Ok(Json(v))
+}

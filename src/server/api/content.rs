@@ -1,0 +1,372 @@
+//! What a version holds: its file tree, downloads, zips and previews.
+
+use super::super::error::{ApiError, ApiResult};
+use super::super::files::{self, FileMeta};
+use super::super::session::Session;
+use super::super::AppState;
+use super::{hex, DEFAULT_REF};
+use crate::model::Manifest;
+use axum::body::{Body, Bytes};
+use axum::extract::{Path, Query, State};
+use axum::http::{header, HeaderMap, HeaderValue};
+use axum::response::Response;
+use axum::{Extension, Json};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::io::{self, Write};
+use std::sync::Arc;
+use tokio::sync::mpsc;
+use tokio_stream::wrappers::ReceiverStream;
+
+#[derive(Deserialize)]
+pub struct RefQuery {
+    #[serde(rename = "ref")]
+    reference: Option<String>,
+}
+
+impl RefQuery {
+    fn reference(&self) -> String {
+        self.reference
+            .clone()
+            .unwrap_or_else(|| DEFAULT_REF.to_owned())
+    }
+}
+
+pub async fn tree(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+    Query(q): Query<RefQuery>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let (snap, manifest) = state
+        .resolve_manifest(sess.who(), project, q.reference())
+        .await?;
+    // A version never changes, so its listing is identified by the version alone. Access was
+    // checked by `resolve_manifest`, so answering "unchanged" here reveals nothing new. A big
+    // tree is megabytes of JSON; a reload or a return to the page now costs a header.
+    let etag = format!("tree-{}", hex(&snap));
+    if files::client_has(&headers, &format!("\"{etag}\"")) {
+        let mut res = files::not_modified(&etag);
+        res.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-cache"),
+        );
+        return Ok(res);
+    }
+    let entries: Vec<Value> = manifest
+        .entries()
+        .iter()
+        .map(|e| {
+            json!({
+                "path": e.path, "size": e.size, "executable": e.executable,
+                "file_hash": hex(&e.file_hash), "kind": files::classify(&e.path).1.as_str(),
+            })
+        })
+        .collect();
+    use axum::response::IntoResponse;
+    let mut res =
+        Json(json!({ "snapshot": hex(&snap), "entries": entries, "dirs": manifest.dirs() }))
+            .into_response();
+    let h = res.headers_mut();
+    if let Ok(v) = HeaderValue::from_str(&format!("\"{etag}\"")) {
+        h.insert(header::ETAG, v);
+    }
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-cache"),
+    );
+    Ok(res)
+}
+
+#[derive(Deserialize)]
+pub struct FileQuery {
+    #[serde(rename = "ref")]
+    reference: Option<String>,
+    path: String,
+    download: Option<String>,
+}
+
+pub fn find_entry<'a>(
+    manifest: &'a Manifest,
+    path: &str,
+) -> ApiResult<&'a crate::model::ManifestEntry> {
+    let find = |p: &str| {
+        manifest
+            .entries()
+            .binary_search_by(|e| e.path.as_str().cmp(p))
+            .map(|i| &manifest.entries()[i])
+            .ok()
+    };
+    // Paths are stored NFC; a client (macOS tools, hand-typed URLs) may send NFD.
+    find(path)
+        .or_else(|| find(&crate::ingest::nfc(path)))
+        .ok_or_else(|| ApiError::not_found("no such file in this version"))
+}
+
+pub async fn file(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+    Query(q): Query<FileQuery>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let reference = q
+        .reference
+        .clone()
+        .unwrap_or_else(|| DEFAULT_REF.to_owned());
+    let (_, manifest) = state
+        .resolve_manifest(sess.who(), project, reference)
+        .await?;
+    let entry = find_entry(&manifest, &q.path)?;
+    let (mime, _, inline_ok) = files::classify(&q.path);
+    let disposition = if inline_ok && q.download.is_none() {
+        files::Disposition::Inline
+    } else {
+        files::Disposition::Attachment
+    };
+    let etag = hex(&entry.file_hash);
+    // The ETag is the content hash: skip the per-chunk stat when the client already has it.
+    if files::client_has(&headers, &format!("\"{etag}\"")) {
+        return Ok(files::not_modified(&etag));
+    }
+    let source = files::chunk_source(&state, &entry.chunks, entry.size).await?;
+    let meta = FileMeta {
+        content_type: mime.to_owned(),
+        disposition: files::content_disposition(disposition, &q.path),
+        etag,
+    };
+    Ok(files::respond(&state, &headers, source, entry.size, meta))
+}
+
+/// Forwards `Write` calls into an async channel so a blocking producer can feed a response body.
+struct ChannelWriter {
+    tx: mpsc::Sender<io::Result<Bytes>>,
+    buf: Vec<u8>,
+}
+
+impl Write for ChannelWriter {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        self.buf.extend_from_slice(data);
+        if self.buf.len() >= 256 * 1024 {
+            self.flush()?;
+        }
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.buf.is_empty() {
+            return Ok(());
+        }
+        let chunk = Bytes::from(std::mem::take(&mut self.buf));
+        self.tx
+            .blocking_send(Ok(chunk))
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "client disconnected"))
+    }
+}
+
+pub async fn zip(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+    Query(q): Query<RefQuery>,
+) -> ApiResult<Response> {
+    let (snap, manifest) = state
+        .resolve_manifest(sess.who(), project.clone(), q.reference())
+        .await?;
+    let Some(permit) = state.try_stream_slot() else {
+        return Err(ApiError::busy());
+    };
+    let (tx, rx) = mpsc::channel::<io::Result<Bytes>>(4);
+    let producer = state.clone();
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let result = write_zip(
+            &producer,
+            &manifest,
+            ChannelWriter {
+                tx: tx.clone(),
+                buf: Vec::new(),
+            },
+        );
+        if let Err(e) = result {
+            let _ = tx.blocking_send(Err(e));
+        }
+    });
+    let name = format!(
+        "{}-{}.zip",
+        project.replace(['/', '"', '\\'], "_"),
+        &hex(&snap)[..8]
+    );
+    let mut res = Response::new(Body::from_stream(ReceiverStream::new(rx)));
+    let h = res.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/zip"),
+    );
+    if let Ok(v) = HeaderValue::from_str(&files::content_disposition(
+        files::Disposition::Attachment,
+        &name,
+    )) {
+        h.insert(header::CONTENT_DISPOSITION, v);
+    }
+    Ok(res)
+}
+
+fn write_zip(state: &AppState, manifest: &Arc<Manifest>, out: ChannelWriter) -> io::Result<()> {
+    use zip::write::SimpleFileOptions;
+    use zip::{CompressionMethod, ZipWriter};
+    let mut zw = ZipWriter::new_stream(out);
+    for dir in manifest.dirs() {
+        zw.add_directory(format!("{dir}/"), SimpleFileOptions::default())
+            .map_err(io::Error::other)?;
+    }
+    for e in manifest.entries() {
+        // Belt and braces: ingest, upload and pull all validate paths, but an archive entry name
+        // is what a user's unzipper trusts, so never write one that could escape its folder.
+        if e.path.contains('\\')
+            || e.path.contains(':')
+            || e.path.split('/').any(|c| c == ".." || c.is_empty())
+            || e.path.starts_with('/')
+        {
+            return Err(io::Error::other(format!(
+                "unsafe path in manifest: {:?}",
+                e.path
+            )));
+        }
+        // Media is already compressed; storing keeps this fast and streamable.
+        let opts = SimpleFileOptions::default()
+            .compression_method(CompressionMethod::Stored)
+            .large_file(e.size >= u64::from(u32::MAX))
+            .unix_permissions(if e.executable { 0o755 } else { 0o644 });
+        zw.start_file(e.path.as_str(), opts)
+            .map_err(io::Error::other)?;
+        crate::store::write_file(state.blobs(), &e.chunks, &mut zw)
+            .map_err(|e| io::Error::other(e.to_string()))?;
+    }
+    let mut out = zw.finish().map_err(io::Error::other)?.into_inner();
+    out.flush()
+}
+
+#[derive(Deserialize)]
+pub struct PreviewQuery {
+    #[serde(rename = "ref")]
+    reference: Option<String>,
+    path: String,
+    kind: String,
+    /// User-initiated retry of a failed preview.
+    retry: Option<String>,
+}
+
+fn status_reply(code: axum::http::StatusCode, status: &str) -> Response {
+    use axum::response::IntoResponse;
+    (code, Json(json!({ "status": status }))).into_response()
+}
+
+/// 200 = ready (the data), 202 = being generated (poll), 424 = generation failed
+/// (not retried automatically), 404 = this server can't make that preview.
+pub async fn preview(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+    Query(q): Query<PreviewQuery>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    use axum::http::StatusCode;
+    let class = crate::preview::class_of(&q.kind)
+        .ok_or_else(|| ApiError::bad_request("unknown preview kind"))?;
+    let reference = q
+        .reference
+        .clone()
+        .unwrap_or_else(|| DEFAULT_REF.to_owned());
+    let (_, manifest) = state
+        .resolve_manifest(sess.who(), project, reference)
+        .await?;
+    let entry = find_entry(&manifest, &q.path)?;
+    let ext = files::extension(&q.path);
+    if !state.previews().supports(&q.kind, &ext) {
+        return Ok(status_reply(StatusCode::NOT_FOUND, "unsupported"));
+    }
+
+    // A retry changes state (it clears a failure and queues work), so it must not be triggerable
+    // from another site by a link or an image: browsers label such requests, and those are served
+    // as an ordinary lookup instead.
+    let cross_site = headers
+        .get("sec-fetch-site")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.eq_ignore_ascii_case("cross-site"));
+    let retry = q.retry.is_some() && !cross_site;
+    let (content, kind) = (entry.file_hash, q.kind.clone());
+    // Same trick as `file`: the validator is `<content hash>-<kind>`, so a client
+    // that already holds this preview needs no DB lookup to be told it is current.
+    // (A forced retry must still reach the lookup below.)
+    let preview_etag = format!("{}-{kind}", hex(&content));
+    if !retry && files::client_has(&headers, &format!("\"{preview_etag}\"")) {
+        return Ok(files::not_modified(&preview_etag));
+    }
+    let mut recorded = state
+        .with_read({
+            let kind = kind.clone();
+            move |r| r.preview_get(&content, &kind)
+        })
+        .await?;
+    if recorded.as_ref().is_some_and(|(s, _)| s == "failed") && retry {
+        let kind = kind.clone();
+        state
+            .with_repo(move |r| r.preview_clear(&content, &kind))
+            .await?;
+        recorded = None;
+    }
+    match recorded {
+        Some((status, Some(rel))) if status == "ok" => {
+            let previews = state.previews().clone();
+            let cached = rel.clone();
+            // Off the async threads: this is a disk that may be a slow USB drive.
+            let found = tokio::task::spawn_blocking(move || {
+                previews
+                    .resolve(&cached)
+                    .map(|path| std::fs::metadata(&path).map(|m| (path, m.len())))
+                    .transpose()
+            })
+            .await
+            .map_err(ApiError::internal)?
+            .map_err(ApiError::internal)?;
+            if let Some((path, size)) = found {
+                let meta = FileMeta {
+                    content_type: crate::preview::content_type_for(&rel).to_owned(),
+                    disposition: files::content_disposition(
+                        files::Disposition::Inline,
+                        &format!("{kind}.{}", rel.rsplit('.').next().unwrap_or("bin")),
+                    ),
+                    etag: format!("{}-{kind}", hex(&content)),
+                };
+                return Ok(files::respond(
+                    &state,
+                    &headers,
+                    files::Source::File(path),
+                    size,
+                    meta,
+                ));
+            }
+            // The cache file was deleted (it is disposable); fall through and regenerate.
+        }
+        Some((status, _)) if status == "failed" => {
+            return Ok(status_reply(StatusCode::FAILED_DEPENDENCY, "failed"))
+        }
+        _ => {}
+    }
+
+    // Switched off in settings: what is cached is still served (above), nothing new is made.
+    if !state.previews().allows(&kind) {
+        return Ok(status_reply(StatusCode::NOT_FOUND, "disabled"));
+    }
+    // Make sure the data is local before queueing (a missing chunk answers 503 here).
+    files::chunk_source(&state, &entry.chunks, entry.size).await?;
+    state.previews().enqueue(crate::preview::Job {
+        content,
+        class,
+        ext,
+        chunks: entry.chunks.clone(),
+    });
+    Ok(status_reply(StatusCode::ACCEPTED, "pending"))
+}
