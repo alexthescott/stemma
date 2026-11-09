@@ -7,6 +7,10 @@ use std::time::Duration;
 
 pub struct Http {
     agent: ureq::Agent,
+    /// For streamed downloads: a read that gets nothing for a while is a dead connection, and
+    /// failing it lets the download try again. Kept apart from `agent`, because the server can
+    /// stay quiet for minutes after an upload while it hashes what arrived.
+    stream: ureq::Agent,
     base: String,
     token: Option<String>,
 }
@@ -46,19 +50,33 @@ impl Reply {
     }
 }
 
+fn build_agent(per_read: Option<Duration>) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_recv_response(Some(Duration::from_secs(30 * 60)))
+        .timeout_per_call(per_read)
+        .user_agent(format!("stemma/{}", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into()
+}
+
 impl Http {
     pub fn new(server: &ServerUrl, token: Option<String>) -> Self {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            // No overall cap: a multi-GB file takes as long as it takes. The server answering a
-            // finished upload can itself take minutes (it hashes and stores the whole file).
-            .timeout_connect(Some(Duration::from_secs(15)))
-            .timeout_recv_response(Some(Duration::from_secs(30 * 60)))
-            .user_agent(format!("stemma/{}", env!("CARGO_PKG_VERSION")))
-            .build()
-            .into();
+        Self::with_stall_limit(server, token, Duration::from_secs(90))
+    }
+
+    /// As `new`, with the limit on how long a download may go silent (see `stream`).
+    pub fn with_stall_limit(server: &ServerUrl, token: Option<String>, stall: Duration) -> Self {
+        // No overall cap: a multi-GB file takes as long as it takes. The server answering a
+        // finished upload can itself take minutes (it hashes and stores the whole file).
+        let agent = build_agent(None);
+        // A download that goes silent for this long has stalled (a dead connection, a sleeping
+        // laptop): fail it so the transfer retries, instead of hanging until the OS gives up.
+        let stream = build_agent(Some(stall));
         Self {
             agent,
+            stream,
             base: server.base.clone(),
             token,
         }
@@ -83,7 +101,7 @@ impl Http {
     /// GET a body as a stream (a file download): never held in memory. A non-200 answer is
     /// turned into the server's error message.
     pub fn open(&self, path: &str) -> ClientResult<Box<dyn std::io::Read + Send>> {
-        let mut req = self.agent.get(self.url(path));
+        let mut req = self.stream.get(self.url(path));
         if let Some(a) = self.auth() {
             req = req.header("authorization", a);
         }
@@ -317,5 +335,37 @@ mod tests {
         assert_eq!(enc("a-b_c.d~e"), "a-b_c.d~e");
         assert_eq!(enc("日本"), "%E6%97%A5%E6%9C%AC");
         assert_eq!(enc("?&=#%"), "%3F%26%3D%23%25");
+    }
+
+    #[test]
+    fn a_download_that_goes_silent_fails_instead_of_hanging() {
+        use super::{Duration, Http};
+        use std::io::{Read, Write};
+        // A server that promises 1000 bytes, sends 10, then holds the connection open and silent.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut sock, _)) = listener.accept() {
+                let mut buf = [0u8; 1024];
+                let _ = sock.read(&mut buf);
+                let _ = sock.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n0123456789",
+                );
+                std::thread::sleep(Duration::from_secs(30));
+            }
+        });
+        let server =
+            super::super::host::parse_server_url(&format!("http://127.0.0.1:{port}")).unwrap();
+        let http = Http::with_stall_limit(&server, None, Duration::from_secs(1));
+        let mut body = http.open("/api/file").unwrap();
+        let started = std::time::Instant::now();
+        let mut out = Vec::new();
+        let err = body.read_to_end(&mut out);
+        assert!(err.is_err(), "a silent body must end in an error, not wait");
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "{:?}",
+            started.elapsed()
+        );
     }
 }
