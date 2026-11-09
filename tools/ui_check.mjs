@@ -296,6 +296,7 @@ async function main() {
     await page.waitFor("document.querySelector('.sync-table')", 'the folders overview inside the node app', 30000);
     check(await page.eval("[...document.querySelectorAll('.topbar nav a')].some((a) => a.textContent === 'projects') && location.pathname === '/'"), 'on a node, folders sits inside the same app and top bar as projects');
     check(/Night Drive/.test(await page.text('.sync-table')), 'the node\'s own folders page lists the followed project');
+    check(await page.eval("(() => { const c = document.querySelector('.live-count'); return !!c && c.hidden === true; })()"), 'the at-a-glance strip hides "syncing now" while nothing moves');
     await page.go('#/');
   }
 

@@ -135,7 +135,9 @@ async function overviewView(root) {
         h('div', { class: 'page-head' }, h('h1', null, 'sync'), h('span', { class: 'muted' }, `follows ${plural(ov.folders.length, 'project')} · checked ${ago(ov.checked_at)} · nothing moves until you press a button `, checkBtn)),
         activityBand(markLiveRows),
         err,
-        windowBox('at a glance', h('div', { class: 'sync-summary' }, chip(count('synced'), 'in sync'), chip(count('pending'), 'changed here'), chip(count('behind'), 'node is ahead'), chip(count('diverged'), 'diverged'), chip(ov.folders.filter((f) => ['folder_missing', 'error', 'offline'].includes(f.state)).length, 'need a look'))),
+        windowBox('at a glance', h('div', { class: 'sync-summary' }, chip(count('synced'), 'in sync'), chip(count('pending'), 'changed here'), chip(count('behind'), 'node is ahead'), chip(count('diverged'), 'diverged'), chip(ov.folders.filter((f) => ['folder_missing', 'error', 'offline'].includes(f.state)).length, 'need a look'), 
+        // Live: counted from the same activity reading that marks the rows, and hidden when nothing moves.
+        h('span', { class: 'sync-chip live-count', hidden: true }, h('strong', null, '0'), ' syncing now'))),
         foldersWindow(ov, err, refresh),
         notFollowingWindow(ov),
         computerWindow(ov),
@@ -169,6 +171,12 @@ function foldersWindow(ov, err, refresh) {
 // again once it stops. Called on every activity reading, so the list agrees with the band above it.
 function markLiveRows(a) {
     const busy = new Set([...a.jobs.map((j) => j.project), ...a.busy.map((b) => b.project)]);
+    for (const c of document.querySelectorAll('.live-count')) {
+        c.hidden = busy.size === 0;
+        const n = c.querySelector('strong');
+        if (n)
+            n.textContent = String(busy.size);
+    }
     for (const tr of document.querySelectorAll('tr[data-project]')) {
         const cell = tr.children[1];
         const stateTag = cell && cell.querySelector('.sync-state');

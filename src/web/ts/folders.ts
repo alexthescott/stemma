@@ -156,7 +156,9 @@ async function overviewView(root: HTMLElement) {
     err,
     windowBox('at a glance', h('div', { class: 'sync-summary' },
       chip(count('synced'), 'in sync'), chip(count('pending'), 'changed here'), chip(count('behind'), 'node is ahead'),
-      chip(count('diverged'), 'diverged'), chip(ov.folders.filter((f) => ['folder_missing', 'error', 'offline'].includes(f.state)).length, 'need a look'))),
+      chip(count('diverged'), 'diverged'), chip(ov.folders.filter((f) => ['folder_missing', 'error', 'offline'].includes(f.state)).length, 'need a look'),
+      // Live: counted from the same activity reading that marks the rows, and hidden when nothing moves.
+      h('span', { class: 'sync-chip live-count', hidden: true }, h('strong', null, '0'), ' syncing now'))),
     foldersWindow(ov, err, refresh),
     notFollowingWindow(ov),
     computerWindow(ov),
@@ -195,6 +197,11 @@ function foldersWindow(ov: LocalOverview, err: HTMLElement, refresh: Redraw) {
 // again once it stops. Called on every activity reading, so the list agrees with the band above it.
 function markLiveRows(a: LocalActivity) {
   const busy = new Set([...a.jobs.map((j) => j.project), ...a.busy.map((b) => b.project)]);
+  for (const c of document.querySelectorAll<HTMLElement>('.live-count')) {
+    c.hidden = busy.size === 0;
+    const n = c.querySelector('strong');
+    if (n) n.textContent = String(busy.size);
+  }
   for (const tr of document.querySelectorAll<HTMLElement>('tr[data-project]')) {
     const cell = tr.children[1];
     const stateTag = cell && cell.querySelector<HTMLElement>('.sync-state');
