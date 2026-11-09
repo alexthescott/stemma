@@ -6,7 +6,7 @@
 use super::error::ApiError;
 use super::AppState;
 use crate::repo::Role;
-use axum::extract::{Request, State};
+use axum::extract::{Extension, Request, State};
 use axum::http::{header, HeaderMap, Method};
 use axum::middleware::Next;
 use axum::response::Response;
@@ -51,7 +51,7 @@ pub struct ClientIp(pub String);
 pub fn generate_token() -> String {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).expect("OS randomness unavailable");
-    hex(&bytes)
+    crate::model::to_hex(&bytes)
 }
 
 pub fn token_hash(token: &str) -> String {
@@ -59,14 +59,10 @@ pub fn token_hash(token: &str) -> String {
 }
 
 pub fn csrf_for(token: &str) -> String {
-    hex(&blake3::derive_key(
+    crate::model::to_hex(&blake3::derive_key(
         "stemma csrf token v1",
         token.as_bytes(),
     ))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Constant-time comparison (BLAKE3 hash equality is constant time).
@@ -102,12 +98,17 @@ pub fn is_https(headers: &HeaderMap, force: bool) -> bool {
             .is_some_and(|v| v.eq_ignore_ascii_case("https"))
 }
 
-pub fn cookie_token(headers: &HeaderMap) -> Option<String> {
+/// The value of cookie `name`, if the request carries a non-empty one.
+pub(super) fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     let raw = headers.get(header::COOKIE)?.to_str().ok()?;
     raw.split(';').find_map(|part| {
         let (k, v) = part.trim().split_once('=')?;
-        (k == COOKIE_NAME && !v.is_empty()).then(|| v.to_owned())
+        (k == name && !v.is_empty()).then_some(v)
     })
+}
+
+pub fn cookie_token(headers: &HeaderMap) -> Option<String> {
+    cookie_value(headers, COOKIE_NAME).map(str::to_owned)
 }
 
 /// Rejects cross-site login attempts: if the browser sent an Origin, its host
@@ -148,6 +149,29 @@ impl RateLimiter {
             self.failures.remove(key);
         }
         Ok(())
+    }
+
+    /// Counts one attempt against every key, unless any of them is already locked out. Checking
+    /// and counting are one step, made before the slow password check: counting only after a
+    /// failure lets a burst of parallel requests all pass before the first failure lands.
+    pub fn begin_attempt(&mut self, keys: &[String], now: Instant) -> Result<(), u64> {
+        for key in keys {
+            self.check(key, now)?;
+        }
+        for key in keys {
+            self.record_failure(key, now);
+        }
+        Ok(())
+    }
+
+    /// Takes back the most recent attempt on this key, because it turned out to be a good one.
+    pub fn forgive_latest(&mut self, key: &str) {
+        if let Some(list) = self.failures.get_mut(key) {
+            list.pop();
+            if list.is_empty() {
+                self.failures.remove(key);
+            }
+        }
     }
 
     pub fn record_failure(&mut self, key: &str, now: Instant) {
@@ -321,6 +345,16 @@ pub async fn require_auth(
     Ok(next.run(req).await)
 }
 
+/// For routes that act on the host computer itself: its admin, at a browser.
+pub async fn require_host_admin(
+    Extension(session): Extension<Session>,
+    req: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    super::accounts::require_admin_browser(&session)?;
+    Ok(next.run(req).await)
+}
+
 fn set_header(h: &mut HeaderMap, name: &'static str, value: &'static str) {
     if !h.contains_key(name) {
         h.insert(name, axum::http::HeaderValue::from_static(value));
@@ -337,21 +371,25 @@ pub async fn security_headers(State(state): State<AppState>, req: Request, next:
         // Browsers ignore this over plain HTTP, so a forged forwarded-proto header gains nothing.
         set_header(h, "strict-transport-security", "max-age=31536000");
     }
-    let set = set_header;
+    set_baseline_headers(h, is_api);
+    res
+}
+
+/// The headers every response carries, unless the handler already chose its own stricter ones.
+pub(super) fn set_baseline_headers(h: &mut HeaderMap, is_api: bool) {
     if is_api {
         // Account data and CSRF tokens must never sit in a shared cache.
-        set(h, "cache-control", "no-store");
+        set_header(h, "cache-control", "no-store");
     }
-    set(h, "x-content-type-options", "nosniff");
-    set(h, "referrer-policy", "no-referrer");
-    set(h, "x-frame-options", "DENY");
-    set(
+    set_header(h, "x-content-type-options", "nosniff");
+    set_header(h, "referrer-policy", "no-referrer");
+    set_header(h, "x-frame-options", "DENY");
+    set_header(
         h,
         "content-security-policy",
         "default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; \
          style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     );
-    res
 }
 
 #[cfg(test)]
@@ -474,6 +512,45 @@ mod limiter_tests {
         }
         l.record_failure("fresh", t0 + FAILURE_WINDOW + Duration::from_secs(1));
         assert_eq!(l.tracked(), 1);
+    }
+
+    #[test]
+    fn an_attempt_counts_before_its_result_is_known() {
+        let mut l = RateLimiter::default();
+        let t = Instant::now();
+        let keys = ["ip".to_owned(), "user:ann".to_owned()];
+        for _ in 0..MAX_FAILURES {
+            assert!(l.begin_attempt(&keys, t).is_ok());
+        }
+        // A sixth request in the same burst is refused though no attempt has failed yet.
+        assert!(l.begin_attempt(&keys, t).is_err());
+    }
+
+    #[test]
+    fn a_locked_key_counts_nothing_against_the_others() {
+        let mut l = RateLimiter::default();
+        let t = Instant::now();
+        for _ in 0..MAX_FAILURES {
+            l.record_failure("user:ann", t);
+        }
+        let keys = ["ip".to_owned(), "user:ann".to_owned()];
+        assert!(l.begin_attempt(&keys, t).is_err());
+        assert_eq!(l.failures.get("ip"), None);
+    }
+
+    #[test]
+    fn a_good_sign_in_takes_back_only_its_own_attempt() {
+        let mut l = RateLimiter::default();
+        let t = Instant::now();
+        for _ in 0..3 {
+            l.record_failure("ip", t);
+        }
+        l.forgive_latest("ip");
+        assert_eq!(l.failures["ip"].len(), 2);
+        l.forgive_latest("ip");
+        l.forgive_latest("ip");
+        l.forgive_latest("never seen");
+        assert_eq!(l.tracked(), 0);
     }
 
     #[test]

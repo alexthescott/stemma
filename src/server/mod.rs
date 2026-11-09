@@ -55,6 +55,9 @@ pub struct ServeOptions {
     /// library), instead of only when someone first opens a file. Off by default so tests see
     /// previews only when they ask for them.
     pub prebuild_previews: bool,
+    /// The client config directory of the person hosting this node, for the local sync routes
+    /// (`/api/local/*`). `None` leaves those routes out.
+    pub local_sync_config: Option<std::path::PathBuf>,
 }
 
 #[derive(Clone)]
@@ -85,10 +88,10 @@ struct Inner {
     /// This node's identity for talking to other nodes.
     node: crate::peer::identity::NodeKey,
     node_name: String,
-    /// Chunk ids of the few snapshots peers are currently pulling (see `peer::object`).
     data_root: std::path::PathBuf,
     /// Background "sync now" runs by project name (see `peer_sync`).
     peer_sync: Mutex<std::collections::HashMap<String, peer::SyncRun>>,
+    /// Chunk ids of the few snapshots peers are currently pulling (see `peer::object`).
     peer_chunks: Mutex<Vec<(Hash, Arc<std::collections::HashSet<Hash>>)>>,
     /// The passkey relying party (fixed at startup from config, or a localhost dev fallback).
     webauthn: Arc<::webauthn_rs::Webauthn>,
@@ -308,20 +311,19 @@ async fn healthz(State(state): State<AppState>) -> Response {
     }
 }
 
-/// The local sync routes, for a node host's own linked folders. Behind the same login as the rest.
-/// Without a readable client config directory there is nothing to sync, so they are left out.
-fn local_routes() -> Router<AppState> {
-    match crate::client::creds::config_dir() {
-        Ok(cfg) => {
-            let state = local::LocalState::new(cfg);
-            state.start_looking();
-            local::routes(state)
-        }
-        Err(_) => Router::new(),
-    }
+/// The local sync routes, for a node host's own linked folders. These act on the host computer's
+/// disk with the host's sign-ins, so unlike the rest of the app they are for its admin only.
+fn local_routes(config: Option<std::path::PathBuf>) -> Router<AppState> {
+    let Some(config) = config else {
+        return Router::new();
+    };
+    let state = local::LocalState::new(config);
+    state.start_looking();
+    local::routes(state).route_layer(middleware::from_fn(session::require_host_admin))
 }
 
 pub fn router(state: AppState) -> Router {
+    let local = local_routes(state.0.opts.local_sync_config.clone());
     let public = Router::new()
         .route("/healthz", get(healthz))
         .route("/theme.js", get(prefs::theme_js))
@@ -362,7 +364,7 @@ pub fn router(state: AppState) -> Router {
             post(upload::part_finish),
         )
         .route("/api/me", get(me))
-        .merge(local_routes())
+        .merge(local)
         .route("/api/me/prefs", get(prefs::get).post(prefs::set))
         .route(
             "/api/me/avatar",
@@ -532,24 +534,15 @@ pub(crate) async fn check_credentials(
             name.to_lowercase().chars().take(64).collect::<String>()
         ),
     ];
-    {
-        // Count this attempt before checking the password, in the same critical section as the
-        // check. Recording only after a failure lets a burst of parallel requests all pass the
-        // check before the first failure lands; a success resets the keys below.
-        let mut limiter = state.limiter();
-        let now = Instant::now();
-        for key in &keys {
-            if let Err(wait) = limiter.check(key, now) {
-                return Err(ApiError::too_many(
-                    format!("too many failed logins; try again in {wait}s"),
-                    wait,
-                ));
-            }
-        }
-        for key in &keys {
-            limiter.record_failure(key, now);
-        }
-    }
+    state
+        .limiter()
+        .begin_attempt(&keys, Instant::now())
+        .map_err(|wait| {
+            ApiError::too_many(
+                format!("too many failed logins; try again in {wait}s"),
+                wait,
+            )
+        })?;
 
     let who = name.to_owned();
     let user = state.with_repo(move |r| r.user_for_login(&who)).await?;
@@ -570,10 +563,12 @@ pub(crate) async fn check_credentials(
             "invalid name or password",
         ));
     };
+    // Clearing the address too would let anyone with an account try other people's names
+    // forever, by signing in as themselves every few guesses.
+    let [address, account] = &keys;
     let mut limiter = state.limiter();
-    for key in &keys {
-        limiter.reset(key);
-    }
+    limiter.forgive_latest(address);
+    limiter.reset(account);
     Ok(user_id)
 }
 

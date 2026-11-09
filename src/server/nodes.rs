@@ -14,6 +14,7 @@ use super::accounts::{require_admin, require_admin_browser};
 use super::error::{ApiError, ApiResult};
 use super::session::Session;
 use super::AppState;
+use crate::client::now_secs as now;
 use crate::peer::identity::fingerprint;
 use crate::repo::Peer;
 use axum::extract::{Path, State};
@@ -22,16 +23,9 @@ use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// How many finished jobs are kept for the page to read.
 const KEEP_JOBS: usize = 60;
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
 
 #[derive(Clone, Debug, Default)]
 pub struct Job {

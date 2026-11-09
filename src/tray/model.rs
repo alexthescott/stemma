@@ -237,6 +237,12 @@ pub fn ui_url(s: &Status, client_mode_url: Option<&str>) -> String {
     client_mode_url.map_or_else(|| web_url(s), str::to_owned)
 }
 
+/// True for an `http` or `https` address. What the tray opens comes partly from files and from the
+/// status of folders, and the system's "open" command will run or show anything else it is given.
+pub fn is_web_address(url: &str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://")
+}
+
 fn xml(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -452,6 +458,20 @@ mod tests {
             "http://127.0.0.1:8080"
         );
         assert_eq!(host_line(&s).as_deref(), Some("Server: not running"));
+    }
+
+    #[test]
+    fn only_web_addresses_are_opened() {
+        assert!(is_web_address("http://127.0.0.1:9000/?t=x"));
+        assert!(is_web_address("https://node.example"));
+        for bad in [
+            "/Applications/Calc.app",
+            "file:///etc/passwd",
+            "-a Calc",
+            "",
+        ] {
+            assert!(!is_web_address(bad), "{bad}");
+        }
     }
 
     #[test]

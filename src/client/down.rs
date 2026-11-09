@@ -128,6 +128,33 @@ pub fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, DownError> {
     })
 }
 
+/// Where a file from the server may be written or removed: inside the folder, and not by way of a
+/// symlink in the folder, which could lead anywhere (a linked sample library, say). Scanning never
+/// follows symlinks, so a file behind one would look missing here and be fetched every time.
+pub fn write_path(root: &Path, rel: &str) -> Result<PathBuf, DownError> {
+    let dest = safe_join(root, rel)?;
+    let mut at = root.to_path_buf();
+    let mut parts = rel.split('/').peekable();
+    while let Some(part) = parts.next() {
+        if parts.peek().is_none() {
+            break; // the file's own name: replacing a link replaces only the link
+        }
+        at.push(part);
+        match fs::symlink_metadata(&at) {
+            Ok(m) if m.file_type().is_symlink() => {
+                return Err(DownError::Refused(format!(
+                    "{rel} is inside {}, which is a symbolic link. Stemma does not follow links, \
+                     so nothing was changed; replace the link with a real folder to sync this file.",
+                    at.display()
+                )))
+            }
+            Ok(_) => {}
+            Err(_) => break, // not there yet, so nothing below it can be a link
+        }
+    }
+    Ok(dest)
+}
+
 pub(super) fn temp_path(dest: &Path, e: &Entry) -> PathBuf {
     let path_id = &blake3::hash(e.path.as_bytes()).to_hex()[..8];
     let name = format!(
@@ -554,7 +581,7 @@ pub fn apply(
     let mut temps: Vec<(&Entry, PathBuf, PathBuf)> = Vec::new();
     let mut fetched = Ok(());
     for e in &writes {
-        let dest = safe_join(root, &e.path)?;
+        let dest = write_path(root, &e.path)?;
         let tmp = temp_path(&dest, e);
         if let Some(parent) = dest.parent() {
             if let Err(x) = fs::create_dir_all(parent) {
@@ -612,7 +639,7 @@ pub fn apply(
         after_op(&mut ops)?;
     }
     for e in &deletes {
-        let dest = safe_join(root, &e.path)?;
+        let dest = write_path(root, &e.path)?;
         match current_hash(&dest)? {
             None => continue,
             Some(h) if h == e.hash => {}
@@ -1014,7 +1041,7 @@ pub fn mirror_apply(
     let mut temps: Vec<(&Entry, PathBuf, PathBuf)> = Vec::new();
     let mut fetched = Ok(());
     for e in plan.new_files.iter().chain(&plan.overwrites) {
-        let dest = safe_join(root, &e.path)?;
+        let dest = write_path(root, &e.path)?;
         let tmp = temp_path(&dest, e);
         if let Some(parent) = dest.parent() {
             if let Err(x) = fs::create_dir_all(parent) {
@@ -1070,7 +1097,7 @@ pub fn mirror_apply(
     }
     // 3. Move what the version does not have out of the way.
     for p in &plan.extras {
-        let dest = safe_join(root, p)?;
+        let dest = write_path(root, p)?;
         match current_hash(&dest)? {
             None => continue,
             Some(h) if Some(&h) == local.get(p) => {}
@@ -1332,6 +1359,24 @@ mod tests {
             corrupt: vec![],
         }
     }
+    #[cfg(unix)]
+    #[test]
+    fn nothing_is_written_through_a_symlinked_folder() {
+        let outside = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join("Samples")).unwrap();
+        let err = write_path(root.path(), "Samples/kick.wav").unwrap_err();
+        assert!(matches!(err, DownError::Refused(_)), "{err}");
+        // Deeper down too, and a real folder or one not made yet is fine.
+        assert!(write_path(root.path(), "Samples/a/b.wav").is_err());
+        fs::create_dir(root.path().join("real")).unwrap();
+        assert!(write_path(root.path(), "real/kick.wav").is_ok());
+        assert!(write_path(root.path(), "later/kick.wav").is_ok());
+        // The file's own name being a link is a different matter: only the link gets replaced.
+        std::os::unix::fs::symlink("nowhere", root.path().join("loop.wav")).unwrap();
+        assert!(write_path(root.path(), "loop.wav").is_ok());
+    }
+
     fn write(root: &Path, rel: &str, data: &[u8]) {
         let p = root.join(rel);
         fs::create_dir_all(p.parent().unwrap()).unwrap();

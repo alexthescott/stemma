@@ -64,6 +64,12 @@ fn insert_peer(
     now: i64,
 ) -> Result<Peer> {
     super::validate_name("peer", name)?;
+    // The name comes from the other node and is handed to `stemma peer ...` as an argument.
+    if name.starts_with('-') {
+        return Err(RepoError::Invalid(
+            "peer name cannot start with '-'".to_owned(),
+        ));
+    }
     if name.len() > MAX_PEER_NAME {
         return Err(RepoError::Invalid(format!(
             "peer name is longer than {MAX_PEER_NAME} bytes"
@@ -363,18 +369,21 @@ impl Repo {
     /// replay). Old records are dropped once their timestamp could no longer be accepted anyway.
     pub fn claim_peer_nonce(&mut self, peer_id: i64, nonce: &str, ts: u64) -> Result<bool> {
         let now = self.now();
-        self.conn.execute(
+        // One commit rather than three: this runs for every object a peer fetches.
+        let tx = self.conn.transaction()?;
+        tx.execute(
             "DELETE FROM peer_nonces WHERE ts < ?1",
             params![now.saturating_sub(2 * MAX_SKEW_SECS) as i64],
         )?;
-        let n = self.conn.execute(
+        let n = tx.execute(
             "INSERT OR IGNORE INTO peer_nonces (peer_id, nonce, ts) VALUES (?1, ?2, ?3)",
             params![peer_id, nonce, ts as i64],
         )?;
-        self.conn.execute(
+        tx.execute(
             "UPDATE peers SET last_seen = ?1 WHERE id = ?2",
             params![now as i64, peer_id],
         )?;
+        tx.commit()?;
         Ok(n == 1)
     }
 }
@@ -504,6 +513,7 @@ mod tests {
             .unwrap();
         assert!(r.add_peer("bob", &"bb".repeat(32), None).is_err());
         assert!(r.add_peer("carol", &"aa".repeat(32), None).is_err());
+        assert!(r.add_peer("--data-dir=/x", &"dd".repeat(32), None).is_err());
         assert_eq!(r.peer_by_key(&"aa".repeat(32)).unwrap(), Some(p));
         assert_eq!(r.peer_by_key(&"cc".repeat(32)).unwrap(), None);
         assert_eq!(r.list_peers().unwrap().len(), 1);

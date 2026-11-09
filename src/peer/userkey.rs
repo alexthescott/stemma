@@ -9,6 +9,7 @@
 #![allow(dead_code)] // the server and CLI calls for these land in the next step
 
 use super::identity::{snapshot_signing_string, verify, IdentityError, NodeKey};
+use crate::model::to_hex as hex;
 use argon2::Argon2;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
@@ -172,10 +173,6 @@ fn random_bytes<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
     getrandom::fill(&mut b).expect("OS randomness unavailable");
     b
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {

@@ -102,8 +102,8 @@ function buildTopbar() {
         projects: h('a', { href: '#/', class: 'toplink' }, 'projects'),
         storage: h('a', { href: '#/storage', class: 'toplink' }, 'storage'),
         sync: h('a', { href: '#/sync', class: 'toplink' }, 'sync'),
-        // This computer's own folders against a node: a page of its own, served by this same server.
-        folders: h('a', { href: '#/folders', class: 'toplink' }, 'folders'),
+        // The folders of the computer hosting this node, so only its admin has them.
+        folders: role === 'admin' && h('a', { href: '#/folders', class: 'toplink' }, 'folders'),
         nodes: role === 'admin' && h('a', { href: '#/nodes', class: 'toplink' }, 'nodes'),
         users: role === 'admin' && h('a', { href: '#/users', class: 'toplink' }, 'people'),
         settings: h('a', { href: '#/settings', class: 'toplink' }, 'settings'),

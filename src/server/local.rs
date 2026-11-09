@@ -6,7 +6,8 @@
 //! token or a path it could not already see.
 //!
 //! The same routes are mounted in two places: in client mode (`stemma serve` with no store),
-//! behind a local access token, and inside a node's own server, behind its normal login.
+//! behind a local access token, and inside a node's own server, for its admin at a browser only.
+//! They reach the host's disk and sign-ins, which no other account on a node may touch.
 //!
 //! Everything that waits on the network or the disk runs off the async threads.
 
@@ -158,8 +159,13 @@ impl LocalState {
             == self.config_stamp()
     }
 
-    /// Starts bringing a project in on its own thread and returns the job's id.
-    fn start_follow(&self, b: FollowBody, choices: BTreeMap<String, Choice>) -> u64 {
+    /// Runs `work` on its own thread as a job the page can follow, and returns the job's id.
+    fn spawn_job(
+        &self,
+        project: String,
+        folder: String,
+        work: impl FnOnce(&LocalState, Arc<Progress>) -> JobStatus + Send + 'static,
+    ) -> u64 {
         let progress = Arc::new(Progress::default());
         let id = self.next_job.fetch_add(1, Ordering::Relaxed);
         {
@@ -178,16 +184,32 @@ impl LocalState {
             jobs.insert(
                 id,
                 Job {
-                    project: b.project.clone(),
-                    folder: b.dir.clone(),
+                    project,
+                    folder,
                     status: JobStatus::Running,
                     progress: Arc::clone(&progress),
                 },
             );
         }
         let me = self.clone();
-        let folder = b.dir.clone();
         std::thread::spawn(move || {
+            let status = work(&me, progress);
+            if let Some(job) = me
+                .jobs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(&id)
+            {
+                job.status = status;
+            }
+        });
+        id
+    }
+
+    /// Starts bringing a project in and returns the job's id.
+    fn start_follow(&self, b: FollowBody, choices: BTreeMap<String, Choice>) -> u64 {
+        let (project, folder) = (b.project.clone(), b.dir.clone());
+        self.spawn_job(project, folder.clone(), move |me, progress| {
             let result = flow::follow(
                 me.cfg(),
                 &b.server,
@@ -197,51 +219,25 @@ impl LocalState {
                 &choices,
                 Some(progress),
             );
-            let status = match result {
-                Ok(link) => {
-                    me.refresh();
-                    JobStatus::Done { dir: link.dir }
-                }
-                Err(e) => {
-                    me.refresh();
-                    JobStatus::Failed {
-                        error: e.to_string(),
-                        resume_dir: resumable_dir(me.cfg(), &folder),
-                    }
-                }
-            };
-            if let Some(job) = me
-                .jobs
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get_mut(&id)
-            {
-                job.status = status;
+            me.refresh();
+            match result {
+                Ok(link) => JobStatus::Done { dir: link.dir },
+                Err(e) => JobStatus::Failed {
+                    error: e.to_string(),
+                    resume_dir: resumable_dir(me.cfg(), &folder),
+                },
             }
-        });
-        id
+        })
     }
 
-    /// Brings a never-synced folder in on its own thread, reported through the same job endpoint.
+    /// Brings a never-synced folder in, reported through the same job endpoint.
     fn start_adopt(&self, project: String, dir: String, choices: BTreeMap<String, Choice>) -> u64 {
-        let id = self.next_job.fetch_add(1, Ordering::Relaxed);
-        let progress = Arc::new(Progress::default());
-        self.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(
-            id,
-            Job {
-                project,
-                folder: dir.clone(),
-                status: JobStatus::Running,
-                progress: Arc::clone(&progress),
-            },
-        );
-        let me = self.clone();
-        std::thread::spawn(move || {
+        self.spawn_job(project, dir.clone(), move |me, progress| {
             let result = with_link(me.cfg(), &dir, |link| {
                 flow::adopt(link, me.cfg(), &choices, Some(progress))?;
                 Ok(link.dir.clone())
             });
-            let status = match result {
+            match result {
                 Ok(dir) => {
                     me.refresh();
                     JobStatus::Done { dir }
@@ -250,35 +246,14 @@ impl LocalState {
                     error: e.to_string(),
                     resume_dir: None,
                 },
-            };
-            if let Some(job) = me
-                .jobs
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get_mut(&id)
-            {
-                job.status = status;
             }
-        });
-        id
+        })
     }
 
     /// Carries on with a transfer that was cut off, reported through the same job endpoint.
     fn start_resume(&self, link: Link, record: resume::Record) -> u64 {
-        let id = self.next_job.fetch_add(1, Ordering::Relaxed);
-        let progress = Arc::new(Progress::default());
-        self.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(
-            id,
-            Job {
-                project: link.project.clone(),
-                folder: link.dir.clone(),
-                status: JobStatus::Running,
-                progress: Arc::clone(&progress),
-            },
-        );
-        let me = self.clone();
-        std::thread::spawn(move || {
-            let dir = link.dir;
+        let (project, dir) = (link.project, link.dir);
+        self.spawn_job(project, dir.clone(), move |me, progress| {
             let link_key = links::link_id(&dir);
             let cfg = me.cfg();
             let p = Some(progress);
@@ -309,23 +284,14 @@ impl LocalState {
                 resume::clear(cfg, &link_key);
             }
             me.refresh();
-            let status = match result {
+            match result {
                 Ok(()) => JobStatus::Done { dir: dir.clone() },
                 Err(e) => JobStatus::Failed {
                     error: e.to_string(),
                     resume_dir: resumable_dir(cfg, &dir),
                 },
-            };
-            if let Some(job) = me
-                .jobs
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get_mut(&id)
-            {
-                job.status = status;
             }
-        });
-        id
+        })
     }
 
     /// Every job that is still running, with where it is up to, for a page that did not start it.
@@ -399,14 +365,9 @@ fn with_link<T>(
     dir: &str,
     f: impl FnOnce(&mut Link) -> Result<T, ClientError>,
 ) -> Result<T, ClientError> {
-    let mut all = links::load(cfg)?;
-    let link = all
-        .links
-        .iter_mut()
-        .find(|l| l.dir == dir)
-        .ok_or_else(|| ClientError::Invalid(format!("{dir} is not a linked folder")))?;
-    let result = f(link);
-    links::save(cfg, &all)?;
+    let mut link = find_link(cfg, dir)?;
+    let result = f(&mut link);
+    links::store_one(cfg, &link)?;
     result
 }
 
@@ -1064,9 +1025,10 @@ async fn post_unfollow(
 ) -> Result<Json<Value>, ApiError> {
     blocking(move || {
         let gone = find_link(st.cfg(), &b.dir)?;
-        let mut all = links::load(st.cfg())?;
-        all.links.retain(|l| l.dir != b.dir);
-        links::save(st.cfg(), &all)?;
+        links::update(st.cfg(), |all| {
+            all.links.retain(|l| l.dir != b.dir);
+            Ok(())
+        })?;
         flow::forget(st.cfg(), &gone);
         st.refresh();
         Ok(())
@@ -1191,6 +1153,60 @@ mod tests {
     #[test]
     fn a_path_with_nothing_existing_falls_back_to_home() {
         assert!(nearest_existing_dir(Path::new("")).is_dir());
+    }
+}
+
+#[cfg(test)]
+mod job_tests {
+    use super::*;
+
+    fn done() -> JobStatus {
+        JobStatus::Done { dir: "/x".into() }
+    }
+
+    fn wait_until_finished(st: &LocalState) {
+        for _ in 0..500 {
+            if st.running_jobs_json().is_empty() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("a job never finished");
+    }
+
+    #[test]
+    fn finished_jobs_of_every_kind_are_dropped_after_a_while() {
+        let cfg = tempfile::tempdir().unwrap();
+        let st = LocalState::new(cfg.path().to_path_buf());
+        for _ in 0..KEEP_FINISHED_JOBS * 3 {
+            st.spawn_job("p".into(), "/x".into(), |_, _| done());
+            wait_until_finished(&st);
+        }
+        let kept = st.jobs.lock().unwrap().len();
+        assert!(kept <= KEEP_FINISHED_JOBS + 1, "{kept} jobs kept");
+    }
+
+    #[test]
+    fn a_link_changed_during_a_transfer_is_not_put_back() {
+        let cfg = tempfile::tempdir().unwrap();
+        let link = |dir: &str| Link {
+            dir: dir.into(),
+            server: "http://n".into(),
+            project: "p".into(),
+            line: "main".into(),
+            last_synced: None,
+            last_synced_at: None,
+        };
+        links::update(cfg.path(), |all| all.add(link("/m/one"))).unwrap();
+        with_link(cfg.path(), "/m/one", |l| {
+            links::update(cfg.path(), |all| all.add(link("/m/two")))?;
+            l.last_synced = Some("v2".into());
+            Ok(())
+        })
+        .unwrap();
+        let now = links::load(cfg.path()).unwrap();
+        assert_eq!(now.links.len(), 2, "the transfer overwrote the new link");
+        assert_eq!(now.links[0].last_synced.as_deref(), Some("v2"));
     }
 }
 

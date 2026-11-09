@@ -403,6 +403,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn if_none_match_handles_lists_weak_and_star() {
+        let has = |v: &str| {
+            let mut h = HeaderMap::new();
+            h.insert(header::IF_NONE_MATCH, v.parse().unwrap());
+            client_has(&h, "\"a\"")
+        };
+        assert!(has("\"a\""));
+        assert!(has("W/\"a\""));
+        assert!(has("\"b\", \"a\""));
+        assert!(has("*"));
+        assert!(!has("\"b\""));
+    }
+
+    #[test]
     fn range_parsing() {
         use RangeSpec::*;
         assert_eq!(parse_range(None, 100), Full);

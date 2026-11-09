@@ -208,13 +208,23 @@ mod vault {
 pub fn write_private(dir: &Path, name: &str, text: &str) -> ClientResult<()> {
     let io = |what: &str, e: std::io::Error| ClientError::local(what, e);
     create_private_dir(dir).map_err(|e| io("cannot create the config directory", e))?;
-    let tmp = dir.join(format!("{name}.tmp"));
-    let mut file = private_file(&tmp).map_err(|e| io(&format!("cannot write {name}"), e))?;
-    file.write_all(text.as_bytes())
-        .and_then(|()| file.sync_all())
-        .map_err(|e| io(&format!("cannot write {name}"), e))?;
-    drop(file);
-    std::fs::rename(&tmp, dir.join(name)).map_err(|e| io(&format!("cannot save {name}"), e))
+    // The server, the tray and the command line all write here, so the temp name is their own.
+    static NEXT_TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT_TMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!("{name}.{}-{n}.tmp", std::process::id()));
+    let written = private_file(&tmp)
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())
+                .and_then(|()| file.sync_all())
+        })
+        .map_err(|e| io(&format!("cannot write {name}"), e))
+        .and_then(|()| {
+            std::fs::rename(&tmp, dir.join(name)).map_err(|e| io(&format!("cannot save {name}"), e))
+        });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
 }
 
 #[cfg(unix)]
@@ -287,6 +297,26 @@ mod tests {
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         assert_eq!(names, vec!["credentials.toml".to_string()]);
+    }
+
+    #[test]
+    fn writers_at_the_same_moment_do_not_collide() {
+        let dir = tempfile::tempdir().unwrap();
+        std::thread::scope(|s| {
+            for i in 0..8 {
+                let d = dir.path();
+                s.spawn(move || {
+                    for j in 0..25 {
+                        write_private(d, "x.toml", &format!("{i}-{j}")).unwrap();
+                    }
+                });
+            }
+        });
+        let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().flatten().collect();
+        assert_eq!(left.len(), 1, "temp files left behind: {left:?}");
+        assert!(std::fs::read_to_string(dir.path().join("x.toml"))
+            .unwrap()
+            .contains('-'));
     }
 
     #[cfg(unix)]

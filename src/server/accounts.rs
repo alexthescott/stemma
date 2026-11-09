@@ -39,6 +39,16 @@ pub(super) fn require_admin_browser(s: &Session) -> ApiResult<()> {
     Ok(())
 }
 
+/// Claims one rate-limited attempt, counted before the slow password work starts.
+fn begin_attempt(state: &AppState, key: &str) -> ApiResult<()> {
+    state
+        .limiter()
+        .begin_attempt(&[key.to_owned()], Instant::now())
+        .map_err(|wait| {
+            ApiError::too_many(format!("too many attempts; try again in {wait}s"), wait)
+        })
+}
+
 /// `(token to give the user, hash to store)`. Only the hash is kept.
 pub fn new_invite() -> (String, String) {
     let token = session::generate_token();
@@ -153,12 +163,7 @@ pub async fn change_password(
 ) -> ApiResult<Json<Value>> {
     auth::check_password_policy(&body.new).map_err(ApiError::bad_request)?;
     let key = format!("pw:{}", s.user_id);
-    if let Err(wait) = state.limiter().check(&key, Instant::now()) {
-        return Err(ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            format!("too many attempts; try again in {wait}s"),
-        ));
-    }
+    begin_attempt(&state, &key)?;
     let name = s.name.clone();
     let stored = state.with_repo(move |r| r.user_for_login(&name)).await?;
     let Some((_, phc)) = stored else {
@@ -169,7 +174,6 @@ pub async fn change_password(
         .await
         .map_err(ApiError::internal)?;
     if !ok {
-        state.limiter().record_failure(&key, Instant::now());
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
             "current password is wrong",
@@ -224,31 +228,29 @@ pub async fn accept_invite(
             "cross-site request refused",
         ));
     }
+    auth::check_password_policy(&body.password).map_err(ApiError::bad_request)?;
     let key = format!("invite:{}", ip.0);
-    if let Err(wait) = state.limiter().check(&key, Instant::now()) {
-        return Err(ApiError::new(
-            StatusCode::TOO_MANY_REQUESTS,
-            format!("too many attempts; try again in {wait}s"),
+    begin_attempt(&state, &key)?;
+    // Hashing is deliberately expensive, so a link that was never valid doesn't get that far.
+    let token_hash = session::token_hash(&token);
+    let lookup = token_hash.clone();
+    if state
+        .with_repo(move |r| r.invite_user(&lookup))
+        .await?
+        .is_none()
+    {
+        return Err(ApiError::not_found(
+            "this invite link is invalid or has expired",
         ));
     }
-    auth::check_password_policy(&body.password).map_err(ApiError::bad_request)?;
     let password = body.password;
     let hash = tokio::task::spawn_blocking(move || auth::hash_password(&password))
         .await
         .map_err(ApiError::internal)?
         .map_err(ApiError::internal)?;
-    let token_hash = session::token_hash(&token);
-    let consumed = state
+    let (user_id, name) = state
         .with_repo(move |r| r.consume_invite(&token_hash, &hash))
-        .await;
-    match consumed {
-        Ok((user_id, name)) => {
-            state.limiter().reset(&key);
-            issue_session(&state, user_id, &name, &headers).await
-        }
-        Err(e) => {
-            state.limiter().record_failure(&key, Instant::now());
-            Err(e)
-        }
-    }
+        .await?;
+    state.limiter().reset(&key);
+    issue_session(&state, user_id, &name, &headers).await
 }

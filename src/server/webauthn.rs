@@ -5,6 +5,7 @@
 use super::error::{ApiError, ApiResult};
 use super::session::{self, ClientIp, Session};
 use super::{issue_session, AppState};
+use crate::model::to_hex as hex;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -110,15 +111,6 @@ impl Ceremonies {
         self.prune();
         self.0.remove(id).map(|p| p.ceremony)
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        let _ = write!(s, "{b:02x}");
-    }
-    s
 }
 
 /// A short, printable label for a passkey, defaulting to "Passkey".

@@ -381,16 +381,16 @@ pub fn link(req: LinkRequest, dir: &Path) -> CliResult {
         .into());
     }
 
-    let mut all = links::load(dir)?;
-    all.add(links::Link {
-        dir: folder_str.clone(),
-        server: server.base.clone(),
-        project: req.project.clone(),
-        line: line.clone(),
-        last_synced: None,
-        last_synced_at: None,
+    links::update(dir, |all| {
+        all.add(links::Link {
+            dir: folder_str.clone(),
+            server: server.base.clone(),
+            project: req.project.clone(),
+            line: line.clone(),
+            last_synced: None,
+            last_synced_at: None,
+        })
     })?;
-    links::save(dir, &all)?;
     println!(
         "Linked {folder_str}\n  -> {:?} on {} (line {line:?}).\nRun `stemma sync` to send it up. Nothing on this computer is ever changed or deleted by syncing.",
         req.project, server.base
@@ -449,7 +449,10 @@ pub fn unlink(target: &str, dir: &Path) -> CliResult {
         other => other.to_string(),
     })?;
     let gone = all.links.remove(hits[0]);
-    links::save(dir, &all)?;
+    links::update(dir, |now| {
+        now.links.retain(|l| l.dir != gone.dir);
+        Ok(())
+    })?;
     let _ = std::fs::remove_file(dir.join(format!("cache-{id}.json")));
     drop(lock);
     let _ = std::fs::remove_file(dir.join(format!("link-{id}.lock")));
@@ -533,7 +536,7 @@ pub fn sync_links(
             match down::mirror_once(&mut all.links[i], dir, yes, false) {
                 Ok(report) => {
                     down::print_mirror_report(&all.links[i], &report);
-                    links::save(dir, &all)?;
+                    links::store_one(dir, &all.links[i])?;
                 }
                 Err(e) => {
                     failed += 1;
@@ -546,7 +549,7 @@ pub fn sync_links(
             match down::pull_once(&mut all.links[i], dir, false) {
                 Ok(report) => {
                     down::print_report(&all.links[i], &report);
-                    links::save(dir, &all)?;
+                    links::store_one(dir, &all.links[i])?;
                 }
                 Err(e) => {
                     failed += 1;
@@ -563,7 +566,7 @@ pub fn sync_links(
         match sync::sync_once(&mut all.links[i], dir, &opts) {
             Ok(report) => {
                 print_report(&all.links[i], &report);
-                links::save(dir, &all)?;
+                links::store_one(dir, &all.links[i])?;
                 if hard && !report.removed_paths.is_empty() {
                     println!(
                         "\nThe {} file(s) that sync just left out are still in older versions on the server.",

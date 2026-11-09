@@ -1,7 +1,7 @@
 //! Role x endpoint matrix for per-project access, plus the ways people try to get around it.
 
 use super::tests::*;
-use super::{auth, session};
+use super::{auth, router, session, AppState, ServeOptions};
 use crate::repo::{Access, Role};
 use axum::http::{Method, StatusCode};
 use axum::Router;
@@ -667,6 +667,104 @@ async fn a_project_keeps_at_least_one_owner() {
         .await
         .json();
     assert_eq!(j["owners"], json!(["olga"]));
+}
+
+/// This node, with the local sync routes mounted, and the people in `world`.
+fn with_local_routes(w: &World, cfg: &std::path::Path) -> Router {
+    router(
+        AppState::new(
+            &w.e.dd,
+            ServeOptions {
+                local_sync_config: Some(cfg.to_path_buf()),
+                ..Default::default()
+            },
+        )
+        .unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn only_the_admin_at_a_browser_can_reach_the_hosts_own_folders() {
+    let w = world().await;
+    let cfg = tempfile::tempdir().unwrap();
+    let app = with_local_routes(&w, cfg.path());
+    for (who, session) in [("owner", &w.olga), ("editor", &w.eddie), ("member", &w.sam)] {
+        let read = |uri| {
+            send(
+                &app,
+                Method::GET,
+                uri,
+                Req {
+                    cookie: Some(&session.0),
+                    ..Default::default()
+                },
+            )
+        };
+        assert_eq!(
+            read("/api/local/browse").await.status,
+            StatusCode::FORBIDDEN,
+            "{who}"
+        );
+        assert_eq!(
+            read("/api/local/overview?peek=1").await.status,
+            StatusCode::FORBIDDEN,
+            "{who}"
+        );
+        let change = send(
+            &app,
+            Method::POST,
+            "/api/local/follow",
+            Req {
+                cookie: Some(&session.0),
+                csrf: Some(&session.1),
+                json: Some(json!({"server": "http://x", "project": "shared", "dir": "/tmp/any"})),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(change.status, StatusCode::FORBIDDEN, "{who}");
+    }
+    let admin = send(
+        &app,
+        Method::GET,
+        "/api/local/overview?peek=1",
+        Req {
+            cookie: Some(&w.admin.0),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(admin.status, OK);
+}
+
+#[tokio::test]
+async fn an_admins_device_token_cannot_reach_the_hosts_own_folders() {
+    let w = world().await;
+    let cfg = tempfile::tempdir().unwrap();
+    let app = with_local_routes(&w, cfg.path());
+    let issued = send(
+        &app,
+        Method::POST,
+        "/api/token-login",
+        Req {
+            json: Some(json!({"name": USER, "password": PASSWORD})),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(issued.status, OK);
+    let token = issued.json()["token"].as_str().unwrap().to_owned();
+    let r = send(
+        &app,
+        Method::GET,
+        "/api/local/browse",
+        Req {
+            extra: vec![("authorization", format!("Bearer {token}"))],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

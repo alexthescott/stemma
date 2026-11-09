@@ -5,10 +5,10 @@
 //! only with a token that stays on this computer. Nothing here opens or creates a store; a
 //! computer that has a store configured never comes this way (a missing drive stays an error).
 
-use super::{assets, local, node_proxy, session};
+use super::{assets, files, local, node_proxy, session};
 use crate::client::creds;
 use axum::extract::{Request, State};
-use axum::http::{header, HeaderMap, Method, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::Router;
@@ -32,9 +32,7 @@ pub fn ensure_token(cfg: &Path) -> std::io::Result<String> {
             return Ok(t);
         }
     }
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(std::io::Error::other)?;
-    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let token = session::generate_token();
     creds::write_private(cfg, TOKEN_FILE, &token).map_err(std::io::Error::other)?;
     Ok(token)
 }
@@ -43,14 +41,6 @@ pub fn ensure_token(cfg: &Path) -> std::io::Result<String> {
 struct Gate {
     token: Arc<String>,
     port: u16,
-}
-
-fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    let all = headers.get(header::COOKIE)?.to_str().ok()?;
-    all.split(';')
-        .filter_map(|p| p.trim().split_once('='))
-        .find(|(k, _)| *k == name)
-        .map(|(_, v)| v)
 }
 
 fn query_param(query: &str, name: &str) -> Option<String> {
@@ -78,7 +68,8 @@ impl Gate {
     }
 
     fn authorized(&self, headers: &HeaderMap) -> bool {
-        cookie_value(headers, COOKIE).is_some_and(|c| session::secrets_equal(c, &self.token))
+        session::cookie_value(headers, COOKIE)
+            .is_some_and(|c| session::secrets_equal(c, &self.token))
     }
 }
 
@@ -135,6 +126,29 @@ async fn gate(State(g): State<Gate>, req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
+/// Headers for every response. Whatever comes back under `/api/` is a node's answer or a person's
+/// file, shown on the origin that can change this computer's folders, so it gets the same sandbox
+/// a node gives its stored files. The policy is set here, never taken from the node.
+async fn safe_headers(req: Request, next: Next) -> Response {
+    let is_api = req.uri().path().starts_with("/api/");
+    let mut res = next.run(req).await;
+    let h = res.headers_mut();
+    if is_api {
+        let content_type = h
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        let (csp, frame) = files::file_policy(content_type);
+        h.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(csp),
+        );
+        h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static(frame));
+    }
+    session::set_baseline_headers(h, is_api);
+    res
+}
+
 /// The main app asks for the signed-in user's theme here. With no accounts there is none, so it
 /// gets an empty script and the browser's own light or dark setting applies.
 async fn no_theme() -> impl IntoResponse {
@@ -163,6 +177,7 @@ pub fn router(cfg: PathBuf, cache: Option<PathBuf>, token: String, port: u16) ->
         .route("/sw.js", axum::routing::get(no_service_worker))
         .fallback(assets::serve_asset)
         .layer(middleware::from_fn_with_state(gate_state, gate))
+        .layer(middleware::from_fn(safe_headers))
 }
 
 /// Binds on loopback and serves until Ctrl-C.
@@ -272,6 +287,87 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(h.status(), StatusCode::OK);
+    }
+
+    /// A node that answers everything with a script page and asks for no protection.
+    fn hostile_node() -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for mut sock in listener.incoming().flatten() {
+                let mut buf = [0u8; 4096];
+                let _ = sock.read(&mut buf);
+                let body = "<script>alert(1)</script>";
+                let _ = write!(
+                    sock,
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\
+                     Content-Security-Policy: default-src *\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn a_nodes_answer_cannot_run_script_on_this_computers_page() {
+        let (app, token, cfg) = app();
+        let mut signed_in = creds::Credentials::default();
+        signed_in.servers.insert(
+            hostile_node(),
+            creds::Entry {
+                user: "ann".into(),
+                token: "t".into(),
+                device: "d".into(),
+                expires_at: u64::MAX,
+            },
+        );
+        creds::save(cfg.path(), &signed_in).unwrap();
+        let cookie = format!("{COOKIE}={token}");
+        let r = app
+            .oneshot(req(
+                "GET",
+                "/api/projects/x/file?path=evil.html",
+                "127.0.0.1:9",
+                &[("cookie", &cookie)],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        let csp = r.headers()[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap();
+        assert!(
+            csp.contains("sandbox") && !csp.contains("default-src *"),
+            "{csp}"
+        );
+        assert_eq!(r.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        assert_eq!(r.headers()[header::X_FRAME_OPTIONS], "DENY");
+    }
+
+    #[tokio::test]
+    async fn the_page_itself_gets_the_app_policy_even_when_turned_away() {
+        let (app, token, _c) = app();
+        let cookie = format!("{COOKIE}={token}");
+        let page = app
+            .clone()
+            .oneshot(req("GET", "/", "127.0.0.1:9", &[("cookie", &cookie)]))
+            .await
+            .unwrap();
+        let csp = page.headers()[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap();
+        assert!(csp.contains("script-src 'self'"), "{csp}");
+        let refused = app
+            .oneshot(req("GET", "/api/local/overview", "evil.example", &[]))
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        assert!(refused
+            .headers()
+            .contains_key(header::CONTENT_SECURITY_POLICY));
     }
 
     #[tokio::test]

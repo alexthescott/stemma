@@ -79,3 +79,7 @@ Found by reading the code; the speed-ups below were not measured, so measure bef
 * Plan screen: untick single files to leave them as they are (today a plan is applied whole).
 * A "clear recovery folder" button once its contents are pushed or no longer wanted.
 * Choose the line a folder follows when bringing a project in (it follows `main`).
+* Peer requests: sign the receiving node's key too. A signature today is good at any node that paired with the sender, so a dishonest peer could replay a request it received to a third node within the five-minute window. It changes the wire format, so both sides need a version step.
+* Server: give reads their own SQLite connections. One mutex covers every query, so a long purge or project delete pauses sign-ins and listings until it finishes.
+* Peer requests: a large body is gated on an unsigned "I am this node" header, because the signature covers the body. Streaming a signed hash ahead of the body would close that.
+* Peer pushes: a pushed file list or line head may name chunks and versions held for other projects, because the receiver only checks that they exist. A peer that knows those ids and can also read the target project could fetch them. Forks share objects legitimately, so the check needs a rule for what a push may refer to.

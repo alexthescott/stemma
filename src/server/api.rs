@@ -841,8 +841,19 @@ pub async fn preview(
     }
     match recorded {
         Some((status, Some(rel))) if status == "ok" => {
-            if let Some(path) = state.previews().resolve(&rel) {
-                let size = std::fs::metadata(&path).map_err(ApiError::internal)?.len();
+            let previews = state.previews().clone();
+            let cached = rel.clone();
+            // Off the async threads: this is a disk that may be a slow USB drive.
+            let found = tokio::task::spawn_blocking(move || {
+                previews
+                    .resolve(&cached)
+                    .map(|path| std::fs::metadata(&path).map(|m| (path, m.len())))
+                    .transpose()
+            })
+            .await
+            .map_err(ApiError::internal)?
+            .map_err(ApiError::internal)?;
+            if let Some((path, size)) = found {
                 let meta = FileMeta {
                     content_type: crate::preview::content_type_for(&rel).to_owned(),
                     disposition: files::content_disposition(

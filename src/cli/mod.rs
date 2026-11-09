@@ -1580,6 +1580,7 @@ fn serve_command(root: &Path, args: ServeArgs) -> CliResult {
             trust_proxy: args.trust_proxy,
             passkey_localhost_port: None,
             prebuild_previews: !args.no_prebuild,
+            local_sync_config: crate::client::creds::config_dir().ok(),
         },
     ))
 }

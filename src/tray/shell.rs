@@ -189,7 +189,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         Some(Ok(s)) => model::ui_url(s, client_url.as_deref()),
                         _ => client_url.unwrap_or_else(|| "http://127.0.0.1:8080".to_owned()),
                     };
-                    os::open_url(&url);
+                    // Only ever a web address: `open` and the Windows shell take file paths too.
+                    if model::is_web_address(&url) {
+                        os::open_url(&url);
+                    }
                 }
                 _ => {}
             },
@@ -272,10 +275,6 @@ mod os {
     }
 
     pub fn open_url(url: &str) {
-        // Only ever a web address: the shell would happily open a file path too.
-        if !(url.starts_with("http://") || url.starts_with("https://")) {
-            return;
-        }
         let mut cmd = Command::new("rundll32.exe");
         cmd.args(["url.dll,FileProtocolHandler", url]);
         let _ = cmd.spawn();

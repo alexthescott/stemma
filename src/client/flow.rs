@@ -601,14 +601,16 @@ pub fn relink(cfg: &Path, old_dir: &str, new_dir: &Path) -> ClientResult<Link> {
         .to_str()
         .ok_or_else(|| ClientError::Invalid("the folder's path is not valid UTF-8".into()))?
         .to_owned();
-    let mut all = links::load(cfg)?;
-    all.relink(old_dir, &new_str)?;
-    links::save(cfg, &all)?;
+    let relinked = links::update(cfg, |all| {
+        all.relink(old_dir, &new_str)?;
+        all.links
+            .iter()
+            .find(|l| l.dir == new_str)
+            .cloned()
+            .ok_or_else(|| ClientError::Local("the link was lost while saving".into()))
+    })?;
     move_state(cfg, &link_id(old_dir), &link_id(&new_str));
-    all.links
-        .into_iter()
-        .find(|l| l.dir == new_str)
-        .ok_or_else(|| ClientError::Local("the link was lost while saving".into()))
+    Ok(relinked)
 }
 
 /// What a folder that is not followed yet has against a line on the node. Read-only.
@@ -751,9 +753,7 @@ pub fn follow(
         last_synced: None,
         last_synced_at: None,
     };
-    let mut all = links::load(cfg)?;
-    all.add(link.clone())?;
-    links::save(cfg, &all)?;
+    links::update(cfg, |all| all.add(link.clone()))?;
     let done = if nonempty {
         adopt(&mut link, cfg, choices, progress)
     } else {
@@ -761,20 +761,17 @@ pub fn follow(
     };
     match done {
         Ok(_) => {
-            let mut all = links::load(cfg)?;
-            if let Some(l) = all.links.iter_mut().find(|l| l.dir == link.dir) {
-                *l = link.clone();
-            }
-            links::save(cfg, &all)?;
+            links::store_one(cfg, &link)?;
             Ok(link)
         }
         Err(e) => {
             // A transfer that was cut off keeps its link, so the folder shows what it has and can
             // carry on. Anything else leaves no half-made link behind.
             if resume::load(cfg, &link_id(&link.dir)).is_none() {
-                let mut all = links::load(cfg)?;
-                all.links.retain(|l| l.dir != link.dir);
-                let _ = links::save(cfg, &all);
+                let _ = links::update(cfg, |all| {
+                    all.links.retain(|l| l.dir != link.dir);
+                    Ok(())
+                });
             }
             Err(e)
         }
@@ -968,7 +965,7 @@ pub fn cli(req: CliRequest, cfg: &Path) -> Result<(), Box<dyn std::error::Error>
         .into());
     };
     let out = run_action(&req, &mut all.links[i], cfg)?;
-    links::save(cfg, &all)?;
+    links::store_one(cfg, &all.links[i])?;
     println!("{}", serde_json::to_string_pretty(&out)?);
     Ok(())
 }

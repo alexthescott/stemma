@@ -114,30 +114,52 @@ fn parse_hash(s: &str) -> Result<Hash, String> {
 
 // ---- receiver ----
 
+/// The ids in a `have` request: `(snapshots, chunks)`.
+pub fn parse_have(req: &HaveRequest) -> Result<(Vec<Hash>, Vec<Hash>), String> {
+    if req.snapshots.len() > HAVE_BATCH || req.chunks.len() > HAVE_BATCH {
+        return Err("too many ids in one request".into());
+    }
+    let parse = |ids: &[String]| {
+        ids.iter()
+            .map(|s| parse_hash(s))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    Ok((parse(&req.snapshots)?, parse(&req.chunks)?))
+}
+
+pub fn snapshots_missing(repo: &Repo, ids: &[Hash]) -> Result<Vec<Hash>, String> {
+    let mut missing = Vec::new();
+    for id in ids {
+        if !repo.has_snapshot(id).map_err(|e| e.to_string())? {
+            missing.push(*id);
+        }
+    }
+    Ok(missing)
+}
+
+/// Checks the disk for every id, so a server runs this without holding the database.
+pub fn chunks_missing(blobs: &dyn BlobStore, ids: &[Hash]) -> Result<Vec<Hash>, String> {
+    let mut missing = Vec::new();
+    for id in ids {
+        if !blobs.has(id).map_err(|e| e.to_string())? {
+            missing.push(*id);
+        }
+    }
+    Ok(missing)
+}
+
 /// Which of these snapshots and chunks the receiver lacks.
+#[cfg(test)]
 pub fn receive_have(
     repo: &Repo,
     blobs: &dyn BlobStore,
     req: &HaveRequest,
 ) -> Result<(Vec<Hash>, Vec<Hash>), String> {
-    if req.snapshots.len() > HAVE_BATCH || req.chunks.len() > HAVE_BATCH {
-        return Err("too many ids in one request".into());
-    }
-    let mut snaps = Vec::new();
-    for s in &req.snapshots {
-        let id = parse_hash(s)?;
-        if !repo.has_snapshot(&id).map_err(|e| e.to_string())? {
-            snaps.push(id);
-        }
-    }
-    let mut chunks = Vec::new();
-    for c in &req.chunks {
-        let id = parse_hash(c)?;
-        if !blobs.has(&id).map_err(|e| e.to_string())? {
-            chunks.push(id);
-        }
-    }
-    Ok((snaps, chunks))
+    let (snapshots, chunks) = parse_have(req)?;
+    Ok((
+        snapshots_missing(repo, &snapshots)?,
+        chunks_missing(blobs, &chunks)?,
+    ))
 }
 
 /// Checks an uploaded object against its id and its kind. Nothing is stored here.
@@ -163,6 +185,7 @@ pub fn check_object(kind: ObjectKind, id: &Hash, bytes: &[u8]) -> Result<(), Str
 
 /// Records a finished push: verifies that everything the versions refer to is stored and that
 /// every signature holds, then (and only then) adds the versions and the mirror lines.
+#[cfg(test)]
 pub fn accept_finish(
     repo: &mut Repo,
     pid: ProjectId,
@@ -170,39 +193,47 @@ pub fn accept_finish(
     peer_pubkey: &str,
     body: &FinishBody,
 ) -> Result<FinishReply, String> {
-    let e = |x: crate::repo::RepoError| x.to_string();
+    let new = snapshots_to_record(repo, body)?;
+    let uploaded = load_uploaded(repo.blobs(), &new)?;
+    record_finish(repo, pid, peer_name, peer_pubkey, body, uploaded)
+}
+
+/// The versions in a finished push this node does not have yet.
+pub fn snapshots_to_record(repo: &Repo, body: &FinishBody) -> Result<Vec<Hash>, String> {
     if body.snapshots.len() > MAX_FINISH_SNAPSHOTS || body.lines.len() > MAX_FINISH_LINES {
         return Err("that push is larger than this node accepts at once".into());
     }
-    let mut snaps: HashMap<Hash, Snapshot> = HashMap::new();
-    for s in &body.snapshots {
-        let id = parse_hash(s)?;
-        if repo.has_snapshot(&id).map_err(e)? {
-            continue;
-        }
-        let bytes = repo
-            .blobs()
-            .get(&id)
+    let ids = body
+        .snapshots
+        .iter()
+        .map(|s| parse_hash(s))
+        .collect::<Result<Vec<_>, _>>()?;
+    snapshots_missing(repo, &ids)
+}
+
+/// Reads and checks what was uploaded for these versions: each version, its file list and every
+/// piece the list names. This can touch a million files, so a server runs it without holding the
+/// database, which every other request needs.
+pub fn load_uploaded(
+    blobs: &dyn BlobStore,
+    new: &[Hash],
+) -> Result<HashMap<Hash, Snapshot>, String> {
+    let mut snaps = HashMap::with_capacity(new.len());
+    for id in new {
+        let bytes = blobs
+            .get(id)
             .map_err(|_| format!("version {id} was not uploaded"))?;
-        if Hash::of(&bytes) != id {
+        if Hash::of(&bytes) != *id {
             return Err(format!("version {id} is damaged"));
         }
-        snaps.insert(id, Snapshot::decode(&bytes).map_err(|x| x.to_string())?);
+        snaps.insert(*id, Snapshot::decode(&bytes).map_err(|x| x.to_string())?);
     }
     let mut manifests_ok: HashSet<Hash> = HashSet::new();
     for (id, snap) in &snaps {
-        for parent in &snap.parents {
-            if !snaps.contains_key(parent) && !repo.has_snapshot(parent).map_err(e)? {
-                return Err(format!(
-                    "version {id} comes after a version ({parent}) that was not sent"
-                ));
-            }
-        }
         if !manifests_ok.insert(snap.manifest_id) {
             continue;
         }
-        let bytes = repo
-            .blobs()
+        let bytes = blobs
             .get(&snap.manifest_id)
             .map_err(|_| format!("the file list of version {id} was not uploaded"))?;
         if Hash::of(&bytes) != snap.manifest_id {
@@ -212,12 +243,35 @@ pub fn accept_finish(
         check_peer_manifest(&m)?;
         for entry in m.entries() {
             for c in &entry.chunks {
-                if !repo.blobs().has(c).map_err(|x| x.to_string())? {
+                if !blobs.has(c).map_err(|x| x.to_string())? {
                     return Err(format!(
                         "a piece of {:?} (version {id}) was not uploaded; push again",
                         entry.path
                     ));
                 }
+            }
+        }
+    }
+    Ok(snaps)
+}
+
+/// Checks the history, signatures and line names of a push whose objects are all in place, then
+/// records it. Nothing is recorded unless every check passes.
+pub fn record_finish(
+    repo: &mut Repo,
+    pid: ProjectId,
+    peer_name: &str,
+    peer_pubkey: &str,
+    body: &FinishBody,
+    snaps: HashMap<Hash, Snapshot>,
+) -> Result<FinishReply, String> {
+    let e = |x: crate::repo::RepoError| x.to_string();
+    for (id, snap) in &snaps {
+        for parent in &snap.parents {
+            if !snaps.contains_key(parent) && !repo.has_snapshot(parent).map_err(e)? {
+                return Err(format!(
+                    "version {id} comes after a version ({parent}) that was not sent"
+                ));
             }
         }
     }

@@ -100,7 +100,15 @@ fn answers(server: &str) -> bool {
 pub struct Nodes {
     cfg: PathBuf,
     cache: Option<Arc<Store>>,
-    last: Mutex<Option<(Instant, Option<String>)>>,
+    last: Mutex<Option<Probe>>,
+}
+
+/// The last round of asking the signed-in nodes, answered or not.
+struct Probe {
+    at: Instant,
+    /// Who was asked. Signing in to another node makes the answer out of date.
+    asked: Vec<String>,
+    found: Option<String>,
 }
 
 impl Nodes {
@@ -128,24 +136,24 @@ impl Nodes {
 
     /// The first node that answers, in preference order, or `None` when none does.
     pub fn pick(&self) -> Option<(String, Entry)> {
-        let found = {
-            let last = self.last.lock().unwrap_or_else(|e| e.into_inner());
-            match &*last {
-                Some((at, server)) if at.elapsed() < PROBE_TTL => server.clone(),
-                _ => None,
-            }
-        };
         let all = candidates(&self.cfg);
-        let chosen = match found {
-            Some(s) if all.iter().any(|(x, _)| *x == s) => Some(s),
-            _ => {
-                let s = all.iter().find(|(s, _)| answers(s)).map(|(s, _)| s.clone());
-                *self.last.lock().unwrap_or_else(|e| e.into_inner()) =
-                    Some((Instant::now(), s.clone()));
-                s
-            }
-        };
-        let server = chosen?;
+        let asked: Vec<String> = all.iter().map(|(s, _)| s.clone()).collect();
+        let remembered = self
+            .last
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|p| p.at.elapsed() < PROBE_TTL && p.asked == asked)
+            .map(|p| p.found.clone());
+        let server = remembered.unwrap_or_else(|| {
+            let found = all.iter().find(|(s, _)| answers(s)).map(|(s, _)| s.clone());
+            *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(Probe {
+                at: Instant::now(),
+                asked,
+                found: found.clone(),
+            });
+            found
+        })?;
         all.into_iter().find(|(s, _)| *s == server)
     }
 
@@ -153,16 +161,28 @@ impl Nodes {
     pub fn list(&self) -> Value {
         let all = candidates(&self.cfg);
         let picked = self.pick().map(|(s, _)| s);
+        // All at once: one node that is down would otherwise hold up the whole list.
+        let reachable: Vec<bool> = std::thread::scope(|scope| {
+            let probes: Vec<_> = all
+                .iter()
+                .map(|(s, _)| scope.spawn(move || answers(s)))
+                .collect();
+            probes
+                .into_iter()
+                .map(|p| p.join().unwrap_or(false))
+                .collect()
+        });
         let rows: Vec<Value> = all
             .iter()
+            .zip(reachable)
             .enumerate()
-            .map(|(i, (s, e))| {
+            .map(|(i, ((s, e), reachable))| {
                 json!({
                     "server": s,
                     "user": e.user,
                     "rank": i + 1,
                     "in_use": picked.as_deref() == Some(s.as_str()),
-                    "reachable": answers(s),
+                    "reachable": reachable,
                 })
             })
             .collect();
@@ -245,7 +265,7 @@ const PASS_ON: &[&str] = &[
 
 /// The request body, pulled from an async channel by the blocking HTTP client.
 struct ChanReader {
-    rx: mpsc::Receiver<Bytes>,
+    rx: mpsc::Receiver<std::io::Result<Bytes>>,
     cur: Bytes,
 }
 
@@ -253,7 +273,9 @@ impl Read for ChanReader {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         while self.cur.is_empty() {
             match self.rx.blocking_recv() {
-                Some(next) => self.cur = next,
+                Some(Ok(next)) => self.cur = next,
+                // The browser's upload broke off; the node must not take this for a whole body.
+                Some(Err(e)) => return Err(e),
                 None => return Ok(0),
             }
         }
@@ -336,7 +358,7 @@ fn pump(
 }
 
 /// Makes the call to the node on a blocking thread and streams its answer back.
-fn call_node(up: Upstream, body_rx: mpsc::Receiver<Bytes>, answer: Answer) {
+fn call_node(up: Upstream, body_rx: mpsc::Receiver<std::io::Result<Bytes>>, answer: Answer) {
     let Upstream {
         server,
         token,
@@ -511,11 +533,17 @@ async fn forward(State(nodes): State<Arc<Nodes>>, req: Request) -> Response {
     };
 
     let (parts, body) = req.into_parts();
-    let (body_tx, body_rx) = mpsc::channel::<Bytes>(8);
+    let (body_tx, body_rx) = mpsc::channel::<std::io::Result<Bytes>>(8);
     let mut data = body.into_data_stream();
     tokio::spawn(async move {
-        while let Some(Ok(chunk)) = data.next().await {
-            if body_tx.send(chunk).await.is_err() {
+        while let Some(chunk) = data.next().await {
+            let failed = chunk.is_err();
+            if body_tx
+                .send(chunk.map_err(std::io::Error::other))
+                .await
+                .is_err()
+                || failed
+            {
                 break;
             }
         }
@@ -635,6 +663,85 @@ mod tests {
         ];
         save_order(d.path(), &order).unwrap();
         assert_eq!(load_order(d.path()), order);
+    }
+
+    /// A node answering 500 to everything, and how many connections it has had.
+    fn broken_node() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = hits.clone();
+        std::thread::spawn(move || {
+            for mut sock in listener.incoming().flatten() {
+                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut buf = [0u8; 2048];
+                let _ = std::io::Read::read(&mut sock, &mut buf);
+                let _ = sock.write_all(
+                    b"HTTP/1.1 500 Oops\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+        });
+        (format!("http://{addr}"), hits)
+    }
+
+    fn sign_in(cfg: &Path, creds_so_far: &mut creds::Credentials, server: &str) {
+        creds_so_far.servers.insert(
+            server.to_owned(),
+            Entry {
+                user: "ann".into(),
+                token: "t".into(),
+                device: "d".into(),
+                expires_at: u64::MAX,
+            },
+        );
+        creds::save(cfg, creds_so_far).unwrap();
+    }
+
+    #[test]
+    fn nodes_that_did_not_answer_are_not_asked_again_for_every_request() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let cfg = tempfile::tempdir().unwrap();
+        let (server, hits) = broken_node();
+        let mut signed_in = creds::Credentials::default();
+        sign_in(cfg.path(), &mut signed_in, &server);
+        let nodes = Nodes::new(cfg.path().to_path_buf(), None);
+        assert!(nodes.pick().is_none());
+        assert!(nodes.pick().is_none());
+        assert_eq!(hits.load(SeqCst), 1, "the answer was not remembered");
+        nodes.forget();
+        assert!(nodes.pick().is_none());
+        assert_eq!(hits.load(SeqCst), 2, "forgetting means asking again");
+    }
+
+    #[test]
+    fn signing_in_to_another_node_does_not_wait_out_the_last_answer() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let cfg = tempfile::tempdir().unwrap();
+        let (first, _) = broken_node();
+        let mut signed_in = creds::Credentials::default();
+        sign_in(cfg.path(), &mut signed_in, &first);
+        let nodes = Nodes::new(cfg.path().to_path_buf(), None);
+        assert!(nodes.pick().is_none());
+        let (second, hits) = broken_node();
+        sign_in(cfg.path(), &mut signed_in, &second);
+        assert!(nodes.pick().is_none());
+        assert_eq!(hits.load(SeqCst), 1, "the new node was never asked");
+    }
+
+    #[test]
+    fn an_upload_that_breaks_off_is_an_error_and_not_a_short_body() {
+        let (tx, rx) = mpsc::channel(4);
+        tx.try_send(Ok(Bytes::from_static(b"abc"))).unwrap();
+        tx.try_send(Err(std::io::Error::other("connection lost")))
+            .unwrap();
+        let mut reader = ChanReader {
+            rx,
+            cur: Bytes::new(),
+        };
+        let mut out = Vec::new();
+        assert!(reader.read_to_end(&mut out).is_err());
+        assert_eq!(out, b"abc");
     }
 
     #[test]

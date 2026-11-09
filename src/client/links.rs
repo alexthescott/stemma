@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 const FILE: &str = "links.toml";
+const LOCK_FILE: &str = "links.lock";
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Link {
@@ -50,6 +51,37 @@ pub fn load(dir: &Path) -> ClientResult<Links> {
 pub fn save(dir: &Path, links: &Links) -> ClientResult<()> {
     let text = toml::to_string_pretty(links).map_err(|e| ClientError::Local(e.to_string()))?;
     creds::write_private(dir, FILE, &text)
+}
+
+/// Changes the links as they are on disk right now. The server, the tray and the command line
+/// all edit this file, so the read and the write are one step that holds a lock between them.
+pub fn update<T>(
+    dir: &Path,
+    change: impl FnOnce(&mut Links) -> ClientResult<T>,
+) -> ClientResult<T> {
+    creds::create_private_dir(dir)
+        .map_err(|e| ClientError::local("cannot create the config directory", e))?;
+    let lock_path = dir.join(LOCK_FILE);
+    let lock = creds::private_file(&lock_path)
+        .map_err(|e| ClientError::local("cannot open the links lock", e))?;
+    lock.lock()
+        .map_err(|e| ClientError::local("cannot lock the links", e))?;
+    let mut all = load(dir)?;
+    let out = change(&mut all)?;
+    save(dir, &all)?;
+    Ok(out)
+}
+
+/// Saves what a transfer changed about its own link. A transfer can run for hours, and in that
+/// time other folders finish theirs or get unlinked, so only this one link is written, onto the
+/// file as it is now. A link that was removed meanwhile stays removed.
+pub fn store_one(dir: &Path, link: &Link) -> ClientResult<()> {
+    update(dir, |all| {
+        if let Some(l) = all.links.iter_mut().find(|l| l.dir == link.dir) {
+            *l = link.clone();
+        }
+        Ok(())
+    })
 }
 
 /// A short stable id for a folder, used to name its cache and lock files.
@@ -145,6 +177,53 @@ mod tests {
             last_synced: None,
             last_synced_at: None,
         }
+    }
+
+    #[test]
+    fn a_long_transfer_saves_only_its_own_link() {
+        let cfg = tempfile::tempdir().unwrap();
+        let mut start = Links::default();
+        start.add(link("/a/one", "p1")).unwrap();
+        start.add(link("/b/two", "p2")).unwrap();
+        start.add(link("/c/gone", "p3")).unwrap();
+        save(cfg.path(), &start).unwrap();
+
+        // Two transfers begin from the same picture of the file.
+        let mut first = load(cfg.path()).unwrap().links[0].clone();
+        let mut second = load(cfg.path()).unwrap().links[1].clone();
+        let mut third = load(cfg.path()).unwrap().links[2].clone();
+        // Meanwhile a folder is unlinked.
+        update(cfg.path(), |all| {
+            all.links.retain(|l| l.dir != "/c/gone");
+            Ok(())
+        })
+        .unwrap();
+
+        first.last_synced = Some("one-done".into());
+        store_one(cfg.path(), &first).unwrap();
+        second.last_synced = Some("two-done".into());
+        store_one(cfg.path(), &second).unwrap();
+        third.last_synced = Some("too-late".into());
+        store_one(cfg.path(), &third).unwrap();
+
+        let now = load(cfg.path()).unwrap();
+        assert_eq!(now.links.len(), 2, "an unlinked folder must not come back");
+        assert_eq!(now.links[0].last_synced.as_deref(), Some("one-done"));
+        assert_eq!(now.links[1].last_synced.as_deref(), Some("two-done"));
+    }
+
+    #[test]
+    fn updates_from_many_threads_all_land() {
+        let cfg = tempfile::tempdir().unwrap();
+        std::thread::scope(|s| {
+            for i in 0..16 {
+                let dir = cfg.path();
+                s.spawn(move || {
+                    update(dir, |all| all.add(link(&format!("/m/{i}"), "p"))).unwrap();
+                });
+            }
+        });
+        assert_eq!(load(cfg.path()).unwrap().links.len(), 16);
     }
 
     #[test]

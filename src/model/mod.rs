@@ -4,7 +4,7 @@
 
 mod hash;
 
-pub use hash::{Hash, Hasher};
+pub use hash::{to_hex, Hash, Hasher};
 
 use serde_json::{json, Map, Value};
 use std::fmt;

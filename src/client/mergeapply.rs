@@ -102,7 +102,7 @@ pub fn apply_plan(target: &Target, items: &[PlanItem]) -> Result<PlanApplied, Do
 
     // 0. Look before touching anything: names are safe and nothing unseen is in the way.
     for it in items {
-        let dest = safe_join(root, &it.path)?;
+        let dest = super::down::write_path(root, &it.path)?;
         let source_hash = it.source.as_ref().map(|s| s.hash.as_str());
         match it.op {
             Op::Add => {

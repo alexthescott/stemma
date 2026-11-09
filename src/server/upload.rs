@@ -11,7 +11,7 @@ use super::AppState;
 use crate::ingest::{normalize_relative, validate_paths, windows_problem, IgnoreRules};
 use crate::model::{Hash, Manifest, ManifestEntry};
 use crate::repo::{Access, Repo, RepoError};
-use crate::store::{ingest_reader, StoreError};
+use crate::store::{ingest_reader, BlobStore, StoreError};
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, Request, State};
 use axum::http::StatusCode;
@@ -489,14 +489,13 @@ struct Decision {
     rejected: Vec<String>,
 }
 
-/// The files this project already has, by content: `main` first, then the upload's own line on
-/// top.
-fn known_files(
+/// The file lists to consult for what this project already has: `main` first, then the upload's
+/// own line, so the line's entries win.
+fn known_manifests(
     r: &Repo,
     pid: crate::repo::ProjectId,
     line: &str,
-) -> Result<HashMap<Hash, ManifestEntry>, RepoError> {
-    let mut known: HashMap<Hash, ManifestEntry> = HashMap::new();
+) -> Result<Vec<Hash>, RepoError> {
     let mut heads = Vec::new();
     if let Some(h) = r.line_head(pid, "main").ok().flatten() {
         heads.push(h);
@@ -504,8 +503,20 @@ fn known_files(
     if let Some(h) = r.line_head(pid, line)? {
         heads.push(h);
     }
-    for head in heads {
-        for e in r.manifest_of(&head)?.entries() {
+    heads
+        .iter()
+        .map(|h| Ok(r.snapshot(h)?.snapshot.manifest_id))
+        .collect()
+}
+
+/// The files in these lists, by content, later lists on top.
+fn known_files(
+    blobs: &dyn BlobStore,
+    manifests: &[Hash],
+) -> Result<HashMap<Hash, ManifestEntry>, RepoError> {
+    let mut known: HashMap<Hash, ManifestEntry> = HashMap::new();
+    for id in manifests {
+        for e in Manifest::decode(&blobs.get(id)?)?.entries() {
             known.insert(e.file_hash, e.clone());
         }
     }
@@ -515,7 +526,7 @@ fn known_files(
 /// Sorts declared files into adopted (known, same size, every chunk present), needed, skipped
 /// (ignored) and rejected (bad names).
 fn sort_declared(
-    r: &Repo,
+    blobs: &dyn BlobStore,
     rules: &IgnoreRules,
     files: Vec<DeclaredFile>,
     known: &HashMap<Hash, ManifestEntry>,
@@ -544,9 +555,9 @@ fn sort_declared(
                 f.path
             )));
         };
-        let usable = known.get(&hash).filter(|e| {
-            e.size == f.size && e.chunks.iter().all(|c| r.blobs().has(c).unwrap_or(false))
-        });
+        let usable = known
+            .get(&hash)
+            .filter(|e| e.size == f.size && e.chunks.iter().all(|c| blobs.has(c).unwrap_or(false)));
         match usable {
             Some(e) => d.adopted.push((
                 norm,
@@ -585,13 +596,21 @@ pub async fn declare(
     let rules = up.rules.clone();
     let (project, line) = (up.project.clone(), up.line.clone());
     let files = body.files;
-    let d = state
+    let manifests = state
         .with_repo(move |r| {
             let pid = r.require(&project, uid, role, Access::Editor)?;
-            let known = known_files(r, pid, &line)?;
-            sort_declared(r, &rules, files, &known)
+            known_manifests(r, pid, &line)
         })
         .await?;
+    // Reading file lists and checking thousands of chunks must not hold up the database.
+    let store = state.0.blobs.clone();
+    let d = tokio::task::spawn_blocking(move || {
+        let known = known_files(&*store, &manifests)?;
+        sort_declared(&*store, &rules, files, &known)
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(ApiError::from)?;
 
     let (have, have_bytes) = (
         d.adopted.len(),

@@ -1,5 +1,6 @@
 //! The node key and the request-signing scheme (pure: no clock, no network, no database).
 
+use crate::model::to_hex as hex;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use std::fmt;
 use std::fs;
@@ -46,10 +47,6 @@ pub fn random_hex(bytes: usize) -> String {
     let mut b = vec![0u8; bytes];
     getrandom::fill(&mut b).expect("OS randomness unavailable");
     hex(&b)
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {

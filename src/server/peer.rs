@@ -10,12 +10,13 @@
 use super::error::{ApiError, ApiResult};
 use super::session::ClientIp;
 use super::AppState;
+use crate::client::now_secs as now;
 use crate::model::{Hash, Manifest};
 use crate::peer::identity::{
     self, IdentityError, SignedHeaders, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS,
 };
 use crate::repo::Peer;
-use crate::repo::ProjectId;
+use crate::repo::{ProjectId, RepoError};
 use axum::body::Body;
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -28,7 +29,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 /// Peer control messages are small; anything bigger is refused before it is read.
 const MAX_BODY: usize = 1024 * 1024;
@@ -75,12 +76,6 @@ pub fn routes(state: AppState) -> Router<AppState> {
     Router::new()
         .route("/api/peer/pair", post(pair))
         .merge(known)
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
 }
 
 fn header<'a>(h: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -427,14 +422,26 @@ async fn chunk_set(state: &AppState, snapshot: Hash) -> ApiResult<Arc<HashSet<Ha
             return Ok(set.clone());
         }
     }
-    let manifest: Manifest = state.with_repo(move |r| r.manifest_of(&snapshot)).await?;
-    let set: Arc<HashSet<Hash>> = Arc::new(
-        manifest
-            .entries()
-            .iter()
-            .flat_map(|e| e.chunks.iter().copied())
-            .collect(),
-    );
+    let manifest_id = state
+        .with_repo(move |r| Ok(r.snapshot(&snapshot)?.snapshot.manifest_id))
+        .await?;
+    // A file list can be hundreds of megabytes; reading it must not hold up the database.
+    let store = state.0.blobs.clone();
+    let set: Arc<HashSet<Hash>> = tokio::task::spawn_blocking(move || -> ApiResult<_> {
+        let bytes = store
+            .get(&manifest_id)
+            .map_err(|e| ApiError::from(RepoError::from(e)))?;
+        let manifest = Manifest::decode(&bytes).map_err(|e| ApiError::from(RepoError::from(e)))?;
+        Ok(Arc::new(
+            manifest
+                .entries()
+                .iter()
+                .flat_map(|e| e.chunks.iter().copied())
+                .collect(),
+        ))
+    })
+    .await
+    .map_err(ApiError::internal)??;
     let mut cache = state
         .0
         .peer_chunks
@@ -479,12 +486,13 @@ async fn object(
             crate::store::StoreError::Missing(_) => ApiError::not_found("object not held here"),
             other => ApiError::internal(other),
         })?;
+    let bytes = axum::body::Bytes::from(bytes);
     let size = bytes.len() as u64;
     let range = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
     let (status, body, extra) = match super::files::parse_range(range, size) {
         super::files::RangeSpec::Partial(a, b) => (
             StatusCode::PARTIAL_CONTENT,
-            bytes[a as usize..=b as usize].to_vec(),
+            bytes.slice(a as usize..=b as usize),
             Some(format!("bytes {a}-{b}/{size}")),
         ),
         super::files::RangeSpec::Unsatisfiable => {
@@ -533,16 +541,22 @@ async fn push_have(
     Json(req): Json<crate::peer::push::HaveRequest>,
 ) -> ApiResult<Json<Value>> {
     push_granted(&state, &peer, uid).await?;
-    let missing = state
+    let (snapshots, chunks) = crate::peer::push::parse_have(&req).map_err(ApiError::bad_request)?;
+    let snapshots = state
         .with_repo(move |r| {
-            crate::peer::push::receive_have(r, r.blobs(), &req)
-                .map_err(crate::repo::RepoError::Invalid)
+            crate::peer::push::snapshots_missing(r, &snapshots).map_err(RepoError::Invalid)
         })
         .await?;
+    let store = state.0.blobs.clone();
+    let chunks =
+        tokio::task::spawn_blocking(move || crate::peer::push::chunks_missing(&*store, &chunks))
+            .await
+            .map_err(ApiError::internal)?
+            .map_err(ApiError::internal)?;
     let room = state.capacity().await?.room();
     Ok(Json(json!({
-        "snapshots": missing.0.iter().map(|h| h.to_hex()).collect::<Vec<_>>(),
-        "chunks": missing.1.iter().map(|h| h.to_hex()).collect::<Vec<_>>(),
+        "snapshots": snapshots.iter().map(|h| h.to_hex()).collect::<Vec<_>>(),
+        "chunks": chunks.iter().map(|h| h.to_hex()).collect::<Vec<_>>(),
         "room": room,
     })))
 }
@@ -597,11 +611,23 @@ async fn push_finish(
     Path(uid): Path<String>,
     Json(body): Json<crate::peer::push::FinishBody>,
 ) -> ApiResult<Json<Value>> {
+    use crate::peer::push::{load_uploaded, record_finish, snapshots_to_record};
     let pid = push_granted(&state, &peer, uid).await?;
+    let body = Arc::new(body);
+    let listed = Arc::clone(&body);
+    let new = state
+        .with_repo(move |r| snapshots_to_record(r, &listed).map_err(RepoError::Invalid))
+        .await?;
+    // The checks that read every object run with the database free for everyone else.
+    let store = state.0.blobs.clone();
+    let uploaded = tokio::task::spawn_blocking(move || load_uploaded(&*store, &new))
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(|e| ApiError::from(RepoError::Invalid(e)))?;
     let reply = state
         .with_repo(move |r| {
-            let reply = crate::peer::push::accept_finish(r, pid, &peer.name, &peer.pubkey, &body)
-                .map_err(crate::repo::RepoError::Invalid)?;
+            let reply = record_finish(r, pid, &peer.name, &peer.pubkey, &body, uploaded)
+                .map_err(RepoError::Invalid)?;
             r.note_peer_activity(peer.id, pid, "received")?;
             Ok(reply)
         })
@@ -717,7 +743,7 @@ pub async fn sync_now(
                 std::process::Command::new(exe)
                     .arg("--data-dir")
                     .arg(&root)
-                    .args(["peer", "pull"])
+                    .args(["peer", "pull", "--"])
                     .arg(peer)
                     .stdin(std::process::Stdio::null())
                     .output()
