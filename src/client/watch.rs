@@ -18,6 +18,14 @@ use std::time::Duration;
 /// How often folders are looked at unless told otherwise.
 pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
+/// The waits before looking again at folders whose node did not answer at start-up.
+const STARTUP_RETRIES: [Duration; 4] = [
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+];
+
 #[derive(Clone, Debug)]
 pub struct Config {
     /// How long to wait between rounds.
@@ -62,18 +70,23 @@ fn describe(state: FolderState, mine: usize, behind: usize) -> String {
 }
 
 /// One round: compares every picked folder and reports the ones whose state changed since the
-/// last round (`seen` remembers the previous state per folder).
-fn round(dir: &Path, picked: &[String], seen: &mut BTreeMap<String, FolderState>) {
+/// last round (`seen` remembers the previous state per folder). Returns the folders whose node
+/// did not answer.
+fn round(dir: &Path, picked: &[String], seen: &mut BTreeMap<String, FolderState>) -> Vec<String> {
+    let mut offline = Vec::new();
     let all = match links::load(dir) {
         Ok(a) => a,
         Err(e) => {
             eprintln!("{} cannot read the linked folders: {e}", stamp());
-            return;
+            return offline;
         }
     };
     for link in all.links.iter().filter(|l| picked.contains(&l.dir)) {
         match flow::inspect(link, dir) {
             Ok(i) => {
+                if i.state == FolderState::Offline {
+                    offline.push(link.dir.clone());
+                }
                 if seen.insert(link.dir.clone(), i.state) != Some(i.state) {
                     println!(
                         "{} {} ({}): {}",
@@ -86,6 +99,23 @@ fn round(dir: &Path, picked: &[String], seen: &mut BTreeMap<String, FolderState>
             }
             Err(e) => eprintln!("{} {}: {e}", stamp(), link.dir),
         }
+    }
+    offline
+}
+
+/// Looks again, a few times, at folders whose node did not answer on the first round. At login or
+/// after a restart the node may still be starting, and the next regular round is an hour away.
+fn settle(
+    mut offline: Vec<String>,
+    mut look: impl FnMut(&[String]) -> Vec<String>,
+    mut wait: impl FnMut(Duration),
+) {
+    for delay in STARTUP_RETRIES {
+        if offline.is_empty() {
+            return;
+        }
+        wait(delay);
+        offline = look(&offline);
     }
 }
 
@@ -114,9 +144,15 @@ pub fn watch(target: Option<&str>, cfg: &Config, dir: &Path) -> CliResult {
         cfg.interval.as_secs()
     );
     let mut seen = BTreeMap::new();
+    let offline = round(dir, &picked, &mut seen);
+    settle(
+        offline,
+        |folders| round(dir, folders, &mut seen),
+        std::thread::sleep,
+    );
     loop {
-        round(dir, &picked, &mut seen);
         std::thread::sleep(cfg.interval);
+        round(dir, &picked, &mut seen);
     }
 }
 
@@ -155,6 +191,54 @@ pub fn launchd_plist(exe: &str, target: Option<&str>, log: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folders_are_looked_at_again_until_the_node_answers() {
+        let mut looks: Vec<Vec<String>> = Vec::new();
+        let mut waits = 0;
+        settle(
+            vec!["a".to_owned(), "b".to_owned()],
+            |folders| {
+                looks.push(folders.to_vec());
+                if looks.len() == 1 {
+                    vec!["b".to_owned()]
+                } else {
+                    Vec::new()
+                }
+            },
+            |_| waits += 1,
+        );
+        assert_eq!(looks, [vec!["a", "b"], vec!["b"]]);
+        assert_eq!(waits, 2);
+    }
+
+    #[test]
+    fn a_node_that_stays_away_is_left_for_the_regular_rounds() {
+        let mut looks = 0;
+        settle(
+            vec!["a".to_owned()],
+            |folders| {
+                looks += 1;
+                folders.to_vec()
+            },
+            |_| {},
+        );
+        assert_eq!(looks, STARTUP_RETRIES.len());
+    }
+
+    #[test]
+    fn folders_that_answered_are_not_looked_at_again() {
+        let mut looks = 0;
+        settle(
+            Vec::new(),
+            |_| {
+                looks += 1;
+                Vec::new()
+            },
+            |_| panic!("nothing to wait for"),
+        );
+        assert_eq!(looks, 0);
+    }
 
     #[test]
     fn plist_escapes_and_names_the_command() {
