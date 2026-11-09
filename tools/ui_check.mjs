@@ -249,6 +249,10 @@ async function main() {
   await page.waitFor("document.querySelector('.proj-head select')", 'the Lines Test page again');
   check(await page.eval("document.querySelectorAll('.proj-head .ph-row').length === 2 && !!document.querySelector('.proj-head .ph-line .ph-actions')"), 'the project header is one block: identity, then the line and its actions');
   check(await page.eval("[...document.querySelectorAll('.ph-actions button')].some((b) => /^merge/.test(b.textContent))"), 'merge is a visible button beside upload and fork, not buried in a menu');
+  await page.click('.ph-actions button', 'upload');
+  await page.waitFor("document.querySelector('dialog.wide .dropzone')", 'the upload dialog');
+  check(await page.eval("[...document.querySelectorAll('dialog.wide label')].every((l) => !/Project name/.test(l.textContent) || l.offsetParent === null)"), 'the upload dialog for an existing project has no visible "Project name" field');
+  await page.eval("document.querySelector('dialog.wide').close()");
   await page.click('.ph-actions button', 'merge');
   await page.waitFor("document.querySelector('dialog.merge-flow .merge-headline')", 'the merge preview');
   await page.eval("(() => { const s = document.querySelector('dialog.merge-flow select'); s.value = 'take-2'; s.dispatchEvent(new Event('change')); })()");

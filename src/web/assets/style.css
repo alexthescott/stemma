@@ -159,6 +159,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 select { width: auto; max-width: 100%; }
 label { display: block; font-size: .8rem; color: var(--mute); }
 label input { margin-top: .25rem; }
+label[hidden], fieldset[hidden] { display: none; }
 .stack { display: flex; flex-direction: column; gap: .9rem; }
 .row { display: flex; gap: .6rem; } .row.end { justify-content: flex-end; } .row.center { align-items: center; }
 
