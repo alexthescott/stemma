@@ -567,7 +567,10 @@ async fn deleting_lines_follows_the_merge_rules_and_is_restorable() {
         .json();
     assert_eq!(l["lines"][0]["name"], "eddie");
     assert_eq!(l["lines"][0]["merged_into"], "main");
-    assert_eq!(l["lines"][0]["seconds_left"], 14 * 24 * 3600);
+    // The clock can tick between deleting and listing, so allow a little under the full window.
+    let left = l["lines"][0]["seconds_left"].as_u64().unwrap();
+    let full = 14 * 24 * 3600;
+    assert!((full - 60..=full).contains(&left), "seconds_left: {left}");
 
     // Another editor cannot restore it; its owner can; a taken name is refused.
     assert_eq!(
