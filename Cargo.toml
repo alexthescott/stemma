@@ -70,3 +70,25 @@ webauthn-authenticator-rs = { version = "0.6.2", features = ["softpasskey"] }
 lto = "thin"
 codegen-units = 4
 strip = "symbols"
+
+# Keep line numbers in backtraces but skip the full debug info, which is most of target/.
+[profile.dev]
+debug = "line-tables-only"
+
+# The tests hash passwords and data constantly, and these are far slower unoptimized.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+[profile.dev.package.blake3]
+opt-level = 3
+[profile.dev.package.fastcdc]
+opt-level = 3
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.image-webp]
+opt-level = 3
