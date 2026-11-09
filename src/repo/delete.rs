@@ -101,6 +101,7 @@ impl Repo {
         }
         // Lines first: they point at snapshots.
         tx.execute("DELETE FROM lines WHERE project_id = ?1", [project])?;
+        tx.execute("DELETE FROM deleted_lines WHERE project_id = ?1", [project])?;
         for snap in plan.owned.iter().filter(|s| !keep.contains(s.as_str())) {
             tx.execute(
                 "DELETE FROM snapshot_parents WHERE snapshot_id = ?1",

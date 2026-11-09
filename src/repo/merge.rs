@@ -189,7 +189,7 @@ pub fn conflict_copy_name(path: &str, label: &str, taken: &HashSet<String>) -> S
 
 impl Repo {
     /// Parent edges of everything reachable from `heads` (including the heads themselves as keys).
-    fn edges_from(&self, heads: &[Hash]) -> Result<HashMap<Hash, Vec<Hash>>> {
+    pub(super) fn edges_from(&self, heads: &[Hash]) -> Result<HashMap<Hash, Vec<Hash>>> {
         let mut map: HashMap<Hash, Vec<Hash>> = HashMap::new();
         for h in heads {
             map.entry(*h).or_default();
@@ -222,7 +222,7 @@ impl Repo {
         Ok(map)
     }
 
-    fn ancestors_in(map: &HashMap<Hash, Vec<Hash>>, start: Hash) -> HashSet<Hash> {
+    pub(super) fn ancestors_in(map: &HashMap<Hash, Vec<Hash>>, start: Hash) -> HashSet<Hash> {
         let mut seen = HashSet::new();
         let mut stack = vec![start];
         while let Some(n) = stack.pop() {

@@ -532,6 +532,19 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/projects/{project}/fork-line", post(api::fork_line))
         .route(
+            "/api/projects/{project}/delete-line",
+            post(api::delete_line),
+        )
+        .route(
+            "/api/projects/{project}/deleted-lines",
+            get(api::deleted_lines),
+        )
+        .route(
+            "/api/projects/{project}/restore-line",
+            post(api::restore_line),
+        )
+        .route("/api/projects/{project}/purge-line", post(api::purge_line))
+        .route(
             "/api/projects/{project}/peer-sync",
             get(peer::sync_status).post(peer::sync_now),
         )

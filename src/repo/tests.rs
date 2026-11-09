@@ -1,11 +1,13 @@
 use super::*;
 use crate::ingest::IgnoreRules;
 use crate::model::ManifestEntry;
+use crate::repo::lines::LINE_RETENTION_SECS;
 use crate::repo::merge::{conflict_copy_name, three_way};
 use crate::repo::tokens::MAX_TOKENS_PER_USER;
 use crate::repo::verify::Issue;
 use crate::repo::AutoKind;
 use crate::store::ingest_reader;
+use std::sync::Arc;
 use tempfile::TempDir;
 
 fn repo() -> (TempDir, Repo) {
@@ -2388,4 +2390,133 @@ fn the_creator_cannot_be_demoted_or_removed() {
     r.set_member_by_id(q, sam, Access::Owner).unwrap();
     r.set_member_by_id(q, olga, Access::Owner).unwrap();
     r.set_member_by_id(q, sam, Access::Editor).unwrap();
+}
+
+// ---- lines: standing, delete, restore, purge ----
+
+#[test]
+fn standing_says_where_a_line_was_merged_and_what_only_it_holds() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    put(&mut r, p, MAIN_LINE, &[("a", b"1")], "v1");
+    r.fork_line(p, MAIN_LINE, "eddie").unwrap();
+    put(&mut r, p, "eddie", &[("a", b"2")], "e1");
+    put(&mut r, p, "eddie", &[("a", b"3")], "e2");
+
+    let find = |r: &Repo, n: &str| {
+        r.line_standings(p)
+            .unwrap()
+            .into_iter()
+            .find(|l| l.name == n)
+            .unwrap()
+    };
+    let e = find(&r, "eddie");
+    assert_eq!((e.merged_into.clone(), e.only_here), (None, 2));
+
+    r.apply_merge(p, MAIN_LINE, "eddie", &HashMap::new(), "A", "m")
+        .unwrap();
+    let e = find(&r, "eddie");
+    assert_eq!(e.merged_into.as_deref(), Some(MAIN_LINE));
+    assert_eq!(e.only_here, 0);
+    assert!(
+        find(&r, MAIN_LINE).merged_into.is_some(),
+        "equal heads count as merged both ways"
+    );
+}
+
+#[test]
+fn delete_line_keeps_every_snapshot_and_object_and_restores() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    put(&mut r, p, MAIN_LINE, &[("a", b"1")], "v1");
+    r.fork_line(p, MAIN_LINE, "idea").unwrap();
+    let head = put(&mut r, p, "idea", &[("a", b"idea-only")], "i1");
+    let (snaps, objs) = (r.all_snapshot_ids().unwrap(), object_count(&r));
+
+    assert!(matches!(
+        r.delete_line(p, MAIN_LINE, "A"),
+        Err(RepoError::Invalid(_))
+    ));
+    r.delete_line(p, "idea", "A").unwrap();
+    assert!(r.lines(p).unwrap().iter().all(|(n, _)| n != "idea"));
+    assert_eq!(r.all_snapshot_ids().unwrap(), snaps, "no snapshot removed");
+    assert_eq!(object_count(&r), objs, "no object removed");
+    assert!(
+        gc_plan(&r, Duration::ZERO).unwrap().garbage.is_empty(),
+        "gc still sees the deleted line's versions as reachable"
+    );
+
+    let d = r.deleted_lines(p).unwrap();
+    assert_eq!(
+        (d.len(), d[0].name.as_str(), d[0].only_here),
+        (1, "idea", 1)
+    );
+    assert_eq!(d[0].head, Some(head));
+    assert_eq!(d[0].seconds_left, LINE_RETENTION_SECS);
+
+    assert_eq!(r.restore_line(p, "idea", None).unwrap(), "idea");
+    assert_eq!(r.line_head(p, "idea").unwrap(), Some(head));
+    assert!(r.deleted_lines(p).unwrap().is_empty());
+}
+
+#[test]
+fn restore_refuses_a_taken_name_but_accepts_another() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    put(&mut r, p, MAIN_LINE, &[("a", b"1")], "v1");
+    r.fork_line(p, MAIN_LINE, "idea").unwrap();
+    r.delete_line(p, "idea", "A").unwrap();
+    r.fork_line(p, MAIN_LINE, "idea").unwrap();
+    assert!(matches!(
+        r.restore_line(p, "idea", None),
+        Err(RepoError::AlreadyExists(_))
+    ));
+    assert_eq!(
+        r.restore_line(p, "idea", Some("idea-old")).unwrap(),
+        "idea-old"
+    );
+}
+
+#[test]
+fn deleted_lines_expire_after_fourteen_days_and_can_be_purged_early() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let now = Arc::new(AtomicU64::new(1_700_000_000));
+    let dir = TempDir::new().unwrap();
+    let dd = DataDir::init(&dir.path().join("store")).unwrap();
+    let c = now.clone();
+    let mut r = Repo::open(&dd)
+        .unwrap()
+        .with_clock(move || c.load(Ordering::SeqCst));
+    let p = r.create_project("album").unwrap();
+    put(&mut r, p, MAIN_LINE, &[("a", b"1")], "v1");
+    for n in ["old", "soon", "early"] {
+        r.fork_line(p, MAIN_LINE, n).unwrap();
+        r.delete_line(p, n, "A").unwrap();
+    }
+    r.purge_deleted_line(p, "early").unwrap();
+    assert!(matches!(
+        r.purge_deleted_line(p, "early"),
+        Err(RepoError::NotFound(_))
+    ));
+
+    now.fetch_add(LINE_RETENTION_SECS - 1, Ordering::SeqCst);
+    assert_eq!(
+        r.deleted_lines(p).unwrap().len(),
+        2,
+        "one second short of 14 days"
+    );
+    now.fetch_add(1, Ordering::SeqCst);
+    assert!(
+        r.deleted_lines(p).unwrap().is_empty(),
+        "hidden once expired"
+    );
+    assert!(matches!(
+        r.restore_line(p, "old", None),
+        Err(RepoError::NotFound(_))
+    ));
+    assert_eq!(r.purge_expired_lines().unwrap(), 2);
+    assert!(
+        gc_plan(&r, Duration::ZERO).unwrap().garbage.is_empty(),
+        "purging a line deletes no versions"
+    );
 }

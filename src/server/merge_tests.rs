@@ -472,3 +472,149 @@ async fn merge_endpoints_respect_roles_and_references() {
     assert_eq!(no_csrf.status, DENIED);
     let _ = status;
 }
+
+async fn line_op(w: &World, name: &str, op: &str, body: Value) -> Reply {
+    let (tok, csrf) = who(w, name);
+    post(
+        &w.e.app,
+        &format!("/api/projects/shared/{op}"),
+        tok,
+        csrf,
+        body,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn deleting_lines_follows_the_merge_rules_and_is_restorable() {
+    let w = world().await;
+    upload(
+        &w,
+        "eddie",
+        "eddie",
+        Some("main"),
+        &[("idea.txt", b"hello")],
+        "idea",
+    )
+    .await;
+
+    // An editor's own line cannot go until it is merged somewhere.
+    assert_eq!(
+        line_op(&w, "eddie", "delete-line", json!({"line": "eddie"}))
+            .await
+            .status,
+        DENIED
+    );
+    // Main is never deletable; a viewer cannot delete anything.
+    assert_eq!(
+        line_op(&w, "olga", "delete-line", json!({"line": "main"}))
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        line_op(&w, "vera", "delete-line", json!({"line": "eddie"}))
+            .await
+            .status,
+        DENIED
+    );
+
+    // The detail says what the line holds, so the UI can warn.
+    let d = get(&w.e.app, "/api/projects/shared", &w.admin.0)
+        .await
+        .json();
+    let eddie = d["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["name"] == "eddie")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (eddie["merged_into"].clone(), eddie["only_here"].clone()),
+        (Value::Null, json!(1))
+    );
+
+    // An owner may delete an unmerged line, but must type its name.
+    let unconfirmed = line_op(&w, "olga", "delete-line", json!({"line": "eddie"})).await;
+    assert_eq!(unconfirmed.status, StatusCode::BAD_REQUEST);
+    assert!(heads(&w).await.contains_key("eddie"), "nothing happened");
+
+    // Merge it; now the editor can delete their own line without confirming.
+    let m = merge(&w, "olga", json!({"from": "eddie", "into": "main"})).await;
+    assert_eq!(m.status, OK);
+    let d = get(&w.e.app, "/api/projects/shared", &w.admin.0)
+        .await
+        .json();
+    let eddie = d["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["name"] == "eddie")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (eddie["merged_into"].clone(), eddie["only_here"].clone()),
+        (json!("main"), json!(0))
+    );
+    let del = line_op(&w, "eddie", "delete-line", json!({"line": "eddie"})).await;
+    assert_eq!(del.status, OK, "{}", String::from_utf8_lossy(&del.body));
+    assert!(!heads(&w).await.contains_key("eddie"));
+
+    // It is listed with its time left, and the objects are untouched.
+    let l = get(&w.e.app, "/api/projects/shared/deleted-lines", &w.admin.0)
+        .await
+        .json();
+    assert_eq!(l["lines"][0]["name"], "eddie");
+    assert_eq!(l["lines"][0]["merged_into"], "main");
+    assert_eq!(l["lines"][0]["seconds_left"], 14 * 24 * 3600);
+
+    // Another editor cannot restore it; its owner can; a taken name is refused.
+    assert_eq!(
+        line_op(&w, "vera", "restore-line", json!({"line": "eddie"}))
+            .await
+            .status,
+        DENIED
+    );
+    assert_eq!(
+        line_op(&w, "eddie", "restore-line", json!({"line": "eddie"}))
+            .await
+            .status,
+        OK
+    );
+    assert!(heads(&w).await.contains_key("eddie"));
+    assert_eq!(
+        line_op(&w, "eddie", "delete-line", json!({"line": "eddie"}))
+            .await
+            .status,
+        OK
+    );
+    assert_eq!(
+        line_op(
+            &w,
+            "olga",
+            "fork-line",
+            json!({"from": "main", "line": "eddie"})
+        )
+        .await
+        .status,
+        OK
+    );
+    assert_eq!(
+        line_op(&w, "eddie", "restore-line", json!({"line": "eddie"}))
+            .await
+            .status,
+        StatusCode::CONFLICT
+    );
+    // Deleting for good drops only the line.
+    assert_eq!(
+        line_op(&w, "eddie", "purge-line", json!({"line": "eddie"}))
+            .await
+            .status,
+        OK
+    );
+    let l = get(&w.e.app, "/api/projects/shared/deleted-lines", &w.admin.0)
+        .await
+        .json();
+    assert!(l["lines"].as_array().unwrap().is_empty());
+}

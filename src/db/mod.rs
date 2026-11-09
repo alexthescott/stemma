@@ -339,6 +339,21 @@ CREATE TABLE user_keys (
 );
 ALTER TABLE projects ADD COLUMN owner_key TEXT;
 "#,
+    // v24: deleting a line moves its row here instead of dropping it, so it can be restored for a
+    // while. Nothing else reads this table except the deleted-lines listing: snapshots stay in
+    // `snapshots`, so gc keeps their objects whether or not any line (live or deleted) names them.
+    r#"
+CREATE TABLE deleted_lines (
+    project_id           INTEGER NOT NULL REFERENCES projects(id),
+    name                 TEXT NOT NULL,
+    head_snapshot_id     TEXT,
+    created_at           INTEGER NOT NULL,
+    forked_from_snapshot TEXT,
+    deleted_at           INTEGER NOT NULL,
+    deleted_by           TEXT NOT NULL,
+    PRIMARY KEY (project_id, name)
+);
+"#,
 ];
 
 #[derive(Debug)]

@@ -413,10 +413,12 @@ pub async fn project_detail(
                 .into_iter()
                 .map(|m| (m.mirror.clone(), m))
                 .collect();
+            let standings = r.line_standings(pid)?;
             let lines: Vec<Value> = r
                 .lines(pid)?
                 .into_iter()
                 .map(|(n, h)| {
+                    let st = standings.iter().find(|l| l.name == n);
                     let remote = if r.is_remote_line(pid, &n).unwrap_or(false) {
                         Some(match mirrors.get(&n) {
                             Some(m) => json!({
@@ -430,13 +432,18 @@ pub async fn project_detail(
                     } else {
                         None
                     };
-                    json!({"name": n, "head": h.as_ref().map(hex), "remote": remote})
+                    json!({
+                        "name": n, "head": h.as_ref().map(hex), "remote": remote,
+                        "merged_into": st.and_then(|l| l.merged_into.clone()),
+                        "only_here": st.map_or(0, |l| l.only_here),
+                    })
                 })
                 .collect();
+            let deleted_lines = r.deleted_lines(pid)?.len();
             // The project's ignore rules, so a client that mirrors the server onto a folder never
             // treats a file the server deliberately skips as "extra".
             let ignore = r.ignore_rules(pid)?.patterns().to_vec();
-            Ok(json!({"name": project, "access": access.as_str(), "owners": r.owners(pid)?, "cover": r.cover_version(pid)?, "forked_from": forked, "lines": lines, "ignore": ignore}))
+            Ok(json!({"name": project, "access": access.as_str(), "owners": r.owners(pid)?, "cover": r.cover_version(pid)?, "forked_from": forked, "lines": lines, "deleted_lines": deleted_lines, "ignore": ignore}))
         })
         .await?;
     Ok(Json(detail))
@@ -768,6 +775,108 @@ pub async fn fork_line(
         })
         .await?;
     Ok(Json(json!({ "ok": true, "line": line })))
+}
+
+#[derive(Deserialize)]
+pub struct LineBody {
+    line: String,
+    /// Restore under this name instead.
+    #[serde(rename = "as")]
+    as_name: Option<String>,
+    /// The line's name again, required when deleting a line that holds versions no other line has.
+    confirm: Option<String>,
+}
+
+/// Hides a line for 14 days. Owners: any line but main. Editors: their own, once merged.
+pub async fn delete_line(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+    Json(body): Json<LineBody>,
+) -> ApiResult<Json<Value>> {
+    state
+        .with_repo(move |r| {
+            let pid = r.require(&project, sess.user_id, sess.role, Access::Editor)?;
+            r.require_line_removal(pid, sess.user_id, sess.role, &sess.name, &body.line, false)?;
+            let only_here = r
+                .line_standings(pid)?
+                .into_iter()
+                .find(|l| l.name == body.line)
+                .map_or(0, |l| l.only_here);
+            if only_here > 0 && body.confirm.as_deref() != Some(body.line.as_str()) {
+                return Err(crate::repo::RepoError::Invalid(format!(
+                    "{:?} holds {only_here} version(s) no other line has; type its name to confirm",
+                    body.line
+                )));
+            }
+            r.purge_expired_lines()?;
+            r.delete_line(pid, &body.line, &sess.name)?;
+            Ok(json!({ "ok": true, "only_here": only_here }))
+        })
+        .await
+        .map(Json)
+}
+
+pub async fn deleted_lines(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+) -> ApiResult<Json<Value>> {
+    state
+        .with_repo(move |r| {
+            let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
+            r.purge_expired_lines()?;
+            let items: Vec<Value> = r
+                .deleted_lines(pid)?
+                .into_iter()
+                .map(|d| {
+                    json!({
+                        "name": d.name, "head": d.head.as_ref().map(hex),
+                        "deleted_at": d.deleted_at, "deleted_by": d.deleted_by,
+                        "seconds_left": d.seconds_left, "only_here": d.only_here,
+                        "merged_into": d.merged_into,
+                    })
+                })
+                .collect();
+            Ok(json!({ "lines": items }))
+        })
+        .await
+        .map(Json)
+}
+
+pub async fn restore_line(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+    Json(body): Json<LineBody>,
+) -> ApiResult<Json<Value>> {
+    state
+        .with_repo(move |r| {
+            let pid = r.require(&project, sess.user_id, sess.role, Access::Editor)?;
+            r.require_line_removal(pid, sess.user_id, sess.role, &sess.name, &body.line, true)?;
+            let name = r.restore_line(pid, &body.line, body.as_name.as_deref())?;
+            Ok(json!({ "ok": true, "line": name }))
+        })
+        .await
+        .map(Json)
+}
+
+/// Removes a deleted line now instead of after 14 days. Deletes no versions or files.
+pub async fn purge_line(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+    Json(body): Json<LineBody>,
+) -> ApiResult<Json<Value>> {
+    state
+        .with_repo(move |r| {
+            let pid = r.require(&project, sess.user_id, sess.role, Access::Editor)?;
+            r.require_line_removal(pid, sess.user_id, sess.role, &sess.name, &body.line, true)?;
+            r.purge_deleted_line(pid, &body.line)?;
+            Ok(json!({ "ok": true }))
+        })
+        .await
+        .map(Json)
 }
 
 #[derive(Deserialize)]

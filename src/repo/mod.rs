@@ -13,6 +13,7 @@ mod delete;
 pub(crate) mod edit;
 mod filemeta;
 mod gc;
+mod lines;
 pub(crate) mod merge;
 mod peers;
 pub mod prefs;
