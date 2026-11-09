@@ -1046,6 +1046,41 @@ async fn post_unfollow(
 }
 
 #[derive(Deserialize)]
+struct FollowLineBody {
+    dir: String,
+    line: String,
+}
+
+/// A folder's line was merged up or deleted: follow another line instead. Changes no file; the
+/// folder then shows what differs from that line, with the usual plan.
+async fn post_follow_line(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<FollowLineBody>,
+) -> Result<Json<Value>, ApiError> {
+    let link = blocking(move || {
+        let l = flow::follow_line(st.cfg(), &b.dir, &b.line)?;
+        st.refresh();
+        Ok(l)
+    })
+    .await?;
+    Ok(Json(json!({ "dir": link.dir, "line": link.line })))
+}
+
+/// Brings the folder's deleted line back on the node (it is kept for 14 days).
+async fn post_restore_line(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<DirBody>,
+) -> Result<Json<Value>, ApiError> {
+    blocking(move || {
+        flow::restore_deleted_line(st.cfg(), &b.dir)?;
+        st.refresh();
+        Ok(())
+    })
+    .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
 struct RelinkBody {
     dir: String,
     new_dir: String,
@@ -1140,6 +1175,8 @@ where
         .route("/api/local/activity", get(get_activity))
         .route("/api/local/unfollow", post(post_unfollow))
         .route("/api/local/relink", post(post_relink))
+        .route("/api/local/follow-line", post(post_follow_line))
+        .route("/api/local/restore-line", post(post_restore_line))
         .route("/api/local/browse", get(browse))
         .layer(Extension(state))
 }

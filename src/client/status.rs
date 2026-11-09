@@ -55,6 +55,9 @@ pub enum FolderState {
     Behind,
     /// (`--remote`) Both changed: local work and a newer server version.
     Diverged,
+    /// (`--remote`) The line this folder follows no longer exists on the server (deleted). The
+    /// folder's files are untouched; it can follow another line, or the line can be restored.
+    LineGone,
     /// (`--remote`) The server could not be reached.
     Offline,
     /// (`--remote`) Something else stopped the check (not signed in, no access, unreadable folder).
@@ -84,6 +87,9 @@ pub struct FolderStatus {
     /// The live transfer of this folder, while one is running: direction, files, bytes, speed.
     #[serde(default)]
     pub transfer: Option<super::progress::Snapshot>,
+    /// (`--remote`) Another line whose history includes this folder's line: it was merged there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_into: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -121,6 +127,7 @@ pub fn build(host: Host, links: &Links, now: u64, folder_exists: impl Fn(&Path) 
                 detail: None,
                 syncing: false,
                 transfer: None,
+                merged_into: None,
             }
         })
         .collect();
@@ -187,6 +194,12 @@ pub enum RemoteCheck {
         head: Option<String>,
         /// Files added, edited or removed here compared with the last synced version.
         changes: usize,
+        /// Another line whose history includes this folder's line (it was merged there).
+        merged_into: Option<String>,
+    },
+    /// The folder's line is not on the server any more.
+    LineGone {
+        changes: usize,
     },
     Offline(String),
     Error(String),
@@ -211,7 +224,8 @@ pub fn classify(last: &str, check: &RemoteCheck) -> (FolderState, Option<usize>,
     match check {
         RemoteCheck::Offline(m) => (FolderState::Offline, None, Some(m.clone())),
         RemoteCheck::Error(m) => (FolderState::Error, None, Some(m.clone())),
-        RemoteCheck::Checked { head, changes } => {
+        RemoteCheck::LineGone { changes } => (FolderState::LineGone, Some(*changes), None),
+        RemoteCheck::Checked { head, changes, .. } => {
             let moved = head.as_deref().is_some_and(|h| h != last);
             let state = match (moved, *changes > 0) {
                 (false, false) => FolderState::Synced,
@@ -233,6 +247,10 @@ pub fn apply_remote(status: &mut Status, links: &Links, checks: &[Option<RemoteC
             f.state = state;
             f.changes = changes;
             f.detail = detail;
+            f.merged_into = match c {
+                RemoteCheck::Checked { merged_into, .. } => merged_into.clone(),
+                _ => None,
+            };
         }
     }
 }
@@ -274,11 +292,13 @@ fn compare_with_server(link: &Link, last: &str, cfg: &Path) -> ClientResult<Remo
         _ if !detail.ok() => return Err(detail.error()),
         _ => {}
     }
-    let head = detail.body["lines"].as_array().and_then(|a| {
+    let entry = detail.body["lines"].as_array().and_then(|a| {
         a.iter()
             .find(|l| l["name"].as_str() == Some(link.line.as_str()))
-            .and_then(|l| l["head"].as_str().map(str::to_owned))
     });
+    let head = entry.and_then(|l| l["head"].as_str().map(str::to_owned));
+    let merged_into = entry.and_then(|l| l["merged_into"].as_str().map(str::to_owned));
+    let line_gone = entry.is_none();
     let base = super::down::fetch_manifest(&http, &link.project, last)?;
     let id = link_id(&link.dir);
     let started = SystemTime::now();
@@ -286,9 +306,14 @@ fn compare_with_server(link: &Link, last: &str, cfg: &Path) -> ClientResult<Remo
     let mut cache = scan::load_cache(cfg, &id);
     let hashed = scan::hash_files(&sc.files, &mut cache, started, |_, _| {})?;
     let local: BTreeMap<String, String> = hashed.into_iter().map(|h| (h.rel, h.hash)).collect();
+    let changes = count_changes(&base, &local);
+    if line_gone {
+        return Ok(RemoteCheck::LineGone { changes });
+    }
     Ok(RemoteCheck::Checked {
         head,
-        changes: count_changes(&base, &local),
+        changes,
+        merged_into,
     })
 }
 
@@ -329,6 +354,7 @@ pub fn render_text(s: &Status) -> String {
                 "diverged: {} local change(s) and newer work on the server; run: stemma sync, then merge in the web UI",
                 f.changes.unwrap_or(0)
             ),
+            FolderState::LineGone => "its line was deleted on the server; files are untouched. Follow another line or restore it in the web UI".to_owned(),
             FolderState::Offline => format!("offline ({})", f.detail.as_deref().unwrap_or("unreachable")),
             FolderState::Error => format!("error ({})", f.detail.as_deref().unwrap_or("unknown")),
         };
@@ -536,6 +562,7 @@ mod tests {
         let c = |head: Option<&str>, changes| RemoteCheck::Checked {
             head: head.map(str::to_owned),
             changes,
+            merged_into: None,
         };
         let st = |h, n| classify("v1", &c(h, n)).0;
         assert_eq!(st(Some("v1"), 0), FolderState::Synced);
@@ -545,6 +572,11 @@ mod tests {
         // A line the server does not have yet cannot be ahead of us.
         assert_eq!(st(None, 0), FolderState::Synced);
         assert_eq!(st(None, 1), FolderState::Pending);
+        // A line that was deleted is its own state, whatever changed here.
+        assert_eq!(
+            classify("v1", &RemoteCheck::LineGone { changes: 3 }),
+            (FolderState::LineGone, Some(3), None)
+        );
         let (s, n, d) = classify("v1", &RemoteCheck::Offline("down".into()));
         assert_eq!(
             (s, n, d.as_deref()),
@@ -570,11 +602,13 @@ mod tests {
             Some(RemoteCheck::Checked {
                 head: Some("other".into()),
                 changes: 0,
+                merged_into: Some("main".into()),
             }),
         ];
         apply_remote(&mut s, &links, &checks);
         assert_eq!(s.folders[0].state, FolderState::NeverSynced);
         assert_eq!(s.folders[1].state, FolderState::Behind);
+        assert_eq!(s.folders[1].merged_into.as_deref(), Some("main"));
         assert!(render_text(&s).contains("sync --down"));
     }
 

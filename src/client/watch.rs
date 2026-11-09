@@ -62,6 +62,7 @@ fn describe(state: FolderState, mine: usize, behind: usize) -> String {
         FolderState::Diverged => format!(
             "diverged: {mine} file(s) changed here and the node moved on by {behind} version(s)"
         ),
+        FolderState::LineGone => "its line was deleted on the node; files untouched".into(),
         FolderState::Offline => "the node cannot be reached".into(),
         FolderState::FolderMissing => "the folder cannot be found (is a drive unplugged?)".into(),
         FolderState::NeverSynced => "never synced".into(),

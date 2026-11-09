@@ -247,6 +247,25 @@ enum Command {
         #[arg(long)]
         line: String,
     },
+    /// Delete a line. It is kept for 14 days and can be restored; no version or file is removed.
+    DeleteLine {
+        project: String,
+        line: String,
+        /// Required when the line holds versions that no other line has.
+        #[arg(long)]
+        confirm: bool,
+    },
+    /// List the project's deleted lines that can still be restored.
+    DeletedLines { project: String },
+    /// Bring a deleted line back (under `--as` if its name has been taken).
+    RestoreLine {
+        project: String,
+        line: String,
+        #[arg(long = "as")]
+        as_name: Option<String>,
+    },
+    /// Remove a deleted line now instead of in 14 days. No version or file is removed.
+    PurgeLine { project: String, line: String },
     /// Create a new project from a snapshot, sharing all data.
     ForkProject {
         project: String,
@@ -1073,6 +1092,64 @@ fn store_command(command: Command, root: &Path) -> CliResult {
             let pid = repo.project_id(&project)?;
             let snap = repo.fork_line(pid, &from, &line)?;
             println!("line {line:?} now points at {}", short(&snap));
+            Ok(())
+        }
+        Command::DeleteLine {
+            project,
+            line,
+            confirm,
+        } => {
+            let (_dd, mut repo) = open_repo(root)?;
+            let pid = repo.project_id(&project)?;
+            let only_here = repo
+                .line_standings(pid)?
+                .into_iter()
+                .find(|l| l.name == line)
+                .map_or(0, |l| l.only_here);
+            if only_here > 0 && !confirm {
+                return Err(format!(
+                    "{line:?} holds {only_here} version(s) no other line has. They stay on the node \
+                     and the line can be restored for 14 days. Run again with --confirm to delete it."
+                )
+                .into());
+            }
+            repo.purge_expired_lines()?;
+            repo.delete_line(pid, &line, "cli")?;
+            println!("line {line:?} deleted; restore it within 14 days with: stemma restore-line {project} {line}");
+            Ok(())
+        }
+        Command::DeletedLines { project } => {
+            let (_dd, mut repo) = open_repo(root)?;
+            let pid = repo.project_id(&project)?;
+            repo.purge_expired_lines()?;
+            for d in repo.deleted_lines(pid)? {
+                println!(
+                    "{}  {} day(s) left  {} version(s) only here{}",
+                    d.name,
+                    d.seconds_left.div_ceil(86_400),
+                    d.only_here,
+                    d.merged_into
+                        .map_or(String::new(), |m| format!("  merged into {m}"))
+                );
+            }
+            Ok(())
+        }
+        Command::RestoreLine {
+            project,
+            line,
+            as_name,
+        } => {
+            let (_dd, mut repo) = open_repo(root)?;
+            let pid = repo.project_id(&project)?;
+            let name = repo.restore_line(pid, &line, as_name.as_deref())?;
+            println!("line {name:?} restored");
+            Ok(())
+        }
+        Command::PurgeLine { project, line } => {
+            let (_dd, mut repo) = open_repo(root)?;
+            let pid = repo.project_id(&project)?;
+            repo.purge_deleted_line(pid, &line)?;
+            println!("line {line:?} removed for good (no version or file was deleted)");
             Ok(())
         }
         Command::ForkProject {

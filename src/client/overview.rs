@@ -18,15 +18,19 @@ fn folder_json(link: &Link, cfg: &Path) -> Value {
         "line": link.line,
         "last_synced_at": link.last_synced_at,
     });
+    let mut merged_into = Value::Null;
     let (state, detail, mine, behind, conflicts, stash) = match flow::inspect(link, cfg) {
-        Ok(i) => (
-            serde_json::to_value(i.state).unwrap_or(Value::Null),
-            i.detail,
-            i.mine.len(),
-            i.theirs.len(),
-            i.plan.as_ref().map_or(0, |p| p.conflicts.len()),
-            serde_json::to_value(&i.stash).unwrap_or(Value::Null),
-        ),
+        Ok(i) => {
+            merged_into = json!(i.merged_into);
+            (
+                serde_json::to_value(i.state).unwrap_or(Value::Null),
+                i.detail,
+                i.mine.len(),
+                i.theirs.len(),
+                i.plan.as_ref().map_or(0, |p| p.conflicts.len()),
+                serde_json::to_value(&i.stash).unwrap_or(Value::Null),
+            )
+        }
         Err(e) => (json!("error"), Some(e.to_string()), 0, 0, 0, Value::Null),
     };
     let mut v = base;
@@ -36,6 +40,7 @@ fn folder_json(link: &Link, cfg: &Path) -> Value {
     v["behind"] = json!(behind);
     v["conflicts"] = json!(conflicts);
     v["stash"] = stash;
+    v["merged_into"] = merged_into;
     v
 }
 

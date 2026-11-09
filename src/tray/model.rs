@@ -49,6 +49,7 @@ fn folder_dot(s: FolderState) -> Dot {
         FolderState::Pending
         | FolderState::Behind
         | FolderState::NeverSynced
+        | FolderState::LineGone
         | FolderState::FolderMissing => Dot::Amber,
         FolderState::Diverged | FolderState::Error => Dot::Red,
         FolderState::Offline => Dot::Grey,
@@ -146,6 +147,7 @@ pub fn folder_line(f: &FolderStatus) -> String {
         FolderState::Pending => format!("{n} unsynced change{}", if n == 1 { "" } else { "s" }),
         FolderState::Behind => "newer version on the server".to_owned(),
         FolderState::Diverged => "changed here and on the server".to_owned(),
+        FolderState::LineGone => "its line was deleted on the server".to_owned(),
         FolderState::NeverSynced => "never synced".to_owned(),
         FolderState::FolderMissing => "folder missing".to_owned(),
         FolderState::Offline => "server unreachable".to_owned(),
@@ -299,6 +301,7 @@ pub fn with_activity(
                 detail: None,
                 syncing: true,
                 transfer: Some(snap),
+                merged_into: None,
             });
         }
     }
@@ -456,6 +459,7 @@ mod tests {
             detail: Some("not signed in".into()),
             syncing: false,
             transfer: None,
+            merged_into: None,
         }
     }
 

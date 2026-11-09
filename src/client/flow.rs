@@ -104,6 +104,8 @@ pub struct Inspect {
     pub theirs: Vec<VersionInfo>,
     pub detail: Option<String>,
     pub stash: Option<StashInfo>,
+    /// Another line whose history includes this folder's line: it was merged there.
+    pub merged_into: Option<String>,
 }
 
 impl Inspect {
@@ -117,8 +119,23 @@ impl Inspect {
             theirs: Vec::new(),
             detail: None,
             stash: None,
+            merged_into: None,
         }
     }
+}
+
+fn line_exists(detail: &Value, line: &str) -> bool {
+    detail["lines"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|l| l["name"].as_str() == Some(line)))
+}
+
+fn line_merged_into(detail: &Value, line: &str) -> Option<String> {
+    detail["lines"].as_array().and_then(|a| {
+        a.iter()
+            .find(|l| l["name"].as_str() == Some(line))
+            .and_then(|l| l["merged_into"].as_str().map(str::to_owned))
+    })
 }
 
 fn line_head(detail: &Value, line: &str) -> Option<String> {
@@ -243,9 +260,17 @@ pub fn inspect(link: &Link, cfg: &Path) -> ClientResult<Inspect> {
     };
 
     let head = line_head(&detail, &link.line);
+    let merged_into = line_merged_into(&detail, &link.line);
     let base = base_entries(&http, link, cfg, &id, &last)?;
     let local = scan_local(link, cfg, Some(&detail["ignore"]))?.hashes;
     let mine = reconcile::changes_since(&base, &local);
+    if !line_exists(&detail, &link.line) {
+        // The line was deleted on the node. Nothing here changes; the person chooses what next.
+        let mut out = Inspect::bare(FolderState::LineGone);
+        out.base = Some(last.clone());
+        out.mine = mine;
+        return finish(out);
+    }
     let moved = head.as_deref().is_some_and(|h| h != last);
     let state = match (moved, !mine.is_empty()) {
         (false, false) => FolderState::Synced,
@@ -254,6 +279,7 @@ pub fn inspect(link: &Link, cfg: &Path) -> ClientResult<Inspect> {
         (true, true) => FolderState::Diverged,
     };
     let mut out = Inspect::bare(state);
+    out.merged_into = merged_into;
     out.base = Some(last.clone());
     out.head = head.clone();
     out.mine = mine;
@@ -576,6 +602,58 @@ fn move_state(cfg: &Path, from: &str, to: &str) {
 /// Points a followed folder that was moved at its new place. The folder must exist and hold files:
 /// an empty one would look like every file had been deleted, so starting over is "stop
 /// following" and bringing the project in again.
+/// Makes a folder follow another line of its project, keeping the version it last matched. Because
+/// that version is in both lines' history (the old line was merged into the new one, or both grew
+/// from it), the usual three-way rules then apply: nothing is lost, and what differs is shown
+/// before any file changes. Changes no file.
+pub fn follow_line(cfg: &Path, dir: &str, line: &str) -> ClientResult<Link> {
+    use super::links;
+    let all = links::load(cfg)?;
+    let link = all
+        .links
+        .iter()
+        .find(|l| l.dir == dir)
+        .cloned()
+        .ok_or_else(|| ClientError::Invalid(format!("{dir} is not a followed folder")))?;
+    let (_, detail, _) = connect(&link, cfg)?;
+    if !line_exists(&detail, line) {
+        return Err(ClientError::Refused(format!(
+            "the project has no line {line:?} on the node"
+        )));
+    }
+    links::update(cfg, |all| {
+        let l = all
+            .links
+            .iter_mut()
+            .find(|l| l.dir == dir)
+            .ok_or_else(|| ClientError::Invalid(format!("{dir} is not a followed folder")))?;
+        l.line = line.to_owned();
+        Ok(l.clone())
+    })
+}
+
+/// Asks the node to bring back this folder's deleted line (allowed for 14 days).
+pub fn restore_deleted_line(cfg: &Path, dir: &str) -> ClientResult<()> {
+    use super::links;
+    let all = links::load(cfg)?;
+    let link = all
+        .links
+        .iter()
+        .find(|l| l.dir == dir)
+        .cloned()
+        .ok_or_else(|| ClientError::Invalid(format!("{dir} is not a followed folder")))?;
+    let (http, _, _) = connect(&link, cfg)?;
+    let r = http.post_json(
+        &format!("/api/projects/{}/restore-line", enc(&link.project)),
+        &serde_json::json!({ "line": link.line }),
+    )?;
+    if r.ok() {
+        Ok(())
+    } else {
+        Err(r.error())
+    }
+}
+
 pub fn relink(cfg: &Path, old_dir: &str, new_dir: &Path) -> ClientResult<Link> {
     use super::links;
     let new = crate::platform::canonicalize(new_dir)
@@ -851,6 +929,7 @@ impl Inspect {
             "mine": changes_json(&self.mine),
             "theirs": self.theirs,
             "stash": self.stash,
+            "merged_into": self.merged_into,
             "plan": self.plan.as_ref().map(|p| serde_json::json!({
                 "apply": items_json(&p.apply),
                 "conflicts": conflicts_json(&p.conflicts, false),

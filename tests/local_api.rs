@@ -1348,3 +1348,83 @@ fn a_file_deleted_after_a_push_was_cut_off_does_not_come_back() {
     assert!(tree.contains("keep.md"), "{tree}");
     assert!(!tree.contains("ghost.json"), "{tree}");
 }
+
+#[test]
+fn a_folder_whose_line_was_merged_or_deleted_says_so_and_never_loses_files() {
+    let w = world();
+    let ui = &w.ui;
+    let ok = ui.post(
+        "/api/local/connect",
+        json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
+    );
+    assert_eq!(ok.status, 200, "{}", ok.body);
+
+    // The folder follows a line that has not moved off main, so it counts as merged into main.
+    w.store(&["fork", "scotty", "--from", "main", "--line", "idea"]);
+    let laptop = w.tmp.path().join("SCOTTY");
+    let r = ui.post(
+        "/api/local/follow",
+        json!({"server": w.node_url(), "project": "scotty", "dir": laptop.to_str().unwrap(), "line": "idea"}),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let dir = r.json()["dir"].as_str().unwrap().to_owned();
+    let folder = || {
+        ui.get(&format!("/api/local/folder?dir={}", enc(&dir)))
+            .json()
+    };
+    let f = folder();
+    assert_eq!(
+        (f["state"].clone(), f["merged_into"].clone()),
+        (json!("synced"), json!("main"))
+    );
+
+    // Main moves on; the folder still reads as merged, and still in sync with its own line.
+    w.node_save(
+        &[
+            ("song.als", b"v1"),
+            ("notes.md", b"# notes\n"),
+            ("kick.wav", b"kick-v1"),
+            ("new.wav", b"x"),
+        ],
+        "second",
+    );
+    assert_eq!(folder()["merged_into"], "main");
+
+    // The line is deleted on the node: the folder says so and keeps every file, including edits.
+    fs::write(laptop.join("kick.wav"), b"edited here").unwrap();
+    w.store(&["delete-line", "scotty", "idea"]);
+    let f = folder();
+    assert_eq!(f["state"], "line_gone", "{f}");
+    assert_eq!(f["mine"].as_array().unwrap().len(), 1);
+    assert_eq!(fs::read(laptop.join("kick.wav")).unwrap(), b"edited here");
+    let ov = ui.post("/api/local/check", json!({})).json();
+    assert_eq!(ov["folders"][0]["state"], "line_gone");
+
+    // Restoring the line puts the folder back where it was.
+    let r = ui.post("/api/local/restore-line", json!({"dir": dir}));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(folder()["state"], "pending");
+
+    // Or follow main instead: nothing changes on disk, and the folder shows how it differs.
+    w.store(&["delete-line", "scotty", "idea"]);
+    let missing = ui.post(
+        "/api/local/follow-line",
+        json!({"dir": dir, "line": "idea"}),
+    );
+    assert_eq!(
+        missing.status, 409,
+        "a line that does not exist cannot be followed"
+    );
+    let r = ui.post(
+        "/api/local/follow-line",
+        json!({"dir": dir, "line": "main"}),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let f = folder();
+    assert_eq!(
+        (f["state"].clone(), f["line"].clone()),
+        (json!("diverged"), json!("main")),
+        "{f}"
+    );
+    assert_eq!(fs::read(laptop.join("kick.wav")).unwrap(), b"edited here");
+}
