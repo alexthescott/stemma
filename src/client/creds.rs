@@ -37,6 +37,15 @@ pub fn config_dir() -> ClientResult<PathBuf> {
     Ok(base.join(crate::APP_NAME))
 }
 
+/// Where this computer keeps what it can fetch again: `$STEMMA_CLIENT_DIR/cache`, else the
+/// system's cache folder. `None` when there is none, and nothing is cached.
+pub fn cache_dir() -> Option<PathBuf> {
+    match std::env::var_os(CLIENT_DIR_ENV).filter(|d| !d.is_empty()) {
+        Some(d) => Some(PathBuf::from(d).join("cache")),
+        None => crate::platform::cache_dir(),
+    }
+}
+
 pub fn load(dir: &Path) -> ClientResult<Credentials> {
     let path = dir.join(FILE);
     let text = match std::fs::read_to_string(&path) {
@@ -209,7 +218,7 @@ pub fn write_private(dir: &Path, name: &str, text: &str) -> ClientResult<()> {
 }
 
 #[cfg(unix)]
-fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
+pub(crate) fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
     std::fs::OpenOptions::new()
         .write(true)
@@ -221,14 +230,14 @@ fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
 
 /// Windows: created, then locked to its owner before anything is written into it.
 #[cfg(not(unix))]
-fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
+pub(crate) fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
     let f = std::fs::File::create(path)?;
     crate::platform::restrict_to_owner(path)?;
     Ok(f)
 }
 
 #[cfg(unix)]
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -237,7 +246,7 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(not(unix))]
-fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     let existed = dir.is_dir();
     std::fs::create_dir_all(dir)?;
     if !existed {

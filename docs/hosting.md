@@ -219,3 +219,15 @@ is written; it never deletes. Stemma also keeps 1 GiB of the drive free regardle
 never starved: on a 1 TB USB drive, 500 GB leaves room for a backup copy of the previews, the database and growth you
 haven't planned. `stemma storage` prints the store, the drive's free space and every project's size
 (*only here* is what deleting that project would free; *shared* is data a fork or copy also uses).
+
+## Phones and installed apps: offline use
+
+A browser or home-screen app talks straight to the node, so a service worker (`sw.js`) keeps the app itself and the same
+listings and previews as a computer's cache (see `docs/sync-model.md`), and shows them when the node cannot be reached.
+Audio and original files always stream from the node.
+
+- It needs HTTPS (Caddy, or Tailscale certificates) or localhost. Over plain HTTP the app works as before, online only.
+- iOS and other systems may clear a site's stored data. Adding the app to the home screen helps, but treat it as best-effort:
+  everything kept can be fetched again.
+- Logging out clears the kept data on that device.
+- While offline the top bar shows a generic name, because account details are never kept.

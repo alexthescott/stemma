@@ -131,7 +131,7 @@ async function main() {
   cli(B, ['project', 'create', 'Sketches']);
   cli(B, ['snapshot', 'Sketches', '--dir', sketch, '-m', 'first idea']);
 
-  serve(A, A_PORT); serve(B, B_PORT);
+  const nodeA = serve(A, A_PORT); serve(B, B_PORT);
   await Promise.all([waitHttp(`http://127.0.0.1:${A_PORT}/healthz`), waitHttp(`http://127.0.0.1:${B_PORT}/healthz`)]);
   const aUrl = `http://127.0.0.1:${A_PORT}`, bUrl = `http://127.0.0.1:${B_PORT}`;
 
@@ -445,6 +445,31 @@ async function main() {
   }
   await page.shot('nodes-phone-dark.png', { full: false });
   check(errors.length === 0, `no uncaught page errors${errors.length ? `: ${errors[0]}` : ''}`);
+
+  // ---------- the service worker, ending with the node gone (so this comes last) ----------
+  console.log('Offline (service worker)');
+  await page.size(1280, 900, false);
+  await page.send('Page.navigate', { url: `${aUrl}/#/` });
+  await page.waitFor("navigator.serviceWorker && navigator.serviceWorker.controller", 'the service worker to take control', 20000);
+  check(true, 'a service worker runs on a node');
+  await page.go(`#/p/${encodeURIComponent('Night Drive')}`);
+  await page.waitFor("document.body.innerText.includes('song.wav')", 'the project page');
+  const dataKeys = "caches.open('stemma-data-v1').then((c) => c.keys()).then((k) => k.map((r) => r.url))";
+  await page.waitFor(`${dataKeys}.then((k) => k.some((u) => u.includes('/tree?')) && k.some((u) => u.includes('/log?')))`, 'the listings to be kept');
+  check(true, 'the worker keeps a project page\'s listings');
+  const ranged = await page.eval(`fetch('/api/projects/Night%20Drive/file?ref=main&path=notes.txt', { headers: { range: 'bytes=0-3' } }).then((r) => r.status)`);
+  check(ranged === 206, 'a Range request is answered by the node, as a range');
+  check(!(await page.eval(`${dataKeys}.then((k) => k.some((u) => u.includes('/file?')))`)), 'original files are never kept by the worker');
+  await nodeA.kill();
+  await sleep(500);
+  await page.send('Page.reload', { ignoreCache: false });
+  await page.waitFor("document.body.innerText.includes('song.wav')", 'the project page with the node gone', 20000);
+  check(await page.eval("!document.querySelector('.node-banner').hidden"), 'with the node gone a kept project page opens and the banner says so');
+  check(await page.eval("location.hash.startsWith('#/p/')"), 'with the node gone the app stays on the page asked for');
+  await page.click('.logout-btn');
+  await page.waitFor("document.querySelector('input[name=name]')", 'the login form after signing out');
+  await page.waitFor(`${dataKeys}.then((k) => k.length === 0)`, 'the kept data to be cleared');
+  check(true, 'signing out empties the kept data');
 }
 
 try { await main(); } catch (err) { failures.push(String(err.stack || err)); console.error(err); }

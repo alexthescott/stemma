@@ -84,6 +84,13 @@ A computer that only syncs folders keeps **no store**. The node holds all histor
 that has not been pushed. A folder follows a line and remembers the version it last matched (its *base*) in the client
 config directory, with a small cache of that version's file list so changes can be listed offline.
 
+The web UI on such a computer also keeps the node's listings and small previews (file trees, project and version lists,
+thumbnails, waveforms, covers, avatars) in the system's cache folder: `~/Library/Caches/stemma` on macOS,
+`%LOCALAPPDATA%\stemma\cache` on Windows, `$XDG_CACHE_HOME/stemma` or `~/.cache/stemma` elsewhere. Up to 512 MiB, least
+recently used first, per account per node, cleared on sign-out. While a node answers it is still asked every time, so what it
+refuses stays refused. With no node, what was kept is shown under the offline banner. Original files and playback copies are
+never kept, and the folder is safe to delete at any time. `client::webcache` holds the list of what may be kept.
+
 States, from the folder against the base and the base against the line's head: in sync, changed here, node is ahead,
 diverged, plus node not reachable and folder not found. A background look (hourly, read-only) may refresh them; it never
 moves data. Everything that does is a button or a command:

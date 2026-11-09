@@ -610,6 +610,11 @@ reconciled in the web UI. See `docs/sync-model.md` (Files-only mode) for the mod
       `~/Music`); the in-page folder list says that "use" picks the open folder. (A native OS dialog was tried and dropped:
       the owner did not want the server running AppleScript.)
 - [x] Fix: the client-mode server now writes `local-url` for the tray to open (it never did)
+- [x] Client web cache: `client::webcache` keeps listings and small previews in the system's cache folder (per account per node, 512 MiB, least
+      recently used first, cleared on sign-out); `server::node_proxy` revalidates with the node and answers from disk, and serves what was kept when no
+      node answers. An allowlist decides what is kept. Replaces `projects-cache.json`
+- [x] Service worker (`sw.ts`) for browsers and home-screen apps on a node: the same allowlist in Cache Storage, plus the app itself; never touches Range
+      requests or original files; refused by client mode (404) so nothing is kept twice; cleared on log out
 - Not done: unticking single files in the plan (a plan is applied whole; choose "mine" for a conflict instead); clearing the
   recovery folder from the UI (it is never deleted automatically); per-folder line choice in set up (folders follow `main`);
   the README screenshots for these screens (the screenshots rule applies before the PR)

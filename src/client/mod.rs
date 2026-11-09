@@ -19,6 +19,7 @@ pub mod stash;
 pub mod status;
 pub mod sync;
 pub mod watch;
+pub mod webcache;
 
 pub(crate) use host::parse_server_url;
 use host::{check_transport, ServerUrl};
@@ -225,6 +226,9 @@ pub fn logout(url: Option<&str>, dir: &Path) -> CliResult {
     // Forget locally first: even if the server can't be reached, this device is signed out.
     creds.servers.remove(&server.base);
     creds::save(dir, &creds)?;
+    if let Some(cache) = creds::cache_dir() {
+        webcache::Store::new(&cache).purge(&server.base, &entry.user);
+    }
     match Http::new(&server, Some(entry.token)).delete("/api/tokens/current") {
         Ok(r) if r.ok() || r.status == 401 || r.status == 404 => {
             println!("Signed out of {}.", server.base);

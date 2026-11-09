@@ -49,7 +49,7 @@ let nodeBannerEl: HTMLDivElement | null = null;
 function nodeBannerElement() {
   if (!nodeBannerEl) {
     nodeBannerEl = h('div', { class: 'node-banner', role: 'status', hidden: true },
-      'the node is unreachable from this computer. showing what has been synced here; pulls and pushes wait until it answers.');
+      'the node is unreachable. showing the projects and previews already seen here; changes wait until it answers.');
     window.addEventListener('stemma:node', (e) => { nodeBannerEl!.hidden = !(e as CustomEvent<{ offline: boolean }>).detail.offline; });
   }
   return nodeBannerEl;
@@ -77,6 +77,8 @@ function signOut() {
   role = 'member';
   frame = null;
   clearTrack();
+  // The next person on this device starts clean. (Named in sw.ts as well.)
+  if (typeof caches !== 'undefined') caches.delete('stemma-data-v1').catch(() => {});
 }
 
 // The short nav for a computer with no store: its folders, and setting them up.
@@ -160,7 +162,9 @@ async function render() {
         // This computer's own server is up but no node answers. With no node signed in there is
         // nothing else to show; with one, the page stays whole and the banner says it is offline.
         const nodes = await get('/api/local/nodes').catch(() => ({ nodes: [] }));
-        if (!nodes.nodes.length) clientMode = true;
+        // A service worker only ever runs against a node (client mode refuses to serve it), and it
+        // is what answered here: this is a phone that cannot reach its node, so keep the page.
+        if (!nodes.nodes.length && !navigator.serviceWorker?.controller) clientMode = true;
         user = 'this computer';
       }
       else { if (!stale()) location.hash = '#/login'; return; }
@@ -169,7 +173,7 @@ async function render() {
   }
   if (clientMode && route.view !== 'folders') { location.hash = '#/folders'; return; } // the only thing to show
   const main = h('main', { class: 'content' });
-  // Shown while the node is unreachable: folders still work, projects are the last ones received.
+  // Shown while the node is unreachable: folders still work, listings and previews are the ones kept.
   const nodeBanner = nodeBannerElement();
   const notePending = frame ? null : banner(); // runs alongside the view's own requests
   try {
@@ -200,6 +204,23 @@ async function render() {
   frame.page.replaceChildren(...[frame.note, nodeBanner, main].filter(Boolean) as Node[]);
   refreshDock();
 }
+
+// Keeps the app and what it has shown for when the node cannot be reached (see sw.ts). Needs HTTPS
+// or localhost; without it the app simply works online only.
+async function startOfflineSupport() {
+  if (!window.isSecureContext || !('serviceWorker' in navigator)) return;
+  try {
+    await navigator.serviceWorker.register('/sw.js');
+    const ready = await navigator.serviceWorker.ready;
+    // What loaded before the worker was in control, so even a first visit opens offline.
+    const loaded = performance.getEntriesByType('resource').map((r) => new URL(r.name))
+      .filter((u) => u.origin === location.origin && !u.pathname.startsWith('/api/') && u.pathname !== '/theme.js')
+      .map((u) => u.pathname + u.search);
+    ready.active?.postMessage({ shell: ['/', ...new Set(loaded)] });
+    await navigator.storage?.persist?.();
+  } catch { /* none here (client mode), or the browser refused: online only */ }
+}
+void startOfflineSupport();
 
 installGlobalDrop();
 setUnauthorizedHandler(() => { signOut(); location.hash = '#/login'; });

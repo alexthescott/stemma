@@ -6,11 +6,16 @@
 //! bearer header. The browser never sees the token, and node session cookies are dropped.
 //!
 //! Which node is tried first is a preference the person sets (`node-order.toml` in the config
-//! directory); the rest follow in sign-in order. When no node answers, the project list comes from
-//! the last one this computer received (marked `x-stemma-offline`), and everything else answers
-//! 503 with `"offline": true` so the page can say so.
+//! directory); the rest follow in sign-in order.
+//!
+//! Listings and small previews are kept on disk (see [`crate::client::webcache`] for which). While
+//! a node answers it is still asked every time, so what it refuses stays refused; what it says is
+//! unchanged comes from disk. When no node answers, what was kept is served marked
+//! `x-stemma-offline`, and everything else answers 503 with `"offline": true` so the page can say so.
 
+use super::files::client_has;
 use crate::client::creds::{self, Entry};
+use crate::client::webcache::{self, Class, Key, Meta, Store, Writer};
 use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
@@ -28,7 +33,8 @@ use tokio_stream::wrappers::ReceiverStream;
 use tokio_stream::StreamExt;
 
 const ORDER_FILE: &str = "node-order.toml";
-const PROJECTS_CACHE: &str = "projects-cache.json";
+/// Where the project list used to be kept, before there was a cache folder.
+const OLD_PROJECTS_CACHE: &str = "projects-cache.json";
 /// How long a node that answered (or did not) is remembered before it is asked again.
 const PROBE_TTL: Duration = Duration::from_secs(20);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -93,13 +99,24 @@ fn answers(server: &str) -> bool {
 /// Which node to use right now, remembered for a short while so every request does not probe.
 pub struct Nodes {
     cfg: PathBuf,
+    cache: Option<Arc<Store>>,
     last: Mutex<Option<(Instant, Option<String>)>>,
 }
 
 impl Nodes {
-    pub fn new(cfg: PathBuf) -> Self {
+    /// `cache` is the folder for kept answers; without one, nothing is kept.
+    pub fn new(cfg: PathBuf, cache: Option<PathBuf>) -> Self {
+        let cache = cache.map(|dir| Arc::new(Store::new(&dir)));
+        if let Some(store) = cache.clone() {
+            let old = cfg.join(OLD_PROJECTS_CACHE);
+            std::thread::spawn(move || {
+                let _ = std::fs::remove_file(old);
+                store.sweep();
+            });
+        }
         Self {
             cfg,
+            cache,
             last: Mutex::new(None),
         }
     }
@@ -153,27 +170,31 @@ impl Nodes {
     }
 }
 
-/// Keeps the projects list from the last time a node answered, for when none does.
-fn save_projects(cfg: &Path, server: &str, body: &[u8]) {
-    let body = String::from_utf8_lossy(body).into_owned();
-    let v = json!({ "server": server, "body": body });
-    let _ = creds::write_private(cfg, PROJECTS_CACHE, &v.to_string());
-}
-
-fn cached_projects(cfg: &Path) -> Option<Vec<u8>> {
-    let text = std::fs::read_to_string(cfg.join(PROJECTS_CACHE)).ok()?;
-    let v: Value = serde_json::from_str(&text).ok()?;
-    v["body"].as_str().map(|s| s.as_bytes().to_vec())
-}
-
-fn offline(cfg: &Path, path: &str, is_get: bool) -> Response {
-    if is_get && path == "/api/projects" {
-        if let Some(body) = cached_projects(cfg) {
+/// The answer for when no node answers: what was kept for this address from any signed-in node,
+/// in preference order, or 503. Changes and uncacheable addresses are never answered from disk.
+fn offline(nodes: &Nodes, url: &str, class: Class) -> Response {
+    let kept = nodes
+        .cache
+        .as_ref()
+        .filter(|_| class != Class::Never)
+        .and_then(|store| {
+            candidates(&nodes.cfg)
+                .iter()
+                .find_map(|(server, e)| store.lookup(server, &e.user, url))
+        });
+    if let Some(mut hit) = kept {
+        if let Some(body) = webcache::read_all(&mut hit) {
+            let content_type = hit
+                .entry
+                .content_type
+                .unwrap_or_else(|| "application/json".to_owned());
             return (
                 StatusCode::OK,
                 [
-                    (header::CONTENT_TYPE, "application/json"),
-                    (HeaderName::from_static("x-stemma-offline"), "1"),
+                    (header::CONTENT_TYPE, content_type),
+                    // Only true while offline: the browser must ask again next time.
+                    (header::CACHE_CONTROL, "no-store".to_owned()),
+                    (HeaderName::from_static("x-stemma-offline"), "1".to_owned()),
                 ],
                 body,
             )
@@ -188,6 +209,12 @@ fn offline(cfg: &Path, path: &str, is_get: bool) -> Response {
         })),
     )
         .into_response()
+}
+
+async fn offline_answer(nodes: Arc<Nodes>, url: String, class: Class) -> Response {
+    tokio::task::spawn_blocking(move || offline(&nodes, &url, class))
+        .await
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 /// Headers that are safe to pass from the node to the browser.
@@ -256,8 +283,56 @@ struct Upstream {
 struct Answer {
     head: tokio::sync::oneshot::Sender<Result<Head, String>>,
     chunks: mpsc::Sender<Result<Bytes, std::io::Error>>,
-    /// Set for the project list: the whole answer is kept for when no node answers.
-    cache: Option<(PathBuf, String)>,
+    /// Set when this address may be kept.
+    cache: Option<Plan>,
+}
+
+/// How one request uses the cache.
+struct Plan {
+    store: Arc<Store>,
+    user: String,
+    url: String,
+    class: Class,
+}
+
+fn header_text(headers: &HeaderMap, name: HeaderName) -> Option<String> {
+    headers.get(name)?.to_str().ok().map(str::to_owned)
+}
+
+/// Sends a body to the browser, keeping a copy if `copy` is set. The copy is published only when
+/// the whole body arrived and the browser stayed for all of it.
+fn pump(
+    reader: &mut dyn Read,
+    chunks: &mpsc::Sender<Result<Bytes, std::io::Error>>,
+    mut copy: Option<Writer<'_>>,
+    announced: Option<u64>,
+) {
+    let mut buf = vec![0u8; CHUNK];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) => {
+                if let Some(w) = copy {
+                    w.finish(announced);
+                }
+                return;
+            }
+            Ok(n) => {
+                if copy.as_mut().is_some_and(|w| !w.write(&buf[..n])) {
+                    copy = None;
+                }
+                if chunks
+                    .blocking_send(Ok(Bytes::copy_from_slice(&buf[..n])))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            Err(e) => {
+                let _ = chunks.blocking_send(Err(e));
+                return;
+            }
+        }
+    }
 }
 
 /// Makes the call to the node on a blocking thread and streams its answer back.
@@ -272,16 +347,29 @@ fn call_node(up: Upstream, body_rx: mpsc::Receiver<Bytes>, answer: Answer) {
     let Answer {
         head: head_tx,
         chunks: chunk_tx,
-        cache: cache_projects,
+        cache: plan,
     } = answer;
     let url = format!("{server}{path_and_query}");
     let agent = agent(None);
+    // With a validated address the question to the node is about our copy, not the browser's:
+    // with no copy the node must send a body we can keep, even if the browser has one.
+    let validated = plan.as_ref().filter(|p| p.class == Class::Validated);
+    let mut hit = validated.and_then(|p| p.store.lookup(&server, &p.user, &p.url));
+    let ours = hit.as_ref().and_then(|h| h.entry.etag.clone());
+    let browser_has_ours = ours.as_deref().is_some_and(|e| client_has(&headers, e));
+    let own_validator = validated.is_some();
     let send_headers = |mut b: ureq::http::request::Builder| {
         b = b.header("authorization", format!("Bearer {token}"));
         for name in PASS_ON {
+            if own_validator && *name == "if-none-match" {
+                continue;
+            }
             if let Some(v) = headers.get(*name) {
                 b = b.header(*name, v);
             }
+        }
+        if let Some(etag) = &ours {
+            b = b.header("if-none-match", etag);
         }
         b
     };
@@ -329,37 +417,65 @@ fn call_node(up: Upstream, body_rx: mpsc::Receiver<Bytes>, answer: Answer) {
             }
         }
     }
+    if matches!(status.as_u16(), 401 | 403 | 404) {
+        if let Some(p) = &plan {
+            p.store.forget(&server, &p.user, &p.url);
+        }
+    }
+    // Unchanged, and the browser does not have it: the answer comes from disk.
+    if status == StatusCode::NOT_MODIFIED && !browser_has_ours {
+        if let Some(mut kept) = hit.take() {
+            let mut from_disk = HeaderMap::new();
+            let stored = [
+                (header::CONTENT_TYPE, kept.entry.content_type.clone()),
+                (header::CACHE_CONTROL, kept.entry.cache_control.clone()),
+                (header::ETAG, ours.clone()),
+                (header::CONTENT_LENGTH, Some(kept.size.to_string())),
+            ];
+            for (name, value) in stored {
+                if let Some(v) = value.and_then(|v| HeaderValue::from_str(&v).ok()) {
+                    from_disk.insert(name, v);
+                }
+            }
+            let _ = head_tx.send(Ok(Head {
+                status: StatusCode::OK,
+                headers: from_disk,
+            }));
+            pump(&mut kept.file, &chunk_tx, None, None);
+            return;
+        }
+    }
+    let announced = header_text(&out, header::CONTENT_LENGTH).and_then(|n| n.parse().ok());
+    let meta = Meta {
+        etag: header_text(&out, header::ETAG),
+        content_type: header_text(&out, header::CONTENT_TYPE),
+        cache_control: header_text(&out, header::CACHE_CONTROL),
+    };
     let _ = head_tx.send(Ok(Head {
         status,
         headers: out,
     }));
+    // A validated address is only useful with an ETag to ask about next time.
+    let copy = plan
+        .as_ref()
+        .filter(|p| {
+            status == StatusCode::OK && (p.class == Class::LastReceived || meta.etag.is_some())
+        })
+        .and_then(|p| {
+            let meta = Meta {
+                etag: meta.etag.clone().filter(|_| p.class == Class::Validated),
+                content_type: meta.content_type.clone(),
+                cache_control: meta.cache_control.clone(),
+            };
+            let key = Key {
+                server: &server,
+                user: &p.user,
+                url: &p.url,
+            };
+            p.store.writer(key, meta)
+        });
     let mut reader = resp.body_mut().as_reader();
-    if let Some((cfg, server)) = cache_projects.filter(|_| status == StatusCode::OK) {
-        let mut all = Vec::new();
-        if reader.read_to_end(&mut all).is_ok() {
-            save_projects(&cfg, &server, &all);
-            let _ = chunk_tx.blocking_send(Ok(Bytes::from(all)));
-        }
-        return;
-    }
-    let mut buf = vec![0u8; CHUNK];
-    loop {
-        match reader.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                if chunk_tx
-                    .blocking_send(Ok(Bytes::copy_from_slice(&buf[..n])))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-            Err(e) => {
-                let _ = chunk_tx.blocking_send(Err(e));
-                break;
-            }
-        }
-    }
+    pump(&mut reader, &chunk_tx, copy, announced);
 }
 
 /// Forwards one request to the first reachable node.
@@ -373,8 +489,16 @@ async fn forward(State(nodes): State<Arc<Nodes>>, req: Request) -> Response {
         .path_and_query()
         .map_or_else(|| path.clone(), |pq| pq.as_str().to_owned());
     let method = req.method().clone();
-    let is_get = method == Method::GET;
-    let cfg = nodes.cfg.clone();
+    let class = if nodes.cache.is_some() {
+        webcache::classify(
+            method == Method::GET,
+            req.headers().contains_key(header::RANGE),
+            &path,
+            req.uri().query(),
+        )
+    } else {
+        Class::Never
+    };
     let picked = {
         let n = nodes.clone();
         tokio::task::spawn_blocking(move || n.pick())
@@ -383,7 +507,7 @@ async fn forward(State(nodes): State<Arc<Nodes>>, req: Request) -> Response {
             .flatten()
     };
     let Some((server, entry)) = picked else {
-        return offline(&cfg, &path, is_get);
+        return offline_answer(nodes, path_and_query, class).await;
     };
 
     let (parts, body) = req.into_parts();
@@ -398,7 +522,17 @@ async fn forward(State(nodes): State<Arc<Nodes>>, req: Request) -> Response {
     });
     let (head_tx, head_rx) = tokio::sync::oneshot::channel();
     let (chunk_tx, chunk_rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(8);
-    let cache_projects = (is_get && path == "/api/projects").then(|| (cfg.clone(), server.clone()));
+    let plan = nodes
+        .cache
+        .clone()
+        .filter(|_| class != Class::Never)
+        .map(|store| Plan {
+            store,
+            user: entry.user.clone(),
+            url: path_and_query.clone(),
+            class,
+        });
+    let url_for_offline = path_and_query.clone();
     let token = entry.token.clone();
     let server_for_call = server.clone();
     let headers = parts.headers.clone();
@@ -415,7 +549,7 @@ async fn forward(State(nodes): State<Arc<Nodes>>, req: Request) -> Response {
             Answer {
                 head: head_tx,
                 chunks: chunk_tx,
-                cache: cache_projects,
+                cache: plan,
             },
         );
     });
@@ -430,7 +564,7 @@ async fn forward(State(nodes): State<Arc<Nodes>>, req: Request) -> Response {
         _ => {
             // The node stopped answering between the check and the call: say so, and forget it.
             nodes.forget();
-            offline(&cfg, &path, is_get)
+            offline_answer(nodes, url_for_offline, class).await
         }
     }
 }
@@ -506,29 +640,90 @@ mod tests {
     #[test]
     fn with_no_signed_in_node_nothing_is_picked() {
         let d = tempfile::tempdir().unwrap();
-        assert!(Nodes::new(d.path().to_path_buf()).pick().is_none());
+        assert!(Nodes::new(d.path().to_path_buf(), None).pick().is_none());
+    }
+
+    const NODE: &str = "https://node.example";
+
+    /// A computer signed in to one node, with `urls` kept for it.
+    fn signed_in(cfg: &Path, cache: &Path, urls: &[&str]) -> Nodes {
+        let mut c = creds::Credentials::default();
+        c.servers.insert(
+            NODE.to_owned(),
+            Entry {
+                user: "ann".into(),
+                token: "t".into(),
+                device: "d".into(),
+                expires_at: u64::MAX,
+            },
+        );
+        creds::save(cfg, &c).unwrap();
+        let store = Store::new(cache);
+        for url in urls {
+            let key = Key {
+                server: NODE,
+                user: "ann",
+                url,
+            };
+            let mut w = store.writer(key, Meta::default()).unwrap();
+            assert!(w.write(br#"{"kept":true}"#));
+            w.finish(None);
+        }
+        Nodes::new(cfg.to_path_buf(), Some(cache.to_path_buf()))
     }
 
     #[test]
-    fn offline_the_project_list_is_the_last_one_received_and_says_so() {
-        let d = tempfile::tempdir().unwrap();
-        save_projects(d.path(), "https://node.example", br#"{"projects":[]}"#);
-        let r = offline(d.path(), "/api/projects", true);
-        assert_eq!(r.status(), StatusCode::OK);
-        assert_eq!(r.headers().get("x-stemma-offline").unwrap(), "1");
+    fn offline_what_was_kept_is_served_and_says_so() {
+        let (cfg, cache) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let tree = "/api/projects/song/tree?ref=main";
+        let nodes = signed_in(cfg.path(), cache.path(), &["/api/projects", tree]);
+        for (url, class) in [
+            ("/api/projects", Class::LastReceived),
+            (tree, Class::Validated),
+        ] {
+            let r = offline(&nodes, url, class);
+            assert_eq!(r.status(), StatusCode::OK);
+            assert_eq!(r.headers().get("x-stemma-offline").unwrap(), "1");
+            assert_eq!(r.headers().get(header::CACHE_CONTROL).unwrap(), "no-store");
+        }
     }
 
     #[test]
-    fn offline_anything_else_answers_503_saying_no_node_answers() {
-        let d = tempfile::tempdir().unwrap();
+    fn offline_anything_not_kept_answers_503_saying_no_node_answers() {
+        let (cfg, cache) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let nodes = signed_in(cfg.path(), cache.path(), &["/api/projects"]);
+        // Never seen.
         assert_eq!(
-            offline(d.path(), "/api/storage", true).status(),
+            offline(&nodes, "/api/projects/other", Class::LastReceived).status(),
             StatusCode::SERVICE_UNAVAILABLE
         );
-        // Changes are never faked from a cache.
+        // Changes are never faked from a cache, even at an address that has a kept answer.
         assert_eq!(
-            offline(d.path(), "/api/projects", false).status(),
+            offline(&nodes, "/api/projects", Class::Never).status(),
             StatusCode::SERVICE_UNAVAILABLE
         );
+    }
+
+    #[test]
+    fn with_no_cache_folder_offline_is_503() {
+        let cfg = tempfile::tempdir().unwrap();
+        let nodes = Nodes::new(cfg.path().to_path_buf(), None);
+        assert_eq!(
+            offline(&nodes, "/api/projects", Class::Never).status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+
+    #[test]
+    fn the_old_project_list_file_is_cleared_once_there_is_a_cache() {
+        let (cfg, cache) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let old = cfg.path().join(OLD_PROJECTS_CACHE);
+        std::fs::write(&old, "{}").unwrap();
+        let _nodes = Nodes::new(cfg.path().to_path_buf(), Some(cache.path().to_path_buf()));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while old.exists() {
+            assert!(Instant::now() < deadline, "not cleared");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }

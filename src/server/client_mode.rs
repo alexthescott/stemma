@@ -141,8 +141,14 @@ async fn no_theme() -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "text/javascript")], "")
 }
 
-pub fn router(cfg: PathBuf, token: String, port: u16) -> Router {
-    let nodes = Arc::new(node_proxy::Nodes::new(cfg.clone()));
+/// This server keeps the node's listings and previews on disk itself, so a service worker in the
+/// browser would only keep them twice. A browser that asks for one is told there is none.
+async fn no_service_worker() -> StatusCode {
+    StatusCode::NOT_FOUND
+}
+
+pub fn router(cfg: PathBuf, cache: Option<PathBuf>, token: String, port: u16) -> Router {
+    let nodes = Arc::new(node_proxy::Nodes::new(cfg.clone(), cache));
     let state = local::LocalState::new(cfg);
     state.start_looking();
     let gate_state = Gate {
@@ -154,6 +160,7 @@ pub fn router(cfg: PathBuf, token: String, port: u16) -> Router {
         .merge(node_proxy::local_routes(nodes.clone()))
         .merge(node_proxy::proxy_routes(nodes))
         .route("/theme.js", axum::routing::get(no_theme))
+        .route("/sw.js", axum::routing::get(no_service_worker))
         .fallback(assets::serve_asset)
         .layer(middleware::from_fn_with_state(gate_state, gate))
 }
@@ -168,7 +175,7 @@ pub async fn serve(cfg: PathBuf, bind: SocketAddr) -> Result<(), Box<dyn std::er
     println!("Open: {url}");
     // The tray opens this address; it is only good while this runs.
     creds::write_private(&cfg, URL_FILE, &url)?;
-    let app = router(cfg.clone(), token, addr.port());
+    let app = router(cfg.clone(), creds::cache_dir(), token, addr.port());
     let served = axum::serve(listener, app.into_make_service())
         .with_graceful_shutdown(async {
             crate::platform::shutdown_signal().await;
@@ -190,7 +197,7 @@ mod tests {
         let cfg = tempfile::tempdir().unwrap();
         let token = ensure_token(cfg.path()).unwrap();
         (
-            router(cfg.path().to_path_buf(), token.clone(), 9),
+            router(cfg.path().to_path_buf(), None, token.clone(), 9),
             token,
             cfg,
         )
@@ -265,6 +272,17 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(h.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn no_service_worker_is_offered() {
+        let (app, token, _c) = app();
+        let cookie = format!("{COOKIE}={token}");
+        let r = app
+            .oneshot(req("GET", "/sw.js", "127.0.0.1:9", &[("cookie", &cookie)]))
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

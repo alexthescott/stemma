@@ -973,3 +973,210 @@ fn nothing_is_reported_as_syncing_when_nothing_is() {
     assert_eq!(r.json()["jobs"], json!([]));
     assert_eq!(r.json()["busy"], json!([]));
 }
+
+/// Every file the web cache holds a body in.
+fn kept_bodies(client_dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let web = client_dir.join("cache/web");
+    let dirs = |p: &Path| -> Vec<PathBuf> {
+        fs::read_dir(p)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .collect()
+    };
+    for account in dirs(&web) {
+        for shard in dirs(&account.join("bodies")) {
+            out.extend(dirs(&shard));
+        }
+    }
+    out
+}
+
+/// Waits for `n` kept bodies: a copy is published just after the browser has the last byte.
+fn wait_kept(client_dir: &Path, n: usize) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while kept_bodies(client_dir).len() < n {
+        assert!(Instant::now() < deadline, "fewer than {n} answers kept");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn tiny_png() -> Vec<u8> {
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(64, 64, image::Rgb([200, 40, 40]))
+        .write_to(&mut out, image::ImageFormat::Png)
+        .unwrap();
+    out.into_inner()
+}
+
+fn connected_with_art() -> World {
+    let w = world();
+    w.node_save(
+        &[("art.png", &tiny_png()), ("notes.md", b"# notes\n")],
+        "art",
+    );
+    let r = w.ui.post(
+        "/api/local/connect",
+        json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    w
+}
+
+const TREE: &str = "/api/projects/scotty/tree?ref=main";
+const THUMB: &str = "/api/projects/scotty/preview?ref=main&path=art.png&kind=thumb256";
+
+/// Asks until the node has made the thumbnail.
+fn wait_for_thumb(ui: &ClientServer) -> Reply {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let r = ui.get(THUMB);
+        if r.status != 202 {
+            return r;
+        }
+        assert!(Instant::now() < deadline, "the thumbnail never came");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn listings_and_previews_are_kept_and_still_shown_when_no_node_answers() {
+    let w = connected_with_art();
+    let ui = &w.ui;
+    let log = "/api/projects/scotty/log?line=main";
+    let detail = "/api/projects/scotty";
+    for url in ["/api/projects", detail, log, TREE] {
+        assert_eq!(ui.get(url).status, 200, "{url}");
+    }
+    assert_eq!(wait_for_thumb(ui).status, 200);
+    wait_kept(&w.client_dir, 5);
+    // The old file in the config folder is gone for good.
+    assert!(!w.client_dir.join("projects-cache.json").exists());
+
+    // Originals are never kept.
+    let before = kept_bodies(&w.client_dir).len();
+    let file = ui.get("/api/projects/scotty/file?ref=main&path=notes.md");
+    assert_eq!((file.status, file.body.as_str()), (200, "# notes\n"));
+    assert_eq!(kept_bodies(&w.client_dir).len(), before);
+
+    // Unchanged on the node: the bytes come from disk. Changing our copy proves which one is sent.
+    let tree = ui.get(TREE);
+    let body = kept_bodies(&w.client_dir)
+        .into_iter()
+        .find(|p| fs::read(p).is_ok_and(|b| b == tree.body.as_bytes()))
+        .expect("the tree is kept");
+    fs::write(&body, br#"{"from":"disk"}"#).unwrap();
+    let again = ui.get(TREE);
+    assert_eq!(again.status, 200, "{}", again.headers);
+    assert_eq!(again.body, r#"{"from":"disk"}"#);
+
+    // A browser that already has it gets a 304, with no body.
+    let etag = again
+        .headers
+        .lines()
+        .find_map(|l| {
+            l.to_ascii_lowercase()
+                .strip_prefix("etag: ")
+                .map(str::to_owned)
+        })
+        .expect("an etag");
+    let r = http(
+        ui.port,
+        "GET",
+        TREE,
+        &[("Cookie", &ui.cookie()), ("If-None-Match", &etag)],
+        None,
+    );
+    assert_eq!((r.status, r.body.as_str()), (304, ""));
+
+    // A new version is a new answer, not the kept one.
+    w.node_save(&[("new.md", b"new")], "second");
+    let fresh = ui.get(TREE);
+    assert_eq!(fresh.status, 200);
+    wait_kept(&w.client_dir, 6);
+    assert!(
+        fresh.json()["entries"].to_string().contains("new.md"),
+        "{}",
+        fresh.body
+    );
+
+    // No node: what was seen is still here, and says it is the kept copy.
+    let tree_before = ui.get(TREE).body;
+    let World {
+        node,
+        ui,
+        tmp: _tmp,
+        ..
+    } = w;
+    drop(node);
+    let offline = ui.get(TREE);
+    assert_eq!(offline.status, 200, "{}", offline.body);
+    assert_eq!(offline.body, tree_before);
+    assert!(offline
+        .headers
+        .to_ascii_lowercase()
+        .contains("x-stemma-offline"));
+    for url in ["/api/projects", detail, log, THUMB] {
+        let r = ui.get(url);
+        assert_eq!(r.status, 200, "{url}: {}", r.body);
+        assert!(
+            r.headers.to_ascii_lowercase().contains("x-stemma-offline"),
+            "{url}"
+        );
+    }
+    // Never seen, or never kept: says no node answers.
+    for url in [
+        "/api/projects/other-project",
+        "/api/me",
+        "/api/projects/scotty/file?ref=main&path=notes.md",
+    ] {
+        let r = ui.get(url);
+        assert_eq!(r.status, 503, "{url}: {}", r.body);
+        assert_eq!(r.json()["offline"], true, "{url}");
+    }
+}
+
+#[test]
+fn signing_out_clears_what_was_kept_for_that_node() {
+    let w = connected_with_art();
+    assert_eq!(w.ui.get(TREE).status, 200);
+    assert_eq!(wait_for_thumb(&w.ui).status, 200);
+    wait_kept(&w.client_dir, 2);
+    let out = run(&["logout"], &w.client_dir, None);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        kept_bodies(&w.client_dir).is_empty(),
+        "signing out keeps nothing"
+    );
+}
+
+#[test]
+fn a_kept_answer_is_dropped_when_the_node_refuses_it() {
+    let w = connected_with_art();
+    let ui = &w.ui;
+    let log = "/api/projects/other-project/log?line=main";
+    let r = ui.get(log);
+    assert_eq!(r.status, 200, "{}", r.body);
+    wait_kept(&w.client_dir, 1);
+    let gone = http(
+        ui.port,
+        "DELETE",
+        "/api/projects/other-project?confirm=other-project",
+        &[("Cookie", &ui.cookie()), ("X-Stemma-Local", "1")],
+        None,
+    );
+    assert!(gone.status < 300, "{}: {}", gone.status, gone.body);
+    assert_eq!(ui.get(log).status, 404);
+
+    // With the node gone there is no stale copy to bring it back.
+    let World {
+        node,
+        ui,
+        tmp: _tmp,
+        ..
+    } = w;
+    drop(node);
+    assert_eq!(ui.get(log).status, 503);
+}

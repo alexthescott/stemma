@@ -41,6 +41,26 @@ pub fn log_dir() -> Option<PathBuf> {
     }
 }
 
+/// Per-user folder for data that can always be fetched again: `%LOCALAPPDATA%\\stemma\\cache` on
+/// Windows, `~/Library/Caches/stemma` on macOS (not backed up), `$XDG_CACHE_HOME/stemma` or
+/// `~/.cache/stemma` elsewhere.
+pub fn cache_dir() -> Option<PathBuf> {
+    let var = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    if cfg!(windows) {
+        var("LOCALAPPDATA").map(|d| d.join(crate::APP_NAME).join("cache"))
+    } else if cfg!(target_os = "macos") {
+        var("HOME").map(|h| h.join("Library/Caches").join(crate::APP_NAME))
+    } else {
+        var("XDG_CACHE_HOME")
+            .or_else(|| var("HOME").map(|h| h.join(".cache")))
+            .map(|d| d.join(crate::APP_NAME))
+    }
+}
+
 /// The login name, for default authors and device names: `$USER`, else `%USERNAME%`.
 pub fn user_name() -> Option<String> {
     ["USER", "USERNAME"]

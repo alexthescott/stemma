@@ -6,6 +6,7 @@
 * An option to *store with a mapped name* for Windows-invalid names instead of rejecting the folder (needs a format decision).
 * Windows: a `stemma agent` that runs every link's watch loop plus status for a future tray, with a
   single-instance guard (named mutex) and a named pipe for "sync now" / "pause" (BUILD_PLAN I2).
+* Client web cache: a setting for its size limit (fixed at 512 MiB), and keeping playback copies of tracks already played.
 * Windows: the hash cache (`cache-*.json`) lives with the credentials in `%APPDATA%\stemma` (roaming);
   moving it to `%LOCALAPPDATA%` only matters for roaming profiles.
 * Windows: the service runs only while the user is logged on (no stored password). A Task Scheduler
