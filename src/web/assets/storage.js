@@ -4,6 +4,7 @@
 import { h, clear, windowBox } from './dom.js';
 import { get, post, urls } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
+import { deviceCacheWindow } from './devicecache.js';
 import { asciiBar, ago, message, getNodes, plural, fmtSize as fmtBytes } from './jobs.js';
 const UNITS = [['MB', 1e6], ['GB', 1e9], ['TB', 1e12]];
 export async function storageView(root, role) {
@@ -22,6 +23,7 @@ export async function storageView(root, role) {
         body.push(windowBox('your projects', [h('p', null, `${plural(rows.length, 'project')}, ${fmtBytes(total)} counting shared data once per project.`)]));
     if (admin)
         body.push(await previewCacheWindow(() => storageView(root, role)));
+    body.push(await deviceCacheWindow(() => storageView(root, role)));
     body.push(windowBox('projects', [projectTable(rows, info, nodes, role, () => storageView(root, role))], 'storage-table'));
     root.append(...body);
 }

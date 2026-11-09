@@ -173,6 +173,7 @@ async function main() {
   const cacheBefore = await page.eval("fetch('/api/storage/previews').then((r) => r.json())");
   const cleared = await page.eval("fetch('/api/me').then((r) => r.json()).then((m) => fetch('/api/storage/previews/clear', { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': m.csrf }, body: '{}' })).then((r) => r.json())");
   check(cacheBefore.files === 0 || cleared.files > 0, 'clearing the cache removes the derived files');
+  check(await page.eval("!!document.querySelector('.device-win table tbody tr')"), 'the storage tab has a "this device" window with what the browser keeps');
   // The cache has a global switch and one per kind, biggest first; a click saves at once.
   const kindsShown = await page.eval("[...document.querySelectorAll('.cache-win tbody tr')].map((r) => r.dataset.kind).join(',')");
   check(kindsShown.split(',').length === 6 && await page.eval("!!document.querySelector('#cache-on')"), 'the cache lists every kind with a switch, and has a global switch');
