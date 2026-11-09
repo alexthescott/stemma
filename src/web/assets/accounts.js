@@ -2,251 +2,256 @@
 import { h, clear, fmtDate } from './dom.js';
 import { get, post, del, acceptInvite, accountUrls, ApiError } from './api.js';
 import { passkeysSupported, registerPasskey, PasskeyCancelled } from './webauthn.js';
-
 const message = (err) => (err instanceof ApiError ? err.message : 'Something went wrong');
-
 export async function inviteView(root, token, onDone) {
-  clear(root);
-  let who;
-  try {
-    who = (await get(accountUrls.invitePublic(token))).user;
-  } catch {
-    root.append(h('main', { class: 'login' }, h('h1', null, 'Stemma'),
-      h('p', null, 'This invite link is invalid or has expired.'),
-      h('p', { class: 'muted' }, 'Ask the person who invited you for a new one.')));
-    return;
-  }
-  const error = h('p', { class: 'error', role: 'alert' });
-  const pw = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
-  const again = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
-  root.append(h('main', { class: 'login' },
-    h('h1', null, 'Stemma'),
-    h('p', null, `Welcome, ${who}. Choose a password to finish setting up your account.`),
-    h('form', { class: 'stack', onsubmit: async (e) => {
-      e.preventDefault();
-      error.textContent = '';
-      if (pw.value !== again.value) { error.textContent = 'The passwords do not match.'; return; }
-      try {
-        const r = await acceptInvite(token, pw.value);
-        onDone(r);
-      } catch (err) { error.textContent = message(err); }
-    } },
-      h('label', null, 'Password (at least 8 characters)', pw),
-      h('label', null, 'Repeat password', again),
-      error,
-      h('button', { class: 'button primary', type: 'submit' }, 'create account'))));
+    clear(root);
+    let who;
+    try {
+        who = (await get(accountUrls.invitePublic(token))).user;
+    }
+    catch {
+        root.append(h('main', { class: 'login' }, h('h1', null, 'Stemma'), h('p', null, 'This invite link is invalid or has expired.'), h('p', { class: 'muted' }, 'Ask the person who invited you for a new one.')));
+        return;
+    }
+    const error = h('p', { class: 'error', role: 'alert' });
+    const pw = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
+    const again = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
+    root.append(h('main', { class: 'login' }, h('h1', null, 'Stemma'), h('p', null, `Welcome, ${who}. Choose a password to finish setting up your account.`), h('form', { class: 'stack', onsubmit: async (e) => {
+            e.preventDefault();
+            error.textContent = '';
+            if (pw.value !== again.value) {
+                error.textContent = 'The passwords do not match.';
+                return;
+            }
+            try {
+                const r = await acceptInvite(token, pw.value);
+                onDone(r);
+            }
+            catch (err) {
+                error.textContent = message(err);
+            }
+        } }, h('label', null, 'Password (at least 8 characters)', pw), h('label', null, 'Repeat password', again), error, h('button', { class: 'button primary', type: 'submit' }, 'create account'))));
 }
-
 function linkBox(token) {
-  const url = `${location.origin}/#/invite/${token}`;
-  const input = h('input', { type: 'text', readonly: true, value: url, 'aria-label': 'Invite link' });
-  const copy = h('button', { type: 'button', class: 'button small', onclick: async () => {
-    try { await navigator.clipboard.writeText(url); copy.textContent = 'Copied'; }
-    catch { input.select(); copy.textContent = 'Press Ctrl/Cmd+C'; }
-  } }, 'Copy');
-  return h('div', { class: 'link-box' }, input, copy);
+    const url = `${location.origin}/#/invite/${token}`;
+    const input = h('input', { type: 'text', readonly: true, value: url, 'aria-label': 'Invite link' });
+    const copy = h('button', { type: 'button', class: 'button small', onclick: async () => {
+            try {
+                await navigator.clipboard.writeText(url);
+                copy.textContent = 'Copied';
+            }
+            catch {
+                input.select();
+                copy.textContent = 'Press Ctrl/Cmd+C';
+            }
+        } }, 'Copy');
+    return h('div', { class: 'link-box' }, input, copy);
 }
-
 function showInvite(name, token) {
-  const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' },
-    h('h2', null, `Invite link for ${name}`),
-    h('p', { class: 'muted' }, 'Send this to them privately. It works once and expires in 7 days. They choose their own password.'),
-    linkBox(token),
-    h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
-  dialog.addEventListener('close', () => dialog.remove());
-  document.body.append(dialog);
-  dialog.showModal();
+    const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' }, h('h2', null, `Invite link for ${name}`), h('p', { class: 'muted' }, 'Send this to them privately. It works once and expires in 7 days. They choose their own password.'), linkBox(token), h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
 }
-
 export async function usersView(root, me, rerender) {
-  const { users } = await get(accountUrls.users);
-  clear(root);
-  const rows = h('ul', { class: 'user-list' });
-  for (const u of users) {
-    const self = u.name === me;
-    rows.append(h('li', { class: 'user-row' },
-      h('div', null,
-        h('strong', null, u.name), ' ',
-        h('span', { class: `badge${u.role === 'admin' ? ' line' : ''}` }, u.role),
-        u.pending && h('span', { class: 'badge' }, 'invited'),
-        self && h('span', { class: 'muted' }, ' (you)'),
-        h('div', { class: 'muted' }, `Added ${fmtDate(u.created_at)}`)),
-      h('div', { class: 'row' },
-        h('button', { class: 'button small', onclick: async () => {
-          try { const r = await post(accountUrls.invite(u.name)); showInvite(u.name, r.token); }
-          catch (err) { alert(message(err)); }
-        } }, u.pending ? 'New invite link' : 'Reset password link'),
-        !self && h('button', { class: 'button small', onclick: async () => {
-          try { await post(accountUrls.role(u.name), { role: u.role === 'admin' ? 'member' : 'admin' }); rerender(); }
-          catch (err) { alert(message(err)); }
-        } }, u.role === 'admin' ? 'Make member' : 'Make admin'),
-        !self && h('button', { class: 'button small danger', onclick: async () => {
-          if (!confirm(`Remove ${u.name}? They are signed out immediately. Their uploads stay in the history.`)) return;
-          try { await del(accountUrls.user(u.name)); rerender(); } catch (err) { alert(message(err)); }
-        } }, 'Remove'))));
-  }
-  root.append(
-    h('div', { class: 'page-head' }, h('h1', null, 'People'),
-      h('button', { class: 'button primary', onclick: () => addDialog(rerender) }, 'invite someone')),
-    h('p', { class: 'muted' }, 'Members only see projects that have been shared with them. Admins see everything and manage people.'),
-    rows);
+    const { users } = await get(accountUrls.users);
+    clear(root);
+    const rows = h('ul', { class: 'user-list' });
+    for (const u of users) {
+        const self = u.name === me;
+        rows.append(h('li', { class: 'user-row' }, h('div', null, h('strong', null, u.name), ' ', h('span', { class: `badge${u.role === 'admin' ? ' line' : ''}` }, u.role), u.pending && h('span', { class: 'badge' }, 'invited'), self && h('span', { class: 'muted' }, ' (you)'), h('div', { class: 'muted' }, `Added ${fmtDate(u.created_at)}`)), h('div', { class: 'row' }, h('button', { class: 'button small', onclick: async () => {
+                try {
+                    const r = await post(accountUrls.invite(u.name));
+                    showInvite(u.name, r.token);
+                }
+                catch (err) {
+                    alert(message(err));
+                }
+            } }, u.pending ? 'New invite link' : 'Reset password link'), !self && h('button', { class: 'button small', onclick: async () => {
+                try {
+                    await post(accountUrls.role(u.name), { role: u.role === 'admin' ? 'member' : 'admin' });
+                    rerender();
+                }
+                catch (err) {
+                    alert(message(err));
+                }
+            } }, u.role === 'admin' ? 'Make member' : 'Make admin'), !self && h('button', { class: 'button small danger', onclick: async () => {
+                if (!confirm(`Remove ${u.name}? They are signed out immediately. Their uploads stay in the history.`))
+                    return;
+                try {
+                    await del(accountUrls.user(u.name));
+                    rerender();
+                }
+                catch (err) {
+                    alert(message(err));
+                }
+            } }, 'Remove'))));
+    }
+    root.append(h('div', { class: 'page-head' }, h('h1', null, 'People'), h('button', { class: 'button primary', onclick: () => addDialog(rerender) }, 'invite someone')), h('p', { class: 'muted' }, 'Members only see projects that have been shared with them. Admins see everything and manage people.'), rows);
 }
-
 function addDialog(rerender) {
-  const name = h('input', { type: 'text', required: true, autocomplete: 'off', placeholder: 'e.g. sam' });
-  const role = h('select', null, h('option', { value: 'member' }, 'Member'), h('option', { value: 'admin' }, 'Admin'));
-  const error = h('p', { class: 'error', role: 'alert' });
-  const dialog = h('dialog', null, h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
-    e.preventDefault();
-    try {
-      const r = await post(accountUrls.users, { name: name.value.trim(), role: role.value });
-      dialog.close();
-      showInvite(r.user, r.token);
-      rerender();
-    } catch (err) { error.textContent = message(err); }
-  } },
-    h('h2', null, 'invite someone'),
-    h('label', null, 'Name (no spaces)', name),
-    h('label', null, 'Role', role),
-    error,
-    h('div', { class: 'row end' },
-      h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
-      h('button', { type: 'submit', class: 'button primary' }, 'create invite'))));
-  dialog.addEventListener('close', () => dialog.remove());
-  document.body.append(dialog);
-  dialog.showModal();
-  name.focus();
+    const name = h('input', { type: 'text', required: true, autocomplete: 'off', placeholder: 'e.g. sam' });
+    const role = h('select', null, h('option', { value: 'member' }, 'Member'), h('option', { value: 'admin' }, 'Admin'));
+    const error = h('p', { class: 'error', role: 'alert' });
+    const dialog = h('dialog', null, h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
+            e.preventDefault();
+            try {
+                const r = await post(accountUrls.users, { name: name.value.trim(), role: role.value });
+                dialog.close();
+                showInvite(r.user, r.token);
+                rerender();
+            }
+            catch (err) {
+                error.textContent = message(err);
+            }
+        } }, h('h2', null, 'invite someone'), h('label', null, 'Name (no spaces)', name), h('label', null, 'Role', role), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'create invite'))));
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+    name.focus();
 }
-
 export function passwordDialog() {
-  const current = h('input', { type: 'password', autocomplete: 'current-password', required: true });
-  const next = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
-  const again = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
-  const error = h('p', { class: 'error', role: 'alert' });
-  const dialog = h('dialog', null, h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
-    e.preventDefault();
-    error.textContent = '';
-    if (next.value !== again.value) { error.textContent = 'The new passwords do not match.'; return; }
-    try {
-      await post(accountUrls.password, { current: current.value, new: next.value });
-      dialog.close();
-    } catch (err) { error.textContent = message(err); }
-  } },
-    h('h2', null, 'change password'),
-    h('p', { class: 'muted' }, 'Your other sessions are signed out.'),
-    h('label', null, 'Current password', current),
-    h('label', null, 'New password (at least 8 characters)', next),
-    h('label', null, 'Repeat new password', again),
-    error,
-    h('div', { class: 'row end' },
-      h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
-      h('button', { type: 'submit', class: 'button primary' }, 'change password'))));
-  dialog.addEventListener('close', () => dialog.remove());
-  document.body.append(dialog);
-  dialog.showModal();
-  current.focus();
+    const current = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+    const next = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
+    const again = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
+    const error = h('p', { class: 'error', role: 'alert' });
+    const dialog = h('dialog', null, h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
+            e.preventDefault();
+            error.textContent = '';
+            if (next.value !== again.value) {
+                error.textContent = 'The new passwords do not match.';
+                return;
+            }
+            try {
+                await post(accountUrls.password, { current: current.value, new: next.value });
+                dialog.close();
+            }
+            catch (err) {
+                error.textContent = message(err);
+            }
+        } }, h('h2', null, 'change password'), h('p', { class: 'muted' }, 'Your other sessions are signed out.'), h('label', null, 'Current password', current), h('label', null, 'New password (at least 8 characters)', next), h('label', null, 'Repeat new password', again), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'change password'))));
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+    current.focus();
 }
-
 // A friendly default name for a new passkey, based on the browser's platform.
 function deviceGuess() {
-  const p = (navigator.userAgentData?.platform || navigator.platform || '').toLowerCase();
-  if (p.includes('mac') || p.includes('iphone') || p.includes('ipad') || /ios/.test(p)) return 'Apple device';
-  if (p.includes('android')) return 'Android phone';
-  if (p.includes('win')) return 'Windows PC';
-  if (p.includes('linux')) return 'Linux device';
-  return 'This device';
+    const p = (navigator.userAgentData?.platform || navigator.platform || '').toLowerCase();
+    if (p.includes('mac') || p.includes('iphone') || p.includes('ipad') || /ios/.test(p))
+        return 'Apple device';
+    if (p.includes('android'))
+        return 'Android phone';
+    if (p.includes('win'))
+        return 'Windows PC';
+    if (p.includes('linux'))
+        return 'Linux device';
+    return 'This device';
 }
-
 /** Passkeys (Touch ID / Face ID / Android) the signed-in user can use to log in. */
 export async function passkeysDialog() {
-  const body = h('div', { class: 'stack' });
-  const error = h('p', { class: 'error', role: 'alert' });
-  const addBtn = h('button', { class: 'button primary', onclick: () => add() }, 'add a passkey');
-  const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' },
-    h('h2', null, 'passkeys'),
-    h('p', { class: 'muted' }, 'Sign in with Touch ID, Face ID, Windows Hello or your phone instead of a password. Passkeys are tied to this site’s address.'),
-    body,
-    error,
-    h('div', { class: 'row end' },
-      passkeysSupported() ? addBtn : null,
-      h('button', { class: 'button', onclick: () => dialog.close() }, 'done'))));
-  dialog.addEventListener('close', () => dialog.remove());
-  document.body.append(dialog);
-  dialog.showModal();
-
-  const when = (ts) => (ts ? fmtDate(ts) : 'never');
-  async function load() {
-    clear(body);
-    error.textContent = '';
-    if (!passkeysSupported()) {
-      body.append(h('p', { class: 'muted' }, 'This browser does not support passkeys.'));
-      return;
+    const body = h('div', { class: 'stack' });
+    const error = h('p', { class: 'error', role: 'alert' });
+    const addBtn = h('button', { class: 'button primary', onclick: () => add() }, 'add a passkey');
+    const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' }, h('h2', null, 'passkeys'), h('p', { class: 'muted' }, 'Sign in with Touch ID, Face ID, Windows Hello or your phone instead of a password. Passkeys are tied to this site’s address.'), body, error, h('div', { class: 'row end' }, passkeysSupported() ? addBtn : null, h('button', { class: 'button', onclick: () => dialog.close() }, 'done'))));
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+    const when = (ts) => (ts ? fmtDate(ts) : 'never');
+    async function load() {
+        clear(body);
+        error.textContent = '';
+        if (!passkeysSupported()) {
+            body.append(h('p', { class: 'muted' }, 'This browser does not support passkeys.'));
+            return;
+        }
+        // A passkey is bound to the server's configured hostname; elsewhere the browser would refuse.
+        const { enabled } = await get('/api/webauthn/available').catch(() => ({ enabled: true }));
+        addBtn.hidden = !enabled;
+        if (!enabled) {
+            body.append(h('p', { class: 'muted' }, 'Passkeys aren’t set up for this address. Open Stemma at its HTTPS address (for example over Tailscale) to add one.'));
+        }
+        let passkeys;
+        try {
+            passkeys = (await get('/api/webauthn/credentials')).passkeys;
+        }
+        catch (err) {
+            body.append(h('p', { class: 'error' }, message(err)));
+            return;
+        }
+        if (!passkeys.length) {
+            body.append(h('p', { class: 'muted' }, 'No passkeys yet. Add one to sign in without a password.'));
+            return;
+        }
+        body.append(h('ul', { class: 'user-list' }, passkeys.map((k) => h('li', { class: 'user-row' }, h('div', null, h('strong', null, k.name), h('br'), h('span', { class: 'muted' }, `Added ${fmtDate(k.created_at)} · last used ${when(k.last_used)}`)), h('button', { class: 'button small danger', onclick: async () => {
+                if (!confirm(`Remove the passkey "${k.name}"? It can no longer be used to sign in.`))
+                    return;
+                try {
+                    await del(`/api/webauthn/credentials/${k.id}`);
+                    await load();
+                }
+                catch (err) {
+                    error.textContent = message(err);
+                }
+            } }, 'Remove')))));
     }
-    // A passkey is bound to the server's configured hostname; elsewhere the browser would refuse.
-    const { enabled } = await get('/api/webauthn/available').catch(() => ({ enabled: true }));
-    addBtn.hidden = !enabled;
-    if (!enabled) {
-      body.append(h('p', { class: 'muted' },
-        'Passkeys aren’t set up for this address. Open Stemma at its HTTPS address (for example over Tailscale) to add one.'));
+    async function add() {
+        error.textContent = '';
+        const raw = prompt('Name this passkey (e.g. the device it lives on):', deviceGuess());
+        if (raw === null)
+            return; // cancelled
+        const name = raw.trim();
+        const password = prompt('Enter your password to confirm it is you:');
+        if (!password)
+            return; // cancelled
+        addBtn.disabled = true;
+        try {
+            await registerPasskey(name || undefined, password);
+            await load();
+        }
+        catch (err) {
+            if (err instanceof PasskeyCancelled)
+                return;
+            // The browser's own WebAuthn errors (e.g. SecurityError) explain more than a generic line.
+            error.textContent = err instanceof DOMException ? `Passkey failed: ${err.message}` : message(err);
+        }
+        finally {
+            addBtn.disabled = false;
+        }
     }
-    let passkeys;
-    try { passkeys = (await get('/api/webauthn/credentials')).passkeys; }
-    catch (err) { body.append(h('p', { class: 'error' }, message(err))); return; }
-    if (!passkeys.length) { body.append(h('p', { class: 'muted' }, 'No passkeys yet. Add one to sign in without a password.')); return; }
-    body.append(h('ul', { class: 'user-list' }, passkeys.map((k) => h('li', { class: 'user-row' },
-      h('div', null, h('strong', null, k.name), h('br'),
-        h('span', { class: 'muted' }, `Added ${fmtDate(k.created_at)} · last used ${when(k.last_used)}`)),
-      h('button', { class: 'button small danger', onclick: async () => {
-        if (!confirm(`Remove the passkey "${k.name}"? It can no longer be used to sign in.`)) return;
-        try { await del(`/api/webauthn/credentials/${k.id}`); await load(); }
-        catch (err) { error.textContent = message(err); }
-      } }, 'Remove')))));
-  }
-
-  async function add() {
-    error.textContent = '';
-    const raw = prompt('Name this passkey (e.g. the device it lives on):', deviceGuess());
-    if (raw === null) return; // cancelled
-    const name = raw.trim();
-    const password = prompt('Enter your password to confirm it is you:');
-    if (!password) return; // cancelled
-    addBtn.disabled = true;
-    try { await registerPasskey(name || undefined, password); await load(); }
-    catch (err) {
-      if (err instanceof PasskeyCancelled) return;
-      // The browser's own WebAuthn errors (e.g. SecurityError) explain more than a generic line.
-      error.textContent = err instanceof DOMException ? `Passkey failed: ${err.message}` : message(err);
-    } finally { addBtn.disabled = false; }
-  }
-
-  await load();
+    await load();
 }
-
 /** Computers and apps signed in with `stemma login`; each can be revoked on its own. */
 export async function devicesDialog() {
-  const body = h('div', { class: 'stack' });
-  const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' },
-    h('h2', null, 'signed-in devices'),
-    h('p', { class: 'muted' }, 'Computers that sync with this server. To add one, run ',
-      h('code', null, `stemma login ${location.origin}`), ' on it. Revoking signs that device out immediately.'),
-    body,
-    h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
-  dialog.addEventListener('close', () => dialog.remove());
-  document.body.append(dialog);
-  dialog.showModal();
-
-  const when = (ts) => (ts ? fmtDate(ts) : 'never');
-  async function load() {
-    clear(body);
-    let tokens;
-    try { tokens = (await get(accountUrls.tokens)).tokens; } catch (err) { body.append(h('p', { class: 'error' }, message(err))); return; }
-    if (!tokens.length) { body.append(h('p', { class: 'muted' }, 'No devices are signed in.')); return; }
-    body.append(h('ul', { class: 'user-list' }, tokens.map((t) => h('li', { class: 'user-row' },
-      h('div', null, h('strong', null, t.name), t.current && h('span', { class: 'badge' }, 'this device'), h('br'),
-        h('span', { class: 'muted' }, `Last used ${when(t.last_used)} \u00b7 expires ${fmtDate(t.expires_at)}`)),
-      h('button', { class: 'button small danger', onclick: async () => {
-        try { await del(accountUrls.token(t.id)); await load(); } catch (err) { body.append(h('p', { class: 'error' }, message(err))); }
-      } }, 'Revoke')))));
-  }
-  await load();
+    const body = h('div', { class: 'stack' });
+    const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' }, h('h2', null, 'signed-in devices'), h('p', { class: 'muted' }, 'Computers that sync with this server. To add one, run ', h('code', null, `stemma login ${location.origin}`), ' on it. Revoking signs that device out immediately.'), body, h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+    const when = (ts) => (ts ? fmtDate(ts) : 'never');
+    async function load() {
+        clear(body);
+        let tokens;
+        try {
+            tokens = (await get(accountUrls.tokens)).tokens;
+        }
+        catch (err) {
+            body.append(h('p', { class: 'error' }, message(err)));
+            return;
+        }
+        if (!tokens.length) {
+            body.append(h('p', { class: 'muted' }, 'No devices are signed in.'));
+            return;
+        }
+        body.append(h('ul', { class: 'user-list' }, tokens.map((t) => h('li', { class: 'user-row' }, h('div', null, h('strong', null, t.name), t.current && h('span', { class: 'badge' }, 'this device'), h('br'), h('span', { class: 'muted' }, `Last used ${when(t.last_used)} \u00b7 expires ${fmtDate(t.expires_at)}`)), h('button', { class: 'button small danger', onclick: async () => {
+                try {
+                    await del(accountUrls.token(t.id));
+                    await load();
+                }
+                catch (err) {
+                    body.append(h('p', { class: 'error' }, message(err)));
+                }
+            } }, 'Revoke')))));
+    }
+    await load();
 }

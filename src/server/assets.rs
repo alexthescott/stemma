@@ -1,4 +1,4 @@
-//! The embedded frontend (no build step; plain files under `src/web/assets`).
+//! The embedded frontend: files under `src/web/assets`, with the `.js` compiled from `src/web/ts`.
 
 use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};

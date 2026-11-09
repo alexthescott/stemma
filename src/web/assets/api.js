@@ -1,151 +1,144 @@
 // Thin fetch wrapper: JSON in/out, CSRF header on writes, 401 -> login.
-
 let csrf = '';
-let onUnauthorized = () => {};
-
+let onUnauthorized = () => { };
 export class ApiError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+    constructor(status, message) { super(message); this.status = status; }
 }
-
 export function setCsrf(token) { csrf = token || ''; }
 export function setUnauthorizedHandler(fn) { onUnauthorized = fn; }
-
 async function request(method, url, body) {
-  const opts = { method, headers: {}, credentials: 'same-origin' };
-  if (body !== undefined) {
-    opts.headers['content-type'] = 'application/json';
-    opts.body = JSON.stringify(body);
-  }
-  if (method !== 'GET') {
-    opts.headers['x-csrf-token'] = csrf;
-    // With no store the page is served by the local server, which accepts changes only from its own page.
-    opts.headers['x-stemma-local'] = '1';
-  }
-  const res = await fetch(url, opts);
-  // This computer's own server says when the node it uses cannot be reached (see app.js's banner).
-  if (res.status === 503 || res.headers.get('x-stemma-offline')) {
-    window.dispatchEvent(new CustomEvent('stemma:node', { detail: { offline: true } }));
-  } else if (res.ok && url.startsWith('/api/')) {
-    window.dispatchEvent(new CustomEvent('stemma:node', { detail: { offline: false } }));
-  }
-  if (res.status === 401 && !url.endsWith('/api/login')) {
-    onUnauthorized();
-    throw new ApiError(401, 'Please log in');
-  }
-  if (!res.ok) {
-    let msg = res.statusText;
-    try { msg = (await res.json()).error || msg; } catch { /* not json */ }
-    throw new ApiError(res.status, msg);
-  }
-  return res.json();
+    const opts = { method, headers: {}, credentials: 'same-origin' };
+    if (body !== undefined) {
+        opts.headers['content-type'] = 'application/json';
+        opts.body = JSON.stringify(body);
+    }
+    if (method !== 'GET') {
+        opts.headers['x-csrf-token'] = csrf;
+        // With no store the page is served by the local server, which accepts changes only from its own page.
+        opts.headers['x-stemma-local'] = '1';
+    }
+    const res = await fetch(url, opts);
+    // This computer's own server says when the node it uses cannot be reached (see app.js's banner).
+    if (res.status === 503 || res.headers.get('x-stemma-offline')) {
+        window.dispatchEvent(new CustomEvent('stemma:node', { detail: { offline: true } }));
+    }
+    else if (res.ok && url.startsWith('/api/')) {
+        window.dispatchEvent(new CustomEvent('stemma:node', { detail: { offline: false } }));
+    }
+    if (res.status === 401 && !url.endsWith('/api/login')) {
+        onUnauthorized();
+        throw new ApiError(401, 'Please log in');
+    }
+    if (!res.ok) {
+        let msg = res.statusText;
+        try {
+            msg = (await res.json()).error || msg;
+        }
+        catch { /* not json */ }
+        throw new ApiError(res.status, msg);
+    }
+    return res.json();
 }
-
 export const get = (url) => request('GET', url);
 export const post = (url, body) => request('POST', url, body ?? {});
-
 export async function login(name, password) {
-  const r = await post('/api/login', { name, password });
-  setCsrf(r.csrf);
-  return r;
+    const r = await post('/api/login', { name, password });
+    setCsrf(r.csrf);
+    return r;
 }
-
 export async function restoreSession() {
-  const r = await get('/api/me');
-  setCsrf(r.csrf);
-  return r;
+    const r = await get('/api/me');
+    setCsrf(r.csrf);
+    return r;
 }
-
 const q = (params) => new URLSearchParams(params).toString();
 const proj = (name) => `/api/projects/${encodeURIComponent(name)}`;
-
 export const deleteProjectUrl = (project) => `${proj(project)}?${q({ confirm: project })}`;
-
 export const urls = {
-  file: (project, ref, path, download = false) =>
-    `${proj(project)}/file?${q({ ref, path, ...(download ? { download: '1' } : {}) })}`,
-  zip: (project, ref) => `${proj(project)}/zip?${q({ ref })}`,
-  preview: (project, ref, path, kind) => `${proj(project)}/preview?${q({ ref, path, kind })}`,
-  detail: proj,
-  log: (project, line, all = false) => `${proj(project)}/log?${q({ line, ...(all ? { all: '1' } : {}) })}`,
-  tree: (project, ref) => `${proj(project)}/tree?${q({ ref })}`,
-  forkProject: (project) => `${proj(project)}/fork-project`,
-  forkLine: (project) => `${proj(project)}/fork-line`,
-  remove: (project) => `${proj(project)}/remove`,
-  edit: (project) => `${proj(project)}/edit`,
-  purge: (project) => `${proj(project)}/purge`,
-  archive: (project) => `${proj(project)}/archive`,
-  restore: (project) => `${proj(project)}/restore`,
-  cover: (project, version) => `${proj(project)}/cover${version ? `?v=${version}` : ''}`,
-  peerSync: (project) => `${proj(project)}/peer-sync`,
+    file: (project, ref, path, download = false) => `${proj(project)}/file?${q({ ref, path, ...(download ? { download: '1' } : {}) })}`,
+    zip: (project, ref) => `${proj(project)}/zip?${q({ ref })}`,
+    preview: (project, ref, path, kind) => `${proj(project)}/preview?${q({ ref, path, kind })}`,
+    detail: proj,
+    log: (project, line, all = false) => `${proj(project)}/log?${q({ line, ...(all ? { all: '1' } : {}) })}`,
+    tree: (project, ref) => `${proj(project)}/tree?${q({ ref })}`,
+    forkProject: (project) => `${proj(project)}/fork-project`,
+    forkLine: (project) => `${proj(project)}/fork-line`,
+    remove: (project) => `${proj(project)}/remove`,
+    edit: (project) => `${proj(project)}/edit`,
+    purge: (project) => `${proj(project)}/purge`,
+    archive: (project) => `${proj(project)}/archive`,
+    restore: (project) => `${proj(project)}/restore`,
+    cover: (project, version) => `${proj(project)}/cover${version ? `?v=${version}` : ''}`,
+    peerSync: (project) => `${proj(project)}/peer-sync`,
 };
-
 // ---- uploads ----
-
 /** PUT/POST a raw file body with progress callbacks (fetch can't report upload progress). */
 export function sendFile(method, url, file, onProgress) {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open(method, url);
-    xhr.setRequestHeader('x-csrf-token', csrf);
-    xhr.setRequestHeader('content-type', 'application/octet-stream');
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(e.loaded); };
-    xhr.onload = () => {
-      let body = null;
-      try { body = JSON.parse(xhr.responseText); } catch { /* not json */ }
-      if (xhr.status === 401) { onUnauthorized(); reject(new ApiError(401, 'Please log in')); }
-      else if (xhr.status >= 200 && xhr.status < 300) resolve(body);
-      else {
-        const err = new ApiError(xhr.status, body?.error || xhr.statusText);
-        err.body = body; // e.g. {offset} when a piece arrives out of step
-        reject(err);
-      }
-    };
-    xhr.onerror = () => reject(new ApiError(0, 'Network error during upload'));
-    xhr.send(file);
-  });
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open(method, url);
+        xhr.setRequestHeader('x-csrf-token', csrf);
+        xhr.setRequestHeader('content-type', 'application/octet-stream');
+        xhr.upload.onprogress = (e) => { if (e.lengthComputable)
+            onProgress?.(e.loaded); };
+        xhr.onload = () => {
+            let body = null;
+            try {
+                body = JSON.parse(xhr.responseText);
+            }
+            catch { /* not json */ }
+            if (xhr.status === 401) {
+                onUnauthorized();
+                reject(new ApiError(401, 'Please log in'));
+            }
+            else if (xhr.status >= 200 && xhr.status < 300)
+                resolve(body);
+            else {
+                const err = new ApiError(xhr.status, body?.error || xhr.statusText);
+                err.body = body; // e.g. {offset} when a piece arrives out of step
+                reject(err);
+            }
+        };
+        xhr.onerror = () => reject(new ApiError(0, 'Network error during upload'));
+        xhr.send(file);
+    });
 }
-
 export const del = (url) => request('DELETE', url);
-
 export const uploadUrls = {
-  create: (project) => `${proj(project)}/uploads`,
-  file: (id, path) => `/api/uploads/${id}/file?${q({ path })}`,
-  zip: (id) => `/api/uploads/${id}/zip`,
-  summary: (id, mode) => `/api/uploads/${id}?${q({ mode })}`,
-  commit: (id) => `/api/uploads/${id}/commit`,
-  abort: (id) => `/api/uploads/${id}`,
-  parts: (id) => `/api/uploads/${id}/parts`,
-  part: (id, part, offset) => `/api/uploads/${id}/parts/${part}?offset=${offset}`,
-  partStatus: (id, part) => `/api/uploads/${id}/parts/${part}`,
-  partFinish: (id, part) => `/api/uploads/${id}/parts/${part}/finish`,
+    create: (project) => `${proj(project)}/uploads`,
+    file: (id, path) => `/api/uploads/${id}/file?${q({ path })}`,
+    zip: (id) => `/api/uploads/${id}/zip`,
+    summary: (id, mode) => `/api/uploads/${id}?${q({ mode })}`,
+    commit: (id) => `/api/uploads/${id}/commit`,
+    abort: (id) => `/api/uploads/${id}`,
+    parts: (id) => `/api/uploads/${id}/parts`,
+    part: (id, part, offset) => `/api/uploads/${id}/parts/${part}?offset=${offset}`,
+    partStatus: (id, part) => `/api/uploads/${id}/parts/${part}`,
+    partFinish: (id, part) => `/api/uploads/${id}/parts/${part}/finish`,
 };
-
 export const accountUrls = {
-  users: '/api/users',
-  user: (name) => `/api/users/${encodeURIComponent(name)}`,
-  invite: (name) => `/api/users/${encodeURIComponent(name)}/invite`,
-  role: (name) => `/api/users/${encodeURIComponent(name)}/role`,
-  password: '/api/me/password',
-  tokens: '/api/tokens',
-  token: (id) => `/api/tokens/${encodeURIComponent(id)}`,
-  invitePublic: (token) => `/api/invites/${encodeURIComponent(token)}`,
+    users: '/api/users',
+    user: (name) => `/api/users/${encodeURIComponent(name)}`,
+    invite: (name) => `/api/users/${encodeURIComponent(name)}/invite`,
+    role: (name) => `/api/users/${encodeURIComponent(name)}/role`,
+    password: '/api/me/password',
+    tokens: '/api/tokens',
+    token: (id) => `/api/tokens/${encodeURIComponent(id)}`,
+    invitePublic: (token) => `/api/invites/${encodeURIComponent(token)}`,
 };
-
 /** Accept an invite: sets the password and starts a session. */
 export async function acceptInvite(token, password) {
-  const r = await post(accountUrls.invitePublic(token), { password });
-  setCsrf(r.csrf);
-  return r;
+    const r = await post(accountUrls.invitePublic(token), { password });
+    setCsrf(r.csrf);
+    return r;
 }
-
 export const shareUrls = {
-  access: (project) => `${proj(project)}/access`,
-  members: (project) => `${proj(project)}/members`,
-  member: (project, user) => `${proj(project)}/members/${encodeURIComponent(user)}`,
-  people: '/api/people',
+    access: (project) => `${proj(project)}/access`,
+    members: (project) => `${proj(project)}/members`,
+    member: (project, user) => `${proj(project)}/members/${encodeURIComponent(user)}`,
+    people: '/api/people',
 };
-
 export const mergeUrls = {
-  preview: (project, from, into) => `${proj(project)}/merge-preview?${q({ from, into })}`,
-  merge: (project) => `${proj(project)}/merge`,
+    preview: (project, from, into) => `${proj(project)}/merge-preview?${q({ from, into })}`,
+    merge: (project) => `${proj(project)}/merge`,
 };

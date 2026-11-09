@@ -39,7 +39,7 @@ The headline features:
 | Auth | `argon2` password hashing, cookie sessions (secure random tokens stored hashed in SQLite) |
 | Images | `image` crate for thumbnails (JPEG/PNG/WebP/GIF). Other formats (HEIC, RAW, TIFF edge cases) are best-effort via ffmpeg, else generic icon |
 | Audio/video probing, waveforms | Shell out to **`ffmpeg` / `ffprobe`**. Detect at startup. If missing, degrade gracefully (no previews, show a banner in the UI), never crash |
-| Frontend | **No build step in Phase 1.** Plain HTML + CSS + vanilla JS (ES modules), embedded into the binary with `rust-embed`. Keep it dependency-free. Revisit a framework only if the UI genuinely outgrows this |
+| Frontend | Plain HTML + CSS + **TypeScript** (ES modules, no framework, no bundler, no runtime dependencies), embedded into the binary with `rust-embed`. `tsc` is the only dev dependency: it compiles `src/web/ts/*.ts` to `src/web/assets/*.js`, and the output is committed so `cargo build` never needs Node. Types must stay erasable (`erasableSyntaxOnly`) |
 | Logging | `tracing` + `tracing-subscriber` |
 | Tests | built-in `cargo test`, plus `tempfile` for filesystem tests |
  
@@ -232,7 +232,7 @@ A computer that only syncs folders keeps no store; the node is the source of tru
 
 **Git conventions (as practiced)**: "commit" means commit only; push only when the user says push. Work happens on feature branches; when asked to "make sure it's all in main", verify every origin branch is merged before deleting WIP branches. Run `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test` before commits.
 
-**Frontend**: no build step; run `node --check` on every `src/web/assets/*.js` you touch. The UI must work on iOS Safari (no double-tap zoom on buttons, lock-screen media controls, safe-area insets) and stay lowercase/1-bit per the design memory.
+**Frontend**: edit `src/web/ts/*.ts`, never the generated `src/web/assets/*.js`; run `npm run build` and commit both (`npm ci --ignore-scripts` once to get `tsc`). Server JSON shapes live in `src/web/ts/model.d.ts`; give each `get<T>()` / `post<T>()` a type from there. The UI must work on iOS Safari (no double-tap zoom on buttons, lock-screen media controls, safe-area insets) and stay lowercase/1-bit per the design memory.
 
 ## 14. Roadmap (context only, do not build now)
  

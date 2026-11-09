@@ -2,7 +2,7 @@
 # Regression battery. Everything runs against throwaway data in temp dirs on spare ports;
 # it never touches the live store or port 9000.
 #
-#   tools/regress.sh           quick: fmt, clippy, unit+integration tests, JS syntax
+#   tools/regress.sh           quick: fmt, clippy, unit+integration tests, TypeScript, JS syntax
 #   tools/regress.sh --full    quick + headless-browser UI check (tools/ui_check.mjs)
 #   tools/regress.sh --slow    full + the #[ignore]d slow tests (e.g. >4 GiB files)
 #
@@ -26,11 +26,21 @@ stage() { # name, command...
   fi
 }
 
+# Type-checks src/web/ts and fails if the committed src/web/assets/*.js are not what it compiles to.
+ts_build() {
+  local out rc=0 f b; out="$(mktemp -d)"
+  node_modules/.bin/tsc -p tsconfig.json --outDir "$out" || return 1
+  for f in "$out"/*.js; do cmp "$f" "src/web/assets/$(basename "$f")" || { echo "stale: run npm run build"; rc=1; }; done
+  for f in src/web/assets/*.js; do b="$(basename "$f" .js)"; [[ -f "src/web/ts/$b.ts" ]] || { echo "no source for $f"; rc=1; }; done
+  return $rc
+}
+
 js_syntax() { local rc=0 f; for f in src/web/assets/*.js tools/*.mjs; do node --check "$f" || rc=1; done; return $rc; }
 
 stage "fmt"            cargo fmt --check
 stage "clippy"         cargo clippy --all-targets -- -D warnings
 stage "tests"          cargo test --all-targets
+stage "typescript"     ts_build
 stage "js syntax"      js_syntax
 if [[ "$mode" == "--full" || "$mode" == "--slow" ]]; then
   stage "build (debug)" cargo build

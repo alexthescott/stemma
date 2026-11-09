@@ -7,205 +7,215 @@ import { waveformPlayer } from './waveform.js';
 import { peekWave, rememberWave } from './waveprefetch.js';
 import { trackKey } from './queue.js';
 import { loadTrack, refreshDock, setTrackInfo, setQueue } from './player.js';
-
 let viewSeq = 0; // a newer viewer makes slower, older ones give up
-
 const TEXT_PREVIEW_LIMIT = 1024 * 1024;
 const BROWSER_IMAGES = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif']);
 const ext = (path) => (path.includes('.') ? path.split('.').pop().toLowerCase() : '');
-
 export function icon(entryOrKind) {
-  switch (entryOrKind) {
-    case 'dir': return '\u{1F4C1}';
-    case 'image': return '\u{1F5BC}️';
-    case 'audio': return '\u{1F3B5}';
-    case 'video': return '\u{1F3AC}';
-    case 'text': return '\u{1F4C4}';
-    case 'pdf': return '\u{1F4D1}';
-    default: return '\u{1F4E6}';
-  }
+    switch (entryOrKind) {
+        case 'dir': return '\u{1F4C1}';
+        case 'image': return '\u{1F5BC}️';
+        case 'audio': return '\u{1F3B5}';
+        case 'video': return '\u{1F3AC}';
+        case 'text': return '\u{1F4C4}';
+        case 'pdf': return '\u{1F4D1}';
+        default: return '\u{1F4E6}';
+    }
 }
-
 export function renderViewer(container, { project, ref, entry, folderCover, siblings }) {
-  const seq = ++viewSeq;
-  clear(container);
-  const name = (entry.displayName || entry.path).split('/').pop();
-  const body = h('div', { class: 'viewer-body' });
-  container.append(
-    h('div', { class: 'viewer-head' },
-      h('h2', null, name),
-      h('div', { class: 'muted' }, `${fmtBytes(entry.size)} · ${shortId(entry.file_hash)}`),
-      h('a', { class: 'button primary', href: urls.file(project, ref, entry.path, true) }, 'download')),
-    body);
-
-  const fileUrl = urls.file(project, ref, entry.path);
-  const e = ext(entry.path);
-  if (entry.kind === 'image') showImage(body, project, ref, entry, fileUrl, e);
-  else if (entry.kind === 'audio') showAudio(body, project, ref, entry, fileUrl, () => seq === viewSeq, folderCover, siblings);
-  else if (entry.kind === 'video') body.append(h('video', { controls: true, preload: 'metadata', src: fileUrl, class: 'media' }));
-  else if (entry.kind === 'text') showText(body, entry, fileUrl, e);
-  else if (entry.kind === 'pdf') showPdf(body, name, fileUrl);
-  else body.append(h('div', { class: 'placeholder big' }, icon('other'), h('p', null, 'No preview for this file type.')));
+    const seq = ++viewSeq;
+    clear(container);
+    const name = (entry.displayName || entry.path).split('/').pop();
+    const body = h('div', { class: 'viewer-body' });
+    container.append(h('div', { class: 'viewer-head' }, h('h2', null, name), h('div', { class: 'muted' }, `${fmtBytes(entry.size)} · ${shortId(entry.file_hash)}`), h('a', { class: 'button primary', href: urls.file(project, ref, entry.path, true) }, 'download')), body);
+    const fileUrl = urls.file(project, ref, entry.path);
+    const e = ext(entry.path);
+    if (entry.kind === 'image')
+        showImage(body, project, ref, entry, fileUrl, e);
+    else if (entry.kind === 'audio')
+        showAudio(body, project, ref, entry, fileUrl, () => seq === viewSeq, folderCover, siblings);
+    else if (entry.kind === 'video')
+        body.append(h('video', { controls: true, preload: 'metadata', src: fileUrl, class: 'media' }));
+    else if (entry.kind === 'text')
+        showText(body, entry, fileUrl, e);
+    else if (entry.kind === 'pdf')
+        showPdf(body, name, fileUrl);
+    else
+        body.append(h('div', { class: 'placeholder big' }, icon('other'), h('p', null, 'No preview for this file type.')));
 }
-
 // The browser's own PDF viewer, framed. Phones often show only the first page in a frame,
 // so there is always a plain link to open it full size.
 function showPdf(body, name, fileUrl) {
-  body.append(
-    h('iframe', { class: 'media pdf', src: fileUrl, title: name }),
-    h('p', { class: 'muted status-note' },
-      h('a', { href: fileUrl, target: '_blank', rel: 'noopener' }, 'open in a new tab')));
+    body.append(h('iframe', { class: 'media pdf', src: fileUrl, title: name }), h('p', { class: 'muted status-note' }, h('a', { href: fileUrl, target: '_blank', rel: 'noopener' }, 'open in a new tab')));
 }
-
 function pendingNote(text) {
-  return h('p', { class: 'muted status-note' }, text);
+    return h('p', { class: 'muted status-note' }, text);
 }
-
 async function showImage(body, project, ref, entry, fileUrl, e) {
-  if (BROWSER_IMAGES.has(e)) {
-    body.append(h('img', { class: 'media image', src: fileUrl, alt: entry.path }));
-    return;
-  }
-  const note = pendingNote('Preparing preview…');
-  const img = h('img', { class: 'media image', alt: entry.path, hidden: true });
-  body.append(note, img);
-  const { state, res } = await fetchPreview(urls.preview(project, ref, entry.path, 'thumb1024'));
-  if (state === 'ready') {
-    img.src = URL.createObjectURL(await res.blob());
-    img.hidden = false;
-    note.remove();
-  } else {
-    note.textContent = state === 'failed' ? 'Preview failed. You can still download the file.' : 'No preview available.';
-  }
+    if (BROWSER_IMAGES.has(e)) {
+        body.append(h('img', { class: 'media image', src: fileUrl, alt: entry.path }));
+        return;
+    }
+    const note = pendingNote('Preparing preview…');
+    const img = h('img', { class: 'media image', alt: entry.path, hidden: true });
+    body.append(note, img);
+    const { state, res } = await fetchPreview(urls.preview(project, ref, entry.path, 'thumb1024'));
+    if (state === 'ready') {
+        img.src = URL.createObjectURL(await res.blob());
+        img.hidden = false;
+        note.remove();
+    }
+    else {
+        note.textContent = state === 'failed' ? 'Preview failed. You can still download the file.' : 'No preview available.';
+    }
 }
-
 // Formats browsers play as they are: the server never builds a playback copy for these, so there
 // is nothing to ask for (mirrors `browser_friendly` in src/preview/audio.rs).
 const BROWSER_AUDIO = new Set(['mp3', 'm4a', 'aac', 'ogg', 'oga', 'opus']);
-
 // One line of facts from ffprobe, plus any tags. Everything goes in via textContent.
 function audioDetails(m) {
-  const bits = [];
-  if (m.codec) bits.push(String(m.codec).toUpperCase());
-  if (m.sample_rate) bits.push(`${+(m.sample_rate / 1000).toFixed(1)} kHz`);
-  if (m.bits_per_sample) bits.push(`${m.bits_per_sample}-bit`);
-  if (m.channels) bits.push(m.channels === 1 ? 'mono' : m.channels === 2 ? 'stereo' : `${m.channels} ch`);
-  if (m.bit_rate) bits.push(`${Math.round(m.bit_rate / 1000)} kbps`);
-  const tags = Object.entries(m.tags || {}).map(([k, v]) => `${k}: ${v}`);
-  const box = h('div', { class: 'audio-details' });
-  if (bits.length) box.append(h('p', { class: 'muted' }, bits.join(' · ')));
-  if (tags.length) box.append(h('p', { class: 'muted' }, tags.join(' · ')));
-  return box.childNodes.length ? box : null;
+    const bits = [];
+    if (m.codec)
+        bits.push(String(m.codec).toUpperCase());
+    if (m.sample_rate)
+        bits.push(`${+(m.sample_rate / 1000).toFixed(1)} kHz`);
+    if (m.bits_per_sample)
+        bits.push(`${m.bits_per_sample}-bit`);
+    if (m.channels)
+        bits.push(m.channels === 1 ? 'mono' : m.channels === 2 ? 'stereo' : `${m.channels} ch`);
+    if (m.bit_rate)
+        bits.push(`${Math.round(m.bit_rate / 1000)} kbps`);
+    const tags = Object.entries(m.tags || {}).map(([k, v]) => `${k}: ${v}`);
+    const box = h('div', { class: 'audio-details' });
+    if (bits.length)
+        box.append(h('p', { class: 'muted' }, bits.join(' · ')));
+    if (tags.length)
+        box.append(h('p', { class: 'muted' }, tags.join(' · ')));
+    return box.childNodes.length ? box : null;
 }
-
 async function findArtwork(project, ref, entry, folderCover) {
-  const abs = (u) => new URL(u, location.href).href;
-  const cover = urls.preview(project, ref, entry.path, 'cover');
-  let r = await fetchPreview(cover);
-  if (r.state === 'ready') { await r.res.arrayBuffer(); return [{ src: abs(cover), sizes: '512x512' }]; }
-  if (!folderCover) return null;
-  const thumb = urls.preview(project, ref, folderCover, 'thumb1024');
-  r = await fetchPreview(thumb);
-  if (r.state !== 'ready') return null;
-  await r.res.arrayBuffer();
-  return [{ src: abs(thumb), sizes: '1024x1024' }];
+    const abs = (u) => new URL(u, location.href).href;
+    const cover = urls.preview(project, ref, entry.path, 'cover');
+    let r = await fetchPreview(cover);
+    if (r.state === 'ready') {
+        await r.res.arrayBuffer();
+        return [{ src: abs(cover), sizes: '512x512' }];
+    }
+    if (!folderCover)
+        return null;
+    const thumb = urls.preview(project, ref, folderCover, 'thumb1024');
+    r = await fetchPreview(thumb);
+    if (r.state !== 'ready')
+        return null;
+    await r.res.arrayBuffer();
+    return [{ src: abs(thumb), sizes: '1024x1024' }];
 }
-
 // What to play for an audio file: the original, or the compressed copy for formats browsers can't play
 // if one is already built. (Asking is what makes the server build one, so this is only called for files
 // that are about to play.)
 async function playbackSource(project, ref, path) {
-  const fileUrl = urls.file(project, ref, path);
-  if (BROWSER_AUDIO.has(ext(path))) return fileUrl;
-  const proxy = urls.preview(project, ref, path, 'audio');
-  const r = await fetch(proxy, { credentials: 'same-origin', method: 'HEAD' }).catch(() => null);
-  return r && r.status === 200 ? proxy : fileUrl;
+    const fileUrl = urls.file(project, ref, path);
+    if (BROWSER_AUDIO.has(ext(path)))
+        return fileUrl;
+    const proxy = urls.preview(project, ref, path, 'audio');
+    const r = await fetch(proxy, { credentials: 'same-origin', method: 'HEAD' }).catch(() => null);
+    return r && r.status === 200 ? proxy : fileUrl;
 }
-
 /** Tells the player which files come before and after this one. `siblings`: [{ path, origin, file_hash, href }]. */
 function offerQueue(project, ref, siblings) {
-  if (!siblings || siblings.length < 2) return;
-  const id = [project, ref, ...siblings.map((s) => s.file_hash)].join('\u0000');
-  const items = siblings.map((s) => ({
-    key: trackKey(s.file_hash, s.origin), path: s.path, title: s.path.split('/').pop(), href: s.href, origin: s.origin,
-    load: async () => {
-      const wave = peekWave(s.file_hash);
-      return { src: await playbackSource(project, ref, s.origin), peaks: wave?.peaks };
-    },
-  }));
-  const fetchTags = async (it) => {
-    const r = await fetchPreview(urls.preview(project, ref, it.origin, 'meta'));
-    if (r.state !== 'ready') return null;
-    return (await r.res.json()).tags || null;
-  };
-  setQueue(id, items, fetchTags);
+    if (!siblings || siblings.length < 2)
+        return;
+    const id = [project, ref, ...siblings.map((s) => s.file_hash)].join('\u0000');
+    const items = siblings.map((s) => ({
+        key: trackKey(s.file_hash, s.origin), path: s.path, title: s.path.split('/').pop(), href: s.href, origin: s.origin,
+        load: async () => {
+            const wave = peekWave(s.file_hash);
+            return { src: await playbackSource(project, ref, s.origin), peaks: wave?.peaks };
+        },
+    }));
+    const fetchTags = async (it) => {
+        const r = await fetchPreview(urls.preview(project, ref, it.origin, 'meta'));
+        if (r.state !== 'ready')
+            return null;
+        return (await r.res.json()).tags || null;
+    };
+    setQueue(id, items, fetchTags);
 }
-
 async function showAudio(body, project, ref, entry, fileUrl, current, folderCover, siblings) {
-  offerQueue(project, ref, siblings);
-  // Everything this view will ever show gets its final size now (a player the right height, a strip
-  // for the file's details), so nothing below it moves as the data arrives or when you click on to
-  // the next file.
-  const details = h('div', { class: 'audio-details' });
-  const player = waveformPlayer({ key: trackKey(entry.file_hash, entry.path), status: 'Generating waveform\u2026' });
-  body.append(player, details);
-  refreshDock();
-  // Metadata arrives on its own schedule; it never blocks or breaks the player.
-  fetchPreview(urls.preview(project, ref, entry.path, 'meta')).then(async (r) => {
-    if (r.state !== 'ready' || !current()) return;
-    const meta = await r.res.json();
-    const box = audioDetails(meta);
-    if (box) details.replaceChildren(...box.childNodes);
-    const t = meta.tags || {};
-    // Tags go to the lock screen / media controls; the file name stays the fallback title.
-    setTrackInfo(trackKey(entry.file_hash, entry.path), { tagTitle: t.title, artist: t.artist, album: t.album });
-  }).catch(() => {});
-  // Artwork for the lock screen: the file's embedded cover, else an image in its folder.
-  findArtwork(project, ref, entry, folderCover).then((artwork) => {
-    if (artwork && current()) setTrackInfo(trackKey(entry.file_hash, entry.path), { artwork });
-  }).catch(() => {});
-  // Scrolling past this file may already have loaded its waveform: then no waveform request is needed.
-  const warm = peekWave(entry.file_hash);
-  const wave = warm ? { state: 'ready', res: { json: async () => warm } } : await fetchPreview(urls.preview(project, ref, entry.path, 'waveform'));
-  if (!current()) return;
-  if (wave.state !== 'ready') {
-    // No waveform, but the file still plays: a flat line, with the reason written on it.
-    loadTrack({ key: trackKey(entry.file_hash, entry.path), title: entry.path.split('/').pop(), src: fileUrl, href: location.hash });
-    player.setData({ peaks: new Array(200).fill(0.04), duration: 0 });
-    player.setStatus(wave.state === 'failed' ? 'Waveform unavailable (preview failed).' : 'Waveform unavailable.');
+    offerQueue(project, ref, siblings);
+    // Everything this view will ever show gets its final size now (a player the right height, a strip
+    // for the file's details), so nothing below it moves as the data arrives or when you click on to
+    // the next file.
+    const details = h('div', { class: 'audio-details' });
+    const player = waveformPlayer({ key: trackKey(entry.file_hash, entry.path), status: 'Generating waveform\u2026' });
+    body.append(player, details);
     refreshDock();
-    return;
-  }
-  let src = fileUrl;
-  // Use the compressed proxy for playback if it is already built; the original otherwise. (Asking is
-  // what makes the server build one, so it happens here, for files you open, and not for formats that
-  // never need one.)
-  if (!BROWSER_AUDIO.has(ext(entry.path))) {
-    const proxy = await fetch(urls.preview(project, ref, entry.path, 'audio'), { credentials: 'same-origin', method: 'HEAD' }).catch(() => null);
-    if (!current()) return;
-    if (proxy && proxy.status === 200) src = urls.preview(project, ref, entry.path, 'audio');
-  }
-  const data = await wave.res.json();
-  if (!current()) return;
-  rememberWave(entry.file_hash, { peaks: data.peaks, duration: data.duration });
-  // Content-addressed: the same audio in another version or fork is the same track.
-  loadTrack({ key: trackKey(entry.file_hash, entry.path), title: entry.path.split('/').pop(), src, href: location.hash, peaks: data.peaks });
-  player.setData({ peaks: data.peaks, duration: data.duration });
-  refreshDock();
+    // Metadata arrives on its own schedule; it never blocks or breaks the player.
+    fetchPreview(urls.preview(project, ref, entry.path, 'meta')).then(async (r) => {
+        if (r.state !== 'ready' || !current())
+            return;
+        const meta = await r.res.json();
+        const box = audioDetails(meta);
+        if (box)
+            details.replaceChildren(...box.childNodes);
+        const t = meta.tags || {};
+        // Tags go to the lock screen / media controls; the file name stays the fallback title.
+        setTrackInfo(trackKey(entry.file_hash, entry.path), { tagTitle: t.title, artist: t.artist, album: t.album });
+    }).catch(() => { });
+    // Artwork for the lock screen: the file's embedded cover, else an image in its folder.
+    findArtwork(project, ref, entry, folderCover).then((artwork) => {
+        if (artwork && current())
+            setTrackInfo(trackKey(entry.file_hash, entry.path), { artwork });
+    }).catch(() => { });
+    // Scrolling past this file may already have loaded its waveform: then no waveform request is needed.
+    const warm = peekWave(entry.file_hash);
+    const wave = warm ? { state: 'ready', res: { json: async () => warm } } : await fetchPreview(urls.preview(project, ref, entry.path, 'waveform'));
+    if (!current())
+        return;
+    if (wave.state !== 'ready') {
+        // No waveform, but the file still plays: a flat line, with the reason written on it.
+        loadTrack({ key: trackKey(entry.file_hash, entry.path), title: entry.path.split('/').pop(), src: fileUrl, href: location.hash });
+        player.setData({ peaks: new Array(200).fill(0.04), duration: 0 });
+        player.setStatus(wave.state === 'failed' ? 'Waveform unavailable (preview failed).' : 'Waveform unavailable.');
+        refreshDock();
+        return;
+    }
+    let src = fileUrl;
+    // Use the compressed proxy for playback if it is already built; the original otherwise. (Asking is
+    // what makes the server build one, so it happens here, for files you open, and not for formats that
+    // never need one.)
+    if (!BROWSER_AUDIO.has(ext(entry.path))) {
+        const proxy = await fetch(urls.preview(project, ref, entry.path, 'audio'), { credentials: 'same-origin', method: 'HEAD' }).catch(() => null);
+        if (!current())
+            return;
+        if (proxy && proxy.status === 200)
+            src = urls.preview(project, ref, entry.path, 'audio');
+    }
+    const data = await wave.res.json();
+    if (!current())
+        return;
+    rememberWave(entry.file_hash, { peaks: data.peaks, duration: data.duration });
+    // Content-addressed: the same audio in another version or fork is the same track.
+    loadTrack({ key: trackKey(entry.file_hash, entry.path), title: entry.path.split('/').pop(), src, href: location.hash, peaks: data.peaks });
+    player.setData({ peaks: data.peaks, duration: data.duration });
+    refreshDock();
 }
-
 async function showText(body, entry, fileUrl, e) {
-  const pre = h('pre', { class: 'text-preview' }, 'Loading…');
-  body.append(pre);
-  try {
-    const res = await fetch(fileUrl, { credentials: 'same-origin', headers: { range: `bytes=0-${TEXT_PREVIEW_LIMIT - 1}` } });
-    if (!res.ok) throw new Error(String(res.status));
-    const text = await res.text();
-    const truncated = entry.size > TEXT_PREVIEW_LIMIT;
-    const view = (e === 'md' || e === 'markdown') ? renderMarkdown(text) : (pre.textContent = text, pre);
-    if (view !== pre) pre.replaceWith(view);
-    if (truncated) body.append(pendingNote(`Showing the first ${fmtBytes(TEXT_PREVIEW_LIMIT)}.`));
-  } catch {
-    pre.textContent = 'Could not load this file.';
-  }
+    const pre = h('pre', { class: 'text-preview' }, 'Loading…');
+    body.append(pre);
+    try {
+        const res = await fetch(fileUrl, { credentials: 'same-origin', headers: { range: `bytes=0-${TEXT_PREVIEW_LIMIT - 1}` } });
+        if (!res.ok)
+            throw new Error(String(res.status));
+        const text = await res.text();
+        const truncated = entry.size > TEXT_PREVIEW_LIMIT;
+        const view = (e === 'md' || e === 'markdown') ? renderMarkdown(text) : (pre.textContent = text, pre);
+        if (view !== pre)
+            pre.replaceWith(view);
+        if (truncated)
+            body.append(pendingNote(`Showing the first ${fmtBytes(TEXT_PREVIEW_LIMIT)}.`));
+    }
+    catch {
+        pre.textContent = 'Could not load this file.';
+    }
 }

@@ -109,7 +109,7 @@ what it merged even when timestamps tie.
 ## Desktop-style edits
 
 The browser's file desktop (new folder, rename, move, copy, delete, new or edited text) keeps its changes client-side as a list of
-operations (`web/assets/editmodel.js`, which also previews the result) and sends them together to `POST /projects/{p}/edit` with the
+operations (`web/ts/editmodel.ts`, which also previews the result) and sends them together to `POST /projects/{p}/edit` with the
 version they were based on. `repo::edit::apply` plays them in order over that version's manifest (moves and copies re-key entries and
 share chunks, so no file data is read or copied; written text is chunked into the store first), validates every path with the same
 rules as ingest, and the result is committed as one snapshot by the normal `Repo::commit`. A line that moved since the client looked is

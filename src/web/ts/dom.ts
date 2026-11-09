@@ -1,0 +1,76 @@
+// Tiny DOM helpers. Everything user-controlled goes through textContent /
+// createTextNode, never innerHTML, so file names cannot inject markup.
+
+// `style` takes an object of CSS properties, applied through the CSSOM. A style *attribute*
+// would be silently dropped: the page's CSP is `style-src 'self'`.
+export type AttrValue = string | number | boolean | null | undefined | Partial<CSSStyleDeclaration> | ((event: any) => unknown);
+export type Attrs = Record<string, AttrValue>;
+export type Kid = Node | string | number | boolean | null | undefined | Kid[];
+
+export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs?: Attrs | null, ...kids: Kid[]): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v as string;
+    else if (k === 'style') applyStyle(el, v as Partial<CSSStyleDeclaration>);
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2).toLowerCase(), v as EventListener);
+    else el.setAttribute(k, v === true ? '' : v as string);
+  }
+  for (const kid of (kids as any[]).flat(Infinity) as Exclude<Kid, Kid[]>[]) {
+    if (kid == null || kid === false) continue;
+    el.append((kid as Node).nodeType ? kid as Node : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+
+function applyStyle(el: HTMLElement, props: Partial<CSSStyleDeclaration>) {
+  if (typeof props !== 'object') throw new TypeError('h(): style must be an object; the CSP drops style attributes');
+  Object.assign(el.style, props);
+}
+
+// The stemma mark (tools/gen_icons.py): two masked layers, so it takes the theme ink and the
+// user's highlight color like the rest of the UI.
+export function logoMark(cls = '') {
+  return h('span', { class: `logo ${cls}`.trim(), 'aria-hidden': 'true' },
+    h('span', { class: 'logo-ink' }), h('span', { class: 'logo-sig' }));
+}
+
+export function clear(el: Element) {
+  while (el.firstChild) el.removeChild(el.firstChild);
+}
+
+export function fmtBytes(n: number) {
+  if (n < 1024) return `${n} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let v = n / 1024, i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return `${v.toFixed(v >= 100 ? 0 : 1)} ${units[i]}`;
+}
+
+export function fmtDate(ts: number) {
+  return new Date(ts * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+export function fmtDuration(sec: number) {
+  const s = Math.max(0, Math.round(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+export const shortId = (id: string) => id.slice(0, 8);
+
+// A "window": a ruled box with its title set into the top border, ┤ like this ├.
+// The box-drawing ticks are decoration, hidden from screen readers.
+export function windowBox(title: Kid, body: Kid, cls = '') {
+  return h('section', { class: `win ${cls}`.trim() },
+    h('div', { class: 'titlebar' },
+      h('span', { class: 'title' },
+        h('span', { class: 'tick', 'aria-hidden': 'true' }, '┤ '),
+        title,
+        h('span', { class: 'tick', 'aria-hidden': 'true' }, ' ├'))),
+    h('div', { class: 'win-body' }, body));
+}
+
+// A strip of ordered dither, for edges and empty space. `density` is one of 6 12 25 50 75 88.
+export function ditherBand(density = 25, cls = '') {
+  return h('div', { class: `dz d${density} dither-band ${cls}`.trim(), 'aria-hidden': 'true' });
+}

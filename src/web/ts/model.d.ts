@@ -1,0 +1,193 @@
+// The shapes of the server's JSON. Declarations only: this file compiles to nothing.
+
+export type Access = 'owner' | 'editor' | 'viewer';
+export type Role = 'admin' | 'member';
+
+export interface SignedIn { user: string; role: Role; csrf?: string; id?: number | string | null }
+
+export interface LineCopy { peer?: string | null; line?: string; local?: string; state: string }
+export interface ProjectLine { name: string; head?: string | null; remote?: LineCopy | null }
+export interface ForkOrigin { project?: string | null; snapshot: string }
+
+export interface Project {
+  name: string;
+  lines: ProjectLine[];
+  access: Access;
+  forked_from?: ForkOrigin | null;
+  cover?: string | null;
+  owners?: string[];
+  member_count?: number;
+}
+export interface ArchivedProject { name: string; access: Access; archived_at: number }
+
+export interface SnapshotSignature { state: string; peer?: string; fingerprint?: string }
+export interface Snapshot {
+  id: string;
+  message: string;
+  author: string;
+  timestamp: number;
+  parents: string[];
+  signature?: SnapshotSignature | null;
+}
+export interface ProjectLog { snapshots: Snapshot[] }
+
+export interface TreeEntry { path: string; size: number; file_hash: string; kind: string; executable?: boolean }
+export interface VersionTree { snapshot: string; entries: TreeEntry[]; dirs?: string[] }
+
+export interface AudioTags { title?: string; artist?: string; album?: string; track?: unknown; disc?: unknown }
+export interface AudioProbe {
+  codec?: string;
+  sample_rate?: number;
+  bits_per_sample?: number;
+  channels?: number;
+  bit_rate?: number;
+  tags?: AudioTags;
+}
+export interface Waveform { peaks: number[]; duration: number }
+
+export interface FileNote { id: string; text: string; author: string; at: number; mine?: boolean }
+export interface FileMetaData {
+  labels: Record<string, { color: string }>;
+  notes: Record<string, FileNote[]>;
+  favorites: string[];
+  colors: string[];
+  can_label: boolean;
+  is_owner: boolean;
+  max_note_chars: number;
+}
+
+export interface UploadSummary {
+  added: number;
+  modified: number;
+  removed: number;
+  unchanged: number;
+  skipped: number;
+  files: number;
+  can_commit: boolean;
+  stripped_root?: string | null;
+  examples: { added: string[]; modified: string[]; removed: string[] };
+  warnings: string[];
+  problems: string[];
+}
+
+export interface ProjectRef { name: string }
+export interface PeerActivity { kind: string; project: string; at: number }
+export interface Peer {
+  name: string;
+  fingerprint: string;
+  url?: string | null;
+  last_seen?: number | null;
+  activity: PeerActivity[];
+  may_read: ProjectRef[];
+  may_push: ProjectRef[];
+}
+export interface ThisNode { name: string; fingerprint: string; data_dir?: string }
+export interface NodesOverview { node: ThisNode; peers: Peer[]; projects: string[] }
+export interface PeerRemote { reachable: boolean; error?: string; may_fetch?: ProjectRef[]; may_push?: ProjectRef[] }
+
+export interface CheckedLine { line: string; change: string }
+export interface CheckedProject { project: string; new_project?: boolean; snapshots: number; est_bytes: number; lines: CheckedLine[] }
+export interface CheckResult { projects?: CheckedProject[]; room?: number | null }
+export interface FetchedProject { snapshots: number; bytes: number }
+export interface PushPreview { snapshots: unknown[]; chunks: number; est_bytes: number; room?: number | null }
+export interface NodeJob {
+  state: string;
+  error?: string;
+  result?: any;
+}
+
+export interface MergeSide { size: number }
+export interface MergeConflict { path: string; ours?: MergeSide | null; theirs?: MergeSide | null }
+export interface MergeChange { path: string; kind: 'added' | 'modified' | 'deleted' }
+export interface MergePreview { state: string; auto: MergeChange[]; conflicts: MergeConflict[]; base?: string | null }
+
+export interface ProjectMember { user: string; access: Access; pending?: boolean; creator?: boolean }
+
+export interface PurgePlan {
+  files_matched: number;
+  bytes_matched: number;
+  bytes_freed: number;
+  versions_containing: number;
+  versions_rewritten: number;
+  live_in_lines: string[];
+  held_by_other_projects: number;
+  held_by_mirror_lines: string[];
+}
+
+export interface StoreStatus {
+  bytes: number;
+  limit_bytes?: number | null;
+  drive_total_bytes?: number | null;
+  drive_free_bytes: number;
+  free_floor_bytes: number;
+  unreferenced_bytes: number;
+}
+export interface ProjectStorage { name: string; total_bytes: number; unique_bytes: number; shared_bytes: number }
+export interface StorageReport { projects: ProjectStorage[]; store?: StoreStatus | null }
+
+export interface AccountRow { name: string; role: Role; pending?: boolean; created_at: number }
+export interface PasskeyRow { id: string; name: string; created_at: number; last_used?: number | null }
+export interface DeviceToken { id: string; name: string; current?: boolean; last_used?: number | null; expires_at: number }
+
+// ---- this computer's folders (/api/local/*) ----
+
+export type ChangeKind = 'added' | 'modified' | 'deleted';
+export interface ChangedFile { path: string; kind: ChangeKind }
+export interface NodeVersion { message?: string; author: string; timestamp: number }
+export interface PlanConflict { path: string; kind: string }
+export interface PlanItem { path: string; op: string; size?: number | null }
+export interface FolderPlan { conflicts: PlanConflict[]; apply: PlanItem[]; mine_only: ChangedFile[] }
+export interface FolderStash { files: number; removed?: number; taken_at: number }
+export interface FolderDetail {
+  dir: string;
+  state: string;
+  project: string;
+  line: string;
+  server: string;
+  detail?: string;
+  base?: string | null;
+  mine: ChangedFile[];
+  theirs: NodeVersion[];
+  plan?: FolderPlan | null;
+  stash?: FolderStash | null;
+}
+export interface FolderSummary {
+  dir: string;
+  state: string;
+  project: string;
+  line: string;
+  mine: number;
+  behind: number;
+  detail?: string;
+  stash?: unknown;
+  last_synced_at?: number | null;
+}
+export interface LocalRemote { server: string; user: string; device: string; scope: string; error?: string }
+export interface NotFollowed { project: string; suggested_dir: string }
+export interface LocalOverview {
+  folders: FolderSummary[];
+  remotes: LocalRemote[];
+  not_following: NotFollowed[];
+  mode: string;
+  checked_at?: number | null;
+}
+export interface TransferProgress {
+  files_total: number;
+  files_done: number;
+  bytes_total: number;
+  bytes_done: number;
+  current?: string;
+  finished: string[];
+}
+export interface LocalJob { status: string; error?: string; progress: TransferProgress }
+export interface ActivityJob { job: string; project: string; folder: string; progress: TransferProgress }
+export interface ActivityBusy { project: string; folder: string }
+export interface LocalActivity { jobs: ActivityJob[]; busy: ActivityBusy[] }
+export interface CompareFile { path: string; status: 'same' | 'node_only' | 'local_only' | 'differs' }
+export interface FolderBrowse { path: string; parent?: string | null; home: string; dirs: string[] }
+export interface ApplyPlan { items: PlanItem[]; conflicts: PlanConflict[]; unresolved: string[] }
+export interface ApplyDone {
+  applied: { added: number; replaced: number; deleted: number; kept: number };
+  trash?: string | null;
+}
+export interface LocalNode { server: string; user: string; rank: number; reachable: boolean; in_use?: boolean }
