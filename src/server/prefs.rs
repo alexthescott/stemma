@@ -55,7 +55,7 @@ pub async fn get(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,
 ) -> ApiResult<Json<Value>> {
-    let p = state.with_repo(move |r| r.prefs(sess.user_id)).await?;
+    let p = state.with_read(move |r| r.prefs(sess.user_id)).await?;
     Ok(Json(prefs_json(&p)))
 }
 
@@ -85,7 +85,7 @@ pub async fn theme_js(State(state): State<AppState>, headers: HeaderMap) -> Resp
         Some(token) => {
             let hash = session::token_hash(&token);
             state
-                .with_repo(move |r| match r.session_user(&hash)? {
+                .with_read(move |r| match r.session_user(&hash)? {
                     Some((user_id, _, _)) => r.prefs(user_id),
                     None => Ok(Prefs::default()),
                 })

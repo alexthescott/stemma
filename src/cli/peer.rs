@@ -3,6 +3,7 @@
 use super::CliResult;
 use crate::client::host::{check_transport, parse_server_url};
 use crate::client::http::Http;
+use crate::peer::identity::SignFor;
 use crate::peer::identity::{fingerprint, NodeKey};
 use crate::peer::pull::{preview_pull, pull_project_within, HttpSource, Source};
 use crate::peer::push::{plan_push, push_with_plan, HttpSink};
@@ -339,7 +340,10 @@ fn pull_from(
     let (p, http, key) = connect(dd, repo, peer)?;
     let src = HttpSource {
         http: &http,
-        key: &key,
+        signer: SignFor {
+            key: &key,
+            to: &p.pubkey,
+        },
     };
     let mut reports = Vec::new();
     for (name, uid) in chosen_projects(&src, peer, project)? {
@@ -402,7 +406,10 @@ fn check_peer(
     let (p, http, key) = connect(dd, repo, peer)?;
     let src = HttpSource {
         http: &http,
-        key: &key,
+        signer: SignFor {
+            key: &key,
+            to: &p.pubkey,
+        },
     };
     let room = room_for_new_data(dd, repo)?;
     let mut out = Vec::new();
@@ -442,7 +449,10 @@ fn push_to(
     let uid = repo.project_uid(project)?;
     let sink = HttpSink {
         http: &http,
-        key: &key,
+        signer: SignFor {
+            key: &key,
+            to: &p.pubkey,
+        },
     };
     let plan = plan_push(repo, &sink, &uid, pid, lines)?;
     if dry_run {

@@ -76,7 +76,7 @@ pub async fn list(
 ) -> ApiResult<Json<Value>> {
     require_admin(&s)?;
     let (peers, projects) = state
-        .with_repo(|r| {
+        .with_read(|r| {
             let peers = r
                 .list_peers()?
                 .iter()
@@ -258,7 +258,7 @@ pub async fn remote(
     Path(peer): Path<String>,
 ) -> ApiResult<Json<Value>> {
     require_admin(&s)?;
-    let p = state.with_repo(move |r| r.peer_by_name(&peer)).await?;
+    let p = state.with_read(move |r| r.peer_by_name(&peer)).await?;
     let Some(url) = p.url.clone() else {
         return Ok(Json(json!({
             "reachable": false,
@@ -266,12 +266,22 @@ pub async fn remote(
         })));
     };
     let st = state.clone();
+    let to = p.pubkey.clone();
     let reply = tokio::task::spawn_blocking(move || -> Result<Value, String> {
         let server = crate::client::host::parse_server_url(&url).map_err(|e| e.to_string())?;
         crate::client::host::check_transport(&server, false).map_err(|e| e.to_string())?;
         let http = crate::client::http::Http::new(&server, None);
         let r = http
-            .signed("GET", "/api/peer/hello", None, st.node(), now())
+            .signed(
+                "GET",
+                "/api/peer/hello",
+                None,
+                &crate::peer::identity::SignFor {
+                    key: st.node(),
+                    to: &to,
+                },
+                now(),
+            )
             .map_err(|e| e.to_string())?;
         if !r.ok() {
             return Err(r.error_message());

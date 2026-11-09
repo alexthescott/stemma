@@ -189,7 +189,15 @@ fn validate_name(kind: &str, name: &str) -> Result<()> {
 
 impl Repo {
     pub fn open(dd: &DataDir) -> Result<Self> {
-        let conn = db::open(&dd.db_path())?;
+        Self::with_connection(dd, db::open(&dd.db_path())?)
+    }
+
+    /// A second handle on a store that is already open, which can only read.
+    pub fn open_reader(dd: &DataDir) -> Result<Self> {
+        Self::with_connection(dd, db::open_reader(&dd.db_path())?)
+    }
+
+    fn with_connection(dd: &DataDir, conn: Connection) -> Result<Self> {
         let blobs: Arc<dyn BlobStore> = Arc::new(
             LooseFileStore::new(dd.objects_dir(), dd.tmp_dir())
                 .map_err(StoreError::from)?

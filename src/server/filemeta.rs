@@ -31,7 +31,7 @@ pub async fn get(
     Path(project): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let (view, access) = state
-        .with_repo(move |r| {
+        .with_read(move |r| {
             let pid = r.require_incl_archived(&project, sess.user_id, sess.role, Access::Viewer)?;
             let access = if r.is_archived(pid)? {
                 Access::Viewer

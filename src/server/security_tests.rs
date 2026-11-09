@@ -21,6 +21,26 @@ async fn api_responses_are_never_cached() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::await_holding_lock,
+    reason = "holding the writer is what this tests"
+)]
+async fn pages_and_sign_ins_carry_on_while_the_writer_is_busy() {
+    let e = env();
+    let state = super::AppState::new(&e.dd, super::ServeOptions::default()).unwrap();
+    let app = super::router(state.clone());
+    let (tok, _) = login(&app).await;
+    // What a long purge does: holds the one writing connection throughout.
+    let _busy = state.0.repo.lock().unwrap();
+    for uri in ["/api/me", "/api/projects", "/theme.js"] {
+        let r = tokio::time::timeout(std::time::Duration::from_secs(5), get(&app, uri, &tok))
+            .await
+            .unwrap_or_else(|_| panic!("{uri} waited for the writer"));
+        assert_eq!(r.status, StatusCode::OK, "{uri}");
+    }
+}
+
+#[tokio::test]
 async fn csrf_tokens_are_bound_to_their_own_session() {
     let e = env();
     let (tok_a, csrf_a) = login(&e.app).await;

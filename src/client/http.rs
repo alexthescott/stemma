@@ -2,6 +2,9 @@
 
 use super::error::{ClientError, ClientResult};
 use super::host::ServerUrl;
+use crate::peer::identity::{
+    SignFor, SignedHeaders, HDR_BODY, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS,
+};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -191,30 +194,20 @@ impl Http {
         method: &str,
         target: &str,
         body: Option<&Value>,
-        key: &crate::peer::identity::NodeKey,
+        signer: &SignFor<'_>,
         now: u64,
     ) -> ClientResult<Reply> {
-        use crate::peer::identity::{HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS};
         let bytes = match body {
             Some(b) => serde_json::to_vec(b).map_err(|e| ClientError::Invalid(e.to_string()))?,
             None => Vec::new(),
         };
-        let h = key.sign_request(method, target, &bytes, now);
+        let h = signer
+            .key
+            .sign_request(method, target, &bytes, now, signer.to);
         let result = if method.eq_ignore_ascii_case("GET") {
-            self.agent
-                .get(self.url(target))
-                .header(HDR_NODE, &h.node)
-                .header(HDR_TS, h.ts.to_string())
-                .header(HDR_NONCE, &h.nonce)
-                .header(HDR_SIG, &h.sig)
-                .call()
+            with_signature(self.agent.get(self.url(target)), &h).call()
         } else {
-            self.agent
-                .post(self.url(target))
-                .header(HDR_NODE, &h.node)
-                .header(HDR_TS, h.ts.to_string())
-                .header(HDR_NONCE, &h.nonce)
-                .header(HDR_SIG, &h.sig)
+            with_signature(self.agent.post(self.url(target)), &h)
                 .content_type("application/json")
                 .send(&bytes[..])
         };
@@ -226,18 +219,13 @@ impl Http {
         &self,
         target: &str,
         bytes: &[u8],
-        key: &crate::peer::identity::NodeKey,
+        signer: &SignFor<'_>,
         now: u64,
     ) -> ClientResult<Reply> {
-        use crate::peer::identity::{HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS};
-        let h = key.sign_request("PUT", target, bytes, now);
-        let result = self
-            .agent
-            .put(self.url(target))
-            .header(HDR_NODE, &h.node)
-            .header(HDR_TS, h.ts.to_string())
-            .header(HDR_NONCE, &h.nonce)
-            .header(HDR_SIG, &h.sig)
+        let h = signer
+            .key
+            .sign_request("PUT", target, bytes, now, signer.to);
+        let result = with_signature(self.agent.put(self.url(target)), &h)
             .content_type("application/octet-stream")
             .send(bytes);
         finish(result, &self.base)
@@ -247,20 +235,13 @@ impl Http {
     pub fn signed_get_bytes(
         &self,
         target: &str,
-        key: &crate::peer::identity::NodeKey,
+        signer: &SignFor<'_>,
         now: u64,
         max: u64,
     ) -> ClientResult<Vec<u8>> {
-        use crate::peer::identity::{HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS};
         use std::io::Read;
-        let h = key.sign_request("GET", target, b"", now);
-        let mut resp = self
-            .agent
-            .get(self.url(target))
-            .header(HDR_NODE, &h.node)
-            .header(HDR_TS, h.ts.to_string())
-            .header(HDR_NONCE, &h.nonce)
-            .header(HDR_SIG, &h.sig)
+        let h = signer.key.sign_request("GET", target, b"", now, signer.to);
+        let mut resp = with_signature(self.agent.get(self.url(target)), &h)
             .call()
             .map_err(|e| ClientError::Unreachable(format!("cannot reach {}: {e}", self.base)))?;
         let status = resp.status().as_u16();
@@ -294,6 +275,14 @@ impl Http {
         }
         finish(req.send_json(body), &self.base)
     }
+}
+
+fn with_signature<B>(req: ureq::RequestBuilder<B>, h: &SignedHeaders) -> ureq::RequestBuilder<B> {
+    req.header(HDR_NODE, &h.node)
+        .header(HDR_TS, h.ts.to_string())
+        .header(HDR_NONCE, &h.nonce)
+        .header(HDR_BODY, &h.body)
+        .header(HDR_SIG, &h.sig)
 }
 
 fn finish(

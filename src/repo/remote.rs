@@ -133,6 +133,35 @@ impl Repo {
             .is_some())
     }
 
+    /// Every version that belongs to this project: made here, or in the history of one of its
+    /// lines (which covers what it inherited through a fork), with their file lists sorted.
+    pub fn project_history(&self, project: super::ProjectId) -> Result<(HashSet<Hash>, Vec<Hash>)> {
+        let mut st = self.conn.prepare(
+            "WITH RECURSIVE reach(id) AS (
+                 SELECT head_snapshot_id FROM lines
+                     WHERE project_id = ?1 AND head_snapshot_id IS NOT NULL
+                 UNION
+                 SELECT id FROM snapshots WHERE project_id = ?1
+                 UNION
+                 SELECT p.parent_id FROM snapshot_parents p JOIN reach ON p.snapshot_id = reach.id
+             )
+             SELECT s.id, s.manifest_id FROM reach JOIN snapshots s ON s.id = reach.id",
+        )?;
+        let rows = st.query_map(params![project], |r| {
+            Ok((super::hash_col(r.get(0)?)?, super::hash_col(r.get(1)?)?))
+        })?;
+        let mut snapshots = HashSet::new();
+        let mut manifests = Vec::new();
+        for row in rows {
+            let (id, manifest) = row?;
+            snapshots.insert(id);
+            manifests.push(manifest);
+        }
+        manifests.sort();
+        manifests.dedup();
+        Ok((snapshots, manifests))
+    }
+
     /// Snapshots reachable from this node's own line heads that are not already in the history
     /// of any snapshot in `have` (ids this node doesn't know are ignored).
     pub fn snapshots_since(&self, project: super::ProjectId, have: &[Hash]) -> Result<Vec<Hash>> {

@@ -117,7 +117,7 @@ impl AppState {
                 }
             }
         }
-        let inputs = self.with_repo(|r| r.storage_inputs()).await?;
+        let inputs = self.with_read(|r| r.storage_inputs()).await?;
         let blobs = self.0.blobs.clone();
         let report = tokio::task::spawn_blocking(move || storage::compute(&inputs, blobs.as_ref()))
             .await

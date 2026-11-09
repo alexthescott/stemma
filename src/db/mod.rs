@@ -390,6 +390,21 @@ pub fn open(path: &Path) -> Result<Connection, DbError> {
     Ok(conn)
 }
 
+/// A connection that can only read, for a database [`open`] has already set up. WAL lets it see
+/// the latest commit while a writer is busy.
+pub fn open_reader(path: &Path) -> Result<Connection, DbError> {
+    let conn = Connection::open(path)?;
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         PRAGMA busy_timeout = 5000;
+         PRAGMA cache_size = -8192;
+         PRAGMA temp_store = MEMORY;
+         PRAGMA mmap_size = 134217728;
+         PRAGMA query_only = ON;",
+    )?;
+    Ok(conn)
+}
+
 fn migrate(conn: &mut Connection) -> Result<(), DbError> {
     let current: usize = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
     if current > MIGRATIONS.len() {

@@ -296,11 +296,21 @@ pub async fn require_auth(
                 wait,
             ));
         }
-        let owner = if looks_like_api_token(&presented) {
+        let found = if looks_like_api_token(&presented) {
             let hash = token_hash(&presented);
-            state.with_repo(move |r| r.api_token_owner(&hash)).await?
+            state.with_read(move |r| r.api_token_lookup(&hash)).await?
         } else {
             None
+        };
+        let owner = match found {
+            Some((owner, stale)) => {
+                if stale {
+                    let id = owner.token_id;
+                    state.with_repo(move |r| r.touch_api_token(id)).await?;
+                }
+                Some(owner)
+            }
+            None => None,
         };
         let Some(owner) = owner else {
             state.limiter().record_failure(&key, Instant::now());
@@ -318,7 +328,7 @@ pub async fn require_auth(
 
     let token = cookie_token(req.headers()).ok_or_else(ApiError::unauthorized)?;
     let hash = token_hash(&token);
-    let found = state.with_repo(move |r| r.session_user(&hash)).await?;
+    let found = state.with_read(move |r| r.session_user(&hash)).await?;
     let (user_id, name, role) = found.ok_or_else(ApiError::unauthorized)?;
     let csrf = csrf_for(&token);
 

@@ -965,6 +965,19 @@ fn migration_hands_ownerless_projects_to_admins() {
 }
 
 #[test]
+fn a_reader_sees_commits_and_cannot_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let dd = DataDir::init(&dir.path().join("store")).unwrap();
+    let mut writer = Repo::open(&dd).unwrap();
+    let mut reader = Repo::open_reader(&dd).unwrap();
+    assert!(reader.projects().unwrap().is_empty());
+    writer.create_project("album").unwrap();
+    assert_eq!(reader.projects().unwrap().len(), 1);
+    assert!(reader.create_project("sneaky").is_err());
+    assert_eq!(writer.projects().unwrap().len(), 1);
+}
+
+#[test]
 fn projects_for_filters_by_access() {
     let (_d, mut r) = repo();
     let (olga, sam) = (member(&mut r, "olga"), member(&mut r, "sam"));

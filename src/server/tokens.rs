@@ -78,7 +78,7 @@ pub async fn list(
     Extension(sess): Extension<Session>,
 ) -> ApiResult<Json<Value>> {
     let rows = state
-        .with_repo(move |r| r.list_api_tokens(sess.user_id))
+        .with_read(move |r| r.list_api_tokens(sess.user_id))
         .await?;
     let tokens: Vec<Value> = rows
         .iter()

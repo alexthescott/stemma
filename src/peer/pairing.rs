@@ -1,6 +1,6 @@
 //! The joining side of pairing, shared by `stemma peer add` and the web UI's "Join a node".
 
-use super::identity::NodeKey;
+use super::identity::{NodeKey, SignFor, PAIRING_AUDIENCE};
 use crate::client::host::{check_transport, parse_server_url};
 use crate::client::http::Http;
 use crate::repo::{pairing_proof, pairing_secret};
@@ -48,7 +48,10 @@ pub fn join(
                 // push to us. Without it only this side can start a transfer.
                 "url": my_url,
             })),
-            key,
+            &SignFor {
+                key,
+                to: PAIRING_AUDIENCE,
+            },
             now(),
         )
         .map_err(|e| e.to_string())?;

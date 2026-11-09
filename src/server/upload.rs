@@ -597,7 +597,7 @@ pub async fn declare(
     let (project, line) = (up.project.clone(), up.line.clone());
     let files = body.files;
     let manifests = state
-        .with_repo(move |r| {
+        .with_read(move |r| {
             let pid = r.require(&project, uid, role, Access::Editor)?;
             known_manifests(r, pid, &line)
         })

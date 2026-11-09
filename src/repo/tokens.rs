@@ -75,8 +75,8 @@ impl Repo {
         Ok(self.conn.last_insert_rowid())
     }
 
-    /// The owner of a live token (unexpired, user set up), noting that it was just used.
-    pub fn api_token_owner(&mut self, token_hash: &str) -> Result<Option<TokenOwner>> {
+    /// The owner of a live token (unexpired, user set up), and whether its last use is due an update.
+    pub fn api_token_lookup(&self, token_hash: &str) -> Result<Option<(TokenOwner, bool)>> {
         let now = self.now();
         let row = self
             .conn
@@ -98,14 +98,30 @@ impl Repo {
                 },
             )
             .optional()?;
-        let Some((owner, last_used)) = row else {
+        Ok(row.map(|(owner, last_used)| {
+            let stale = last_used.is_none_or(|t| now.saturating_sub(t as u64) >= TOUCH_AFTER_SECS);
+            (owner, stale)
+        }))
+    }
+
+    /// Records that a token was just used.
+    pub fn touch_api_token(&mut self, token_id: i64) -> Result<()> {
+        let now = self.now();
+        self.conn.execute(
+            "UPDATE api_tokens SET last_used = ?1 WHERE id = ?2",
+            params![now as i64, token_id],
+        )?;
+        Ok(())
+    }
+
+    /// The token's owner, recording the use.
+    #[cfg(test)]
+    pub fn api_token_owner(&mut self, token_hash: &str) -> Result<Option<TokenOwner>> {
+        let Some((owner, stale)) = self.api_token_lookup(token_hash)? else {
             return Ok(None);
         };
-        if last_used.is_none_or(|t| now.saturating_sub(t as u64) >= TOUCH_AFTER_SECS) {
-            self.conn.execute(
-                "UPDATE api_tokens SET last_used = ?1 WHERE id = ?2",
-                params![now as i64, owner.token_id],
-            )?;
+        if stale {
+            self.touch_api_token(owner.token_id)?;
         }
         Ok(Some(owner))
     }

@@ -3,11 +3,11 @@
 use super::peer::pairing_mac;
 use super::tests::*;
 use crate::peer::identity::{
-    NodeKey, SignedHeaders, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS, MAX_SKEW_SECS,
+    NodeKey, SignedHeaders, HDR_BODY, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS, MAX_SKEW_SECS,
+    PAIRING_AUDIENCE,
 };
 use crate::repo::Repo;
 use axum::http::{Method, StatusCode};
-use axum::Router;
 use serde_json::{json, Value};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -26,17 +26,30 @@ fn with_headers(h: &SignedHeaders, json: Option<Value>) -> Req<'static> {
             (HDR_TS, h.ts.to_string()),
             (HDR_NONCE, h.nonce.clone()),
             (HDR_SIG, h.sig.clone()),
+            (HDR_BODY, h.body.clone()),
         ],
         ..Default::default()
     }
 }
 
+/// The public key of the node under test: who its signed requests are addressed to.
+fn to(env: &Env) -> String {
+    NodeKey::load_or_create(env.dd.root(), &env.dd.tmp_dir())
+        .unwrap()
+        .public_hex()
+}
+
 /// Signs and sends one request as `key`.
-async fn call(app: &Router, key: &NodeKey, method: &str, uri: &str, body: Option<Value>) -> Reply {
+async fn call(env: &Env, key: &NodeKey, method: &str, uri: &str, body: Option<Value>) -> Reply {
     let bytes = body.as_ref().map(|b| b.to_string()).unwrap_or_default();
-    let h = key.sign_request(method, uri, bytes.as_bytes(), now());
+    let audience = if uri == "/api/peer/pair" {
+        PAIRING_AUDIENCE.to_owned()
+    } else {
+        to(env)
+    };
+    let h = key.sign_request(method, uri, bytes.as_bytes(), now(), &audience);
     send(
-        app,
+        &env.app,
         method.parse::<Method>().unwrap(),
         uri,
         with_headers(&h, body),
@@ -60,8 +73,7 @@ fn world() -> World {
 }
 
 async fn pair(w: &World, key: &NodeKey, name: &str, code: &str) -> Reply {
-    call(
-        &w.env.app,
+    call(&w.env,
         key,
         "POST",
         "/api/peer/pair",
@@ -141,6 +153,7 @@ async fn pairing_needs_proof_of_the_new_nodes_key() {
         "/api/peer/pair",
         body.to_string().as_bytes(),
         now(),
+        PAIRING_AUDIENCE,
     );
     h.node = bob.public_hex();
     let r = send(
@@ -182,7 +195,7 @@ async fn paired(w: &World) -> NodeKey {
 async fn a_paired_node_sees_only_what_it_was_granted() {
     let w = world();
     let bob = paired(&w).await;
-    let r = call(&w.env.app, &bob, "GET", "/api/peer/hello", None).await;
+    let r = call(&w.env, &bob, "GET", "/api/peer/hello", None).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.json()["you"], "bob");
     assert_eq!(
@@ -195,7 +208,7 @@ async fn a_paired_node_sees_only_what_it_was_granted() {
         .unwrap()
         .allow_peer("bob", "album")
         .unwrap();
-    let r = call(&w.env.app, &bob, "GET", "/api/peer/hello", None).await;
+    let r = call(&w.env, &bob, "GET", "/api/peer/hello", None).await;
     let names: Vec<_> = r.json()["projects"]
         .as_array()
         .unwrap()
@@ -208,7 +221,7 @@ async fn a_paired_node_sees_only_what_it_was_granted() {
         .unwrap()
         .deny_peer("bob", "album")
         .unwrap();
-    let r = call(&w.env.app, &bob, "GET", "/api/peer/hello", None).await;
+    let r = call(&w.env, &bob, "GET", "/api/peer/hello", None).await;
     assert_eq!(r.json()["projects"], json!([]));
 }
 
@@ -222,7 +235,7 @@ async fn strangers_and_unsigned_requests_are_refused() {
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
     // A valid signature from a node we never paired with.
     let stranger = NodeKey::generate();
-    let r = call(&w.env.app, &stranger, "GET", "/api/peer/hello", None).await;
+    let r = call(&w.env, &stranger, "GET", "/api/peer/hello", None).await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     // Garbage in the headers.
     let r = send(
@@ -235,6 +248,7 @@ async fn strangers_and_unsigned_requests_are_refused() {
                 (HDR_TS, "1".into()),
                 (HDR_NONCE, "n".repeat(32)),
                 (HDR_SIG, "00".into()),
+                (HDR_BODY, "00".into()),
             ],
             ..Default::default()
         },
@@ -247,7 +261,7 @@ async fn strangers_and_unsigned_requests_are_refused() {
 async fn a_replayed_request_is_refused() {
     let w = world();
     let bob = paired(&w).await;
-    let h = bob.sign_request("GET", "/api/peer/hello", b"", now());
+    let h = bob.sign_request("GET", "/api/peer/hello", b"", now(), &to(&w.env));
     let first = send(
         &w.env.app,
         Method::GET,
@@ -271,7 +285,7 @@ async fn stale_and_future_requests_are_refused() {
     let w = world();
     let bob = paired(&w).await;
     for ts in [now() - MAX_SKEW_SECS - 10, now() + MAX_SKEW_SECS + 10] {
-        let h = bob.sign_request("GET", "/api/peer/hello", b"", ts);
+        let h = bob.sign_request("GET", "/api/peer/hello", b"", ts, &to(&w.env));
         let r = send(
             &w.env.app,
             Method::GET,
@@ -289,7 +303,7 @@ async fn a_signature_does_not_carry_to_another_path_or_key() {
     let w = world();
     let bob = paired(&w).await;
     // Signed for one query, sent with another.
-    let h = bob.sign_request("GET", "/api/peer/hello?x=1", b"", now());
+    let h = bob.sign_request("GET", "/api/peer/hello?x=1", b"", now(), &to(&w.env));
     let r = send(
         &w.env.app,
         Method::GET,
@@ -305,7 +319,7 @@ async fn a_signature_does_not_carry_to_another_path_or_key() {
         pair(&w, &carol, "carol", &code2).await.status,
         StatusCode::OK
     );
-    let mut h = bob.sign_request("GET", "/api/peer/hello", b"", now());
+    let mut h = bob.sign_request("GET", "/api/peer/hello", b"", now(), &to(&w.env));
     h.node = carol.public_hex();
     let r = send(
         &w.env.app,
@@ -322,14 +336,14 @@ async fn an_unpaired_node_loses_access_at_once() {
     let w = world();
     let bob = paired(&w).await;
     assert_eq!(
-        call(&w.env.app, &bob, "GET", "/api/peer/hello", None)
+        call(&w.env, &bob, "GET", "/api/peer/hello", None)
             .await
             .status,
         StatusCode::OK
     );
     Repo::open(&w.env.dd).unwrap().remove_peer("bob").unwrap();
     assert_eq!(
-        call(&w.env.app, &bob, "GET", "/api/peer/hello", None)
+        call(&w.env, &bob, "GET", "/api/peer/hello", None)
             .await
             .status,
         StatusCode::FORBIDDEN
@@ -342,7 +356,7 @@ async fn repeated_bad_peer_requests_are_rate_limited() {
     let stranger = NodeKey::generate();
     let mut last = StatusCode::OK;
     for _ in 0..30 {
-        last = call(&w.env.app, &stranger, "GET", "/api/peer/hello", None)
+        last = call(&w.env, &stranger, "GET", "/api/peer/hello", None)
             .await
             .status;
         if last == StatusCode::TOO_MANY_REQUESTS {
@@ -408,7 +422,7 @@ async fn shared() -> Shared {
 async fn refs_and_since_describe_only_shared_projects() {
     let s = shared().await;
     let r = call(
-        &s.env.app,
+        &s.env,
         &s.bob,
         "GET",
         &format!("/api/peer/projects/{}/refs", s.album_uid),
@@ -420,17 +434,10 @@ async fn refs_and_since_describe_only_shared_projects() {
     assert_eq!(r.json()["lines"][0]["head"], s.album_head);
 
     let uri = format!("/api/peer/projects/{}/since", s.album_uid);
-    let r = call(
-        &s.env.app,
-        &s.bob,
-        "POST",
-        &uri,
-        Some(json!({ "have": [] })),
-    )
-    .await;
+    let r = call(&s.env, &s.bob, "POST", &uri, Some(json!({ "have": [] }))).await;
     assert_eq!(r.json()["snapshots"], json!([s.album_head]));
     let r = call(
-        &s.env.app,
+        &s.env,
         &s.bob,
         "POST",
         &uri,
@@ -448,7 +455,7 @@ async fn refs_and_since_describe_only_shared_projects() {
         format!("/api/peer/projects/{secret_uid}/refs"),
         format!("/api/peer/projects/{}/refs", "0".repeat(32)),
     ] {
-        let r = call(&s.env.app, &s.bob, "GET", &uri, None).await;
+        let r = call(&s.env, &s.bob, "GET", &uri, None).await;
         assert_eq!(r.status, StatusCode::NOT_FOUND, "{uri}");
     }
 }
@@ -464,13 +471,13 @@ async fn objects_are_served_only_for_shared_snapshots() {
     };
     // The snapshot, its manifest and its chunk: all fine, and they hash to their ids.
     for id in [&s.album_head, &s.album_manifest, &s.album_chunk] {
-        let r = call(&s.env.app, &s.bob, "GET", &obj(id, &s.album_head), None).await;
+        let r = call(&s.env, &s.bob, "GET", &obj(id, &s.album_head), None).await;
         assert_eq!(r.status, StatusCode::OK, "{id}");
         assert_eq!(crate::model::Hash::of(&r.body).to_hex(), *id);
     }
     // A chunk of the other project, named through the shared one: not part of that manifest.
     let r = call(
-        &s.env.app,
+        &s.env,
         &s.bob,
         "GET",
         &obj(&s.secret_chunk, &s.album_head),
@@ -480,7 +487,7 @@ async fn objects_are_served_only_for_shared_snapshots() {
     assert_eq!(r.status, StatusCode::NOT_FOUND);
     // Naming the unshared project's snapshot as the reason doesn't help either.
     let r = call(
-        &s.env.app,
+        &s.env,
         &s.bob,
         "GET",
         &obj(&s.secret_chunk, &s.secret_head),
@@ -489,7 +496,7 @@ async fn objects_are_served_only_for_shared_snapshots() {
     .await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
     let r = call(
-        &s.env.app,
+        &s.env,
         &s.bob,
         "GET",
         &obj(&s.secret_head, &s.secret_head),
@@ -498,14 +505,7 @@ async fn objects_are_served_only_for_shared_snapshots() {
     .await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
     // Garbage ids are a bad request, not a crash.
-    let r = call(
-        &s.env.app,
-        &s.bob,
-        "GET",
-        &obj("nothex", &s.album_head),
-        None,
-    )
-    .await;
+    let r = call(&s.env, &s.bob, "GET", &obj("nothex", &s.album_head), None).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
 }
 
@@ -516,8 +516,8 @@ async fn objects_support_range_requests() {
         "/api/peer/projects/{}/objects/{}?in={}",
         s.album_uid, s.album_chunk, s.album_head
     );
-    let full = call(&s.env.app, &s.bob, "GET", &uri, None).await.body;
-    let h = s.bob.sign_request("GET", &uri, b"", now());
+    let full = call(&s.env, &s.bob, "GET", &uri, None).await.body;
+    let h = s.bob.sign_request("GET", &uri, b"", now(), &to(&s.env));
     let mut req = with_headers(&h, None);
     req.extra.push(("range", "bytes=10-19".to_owned()));
     let r = send(&s.env.app, Method::GET, &uri, req).await;
@@ -537,7 +537,7 @@ async fn revoking_a_grant_stops_object_access_at_once() {
         s.album_uid, s.album_chunk, s.album_head
     );
     assert_eq!(
-        call(&s.env.app, &s.bob, "GET", &uri, None).await.status,
+        call(&s.env, &s.bob, "GET", &uri, None).await.status,
         StatusCode::OK
     );
     Repo::open(&s.env.dd)
@@ -545,7 +545,7 @@ async fn revoking_a_grant_stops_object_access_at_once() {
         .deny_peer("bob", "album")
         .unwrap();
     assert_eq!(
-        call(&s.env.app, &s.bob, "GET", &uri, None).await.status,
+        call(&s.env, &s.bob, "GET", &uri, None).await.status,
         StatusCode::NOT_FOUND
     );
 }
@@ -703,7 +703,7 @@ async fn signatures_are_served_only_for_shared_snapshots() {
     let uri = |uid: &str| format!("/api/peer/projects/{uid}/signatures");
     let body = json!({ "snapshots": [s.album_head, s.secret_head] });
     let r = call(
-        &s.env.app,
+        &s.env,
         &s.bob,
         "POST",
         &uri(&s.album_uid),
@@ -728,11 +728,11 @@ async fn signatures_are_served_only_for_shared_snapshots() {
         .unwrap()
         .project_uid("secret")
         .unwrap();
-    let r = call(&s.env.app, &s.bob, "POST", &uri(&secret_uid), Some(body)).await;
+    let r = call(&s.env, &s.bob, "POST", &uri(&secret_uid), Some(body)).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
     let many: Vec<String> = (0..1001).map(|_| s.album_head.clone()).collect();
     let r = call(
-        &s.env.app,
+        &s.env,
         &s.bob,
         "POST",
         &uri(&s.album_uid),
@@ -813,7 +813,7 @@ async fn labels_and_notes_are_served_only_for_shared_projects_and_never_favorite
         file.unwrap()
     };
     let r = call(
-        &s.env.app,
+        &s.env,
         &s.bob,
         "GET",
         &format!("/api/peer/projects/{}/filemeta", s.album_uid),
@@ -834,7 +834,7 @@ async fn labels_and_notes_are_served_only_for_shared_projects_and_never_favorite
         .project_uid("secret")
         .unwrap();
     let r = call(
-        &s.env.app,
+        &s.env,
         &s.bob,
         "GET",
         &format!("/api/peer/projects/{secret_uid}/filemeta"),
@@ -855,7 +855,7 @@ async fn pushing_world() -> (World, NodeKey, String) {
 
 async fn put_obj(w: &World, key: &NodeKey, uid: &str, id: &str, kind: &str, data: &[u8]) -> Reply {
     let uri = format!("/api/peer/projects/{uid}/push/objects/{id}?kind={kind}");
-    let h = key.sign_request("PUT", &uri, data, now());
+    let h = key.sign_request("PUT", &uri, data, now(), &to(&w.env));
     send(
         &w.env.app,
         Method::PUT,
@@ -867,6 +867,7 @@ async fn put_obj(w: &World, key: &NodeKey, uid: &str, id: &str, kind: &str, data
                 (HDR_TS, h.ts.to_string()),
                 (HDR_NONCE, h.nonce.clone()),
                 (HDR_SIG, h.sig.clone()),
+                (HDR_BODY, h.body.clone()),
             ],
             ..Default::default()
         },
@@ -884,7 +885,7 @@ async fn push_endpoints_look_nonexistent_until_a_push_grant_is_given() {
         .unwrap();
     let have = format!("/api/peer/projects/{uid}/push/have");
     let r = call(
-        &w.env.app,
+        &w.env,
         &bob,
         "POST",
         &have,
@@ -899,7 +900,7 @@ async fn push_endpoints_look_nonexistent_until_a_push_grant_is_given() {
     );
     let fin = format!("/api/peer/projects/{uid}/push/finish");
     let r = call(
-        &w.env.app,
+        &w.env,
         &bob,
         "POST",
         &fin,
@@ -913,7 +914,7 @@ async fn push_endpoints_look_nonexistent_until_a_push_grant_is_given() {
         .allow_push("bob", "album")
         .unwrap();
     let r = call(
-        &w.env.app,
+        &w.env,
         &bob,
         "POST",
         &have,
@@ -923,7 +924,7 @@ async fn push_endpoints_look_nonexistent_until_a_push_grant_is_given() {
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.json()["chunks"], json!([id]), "the chunk is missing here");
     // hello tells the pusher what it may push.
-    let r = call(&w.env.app, &bob, "GET", "/api/peer/hello", None).await;
+    let r = call(&w.env, &bob, "GET", "/api/peer/hello", None).await;
     assert_eq!(r.json()["push"][0]["name"], "album");
 }
 
@@ -994,7 +995,7 @@ async fn pushes_past_the_storage_limit_are_refused_with_507() {
     // The pusher is told how much room is left, so it can refuse before sending.
     let have = format!("/api/peer/projects/{uid}/push/have");
     let r = call(
-        &w.env.app,
+        &w.env,
         &bob,
         "POST",
         &have,
@@ -1017,7 +1018,7 @@ async fn only_paired_nodes_may_send_large_bodies() {
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     let fin = format!("/api/peer/projects/{uid}/push/finish");
     let r = call(
-        &w.env.app,
+        &w.env,
         &stranger,
         "POST",
         &fin,
@@ -1025,4 +1026,88 @@ async fn only_paired_nodes_may_send_large_bodies() {
     )
     .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_request_signed_for_another_node_is_refused() {
+    let w = world();
+    let bob = paired(&w).await;
+    let other_node = NodeKey::generate().public_hex();
+    let h = bob.sign_request("GET", "/api/peer/hello", b"", now(), &other_node);
+    let r = send(
+        &w.env.app,
+        Method::GET,
+        "/api/peer/hello",
+        with_headers(&h, None),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_body_other_than_the_signed_one_is_refused() {
+    let w = world();
+    let bob = paired(&w).await;
+    let uri = "/api/peer/projects/none/since";
+    let signed = json!({ "have": [] });
+    let h = bob.sign_request(
+        "POST",
+        uri,
+        signed.to_string().as_bytes(),
+        now(),
+        &to(&w.env),
+    );
+    let r = send(
+        &w.env.app,
+        Method::POST,
+        uri,
+        with_headers(&h, Some(json!({ "have": ["changed"] }))),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}
+
+/// A push whose body never finishes arriving, signed by `signer` while claiming to be `claimed`.
+async fn answer_to_endless_body(w: &World, signer: &NodeKey, claimed: &str) -> StatusCode {
+    use tower::ServiceExt;
+    let id = "ab".repeat(32);
+    let uri = format!("/api/peer/projects/none/push/objects/{id}?kind=manifest");
+    let h = signer.sign_request("PUT", &uri, b"anything", now(), &to(&w.env));
+    let endless = tokio_stream::pending::<Result<axum::body::Bytes, std::io::Error>>();
+    let req = axum::http::Request::builder()
+        .method(Method::PUT)
+        .uri(&uri)
+        .header("host", "localhost")
+        .header(HDR_NODE, claimed)
+        .header(HDR_TS, h.ts.to_string())
+        .header(HDR_NONCE, &h.nonce)
+        .header(HDR_BODY, &h.body)
+        .header(HDR_SIG, &h.sig)
+        .body(axum::body::Body::from_stream(endless))
+        .unwrap();
+    let answered = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        w.env.app.clone().oneshot(req),
+    )
+    .await
+    .expect("the server waited for the body of a request it should have refused");
+    answered.unwrap().status()
+}
+
+#[tokio::test]
+async fn nobody_can_make_this_node_read_a_body_before_proving_who_they_are() {
+    let w = world();
+    let bob = paired(&w).await;
+    // Someone who knows Bob's public key, but cannot sign as him.
+    let forger = NodeKey::generate();
+    assert_eq!(
+        answer_to_endless_body(&w, &forger, &bob.public_hex()).await,
+        StatusCode::UNAUTHORIZED
+    );
+    // A well-signed stranger is turned away just as early.
+    let stranger = NodeKey::generate();
+    assert_eq!(
+        answer_to_endless_body(&w, &stranger, &stranger.public_hex()).await,
+        StatusCode::FORBIDDEN
+    );
 }

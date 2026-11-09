@@ -61,7 +61,7 @@ pub async fn list_users(
     Extension(s): Extension<Session>,
 ) -> ApiResult<Json<Value>> {
     require_admin(&s)?;
-    let users = state.with_repo(|r| r.list_users()).await?;
+    let users = state.with_read(|r| r.list_users()).await?;
     Ok(Json(json!({
         "users": users.iter().map(|u| json!({
             "name": u.name, "role": u.role.as_str(), "pending": u.pending, "created_at": u.created_at,
@@ -201,7 +201,7 @@ pub async fn invite_info(
     Path(token): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let hash = session::token_hash(&token);
-    let user = state.with_repo(move |r| r.invite_user(&hash)).await?;
+    let user = state.with_read(move |r| r.invite_user(&hash)).await?;
     match user {
         Some(user) => Ok(Json(json!({ "user": user }))),
         None => Err(ApiError::not_found(

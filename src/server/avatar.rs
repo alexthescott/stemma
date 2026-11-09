@@ -49,7 +49,7 @@ pub async fn get_for_user(
     Path(user): Path<i64>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    let Some((png, version)) = state.with_repo(move |r| r.avatar(user)).await? else {
+    let Some((png, version)) = state.with_read(move |r| r.avatar(user)).await? else {
         return Err(ApiError::not_found("no picture"));
     };
     let etag = format!("avatar-{version}");

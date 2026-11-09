@@ -417,7 +417,7 @@ pub fn preview_pull(
 /// Talks to a paired node over HTTP with signed requests.
 pub struct HttpSource<'a> {
     pub http: &'a crate::client::http::Http,
-    pub key: &'a super::identity::NodeKey,
+    pub signer: super::identity::SignFor<'a>,
 }
 
 fn now() -> u64 {
@@ -438,7 +438,7 @@ impl Source for HttpSource<'_> {
     fn projects(&self) -> Result<Vec<(String, String)>, String> {
         let b = ok_json(
             self.http
-                .signed("GET", "/api/peer/hello", None, self.key, now())?,
+                .signed("GET", "/api/peer/hello", None, &self.signer, now())?,
         )?;
         Ok(b["projects"]
             .as_array()
@@ -460,7 +460,7 @@ impl Source for HttpSource<'_> {
             "GET",
             &format!("/api/peer/projects/{uid}/refs"),
             None,
-            self.key,
+            &self.signer,
             now(),
         )?)?;
         b["lines"]
@@ -489,7 +489,7 @@ impl Source for HttpSource<'_> {
             "POST",
             &format!("/api/peer/projects/{uid}/since"),
             Some(&body),
-            self.key,
+            &self.signer,
             now(),
         )?)?;
         b["snapshots"]
@@ -512,7 +512,7 @@ impl Source for HttpSource<'_> {
             "POST",
             &format!("/api/peer/projects/{uid}/signatures"),
             Some(&body),
-            self.key,
+            &self.signer,
             now(),
         )?)?;
         b["signatures"]
@@ -536,7 +536,7 @@ impl Source for HttpSource<'_> {
             "GET",
             &format!("/api/peer/projects/{uid}/filemeta"),
             None,
-            self.key,
+            &self.signer,
             now(),
         )?;
         if r.status == 404 {
@@ -551,7 +551,7 @@ impl Source for HttpSource<'_> {
         self.http
             .signed_get_bytes(
                 &format!("/api/peer/projects/{uid}/objects/{id}?in={snapshot}"),
-                self.key,
+                &self.signer,
                 now(),
                 max,
             )

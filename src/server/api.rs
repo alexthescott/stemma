@@ -34,7 +34,7 @@ pub async fn list_projects(
     Extension(sess): Extension<Session>,
 ) -> ApiResult<Json<Value>> {
     let out = state
-        .with_repo(move |r| {
+        .with_read(move |r| {
             let projects = r.projects_for(sess.user_id, sess.role)?;
             // Names of projects you can't see are never revealed, even as a fork origin.
             let names: HashMap<_, _> = projects
@@ -248,7 +248,7 @@ pub async fn snapshot_alias(
         q.id.parse()
             .map_err(|_| ApiError::bad_request("id must be a full snapshot id"))?;
     let now = state
-        .with_repo(move |r| {
+        .with_read(move |r| {
             r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
             r.resolve_alias(id)
         })
@@ -330,7 +330,7 @@ pub async fn get_cover(
     headers: HeaderMap,
 ) -> ApiResult<Response> {
     let found = state
-        .with_repo(move |r| {
+        .with_read(move |r| {
             let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
             r.cover(pid)
         })
@@ -375,7 +375,7 @@ pub async fn list_archived(
     Extension(sess): Extension<Session>,
 ) -> ApiResult<Json<Value>> {
     let out = state
-        .with_repo(move |r| {
+        .with_read(move |r| {
             Ok(r.archived_projects_for(sess.user_id, sess.role)?
                 .into_iter()
                 .map(|a| {
@@ -397,7 +397,7 @@ pub async fn project_detail(
     Path(project): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let detail = state
-        .with_repo(move |r| {
+        .with_read(move |r| {
             let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
             let access = r.access(pid, sess.user_id, sess.role)?;
             let names: HashMap<_, _> = r
@@ -458,7 +458,7 @@ pub async fn log(
     let line = q.line.unwrap_or_else(|| DEFAULT_REF.to_owned());
     let all = q.all.is_some();
     let snapshots = state
-        .with_repo(move |r| {
+        .with_read(move |r| {
             let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
             let log = if all {
                 r.project_log(pid)?
@@ -827,7 +827,7 @@ pub async fn preview(
         return Ok(files::not_modified(&preview_etag));
     }
     let mut recorded = state
-        .with_repo({
+        .with_read({
             let kind = kind.clone();
             move |r| r.preview_get(&content, &kind)
         })
@@ -894,7 +894,7 @@ pub async fn preview(
 /// Everyone's name, so owners can pick who to share with. (A small trusted group;
 /// this is not meant for large or public deployments.)
 pub async fn people(State(state): State<AppState>) -> ApiResult<Json<Value>> {
-    let users = state.with_repo(|r| r.list_users()).await?;
+    let users = state.with_read(|r| r.list_users()).await?;
     Ok(Json(
         json!({ "people": users.iter().map(|u| &u.name).collect::<Vec<_>>() }),
     ))
@@ -906,7 +906,7 @@ pub async fn members(
     Path(project): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let list = state
-        .with_repo(move |r| {
+        .with_read(move |r| {
             let pid = r.require(&project, sess.user_id, sess.role, Access::Owner)?;
             r.members(pid)
         })
@@ -927,7 +927,7 @@ pub async fn access_summary(
     Path(project): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let (you, list) = state
-        .with_repo(move |r| {
+        .with_read(move |r| {
             let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
             Ok((r.access(pid, sess.user_id, sess.role)?, r.members(pid)?))
         })
@@ -1024,7 +1024,7 @@ pub async fn merge_preview(
 ) -> ApiResult<Json<Value>> {
     use crate::repo::{AutoKind, MergeState};
     let pv = state
-        .with_repo(move |r| {
+        .with_read(move |r| {
             let pid = require_merge_into(r, &sess, &project, &q.into)?;
             r.merge_preview(pid, &q.into, &q.from)
         })

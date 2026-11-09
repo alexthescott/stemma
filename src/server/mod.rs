@@ -36,7 +36,7 @@ use serde::Deserialize;
 use serde_json::json;
 use session::{ClientIp, RateLimiter, Session};
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Instant;
 
 #[derive(Clone, Debug, Default)]
@@ -64,7 +64,10 @@ pub struct ServeOptions {
 pub struct AppState(Arc<Inner>);
 
 struct Inner {
+    /// The one connection that writes. A long purge holds this for as long as it runs.
     repo: Arc<Mutex<Repo>>,
+    /// Connections for reading, so sign-ins and listings carry on during a long write.
+    readers: ReadPool,
     blobs: Arc<dyn BlobStore>,
     previews: PreviewService,
     limiter: Mutex<RateLimiter>,
@@ -93,10 +96,67 @@ struct Inner {
     peer_sync: Mutex<std::collections::HashMap<String, peer::SyncRun>>,
     /// Chunk ids of the few snapshots peers are currently pulling (see `peer::object`).
     peer_chunks: Mutex<Vec<(Hash, Arc<std::collections::HashSet<Hash>>)>>,
+    /// Objects each peer has actually sent for a project, for the push they are making.
+    push_received: peer::ReceivedSets,
+    /// What the projects being pushed to already hold, by a fingerprint of their file lists.
+    push_known: Mutex<Vec<(blake3::Hash, Arc<std::collections::HashSet<Hash>>)>>,
     /// The passkey relying party (fixed at startup from config, or a localhost dev fallback).
     webauthn: Arc<::webauthn_rs::Webauthn>,
     /// In-flight passkey ceremonies (registration + login challenges), by opaque state id.
     ceremonies: Mutex<webauthn::Ceremonies>,
+}
+
+/// How many reads can run at once. More would only queue on the same disk.
+const READ_CONNECTIONS: usize = 4;
+
+/// Read-only database connections, lent out one at a time.
+struct ReadPool {
+    idle: Mutex<Vec<Repo>>,
+    returned: Condvar,
+}
+
+impl ReadPool {
+    fn open(dd: &DataDir) -> Result<Self, RepoError> {
+        let idle = (0..READ_CONNECTIONS)
+            .map(|_| Repo::open_reader(dd))
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            idle: Mutex::new(idle),
+            returned: Condvar::new(),
+        })
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&Repo) -> T) -> T {
+        let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+        let repo = loop {
+            match idle.pop() {
+                Some(repo) => break repo,
+                None => idle = self.returned.wait(idle).unwrap_or_else(|e| e.into_inner()),
+            }
+        };
+        drop(idle);
+        let lent = Lent {
+            pool: self,
+            repo: Some(repo),
+        };
+        f(lent.repo.as_ref().expect("held until dropped"))
+    }
+}
+
+/// Puts a connection back when the work is done, even if the work panics.
+struct Lent<'a> {
+    pool: &'a ReadPool,
+    repo: Option<Repo>,
+}
+
+impl Drop for Lent<'_> {
+    fn drop(&mut self) {
+        if let Some(repo) = self.repo.take() {
+            let mut idle = self.pool.idle.lock().unwrap_or_else(|e| e.into_inner());
+            idle.push(repo);
+            self.pool.returned.notify_one();
+        }
+    }
 }
 
 /// How long a chunk size is trusted. A chunk's bytes never change, but it can disappear (an
@@ -137,6 +197,8 @@ impl AppState {
     pub fn new(dd: &DataDir, opts: ServeOptions) -> Result<Self, RepoError> {
         upload::clean_stale_temp_files(&dd.tmp_dir());
         let repo = Arc::new(Mutex::new(Repo::open(dd)?));
+        // After the writer: opening it is what migrates the database.
+        let readers = ReadPool::open(dd)?;
         let blobs: Arc<dyn BlobStore> = Arc::new(
             LooseFileStore::new(dd.objects_dir(), dd.tmp_dir())
                 .map_err(crate::store::StoreError::from)?
@@ -157,6 +219,7 @@ impl AppState {
         }
         Ok(Self(Arc::new(Inner {
             repo,
+            readers,
             blobs,
             previews,
             limiter: Mutex::new(RateLimiter::default()),
@@ -176,6 +239,8 @@ impl AppState {
             data_root: dd.root().to_owned(),
             peer_sync: Mutex::new(std::collections::HashMap::new()),
             peer_chunks: Mutex::new(Vec::new()),
+            push_received: peer::ReceivedSets::default(),
+            push_known: Mutex::new(Vec::new()),
             webauthn: Arc::new(webauthn),
             ceremonies: Mutex::new(webauthn::Ceremonies::default()),
         })))
@@ -197,6 +262,19 @@ impl AppState {
         .map_err(ApiError::from)
     }
 
+    /// Runs a read-only closure on a blocking thread, without waiting for the writer.
+    pub async fn with_read<T, F>(&self, f: F) -> ApiResult<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Repo) -> Result<T, RepoError> + Send + 'static,
+    {
+        let inner = self.0.clone();
+        tokio::task::spawn_blocking(move || inner.readers.with(f))
+            .await
+            .map_err(ApiError::internal)?
+            .map_err(ApiError::from)
+    }
+
     /// Resolves `reference` (line or snapshot id) in `project` and returns its manifest.
     pub async fn resolve_manifest(
         &self,
@@ -208,7 +286,7 @@ impl AppState {
         // Only the DB lookups hold the repo lock; reading and decoding the manifest
         // from disk (slow on a USB drive, and on a cache miss) happens after it is released.
         let (snap, found) = self
-            .with_repo({
+            .with_read({
                 let inner = inner.clone();
                 move |r| {
                     let pid = r.require(&project, who.user_id, who.role, Access::Viewer)?;
@@ -301,7 +379,7 @@ impl AppState {
 
 /// Liveness probe for containers and uptime checks. Public, and says nothing but ok/not ok.
 async fn healthz(State(state): State<AppState>) -> Response {
-    match state.with_repo(|r| r.user_count()).await {
+    match state.with_read(|r| r.user_count()).await {
         Ok(_) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
         Err(_) => (
             StatusCode::SERVICE_UNAVAILABLE,

@@ -41,8 +41,8 @@ tampering but not eavesdropping. Nothing is encrypted by Stemma itself.
 
 ## Requests
 
-Every peer request carries four headers: the sender's public key, a timestamp, a random nonce
-and a signature over `method, path+query, timestamp, nonce, hash(body)`. The receiver checks the
+Every peer request carries five headers: the sender's public key, a timestamp, a random nonce,
+a body hash, and a signature over `method, path+query, timestamp, nonce, body hash, the receiver's public key`. The signature is checked before the body is read, and the body against the signed hash afterwards. Naming the receiver means a request signed for one node is worthless at another (pairing, where the keys are not known yet, names `pairing` instead). Both nodes must run a version with this format. The receiver checks the
 signature, that the time is within 5 minutes of its clock, that the key is a paired peer, and
 that this nonce was never used by that peer (recorded for as long as its timestamp would still
 be accepted). Failures are rate-limited per address and the replies reveal no more than needed.

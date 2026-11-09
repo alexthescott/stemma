@@ -13,8 +13,10 @@ use super::AppState;
 use crate::client::now_secs as now;
 use crate::model::{Hash, Manifest};
 use crate::peer::identity::{
-    self, IdentityError, SignedHeaders, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS,
+    self, IdentityError, SignedHeaders, HDR_BODY, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS,
+    PAIRING_AUDIENCE,
 };
+use crate::peer::push;
 use crate::repo::Peer;
 use crate::repo::{ProjectId, RepoError};
 use axum::body::Body;
@@ -27,9 +29,9 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashSet;
-use std::sync::Arc;
-use std::time::Instant;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Peer control messages are small; anything bigger is refused before it is read.
 const MAX_BODY: usize = 1024 * 1024;
@@ -88,6 +90,7 @@ fn signed_headers(h: &HeaderMap) -> Option<SignedHeaders> {
         ts: header(h, HDR_TS)?.parse().ok()?,
         nonce: header(h, HDR_NONCE)?.to_owned(),
         sig: header(h, HDR_SIG)?.to_owned(),
+        body: header(h, HDR_BODY)?.to_owned(),
     })
 }
 
@@ -109,13 +112,15 @@ fn client_ip(req: &Request) -> String {
         .map_or_else(|| "unknown".to_owned(), |c| c.0.clone())
 }
 
-/// Reads the body (bounded) and checks the signature on the request as received.
-async fn open_signed(
-    req: Request,
+/// Checks the signature in the headers, for a request addressed to `audience`. The body's hash is
+/// part of what is signed, so this needs none of the body: nobody can make this node read a
+/// large body without first proving who they are.
+fn check_signed(
+    parts: &axum::http::request::Parts,
     ip: &str,
     state: &AppState,
-    max_body: usize,
-) -> Result<(axum::http::request::Parts, axum::body::Bytes, SignedHeaders), ApiError> {
+    audience: &str,
+) -> Result<SignedHeaders, ApiError> {
     let key = format!("peer:{ip}");
     if let Err(wait) = state.limiter().check(&key, Instant::now()) {
         return Err(ApiError::too_many(
@@ -123,47 +128,44 @@ async fn open_signed(
             wait,
         ));
     }
-    let (parts, body) = req.into_parts();
     let fail = |e: ApiError| {
         state.limiter().record_failure(&key, Instant::now());
         e
     };
-    // A large body is only read for a node we are already paired with, so a stranger can't make
-    // this node buffer hundreds of megabytes just by asking.
-    if max_body > MAX_BODY {
-        let known = match header(&parts.headers, HDR_NODE) {
-            Some(node) => {
-                let node = node.to_owned();
-                state
-                    .with_repo(move |r| Ok(r.peer_by_key(&node)?.is_some()))
-                    .await
-                    .unwrap_or(false)
-            }
-            None => false,
-        };
-        if !known {
-            return Err(fail(ApiError::new(
-                StatusCode::FORBIDDEN,
-                "this node is not paired with us",
-            )));
-        }
-    }
-    let body = axum::body::to_bytes(body, max_body)
-        .await
-        .map_err(|_| ApiError::bad_request("peer request body too large"))?;
     let h = signed_headers(&parts.headers).ok_or_else(|| {
         fail(ApiError::new(
             StatusCode::UNAUTHORIZED,
-            "peer signature required",
+            "peer signature required (the other node may need updating to this version)",
         ))
     })?;
     let target = parts
         .uri
         .path_and_query()
         .map_or_else(|| parts.uri.path().to_owned(), |p| p.as_str().to_owned());
-    identity::verify_request(&h, parts.method.as_str(), &target, &body, now())
+    identity::verify_request(&h, parts.method.as_str(), &target, audience, now())
         .map_err(|e| fail(refuse(&e)))?;
-    Ok((parts, body, h))
+    Ok(h)
+}
+
+/// Reads the body of a request whose signature has passed, up to `max` bytes, and checks it is
+/// the body that was signed.
+async fn read_signed_body(
+    body: Body,
+    h: &SignedHeaders,
+    ip: &str,
+    state: &AppState,
+    max: usize,
+) -> Result<axum::body::Bytes, ApiError> {
+    let bytes = axum::body::to_bytes(body, max)
+        .await
+        .map_err(|_| ApiError::bad_request("peer request body too large"))?;
+    if !identity::body_matches(h, &bytes) {
+        state
+            .limiter()
+            .record_failure(&format!("peer:{ip}"), Instant::now());
+        return Err(refuse(&IdentityError::BadSignature));
+    }
+    Ok(bytes)
 }
 
 /// Lets only paired nodes through, and each signed request only once.
@@ -174,7 +176,9 @@ pub async fn require_peer(
 ) -> Result<Response, ApiError> {
     let ip = client_ip(&req);
     let limit = body_limit(req.method().as_str(), req.uri().path(), req.uri().query());
-    let (parts, body, h) = open_signed(req, &ip, &state, limit).await?;
+    let (parts, body) = req.into_parts();
+    let me = state.node().public_hex();
+    let h = check_signed(&parts, &ip, &state, &me)?;
     let node = h.node.clone();
     let nonce = h.nonce.clone();
     let ts = h.ts;
@@ -205,6 +209,7 @@ pub async fn require_peer(
             ));
         }
     };
+    let body = read_signed_body(body, &h, &ip, &state, limit).await?;
     let mut req = Request::from_parts(parts, Body::from(body));
     req.extensions_mut().insert(PeerIdentity(peer));
     Ok(next.run(req).await)
@@ -237,7 +242,9 @@ async fn pair(
     Extension(ip): Extension<ClientIp>,
     req: Request,
 ) -> ApiResult<Json<Value>> {
-    let (_parts, body, h) = open_signed(req, &ip.0, &state, MAX_BODY).await?;
+    let (parts, body) = req.into_parts();
+    let h = check_signed(&parts, &ip.0, &state, PAIRING_AUDIENCE)?;
+    let body = read_signed_body(body, &h, &ip.0, &state, MAX_BODY).await?;
     let body: PairBody =
         serde_json::from_slice(&body).map_err(|_| ApiError::bad_request("bad pairing request"))?;
     if let Some(u) = body.url.as_deref() {
@@ -273,7 +280,7 @@ async fn hello(
 ) -> ApiResult<Json<Value>> {
     let id = peer.id;
     let (projects, push) = state
-        .with_repo(move |r| Ok((r.peer_projects(id)?, r.peer_push_projects(id)?)))
+        .with_read(move |r| Ok((r.peer_projects(id)?, r.peer_push_projects(id)?)))
         .await?;
     let listing = |v: Vec<(String, String)>| {
         v.into_iter()
@@ -295,7 +302,7 @@ async fn hello(
 async fn granted(state: &AppState, peer: &Peer, uid: String) -> ApiResult<ProjectId> {
     let id = peer.id;
     state
-        .with_repo(move |r| r.peer_project(id, &uid))
+        .with_read(move |r| r.peer_project(id, &uid))
         .await?
         .ok_or_else(|| ApiError::not_found("no such project"))
 }
@@ -312,7 +319,7 @@ async fn refs(
     Path(uid): Path<String>,
 ) -> ApiResult<Json<Value>> {
     let pid = granted(&state, &peer, uid).await?;
-    let lines = state.with_repo(move |r| r.local_refs(pid)).await?;
+    let lines = state.with_read(move |r| r.local_refs(pid)).await?;
     Ok(Json(json!({
         "lines": lines.into_iter().map(|(name, head)| json!({
             "name": name,
@@ -344,7 +351,7 @@ async fn since(
         .map(|h| parse_hash(h))
         .collect::<ApiResult<Vec<_>>>()?;
     let ids = state
-        .with_repo(move |r| r.snapshots_since(pid, &have))
+        .with_read(move |r| r.snapshots_since(pid, &have))
         .await?;
     Ok(Json(json!({
         "snapshots": ids.iter().map(|h| h.to_hex()).collect::<Vec<_>>(),
@@ -360,7 +367,7 @@ async fn file_meta(
 ) -> ApiResult<Json<crate::repo::MetaSet>> {
     let pid = granted(&state, &peer, uid).await?;
     Ok(Json(
-        state.with_repo(move |r| r.file_meta_export(pid)).await?,
+        state.with_read(move |r| r.file_meta_export(pid)).await?,
     ))
 }
 
@@ -386,7 +393,7 @@ async fn signatures(
         .map(|h| parse_hash(h))
         .collect::<ApiResult<Vec<_>>>()?;
     let out = state
-        .with_repo(move |r| {
+        .with_read(move |r| {
             let mut out = Vec::new();
             for id in ids {
                 if !r.snapshot_in_project(pid, &id)? {
@@ -423,7 +430,7 @@ async fn chunk_set(state: &AppState, snapshot: Hash) -> ApiResult<Arc<HashSet<Ha
         }
     }
     let manifest_id = state
-        .with_repo(move |r| Ok(r.snapshot(&snapshot)?.snapshot.manifest_id))
+        .with_read(move |r| Ok(r.snapshot(&snapshot)?.snapshot.manifest_id))
         .await?;
     // A file list can be hundreds of megabytes; reading it must not hold up the database.
     let store = state.0.blobs.clone();
@@ -464,7 +471,7 @@ async fn object(
     let pid = granted(&state, &peer, uid).await?;
     let (hash, snap) = (parse_hash(&hash)?, parse_hash(&q.snapshot)?);
     let (in_project, manifest_id) = state
-        .with_repo(move |r| {
+        .with_read(move |r| {
             if !r.snapshot_in_project(pid, &snap)? {
                 return Ok((false, None));
             }
@@ -529,33 +536,104 @@ async fn object(
 async fn push_granted(state: &AppState, peer: &Peer, uid: String) -> ApiResult<ProjectId> {
     let id = peer.id;
     state
-        .with_repo(move |r| r.peer_push_project(id, &uid))
+        .with_read(move |r| r.peer_push_project(id, &uid))
         .await?
         .ok_or_else(|| ApiError::not_found("no such project"))
+}
+
+/// What each peer has really sent, by project, for the push it is making.
+pub type ReceivedSets = Mutex<ReceivedByPeer>;
+type ReceivedByPeer = HashMap<(i64, ProjectId), (Arc<HashSet<Hash>>, Instant)>;
+
+/// A push left unfinished for this long has to send its objects again.
+const RECEIVED_TTL: Duration = Duration::from_secs(24 * 3600);
+/// How many projects' contents are kept for pushes in progress.
+const PUSH_KNOWN_CACHED: usize = 2;
+
+impl AppState {
+    fn received_sets(&self) -> std::sync::MutexGuard<'_, ReceivedByPeer> {
+        self.0
+            .push_received
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn note_received(&self, peer: i64, pid: ProjectId, id: Hash) {
+        let mut sets = self.received_sets();
+        sets.retain(|_, (_, at)| at.elapsed() < RECEIVED_TTL);
+        let (set, at) = sets
+            .entry((peer, pid))
+            .or_insert_with(|| (Arc::default(), Instant::now()));
+        Arc::make_mut(set).insert(id);
+        *at = Instant::now();
+    }
+
+    fn received_by(&self, peer: i64, pid: ProjectId) -> Arc<HashSet<Hash>> {
+        self.received_sets()
+            .get(&(peer, pid))
+            .map_or_else(Arc::default, |(set, _)| Arc::clone(set))
+    }
+
+    fn forget_received(&self, peer: i64, pid: ProjectId) {
+        self.received_sets().remove(&(peer, pid));
+    }
+
+    /// The versions of a project and the objects they name. Reading every file list is slow, so
+    /// the objects are kept for the batches of a push, under a fingerprint of those lists.
+    async fn project_holdings(
+        &self,
+        pid: ProjectId,
+    ) -> ApiResult<(HashSet<Hash>, Arc<HashSet<Hash>>)> {
+        let (snapshots, manifests) = self.with_read(move |r| r.project_history(pid)).await?;
+        let mut fingerprint = blake3::Hasher::new();
+        for m in &manifests {
+            fingerprint.update(m.to_hex().as_bytes());
+        }
+        let fingerprint = fingerprint.finalize();
+        let lock = || self.0.push_known.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, objects)) = lock().iter().find(|(f, _)| *f == fingerprint) {
+            return Ok((snapshots, Arc::clone(objects)));
+        }
+        let store = self.0.blobs.clone();
+        let objects = Arc::new(
+            tokio::task::spawn_blocking(move || push::objects_of(&*store, &manifests))
+                .await
+                .map_err(ApiError::internal)?,
+        );
+        let mut cache = lock();
+        if cache.len() >= PUSH_KNOWN_CACHED {
+            cache.remove(0);
+        }
+        cache.push((fingerprint, Arc::clone(&objects)));
+        Ok((snapshots, objects))
+    }
 }
 
 async fn push_have(
     State(state): State<AppState>,
     Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
     Path(uid): Path<String>,
-    Json(req): Json<crate::peer::push::HaveRequest>,
+    Json(req): Json<push::HaveRequest>,
 ) -> ApiResult<Json<Value>> {
-    push_granted(&state, &peer, uid).await?;
-    let (snapshots, chunks) = crate::peer::push::parse_have(&req).map_err(ApiError::bad_request)?;
-    let snapshots = state
-        .with_repo(move |r| {
-            crate::peer::push::snapshots_missing(r, &snapshots).map_err(RepoError::Invalid)
-        })
-        .await?;
+    let pid = push_granted(&state, &peer, uid).await?;
+    let (snapshots, chunks) = push::parse_have(&req).map_err(ApiError::bad_request)?;
+    let (known, objects) = state.project_holdings(pid).await?;
+    let received = state.received_by(peer.id, pid);
     let store = state.0.blobs.clone();
-    let chunks =
-        tokio::task::spawn_blocking(move || crate::peer::push::chunks_missing(&*store, &chunks))
-            .await
-            .map_err(ApiError::internal)?
-            .map_err(ApiError::internal)?;
+    let missing_snapshots = push::snapshots_missing(&known, &snapshots);
+    let chunks = tokio::task::spawn_blocking(move || {
+        let holdings = push::Holdings {
+            objects: &objects,
+            received: &received,
+        };
+        push::chunks_missing(&*store, &holdings, &chunks)
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(ApiError::internal)?;
     let room = state.capacity().await?.room();
     Ok(Json(json!({
-        "snapshots": snapshots.iter().map(|h| h.to_hex()).collect::<Vec<_>>(),
+        "snapshots": missing_snapshots.iter().map(|h| h.to_hex()).collect::<Vec<_>>(),
         "chunks": chunks.iter().map(|h| h.to_hex()).collect::<Vec<_>>(),
         "room": room,
     })))
@@ -574,11 +652,11 @@ async fn push_object(
     Query(q): Query<PushObjectQuery>,
     body: axum::body::Bytes,
 ) -> ApiResult<Json<Value>> {
-    push_granted(&state, &peer, uid).await?;
+    let pid = push_granted(&state, &peer, uid).await?;
     let id = parse_hash(&hash)?;
-    let kind = crate::peer::push::ObjectKind::parse(&q.kind)
+    let kind = push::ObjectKind::parse(&q.kind)
         .ok_or_else(|| ApiError::bad_request("unknown object kind"))?;
-    crate::peer::push::check_object(kind, &id, &body).map_err(ApiError::bad_request)?;
+    push::check_object(kind, &id, &body).map_err(ApiError::bad_request)?;
     let store = state.0.blobs.clone();
     let exists = {
         let store = store.clone();
@@ -586,14 +664,19 @@ async fn push_object(
             .await
             .map_err(ApiError::internal)??
     };
+    // Either way the sender has just shown it holds these bytes.
     if exists {
+        state.note_received(peer.id, pid, id);
         return Ok(Json(json!({ "stored": false })));
     }
     let len = body.len() as u64;
     state.reserve_room(len).await?;
     let stored = tokio::task::spawn_blocking(move || store.put(&body)).await;
     match stored {
-        Ok(Ok(_)) => Ok(Json(json!({ "stored": true }))),
+        Ok(Ok(_)) => {
+            state.note_received(peer.id, pid, id);
+            Ok(Json(json!({ "stored": true })))
+        }
         Ok(Err(e)) => {
             state.release_room(len);
             Err(e.into())
@@ -609,29 +692,36 @@ async fn push_finish(
     State(state): State<AppState>,
     Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
     Path(uid): Path<String>,
-    Json(body): Json<crate::peer::push::FinishBody>,
+    Json(body): Json<push::FinishBody>,
 ) -> ApiResult<Json<Value>> {
-    use crate::peer::push::{load_uploaded, record_finish, snapshots_to_record};
     let pid = push_granted(&state, &peer, uid).await?;
-    let body = Arc::new(body);
-    let listed = Arc::clone(&body);
-    let new = state
-        .with_repo(move |r| snapshots_to_record(r, &listed).map_err(RepoError::Invalid))
-        .await?;
-    // The checks that read every object run with the database free for everyone else.
+    let (known, objects) = state.project_holdings(pid).await?;
+    let received = state.received_by(peer.id, pid);
+    let new = push::snapshots_to_record(&known, &body).map_err(ApiError::bad_request)?;
     let store = state.0.blobs.clone();
-    let uploaded = tokio::task::spawn_blocking(move || load_uploaded(&*store, &new))
-        .await
-        .map_err(ApiError::internal)?
-        .map_err(|e| ApiError::from(RepoError::Invalid(e)))?;
+    // The checks that read every object run with the database free for everyone else.
+    let (known, uploaded) = tokio::task::spawn_blocking(move || {
+        let holdings = push::Holdings {
+            objects: &objects,
+            received: &received,
+        };
+        let uploaded = push::load_uploaded(&*store, &holdings, &new)?;
+        Ok::<_, String>((known, uploaded))
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(|e| ApiError::from(RepoError::Invalid(e)))?;
+    let peer_id = peer.id;
     let reply = state
         .with_repo(move |r| {
-            let reply = record_finish(r, pid, &peer.name, &peer.pubkey, &body, uploaded)
-                .map_err(RepoError::Invalid)?;
+            let reply =
+                push::record_finish(r, pid, &peer.name, &peer.pubkey, &body, &known, uploaded)
+                    .map_err(RepoError::Invalid)?;
             r.note_peer_activity(peer.id, pid, "received")?;
             Ok(reply)
         })
         .await?;
+    state.forget_received(peer_id, pid);
     Ok(Json(json!(reply)))
 }
 
@@ -668,7 +758,7 @@ pub async fn sync_status(
 ) -> ApiResult<Json<Value>> {
     let name = project.clone();
     let n = state
-        .with_repo(move |r| {
+        .with_read(move |r| {
             let pid = r.require(
                 &project,
                 sess.user_id,

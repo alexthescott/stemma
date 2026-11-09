@@ -4,7 +4,9 @@
 //!
 //! * accepts it only for a project it has granted this peer **push** access to;
 //! * hashes every object before storing it, and checks manifests like a pull does;
-//! * records versions and lines only in [`accept_finish`], after every object is stored, so an
+//! * lets a push refer only to what is already in the project or what this sender sent (see
+//!   [`Holdings`]);
+//! * records versions and lines only in [`record_finish`], after every object is stored, so an
 //!   interrupted push changes no rows and a rerun skips what is already there;
 //! * files the pushed lines as mirrors named `<line>@<sender>`. It never moves, merges or
 //!   overwrites a line of its own: the people at the receiving node merge, in the usual dialog.
@@ -127,39 +129,65 @@ pub fn parse_have(req: &HaveRequest) -> Result<(Vec<Hash>, Vec<Hash>), String> {
     Ok((parse(&req.snapshots)?, parse(&req.chunks)?))
 }
 
-pub fn snapshots_missing(repo: &Repo, ids: &[Hash]) -> Result<Vec<Hash>, String> {
-    let mut missing = Vec::new();
-    for id in ids {
-        if !repo.has_snapshot(id).map_err(|e| e.to_string())? {
-            missing.push(*id);
-        }
-    }
-    Ok(missing)
+/// What a push may refer to without sending it. Existing somewhere on this node is not enough:
+/// objects are shared between projects, so a sender who could name another project's chunk would
+/// get to read it back. It has to be in this project already, or have come from this sender,
+/// whose bytes then matched the id. The cost is that a chunk held only by another project is
+/// sent once more over the wire, and still stored only once.
+pub struct Holdings<'a> {
+    /// File lists and chunks of those versions.
+    pub objects: &'a HashSet<Hash>,
+    /// Objects this sender has sent for this push.
+    pub received: &'a HashSet<Hash>,
 }
 
-/// Checks the disk for every id, so a server runs this without holding the database.
-pub fn chunks_missing(blobs: &dyn BlobStore, ids: &[Hash]) -> Result<Vec<Hash>, String> {
-    let mut missing = Vec::new();
-    for id in ids {
-        if !blobs.has(id).map_err(|e| e.to_string())? {
-            missing.push(*id);
-        }
+impl Holdings<'_> {
+    fn may_use(&self, id: &Hash) -> bool {
+        self.objects.contains(id) || self.received.contains(id)
     }
-    Ok(missing)
 }
 
-/// Which of these snapshots and chunks the receiver lacks.
-#[cfg(test)]
-pub fn receive_have(
-    repo: &Repo,
+/// The file lists and chunks named by these file lists. A list that cannot be read counts for
+/// nothing, so at worst a sender is asked for bytes again.
+pub fn objects_of(blobs: &dyn BlobStore, manifests: &[Hash]) -> HashSet<Hash> {
+    let mut out = HashSet::new();
+    for id in manifests {
+        let Some(manifest) = blobs
+            .get(id)
+            .ok()
+            .and_then(|bytes| Manifest::decode(&bytes).ok())
+        else {
+            continue;
+        };
+        out.insert(*id);
+        for entry in manifest.entries() {
+            out.extend(entry.chunks.iter().copied());
+        }
+    }
+    out
+}
+
+pub fn snapshots_missing(known: &HashSet<Hash>, ids: &[Hash]) -> Vec<Hash> {
+    ids.iter()
+        .filter(|id| !known.contains(id))
+        .copied()
+        .collect()
+}
+
+/// The chunks a sender still has to send. Checks the disk for every id it could reuse, so a
+/// server runs this without holding the database.
+pub fn chunks_missing(
     blobs: &dyn BlobStore,
-    req: &HaveRequest,
-) -> Result<(Vec<Hash>, Vec<Hash>), String> {
-    let (snapshots, chunks) = parse_have(req)?;
-    Ok((
-        snapshots_missing(repo, &snapshots)?,
-        chunks_missing(blobs, &chunks)?,
-    ))
+    holdings: &Holdings<'_>,
+    ids: &[Hash],
+) -> Result<Vec<Hash>, String> {
+    let mut missing = Vec::new();
+    for id in ids {
+        if !holdings.may_use(id) || !blobs.has(id).map_err(|e| e.to_string())? {
+            missing.push(*id);
+        }
+    }
+    Ok(missing)
 }
 
 /// Checks an uploaded object against its id and its kind. Nothing is stored here.
@@ -183,23 +211,8 @@ pub fn check_object(kind: ObjectKind, id: &Hash, bytes: &[u8]) -> Result<(), Str
     Ok(())
 }
 
-/// Records a finished push: verifies that everything the versions refer to is stored and that
-/// every signature holds, then (and only then) adds the versions and the mirror lines.
-#[cfg(test)]
-pub fn accept_finish(
-    repo: &mut Repo,
-    pid: ProjectId,
-    peer_name: &str,
-    peer_pubkey: &str,
-    body: &FinishBody,
-) -> Result<FinishReply, String> {
-    let new = snapshots_to_record(repo, body)?;
-    let uploaded = load_uploaded(repo.blobs(), &new)?;
-    record_finish(repo, pid, peer_name, peer_pubkey, body, uploaded)
-}
-
-/// The versions in a finished push this node does not have yet.
-pub fn snapshots_to_record(repo: &Repo, body: &FinishBody) -> Result<Vec<Hash>, String> {
+/// The versions in a finished push that this project does not have yet.
+pub fn snapshots_to_record(known: &HashSet<Hash>, body: &FinishBody) -> Result<Vec<Hash>, String> {
     if body.snapshots.len() > MAX_FINISH_SNAPSHOTS || body.lines.len() > MAX_FINISH_LINES {
         return Err("that push is larger than this node accepts at once".into());
     }
@@ -208,7 +221,7 @@ pub fn snapshots_to_record(repo: &Repo, body: &FinishBody) -> Result<Vec<Hash>, 
         .iter()
         .map(|s| parse_hash(s))
         .collect::<Result<Vec<_>, _>>()?;
-    snapshots_missing(repo, &ids)
+    Ok(snapshots_missing(known, &ids))
 }
 
 /// Reads and checks what was uploaded for these versions: each version, its file list and every
@@ -216,10 +229,14 @@ pub fn snapshots_to_record(repo: &Repo, body: &FinishBody) -> Result<Vec<Hash>, 
 /// database, which every other request needs.
 pub fn load_uploaded(
     blobs: &dyn BlobStore,
+    holdings: &Holdings<'_>,
     new: &[Hash],
 ) -> Result<HashMap<Hash, Snapshot>, String> {
     let mut snaps = HashMap::with_capacity(new.len());
     for id in new {
+        if !holdings.received.contains(id) {
+            return Err(format!("version {id} was not uploaded"));
+        }
         let bytes = blobs
             .get(id)
             .map_err(|_| format!("version {id} was not uploaded"))?;
@@ -233,6 +250,9 @@ pub fn load_uploaded(
         if !manifests_ok.insert(snap.manifest_id) {
             continue;
         }
+        if !holdings.may_use(&snap.manifest_id) {
+            return Err(format!("the file list of version {id} was not uploaded"));
+        }
         let bytes = blobs
             .get(&snap.manifest_id)
             .map_err(|_| format!("the file list of version {id} was not uploaded"))?;
@@ -243,7 +263,7 @@ pub fn load_uploaded(
         check_peer_manifest(&m)?;
         for entry in m.entries() {
             for c in &entry.chunks {
-                if !blobs.has(c).map_err(|x| x.to_string())? {
+                if !holdings.may_use(c) || !blobs.has(c).map_err(|x| x.to_string())? {
                     return Err(format!(
                         "a piece of {:?} (version {id}) was not uploaded; push again",
                         entry.path
@@ -263,12 +283,14 @@ pub fn record_finish(
     peer_name: &str,
     peer_pubkey: &str,
     body: &FinishBody,
+    known: &HashSet<Hash>,
     snaps: HashMap<Hash, Snapshot>,
 ) -> Result<FinishReply, String> {
     let e = |x: crate::repo::RepoError| x.to_string();
+    let belongs = |id: &Hash| snaps.contains_key(id) || known.contains(id);
     for (id, snap) in &snaps {
         for parent in &snap.parents {
-            if !snaps.contains_key(parent) && !repo.has_snapshot(parent).map_err(e)? {
+            if !belongs(parent) {
                 return Err(format!(
                     "version {id} comes after a version ({parent}) that was not sent"
                 ));
@@ -278,7 +300,7 @@ pub fn record_finish(
     let mut sigs: Vec<(Hash, String, String)> = Vec::new();
     for s in &body.signatures {
         let id = parse_hash(&s.snapshot)?;
-        if !snaps.contains_key(&id) && !repo.has_snapshot(&id).map_err(e)? {
+        if !belongs(&id) {
             continue;
         }
         super::identity::verify_snapshot(&s.signer, &id.to_hex(), &s.sig).map_err(|_| {
@@ -293,7 +315,7 @@ pub fn record_finish(
             return Err("the push has a line with an unusable name; nothing was recorded".into());
         }
         let head = parse_hash(&l.head)?;
-        if !snaps.contains_key(&head) && !repo.has_snapshot(&head).map_err(e)? {
+        if !belongs(&head) {
             return Err(format!(
                 "line {:?} points at a version that was not sent",
                 l.name
@@ -635,7 +657,7 @@ pub fn push_project(
 /// Pushes to a paired node over HTTP with signed requests.
 pub struct HttpSink<'a> {
     pub http: &'a crate::client::http::Http,
-    pub key: &'a super::identity::NodeKey,
+    pub signer: super::identity::SignFor<'a>,
 }
 
 fn now() -> u64 {
@@ -667,7 +689,7 @@ impl Sink for HttpSink<'_> {
             "POST",
             &format!("/api/peer/projects/{uid}/push/have"),
             Some(&body),
-            self.key,
+            &self.signer,
             now(),
         )?)
     }
@@ -679,7 +701,7 @@ impl Sink for HttpSink<'_> {
         );
         let r = self
             .http
-            .signed_put_bytes(&target, bytes, self.key, now())?;
+            .signed_put_bytes(&target, bytes, &self.signer, now())?;
         reply_json::<serde_json::Value>(r).map(|_| ())
     }
 
@@ -689,7 +711,7 @@ impl Sink for HttpSink<'_> {
             "POST",
             &format!("/api/peer/projects/{uid}/push/finish"),
             Some(&body),
-            self.key,
+            &self.signer,
             now(),
         )?)
     }
@@ -751,6 +773,7 @@ mod tests {
         corrupt: AtomicBool,
         puts: AtomicUsize,
         fail_puts_after: AtomicUsize,
+        received: Mutex<HashSet<Hash>>,
     }
 
     impl Receiver {
@@ -762,6 +785,7 @@ mod tests {
                 corrupt: AtomicBool::new(false),
                 puts: AtomicUsize::new(0),
                 fail_puts_after: AtomicUsize::new(usize::MAX),
+                received: Mutex::new(HashSet::new()),
             }
         }
     }
@@ -769,7 +793,16 @@ mod tests {
     impl Sink for Receiver {
         fn have(&self, _: &str, req: &HaveRequest) -> Result<HaveReply, String> {
             let r = self.repo.lock().unwrap();
-            let (s, c) = receive_have(&r, r.blobs(), req)?;
+            let (s, c) = parse_have(req)?;
+            let (known, manifests) = r.project_history(self.pid).map_err(|e| e.to_string())?;
+            let objects = objects_of(r.blobs(), &manifests);
+            let received = self.received.lock().unwrap();
+            let holdings = Holdings {
+                objects: &objects,
+                received: &received,
+            };
+            let c = chunks_missing(r.blobs(), &holdings, &c)?;
+            let s = snapshots_missing(&known, &s);
             Ok(HaveReply {
                 snapshots: s.iter().map(|h| h.to_hex()).collect(),
                 chunks: c.iter().map(|h| h.to_hex()).collect(),
@@ -789,11 +822,21 @@ mod tests {
             check_object(kind, id, &b)?;
             let r = self.repo.lock().unwrap();
             r.blobs().put(&b).map_err(|e| e.to_string())?;
+            self.received.lock().unwrap().insert(*id);
             Ok(())
         }
         fn finish(&self, _: &str, body: &FinishBody) -> Result<FinishReply, String> {
             let mut r = self.repo.lock().unwrap();
-            accept_finish(&mut r, self.pid, "alex", SENDER_KEY, body)
+            let (known, manifests) = r.project_history(self.pid).map_err(|e| e.to_string())?;
+            let objects = objects_of(r.blobs(), &manifests);
+            let received = self.received.lock().unwrap();
+            let holdings = Holdings {
+                objects: &objects,
+                received: &received,
+            };
+            let new = snapshots_to_record(&known, body)?;
+            let uploaded = load_uploaded(r.blobs(), &holdings, &new)?;
+            record_finish(&mut r, self.pid, "alex", SENDER_KEY, body, &known, uploaded)
         }
     }
 
@@ -860,6 +903,137 @@ mod tests {
             .into_iter()
             .map(|(n, _)| n)
             .collect()
+    }
+
+    /// Sends Alex's latest `feature` version to Bob, except for the chunks, then finishes.
+    fn push_without_chunks(w: &World) -> (Result<FinishReply, String>, Vec<Hash>) {
+        let head = w.alex.line_head(w.alex_pid, "feature").unwrap().unwrap();
+        let info = w.alex.snapshot(&head).unwrap();
+        let parent = info.snapshot.parents[0];
+        let parent_info = w.alex.snapshot(&parent).unwrap();
+        for (id, manifest) in [
+            (parent, parent_info.snapshot.manifest_id),
+            (head, info.snapshot.manifest_id),
+        ] {
+            let s = w.alex.blobs().get(&id).unwrap();
+            w.bob.put("", ObjectKind::Snapshot, &id, &s).unwrap();
+            let m = w.alex.blobs().get(&manifest).unwrap();
+            w.bob.put("", ObjectKind::Manifest, &manifest, &m).unwrap();
+        }
+        let chunks: Vec<Hash> = w
+            .alex
+            .manifest_of(&head)
+            .unwrap()
+            .entries()
+            .iter()
+            .flat_map(|e| e.chunks.iter().copied())
+            .collect();
+        let finished = w.bob.finish(
+            "",
+            &FinishBody {
+                snapshots: vec![parent.to_hex(), head.to_hex()],
+                lines: vec![FinishLine {
+                    name: "feature".into(),
+                    head: head.to_hex(),
+                }],
+                signatures: Vec::new(),
+            },
+        );
+        (finished, chunks)
+    }
+
+    #[test]
+    fn a_push_cannot_claim_chunks_another_project_holds() {
+        let w = world();
+        // Bob's private project holds every chunk of Alex's new version.
+        {
+            let mut r = w.bob.repo.lock().unwrap();
+            let secret = r.create_project("secret").unwrap();
+            let m = manifest(
+                &r,
+                &[
+                    ("song.wav", noise(3_000_000, 1)),
+                    ("extra.wav", noise(2_000_000, 9)),
+                ],
+            );
+            r.commit(secret, "main", &m, "bob", "private").unwrap();
+        }
+        let (finished, chunks) = push_without_chunks(&w);
+        let err = finished.unwrap_err();
+        assert!(err.contains("was not uploaded"), "{err}");
+        // Asked what it lacks, Bob asks for the private bytes rather than confirming he has them.
+        let reply = w
+            .bob
+            .have(
+                "",
+                &HaveRequest {
+                    snapshots: Vec::new(),
+                    chunks: chunks.iter().map(|c| c.to_hex()).collect(),
+                },
+            )
+            .unwrap();
+        let extra = w
+            .alex
+            .manifest_of(&w.alex.line_head(w.alex_pid, "feature").unwrap().unwrap())
+            .unwrap()
+            .entries()
+            .iter()
+            .find(|e| e.path == "extra.wav")
+            .unwrap()
+            .chunks[0];
+        assert!(reply.chunks.contains(&extra.to_hex()));
+    }
+
+    #[test]
+    fn a_line_cannot_point_at_another_projects_version() {
+        let w = world();
+        let foreign = {
+            let mut r = w.bob.repo.lock().unwrap();
+            let secret = r.create_project("secret").unwrap();
+            let m = manifest(&r, &[("private.txt", b"private".to_vec())]);
+            r.commit(secret, "main", &m, "bob", "private").unwrap()
+        };
+        let err = w
+            .bob
+            .finish(
+                "",
+                &FinishBody {
+                    snapshots: Vec::new(),
+                    lines: vec![FinishLine {
+                        name: "stolen".into(),
+                        head: foreign.to_hex(),
+                    }],
+                    signatures: Vec::new(),
+                },
+            )
+            .unwrap_err();
+        assert!(err.contains("was not sent"), "{err}");
+    }
+
+    #[test]
+    fn a_chunk_already_in_the_project_is_not_sent_again() {
+        let w = world();
+        let head = w.alex.line_head(w.alex_pid, "feature").unwrap().unwrap();
+        let shared = w
+            .alex
+            .manifest_of(&head)
+            .unwrap()
+            .entries()
+            .iter()
+            .find(|e| e.path == "song.wav")
+            .unwrap()
+            .chunks[0];
+        let reply = w
+            .bob
+            .have(
+                "",
+                &HaveRequest {
+                    snapshots: Vec::new(),
+                    chunks: vec![shared.to_hex()],
+                },
+            )
+            .unwrap();
+        assert!(reply.chunks.is_empty());
     }
 
     #[test]

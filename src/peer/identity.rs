@@ -11,12 +11,17 @@ use std::path::Path;
 pub const KEY_FILE: &str = "node.key";
 /// How far a request's timestamp may be from the receiver's clock.
 pub const MAX_SKEW_SECS: u64 = 300;
-const SIGN_PREFIX: &str = "stemma-peer-v1";
+const SIGN_PREFIX: &str = "stemma-peer-v2";
+/// What a request is addressed to before the two nodes know each other's keys. A pairing request
+/// needs no more: its proof is tied to a code that only one node holds.
+pub const PAIRING_AUDIENCE: &str = "pairing";
 
 pub const HDR_NODE: &str = "x-stemma-node";
 pub const HDR_TS: &str = "x-stemma-ts";
 pub const HDR_NONCE: &str = "x-stemma-nonce";
 pub const HDR_SIG: &str = "x-stemma-sig";
+/// The hash of the body. Signed, so the signature can be checked before the body is read.
+pub const HDR_BODY: &str = "x-stemma-body";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum IdentityError {
@@ -125,15 +130,25 @@ impl NodeKey {
         self.sign(snapshot_signing_string(snapshot_hex).as_bytes())
     }
 
-    /// Signs one request. `target` is the path plus query exactly as sent.
-    pub fn sign_request(&self, method: &str, target: &str, body: &[u8], ts: u64) -> SignedHeaders {
+    /// Signs one request to the node with public key `to`. `target` is the path plus query
+    /// exactly as sent.
+    pub fn sign_request(
+        &self,
+        method: &str,
+        target: &str,
+        body: &[u8],
+        ts: u64,
+        to: &str,
+    ) -> SignedHeaders {
         let nonce = random_hex(16);
-        let msg = signing_string(method, target, ts, &nonce, body);
+        let body = blake3::hash(body).to_hex().to_string();
+        let msg = signing_string(method, target, ts, &nonce, &body, to);
         SignedHeaders {
             node: self.public_hex(),
             ts,
             sig: self.sign(msg.as_bytes()),
             nonce,
+            body,
         }
     }
 }
@@ -165,14 +180,29 @@ pub struct SignedHeaders {
     pub ts: u64,
     pub nonce: String,
     pub sig: String,
+    /// Hex hash of the body this request says it carries.
+    pub body: String,
 }
 
-/// What is signed. Every part that changes the meaning of a request is in it.
-pub fn signing_string(method: &str, target: &str, ts: u64, nonce: &str, body: &[u8]) -> String {
+/// Who a request is signed by and who it is for.
+pub struct SignFor<'a> {
+    pub key: &'a NodeKey,
+    pub to: &'a str,
+}
+
+/// What is signed. Every part that changes the meaning of a request is in it, including who it
+/// is for: a node that receives a signed request cannot pass it on to a third node as its own.
+pub fn signing_string(
+    method: &str,
+    target: &str,
+    ts: u64,
+    nonce: &str,
+    body_hash: &str,
+    to: &str,
+) -> String {
     format!(
-        "{SIGN_PREFIX}\n{}\n{target}\n{ts}\n{nonce}\n{}",
+        "{SIGN_PREFIX}\n{}\n{target}\n{ts}\n{nonce}\n{body_hash}\n{to}",
         method.to_ascii_uppercase(),
-        blake3::hash(body).to_hex()
     )
 }
 
@@ -204,12 +234,18 @@ pub fn verify_snapshot(
     )
 }
 
-/// Verifies a whole signed request.
+/// True when `body` is the body the signed headers promised.
+pub fn body_matches(h: &SignedHeaders, body: &[u8]) -> bool {
+    blake3::hash(body).to_hex().as_str() == h.body
+}
+
+/// Verifies a signed request addressed to `to`, without needing its body: the body's hash is
+/// signed, and [`body_matches`] checks the body once it has been read.
 pub fn verify_request(
     h: &SignedHeaders,
     method: &str,
     target: &str,
-    body: &[u8],
+    to: &str,
     now: u64,
 ) -> Result<(), IdentityError> {
     if h.ts.abs_diff(now) > MAX_SKEW_SECS {
@@ -218,7 +254,7 @@ pub fn verify_request(
     if h.nonce.len() < 16 || h.nonce.len() > 64 {
         return Err(IdentityError::BadSignature);
     }
-    let msg = signing_string(method, target, h.ts, &h.nonce, body);
+    let msg = signing_string(method, target, h.ts, &h.nonce, &h.body, to);
     verify(&h.node, msg.as_bytes(), &h.sig)
 }
 
@@ -237,46 +273,70 @@ pub fn fingerprint(pubkey_hex: &str) -> String {
 mod tests {
     use super::*;
 
+    const ME: &str = "receiver-key";
+
     #[test]
     fn a_signed_request_verifies_and_anything_changed_does_not() {
         let k = NodeKey::generate();
-        let h = k.sign_request("get", "/api/peer/x?a=1", b"", 1000);
-        assert!(verify_request(&h, "GET", "/api/peer/x?a=1", b"", 1000).is_ok());
-        // Other path, query, method, body: all rejected.
+        let h = k.sign_request("get", "/api/peer/x?a=1", b"", 1000, ME);
+        assert!(verify_request(&h, "GET", "/api/peer/x?a=1", ME, 1000).is_ok());
+        // Other path, query, method: all rejected.
         assert_eq!(
-            verify_request(&h, "GET", "/api/peer/y?a=1", b"", 1000),
+            verify_request(&h, "GET", "/api/peer/y?a=1", ME, 1000),
             Err(IdentityError::BadSignature)
         );
-        assert!(verify_request(&h, "GET", "/api/peer/x?a=2", b"", 1000).is_err());
-        assert!(verify_request(&h, "POST", "/api/peer/x?a=1", b"", 1000).is_err());
-        assert!(verify_request(&h, "GET", "/api/peer/x?a=1", b"x", 1000).is_err());
-        // Another key's signature, or a swapped nonce or time.
-        let other = NodeKey::generate().sign_request("get", "/api/peer/x?a=1", b"", 1000);
+        assert!(verify_request(&h, "GET", "/api/peer/x?a=2", ME, 1000).is_err());
+        assert!(verify_request(&h, "POST", "/api/peer/x?a=1", ME, 1000).is_err());
+        // Another key's signature, or a swapped nonce, time or body hash.
+        let other = NodeKey::generate().sign_request("get", "/api/peer/x?a=1", b"", 1000, ME);
         let forged = SignedHeaders {
             sig: other.sig,
             ..h.clone()
         };
-        assert!(verify_request(&forged, "GET", "/api/peer/x?a=1", b"", 1000).is_err());
+        assert!(verify_request(&forged, "GET", "/api/peer/x?a=1", ME, 1000).is_err());
         let n = SignedHeaders {
             nonce: "0".repeat(32),
             ..h.clone()
         };
-        assert!(verify_request(&n, "GET", "/api/peer/x?a=1", b"", 1000).is_err());
+        assert!(verify_request(&n, "GET", "/api/peer/x?a=1", ME, 1000).is_err());
+        let b = SignedHeaders {
+            body: "0".repeat(64),
+            ..h.clone()
+        };
+        assert!(verify_request(&b, "GET", "/api/peer/x?a=1", ME, 1000).is_err());
         let t = SignedHeaders { ts: 1001, ..h };
-        assert!(verify_request(&t, "GET", "/api/peer/x?a=1", b"", 1001).is_err());
+        assert!(verify_request(&t, "GET", "/api/peer/x?a=1", ME, 1001).is_err());
+    }
+
+    #[test]
+    fn a_request_is_good_only_at_the_node_it_was_signed_for() {
+        let k = NodeKey::generate();
+        let h = k.sign_request("GET", "/p", b"", 1000, "node-b");
+        assert!(verify_request(&h, "GET", "/p", "node-b", 1000).is_ok());
+        assert_eq!(
+            verify_request(&h, "GET", "/p", "node-c", 1000),
+            Err(IdentityError::BadSignature)
+        );
+    }
+
+    #[test]
+    fn the_body_is_checked_against_what_was_signed() {
+        let h = NodeKey::generate().sign_request("PUT", "/p", b"real", 1000, ME);
+        assert!(body_matches(&h, b"real"));
+        assert!(!body_matches(&h, b"fake"));
     }
 
     #[test]
     fn stale_and_future_requests_are_refused() {
         let k = NodeKey::generate();
-        let h = k.sign_request("GET", "/p", b"", 10_000);
-        assert!(verify_request(&h, "GET", "/p", b"", 10_000 + MAX_SKEW_SECS).is_ok());
+        let h = k.sign_request("GET", "/p", b"", 10_000, ME);
+        assert!(verify_request(&h, "GET", "/p", ME, 10_000 + MAX_SKEW_SECS).is_ok());
         assert_eq!(
-            verify_request(&h, "GET", "/p", b"", 10_000 + MAX_SKEW_SECS + 1),
+            verify_request(&h, "GET", "/p", ME, 10_000 + MAX_SKEW_SECS + 1),
             Err(IdentityError::Stale)
         );
         assert_eq!(
-            verify_request(&h, "GET", "/p", b"", 10_000 - MAX_SKEW_SECS - 1),
+            verify_request(&h, "GET", "/p", ME, 10_000 - MAX_SKEW_SECS - 1),
             Err(IdentityError::Stale)
         );
     }
@@ -322,7 +382,7 @@ mod tests {
         assert!(verify_snapshot(&k.public_hex(), &"cd".repeat(32), &sig).is_err());
         assert!(verify_snapshot(&NodeKey::generate().public_hex(), &id, &sig).is_err());
         // A request signature can never pass as a snapshot signature, or the other way round.
-        let req = k.sign_request("GET", "/x", b"", 1);
+        let req = k.sign_request("GET", "/x", b"", 1, ME);
         assert!(verify_snapshot(&k.public_hex(), &id, &req.sig).is_err());
     }
 
