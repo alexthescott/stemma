@@ -1,7 +1,6 @@
 //! End to end: a real `stemma serve` process and the real `stemma login/whoami/logout` client.
 
-mod common;
-use common::*;
+use crate::common::*;
 
 #[test]
 fn login_whoami_logout_against_a_real_server() {

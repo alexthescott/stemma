@@ -1,7 +1,6 @@
 //! End to end: link a real folder to a project on a real server and sync it, with the real client.
 
-mod common;
-use common::*;
+use crate::common::*;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};

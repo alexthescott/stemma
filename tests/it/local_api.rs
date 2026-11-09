@@ -1,8 +1,7 @@
 //! End to end: a computer with no store runs `stemma serve` in client mode and its web UI's API
 //! (`/api/local/*`) signs in to a real node, follows a project, and reconciles a diverged folder.
 
-mod common;
-use common::*;
+use crate::common::*;
 use serde_json::{json, Value};
 use std::fs;
 use std::io::{Read, Write};

@@ -149,7 +149,7 @@ inline script or style, but CSSOM property writes are fine). Signed out, it appl
 
 ## Tests
 
-`cargo test` runs unit tests beside the code, `tests/cli.rs` (end-to-end CLI), and in-process HTTP tests of the whole server (`src/server/tests.rs`).
+`cargo test` runs unit tests beside the code, `tests/it/cli.rs` (end-to-end CLI), and in-process HTTP tests of the whole server (`src/server/tests.rs`).
 ffmpeg-dependent tests skip themselves when ffmpeg is absent. See `acceptance.md` for the mapping to the eight acceptance tests.
 
 ## Storage accounting and push (Part J)

@@ -2,8 +2,7 @@
 //! files-only reconcile flow (`stemma reconcile`) brings them together without losing anything.
 //! "Laptop" is folder A, "mac" is folder B; both follow the `main` line.
 
-mod common;
-use common::*;
+use crate::common::*;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;

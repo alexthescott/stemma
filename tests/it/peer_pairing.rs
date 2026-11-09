@@ -1,7 +1,6 @@
 //! Two real nodes: pair them with a one-time code over HTTP and check what each side recorded.
 
-mod common;
-use common::*;
+use crate::common::*;
 use std::path::{Path, PathBuf};
 
 struct Nodes {
