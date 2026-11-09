@@ -3,6 +3,7 @@
 //! Built only from a [`Status`], so it is testable on every platform and the tray itself holds
 //! no sync logic.
 
+use crate::client::progress::Snapshot;
 use crate::client::status::{ago, FolderState, FolderStatus, HostState, Status};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,6 +14,8 @@ pub enum Dot {
     Amber,
     /// Something needs attention: a conflict, an error, or a missing drive.
     Red,
+    /// A sync is moving files right now (in this window, the page, or the background).
+    Syncing,
     /// Can't tell (offline, or nothing set up).
     Grey,
 }
@@ -23,6 +26,7 @@ impl Dot {
             Dot::Green => (52, 199, 89),
             Dot::Amber => (255, 159, 10),
             Dot::Red => (255, 69, 58),
+            Dot::Syncing => (10, 132, 255),
             Dot::Grey => (142, 142, 147),
         }
     }
@@ -32,6 +36,7 @@ impl Dot {
             Dot::Green => "all synced",
             Dot::Amber => "needs a sync",
             Dot::Red => "needs attention",
+            Dot::Syncing => "syncing",
             Dot::Grey => "unknown",
         }
     }
@@ -52,13 +57,16 @@ fn folder_dot(s: FolderState) -> Dot {
 /// The worst state wins: red, then amber, then grey, then green. Nothing at all is grey.
 pub fn overall(s: &Status) -> Dot {
     let mut dots: Vec<Dot> = s.folders.iter().map(|f| folder_dot(f.state)).collect();
+    if s.folders.iter().any(|f| f.syncing) {
+        dots.push(Dot::Syncing);
+    }
     if s.host.state == HostState::DriveMissing {
         dots.push(Dot::Red);
     }
     if dots.is_empty() && s.host.state == HostState::NotConfigured {
         return Dot::Grey;
     }
-    for d in [Dot::Red, Dot::Amber, Dot::Grey] {
+    for d in [Dot::Red, Dot::Syncing, Dot::Amber, Dot::Grey] {
         if dots.contains(&d) {
             return d;
         }
@@ -77,8 +85,58 @@ fn folder_name(f: &FolderStatus) -> String {
 }
 
 /// One line for a folder, e.g. `Album: 2 unsynced changes`.
+/// A size in the units people read off a download manager, e.g. `2.2 GB`.
+fn size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut v = bytes as f64 / 1024.0;
+    let mut i = 0;
+    while v >= 1024.0 && i < UNITS.len() - 1 {
+        v /= 1024.0;
+        i += 1;
+    }
+    format!("{v:.1} {}", UNITS[i])
+}
+
+/// Time left as `3:05`, or `1h 02m` past an hour.
+fn clock(secs: u64) -> String {
+    if secs >= 3600 {
+        format!("{}h {:02}m", secs / 3600, secs % 3600 / 60)
+    } else {
+        format!("{}:{:02}", secs / 60, secs % 60)
+    }
+}
+
+/// One transfer, in words: `downloading 121 of 278 files · 1.2 GB of 2.2 GB · 4.2 MB/s · 3:05 left`.
+pub fn transfer_line(t: &Snapshot) -> String {
+    let verb = if t.direction == "up" {
+        "uploading"
+    } else {
+        "downloading"
+    };
+    let mut parts = vec![
+        format!("{verb} {} of {} files", t.files_done, t.files_total),
+        format!("{} of {}", size(t.bytes_done), size(t.bytes_total)),
+    ];
+    if t.speed_bps > 0 {
+        parts.push(format!("{}/s", size(t.speed_bps)));
+    }
+    if let Some(e) = t.eta_secs {
+        parts.push(format!("{} left", clock(e)));
+    }
+    parts.join(" · ")
+}
+
 pub fn folder_line(f: &FolderStatus) -> String {
     let n = f.changes.unwrap_or(0);
+    if let Some(t) = &f.transfer {
+        return format!("{}: {}", folder_name(f), transfer_line(t));
+    }
+    if f.syncing && !matches!(f.state, FolderState::Error | FolderState::Diverged) {
+        return format!("{}: syncing…", folder_name(f));
+    }
     let what = match f.state {
         FolderState::Synced => match f.age_secs {
             Some(a) => format!("synced {}", ago(a)),
@@ -133,6 +191,9 @@ pub fn host_line(s: &Status) -> Option<String> {
 
 /// Hover text: the overall word plus a count of what is not synced.
 pub fn tooltip(s: &Status) -> String {
+    if let Some(t) = s.folders.iter().find_map(|f| f.transfer.as_ref()) {
+        return format!("Stemma: {}", transfer_line(t));
+    }
     let bad = s
         .folders
         .iter()
@@ -259,6 +320,8 @@ mod tests {
             age_secs: Some(120),
             changes: Some(2),
             detail: Some("not signed in".into()),
+            syncing: false,
+            transfer: None,
         }
     }
 
@@ -272,6 +335,56 @@ mod tests {
             },
             folders: states.iter().map(|s| folder("/m/Album", *s)).collect(),
         }
+    }
+
+    #[test]
+    fn a_live_transfer_shows_direction_files_size_speed_and_time() {
+        let t = Snapshot {
+            direction: "down".into(),
+            files_done: 121,
+            files_total: 278,
+            bytes_done: 1_288_490_189,
+            bytes_total: 2_362_232_012,
+            current: "x.wav".into(),
+            speed_bps: 4_404_019,
+            eta_secs: Some(185),
+            updated_at_ms: 0,
+        };
+        assert_eq!(
+            transfer_line(&t),
+            "downloading 121 of 278 files · 1.2 GB of 2.2 GB · 4.2 MB/s · 3:05 left"
+        );
+        let up = Snapshot {
+            direction: "up".into(),
+            speed_bps: 0,
+            eta_secs: None,
+            ..t.clone()
+        };
+        assert_eq!(
+            transfer_line(&up),
+            "uploading 121 of 278 files · 1.2 GB of 2.2 GB"
+        );
+        let mut s = status(HostState::NotConfigured, &[FolderState::Pending]);
+        s.folders[0].syncing = true;
+        s.folders[0].transfer = Some(t.clone());
+        assert!(folder_line(&s.folders[0]).starts_with("Album: downloading 121 of 278 files"));
+        assert!(tooltip(&s).starts_with("Stemma: downloading"));
+        assert_eq!(clock(3725), "1h 02m");
+    }
+
+    #[test]
+    fn a_running_sync_shows_syncing_unless_something_is_wrong() {
+        use FolderState::*;
+        let busy = |state| {
+            let mut s = status(HostState::NotConfigured, &[state]);
+            s.folders[0].syncing = true;
+            s
+        };
+        assert_eq!(overall(&busy(Synced)), Dot::Syncing);
+        assert_eq!(overall(&busy(Pending)), Dot::Syncing);
+        assert_eq!(overall(&busy(Diverged)), Dot::Red);
+        assert_eq!(folder_line(&busy(Pending).folders[0]), "Album: syncing…");
+        assert_eq!(Dot::Syncing.word(), "syncing");
     }
 
     #[test]

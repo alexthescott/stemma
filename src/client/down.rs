@@ -340,7 +340,7 @@ pub(super) fn fetch_one(
         download(src, snapshot, e, tmp, progress)?;
     }
     if let Some(p) = progress {
-        p.finish_file();
+        p.finish_file(&e.path);
     }
     Ok(())
 }
@@ -638,6 +638,13 @@ pub fn pull_with(
     };
     let id = link_id(&link.dir);
     let _lock = lock_link(cfg, &id)?;
+    // Whatever the transfer counts is also written for the tray and `status`, while it runs.
+    let progress = progress.unwrap_or_default();
+    let _mirror = super::progress::mirror(
+        super::progress::mirror_path(cfg, &id),
+        "down",
+        std::sync::Arc::clone(&progress),
+    );
     let (http, detail, _) = connect(link, cfg)?;
     super::sync::follow_purges(&http, link);
 
@@ -711,7 +718,7 @@ pub fn pull_with(
         },
         &source,
         &ApplyOptions {
-            progress,
+            progress: Some(progress),
             ..Default::default()
         },
         &mut || {

@@ -78,6 +78,12 @@ pub struct FolderStatus {
     pub changes: Option<usize>,
     /// (`--remote`) Why the state is `offline` or `error`.
     pub detail: Option<String>,
+    /// A sync of this folder is running right now, in any process (the page, `watch`, the CLI).
+    #[serde(default)]
+    pub syncing: bool,
+    /// The live transfer of this folder, while one is running: direction, files, bytes, speed.
+    #[serde(default)]
+    pub transfer: Option<super::progress::Snapshot>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -113,6 +119,8 @@ pub fn build(host: Host, links: &Links, now: u64, folder_exists: impl Fn(&Path) 
                 age_secs: l.last_synced_at.map(|t| now.saturating_sub(t)),
                 changes: None,
                 detail: None,
+                syncing: false,
+                transfer: None,
             }
         })
         .collect();
@@ -349,6 +357,15 @@ pub fn run(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let mut status = build(host, &links, now, |p| p.is_dir());
+    let now_ms = now * 1000;
+    for (f, l) in status.folders.iter_mut().zip(&links.links) {
+        let id = link_id(&l.dir);
+        f.syncing = super::sync::is_busy(config, &id);
+        if f.syncing {
+            let path = super::progress::mirror_path(config, &id);
+            f.transfer = super::progress::read_live(&path, now_ms);
+        }
+    }
     if remote {
         let checks: Vec<Option<RemoteCheck>> = status
             .folders

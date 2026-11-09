@@ -4,7 +4,7 @@
 // device token, reads the folders and talks to the node. Nothing here moves data by itself: every
 // push, bring-in, stash and reconcile is a button, and anything that changes files shows a plan
 // first. app.js routes `#/folders...` here; this module owns no page chrome and no router.
-import { h, clear, windowBox, fmtBytes, fmtDate } from './dom.js';
+import { h, clear, windowBox, fmtBytes, fmtDate, fmtDuration } from './dom.js';
 import { get, post } from './api.js';
 
 const enc = encodeURIComponent;
@@ -137,6 +137,7 @@ async function overviewView(root) {
   root.append(...[
     h('div', { class: 'page-head' }, h('h1', null, 'sync'),
       h('span', { class: 'muted' }, `follows ${plural(ov.folders.length, 'project')} · checked ${ago(ov.checked_at)} · nothing moves until you press a button `, checkBtn)),
+    activityBand(markLiveRows),
     err,
     windowBox('at a glance', h('div', { class: 'sync-summary' },
       chip(count('synced'), 'in sync'), chip(count('pending'), 'changed here'), chip(count('behind'), 'node is ahead'),
@@ -162,7 +163,8 @@ function foldersWindow(ov, err, refresh) {
       if (f.state === 'folder_missing') return h('a', { class: 'button small primary', href: `#/folders/folder?dir=${enc(f.dir)}` }, 'locate or remove');
       return h('a', { class: 'button small', href: `#/folders/folder?dir=${enc(f.dir)}` }, 'open');
     })();
-    return h('tr', { class: f.state === 'diverged' ? 'ls-hot' : null },
+    // The row names its project and state so the live "syncing now" band can mark it while it moves.
+    return h('tr', { class: f.state === 'diverged' ? 'ls-hot' : null, 'data-project': f.project, 'data-state': f.state },
       h('td', null, h('strong', null, f.project), ' ', h('span', { class: 'sync-state' }, f.line), h('br'), h('span', { class: 'muted ls-path' }, f.dir)),
       h('td', null, tag(f.state), h('br'), h('span', { class: 'muted' }, stateNote(f))),
       h('td', { class: 'muted' }, f.stash ? 'stash waiting' : ago(f.last_synced_at)),
@@ -172,6 +174,23 @@ function foldersWindow(ov, err, refresh) {
     h('table', { class: 'sync-table' },
       h('thead', null, h('tr', null, ['project and folder', 'state', 'last synced', ''].map((t) => h('th', null, t)))),
       h('tbody', null, rows))));
+}
+
+// Shows "syncing" on the folder rows whose project is moving files right now, and the stored state
+// again once it stops. Called on every activity reading, so the list agrees with the band above it.
+function markLiveRows(a) {
+  const busy = new Set([...a.jobs.map((j) => j.project), ...a.busy.map((b) => b.project)]);
+  for (const tr of document.querySelectorAll('tr[data-project]')) {
+    const cell = tr.children[1];
+    const stateTag = cell && cell.querySelector('.sync-state');
+    if (!stateTag) continue;
+    const live = busy.has(tr.dataset.project);
+    if (live === (stateTag.dataset.live === '1')) continue;
+    const next = live
+      ? h('span', { class: 'sync-state ls-syncing', 'data-live': '1' }, 'syncing')
+      : tag(tr.dataset.state);
+    stateTag.replaceWith(next);
+  }
 }
 
 function notFollowingWindow(ov) {
@@ -324,12 +343,20 @@ async function folderView(root, dir) {
     h('div', { class: 'page-head' }, h('h1', null, name), tag(f.state)),
     h('p', { class: 'muted ls-path' }, dir),
     err);
+  // Filled in below, once the folder's comparison exists, so a transfer started in another window
+  // still marks this folder's rows as they land.
+  const band = h('div');
+  root.append(band);
   if (f.stash) root.append(stashWindow(dir, f, err, redo));
 
   if (f.state === 'never_synced') {
-    root.append(neverSyncedWindow(dir, f, err, redo), folderTools(dir, f, err));
+    const pane = { mark: () => {} };
+    const section = neverSyncedWindow(dir, f, err, redo, pane);
+    band.replaceWith(activityBand(markLiveRows, (project, p) => { if (project === f.project) pane.mark(p.finished); }));
+    root.append(section, folderTools(dir, f, err));
     return;
   }
+  band.replaceWith(activityBand(markLiveRows));
   const settled = nothingToCompare(f);
   if (settled) { root.append(settled, folderTools(dir, f, err)); return; }
 
@@ -344,22 +371,26 @@ async function folderView(root, dir) {
 
 // A folder linked to a project that has never come down: what the node has against what is here,
 // and a bring-in that settles the files that differ.
-function neverSyncedWindow(dir, f, err, redo) {
+function neverSyncedWindow(dir, f, err, redo, slot = {}) {
   const pane = comparePanel(f.server, f.project, { value: dir }, f.line);
-  const note = h('div', { class: 'muted', role: 'status' });
+  slot.mark = pane.mark;
+  const note = h('div', { class: 'ls-transfer', role: 'status' });
   const go = h('button', { class: 'button primary', type: 'button', onclick: () => act(go, err, async () => {
     const choices = pane.settled();
     if (choices === null) { err.textContent = 'choose what to keep for each file that differs'; return; }
     note.textContent = 'starting…';
     const { job } = await post('/api/local/adopt', { dir, choices });
-    await watchJob(job, note);
+    // The band above the list draws the progress; this note only waits for the job to finish.
+    await watchJob(job, h('div'), (p) => pane.mark(p.finished));
     redo();
   }) }, 'bring in from the node');
   pane.run();
+  // The bring-in and its progress sit above the list, so they are the first thing on the page.
   return windowBox('not synced yet', [
-    h('p', { class: 'muted' }, 'nothing from the node has come down to this folder yet. the list shows what the node has and what is already here.'),
-    pane.el,
-    h('div', { class: 'ls-row' }, go, note)]);
+    h('p', { class: 'muted' }, 'nothing from the node has come down to this folder yet. the list below shows what the node has and what is already here.'),
+    h('div', { class: 'ls-row' }, go),
+    note,
+    pane.el]);
 }
 
 function actionsWindow(dir, f, err, redo) {
@@ -543,42 +574,111 @@ function connectWindow(err) {
   return windowBox('connect to a node', [h('p', { class: 'muted' }, 'the node is the other stemma, for example the one on your mac mini. its address is shown where it runs.'), form]);
 }
 
-// How far a transfer has got, as a bar and a line of words. Before the totals are known (connecting,
-// comparing) it says so instead of showing an empty bar.
-function progressView(p) {
+// Transfer speed from the byte counter: bytes per second over the last few seconds, so the number
+// settles instead of jumping with each poll. Each call takes the counter as it is now.
+function speedMeter() {
+  const samples = [];
+  return (bytesDone) => {
+    const now = Date.now();
+    samples.push({ t: now, b: bytesDone });
+    while (samples.length > 2 && now - samples[0].t > 5000) samples.shift();
+    const first = samples[0];
+    const secs = (now - first.t) / 1000;
+    return secs >= 0.5 ? (bytesDone - first.b) / secs : 0;
+  };
+}
+
+// A transfer, the way a download manager shows it: a bar, bytes and files moved, the speed, the
+// time left, and the file in hand. Before the totals are known (connecting, comparing) it says so
+// instead of showing an empty bar.
+function transferView(p, bps) {
   if (!p.files_total) return h('span', { class: 'muted' }, 'preparing…');
   const bar = p.bytes_total
     ? h('progress', { max: p.bytes_total, value: p.bytes_done, 'aria-label': 'bytes brought in' })
     : h('progress', { max: p.files_total, value: p.files_done, 'aria-label': 'files brought in' });
+  const left = p.bytes_total - p.bytes_done;
+  const eta = bps >= 1024 && left > 0 ? `${fmtDuration(left / bps)} left` : '';
   return h('div', { class: 'ls-progress' }, bar,
-    h('div', { class: 'muted' }, `${p.files_done} of ${plural(p.files_total, 'file')} · ${fmtBytes(p.bytes_done)} of ${fmtBytes(p.bytes_total)}`),
+    h('div', { class: 'ls-stats' },
+      h('span', null, `${fmtBytes(p.bytes_done)} of ${fmtBytes(p.bytes_total)}`),
+      h('span', { class: 'ls-speed' }, bps >= 1024 ? `${fmtBytes(bps)}/s` : ''),
+      h('span', null, eta),
+      h('span', null, `${p.files_done} of ${plural(p.files_total, 'file')}`)),
     p.current && p.files_done < p.files_total ? h('div', { class: 'muted ls-name' }, p.current) : null);
 }
 
-// Polls a background job, drawing its progress into `note`, until it finishes. Rejects with the
+// Polls a background job, drawing its progress into `note`, until it finishes. `onTick` is given
+// each progress reading, so the page can update what the transfer has reached. Rejects with the
 // job's own error if it failed.
-async function watchJob(id, note) {
+async function watchJob(id, note, onTick = () => {}) {
+  const speed = speedMeter();
   for (;;) {
     const j = await get(`/api/local/job?id=${id}`);
     if (j.status === 'failed') throw new Error(j.error);
     clear(note);
     if (j.status === 'done') return j;
-    note.append(progressView(j.progress));
+    note.append(transferView(j.progress, speed(j.progress.bytes_done)));
+    onTick(j.progress);
     await new Promise((resolve) => setTimeout(resolve, 400));
   }
 }
 
+// "Syncing now": every transfer this server is running, with its progress, and every folder a sync
+// is moving files for in another process (the background watch, the CLI). It polls, so a second
+// window on the same server sees what the first one started. `onProgress(project, progress)` is
+// told each reading, so a page can update the rows it shows for that project.
+function activityBand(onActivity = () => {}, onProgress = () => {}) {
+  const box = h('div', { class: 'ls-activity', role: 'status' });
+  const meters = new Map(); // job id -> speed meter, kept while the job runs
+  const draw = (a) => {
+    const rows = [];
+    const named = new Set();
+    const live = new Set(a.jobs.map((j) => j.job));
+    for (const id of meters.keys()) if (!live.has(id)) meters.delete(id);
+    for (const j of a.jobs) {
+      named.add(j.project);
+      if (!meters.has(j.job)) meters.set(j.job, speedMeter());
+      const bps = j.progress.files_total ? meters.get(j.job)(j.progress.bytes_done) : 0;
+      onProgress(j.project, j.progress);
+      rows.push(h('div', { class: 'ls-activity-row' },
+        h('strong', null, j.project), h('span', { class: 'muted ls-path' }, j.folder),
+        transferView(j.progress, bps)));
+    }
+    for (const b of a.busy) {
+      if (named.has(b.project)) continue;
+      rows.push(h('div', { class: 'ls-activity-row' },
+        h('strong', null, b.project), h('span', { class: 'muted ls-path' }, b.folder),
+        h('span', { class: 'muted' }, 'syncing in the background, or in another window')));
+    }
+    box.replaceChildren(...(rows.length ? [windowBox('syncing now', rows)] : []));
+    onActivity(a);
+    return rows.length;
+  };
+  const tick = async () => {
+    if (!box.isConnected) return; // the page has moved on
+    let busy = false;
+    try {
+      busy = draw(await get('/api/local/activity')) > 0;
+    } catch { /* the server is busy or away; try again shortly */ }
+    setTimeout(tick, busy ? 1000 : 4000);
+  };
+  setTimeout(tick, 0);
+  return box;
+}
+
 // Compares a folder that is not followed yet with the node's line, and lets the person choose what
 // to keep where the two differ. Read-only until "bring in" is pressed.
-const COMPARE_LABEL = { same: 'same', node_only: 'node only', local_only: 'this folder only', differs: 'differs' };
+const COMPARE_LABEL = { same: 'same', node_only: 'node only', downloaded: 'downloaded', local_only: 'this folder only', differs: 'differs' };
 
 function comparePanel(server, project, dirInput, line = null) {
   const box = h('div', { class: 'ls-compare' });
   const choices = new Map();
+  const statusCells = new Map(); // path -> { el, status } of each row's compared cell
   let differing = [];
   const run = async () => {
     const dir = dirInput.value.trim();
     choices.clear();
+    statusCells.clear();
     differing = [];
     if (!dir) { box.replaceChildren(h('p', { class: 'muted' }, 'choose a folder to compare it with the node.')); return; }
     box.replaceChildren(h('p', { class: 'muted' }, 'comparing…'));
@@ -597,10 +697,9 @@ function comparePanel(server, project, dirInput, line = null) {
             h('option', { value: 'theirs' }, 'take the node\u2019s'),
             h('option', { value: 'both' }, 'keep both'))
           : null;
-        return h('tr', null,
-          h('td', null, f.path),
-          h('td', null, h('span', { class: `sync-state ls-${f.status === 'same' ? 'synced' : f.status === 'differs' ? 'diverged' : 'pending'}` }, COMPARE_LABEL[f.status])),
-          h('td', null, cell));
+        const status = h('span', { class: `sync-state ls-${f.status === 'same' ? 'synced' : f.status === 'differs' ? 'diverged' : 'pending'}` }, COMPARE_LABEL[f.status]);
+        statusCells.set(f.path, { el: status, status: f.status });
+        return h('tr', null, h('td', null, f.path), h('td', null, status), h('td', null, cell));
       });
       box.replaceChildren(
         h('div', { class: 'sync-summary' },
@@ -623,7 +722,17 @@ function comparePanel(server, project, dirInput, line = null) {
     }
     return out;
   };
-  return { el: box, run, settled };
+  // Files the transfer has brought in show as downloaded, instead of "node only".
+  const mark = (finished) => {
+    for (const path of finished) {
+      const c = statusCells.get(path);
+      if (!c || c.status !== 'node_only') continue;
+      c.status = 'downloaded';
+      c.el.textContent = COMPARE_LABEL.downloaded;
+      c.el.className = 'sync-state ls-synced';
+    }
+  };
+  return { el: box, run, settled, mark };
 }
 
 // Which signed-in node this computer tries first. The first one that answers is used; the rest

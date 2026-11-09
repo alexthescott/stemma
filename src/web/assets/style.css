@@ -801,6 +801,13 @@ dialog.editor-dialog { width: min(920px, 96vw); }
 .ls-path { font-family: var(--mono); font-size: .85rem; overflow-wrap: anywhere; }
 .ls-row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .5rem 0; }
 .ls-progress { min-width: 240px; }
+.ls-transfer { margin: .6rem 0; }
+.ls-stats { display: flex; flex-wrap: wrap; gap: .2rem 1rem; font-variant-numeric: tabular-nums; }
+.ls-speed { font-weight: 700; }
+.ls-activity { margin: .6rem 0; }
+.ls-syncing { font-weight: 700; color: var(--ink); border-style: solid; }
+.ls-activity-row { display: grid; gap: .25rem; padding: .5rem 0; border-top: 1px dashed var(--ink); }
+.ls-activity-row:first-child { border-top: 0; }
 .ls-progress progress { display: block; width: 100%; height: 14px; margin-bottom: .25rem; appearance: none; -webkit-appearance: none; border: 1px solid var(--ink); background: var(--paper); }
 .ls-progress progress::-webkit-progress-bar { background: var(--paper); }
 .ls-progress progress::-webkit-progress-value { background: var(--ink); }

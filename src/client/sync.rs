@@ -19,6 +19,7 @@ use super::error::{ClientError, ClientResult};
 use super::host::{check_transport, parse_server_url};
 use super::http::{enc, Http};
 use super::links::{link_id, Link};
+use super::progress::Progress;
 use super::scan::{self, Hashed};
 use crate::ingest::IgnoreRules;
 use serde_json::{json, Value};
@@ -26,8 +27,9 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 const DECLARE_BATCH: usize = 2_000;
@@ -44,6 +46,8 @@ pub struct Options {
     /// Allow a version that removes most of the files.
     pub force: bool,
     pub quiet: bool,
+    /// Told how far the upload has got, when the page or a caller wants to show it.
+    pub progress: Option<Arc<Progress>>,
 }
 
 #[derive(Debug, Default)]
@@ -100,23 +104,64 @@ impl Drop for Session<'_> {
 }
 
 /// Only one sync of a folder at a time (a manual run while `watch` is going, say).
-pub(super) fn lock_link(cfg: &Path, id: &str) -> ClientResult<File> {
+/// Held by a sync of one linked folder: the sync lock, and a busy mark that other processes (the
+/// tray, `watch`, the web page) can check. Both are released when this is dropped.
+pub(super) struct LinkLock {
+    _link: File,
+    _busy: File,
+}
+
+fn busy_path(cfg: &Path, id: &str) -> PathBuf {
+    cfg.join(format!("link-{id}.busy"))
+}
+
+pub(super) fn lock_link(cfg: &Path, id: &str) -> ClientResult<LinkLock> {
     fs::create_dir_all(cfg)
         .map_err(|e| ClientError::local(format!("cannot create {}", cfg.display()), e))?;
-    let f = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(cfg.join(format!("link-{id}.lock")))
-        .map_err(|e| ClientError::local("cannot open the sync lock", e))?;
+    let open = |path: PathBuf, what: &str| {
+        fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&path)
+            .map_err(|e| ClientError::local(format!("cannot open the {what}"), e))
+    };
+    let f = open(cfg.join(format!("link-{id}.lock")), "sync lock")?;
     match f.try_lock() {
-        Ok(()) => Ok(f),
-        Err(fs::TryLockError::WouldBlock) => Err(ClientError::Refused(
-            "another sync of this folder is already running".into(),
-        )),
-        Err(fs::TryLockError::Error(e)) => {
-            Err(ClientError::local("cannot lock this folder's sync", e))
+        Ok(()) => {}
+        Err(fs::TryLockError::WouldBlock) => {
+            return Err(ClientError::Refused(
+                "another sync of this folder is already running".into(),
+            ))
         }
+        Err(fs::TryLockError::Error(e)) => {
+            return Err(ClientError::local("cannot lock this folder's sync", e))
+        }
+    }
+    // Blocking, not try: a status check may hold a shared lock for a moment, and that must not
+    // refuse a sync that is starting.
+    let busy = open(busy_path(cfg, id), "busy mark")?;
+    busy.lock()
+        .map_err(|e| ClientError::local("cannot mark this folder as syncing", e))?;
+    Ok(LinkLock {
+        _link: f,
+        _busy: busy,
+    })
+}
+
+/// Whether a sync of this linked folder is running in any process right now. Read-only: it only
+/// asks the OS whether the busy mark is held, and a folder that was never synced has no mark.
+pub fn is_busy(cfg: &Path, id: &str) -> bool {
+    let Ok(f) = fs::File::open(busy_path(cfg, id)) else {
+        return false;
+    };
+    match f.try_lock_shared() {
+        Ok(()) => {
+            let _ = f.unlock();
+            false
+        }
+        Err(fs::TryLockError::WouldBlock) => true,
+        Err(fs::TryLockError::Error(_)) => false,
     }
 }
 
@@ -167,6 +212,12 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> ClientResult<Re
     };
     let id = link_id(&link.dir);
     let _lock = lock_link(cfg, &id)?;
+    let progress = opts.progress.clone().unwrap_or_default();
+    let _mirror = super::progress::mirror(
+        super::progress::mirror_path(cfg, &id),
+        "up",
+        Arc::clone(&progress),
+    );
 
     let (http, detail, device) = connect(link, cfg)?;
     follow_purges(&http, link);
@@ -204,7 +255,7 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> ClientResult<Re
             human(send_bytes)
         ));
     }
-    upload_all(&http, &session.id, &to_send, opts.quiet)?;
+    upload_all(&http, &session.id, &to_send, opts.quiet, &progress)?;
     report.uploaded_files = to_send.len();
     report.uploaded_bytes = send_bytes;
 
@@ -504,10 +555,17 @@ fn backoff(attempt: u32) -> Duration {
     Duration::from_millis((500u64 << attempt.min(5)).min(15_000))
 }
 
-fn upload_all(http: &Http, sid: &str, files: &[&Hashed], quiet: bool) -> ClientResult<()> {
+fn upload_all(
+    http: &Http,
+    sid: &str,
+    files: &[&Hashed],
+    quiet: bool,
+    progress: &Progress,
+) -> ClientResult<()> {
     if files.is_empty() {
         return Ok(());
     }
+    progress.set_total(files.len() as u64, files.iter().map(|f| f.size).sum());
     let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);
     let sent = AtomicU64::new(0);
@@ -522,8 +580,11 @@ fn upload_all(http: &Http, sid: &str, files: &[&Hashed], quiet: bool) -> ClientR
                     break;
                 }
                 let f = files[i];
+                progress.start_file(&f.rel);
                 match upload_one(http, sid, f) {
                     Ok(()) => {
+                        progress.add_bytes(f.size);
+                        progress.finish_file(&f.rel);
                         sent.fetch_add(f.size, Ordering::Relaxed);
                         let n = done.fetch_add(1, Ordering::SeqCst) + 1;
                         if !quiet
@@ -801,5 +862,22 @@ mod tests {
         assert_eq!(*waits.last().unwrap(), 15_000);
         assert!(retryable(500) && retryable(503) && retryable(429) && retryable(408));
         assert!(!retryable(400) && !retryable(404) && !retryable(409) && !retryable(422));
+    }
+
+    #[test]
+    fn a_held_sync_lock_shows_busy_to_other_processes_until_released() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path();
+        assert!(!is_busy(cfg, "abc"), "a folder never synced has no mark");
+        let held = lock_link(cfg, "abc").unwrap();
+        assert!(is_busy(cfg, "abc"));
+        assert!(!is_busy(cfg, "other"), "only this folder");
+        // A second sync of the same folder is still refused, as before.
+        assert!(matches!(
+            lock_link(cfg, "abc"),
+            Err(ClientError::Refused(_))
+        ));
+        drop(held);
+        assert!(!is_busy(cfg, "abc"));
     }
 }

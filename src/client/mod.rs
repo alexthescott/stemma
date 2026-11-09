@@ -553,6 +553,7 @@ pub fn sync_links(
         let opts = sync::Options {
             force,
             quiet: false,
+            progress: None,
         };
         match sync::sync_once(&mut all.links[i], dir, &opts) {
             Ok(report) => {

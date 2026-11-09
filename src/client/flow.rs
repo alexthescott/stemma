@@ -640,6 +640,12 @@ pub fn adopt(
 ) -> ClientResult<()> {
     let id = link_id(&link.dir);
     let _lock = lock_link(cfg, &id)?;
+    let progress = progress.unwrap_or_default();
+    let _mirror = super::progress::mirror(
+        super::progress::mirror_path(cfg, &id),
+        "down",
+        std::sync::Arc::clone(&progress),
+    );
     let (http, detail, _) = connect(link, cfg)?;
     let head = line_head(&detail, &link.line).ok_or_else(|| {
         ClientError::Refused(format!("the line {:?} has no versions yet", link.line))
@@ -663,7 +669,7 @@ pub fn adopt(
             src: &src,
             trash: &trash,
             opts: &ApplyOptions {
-                progress,
+                progress: Some(progress),
                 ..ApplyOptions::default()
             },
         },

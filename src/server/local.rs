@@ -53,6 +53,8 @@ pub struct LocalState {
 /// A bring-in that runs in the background so the page can show how far it has got.
 struct Job {
     project: String,
+    /// The folder the job brings in or follows, as the page named it.
+    folder: String,
     status: JobStatus,
     progress: Arc<Progress>,
 }
@@ -171,6 +173,7 @@ impl LocalState {
                 id,
                 Job {
                     project: b.project.clone(),
+                    folder: b.dir.clone(),
                     status: JobStatus::Running,
                     progress: Arc::clone(&progress),
                 },
@@ -216,6 +219,7 @@ impl LocalState {
             id,
             Job {
                 project,
+                folder: dir.clone(),
                 status: JobStatus::Running,
                 progress: Arc::clone(&progress),
             },
@@ -245,6 +249,22 @@ impl LocalState {
             }
         });
         id
+    }
+
+    /// Every job that is still running, with where it is up to, for a page that did not start it.
+    fn running_jobs_json(&self) -> Vec<Value> {
+        let jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        jobs.iter()
+            .filter(|(_, j)| matches!(j.status, JobStatus::Running))
+            .map(|(id, j)| {
+                json!({
+                    "job": id,
+                    "project": j.project,
+                    "folder": j.folder,
+                    "progress": j.progress.view(),
+                })
+            })
+            .collect()
     }
 
     fn job_json(&self, id: u64) -> Option<Value> {
@@ -646,6 +666,7 @@ async fn post_push(
                 &sync::Options {
                     quiet: true,
                     force: b.force,
+                    progress: None,
                 },
             )
         })?;
@@ -882,6 +903,25 @@ struct JobQuery {
     id: u64,
 }
 
+/// What is syncing right now. `jobs` are the transfers this server is running (with progress);
+/// `busy` are the linked folders a sync holds in any process (the tray, `watch`, the CLI). Live,
+/// never cached, so a page can poll it.
+async fn get_activity(Extension(st): Extension<LocalState>) -> Result<Json<Value>, ApiError> {
+    let jobs = st.running_jobs_json();
+    let v = blocking(move || {
+        let all = links::load(st.cfg())?;
+        let busy: Vec<Value> = all
+            .links
+            .iter()
+            .filter(|l| sync::is_busy(st.cfg(), &crate::client::links::link_id(&l.dir)))
+            .map(|l| json!({ "folder": l.dir, "project": l.project }))
+            .collect();
+        Ok(json!({ "jobs": jobs, "busy": busy }))
+    })
+    .await?;
+    Ok(Json(v))
+}
+
 async fn get_job(
     Extension(st): Extension<LocalState>,
     Query(q): Query<JobQuery>,
@@ -999,6 +1039,7 @@ where
         .route("/api/local/follow", post(post_follow))
         .route("/api/local/follow/start", post(post_follow_start))
         .route("/api/local/job", get(get_job))
+        .route("/api/local/activity", get(get_activity))
         .route("/api/local/unfollow", post(post_unfollow))
         .route("/api/local/relink", post(post_relink))
         .route("/api/local/browse", get(browse))

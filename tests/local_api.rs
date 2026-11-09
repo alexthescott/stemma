@@ -961,4 +961,15 @@ fn bringing_in_a_never_synced_folder_reports_progress() {
     let last = readings.last().unwrap();
     assert_eq!(last["files_total"], 1, "{readings:?}");
     assert_eq!(last["bytes_total"], 300_000, "{readings:?}");
+    // Each file that lands is named, so the page can mark it as downloaded.
+    assert_eq!(last["finished"], json!(["song.als"]), "{readings:?}");
+}
+
+#[test]
+fn nothing_is_reported_as_syncing_when_nothing_is() {
+    let w = world();
+    let r = w.ui.get("/api/local/activity");
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["jobs"], json!([]));
+    assert_eq!(r.json()["busy"], json!([]));
 }
