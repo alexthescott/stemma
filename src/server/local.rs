@@ -39,6 +39,17 @@ use std::time::Duration;
 /// lines are and never changes a file.
 pub const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
 
+/// How old a look may be when the sync page asks for it and still be shown as it is. Opening the
+/// page or coming back to it after this long looks at the folders again, so a file added a minute
+/// ago shows up without pressing anything. Reading only, like every look.
+pub const PAGE_LOOK_REUSE: Duration = Duration::from_secs(60);
+
+/// Whether a look taken at `checked_at` (unix seconds) can still be shown at `now`, reusing it
+/// for at most `window`.
+fn look_is_reusable(checked_at: Option<u64>, now: u64, window: Duration) -> bool {
+    checked_at.is_some_and(|t| now.saturating_sub(t) < window.as_secs())
+}
+
 #[derive(Clone)]
 pub struct LocalState {
     cfg: Arc<PathBuf>,
@@ -454,13 +465,10 @@ async fn get_overview(
             last.unwrap_or(nothing_yet),
         )));
     }
-    // The last look is reused for an hour (or until something changes a folder or "check now"
-    // is pressed), so opening the page never waits on every folder.
-    let fresh = |v: &Value| {
-        v["checked_at"]
-            .as_u64()
-            .is_some_and(|t| crate::client::now_secs().saturating_sub(t) < CHECK_EVERY.as_secs())
-    };
+    // The last look is reused for a minute (or until the config changes), so a visit never shows
+    // a stale state for long, yet a burst of visits does not look at every folder each time.
+    let now = crate::client::now_secs();
+    let fresh = |v: &Value| look_is_reusable(v["checked_at"].as_u64(), now, PAGE_LOOK_REUSE);
     match st.latest().filter(|v| fresh(v) && st.look_is_current()) {
         Some(v) => Ok(Json(with_interrupted(st.cfg(), v))),
         None => refreshed_view(st).await,
@@ -1232,6 +1240,21 @@ mod look_tests {
         std::thread::sleep(std::time::Duration::from_millis(20));
         std::fs::write(cfg.path().join("credentials.toml"), "").unwrap();
         assert!(!st.look_is_current());
+    }
+}
+
+#[cfg(test)]
+mod page_look_reuse_tests {
+    use super::*;
+
+    /// A look from two minutes ago is no longer shown to a page visit. Before this change the
+    /// window was an hour, so a file added after a look stayed "in sync" for up to an hour.
+    #[test]
+    fn a_two_minute_old_look_is_not_reused_by_a_page_visit() {
+        let now = 10_000;
+        assert!(!look_is_reusable(Some(now - 120), now, PAGE_LOOK_REUSE));
+        assert!(look_is_reusable(Some(now - 30), now, PAGE_LOOK_REUSE));
+        assert!(!look_is_reusable(None, now, PAGE_LOOK_REUSE));
     }
 }
 

@@ -183,6 +183,10 @@ label input { margin-top: .25rem; }
 .library-win .win-body { padding: 26px 22px 22px; }
 .page-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; margin-bottom: 1.25rem; }
 .page-head h1 { margin: 0; }
+.sync-head { align-items: center; }
+.sync-head-actions { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; justify-content: flex-end; }
+.sync-refresh { min-height: 56px; min-width: 9rem; font-size: 1.1rem; }
+.sync-note { margin: -0.5rem 0 1.25rem; }
 .project-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 32px 26px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
 .card { display: flex; flex-direction: column; gap: 10px; text-decoration: none; color: var(--ink); height: 100%; }
 .card:hover { color: var(--ink); }

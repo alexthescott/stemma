@@ -115,3 +115,37 @@ Nothing the person made is lost: before a file the node has never seen is replac
 interrupted apply is finished by planning again from the folder as it is. After a merge the folder counts as being at the
 node's head, so what still differs is exactly what was kept of the folder's own work, ready to push as a normal fast-forward.
 A node host's own folders follow the same rules, through the same screens.
+
+### Live status: how the page and the tray read it
+
+The page and the tray must show the same state. There are two separate readings, with different costs, and each has
+one place it comes from:
+
+| Reading | What it answers | Endpoint or command | Cost | Who reads it |
+|---|---|---|---|---|
+| **activity** | what is moving right now: uploads and downloads with bytes done, and folders another process is syncing | `GET /api/local/activity` | local only, cheap | the page, every 1 s while something moves, else every 4 s |
+| **the look** | each folder against its node: in sync, changed here, node ahead, diverged | `GET /api/local/overview` (reuses the last look for 60 s), `POST /api/local/check` (forced) | asks the node once per folder | the page (on visit, on return after 60 s, refresh button); the tray (`stemma status --json --remote`) |
+
+**Activity** is the live part: it carries each transfer's `progress` (`files_total`, `bytes_done`, `bytes_resumed`) and drives
+the page's "syncing now" band and speed meters. It is read from the running server, so a transfer started in the page is seen by
+every window on that server, and by the tray once the tray reads it.
+
+**The look** is never sent continuously. It runs on a visit (when the last look is over 60 s old), on the refresh button, on
+"Check now", and in the background once an hour (`stemma watch`, and the server's own hourly look). It is read-only: it never
+moves a file.
+
+Fetch sequence for the tray (target; the tray does not do this yet, see BUILD_PLAN Part L):
+
+1. Start: read `local-url` from the config directory. It holds the server address and its access token. No token, no server:
+   the tray falls back to `stemma status --json --remote` alone.
+2. Every 1 s while `activity` lists jobs, every 4 s while idle: `GET /api/local/activity` with the token. Each job becomes a
+   row with the same progress line the page shows (done / total, speed). A finished job triggers step 3 once.
+3. On start, on "Check now", and after a job finishes: `POST /api/local/check`, then the tray reads the look from the response.
+   Hourly, as today, the tray also looks on its own.
+4. The tray's dot and menu come from the activity and the look together, through the existing `model` functions, so the dot is
+   amber while a transfer runs, whatever the look said.
+
+Today's tray polls `stemma status --json --remote` once an hour (and on Check now). That process reads the folders itself and does not see
+transfers running inside `stemma serve`, so a download started in the page is invisible to the tray until the look catches up.
+That is the gap this section closes. Nothing here moves data: activity and look are reads, and transfers keep the rules above.
+
