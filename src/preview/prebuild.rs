@@ -81,6 +81,7 @@ pub fn discover(
                 let repo = lock();
                 kinds_for(class, &ext)
                     .iter()
+                    .filter(|k| svc.allows(k))
                     .any(|k| matches!(repo.preview_get(&entry.file_hash, k), Ok(None)))
             };
             if missing {
@@ -113,6 +114,12 @@ pub fn start(svc: PreviewService, repo: Arc<Mutex<Repo>>, blobs: Arc<dyn BlobSto
                     epoch = svc.epoch();
                     seen = Seen::default();
                     todo.clear();
+                }
+                if !svc.enabled() {
+                    // The cache is off: build nothing ahead. Turning it on bumps the epoch.
+                    todo.clear();
+                    std::thread::sleep(FEED_POLL);
+                    continue;
                 }
                 todo.extend(discover(&repo, &*blobs, &svc, &mut seen));
                 while let Some(job) = todo.pop_front() {

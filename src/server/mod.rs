@@ -211,6 +211,7 @@ impl AppState {
             blobs.clone(),
             repo.clone(),
         );
+        previews.set_policy(dd.config.previews_enabled, &dd.config.previews_off);
         let webauthn =
             webauthn::build_webauthn(&dd.config, opts.passkey_localhost_port.unwrap_or(8080))
                 .map_err(RepoError::Invalid)?;
@@ -490,6 +491,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/storage/limit", post(storage::set_limit))
         .route("/api/storage/previews", get(storage::previews))
         .route("/api/storage/previews/clear", post(storage::clear_previews))
+        .route(
+            "/api/storage/previews/settings",
+            post(storage::set_preview_settings),
+        )
         .route(
             "/api/projects",
             get(api::list_projects).post(api::create_project),

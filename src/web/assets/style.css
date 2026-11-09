@@ -878,3 +878,5 @@ dialog.editor-dialog { width: min(920px, 96vw); }
 .info-pane > summary { cursor: pointer; color: var(--mute); min-height: 44px; display: flex; align-items: center; width: fit-content; }
 .info-pane[open] > summary { color: var(--ink); }
 .info-pane > :not(summary) { border-left: 2px solid var(--ink); padding-left: 1rem; margin-left: .25rem; }
+.cache-win td.toggle input, .cache-win .check input { width: 1.25rem; height: 1.25rem; }
+.cache-win tr.muted th, .cache-win tr.muted td.num { opacity: .6; }

@@ -111,11 +111,23 @@ async function previewCacheWindow(refresh: Refresh) {
     err.textContent = '';
     try { await post('/api/storage/previews/clear', kind ? { kind } : {}); refresh(); } catch (e) { btn.disabled = false; err.textContent = message(e); }
   };
+  // Saved at once; the page redraws from what the server now says.
+  const saving = async (box: HTMLInputElement, body: object) => {
+    box.disabled = true;
+    err.textContent = '';
+    try { await post('/api/storage/previews/settings', body); refresh(); } catch (e) { box.checked = !box.checked; box.disabled = false; err.textContent = message(e); }
+  };
+  const master: HTMLInputElement = h('input', { type: 'checkbox', id: 'cache-on', checked: cache.enabled,
+    onchange: () => saving(master, { enabled: master.checked }) });
   const rows = cache.kinds.map((k) => {
-    const btn: HTMLButtonElement = h('button', { class: 'button small', type: 'button', 'aria-label': `Clear ${KIND_NAMES[k.kind] || k.kind}`,
-      onclick: () => clearing(btn, k.kind, `Clear ${plural(k.files, 'file')} of ${KIND_NAMES[k.kind] || k.kind}? They are made again when needed. No project data is touched.`) }, 'clear…');
-    return h('tr', null,
-      h('th', { scope: 'row' }, KIND_NAMES[k.kind] || k.kind),
+    const name = KIND_NAMES[k.kind] || k.kind;
+    const btn: HTMLButtonElement = h('button', { class: 'button small', type: 'button', 'aria-label': `Clear ${name}`, disabled: k.files === 0,
+      onclick: () => clearing(btn, k.kind, `Clear ${plural(k.files, 'file')} of ${name}? They are made again when needed. No project data is touched.`) }, 'clear…');
+    const on: HTMLInputElement = h('input', { type: 'checkbox', checked: k.enabled, 'aria-label': `Make ${name}`,
+      onchange: () => saving(on, { kinds: { [k.kind]: on.checked } }) });
+    return h('tr', { class: cache.enabled && k.enabled ? '' : 'muted', 'data-kind': k.kind },
+      h('td', { class: 'toggle', 'data-label': 'on' }, on),
+      h('th', { scope: 'row' }, name),
       h('td', { class: 'num', 'data-label': 'files' }, String(k.files)),
       h('td', { class: 'num', 'data-label': 'size' }, fmtBytes(k.bytes)),
       h('td', { class: 'actions' }, btn));
@@ -125,11 +137,13 @@ async function previewCacheWindow(refresh: Refresh) {
   return windowBox('preview cache', [
     h('p', null, cache.files ? `${plural(cache.files, 'file')}, ${fmtBytes(cache.bytes)}.` : 'Nothing cached.',
       cache.building ? ` ${cache.building} being made now.` : ''),
-    cache.files ? h('div', { class: 'table-wrap' }, h('table', { class: 'grid' },
-      h('thead', null, h('tr', null, ['kind', 'files', 'size', ''].map((c) => h('th', { scope: 'col' }, c)))),
-      h('tbody', null, rows))) : null,
+    h('label', { class: 'check' }, master, ' make previews'),
+    cache.enabled ? null : h('p', { class: 'muted' }, 'Off: nothing new is made or built ahead, and a file shows no preview until this is on again. What is already cached is still shown.'),
+    h('div', { class: 'table-wrap' }, h('table', { class: 'grid' },
+      h('thead', null, h('tr', null, ['on', 'kind (biggest first)', 'files', 'size', ''].map((c) => h('th', { scope: 'col' }, c)))),
+      h('tbody', null, rows))),
     h('p', { class: 'muted' }, 'Thumbnails, waveforms and playback copies, made from the stored files and shared by every version and fork. ',
-      cache.prebuild ? 'While the server runs they are built ahead of time, newest first, one at a time, so a file is usually ready before you open it. After a clear they are rebuilt the same way.'
+      cache.prebuild && cache.enabled ? 'While the server runs they are built ahead of time, newest first, one at a time, so a file is usually ready before you open it. After a clear they are rebuilt the same way.'
         : 'Building ahead of time is off on this server (it was started with --no-prebuild), so they are made when a file is opened.'),
     h('div', { class: 'row' }, all), err,
   ], 'cache-win');

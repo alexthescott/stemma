@@ -173,6 +173,17 @@ async function main() {
   const cacheBefore = await page.eval("fetch('/api/storage/previews').then((r) => r.json())");
   const cleared = await page.eval("fetch('/api/me').then((r) => r.json()).then((m) => fetch('/api/storage/previews/clear', { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': m.csrf }, body: '{}' })).then((r) => r.json())");
   check(cacheBefore.files === 0 || cleared.files > 0, 'clearing the cache removes the derived files');
+  // The cache has a global switch and one per kind, biggest first; a click saves at once.
+  const kindsShown = await page.eval("[...document.querySelectorAll('.cache-win tbody tr')].map((r) => r.dataset.kind).join(',')");
+  check(kindsShown.split(',').length === 6 && await page.eval("!!document.querySelector('#cache-on')"), 'the cache lists every kind with a switch, and has a global switch');
+  // The redraw after a save is what proves it: the "Off:" note appears with it (the old box is
+  // disabled while saving, so wait for the new one before clicking again).
+  await page.eval("document.querySelector('#cache-on').click()");
+  await page.waitFor("document.querySelector('.cache-win') && /Off: nothing new is made/.test(document.querySelector('.cache-win').innerText)", 'the global switch turns the cache off');
+  check(await page.eval("fetch('/api/storage/previews').then((r) => r.json()).then((j) => j.enabled === false)"), 'the global switch is saved on the server');
+  await page.eval("document.querySelector('#cache-on').click()");
+  await page.waitFor("document.querySelector('.cache-win') && !/Off: nothing new is made/.test(document.querySelector('.cache-win').innerText) && document.querySelector('#cache-on').checked", 'the global switch turns the cache back on');
+  check(true, 'the cache switches save and redraw');
   await page.go('#/storage'); // the old address still lands on it
   await page.waitFor("document.querySelector('.cache-win')", 'the old storage address opens the storage tab');
   check(true, 'the old storage address opens the storage tab of settings');
@@ -381,7 +392,7 @@ async function main() {
     cli(A, ['snapshot', 'Field Recordings', '--dir', fieldNode, '-m', 'wind at the pier']);
     writeFileSync(join(frReal, 'rain.flac'), noise(3_100_000, 16));
     writeFileSync(join(frReal, 'idea.txt'), 'only here\n');
-    await page.click('button', 'check now');
+    await page.click('button', 'refresh');
     await page.waitFor("document.querySelector('.ls-hot')", 'the diverged folder', 30000);
     check(/diverged/.test(await page.text('.sync-table')), 'a folder changed on both sides is marked diverged');
 
@@ -430,7 +441,7 @@ async function main() {
     const movedDir = join(dirname(frReal), 'SCOTTY_MUSIC_moved');
     renameSync(frReal, movedDir);
     await page.go('#/folders');
-    await page.click('button', 'check now');
+    await page.click('button', 'refresh');
     await page.waitFor("document.body.innerText.includes('folder not found')", 'the missing folder in the overview', 30000);
     await page.click('a', 'locate or remove');
     await page.waitFor("[...document.querySelectorAll('button')].some((b) => b.textContent.includes('locate folder'))", 'the locate button');
@@ -445,7 +456,7 @@ async function main() {
     check(true, 'pointing the link at the moved folder brings it back in sync, remembered state and all');
     rmSync(movedDir, { recursive: true, force: true });
     await page.go('#/folders');
-    await page.click('button', 'check now');
+    await page.click('button', 'refresh');
     await page.waitFor("document.body.innerText.includes('folder not found')", 'the deleted folder reported missing', 30000);
     await page.click('a', 'locate or remove');
     await page.waitFor("[...document.querySelectorAll('button')].some((b) => b.textContent.includes('stop following'))", 'the stop following button');
@@ -505,6 +516,11 @@ async function main() {
   await page.go(`#/p/${encodeURIComponent('Night Drive')}?path=song.wav`);
   await page.waitFor("String(window.__audioSrc || '').includes('song.wav')", 'the song to be loaded while its waveform is still pending');
   check(true, 'a song is loaded into the player without waiting for its waveform');
+  // While the waveform is pending the placeholder moves (a swell travels along it); it is still when it is not.
+  const frame1 = await page.eval("document.querySelector('canvas.waveform').toDataURL()");
+  await page.eval("new Promise((r) => setTimeout(r, 400))");
+  const frame2 = await page.eval("document.querySelector('canvas.waveform').toDataURL()");
+  check(frame1 !== frame2, 'the waveform placeholder animates while the waveform is being made');
   await page.eval('window.fetch = window.__realFetch');
   await nodeA.kill();
   await sleep(500);

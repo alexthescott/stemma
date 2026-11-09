@@ -23,7 +23,7 @@ use std::io::BufWriter;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 pub const KINDS: [&str; 6] = [
     "thumb256",
@@ -86,6 +86,14 @@ struct Shared {
     inflight: Mutex<HashSet<(Hash, Class)>>,
     /// Bumped when the cache is cleared, so the pre-builder starts over.
     epoch: AtomicU64,
+    /// What may be made: set from `config.toml` at start and by the settings screen.
+    policy: RwLock<Policy>,
+}
+
+#[derive(Clone)]
+struct Policy {
+    enabled: bool,
+    off: HashSet<String>,
 }
 
 #[derive(Clone)]
@@ -110,6 +118,10 @@ impl PreviewService {
             repo,
             inflight: Mutex::new(HashSet::new()),
             epoch: AtomicU64::new(0),
+            policy: RwLock::new(Policy {
+                enabled: true,
+                off: HashSet::new(),
+            }),
         });
         let (tx, rx) = sync_channel::<Job>(QUEUE_DEPTH);
         let rx = Arc::new(Mutex::new(rx));
@@ -121,6 +133,30 @@ impl PreviewService {
                 .expect("spawn preview worker");
         }
         Self { shared, tx }
+    }
+
+    /// Sets what may be made: the cache as a whole, and kinds switched off one by one. Existing
+    /// files are untouched and still served. The pre-builder starts over so it sees the change.
+    pub fn set_policy(&self, enabled: bool, off: &[String]) {
+        *self
+            .shared
+            .policy
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Policy {
+            enabled,
+            off: off.iter().cloned().collect(),
+        };
+        self.note_cleared();
+    }
+
+    /// Is the cache on at all?
+    pub fn enabled(&self) -> bool {
+        self.shared.allows_any()
+    }
+
+    /// May this kind be made now? (Whether the server *can* make it is [`Self::supports`].)
+    pub fn allows(&self, kind: &str) -> bool {
+        self.shared.allows(kind)
     }
 
     /// Changes whenever the cache is cleared.
@@ -175,6 +211,13 @@ impl PreviewService {
 
     /// Queues generation unless it is already running. `false` = queue full (caller retries on next poll).
     pub fn enqueue(&self, job: Job) -> bool {
+        // Nothing of this class is switched on: there is nothing to make, so nothing to wait for.
+        if !kinds_for(job.class, &job.ext)
+            .iter()
+            .any(|k| self.shared.allows(k))
+        {
+            return true;
+        }
         let key = (job.content, job.class);
         if !self
             .shared
@@ -225,6 +268,20 @@ fn worker(shared: &Shared, rx: &Mutex<Receiver<Job>>) {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&(job.content, job.class));
+    }
+}
+
+impl Shared {
+    fn allows_any(&self) -> bool {
+        self.policy
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .enabled
+    }
+
+    fn allows(&self, kind: &str) -> bool {
+        let p = self.policy.read().unwrap_or_else(|e| e.into_inner());
+        p.enabled && !p.off.contains(kind)
     }
 }
 
@@ -312,6 +369,7 @@ fn process(shared: &Shared, job: &Job) {
     }
 
     match job.class {
+        Class::Cover if !shared.allows("cover") => {}
         Class::Cover => {
             let result = match shared.tools.ffmpeg.as_deref() {
                 None => Err("ffmpeg is not installed".to_owned()),
@@ -329,6 +387,9 @@ fn process(shared: &Shared, job: &Job) {
         }
         Class::Image => {
             for (kind, size) in thumbs::SIZES {
+                if !shared.allows(kind) {
+                    continue;
+                }
                 let result = make_thumb(
                     shared,
                     job,
@@ -342,7 +403,12 @@ fn process(shared: &Shared, job: &Job) {
         }
         Class::Audio => {
             // Metadata is independent of the waveform: either can fail without the other.
-            if let Some(probe) = shared.tools.ffprobe.as_deref() {
+            if let Some(probe) = shared
+                .tools
+                .ffprobe
+                .as_deref()
+                .filter(|_| shared.allows("meta"))
+            {
                 let meta = audio::probe_json(probe, &input).and_then(|json| {
                     let produced = shared.tmp.join(format!("{stem}-meta.json"));
                     fs::write(&produced, json).map_err(|e| e.to_string())?;
@@ -351,7 +417,10 @@ fn process(shared: &Shared, job: &Job) {
                 record(shared, &job.content, "meta", meta);
             }
             let Some(bin) = shared.tools.ffmpeg.clone() else {
-                for kind in kinds_for(job.class, &job.ext) {
+                for kind in kinds_for(job.class, &job.ext)
+                    .into_iter()
+                    .filter(|k| shared.allows(k))
+                {
                     record(
                         shared,
                         &job.content,
@@ -362,13 +431,15 @@ fn process(shared: &Shared, job: &Job) {
                 let _ = fs::remove_file(&input);
                 return;
             };
-            let wave = audio::waveform_json(&bin, &input).and_then(|json| {
-                let produced = shared.tmp.join(format!("{stem}-wave.json"));
-                fs::write(&produced, json).map_err(|e| e.to_string())?;
-                publish(shared, &job.content, "waveform", &produced, "json")
-            });
-            record(shared, &job.content, "waveform", wave);
-            if !audio::browser_friendly(&job.ext) {
+            if shared.allows("waveform") {
+                let wave = audio::waveform_json(&bin, &input).and_then(|json| {
+                    let produced = shared.tmp.join(format!("{stem}-wave.json"));
+                    fs::write(&produced, json).map_err(|e| e.to_string())?;
+                    publish(shared, &job.content, "waveform", &produced, "json")
+                });
+                record(shared, &job.content, "waveform", wave);
+            }
+            if !audio::browser_friendly(&job.ext) && shared.allows("audio") {
                 let produced = shared.tmp.join(format!("{stem}-proxy.m4a"));
                 let proxy = audio::make_proxy(&bin, &input, &produced)
                     .and_then(|()| publish(shared, &job.content, "audio", &produced, "m4a"));

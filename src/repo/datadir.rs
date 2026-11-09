@@ -77,6 +77,23 @@ pub struct StoreConfig {
     /// removed because of it. Unset: only the drive's own free space limits growth.
     #[serde(default)]
     pub storage_limit_bytes: Option<u64>,
+    /// The preview cache as a whole (thumbnails, waveforms, playback copies). Off: nothing new is
+    /// made or built ahead; what is already cached is still served.
+    #[serde(default = "yes")]
+    pub previews_enabled: bool,
+    /// Kinds of preview switched off one by one (see `preview::KINDS`). The two heavy ones, waveforms
+    /// (ffmpeg decodes the whole file) and playback copies (a re-encode), start off; a store whose
+    /// config says nothing gets the same.
+    #[serde(default = "heavy_kinds")]
+    pub previews_off: Vec<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn heavy_kinds() -> Vec<String> {
+    vec!["waveform".to_owned(), "audio".to_owned()]
 }
 
 /// What `stemma init` sets as the limit: 500 GB (decimal, as drives are sold), which leaves a
@@ -100,6 +117,8 @@ impl Default for StoreConfig {
             passkey_rp_id: None,
             passkey_origins: Vec::new(),
             storage_limit_bytes: None,
+            previews_enabled: true,
+            previews_off: heavy_kinds(),
         }
     }
 }
@@ -193,11 +212,24 @@ impl DataDir {
         })
     }
 
-    /// Changes the storage limit (`None` removes it). Rewrites `config.toml` through a temporary
-    /// file so a yanked drive never leaves a half-written config.
+    /// Changes the storage limit (`None` removes it).
     pub fn set_storage_limit(&mut self, limit: Option<u64>) -> Result<(), DataDirError> {
+        self.update_config(|c| c.storage_limit_bytes = limit)
+    }
+
+    /// Sets whether previews are made at all, and which kinds are switched off.
+    pub fn set_previews(&mut self, enabled: bool, off: Vec<String>) -> Result<(), DataDirError> {
+        self.update_config(|c| {
+            c.previews_enabled = enabled;
+            c.previews_off = off;
+        })
+    }
+
+    /// Rewrites `config.toml` through a temporary file so a yanked drive never leaves a
+    /// half-written config.
+    fn update_config(&mut self, change: impl FnOnce(&mut StoreConfig)) -> Result<(), DataDirError> {
         let mut config = self.config.clone();
-        config.storage_limit_bytes = limit;
+        change(&mut config);
         let text =
             toml::to_string_pretty(&config).map_err(|e| DataDirError::BadConfig(e.to_string()))?;
         let tmp = self.root.join("tmp").join("config.toml.new");
@@ -291,6 +323,16 @@ pub fn resolve_data_dir(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn heavy_previews_start_off_and_an_old_config_gets_the_same() {
+        let old: StoreConfig = toml::from_str("format_version = 1\n").unwrap();
+        assert!(old.previews_enabled);
+        assert_eq!(old.previews_off, ["waveform", "audio"]);
+        assert_eq!(StoreConfig::default().previews_off, old.previews_off);
+        let set: StoreConfig = toml::from_str("format_version = 1\npreviews_off = []\n").unwrap();
+        assert!(set.previews_off.is_empty(), "an explicit choice is kept");
+    }
 
     #[test]
     fn open_refuses_missing_and_uninitialized() {

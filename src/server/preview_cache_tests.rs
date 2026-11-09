@@ -34,7 +34,20 @@ async fn the_cache_is_listed_by_kind_and_cleared_without_touching_anything_else(
         (j["files"].as_u64(), j["bytes"].as_u64()),
         (Some(2), Some(110))
     );
-    assert_eq!(j["kinds"].as_array().unwrap().len(), 2);
+    // Every kind is listed (so a switched-off one can be switched on), biggest first.
+    let kinds = j["kinds"].as_array().unwrap();
+    assert_eq!(kinds.len(), crate::preview::KINDS.len());
+    assert_eq!(kinds[0]["kind"], "thumb256");
+    assert_eq!(kinds[1]["kind"], "waveform");
+    assert!(kinds
+        .windows(2)
+        .all(|w| w[0]["bytes"].as_u64() >= w[1]["bytes"].as_u64()));
+    // Waveforms and playback copies start off; the rest on.
+    for k in kinds {
+        let heavy = k["kind"] == "waveform" || k["kind"] == "audio";
+        assert_eq!(k["enabled"], !heavy, "{}", k["kind"]);
+    }
+    assert_eq!(j["enabled"], true);
 
     let bad = post(
         &e.app,
@@ -115,4 +128,61 @@ async fn only_an_admin_sees_or_clears_the_cache() {
     .await;
     assert_eq!(c.status, StatusCode::FORBIDDEN);
     assert!(thumb.exists());
+}
+
+#[tokio::test]
+async fn switched_off_kinds_and_the_global_switch_stop_new_previews_but_serve_the_cache() {
+    let e = media_env(vec![]);
+    let (tok, csrf) = login(&e.app).await;
+    let set =
+        |body: serde_json::Value| post(&e.app, "/api/storage/previews/settings", &tok, &csrf, body);
+
+    // One made while on stays served when its kind is switched off; the other kind is not made.
+    let on = settled(&e.app, &preview_url("cover.png", "thumb256"), &tok).await;
+    assert_eq!(on.status, StatusCode::OK);
+    assert_eq!(
+        set(json!({"kinds": {"thumb256": false, "thumb1024": false}}))
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let kept = get(&e.app, &preview_url("cover.png", "thumb256"), &tok).await;
+    assert_eq!(kept.status, StatusCode::OK);
+    let none = get(&e.app, &preview_url("cover.png", "thumb1024"), &tok).await;
+    assert_eq!(none.status, StatusCode::NOT_FOUND);
+    assert_eq!(none.json()["status"], "disabled");
+    let listed = get(&e.app, "/api/storage/previews", &tok).await.json();
+    let t = listed["kinds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|k| k["kind"] == "thumb1024")
+        .unwrap()
+        .clone();
+    assert_eq!(t["enabled"], false);
+    // It persists in config.toml.
+    assert!(crate::repo::DataDir::open(e.dd.root())
+        .unwrap()
+        .config
+        .previews_off
+        .contains(&"thumb1024".to_owned()));
+
+    // Back on for one kind; the global switch off beats it.
+    assert_eq!(
+        set(json!({"kinds": {"thumb1024": true}})).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(set(json!({"enabled": false})).await.status, StatusCode::OK);
+    let off = get(&e.app, &preview_url("cover.png", "thumb1024"), &tok).await;
+    assert_eq!(off.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        get(&e.app, "/api/storage/previews", &tok).await.json()["enabled"],
+        false
+    );
+    assert_eq!(set(json!({"enabled": true})).await.status, StatusCode::OK);
+    let again = settled(&e.app, &preview_url("cover.png", "thumb1024"), &tok).await;
+    assert_eq!(again.status, StatusCode::OK);
+
+    let bad = set(json!({"kinds": {"../x": false}})).await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
 }

@@ -11,6 +11,8 @@ import { maxZoom as zoomLimit, clampWindow, zoomWindow, visibleBars } from './wa
 
 export type WaveformView = HTMLDivElement & {
   setStatus(text: string): void;
+  /** Animates the placeholder while the waveform is being made or streamed in. */
+  setLoading(on: boolean): void;
   setData(data: { peaks: number[]; duration: number }): void;
 };
 
@@ -36,7 +38,7 @@ function ditherPattern(ctx: CanvasRenderingContext2D, color: string) {
 // paint, shows `status` over a flat placeholder, and keeps its controls inert, so nothing on the page
 // moves when the waveform arrives. Call `setData` (after the track is loaded) to bring it to life,
 // or `setStatus` to say why there is nothing to show.
-export function waveformPlayer({ key, peaks = null!, duration = 0, status = '' }: { key: string; peaks?: number[]; duration?: number; status?: string }) {
+export function waveformPlayer({ key, peaks = null!, duration = 0, status = '', loading = false }: { key: string; peaks?: number[]; duration?: number; status?: string; loading?: boolean }) {
   let ready = !!peaks;
   peaks = peaks || [];
   const ac = new AbortController();
@@ -201,15 +203,33 @@ export function waveformPlayer({ key, peaks = null!, duration = 0, status = '' }
     time.textContent = `${fmtTime(audio.currentTime, dur)} / ${fmtTime(dur, dur)}`;
   }
 
-  // A flat, faint line with the status over it: the same size as the real thing.
+  // A flat, faint line with the status over it: the same size as the real thing. While the waveform
+  // is on its way, a soft swell of bars travels along it so the wait reads as work in progress, not
+  // a dead player (a still, uneven shape instead under reduced motion).
+  let loading_ = loading;
+  let loadRaf = 0;
+  const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   function drawPlaceholder(ctx: CanvasRenderingContext2D, w: number, hgt: number) {
     ctx.fillStyle = color('--wave', '#9a9a9a');
-    ctx.globalAlpha = 0.35;
     const n = barsAcross(), pitch = w / n;
-    for (let i = 0; i < n; i++) ctx.fillRect(i * pitch, (hgt - 4) / 2, Math.max(1, pitch - 1), 4);
+    const t = still ? 0 : performance.now() / 700;
+    for (let i = 0; i < n; i++) {
+      // Two slow waves of different length, so the swell never repeats exactly.
+      const swell = loading_ ? (Math.sin(i / 9 - t) + Math.sin(i / 23 - t * 0.6) + 2) / 4 : 0;
+      const bar = 4 + swell * Math.min(hgt * 0.4, 60);
+      ctx.globalAlpha = loading_ ? 0.25 + swell * 0.35 : 0.35;
+      ctx.fillRect(i * pitch, (hgt - bar) / 2, Math.max(1, pitch - 1), bar);
+    }
     ctx.globalAlpha = 1;
     drawStatus(ctx, w, hgt);
   }
+  const loadTick = () => {
+    loadRaf = 0;
+    if (!loading_ || ready || !wrap.isConnected) return;
+    draw();
+    loadRaf = requestAnimationFrame(loadTick);
+  };
+  const startLoading = () => { if (loading_ && !ready && !still && !loadRaf) loadRaf = requestAnimationFrame(loadTick); };
   function drawStatus(ctx: CanvasRenderingContext2D, w: number, hgt: number) {
     if (!currentStatus) return;
     ctx.fillStyle = color('--muted', '#666');
@@ -219,11 +239,13 @@ export function waveformPlayer({ key, peaks = null!, duration = 0, status = '' }
     ctx.fillText(currentStatus, w / 2, hgt / 2 - 18);
   }
   let currentStatus = status;
-  wrap.setStatus = (text) => { currentStatus = text; draw(); };
+  wrap.setStatus = (text) => { currentStatus = text; loading_ = false; draw(); };
+  wrap.setLoading = (on) => { loading_ = on; if (on) startLoading(); else draw(); };
   wrap.setData = ({ peaks: p, duration: d }) => {
     peaks = p;
     duration = d;
     ready = true;
+    loading_ = false;
     currentStatus = '';
     viewStart = 0; viewLen = 1;
     controls.removeAttribute('inert');
@@ -287,6 +309,6 @@ export function waveformPlayer({ key, peaks = null!, duration = 0, status = '' }
   on(audio, 'loadedmetadata', draw);
   on(window, 'resize', draw);
   on(window, 'stemma-theme', draw); // repaint in the new ink and highlight (see prefs.js)
-  requestAnimationFrame(() => { attached = true; sync(); draw(); if (!audio.paused) kick(); });
+  requestAnimationFrame(() => { attached = true; sync(); draw(); if (!audio.paused) kick(); startLoading(); });
   return wrap;
 }

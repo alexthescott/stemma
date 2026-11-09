@@ -849,7 +849,7 @@ async fn file_endpoints_require_login() {
 use std::time::Duration;
 
 /// Polls a preview URL until it stops answering 202 (pending).
-async fn settled(app: &Router, uri: &str, tok: &str) -> Reply {
+pub async fn settled(app: &Router, uri: &str, tok: &str) -> Reply {
     for _ in 0..200 {
         let r = get(app, uri, tok).await;
         if r.status != StatusCode::ACCEPTED {
@@ -860,11 +860,11 @@ async fn settled(app: &Router, uri: &str, tok: &str) -> Reply {
     panic!("preview never settled: {uri}");
 }
 
-fn preview_url(path: &str, kind: &str) -> String {
+pub fn preview_url(path: &str, kind: &str) -> String {
     format!("/api/projects/media/preview?path={path}&kind={kind}")
 }
 
-fn png_bytes(w: u32, h: u32) -> Vec<u8> {
+pub fn png_bytes(w: u32, h: u32) -> Vec<u8> {
     let img = image::RgbImage::from_fn(w, h, |x, y| {
         image::Rgb([(x % 251) as u8, (y % 241) as u8, 128])
     });
@@ -873,7 +873,7 @@ fn png_bytes(w: u32, h: u32) -> Vec<u8> {
     out.into_inner()
 }
 
-fn media_env(extra: Vec<(&'static str, Vec<u8>)>) -> Env {
+pub fn media_env(extra: Vec<(&'static str, Vec<u8>)>) -> Env {
     let mut files = vec![
         ("cover.png", png_bytes(1200, 600)),
         ("bad.png", b"this is not a png".to_vec()),
@@ -1053,7 +1053,17 @@ async fn audio_waveform_and_proxy_end_to_end() {
         ("stems/tone.wav", std::fs::read(&wav).unwrap()),
         ("loop.mp3", b"not really mp3".to_vec()),
     ]);
-    let (tok, _) = login(&e.app).await;
+    let (tok, csrf) = login(&e.app).await;
+    // Waveforms and playback copies start switched off; this test is about making them.
+    let on = post(
+        &e.app,
+        "/api/storage/previews/settings",
+        &tok,
+        &csrf,
+        json!({"kinds": {"waveform": true, "audio": true}}),
+    )
+    .await;
+    assert_eq!(on.status, StatusCode::OK);
 
     let wave = settled(&e.app, &preview_url("stems%2Ftone.wav", "waveform"), &tok).await;
     assert_eq!(

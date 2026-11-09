@@ -152,7 +152,7 @@ async function showAudio(body: HTMLElement, project: string, ref: string, entry:
   // for the file's details), so nothing below it moves as the data arrives or when you click on to
   // the next file.
   const details = h('div', { class: 'audio-details' });
-  const player = waveformPlayer({ key: trackKey(entry.file_hash, entry.path), status: 'Generating waveform\u2026' });
+  const player = waveformPlayer({ key: trackKey(entry.file_hash, entry.path), status: 'Generating waveform\u2026', loading: true });
   body.append(player, details);
   refreshDock();
   // Metadata arrives on its own schedule; it never blocks or breaks the player.

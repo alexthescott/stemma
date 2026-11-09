@@ -200,13 +200,78 @@ pub async fn previews(
         .map_err(ApiError::internal)?;
     let files: usize = kinds.iter().map(|k| k.files).sum();
     let bytes: u64 = kinds.iter().map(|k| k.bytes).sum();
+    // Every kind, so one that is off (or empty) can be switched back on; biggest first.
+    let mut rows: Vec<Value> = crate::preview::KINDS
+        .iter()
+        .map(|kind| {
+            let t = kinds.iter().find(|k| k.kind == *kind);
+            json!({
+                "kind": kind,
+                "files": t.map_or(0, |k| k.files),
+                "bytes": t.map_or(0, |k| k.bytes),
+                "enabled": state.previews().allows(kind),
+            })
+        })
+        .collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(r["bytes"].as_u64()));
     Ok(Json(json!({
         "files": files,
         "bytes": bytes,
-        "kinds": kinds.iter().map(|k| json!({ "kind": k.kind, "files": k.files, "bytes": k.bytes })).collect::<Vec<_>>(),
+        "kinds": rows,
         "building": state.previews().inflight_len(),
         "prebuild": state.0.opts.prebuild_previews,
+        "enabled": state.previews().enabled(),
     })))
+}
+
+#[derive(Deserialize)]
+pub struct PreviewSettingsBody {
+    /// The cache as a whole.
+    enabled: Option<bool>,
+    /// Kinds to switch on (`true`) or off (`false`); kinds not named stay as they are.
+    #[serde(default)]
+    kinds: std::collections::BTreeMap<String, bool>,
+}
+
+/// `POST /api/storage/previews/settings`: the global switch and the per-kind switches. Saved in
+/// `config.toml`, applied at once. Switching off makes nothing new and builds nothing ahead; it
+/// never deletes what is cached (that is "clear").
+pub async fn set_preview_settings(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Json(body): Json<PreviewSettingsBody>,
+) -> ApiResult<Json<Value>> {
+    require_admin_browser(&sess)?;
+    if body
+        .kinds
+        .keys()
+        .any(|k| !crate::preview::KINDS.contains(&k.as_str()))
+    {
+        return Err(ApiError::bad_request("unknown kind of preview"));
+    }
+    let root = state.0.data_root.clone();
+    let (enabled, off) = tokio::task::spawn_blocking(move || {
+        let mut dd = DataDir::open(&root).map_err(|e| e.to_string())?;
+        let enabled = body.enabled.unwrap_or(dd.config.previews_enabled);
+        let mut off: std::collections::BTreeSet<String> =
+            dd.config.previews_off.iter().cloned().collect();
+        for (kind, on) in body.kinds {
+            if on {
+                off.remove(&kind);
+            } else {
+                off.insert(kind);
+            }
+        }
+        let off: Vec<String> = off.into_iter().collect();
+        dd.set_previews(enabled, off.clone())
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>((enabled, off))
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(ApiError::internal)?;
+    state.previews().set_policy(enabled, &off);
+    Ok(Json(json!({ "enabled": enabled, "off": off })))
 }
 
 #[derive(Deserialize)]

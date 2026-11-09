@@ -878,6 +878,10 @@ pub async fn preview(
         _ => {}
     }
 
+    // Switched off in settings: what is cached is still served (above), nothing new is made.
+    if !state.previews().allows(&kind) {
+        return Ok(status_reply(StatusCode::NOT_FOUND, "disabled"));
+    }
     // Make sure the data is local before queueing (a missing chunk answers 503 here).
     files::chunk_source(&state, &entry.chunks, entry.size).await?;
     state.previews().enqueue(crate::preview::Job {
