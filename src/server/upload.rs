@@ -56,6 +56,8 @@ struct PartFile {
     /// Normalized project path this will become.
     path: String,
     declared: u64,
+    /// The whole file's hash, when the client said: a later attempt at the same content carries on.
+    file_hash: Option<String>,
     len: AtomicU64,
     busy: AtomicBool,
 }
@@ -482,7 +484,7 @@ const MAX_DECLARED_PER_CALL: usize = 5_000;
 /// What `declare` found: files adopted from the project as they are, and the rest.
 struct Decision {
     adopted: Vec<(String, Staged)>,
-    need: Vec<String>,
+    need: Vec<(String, Hash, u64)>,
     skipped: usize,
     rejected: Vec<String>,
 }
@@ -554,7 +556,7 @@ fn sort_declared(
                     chunks: e.chunks.clone(),
                 },
             )),
-            None => d.need.push(norm),
+            None => d.need.push((norm, hash, f.size)),
         }
     }
     Ok(d)
@@ -596,19 +598,27 @@ pub async fn declare(
         d.adopted.iter().map(|(_, s)| s.size).sum::<u64>(),
     );
     with_upload(&state, &id, sess.user_id, move |u| {
+        // Already received, in an attempt that was cut off: the same content needs no second send.
+        let (staged, need): (Vec<_>, Vec<_>) = d.need.into_iter().partition(|(p, hash, size)| {
+            u.files
+                .get(p)
+                .is_some_and(|s| s.file_hash == *hash && s.size == *size)
+        });
+        let need: Vec<String> = need.into_iter().map(|(p, _, _)| p).collect();
+        let staged_bytes: u64 = staged.iter().map(|(_, _, size)| *size).sum();
         let new = d
             .adopted
             .iter()
             .filter(|(p, _)| !u.files.contains_key(p))
             .count()
-            + d.need.iter().filter(|p| !u.files.contains_key(*p)).count();
+            + need.iter().filter(|p| !u.files.contains_key(*p)).count();
         if u.files.len() + new > MAX_FILES_PER_UPLOAD {
             return Err(ApiError::bad_request("too many files in one upload"));
         }
         u.skipped += d.skipped;
         u.problems.extend(d.rejected.iter().cloned());
         // A file declared again as changed must not keep an earlier adoption of its old content.
-        for p in &d.need {
+        for p in &need {
             u.files.remove(p);
         }
         for (p, staged) in d.adopted {
@@ -617,7 +627,9 @@ pub async fn declare(
         Ok(Json(json!({
             "have": have,
             "have_bytes": have_bytes,
-            "need": d.need,
+            "need": need,
+            "staged": staged.len(),
+            "staged_bytes": staged_bytes,
             "skipped": d.skipped,
             "rejected": d.rejected,
         })))
@@ -1152,6 +1164,8 @@ fn outcome_response(outcome: Outcome) -> ApiResult<Response> {
 pub struct PartInit {
     path: String,
     size: u64,
+    /// The whole file's hash. With it, a part left by an attempt that was cut off is carried on.
+    file_hash: Option<String>,
 }
 
 pub async fn part_create(
@@ -1180,6 +1194,23 @@ pub async fn part_create(
             Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, msg))
         }
         Verdict::Keep(path) => {
+            let (wanted, size, hash) = (path.clone(), body.size, body.file_hash.clone());
+            let earlier = with_upload(&state, &id, sess.user_id, move |u| {
+                Ok(hash.as_ref().and_then(|h| {
+                    u.parts.iter().find_map(|(id, p)| {
+                        (p.path == wanted
+                            && p.declared == size
+                            && p.file_hash.as_ref() == Some(h)
+                            && !p.busy.load(Ordering::SeqCst))
+                        .then(|| (id.clone(), p.len.load(Ordering::SeqCst)))
+                    })
+                }))
+            })?;
+            if let Some((part, offset)) = earlier {
+                return Ok(Json(
+                    json!({ "part": part, "offset": offset, "path": path }),
+                ));
+            }
             state.reserve_room(body.size).await?;
             let part_id = super::session::generate_token()[..24].to_owned();
             let file = state.0.tmp_dir.join(format!("up-{part_id}.part"));
@@ -1188,6 +1219,7 @@ pub async fn part_create(
                 file,
                 path: path.clone(),
                 declared: body.size,
+                file_hash: body.file_hash,
                 len: AtomicU64::new(0),
                 busy: AtomicBool::new(false),
             });

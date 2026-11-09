@@ -134,6 +134,16 @@ pub fn apply_plan(target: &Target, items: &[PlanItem]) -> Result<PlanApplied, Do
             .filter(|i| i.op != Op::Delete)
             .filter_map(|i| i.source.as_ref()),
     );
+    super::down::clear_stale_parts(
+        root,
+        &super::down::parts_for(
+            root,
+            items
+                .iter()
+                .filter(|i| i.op != Op::Delete)
+                .filter_map(|i| i.source.as_ref()),
+        ),
+    );
     let mut temps: Vec<(&PlanItem, PathBuf, PathBuf)> = Vec::new();
     let mut fetched = Ok(());
     for it in items.iter().filter(|i| i.op != Op::Delete) {
@@ -152,12 +162,8 @@ pub fn apply_plan(target: &Target, items: &[PlanItem]) -> Result<PlanApplied, Do
         }
         temps.push((it, dest, tmp));
     }
-    if let Err(x) = fetched {
-        for (_, _, tmp) in &temps {
-            let _ = fs::remove_file(tmp);
-        }
-        return Err(x);
-    }
+    // What was fetched stays for the next run; nothing real has been touched.
+    fetched?;
 
     let mut done = PlanApplied::default();
     let mut ops = 0usize;

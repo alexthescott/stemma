@@ -138,6 +138,15 @@ export interface PlanConflict { path: string; kind: string }
 export interface PlanItem { path: string; op: string; size?: number | null }
 export interface FolderPlan { conflicts: PlanConflict[]; apply: PlanItem[]; mine_only: ChangedFile[] }
 export interface FolderStash { files: number; removed?: number; taken_at: number }
+export interface Interrupted {
+  direction: 'down' | 'up';
+  error: string;
+  at: number;
+  files_done: number;
+  files_total: number;
+  bytes_done: number;
+  bytes_total: number;
+}
 export interface FolderDetail {
   dir: string;
   state: string;
@@ -150,6 +159,7 @@ export interface FolderDetail {
   theirs: NodeVersion[];
   plan?: FolderPlan | null;
   stash?: FolderStash | null;
+  interrupted?: Interrupted | null;
 }
 export interface FolderSummary {
   dir: string;
@@ -161,6 +171,7 @@ export interface FolderSummary {
   detail?: string;
   stash?: unknown;
   last_synced_at?: number | null;
+  interrupted?: Interrupted | null;
 }
 export interface LocalRemote { server: string; user: string; device: string; scope: string; error?: string }
 export interface NotFollowed { project: string; suggested_dir: string }
@@ -176,10 +187,12 @@ export interface TransferProgress {
   files_done: number;
   bytes_total: number;
   bytes_done: number;
+  /** How much of bytes_done an earlier run moved; it is not speed. */
+  bytes_resumed: number;
   current?: string;
   finished: string[];
 }
-export interface LocalJob { status: string; error?: string; progress: TransferProgress }
+export interface LocalJob { status: string; error?: string; resume_dir?: string | null; progress: TransferProgress }
 export interface ActivityJob { job: string; project: string; folder: string; progress: TransferProgress }
 export interface ActivityBusy { project: string; folder: string }
 export interface LocalActivity { jobs: ActivityJob[]; busy: ActivityBusy[] }

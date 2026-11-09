@@ -122,6 +122,36 @@ impl Http {
         Ok(Box::new(resp.into_body().into_reader()))
     }
 
+    /// Opens a download from byte `offset` on. `None` when the server sent something other than
+    /// exactly that part, and the file has to be fetched from the start.
+    pub fn open_from(
+        &self,
+        path: &str,
+        offset: u64,
+    ) -> ClientResult<Option<Box<dyn std::io::Read + Send>>> {
+        let mut req = self
+            .stream
+            .get(self.url(path))
+            .header("range", format!("bytes={offset}-"));
+        if let Some(a) = self.auth() {
+            req = req.header("authorization", a);
+        }
+        let resp = req
+            .call()
+            .map_err(|e| ClientError::Unreachable(format!("cannot reach {}: {e}", self.base)))?;
+        let wanted = format!("bytes {offset}-");
+        let exact = resp.status().as_u16() == 206
+            && resp
+                .headers()
+                .get("content-range")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.starts_with(&wanted));
+        Ok(
+            exact
+                .then(|| Box::new(resp.into_body().into_reader()) as Box<dyn std::io::Read + Send>),
+        )
+    }
+
     pub fn delete(&self, path: &str) -> ClientResult<Reply> {
         let mut req = self.agent.delete(self.url(path));
         if let Some(a) = self.auth() {

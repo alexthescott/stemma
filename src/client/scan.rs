@@ -94,6 +94,10 @@ pub fn scan(root: &Path, rules: &IgnoreRules) -> ClientResult<Scan> {
                 out.ignored += 1;
                 continue;
             }
+            // Our own unfinished downloads: kept to carry on from, never part of the folder.
+            if raw.to_string_lossy().ends_with(super::down::PART_SUFFIX) {
+                continue;
+            }
             if ft.is_symlink() {
                 out.warnings
                     .push(format!("skipped symlink (never followed): {rel_display}"));

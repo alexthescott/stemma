@@ -336,6 +336,27 @@ async function main() {
     check(/not following/.test(t) && /Night Drive/.test(t) && !/shared with you, not following[^]*Field Recordings/.test(t), 'projects not brought in stay listed as "not following"');
     await page.shot('local-overview-light.png');
 
+    // A transfer that was cut off: the folder says what arrived and offers resume, not a fresh start.
+    cli(A, ['snapshot', 'Field Recordings', '--dir', folder('field-more', { 'rain.flac': noise(3_100_000, 4), 'notes.md': '# field recordings\n', 'pier.txt': 'more from the pier\n' }), '-m', 'more from the pier']);
+    const linkId = readdirSync(clientDir).find((n) => /^link-.*\.lock$/.test(n)).replace(/^link-|\.lock$/g, '');
+    mkdirSync(join(clientDir, 'transfers'), { recursive: true });
+    const cutOff = join(clientDir, 'transfers', `${linkId}.interrupted.json`);
+    writeFileSync(cutOff, JSON.stringify({ op: 'pull', error: 'the connection dropped: timed out', at: 1, files_done: 3, files_total: 9, bytes_done: 3000000, bytes_total: 9000000 }));
+    await page.send('Page.reload');
+    await page.waitFor("document.querySelector('tr[data-project=\"Field Recordings\"] button')", 'the resume button on the folder row', 30000);
+    const rowText = await page.text('tr[data-project="Field Recordings"]');
+    check(/interrupted/.test(rowText) && /3 of 9 files here and checked/.test(rowText), 'an interrupted folder says what already arrived');
+    check(await page.eval(`document.querySelector('tr[data-project="Field Recordings"] button').textContent === 'resume'`), 'an interrupted folder offers resume');
+    await page.go(`#/folders/folder?dir=${encodeURIComponent(frReal)}`);
+    await page.waitFor("document.body.innerText.includes('transfer interrupted')", 'the interrupted window on the folder page');
+    check(/timed out/.test(await page.text()), 'the folder page says why it stopped');
+    await page.shot('local-interrupted-light.png');
+    await page.click('.win button, button', 'resume');
+    await page.waitFor("!document.body.innerText.includes('transfer interrupted') && document.querySelector('.page-head')", 'the folder page after resuming', 30000);
+    check(!existsSync(cutOff) && readFileSync(join(frReal, 'pier.txt'), 'utf8') === 'more from the pier\n', 'resuming brings the rest in and clears the note');
+    await page.go('#/folders');
+    await page.waitFor("document.querySelector('.sync-table') && document.body.innerText.includes('in sync')", 'the overview after resuming', 30000);
+
     // The node saves new work; the folder changes too, one file on both sides.
     const fieldNode = folder('field2', { 'rain.flac': noise(3_100_000, 14), 'notes.md': '# field recordings\n', 'wind.wav': noise(500_000, 15) });
     cli(A, ['snapshot', 'Field Recordings', '--dir', fieldNode, '-m', 'wind at the pier']);

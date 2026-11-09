@@ -50,6 +50,32 @@ async function act(btn, errBox, work) {
         btn.disabled = false;
     }
 }
+// ---- a transfer that was cut off ------------------------------------------------------------
+function interruptedText(i) {
+    if (!i.files_total)
+        return 'nothing had moved yet.';
+    const where = i.direction === 'up' ? 'on the node already' : 'here and checked';
+    return `${i.files_done} of ${plural(i.files_total, 'file')} ${where} (${fmtBytes(i.bytes_done)} of ${fmtBytes(i.bytes_total)}).`;
+}
+const interruptedTag = () => h('span', { class: 'sync-state ls-diverged' }, 'interrupted');
+// Whether a transfer that just failed left something to carry on from.
+const wasCutOff = (dir) => get(`/api/local/folder?dir=${enc(dir)}`).then((f) => !!f.interrupted, () => false);
+function resumeButton(dir, err, redo, cls = 'button small primary') {
+    const b = h('button', { class: cls, type: 'button', onclick: () => act(b, err, async () => {
+            const { job } = await post('/api/local/resume', { dir });
+            // The "syncing now" band draws the progress; this only waits for the job to finish.
+            await watchJob(job, h('div'));
+            redo();
+        }) }, 'resume');
+    return b;
+}
+function interruptedWindow(dir, i, err, redo) {
+    return windowBox('transfer interrupted', [
+        h('p', null, interruptedText(i), ' what already moved is kept, and resume carries on from there.'),
+        h('p', { class: 'muted' }, i.error),
+        h('div', { class: 'ls-row' }, resumeButton(dir, err, redo, 'button primary'))
+    ]);
+}
 // A button that asks "sure?" in place before doing something that replaces files.
 function confirmButton(label, question, onYes, cls = '') {
     const slot = h('span', { class: 'ls-confirm' });
@@ -94,6 +120,10 @@ async function pushDir(dir, err, redo) {
         return await post('/api/local/push', { dir });
     }
     catch (e) {
+        if (await wasCutOff(dir)) {
+            redo();
+            return null;
+        } // the page now offers resume, and says why
         if (e.status !== 409 || !/would remove/.test(e.message))
             throw e;
         err.textContent = e.message.replace(/\s*If it is really what you want, run again with --force\./, '');
@@ -149,6 +179,8 @@ function foldersWindow(ov, err, refresh) {
     }
     const rows = ov.folders.map((f) => {
         const action = (() => {
+            if (f.interrupted)
+                return resumeButton(f.dir, err, refresh);
             if (f.state === 'pending') {
                 const b = h('button', { class: 'button small', type: 'button', onclick: () => act(b, err, async () => { if (await pushDir(f.dir, err, refresh))
                         refresh(); }) }, `push ${plural(f.mine, 'file')}`);
@@ -163,7 +195,7 @@ function foldersWindow(ov, err, refresh) {
             return h('a', { class: 'button small', href: `#/folders/folder?dir=${enc(f.dir)}` }, 'open');
         })();
         // The row names its project and state so the live "syncing now" band can mark it while it moves.
-        return h('tr', { class: f.state === 'diverged' ? 'ls-hot' : null, 'data-project': f.project, 'data-state': f.state }, h('td', null, h('strong', null, f.project), ' ', h('span', { class: 'sync-state' }, f.line), h('br'), h('span', { class: 'muted ls-path' }, f.dir)), h('td', null, tag(f.state), h('br'), h('span', { class: 'muted' }, stateNote(f))), h('td', { class: 'muted' }, f.stash ? 'stash waiting' : ago(f.last_synced_at)), h('td', null, action));
+        return h('tr', { class: f.state === 'diverged' ? 'ls-hot' : null, 'data-project': f.project, 'data-state': f.state }, h('td', null, h('strong', null, f.project), ' ', h('span', { class: 'sync-state' }, f.line), h('br'), h('span', { class: 'muted ls-path' }, f.dir)), h('td', null, f.interrupted ? interruptedTag() : tag(f.state), h('br'), h('span', { class: 'muted' }, f.interrupted ? interruptedText(f.interrupted) : stateNote(f))), h('td', { class: 'muted' }, f.stash ? 'stash waiting' : ago(f.last_synced_at)), h('td', null, action));
     });
     return windowBox('synced folders', h('div', { class: 'sync-table-wrap' }, h('table', { class: 'sync-table' }, h('thead', null, h('tr', null, ['project and folder', 'state', 'last synced', ''].map((t) => h('th', null, t)))), h('tbody', null, rows))));
 }
@@ -333,6 +365,8 @@ async function folderView(root, dir) {
     // still marks this folder's rows as they land.
     const band = h('div');
     root.append(band);
+    if (f.interrupted)
+        root.append(interruptedWindow(dir, f.interrupted, err, redo));
     if (f.stash)
         root.append(stashWindow(dir, f, err, redo));
     if (f.state === 'never_synced') {
@@ -372,14 +406,22 @@ function neverSyncedWindow(dir, f, err, redo, slot = {}) {
             note.textContent = 'starting…';
             const { job } = await post('/api/local/adopt', { dir, choices });
             // The band above the list draws the progress; this note only waits for the job to finish.
-            await watchJob(job, h('div'), (p) => pane.mark(p.finished));
+            try {
+                await watchJob(job, h('div'), (p) => pane.mark(p.finished));
+            }
+            catch (e) {
+                if (!await wasCutOff(dir))
+                    throw e;
+            }
             redo();
         }) }, 'bring in from the node');
     pane.run();
     // The bring-in and its progress sit above the list, so they are the first thing on the page.
     return windowBox('not synced yet', [
-        h('p', { class: 'muted' }, 'nothing from the node has come down to this folder yet. the list below shows what the node has and what is already here.'),
-        h('div', { class: 'ls-row' }, go),
+        h('p', { class: 'muted' }, f.interrupted
+            ? 'this project is partway down. files appear here once all of them have arrived and been checked.'
+            : 'nothing from the node has come down to this folder yet. the list below shows what the node has and what is already here.'),
+        f.interrupted ? null : h('div', { class: 'ls-row' }, go),
         note,
         pane.el
     ]);
@@ -489,7 +531,16 @@ async function planView(root, dir, kind) {
     root.append(body);
     const choose = (path, value) => { choices[path] = value; draw().catch((e) => { err.textContent = e.message; }); };
     const applyNow = async () => {
-        const done = await post(endpoint, { dir, choices, label, yes: true });
+        let done;
+        try {
+            done = await post(endpoint, { dir, choices, label, yes: true });
+        }
+        catch (e) {
+            if (!await wasCutOff(dir))
+                throw e;
+            location.hash = folderLink; // the folder's page says what arrived and offers resume
+            return;
+        }
         clear(body);
         body.append(appliedWindow(done, dir));
     };
@@ -574,11 +625,11 @@ async function watchJob(id, note, onTick = () => { }) {
     for (;;) {
         const j = await get(`/api/local/job?id=${id}`);
         if (j.status === 'failed')
-            throw new Error(j.error);
+            throw Object.assign(new Error(j.error), { resumeDir: j.resume_dir });
         clear(note);
         if (j.status === 'done')
             return j;
-        note.append(transferView(j.progress, speed(j.progress.bytes_done)));
+        note.append(transferView(j.progress, speed(j.progress.bytes_done - j.progress.bytes_resumed)));
         onTick(j.progress);
         await new Promise((resolve) => setTimeout(resolve, 400));
     }
@@ -601,7 +652,7 @@ function activityBand(onActivity = () => { }, onProgress = () => { }) {
             named.add(j.project);
             if (!meters.has(j.job))
                 meters.set(j.job, speedMeter());
-            const bps = j.progress.files_total ? meters.get(j.job)(j.progress.bytes_done) : 0;
+            const bps = j.progress.files_total ? meters.get(j.job)(j.progress.bytes_done - j.progress.bytes_resumed) : 0;
             onProgress(j.project, j.progress);
             rows.push(h('div', { class: 'ls-activity-row' }, h('strong', null, j.project), h('span', { class: 'muted ls-path' }, j.folder), transferView(j.progress, bps)));
         }
@@ -758,7 +809,8 @@ async function bringInWindow(ov, r, params, err) {
                 }
                 catch (e) {
                     failed = true;
-                    note.textContent = e.message;
+                    const resumeDir = e.resumeDir;
+                    note.replaceChildren(e.message, ...(resumeDir ? [' ', h('a', { href: `#/folders/folder?dir=${enc(resumeDir)}` }, 'what arrived is kept: resume…')] : []));
                     note.className = 'error';
                 }
             }

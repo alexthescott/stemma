@@ -102,6 +102,14 @@ moves data. Everything that does is a button or a command:
 | **stash / reapply** | set changed files aside in `.stemma-trash/`, bring the folder to the node's head; put them back later with the same three-way rules |
 | **take theirs** | make the folder match the head. Local changes are pushed to their own line first unless told not to |
 
+A transfer that is cut off (a timeout, a dropped connection, an outage) keeps what already moved, and the folder says so with a
+**resume** button (in the web UI; re-running the command does the same). Coming down, each finished file stays as a checked temporary
+file in the folder, a partial one carries on with a Range request, and none of them is a real file until everything has arrived. Going
+up, the node keeps the upload session, so resuming sends only what it lacks, and a big file carries on from its last piece. The session
+is only reused while every file it was told about is still in the folder, so a file deleted since cannot come back. If the node
+restarted, its session is gone and the push starts again. A first bring-in that is cut off keeps its link, so the folder stays listed.
+Temporary files that no longer belong to what is being fetched are removed by the next transfer.
+
 Nothing the person made is lost: before a file the node has never seen is replaced or deleted, it is kept in
 `.stemma-trash/<time>/` (a hard link where the filesystem allows). Each file is re-checked right before it changes, and an
 interrupted apply is finished by planning again from the folder as it is. After a merge the folder counts as being at the

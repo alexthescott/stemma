@@ -13,6 +13,7 @@ pub mod mergeapply;
 pub mod overview;
 pub mod progress;
 pub mod reconcile;
+pub mod resume;
 pub mod scan;
 pub mod scope;
 pub mod stash;

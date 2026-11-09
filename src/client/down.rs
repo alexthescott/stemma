@@ -11,7 +11,9 @@
 //!   server never overwrites a moved line), and the incoming work stays on the original line.
 //! * **Download everything first.** Every needed file is fetched into a temporary file next to
 //!   its destination and checked against its hash before the first real file is touched, so a
-//!   dropped connection or a corrupt transfer changes nothing.
+//!   dropped connection or a corrupt transfer changes nothing. Those temporary files stay after
+//!   a failure: the next run reuses each finished one and carries on from where a partial one
+//!   stopped, and removes any that no longer belong to what it is fetching.
 //! * **Atomic, no-clobber commit.** Each file arrives by rename (replacing a file we have just
 //!   re-verified is still the synced one) or by hard link (which refuses to replace anything
 //!   unexpected). Nothing outside the previous synced version is ever deleted, and nothing is
@@ -27,12 +29,13 @@ use super::error::{ClientError, ClientResult};
 use super::http::{enc, Http};
 use super::links::{link_id, Link};
 use super::progress::Progress;
+use super::resume;
 use super::scan;
 use super::sync::{connect, human_bytes, lock_link};
 use crate::ingest::IgnoreRules;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -40,6 +43,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 const DOWNLOAD_ATTEMPTS: u32 = 3;
+/// Every temporary download ends with this.
+pub(super) const PART_SUFFIX: &str = ".stemma-part.tmp";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
@@ -52,6 +57,16 @@ pub struct Entry {
 /// Where file bytes come from (the server, or a fake in tests).
 pub trait Source {
     fn open(&self, snapshot: &str, entry: &Entry) -> Result<Box<dyn Read + Send>, String>;
+
+    /// The file from byte `offset` on, or `None` if this source cannot do that.
+    fn open_from(
+        &self,
+        _snapshot: &str,
+        _entry: &Entry,
+        _offset: u64,
+    ) -> Result<Option<Box<dyn Read + Send>>, String> {
+        Ok(None)
+    }
 }
 
 #[derive(Debug)]
@@ -116,10 +131,58 @@ pub fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, DownError> {
 pub(super) fn temp_path(dest: &Path, e: &Entry) -> PathBuf {
     let path_id = &blake3::hash(e.path.as_bytes()).to_hex()[..8];
     let name = format!(
-        "{path_id}-{}.stemma-part.tmp",
+        "{path_id}-{}{PART_SUFFIX}",
         crate::platform::short12(&e.hash)
     );
     dest.with_file_name(name)
+}
+
+/// True for a name only [`temp_path`] makes, so nothing a person named is ever mistaken for one.
+fn is_part_name(name: &str) -> bool {
+    name.strip_suffix(PART_SUFFIX)
+        .and_then(|stem| stem.split_once('-'))
+        .is_some_and(|(id, hash)| {
+            id.len() == 8
+                && !hash.is_empty()
+                && id
+                    .bytes()
+                    .chain(hash.bytes())
+                    .all(|b| b.is_ascii_hexdigit())
+        })
+}
+
+/// Removes temporary downloads from earlier runs that this one will not use: the version moved
+/// on, or the file is no longer wanted. Without this they would sit in the folder for good.
+pub(super) fn clear_stale_parts(root: &Path, keep: &HashSet<PathBuf>) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let name = entry.file_name();
+        if kind.is_dir() {
+            if name != TRASH_DIR && name != ".stemma" {
+                clear_stale_parts(&entry.path(), keep);
+            }
+        } else if kind.is_file()
+            && is_part_name(&name.to_string_lossy())
+            && !keep.contains(&entry.path())
+        {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// The temporary downloads a run over `entries` will use.
+pub(super) fn parts_for<'a>(
+    root: &Path,
+    entries: impl Iterator<Item = &'a Entry>,
+) -> HashSet<PathBuf> {
+    entries
+        .filter_map(|e| Some(temp_path(&safe_join(root, &e.path).ok()?, e)))
+        .collect()
 }
 
 /// `None` if the file does not exist.
@@ -241,6 +304,28 @@ fn check_state(
     Ok(())
 }
 
+/// How many bytes of an earlier attempt can be carried on from. A file already at full size is
+/// not partial: it was either verified (and reused before getting here) or is wrong.
+fn partial_len(tmp: &Path, size: u64) -> u64 {
+    fs::symlink_metadata(tmp)
+        .ok()
+        .filter(|m| m.is_file() && m.len() < size)
+        .map_or(0, |m| m.len())
+}
+
+/// Opens the temporary file to write from byte `start`, with what is already in it hashed.
+fn open_part(tmp: &Path, start: u64) -> std::io::Result<(File, blake3::Hasher)> {
+    let mut hasher = blake3::Hasher::new();
+    if start == 0 {
+        return Ok((File::create(tmp)?, hasher));
+    }
+    let copied = std::io::copy(&mut File::open(tmp)?.take(start), &mut hasher)?;
+    if copied != start {
+        return Err(std::io::Error::other("the partial download got shorter"));
+    }
+    Ok((fs::OpenOptions::new().append(true).open(tmp)?, hasher))
+}
+
 fn download(
     src: &dyn Source,
     snapshot: &str,
@@ -249,42 +334,62 @@ fn download(
     progress: Option<&Progress>,
 ) -> Result<(), DownError> {
     let mut last = String::new();
-    let mut counted = 0u64; // what the current attempt has reported
+    let mut reported = 0u64; // how much of this file `progress` has been told about
     for attempt in 0..DOWNLOAD_ATTEMPTS {
         if attempt > 0 {
-            if let Some(p) = progress {
-                p.rewind(counted);
-            }
-            counted = 0;
             std::thread::sleep(Duration::from_millis(300 * u64::from(attempt)));
         }
-        let mut reader = match src.open(snapshot, e) {
-            Ok(r) => r,
-            Err(m) => {
-                last = m;
-                continue;
+        let have = partial_len(tmp, e.size);
+        let carried_on = if have > 0 {
+            match src.open_from(snapshot, e, have) {
+                Ok(r) => r,
+                Err(m) => {
+                    last = m;
+                    continue;
+                }
             }
+        } else {
+            None
         };
-        let mut file = File::create(tmp).map_err(|x| failed("cannot write a temporary file", x))?;
-        let mut hasher = blake3::Hasher::new();
+        let (mut reader, start) = match carried_on {
+            Some(r) => (r, have),
+            None => match src.open(snapshot, e) {
+                Ok(r) => (r, 0),
+                Err(m) => {
+                    last = m;
+                    continue;
+                }
+            },
+        };
+        // Told first: re-reading a big partial file takes a while, and the bar should not sit at zero.
+        if let Some(p) = progress {
+            if start > reported {
+                p.add_resumed(start - reported);
+            } else {
+                p.rewind(reported - start);
+            }
+        }
+        reported = start;
+        let (mut file, mut hasher) =
+            open_part(tmp, start).map_err(|x| failed("cannot write a temporary file", x))?;
         let mut buf = vec![0u8; 256 * 1024];
-        let mut total = 0u64;
+        let mut total = start;
         let mut io_err = None;
         // A server that sends more than it listed would otherwise fill the disk before the size
         // check below runs.
-        let mut reader = (&mut reader).take(e.size.saturating_add(1));
+        let mut reader = (&mut reader).take((e.size - start).saturating_add(1));
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
                     hasher.update(&buf[..n]);
                     total += n as u64;
-                    if let Some(p) = progress {
-                        p.add_bytes(n as u64);
-                        counted += n as u64;
-                    }
                     if let Err(x) = file.write_all(&buf[..n]) {
                         return Err(failed("cannot write a temporary file", x));
+                    }
+                    if let Some(p) = progress {
+                        p.add_bytes(n as u64);
+                        reported += n as u64;
                     }
                 }
                 Err(x) => {
@@ -302,6 +407,9 @@ fn download(
                 "the bytes received did not match the expected hash ({total} of {} bytes)",
                 e.size
             );
+            // Bad bytes must not be carried on from.
+            drop(file);
+            let _ = fs::remove_file(tmp);
             continue;
         }
         file.sync_all()
@@ -314,7 +422,7 @@ fn download(
         }
         return Ok(());
     }
-    let _ = fs::remove_file(tmp);
+    // Whatever arrived stays in the temporary file for the next run.
     Err(DownError::Failed(format!("{}: {last}", e.path)))
 }
 
@@ -334,7 +442,7 @@ pub(super) fn fetch_one(
         && current_hash(tmp).ok().flatten().as_deref() == Some(e.hash.as_str());
     if reusable {
         if let Some(p) = progress {
-            p.add_bytes(e.size);
+            p.add_resumed(e.size);
         }
     } else {
         download(src, snapshot, e, tmp, progress)?;
@@ -442,6 +550,7 @@ pub fn apply(
     // 1. Fetch and verify everything. Nothing real is touched yet.
     let progress = opts.progress.as_deref();
     announce(progress, writes.iter().copied());
+    clear_stale_parts(root, &parts_for(root, writes.iter().copied()));
     let mut temps: Vec<(&Entry, PathBuf, PathBuf)> = Vec::new();
     let mut fetched = Ok(());
     for e in &writes {
@@ -459,12 +568,8 @@ pub fn apply(
         }
         temps.push((e, dest, tmp));
     }
-    if let Err(x) = fetched {
-        for (_, _, tmp) in &temps {
-            let _ = fs::remove_file(tmp);
-        }
-        return Err(x);
-    }
+    // What was fetched stays for the next run; nothing real has been touched.
+    fetched?;
 
     before_commit().map_err(DownError::Failed)?;
 
@@ -565,6 +670,25 @@ impl Source for HttpSource<'_> {
                 enc(&e.path),
                 enc(snapshot)
             ))
+            .map_err(String::from)
+    }
+
+    fn open_from(
+        &self,
+        snapshot: &str,
+        e: &Entry,
+        offset: u64,
+    ) -> Result<Option<Box<dyn Read + Send>>, String> {
+        self.http
+            .open_from(
+                &format!(
+                    "/api/projects/{}/file?path={}&ref={}&download=1",
+                    enc(self.project),
+                    enc(&e.path),
+                    enc(snapshot)
+                ),
+                offset,
+            )
             .map_err(String::from)
     }
 }
@@ -707,29 +831,32 @@ pub fn pull_with(
         http: &http,
         project: &link.project,
     };
-    let applied = apply(
-        root,
-        &local,
-        Transition {
-            base: &base,
-            target: &target_entries,
-            target_snapshot: &target,
-            resuming,
-        },
-        &source,
-        &ApplyOptions {
-            progress: Some(progress),
-            ..Default::default()
-        },
-        &mut || {
-            let j = Journal {
-                base: last.clone(),
-                target: target.clone(),
-            };
-            let text = serde_json::to_string(&j).map_err(|e| e.to_string())?;
-            Ok(creds::write_private(cfg, &journal_name(&id), &text)?)
-        },
-    )?;
+    let applied = resume::track(cfg, &id, resume::Op::Pull, &progress, || {
+        apply(
+            root,
+            &local,
+            Transition {
+                base: &base,
+                target: &target_entries,
+                target_snapshot: &target,
+                resuming,
+            },
+            &source,
+            &ApplyOptions {
+                progress: Some(std::sync::Arc::clone(&progress)),
+                ..Default::default()
+            },
+            &mut || {
+                let j = Journal {
+                    base: last.clone(),
+                    target: target.clone(),
+                };
+                let text = serde_json::to_string(&j).map_err(|e| e.to_string())?;
+                Ok(creds::write_private(cfg, &journal_name(&id), &text)?)
+            },
+        )
+        .map_err(ClientError::from)
+    })?;
 
     let _ = fs::remove_file(cfg.join(journal_name(&id)));
     link.last_synced = Some(target.clone());
@@ -880,6 +1007,10 @@ pub fn mirror_apply(
     // 1. Fetch and verify every needed file. Nothing real is touched yet.
     let progress = opts.progress.as_deref();
     announce(progress, plan.new_files.iter().chain(&plan.overwrites));
+    clear_stale_parts(
+        root,
+        &parts_for(root, plan.new_files.iter().chain(&plan.overwrites)),
+    );
     let mut temps: Vec<(&Entry, PathBuf, PathBuf)> = Vec::new();
     let mut fetched = Ok(());
     for e in plan.new_files.iter().chain(&plan.overwrites) {
@@ -897,12 +1028,8 @@ pub fn mirror_apply(
         }
         temps.push((e, dest, tmp));
     }
-    if let Err(x) = fetched {
-        for (_, _, tmp) in &temps {
-            let _ = fs::remove_file(tmp);
-        }
-        return Err(x);
-    }
+    // What was fetched stays for the next run; nothing real has been touched.
+    fetched?;
 
     let changed_meanwhile = |p: &str| {
         DownError::Refused(format!(
@@ -1287,6 +1414,184 @@ mod tests {
         .collect()
     }
 
+    /// Serves files whole, or fails `broken` files after `cut` bytes, and can carry on from a byte.
+    struct Flaky {
+        blobs: BTreeMap<String, Vec<u8>>,
+        broken: std::sync::Mutex<Vec<String>>,
+        cut: usize,
+        ranged: bool,
+        opened: std::sync::Mutex<Vec<(String, u64)>>,
+    }
+
+    /// Gives `cut` bytes, then a dropped connection.
+    struct CutOff(Cursor<Vec<u8>>);
+    impl Read for CutOff {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            match self.0.read(buf)? {
+                0 => Err(std::io::Error::other("timed out")),
+                n => Ok(n),
+            }
+        }
+    }
+
+    impl Flaky {
+        fn new(files: &[&[u8]], cut: usize, ranged: bool) -> Self {
+            Self {
+                blobs: files.iter().map(|f| (hash(f), f.to_vec())).collect(),
+                broken: std::sync::Mutex::new(Vec::new()),
+                cut,
+                ranged,
+                opened: std::sync::Mutex::new(Vec::new()),
+            }
+        }
+        fn serve(&self, e: &Entry, offset: u64) -> Result<Box<dyn Read + Send>, String> {
+            self.opened.lock().unwrap().push((e.path.clone(), offset));
+            let data = self.blobs[&e.hash][offset as usize..].to_vec();
+            if self.broken.lock().unwrap().contains(&e.path) {
+                return Ok(Box::new(CutOff(Cursor::new(data[..self.cut].to_vec()))));
+            }
+            Ok(Box::new(Cursor::new(data)))
+        }
+        fn opened(&self) -> Vec<(String, u64)> {
+            self.opened.lock().unwrap().clone()
+        }
+    }
+
+    impl Source for Flaky {
+        fn open(&self, _s: &str, e: &Entry) -> Result<Box<dyn Read + Send>, String> {
+            self.serve(e, 0)
+        }
+        fn open_from(
+            &self,
+            _s: &str,
+            e: &Entry,
+            offset: u64,
+        ) -> Result<Option<Box<dyn Read + Send>>, String> {
+            if self.ranged {
+                self.serve(e, offset).map(Some)
+            } else {
+                Ok(None)
+            }
+        }
+    }
+
+    fn temp_of(root: &Path, e: &Entry) -> PathBuf {
+        temp_path(&root.join(&e.path), e)
+    }
+
+    #[test]
+    fn a_partly_downloaded_file_carries_on_from_where_it_stopped() {
+        let d = tempfile::tempdir().unwrap();
+        let data = vec![7u8; 1000];
+        let e = entry("big.wav", &data);
+        let src = Flaky::new(&[&data], 300, true);
+        src.broken.lock().unwrap().push("big.wav".into());
+        let tmp = temp_of(d.path(), &e);
+        assert!(fetch_one(&src, "s", &e, &tmp, None).is_err());
+        let kept = fs::metadata(&tmp).expect("what arrived is kept").len();
+        assert!(kept > 0 && kept < 1000, "{kept}");
+
+        src.broken.lock().unwrap().clear();
+        let progress = Progress::default();
+        fetch_one(&src, "s", &e, &tmp, Some(&progress)).unwrap();
+        assert_eq!(fs::read(&tmp).unwrap(), data);
+        assert_eq!(
+            src.opened().last().unwrap().1,
+            kept,
+            "carried on, not restarted"
+        );
+        let v = progress.view();
+        assert_eq!((v.bytes_done, v.bytes_resumed), (1000, kept));
+    }
+
+    #[test]
+    fn a_server_that_cannot_send_part_of_a_file_sends_it_whole() {
+        let d = tempfile::tempdir().unwrap();
+        let data = vec![9u8; 500];
+        let e = entry("a.wav", &data);
+        let tmp = temp_of(d.path(), &e);
+        fs::write(&tmp, &data[..200]).unwrap();
+        let src = Flaky::new(&[&data], 0, false);
+        let progress = Progress::default();
+        fetch_one(&src, "s", &e, &tmp, Some(&progress)).unwrap();
+        assert_eq!(fs::read(&tmp).unwrap(), data);
+        assert_eq!(progress.view().bytes_done, 500);
+    }
+
+    #[test]
+    fn bad_bytes_left_by_an_earlier_run_are_thrown_away_and_fetched_again() {
+        let d = tempfile::tempdir().unwrap();
+        let data = vec![5u8; 800];
+        let e = entry("a.wav", &data);
+        let tmp = temp_of(d.path(), &e);
+        fs::write(&tmp, vec![1u8; 300]).unwrap();
+        let src = Flaky::new(&[&data], 0, true);
+        fetch_one(&src, "s", &e, &tmp, None).unwrap();
+        assert_eq!(fs::read(&tmp).unwrap(), data);
+        assert_eq!(
+            src.opened(),
+            vec![("a.wav".to_owned(), 300), ("a.wav".to_owned(), 0)]
+        );
+    }
+
+    #[test]
+    fn a_timeout_keeps_every_finished_file_for_the_next_run() {
+        let d = tempfile::tempdir().unwrap();
+        let (one, two): (&[u8], &[u8]) = (b"the first file", b"the second file");
+        let target = vec![entry("a.wav", one), entry("b.wav", two)];
+        let src = Flaky::new(&[one, two], 3, true);
+        src.broken.lock().unwrap().push("b.wav".into());
+        let run = |src: &Flaky| {
+            apply(
+                d.path(),
+                &BTreeMap::new(),
+                Transition {
+                    base: &[],
+                    target: &target,
+                    target_snapshot: "s",
+                    resuming: false,
+                },
+                src,
+                &ApplyOptions::default(),
+                &mut || Ok(()),
+            )
+        };
+        assert!(run(&src).is_err());
+        assert!(!d.path().join("a.wav").exists(), "nothing real was touched");
+        assert!(
+            temp_of(d.path(), &target[0]).exists(),
+            "the finished one is kept"
+        );
+
+        src.broken.lock().unwrap().clear();
+        let before = src.opened().len();
+        run(&src).unwrap();
+        assert_eq!(fs::read(d.path().join("a.wav")).unwrap(), one);
+        assert_eq!(fs::read(d.path().join("b.wav")).unwrap(), two);
+        let again = src.opened();
+        assert!(
+            again[before..].iter().all(|(p, _)| p == "b.wav"),
+            "the finished file was not fetched again: {again:?}"
+        );
+    }
+
+    #[test]
+    fn temporary_downloads_nothing_will_use_are_cleared_and_other_files_are_not() {
+        let d = tempfile::tempdir().unwrap();
+        let e = entry("sub/a.wav", b"x");
+        fs::create_dir_all(d.path().join("sub")).unwrap();
+        let wanted = temp_of(d.path(), &e);
+        let stale = d.path().join("sub/abcdef01-0123456789ab.stemma-part.tmp");
+        let mine = d.path().join("sub/my-notes.stemma-part.tmp");
+        for f in [&wanted, &stale, &mine] {
+            fs::write(f, b"x").unwrap();
+        }
+        clear_stale_parts(d.path(), &parts_for(d.path(), [&e].into_iter()));
+        assert!(wanted.exists());
+        assert!(!stale.exists());
+        assert!(mine.exists(), "a name we did not make is left alone");
+    }
+
     #[test]
     fn fast_forwards_a_clean_folder_and_tidies_empty_directories() {
         let (d, base, target, src) = scenario();
@@ -1402,7 +1707,21 @@ mod tests {
         .unwrap_err();
         assert!(matches!(e, DownError::Failed(_)), "{e}");
         assert!(e.to_string().contains("did not match"), "{e}");
-        assert_eq!(tree(d.path()), before, "no real file changed, no temp left");
+        let real = |t: BTreeMap<String, Vec<u8>>| -> BTreeMap<String, Vec<u8>> {
+            t.into_iter()
+                .filter(|(k, _)| !k.ends_with(PART_SUFFIX))
+                .collect()
+        };
+        assert_eq!(real(tree(d.path())), before, "no real file changed");
+        // Bad bytes are not kept to carry on from. (A finished, checked file before it may be.)
+        for (name, bytes) in tree(d.path()) {
+            if name.ends_with(PART_SUFFIX) {
+                assert!(
+                    target.iter().any(|e| e.hash == hash(&bytes)),
+                    "{name} holds bytes that do not match any wanted file"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1755,14 +2074,20 @@ mod mirror_tests {
         let before = tree(root);
         let r = run(root, &BTreeMap::new(), &src, &ApplyOptions::default());
         assert!(matches!(r, Err(DownError::Failed(_))));
-        assert_eq!(tree(root), before, "nothing touched");
+        let real: BTreeMap<_, _> = tree(root)
+            .into_iter()
+            .filter(|(k, _)| !k.ends_with(PART_SUFFIX))
+            .collect();
+        assert_eq!(real, before, "nothing touched");
         assert!(!root.join(TRASH_DIR).exists());
+        // The corrupt file's bytes are not kept; the good one fetched before it is, for next time.
+        let good = hash(b"B");
         assert!(
-            fs::read_dir(root).unwrap().flatten().all(|e| !e
-                .file_name()
-                .to_string_lossy()
-                .ends_with(".stemma-part.tmp")),
-            "no temp files left"
+            tree(root)
+                .iter()
+                .filter(|(k, _)| k.ends_with(PART_SUFFIX))
+                .all(|(_, b)| hash(b) != good && !b.is_empty()),
+            "a temp file holds the corrupt download"
         );
     }
 

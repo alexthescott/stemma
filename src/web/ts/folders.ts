@@ -9,7 +9,7 @@ import { get, post } from './api.js';
 import type { ApiError } from './api.js';
 import type { Kid } from './dom.js';
 import type {
-  ApplyDone, ApplyPlan, CompareFile, FolderBrowse, FolderDetail, FolderSummary, LocalActivity, LocalJob, LocalNode,
+  ApplyDone, ApplyPlan, CompareFile, FolderBrowse, FolderDetail, FolderSummary, Interrupted, LocalActivity, LocalJob, LocalNode,
   LocalOverview, LocalRemote, NotFollowed, PlanConflict, PlanItem, TransferProgress,
 } from './model.js';
 
@@ -59,6 +59,36 @@ async function act(btn: HTMLButtonElement, errBox: HTMLElement, work: () => Prom
   btn.disabled = true;
   errBox.textContent = '';
   try { await work(); } catch (e) { errBox.textContent = (e as Error).message; } finally { btn.disabled = false; }
+}
+
+// ---- a transfer that was cut off ------------------------------------------------------------
+
+function interruptedText(i: Interrupted) {
+  if (!i.files_total) return 'nothing had moved yet.';
+  const where = i.direction === 'up' ? 'on the node already' : 'here and checked';
+  return `${i.files_done} of ${plural(i.files_total, 'file')} ${where} (${fmtBytes(i.bytes_done)} of ${fmtBytes(i.bytes_total)}).`;
+}
+
+const interruptedTag = () => h('span', { class: 'sync-state ls-diverged' }, 'interrupted');
+
+// Whether a transfer that just failed left something to carry on from.
+const wasCutOff = (dir: string) => get<FolderDetail>(`/api/local/folder?dir=${enc(dir)}`).then((f) => !!f.interrupted, () => false);
+
+function resumeButton(dir: string, err: HTMLElement, redo: Redraw, cls = 'button small primary') {
+  const b: HTMLButtonElement = h('button', { class: cls, type: 'button', onclick: () => act(b, err, async () => {
+    const { job } = await post<{ job: string }>('/api/local/resume', { dir });
+    // The "syncing now" band draws the progress; this only waits for the job to finish.
+    await watchJob(job, h('div'));
+    redo();
+  }) }, 'resume');
+  return b;
+}
+
+function interruptedWindow(dir: string, i: Interrupted, err: HTMLElement, redo: Redraw) {
+  return windowBox('transfer interrupted', [
+    h('p', null, interruptedText(i), ' what already moved is kept, and resume carries on from there.'),
+    h('p', { class: 'muted' }, i.error),
+    h('div', { class: 'ls-row' }, resumeButton(dir, err, redo, 'button primary'))]);
 }
 
 // A button that asks "sure?" in place before doing something that replaces files.
@@ -117,6 +147,7 @@ async function pushDir(dir: string, err: HTMLElement, redo: Redraw) {
   try {
     return await post<PushResult>('/api/local/push', { dir });
   } catch (e) {
+    if (await wasCutOff(dir)) { redo(); return null; } // the page now offers resume, and says why
     if ((e as ApiError).status !== 409 || !/would remove/.test((e as Error).message)) throw e;
     err.textContent = (e as Error).message.replace(/\s*If it is really what you want, run again with --force\./, '');
     err.after(confirmButton('push anyway', 'remove those files from the node\'s next version?', async () => {
@@ -171,6 +202,7 @@ function foldersWindow(ov: LocalOverview, err: HTMLElement, refresh: Redraw) {
   }
   const rows = ov.folders.map((f) => {
     const action = (() => {
+      if (f.interrupted) return resumeButton(f.dir, err, refresh);
       if (f.state === 'pending') {
         const b: HTMLButtonElement = h('button', { class: 'button small', type: 'button', onclick: () => act(b, err, async () => { if (await pushDir(f.dir, err, refresh)) refresh(); }) }, `push ${plural(f.mine, 'file')}`);
         return b;
@@ -183,7 +215,7 @@ function foldersWindow(ov: LocalOverview, err: HTMLElement, refresh: Redraw) {
     // The row names its project and state so the live "syncing now" band can mark it while it moves.
     return h('tr', { class: f.state === 'diverged' ? 'ls-hot' : null, 'data-project': f.project, 'data-state': f.state },
       h('td', null, h('strong', null, f.project), ' ', h('span', { class: 'sync-state' }, f.line), h('br'), h('span', { class: 'muted ls-path' }, f.dir)),
-      h('td', null, tag(f.state), h('br'), h('span', { class: 'muted' }, stateNote(f))),
+      h('td', null, f.interrupted ? interruptedTag() : tag(f.state), h('br'), h('span', { class: 'muted' }, f.interrupted ? interruptedText(f.interrupted) : stateNote(f))),
       h('td', { class: 'muted' }, f.stash ? 'stash waiting' : ago(f.last_synced_at)),
       h('td', null, action));
   });
@@ -369,6 +401,7 @@ async function folderView(root: HTMLElement, dir: string) {
   // still marks this folder's rows as they land.
   const band = h('div');
   root.append(band);
+  if (f.interrupted) root.append(interruptedWindow(dir, f.interrupted, err, redo));
   if (f.stash) root.append(stashWindow(dir, f, err, redo));
 
   if (f.state === 'never_synced') {
@@ -403,14 +436,18 @@ function neverSyncedWindow(dir: string, f: FolderDetail, err: HTMLElement, redo:
     note.textContent = 'starting…';
     const { job } = await post<{ job: string }>('/api/local/adopt', { dir, choices });
     // The band above the list draws the progress; this note only waits for the job to finish.
-    await watchJob(job, h('div'), (p) => pane.mark(p.finished));
+    try { await watchJob(job, h('div'), (p) => pane.mark(p.finished)); } catch (e) {
+      if (!await wasCutOff(dir)) throw e;
+    }
     redo();
   }) }, 'bring in from the node');
   pane.run();
   // The bring-in and its progress sit above the list, so they are the first thing on the page.
   return windowBox('not synced yet', [
-    h('p', { class: 'muted' }, 'nothing from the node has come down to this folder yet. the list below shows what the node has and what is already here.'),
-    h('div', { class: 'ls-row' }, go),
+    h('p', { class: 'muted' }, f.interrupted
+      ? 'this project is partway down. files appear here once all of them have arrived and been checked.'
+      : 'nothing from the node has come down to this folder yet. the list below shows what the node has and what is already here.'),
+    f.interrupted ? null : h('div', { class: 'ls-row' }, go),
     note,
     pane.el]);
 }
@@ -532,7 +569,12 @@ async function planView(root: HTMLElement, dir: string, kind: string | null) {
 
   const choose: OnChoose = (path, value) => { choices[path] = value; draw().catch((e) => { err.textContent = (e as Error).message; }); };
   const applyNow = async () => {
-    const done = await post<ApplyDone>(endpoint, { dir, choices, label, yes: true });
+    let done: ApplyDone;
+    try { done = await post<ApplyDone>(endpoint, { dir, choices, label, yes: true }); } catch (e) {
+      if (!await wasCutOff(dir)) throw e;
+      location.hash = folderLink; // the folder's page says what arrived and offers resume
+      return;
+    }
     clear(body);
     body.append(appliedWindow(done, dir));
   };
@@ -636,10 +678,10 @@ async function watchJob(id: string, note: HTMLElement, onTick: (progress: Transf
   const speed = speedMeter();
   for (;;) {
     const j = await get<LocalJob>(`/api/local/job?id=${id}`);
-    if (j.status === 'failed') throw new Error(j.error);
+    if (j.status === 'failed') throw Object.assign(new Error(j.error), { resumeDir: j.resume_dir });
     clear(note);
     if (j.status === 'done') return j;
-    note.append(transferView(j.progress, speed(j.progress.bytes_done)));
+    note.append(transferView(j.progress, speed(j.progress.bytes_done - j.progress.bytes_resumed)));
     onTick(j.progress);
     await new Promise((resolve) => setTimeout(resolve, 400));
   }
@@ -660,7 +702,7 @@ function activityBand(onActivity: (activity: LocalActivity) => void = () => {}, 
     for (const j of a.jobs) {
       named.add(j.project);
       if (!meters.has(j.job)) meters.set(j.job, speedMeter());
-      const bps = j.progress.files_total ? meters.get(j.job)!(j.progress.bytes_done) : 0;
+      const bps = j.progress.files_total ? meters.get(j.job)!(j.progress.bytes_done - j.progress.bytes_resumed) : 0;
       onProgress(j.project, j.progress);
       rows.push(h('div', { class: 'ls-activity-row' },
         h('strong', null, j.project), h('span', { class: 'muted ls-path' }, j.folder),
@@ -819,7 +861,12 @@ async function bringInWindow(ov: LocalOverview, r: LocalRemote, params: URLSearc
         const { job } = await post<{ job: string }>('/api/local/follow/start', { server: r.server, project: p.project, dir: inputs.get(p.project)!.value.trim(), choices });
         await watchJob(job, note);
         note.textContent = 'done';
-      } catch (e) { failed = true; note.textContent = (e as Error).message; note.className = 'error'; }
+      } catch (e) {
+        failed = true;
+        const resumeDir = (e as { resumeDir?: string | null }).resumeDir;
+        note.replaceChildren((e as Error).message, ...(resumeDir ? [' ', h('a', { href: `#/folders/folder?dir=${enc(resumeDir)}` }, 'what arrived is kept: resume…')] : []));
+        note.className = 'error';
+      }
     }
     if (!failed) location.hash = '#/folders';
   }) }, 'bring in selected');

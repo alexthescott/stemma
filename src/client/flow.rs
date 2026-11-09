@@ -16,6 +16,7 @@ use super::links::{link_id, Link};
 use super::mergeapply::{apply_plan, PlanApplied, Target};
 use super::progress::Progress;
 use super::reconcile::{self, Change, Choice, Conflict, Plan, PlanItem};
+use super::resume;
 use super::scan;
 use super::stash::{self, StashRecord, StashSource};
 use super::status::FolderState;
@@ -337,6 +338,18 @@ pub fn apply(
     label: &str,
     yes: bool,
 ) -> ClientResult<ApplyReport> {
+    apply_with(link, cfg, choices, label, yes, None)
+}
+
+/// [`apply`], telling `progress` how far it has got.
+pub fn apply_with(
+    link: &mut Link,
+    cfg: &Path,
+    choices: &BTreeMap<String, Choice>,
+    label: &str,
+    yes: bool,
+    progress: Option<std::sync::Arc<Progress>>,
+) -> ClientResult<ApplyReport> {
     let id = link_id(&link.dir);
     let _lock = lock_link(cfg, &id)?;
     let last = link.last_synced.clone().ok_or_else(|| {
@@ -368,18 +381,29 @@ pub fn apply(
         http: &http,
         project: &link.project,
     };
-    let done = apply_plan(
-        &Target {
-            root,
-            local: &local,
-            base: &base,
-            snapshot: &head,
-            src: &src,
-            trash: &trash,
-            opts: &ApplyOptions::default(),
-        },
-        &items,
-    )?;
+    let progress = progress.unwrap_or_default();
+    let op = resume::Op::Apply {
+        choices: choices.clone(),
+        label: label.to_owned(),
+    };
+    let done = resume::track(cfg, &id, op, &progress, || {
+        apply_plan(
+            &Target {
+                root,
+                local: &local,
+                base: &base,
+                snapshot: &head,
+                src: &src,
+                trash: &trash,
+                opts: &ApplyOptions {
+                    progress: Some(std::sync::Arc::clone(&progress)),
+                    ..ApplyOptions::default()
+                },
+            },
+            &items,
+        )
+        .map_err(ClientError::from)
+    })?;
     save_base_cache(cfg, &id, &head, &theirs);
     link.last_synced = Some(head);
     link.last_synced_at = Some(super::now_secs());
@@ -524,12 +548,14 @@ pub fn take_theirs(
 
 /// The per-folder files kept in the config directory, named by the folder's id: the hash cache,
 /// the base version's file list, a waiting stash, and an unfinished download's journal.
-fn state_files(id: &str) -> [String; 4] {
+fn state_files(id: &str) -> [String; 6] {
     [
         scan::cache_name(id),
         cache_name(id),
         stash::record_name(id),
         down::journal_name(id),
+        resume::record_name(id),
+        resume::upload_name(id),
     ]
 }
 
@@ -660,21 +686,27 @@ pub fn adopt(
         http: &http,
         project: &link.project,
     };
-    apply_plan(
-        &Target {
-            root,
-            local: &local,
-            base: &[],
-            snapshot: &head,
-            src: &src,
-            trash: &trash,
-            opts: &ApplyOptions {
-                progress: Some(progress),
-                ..ApplyOptions::default()
+    let op = resume::Op::Adopt {
+        choices: choices.clone(),
+    };
+    resume::track(cfg, &id, op, &progress, || {
+        apply_plan(
+            &Target {
+                root,
+                local: &local,
+                base: &[],
+                snapshot: &head,
+                src: &src,
+                trash: &trash,
+                opts: &ApplyOptions {
+                    progress: Some(std::sync::Arc::clone(&progress)),
+                    ..ApplyOptions::default()
+                },
             },
-        },
-        &items,
-    )?;
+            &items,
+        )
+        .map_err(ClientError::from)
+    })?;
     save_base_cache(cfg, &id, &head, &theirs);
     link.last_synced = Some(head);
     link.last_synced_at = Some(super::now_secs());
@@ -737,10 +769,13 @@ pub fn follow(
             Ok(link)
         }
         Err(e) => {
-            // Leave no half-made link behind.
-            let mut all = links::load(cfg)?;
-            all.links.retain(|l| l.dir != link.dir);
-            let _ = links::save(cfg, &all);
+            // A transfer that was cut off keeps its link, so the folder shows what it has and can
+            // carry on. Anything else leaves no half-made link behind.
+            if resume::load(cfg, &link_id(&link.dir)).is_none() {
+                let mut all = links::load(cfg)?;
+                all.links.retain(|l| l.dir != link.dir);
+                let _ = links::save(cfg, &all);
+            }
             Err(e)
         }
     }
@@ -973,6 +1008,7 @@ mod tests {
     fn a_moved_folders_saved_state_follows_it_and_forgetting_removes_it() {
         let cfg = tempfile::tempdir().unwrap();
         let (old, new) = (link_id("/old/place"), link_id("/new/place"));
+        fs::create_dir_all(cfg.path().join("transfers")).unwrap();
         for name in state_files(&old) {
             fs::write(cfg.path().join(name), "x").unwrap();
         }

@@ -1,6 +1,6 @@
-# CLAUDE.md — Stemma (working title)
+# CLAUDE.md — Stemma
  
-> Working title: **Stemma** (a stemma is a family tree of manuscript versions). Rename freely; keep the name in one place (`Cargo.toml` + a `const APP_NAME`).
+> **Stemma**: a stemma is a family tree of manuscript versions. The name lives in one place (`Cargo.toml` + `const APP_NAME`).
  
 ## 1. What we're building
  
@@ -241,7 +241,6 @@ A computer that only syncs folders keeps no store; the node is the source of tru
 ## 15. Open questions to confirm with the owner before locking in
  
 1. Rust is the default here. Is there any reason to prefer Go?
-2. Final project name (Stemma is a placeholder).
-3. Is "fork a project" (new project with lineage) the right default in the UI, with "fork a line" as the secondary advanced action, or the reverse?
-4. License (default suggestion: MIT or Apache-2.0 / AGPL-3.0 if the owner wants hosted forks to stay open).
-5. What should the default behavior be for non-UTF-8 filenames (reject vs store-as-bytes)?
+2. Is "fork a project" (new project with lineage) the right default in the UI, with "fork a line" as the secondary advanced action, or the reverse?
+3. License (default suggestion: MIT or Apache-2.0 / AGPL-3.0 if the owner wants hosted forks to stay open).
+4. What should the default behavior be for non-UTF-8 filenames (reject vs store-as-bytes)?

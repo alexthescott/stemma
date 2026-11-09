@@ -18,6 +18,7 @@ pub struct Progress {
     files_done: AtomicU64,
     bytes_total: AtomicU64,
     bytes_done: AtomicU64,
+    bytes_resumed: AtomicU64,
     current: Mutex<String>,
     finished: Mutex<Vec<String>>,
 }
@@ -29,6 +30,8 @@ pub struct View {
     pub files_done: u64,
     pub bytes_total: u64,
     pub bytes_done: u64,
+    /// How much of `bytes_done` an earlier run had already moved, so it is not counted as speed.
+    pub bytes_resumed: u64,
     /// The file being fetched right now.
     pub current: String,
     /// Every file that has been fetched and checked so far, in order.
@@ -48,6 +51,18 @@ impl Progress {
 
     pub fn add_bytes(&self, n: u64) {
         self.bytes_done.fetch_add(n, Relaxed);
+    }
+
+    /// Counts bytes an earlier run already moved: they are done, but nothing moved them just now.
+    pub fn add_resumed(&self, n: u64) {
+        self.bytes_done.fetch_add(n, Relaxed);
+        self.bytes_resumed.fetch_add(n, Relaxed);
+    }
+
+    /// Counts whole files an earlier run already moved.
+    pub fn resume_files(&self, files: u64, bytes: u64) {
+        self.files_done.fetch_add(files, Relaxed);
+        self.add_resumed(bytes);
     }
 
     /// A retry throws away what the failed attempt had counted.
@@ -71,6 +86,7 @@ impl Progress {
             files_done: self.files_done.load(Relaxed),
             bytes_total: self.bytes_total.load(Relaxed),
             bytes_done: self.bytes_done.load(Relaxed),
+            bytes_resumed: self.bytes_resumed.load(Relaxed),
             current: self
                 .current
                 .lock()

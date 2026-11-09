@@ -17,7 +17,7 @@ use crate::client::links::{self, Link};
 use crate::client::progress::Progress;
 use crate::client::reconcile::Choice;
 use crate::client::scope::{self, Scope};
-use crate::client::{device, overview, sync};
+use crate::client::{device, down, overview, resume, sync};
 use crate::platform::home_dir;
 use axum::body::Body;
 use axum::extract::{Extension, Query};
@@ -61,8 +61,14 @@ struct Job {
 
 enum JobStatus {
     Running,
-    Done { dir: String },
-    Failed { error: String },
+    Done {
+        dir: String,
+    },
+    Failed {
+        error: String,
+        /// The folder, when what was cut off can be carried on.
+        resume_dir: Option<String>,
+    },
 }
 
 /// Finished jobs kept for the page to read; older ones are dropped.
@@ -180,6 +186,7 @@ impl LocalState {
             );
         }
         let me = self.clone();
+        let folder = b.dir.clone();
         std::thread::spawn(move || {
             let result = flow::follow(
                 me.cfg(),
@@ -195,9 +202,13 @@ impl LocalState {
                     me.refresh();
                     JobStatus::Done { dir: link.dir }
                 }
-                Err(e) => JobStatus::Failed {
-                    error: e.to_string(),
-                },
+                Err(e) => {
+                    me.refresh();
+                    JobStatus::Failed {
+                        error: e.to_string(),
+                        resume_dir: resumable_dir(me.cfg(), &folder),
+                    }
+                }
             };
             if let Some(job) = me
                 .jobs
@@ -237,6 +248,72 @@ impl LocalState {
                 }
                 Err(e) => JobStatus::Failed {
                     error: e.to_string(),
+                    resume_dir: None,
+                },
+            };
+            if let Some(job) = me
+                .jobs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(&id)
+            {
+                job.status = status;
+            }
+        });
+        id
+    }
+
+    /// Carries on with a transfer that was cut off, reported through the same job endpoint.
+    fn start_resume(&self, link: Link, record: resume::Record) -> u64 {
+        let id = self.next_job.fetch_add(1, Ordering::Relaxed);
+        let progress = Arc::new(Progress::default());
+        self.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            id,
+            Job {
+                project: link.project.clone(),
+                folder: link.dir.clone(),
+                status: JobStatus::Running,
+                progress: Arc::clone(&progress),
+            },
+        );
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let dir = link.dir;
+            let link_key = links::link_id(&dir);
+            let cfg = me.cfg();
+            let p = Some(progress);
+            let result = with_link(cfg, &dir, |l| match record.op {
+                resume::Op::Pull => down::pull_with(l, cfg, true, p).map(drop),
+                resume::Op::Adopt { choices } => flow::adopt(l, cfg, &choices, p),
+                resume::Op::Apply { choices, label } => {
+                    flow::apply_with(l, cfg, &choices, &label, true, p).map(drop)
+                }
+                resume::Op::Push { force } => sync::sync_once(
+                    l,
+                    cfg,
+                    &sync::Options {
+                        quiet: true,
+                        force,
+                        progress: p,
+                    },
+                )
+                .map(drop),
+            });
+            // A transfer can end before it reaches the part that keeps the note: nothing left to
+            // bring in, or a refusal. Either way there is nothing to resume any more.
+            if result
+                .as_ref()
+                .err()
+                .is_none_or(ClientError::needs_attention)
+            {
+                resume::clear(cfg, &link_key);
+            }
+            me.refresh();
+            let status = match result {
+                Ok(()) => JobStatus::Done { dir: dir.clone() },
+                Err(e) => JobStatus::Failed {
+                    error: e.to_string(),
+                    resume_dir: resumable_dir(cfg, &dir),
                 },
             };
             if let Some(job) = me
@@ -273,13 +350,17 @@ impl LocalState {
         let (status, dir, error) = match &job.status {
             JobStatus::Running => ("running", None, None),
             JobStatus::Done { dir } => ("done", Some(dir.clone()), None),
-            JobStatus::Failed { error } => ("failed", None, Some(error.clone())),
+            JobStatus::Failed { error, .. } => ("failed", None, Some(error.clone())),
         };
         Some(json!({
             "project": job.project,
             "status": status,
             "dir": dir,
             "error": error,
+            "resume_dir": match &job.status {
+                JobStatus::Failed { resume_dir, .. } => resume_dir.clone(),
+                _ => None,
+            },
             "progress": job.progress.view(),
         }))
     }
@@ -327,6 +408,25 @@ fn with_link<T>(
     let result = f(link);
     links::save(cfg, &all)?;
     result
+}
+
+/// The folder's real path, if a transfer into it was cut off and can be carried on.
+fn resumable_dir(cfg: &Path, dir: &str) -> Option<String> {
+    let real = crate::platform::canonicalize(Path::new(dir)).ok()?;
+    let real = real.to_str()?;
+    resume::load(cfg, &links::link_id(real)).map(|_| real.to_owned())
+}
+
+/// Adds what was cut off to each folder of an overview. Read fresh every time, because the
+/// overview itself is reused for up to an hour.
+fn with_interrupted(cfg: &Path, mut v: Value) -> Value {
+    for f in v["folders"].as_array_mut().into_iter().flatten() {
+        let found = f["dir"]
+            .as_str()
+            .and_then(|d| resume::load(cfg, &links::link_id(d)));
+        f["interrupted"] = found.map_or(Value::Null, |r| r.to_json());
+    }
+    v
 }
 
 fn find_link(cfg: &Path, dir: &str) -> Result<Link, ClientError> {
@@ -388,7 +488,10 @@ async fn get_overview(
         if last.is_none() || !st.look_is_current() {
             st.look_in_background(); // nothing yet, or out of date: have something for the next visit
         }
-        return Ok(Json(last.unwrap_or(nothing_yet)));
+        return Ok(Json(with_interrupted(
+            st.cfg(),
+            last.unwrap_or(nothing_yet),
+        )));
     }
     // The last look is reused for an hour (or until something changes a folder or "check now"
     // is pressed), so opening the page never waits on every folder.
@@ -398,13 +501,19 @@ async fn get_overview(
             .is_some_and(|t| crate::client::now_secs().saturating_sub(t) < CHECK_EVERY.as_secs())
     };
     match st.latest().filter(|v| fresh(v) && st.look_is_current()) {
-        Some(v) => Ok(Json(v)),
-        None => refreshed(st).await,
+        Some(v) => Ok(Json(with_interrupted(st.cfg(), v))),
+        None => refreshed_view(st).await,
     }
 }
 
 async fn check_now(Extension(st): Extension<LocalState>) -> Result<Json<Value>, ApiError> {
-    refreshed(st).await
+    refreshed_view(st).await
+}
+
+async fn refreshed_view(st: LocalState) -> Result<Json<Value>, ApiError> {
+    let cfg = st.cfg().to_path_buf();
+    let Json(v) = refreshed(st).await?;
+    Ok(Json(with_interrupted(&cfg, v)))
 }
 
 #[derive(Deserialize)]
@@ -454,10 +563,28 @@ async fn get_folder(
         v["server"] = json!(link.server);
         v["project"] = json!(link.project);
         v["line"] = json!(link.line);
+        v["interrupted"] =
+            resume::load(st.cfg(), &links::link_id(&link.dir)).map_or(Value::Null, |r| r.to_json());
         Ok(v)
     })
     .await?;
     Ok(Json(v))
+}
+
+/// Carries on with a transfer that was cut off. `GET /api/local/job` reports how far it has got.
+async fn post_resume(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<DirBody>,
+) -> Result<Json<Value>, ApiError> {
+    let id = blocking(move || {
+        let link = find_link(st.cfg(), &b.dir)?;
+        let record = resume::load(st.cfg(), &links::link_id(&link.dir)).ok_or_else(|| {
+            ClientError::Refused("this folder has no interrupted transfer to resume".into())
+        })?;
+        Ok(st.start_resume(link, record))
+    })
+    .await?;
+    Ok(Json(json!({ "job": id })))
 }
 
 #[derive(Deserialize)]
@@ -1039,6 +1166,7 @@ where
         .route("/api/local/follow", post(post_follow))
         .route("/api/local/follow/start", post(post_follow_start))
         .route("/api/local/job", get(get_job))
+        .route("/api/local/resume", post(post_resume))
         .route("/api/local/activity", get(get_activity))
         .route("/api/local/unfollow", post(post_unfollow))
         .route("/api/local/relink", post(post_relink))

@@ -1180,3 +1180,171 @@ fn a_kept_answer_is_dropped_when_the_node_refuses_it() {
     drop(node);
     assert_eq!(ui.get(log).status, 503);
 }
+
+// ---- a transfer that was cut off ----
+
+/// The one followed folder's id, from the lock file its first sync left.
+fn only_link_id(client_dir: &Path) -> String {
+    fs::read_dir(client_dir)
+        .unwrap()
+        .flatten()
+        .find_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.strip_prefix("link-")?
+                .strip_suffix(".lock")
+                .map(str::to_owned)
+        })
+        .expect("a followed folder")
+}
+
+fn follow_scotty(w: &World) -> PathBuf {
+    let dir = w.tmp.path().join("scotty-here");
+    let r = w.ui.post(
+        "/api/local/follow/start",
+        json!({"server": w.node_url(), "project": "scotty", "dir": dir.to_str().unwrap()}),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let job = r.json()["job"].as_u64().unwrap();
+    let (j, _) = wait_for_job(&w.ui, job);
+    assert_eq!(j["status"], "done", "{j}");
+    fs::canonicalize(dir).unwrap()
+}
+
+#[test]
+fn an_interrupted_pull_is_shown_with_what_arrived_and_carries_on_from_the_button() {
+    let w = connected_with_art();
+    let dir = follow_scotty(&w);
+    let dir_s = dir.to_str().unwrap();
+    assert_eq!(
+        w.ui.get("/api/local/overview").json()["folders"][0]["interrupted"],
+        Value::Null
+    );
+
+    w.node_save(&[("later.md", b"from the node")], "newer");
+    let id = only_link_id(&w.client_dir);
+    fs::create_dir_all(w.client_dir.join("transfers")).unwrap();
+    fs::write(
+        w.client_dir
+            .join(format!("transfers/{id}.interrupted.json")),
+        json!({"op": "pull", "error": "timed out", "at": 1, "files_done": 3, "files_total": 9,
+               "bytes_done": 30, "bytes_total": 90})
+        .to_string(),
+    )
+    .unwrap();
+
+    // Both pages say so, straight away, even though the overview itself is reused for an hour.
+    let row = w.ui.get("/api/local/overview").json()["folders"][0]["interrupted"].clone();
+    assert_eq!(
+        (row["direction"].clone(), row["files_done"].clone()),
+        (json!("down"), json!(3))
+    );
+    let detail =
+        w.ui.get(&format!("/api/local/folder?dir={}", enc(dir_s)))
+            .json();
+    assert_eq!(detail["interrupted"]["error"], "timed out");
+
+    let r = w.ui.post("/api/local/resume", json!({"dir": dir_s}));
+    assert_eq!(r.status, 200, "{}", r.body);
+    let (j, _) = wait_for_job(&w.ui, r.json()["job"].as_u64().unwrap());
+    assert_eq!(j["status"], "done", "{j}");
+    assert_eq!(fs::read(dir.join("later.md")).unwrap(), b"from the node");
+    assert!(!w
+        .client_dir
+        .join(format!("transfers/{id}.interrupted.json"))
+        .exists());
+    assert_eq!(
+        w.ui.get("/api/local/overview").json()["folders"][0]["interrupted"],
+        Value::Null
+    );
+
+    // With nothing interrupted there is nothing to resume.
+    assert_eq!(
+        w.ui.post("/api/local/resume", json!({"dir": dir_s})).status,
+        409
+    );
+}
+
+/// Opens an upload on the node with `staged` already received, as a push that was cut off leaves it.
+fn cut_off_push(w: &World, staged: &str, data: &str) -> String {
+    let token = stored_token(&w.client_dir);
+    let bearer = format!("Bearer {token}");
+    let headers = [("Authorization", bearer.as_str())];
+    let r = http(
+        w.node.port,
+        "POST",
+        "/api/projects/scotty/uploads",
+        &headers,
+        Some(&json!({"line": "main"})),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let sid = r.json()["id"].as_str().unwrap().to_owned();
+    let body: Value = serde_json::from_str(data).unwrap();
+    let path = format!("/api/uploads/{sid}/file?path={staged}");
+    let r = http(w.node.port, "PUT", &path, &headers, Some(&body));
+    assert_eq!(r.status, 200, "{}", r.body);
+    sid
+}
+
+fn remember_session(w: &World, sid: &str, paths: &[&str]) {
+    let id = only_link_id(&w.client_dir);
+    fs::create_dir_all(w.client_dir.join("transfers")).unwrap();
+    fs::write(
+        w.client_dir.join(format!("transfers/{id}.upload.json")),
+        json!({"server": w.node_url(), "project": "scotty", "line": "main",
+               "session": sid, "paths": paths})
+        .to_string(),
+    )
+    .unwrap();
+}
+
+fn node_paths(w: &World) -> String {
+    let (_, body) = raw(
+        w.node.port,
+        "GET",
+        "/api/projects/scotty/tree?ref=main",
+        Some(&stored_token(&w.client_dir)),
+    );
+    body
+}
+
+#[test]
+fn a_push_that_was_cut_off_sends_only_what_the_node_is_still_missing() {
+    let w = connected_with_art();
+    let dir = follow_scotty(&w);
+    let sent = r#"{"a":1}"#;
+    fs::write(dir.join("sent.json"), sent).unwrap();
+    fs::write(dir.join("other.md"), "not sent yet").unwrap();
+    let sid = cut_off_push(&w, "sent.json", sent);
+    remember_session(&w, &sid, &["sent.json", "other.md"]);
+
+    let out = run(&["sync", dir.to_str().unwrap()], &w.client_dir, None);
+    let said = text(&out);
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains("Uploading 1 file"), "{said}");
+    let tree = node_paths(&w);
+    assert!(
+        tree.contains("sent.json") && tree.contains("other.md"),
+        "{tree}"
+    );
+    let id = only_link_id(&w.client_dir);
+    assert!(!w
+        .client_dir
+        .join(format!("transfers/{id}.upload.json"))
+        .exists());
+}
+
+#[test]
+fn a_file_deleted_after_a_push_was_cut_off_does_not_come_back() {
+    let w = connected_with_art();
+    let dir = follow_scotty(&w);
+    fs::write(dir.join("keep.md"), "kept").unwrap();
+    let ghost = r#"{"deleted":"since"}"#;
+    let sid = cut_off_push(&w, "ghost.json", ghost);
+    remember_session(&w, &sid, &["ghost.json", "keep.md"]);
+
+    let out = run(&["sync", dir.to_str().unwrap()], &w.client_dir, None);
+    assert!(out.status.success(), "{}", text(&out));
+    let tree = node_paths(&w);
+    assert!(tree.contains("keep.md"), "{tree}");
+    assert!(!tree.contains("ghost.json"), "{tree}");
+}

@@ -615,6 +615,9 @@ reconciled in the web UI. See `docs/sync-model.md` (Files-only mode) for the mod
       node answers. An allowlist decides what is kept. Replaces `projects-cache.json`
 - [x] Service worker (`sw.ts`) for browsers and home-screen apps on a node: the same allowlist in Cache Storage, plus the app itself; never touches Range
       requests or original files; refused by client mode (404) so nothing is kept twice; cleared on log out
+- [x] Transfers that are cut off keep what moved and can be resumed: fetched files and partials stay as temporary files (Range to carry on, hash over the
+      whole file), `client::resume` notes the operation and how far it got per folder, the node's upload session is kept and re-declaring a received file
+      does not ask for it again, a big file carries on with its part when the content matches, `POST /api/local/resume` runs it as a job with a button
 - Not done: unticking single files in the plan (a plan is applied whole; choose "mine" for a conflict instead); clearing the
   recovery folder from the UI (it is never deleted automatically); per-folder line choice in set up (folders follow `main`);
   the README screenshots for these screens (the screenshots rule applies before the PR)

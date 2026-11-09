@@ -1073,3 +1073,97 @@ async fn an_upload_keeps_the_empty_folders_unless_it_replaces_everything() {
         "a full replacement is exactly what was uploaded"
     );
 }
+
+// ---- carrying on after a push was cut off ----
+
+fn blake(b: &[u8]) -> String {
+    blake3::hash(b).to_hex().to_string()
+}
+
+impl Ctx {
+    async fn declare(&self, id: &str, path: &str, data: &[u8]) -> Value {
+        let r = post(
+            &self.e.app,
+            &format!("/api/uploads/{id}/declare"),
+            &self.tok,
+            &self.csrf,
+            json!({"files": [{"path": path, "size": data.len(), "file_hash": blake(data)}]}),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::OK);
+        r.json()
+    }
+
+    async fn part_with_hash(&self, id: &str, path: &str, data: &[u8]) -> Value {
+        post(
+            &self.e.app,
+            &format!("/api/uploads/{id}/parts"),
+            &self.tok,
+            &self.csrf,
+            json!({"path": path, "size": data.len(), "file_hash": blake(data)}),
+        )
+        .await
+        .json()
+    }
+}
+
+#[tokio::test]
+async fn declaring_a_file_the_session_already_received_does_not_ask_for_it_again() {
+    let c = ctx(|r| {
+        r.create_project("p").unwrap();
+    })
+    .await;
+    let id = c.create("p").await;
+    assert_eq!(
+        c.declare(&id, "a.wav", b"sent").await["need"],
+        json!(["a.wav"])
+    );
+    c.put(&id, "a.wav", b"sent".to_vec()).await;
+
+    let again = c.declare(&id, "a.wav", b"sent").await;
+    assert_eq!(again["need"], json!([]));
+    assert_eq!(
+        (again["staged"].clone(), again["staged_bytes"].clone()),
+        (json!(1), json!(4))
+    );
+
+    // Changed since: asked for, and the old content is not kept for it.
+    let changed = c.declare(&id, "a.wav", b"edited").await;
+    assert_eq!(changed["need"], json!(["a.wav"]));
+    assert_eq!(changed["staged"], json!(0));
+    let summary = get(&c.e.app, &format!("/api/uploads/{id}"), &c.tok).await;
+    assert!(
+        !summary.json().to_string().contains("\"a.wav\":"),
+        "{}",
+        summary.json()
+    );
+}
+
+#[tokio::test]
+async fn a_big_file_cut_off_carries_on_with_the_same_part() {
+    let c = ctx(|r| {
+        r.create_project("p").unwrap();
+    })
+    .await;
+    let id = c.create("p").await;
+    let data = vec![3u8; 100];
+    let first = c.part_with_hash(&id, "big.wav", &data).await;
+    let part = first["part"].as_str().unwrap().to_owned();
+    assert_eq!(first["offset"], 0);
+    c.part_patch(&id, &part, 0, &data[..40]).await;
+
+    let again = c.part_with_hash(&id, "big.wav", &data).await;
+    assert_eq!(
+        (again["part"].as_str().unwrap(), again["offset"].clone()),
+        (part.as_str(), json!(40))
+    );
+    assert_eq!(c.part_files(), 1, "no second copy on disk");
+
+    // Other content at the same path and size starts its own part.
+    let other = c.part_with_hash(&id, "big.wav", &[4u8; 100]).await;
+    assert_ne!(other["part"].as_str().unwrap(), part);
+    assert_eq!(other["offset"], 0);
+    // And a client that does not say what the content is never carries on with anything.
+    let unnamed = c.part_create(&id, "big.wav", 100).await.json();
+    assert_ne!(unnamed["part"].as_str().unwrap(), part);
+}

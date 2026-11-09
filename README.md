@@ -1,4 +1,4 @@
-# Stemma (working title)
+# Stemma
 
 A self-hostable, cross-platform file hub for creatives (musicians first). Files live in a
 content-addressed, versioned store; the web UI gives you waveform playback, image
@@ -9,7 +9,8 @@ thumbnails, version history and cheap forks. One binary, no cloud, no telemetry.
 * **Dedup**: files are split into content-defined chunks; unchanged chunks are stored once across versions, forks and projects.
 
 Status: Phase 1 (single node) plus accounts, sharing, merging, folder sync from your computers to a
-server (M0–M21), node-to-node fetch and push (M22–M26), and a Storage and Nodes UI with a storage limit (Part J). See `docs/BUILD_PLAN.md` for the
+server (M0–M21), node-to-node fetch and push (M22–M26), a Storage and Nodes UI with a storage limit (Part J), and files-only computers
+with a local web UI that keeps working when the node can't be reached (Part L). See `docs/BUILD_PLAN.md` for the
 checklist, `docs/architecture.md` for how it fits together, `docs/hosting.md` for exposing a server and
 `CLAUDE.md` for the full design.
 
@@ -270,6 +271,14 @@ needs no data directory (one that is configured but missing is still an error):
 stemma serve --bind 127.0.0.1:9000   # no data dir configured: sync-only. Prints an address with an access token to open
 ```
 
+| Where each folder stands | Reconciling a diverged folder |
+|---|---|
+| ![The folders overview](docs/screenshots/local-overview-light.png) | ![The reconcile screen](docs/screenshots/local-reconcile-light.png) |
+
+| Setting up a computer | The plan, before anything changes |
+|---|---|
+| ![Connecting and choosing what to follow](docs/screenshots/local-setup-light.png) | ![A plan of every file operation](docs/screenshots/local-plan-light.png) |
+
 The folders page shows which folders are followed and where each stands (in sync, changed here, node is ahead, diverged, node not reachable,
 folder not found), the projects the node shares that you are not following (nothing downloads until you bring one in), and a
 reconcile screen for a diverged folder: what changed here, what the node has, the files that differ with this folder's and the
@@ -295,6 +304,8 @@ stemma reconcile <folder> --take-theirs --yes
 A project's own page also shows the folder on this computer that follows it, next to the node's version (what the node has, what
 changed here, and what to do about it), and the project list shows what follows what.
 
+![A project page with the folder that follows it](docs/screenshots/project-local-folder-light.png)
+
 While the node is unreachable the folder's changes are still listed, from a small cache of the last version's file list.
 
 The folder suggested for a project not followed yet is one already named for it (in `~/Music` or your home folder), else a new
@@ -303,6 +314,29 @@ one in `~/Music`. The "choose…" button lists folders on this computer so you c
 If you move a followed folder, the overview shows it as "folder not found": open it and choose **locate folder** to point the link at
 its new place (everything the link remembered comes with it). If it was deleted, choose **stop following**; neither touches a file
 on this computer or anything on the node, and the project is offered again as "not following" to bring in to a new folder.
+
+### When a transfer is cut off
+
+A timeout or dropped connection doesn't throw away what already moved. The folder is marked **interrupted**, says how much arrived
+and why it stopped, and offers **resume**. This survives a restart, and re-running the same `stemma` command carries on in the same way.
+
+![An interrupted folder with a resume button](docs/screenshots/local-interrupted-light.png)
+
+* **Coming down**, each finished file is kept as a checked temporary file in the folder (`*.stemma-part.tmp`), and a partial one
+  carries on from where it stopped. No real file is touched until everything has arrived, and a first bring-in stays listed.
+* **Going up**, the node holds on to what it received, so resuming sends only what's missing and a big file continues from its last
+  piece. A push starts over if the node restarted, or if a file it had been told about has since been deleted from the folder.
+
+### Offline: what your computers and phone keep
+
+So that pages open quickly and what you've seen stays browsable when the node can't be reached, Stemma keeps listings and small
+previews: file trees, project and version lists, thumbnails, waveforms, covers and avatars. Audio and original files always stream
+from the node. While the node answers it is still asked every time, so revoked access takes effect at once.
+
+* **A computer with no store** keeps them in the system's cache folder (`~/Library/Caches/stemma`, `%LOCALAPPDATA%\stemma\cache`, or
+  `~/.cache/stemma`): up to 512 MiB, per account on each node, cleared by `stemma logout`. It is always safe to delete.
+* **A browser or home-screen app** on a node keeps them with a service worker, along with the app itself, and clears them when you
+  log out. This needs HTTPS or localhost, and the phone may clear it whenever it likes; see `docs/hosting.md`.
 
 ### Setup on macOS
 
@@ -416,6 +450,8 @@ message. Nothing already stored is ever removed because of it. Stemma also keeps
 no matter what, so the database and previews are never starved. A local `stemma snapshot` is your own act and is not
 refused; it prints a warning if the store ends up over its limit.
 
+![Over the storage limit](docs/screenshots/storage-over-limit-light.png)
+
 ## Nodes: fetch and push
 
 The **nodes** page (admins) links to other Stemma nodes and runs the exchanges. **Nothing syncs by itself:** every
@@ -436,6 +472,10 @@ transfer is a button press that moves whole versions (snapshots), so you always 
   earlier fetch) and must have allowed pushes for it.
 * The same from the command line: `stemma peer check|pull|push <node> ... [--dry-run] [--json]`,
   `stemma peer allow-push|deny-push <node> <project>`. See `docs/sync.md`.
+
+| Fetching from a node | Pushing a project | On a phone |
+|---|---|---|
+| ![Fetching from a linked node](docs/screenshots/nodes-fetch-light.png) | ![The push dialog](docs/screenshots/push-dialog-light.png) | ![The Nodes page at phone width](docs/screenshots/nodes-phone-dark.png) |
 
 ## Running the server
 
@@ -464,7 +504,7 @@ caffeinate -s stemma serve          # keep a Mac Mini awake while serving
 * On Windows the executable bit doesn't exist: a file keeps the bit it had in the previous version while its
   content is unchanged, and new files are saved as not executable.
 * Empty folders are not recorded (in snapshots, uploads or folder sync).
-* `stemma sync --down` follows the folder's own line only, and restarts a file from the start after a dropped connection.
+* `stemma sync --down` follows the folder's own line only.
 * No comments or public share links yet.
-* Phase 2 (sync between server nodes, signed snapshots) is designed for but not built. The `stemma sync` above is
+* Nodes exchange work only when someone presses fetch or push; nothing syncs between them automatically. The `stemma sync` above is
   a computer talking to one server, not node-to-node.
