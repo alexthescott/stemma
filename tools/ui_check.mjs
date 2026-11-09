@@ -605,7 +605,7 @@ async function main() {
   await nodeA.kill();
   await sleep(500);
   await page.send('Page.reload', { ignoreCache: false });
-  await page.waitFor("document.body.innerText.includes('song.wav')", 'the project page with the node gone', 20000);
+  await page.waitFor("document.querySelector('.node-banner') && document.body.innerText.includes('song.wav')", 'the project page with the node gone', 20000);
   check(await page.eval("!document.querySelector('.node-banner').hidden"), 'with the node gone a kept project page opens and the banner says so');
   check(await page.eval("location.hash.startsWith('#/p/')"), 'with the node gone the app stays on the page asked for');
   await page.click('.logout-btn');
