@@ -79,3 +79,7 @@ Found by reading the code; the speed-ups below were not measured, so measure bef
 * Plan screen: untick single files to leave them as they are (today a plan is applied whole).
 * A "clear recovery folder" button once its contents are pushed or no longer wanted.
 * Choose the line a folder follows when bringing a project in (it follows `main`).
+
+## Performance (measured on 300 versions of 3,000 files)
+* `gc` and `verify` spend their time decoding every version's manifest. Decoding each distinct manifest once, hashing files in parallel, and reading history with one recursive query were all tried and made no measurable difference. A cheaper manifest encoding would help, but that is a format change.
+* `peer`'s `Result<_, String>` could become a typed error. Nothing branches on those strings yet, so it is cosmetic for now.
