@@ -5,6 +5,7 @@
 
 use crate::client::progress::Snapshot;
 use crate::client::status::{ago, FolderState, FolderStatus, HostState, Status};
+use serde::Deserialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dot {
@@ -187,6 +188,133 @@ pub fn host_line(s: &Status) -> Option<String> {
         HostState::DriveMissing => Some("Server: drive missing".to_owned()),
         HostState::Unknown => Some("Server: unknown".to_owned()),
     }
+}
+
+/// What `GET /api/local/activity` answers: the transfers the local server is running (bring-ins
+/// started in the page) and the folders any process is syncing. The tray reads it so a download
+/// started in the page shows here at once, instead of waiting for the next look.
+#[derive(Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+pub struct Activity {
+    #[serde(default)]
+    pub jobs: Vec<ActivityJob>,
+    #[serde(default)]
+    pub busy: Vec<ActivityBusy>,
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ActivityJob {
+    pub folder: String,
+    pub progress: ActivityProgress,
+}
+
+#[derive(Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+pub struct ActivityProgress {
+    pub files_total: u64,
+    pub files_done: u64,
+    pub bytes_total: u64,
+    pub bytes_done: u64,
+    /// Already moved by an earlier run; not counted as speed.
+    #[serde(default)]
+    pub bytes_resumed: u64,
+    #[serde(default)]
+    pub current: String,
+}
+
+#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ActivityBusy {
+    pub folder: String,
+}
+
+impl Activity {
+    /// Nothing is moving: the tray can poll slowly.
+    pub fn is_idle(&self) -> bool {
+        self.jobs.is_empty() && self.busy.is_empty()
+    }
+
+    /// Bytes moved in this run so far, per job folder (for working out speed between two reads).
+    pub fn moved(&self) -> Vec<(String, u64)> {
+        self.jobs
+            .iter()
+            .map(|j| {
+                let p = &j.progress;
+                (
+                    j.folder.clone(),
+                    p.bytes_done.saturating_sub(p.bytes_resumed),
+                )
+            })
+            .collect()
+    }
+}
+
+/// Puts live activity on a status: every busy folder and every running job counts as syncing, and
+/// a job's progress becomes the folder's transfer line. `before` and `ms` (the earlier read of
+/// [`Activity::moved`] and the time between the reads) give the speed. A job whose folder is not
+/// linked yet (a first bring-in) gets a row of its own.
+pub fn with_activity(
+    mut s: Status,
+    a: &Activity,
+    before: &[(String, u64)],
+    ms: u64,
+    now_ms: u64,
+) -> Status {
+    for b in &a.busy {
+        if let Some(f) = s.folders.iter_mut().find(|f| f.dir == b.folder) {
+            f.syncing = true;
+        }
+    }
+    for j in &a.jobs {
+        let p = &j.progress;
+        let moved = p.bytes_done.saturating_sub(p.bytes_resumed);
+        let speed = before
+            .iter()
+            .find(|(d, _)| *d == j.folder)
+            .filter(|_| ms > 0)
+            .map_or(0, |(_, was)| moved.saturating_sub(*was) * 1000 / ms);
+        let eta = (speed > 0).then(|| p.bytes_total.saturating_sub(p.bytes_done) / speed);
+        let snap = Snapshot {
+            direction: "down".into(),
+            files_done: p.files_done,
+            files_total: p.files_total,
+            bytes_done: p.bytes_done,
+            bytes_total: p.bytes_total,
+            current: p.current.clone(),
+            speed_bps: speed,
+            eta_secs: eta,
+            updated_at_ms: now_ms,
+        };
+        if let Some(f) = s.folders.iter_mut().find(|f| f.dir == j.folder) {
+            f.syncing = true;
+            f.transfer = Some(snap);
+        } else {
+            s.folders.push(FolderStatus {
+                dir: j.folder.clone(),
+                project: String::new(),
+                server: String::new(),
+                line: String::new(),
+                state: FolderState::NeverSynced,
+                last_synced: None,
+                last_synced_at: None,
+                age_secs: None,
+                changes: None,
+                detail: None,
+                syncing: true,
+                transfer: Some(snap),
+            });
+        }
+    }
+    s
+}
+
+/// Where the local server is and the token it wants, from the `local-url` file
+/// (`http://127.0.0.1:PORT/?t=TOKEN`). `None` for anything that is not a loopback address.
+pub fn parse_local_url(url: &str) -> Option<(String, String)> {
+    let rest = url.trim().strip_prefix("http://")?;
+    let (host, query) = rest.split_once("/?")?;
+    let loopback = ["127.0.0.1:", "localhost:", "[::1]:"]
+        .iter()
+        .any(|p| host.starts_with(p));
+    let token = query.split('&').find_map(|p| p.strip_prefix("t="))?;
+    (loopback && !token.is_empty()).then(|| (host.to_owned(), token.to_owned()))
 }
 
 /// Hover text: the overall word plus a count of what is not synced.
@@ -505,5 +633,61 @@ mod tests {
         let p = launchd_plist("/Users/a&b/stemma", "/l.log");
         assert!(p.contains("a&amp;b") && p.contains("<string>tray</string>"));
         assert!(p.contains("app.stemma.tray"));
+    }
+
+    #[test]
+    fn activity_marks_folders_syncing_and_shows_speed() {
+        let s = status(HostState::NotConfigured, &[FolderState::Synced]);
+        let a = Activity {
+            jobs: vec![ActivityJob {
+                folder: "/m/Album".into(),
+                progress: ActivityProgress {
+                    files_total: 10,
+                    files_done: 4,
+                    bytes_total: 10_000_000,
+                    bytes_done: 5_000_000,
+                    bytes_resumed: 1_000_000,
+                    current: "a.wav".into(),
+                },
+            }],
+            busy: vec![],
+        };
+        let s = with_activity(s, &a, &[("/m/Album".into(), 2_000_000)], 1000, 1);
+        assert_eq!(overall(&s), Dot::Syncing);
+        let t = s.folders[0].transfer.as_ref().unwrap();
+        assert_eq!(t.speed_bps, 2_000_000);
+        assert_eq!(t.eta_secs, Some(2));
+        assert!(folder_line(&s.folders[0]).contains("downloading 4 of 10 files"));
+    }
+
+    #[test]
+    fn a_first_bring_in_gets_its_own_row_and_idle_is_idle() {
+        let s = status(HostState::NotConfigured, &[]);
+        let a = Activity {
+            jobs: vec![ActivityJob {
+                folder: "/m/New".into(),
+                progress: ActivityProgress::default(),
+            }],
+            busy: vec![],
+        };
+        assert!(!a.is_idle());
+        let s = with_activity(s, &a, &[], 0, 1);
+        assert_eq!(s.folders.len(), 1);
+        assert_eq!(overall(&s), Dot::Syncing);
+        assert!(Activity::default().is_idle());
+        let busy: Activity =
+            serde_json::from_str(r#"{"jobs":[],"busy":[{"folder":"/x","project":"p"}]}"#).unwrap();
+        assert!(!busy.is_idle());
+    }
+
+    #[test]
+    fn local_url_is_loopback_only() {
+        assert_eq!(
+            parse_local_url("http://127.0.0.1:9100/?t=abc\n"),
+            Some(("127.0.0.1:9100".into(), "abc".into()))
+        );
+        assert_eq!(parse_local_url("http://evil.example:80/?t=abc"), None);
+        assert_eq!(parse_local_url("http://127.0.0.1:9100/"), None);
+        assert_eq!(parse_local_url("file:///etc/passwd"), None);
     }
 }

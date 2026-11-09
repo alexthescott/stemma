@@ -134,7 +134,7 @@ every window on that server, and by the tray once the tray reads it.
 "Check now", and in the background once an hour (`stemma watch`, and the server's own hourly look). It is read-only: it never
 moves a file.
 
-Fetch sequence for the tray (target; the tray does not do this yet, see BUILD_PLAN Part L):
+Fetch sequence for the tray (implemented in `src/tray/shell.rs`; the Mac mini check is still open, see BUILD_PLAN Part L):
 
 1. Start: read `local-url` from the config directory. It holds the server address and its access token. No token, no server:
    the tray falls back to `stemma status --json --remote` alone.
@@ -145,7 +145,7 @@ Fetch sequence for the tray (target; the tray does not do this yet, see BUILD_PL
 4. The tray's dot and menu come from the activity and the look together, through the existing `model` functions, so the dot is
    amber while a transfer runs, whatever the look said.
 
-Today's tray polls `stemma status --json --remote` once an hour (and on Check now). That process reads the folders itself and does not see
+Before this, the tray polled `stemma status --json --remote` once an hour (and on Check now), and still does when there is no `local-url`. That process reads the folders itself and does not see
 transfers running inside `stemma serve`, so a download started in the page is invisible to the tray until the look catches up.
 That is the gap this section closes. Nothing here moves data: activity and look are reads, and transfers keep the rules above.
 

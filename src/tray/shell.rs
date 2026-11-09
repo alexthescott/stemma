@@ -5,7 +5,7 @@
 use super::model::{self, Dot};
 use crate::client::status::Status;
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tao::event::{Event, StartCause};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
@@ -13,6 +13,10 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 /// How often the tray looks. Reading only: it asks where each folder stands and changes nothing.
 const POLL: Duration = Duration::from_secs(60 * 60);
+/// How often the tray reads what is moving right now while something is, and while nothing is.
+/// Local and cheap (the server answers from memory); same cadence as the page.
+const ACTIVE_POLL: Duration = Duration::from_secs(1);
+const IDLE_POLL: Duration = Duration::from_secs(4);
 const REFRESH: &str = "refresh";
 const OPEN: &str = "open-web";
 const RESTART: &str = "restart";
@@ -56,6 +60,52 @@ fn client_mode_url() -> Option<String> {
     let dir = crate::client::creds::config_dir().ok()?;
     let url = std::fs::read_to_string(dir.join(crate::server::client_mode::URL_FILE)).ok()?;
     Some(url.trim().to_owned()).filter(|u| !u.is_empty())
+}
+
+/// The local server the tray can read activity from: its address and access token, from the
+/// `local-url` file `stemma serve` leaves while it runs. Loopback only.
+struct Local {
+    host: String,
+    token: String,
+    agent: ureq::Agent,
+}
+
+fn local_endpoint() -> Option<Local> {
+    let (host, token) = model::parse_local_url(&client_mode_url()?)?;
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(5)))
+        .build()
+        .into();
+    Some(Local { host, token, agent })
+}
+
+impl Local {
+    fn cookie(&self) -> String {
+        format!("stemma_local={}", self.token)
+    }
+
+    /// `GET /api/local/activity`; `None` when the server is gone or does not answer.
+    fn activity(&self) -> Option<model::Activity> {
+        self.agent
+            .get(&format!("http://{}/api/local/activity", self.host))
+            .header("Cookie", self.cookie())
+            .call()
+            .ok()?
+            .body_mut()
+            .read_json()
+            .ok()
+    }
+
+    /// `POST /api/local/check`: has the server look at every folder now. The answer is not used;
+    /// the tray reads the same look with `stemma status`, and the page shows what the server saw.
+    fn check(&self) {
+        let _ = self
+            .agent
+            .post(&format!("http://{}/api/local/check", self.host))
+            .header("Cookie", self.cookie())
+            .header("x-stemma-local", "1")
+            .send_empty();
+    }
 }
 
 /// Runs this same binary as `stemma status --json --remote`.
@@ -123,14 +173,59 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         let _ = p.send_event(Msg::Menu(e.id));
     }));
 
-    // Polls on a timer, and as soon as it is nudged ("Check now").
+    // The look (`stemma status --remote`) runs at start, hourly, on "Check now" and when a transfer
+    // ends; what is moving right now is read from the local server every second or few.
     let (nudge, wake) = std::sync::mpsc::channel::<()>();
     let p = proxy.clone();
-    std::thread::spawn(move || loop {
-        if p.send_event(Msg::Status(Box::new(fetch_status()))).is_err() {
-            return; // the event loop is gone
+    std::thread::spawn(move || {
+        let mut base: Result<Status, String> = Err("checking...".into());
+        let mut next_look = Instant::now();
+        let mut forced = false;
+        let mut was_moving = false;
+        let mut prev: (Vec<(String, u64)>, Instant) = (Vec::new(), Instant::now());
+        loop {
+            let local = local_endpoint();
+            if forced || Instant::now() >= next_look {
+                if forced {
+                    if let Some(l) = &local {
+                        l.check(); // so the page's look is as fresh as the tray's
+                    }
+                }
+                base = fetch_status();
+                next_look = Instant::now() + POLL;
+                forced = false;
+            }
+            let act = local.as_ref().and_then(Local::activity);
+            let moving = act.as_ref().is_some_and(|a| !a.is_idle());
+            let shown = match (&base, &act) {
+                (Ok(s), Some(a)) => {
+                    let ms = prev.1.elapsed().as_millis() as u64;
+                    let now_ms = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .map_or(0, |d| d.as_millis() as u64);
+                    Ok(model::with_activity(s.clone(), a, &prev.0, ms, now_ms))
+                }
+                (b, _) => b.clone(),
+            };
+            prev = (
+                act.as_ref().map(model::Activity::moved).unwrap_or_default(),
+                Instant::now(),
+            );
+            // A transfer that just ended: look again at once so the dot settles on the truth.
+            if was_moving && !moving {
+                forced = true;
+            }
+            was_moving = moving;
+            if p.send_event(Msg::Status(Box::new(shown))).is_err() {
+                return; // the event loop is gone
+            }
+            let wait = if moving { ACTIVE_POLL } else { IDLE_POLL };
+            match wake.recv_timeout(wait) {
+                Ok(()) => forced = true,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+            }
         }
-        let _ = wake.recv_timeout(POLL);
     });
 
     let mut tray: Option<TrayIcon> = None;
