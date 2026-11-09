@@ -169,6 +169,37 @@ function stateNote(f: FolderSummary) {
   }
 }
 
+// The overview keeps its "checked N ago" label current, and looks again when the person comes back
+// to the page after the look is more than a minute old. Only one overview is watched at a time: a
+// redraw replaces the previous watch first.
+const OVERVIEW_STALE_SECS = 60;
+let stopOverviewWatch = () => {};
+let lastOverviewReturn = 0;
+
+function watchOverview(root: HTMLElement, checkedAt: number, label: HTMLElement, redraw: () => unknown) {
+  stopOverviewWatch();
+  const timer = setInterval(() => {
+    if (!root.isConnected) { stopOverviewWatch(); return; }
+    label.textContent = `checked ${ago(checkedAt)}`;
+  }, 15_000);
+  const back = () => {
+    if (!root.isConnected) { stopOverviewWatch(); return; }
+    const now = Date.now();
+    if (document.visibilityState !== 'visible' || now - lastOverviewReturn < 5_000) return;
+    if (now / 1000 - checkedAt < OVERVIEW_STALE_SECS) return;
+    lastOverviewReturn = now;
+    redraw();
+  };
+  document.addEventListener('visibilitychange', back);
+  window.addEventListener('focus', back);
+  stopOverviewWatch = () => {
+    clearInterval(timer);
+    document.removeEventListener('visibilitychange', back);
+    window.removeEventListener('focus', back);
+    stopOverviewWatch = () => {};
+  };
+}
+
 async function overviewView(root: HTMLElement) {
   const ov = await get<LocalOverview>('/api/local/overview');
   if (!ov.remotes.length) { location.hash = '#/folders/setup'; return; }
@@ -177,12 +208,16 @@ async function overviewView(root: HTMLElement) {
 
   const count = (s: string) => ov.folders.filter((f) => f.state === s).length;
   const chip = (n: number, text: string) => h('span', { class: 'sync-chip' }, h('strong', null, String(n)), ' ', text);
-  const checkBtn: HTMLButtonElement = h('button', { class: 'button small', type: 'button', onclick: () => act(checkBtn, err, async () => { await post('/api/local/check'); refresh(); }) }, 'check now');
+  // Looks at every folder now, then redraws. Reading only: nothing moves until a push or pull.
+  const refreshBtn: HTMLButtonElement = h('button', { class: 'button primary sync-refresh', type: 'button', onclick: () => act(refreshBtn, err, async () => { await post('/api/local/check'); refresh(); }) }, 'refresh');
+  const checked = h('span', { class: 'sync-checked muted' }, `checked ${ago(ov.checked_at)}`);
+  watchOverview(root, ov.checked_at ?? 0, checked, refresh);
 
   // notFollowingWindow is null when every shared project is followed: filter it out, not "null".
   root.append(...[
-    h('div', { class: 'page-head' }, h('h1', null, 'sync'),
-      h('span', { class: 'muted' }, `follows ${plural(ov.folders.length, 'project')} · checked ${ago(ov.checked_at)} · nothing moves until you press a button `, checkBtn)),
+    h('div', { class: 'page-head sync-head' }, h('h1', null, 'sync'),
+      h('div', { class: 'sync-head-actions' }, checked, refreshBtn)),
+    h('p', { class: 'muted sync-note' }, `follows ${plural(ov.folders.length, 'project')} · the look is read-only, nothing moves until you press push or pull`),
     activityBand(markLiveRows),
     err,
     windowBox('at a glance', h('div', { class: 'sync-summary' },
