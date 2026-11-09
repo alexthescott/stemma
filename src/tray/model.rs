@@ -313,9 +313,12 @@ pub fn with_activity(
 pub fn parse_local_url(url: &str) -> Option<(String, String)> {
     let rest = url.trim().strip_prefix("http://")?;
     let (host, query) = rest.split_once("/?")?;
-    let loopback = ["127.0.0.1:", "localhost:", "[::1]:"]
-        .iter()
-        .any(|p| host.starts_with(p));
+    // The whole authority must be a loopback name and a port. A prefix test would pass
+    // `127.0.0.1:80@evil.example`, whose real host is evil.example.
+    let loopback = ["127.0.0.1:", "localhost:", "[::1]:"].iter().any(|p| {
+        host.strip_prefix(p)
+            .is_some_and(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
+    });
     let token = query.split('&').find_map(|p| p.strip_prefix("t="))?;
     (loopback && !token.is_empty()).then(|| (host.to_owned(), token.to_owned()))
 }
@@ -691,6 +694,21 @@ mod tests {
             Some(("127.0.0.1:9100".into(), "abc".into()))
         );
         assert_eq!(parse_local_url("http://evil.example:80/?t=abc"), None);
+        // A host that merely starts like a loopback address is not one: the token must never be
+        // sent to it.
+        assert_eq!(
+            parse_local_url("http://127.0.0.1:80@evil.example/?t=abc"),
+            None
+        );
+        assert_eq!(
+            parse_local_url("http://localhost:1.evil.example/?t=abc"),
+            None
+        );
+        assert_eq!(parse_local_url("http://127.0.0.1:/?t=abc"), None);
+        assert_eq!(
+            parse_local_url("http://[::1]:9100/?t=abc"),
+            Some(("[::1]:9100".into(), "abc".into()))
+        );
         assert_eq!(parse_local_url("http://127.0.0.1:9100/"), None);
         assert_eq!(parse_local_url("file:///etc/passwd"), None);
     }
