@@ -132,12 +132,14 @@ async fn only_an_admin_sees_or_clears_the_cache() {
 
 #[tokio::test]
 async fn switched_off_kinds_and_the_global_switch_stop_new_previews_but_serve_the_cache() {
-    let e = media_env(vec![]);
+    // Nothing previews `fresh.png` before the switches change. One job makes both thumbnail sizes,
+    // so any size of `cover.png` may already be cached, and what is cached is still served.
+    let e = media_env(vec![("fresh.png", png_bytes(300, 150))]);
     let (tok, csrf) = login(&e.app).await;
     let set =
         |body: serde_json::Value| post(&e.app, "/api/storage/previews/settings", &tok, &csrf, body);
 
-    // One made while on stays served when its kind is switched off; the other kind is not made.
+    // One made while on stays served when its kind is switched off; nothing new is made.
     let on = settled(&e.app, &preview_url("cover.png", "thumb256"), &tok).await;
     assert_eq!(on.status, StatusCode::OK);
     assert_eq!(
@@ -148,7 +150,7 @@ async fn switched_off_kinds_and_the_global_switch_stop_new_previews_but_serve_th
     );
     let kept = get(&e.app, &preview_url("cover.png", "thumb256"), &tok).await;
     assert_eq!(kept.status, StatusCode::OK);
-    let none = get(&e.app, &preview_url("cover.png", "thumb1024"), &tok).await;
+    let none = get(&e.app, &preview_url("fresh.png", "thumb1024"), &tok).await;
     assert_eq!(none.status, StatusCode::NOT_FOUND);
     assert_eq!(none.json()["status"], "disabled");
     let listed = get(&e.app, "/api/storage/previews", &tok).await.json();
@@ -173,14 +175,14 @@ async fn switched_off_kinds_and_the_global_switch_stop_new_previews_but_serve_th
         StatusCode::OK
     );
     assert_eq!(set(json!({"enabled": false})).await.status, StatusCode::OK);
-    let off = get(&e.app, &preview_url("cover.png", "thumb1024"), &tok).await;
+    let off = get(&e.app, &preview_url("fresh.png", "thumb1024"), &tok).await;
     assert_eq!(off.status, StatusCode::NOT_FOUND);
     assert_eq!(
         get(&e.app, "/api/storage/previews", &tok).await.json()["enabled"],
         false
     );
     assert_eq!(set(json!({"enabled": true})).await.status, StatusCode::OK);
-    let again = settled(&e.app, &preview_url("cover.png", "thumb1024"), &tok).await;
+    let again = settled(&e.app, &preview_url("fresh.png", "thumb1024"), &tok).await;
     assert_eq!(again.status, StatusCode::OK);
 
     let bad = set(json!({"kinds": {"../x": false}})).await;
