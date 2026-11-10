@@ -168,14 +168,22 @@ pub fn router(cfg: PathBuf, cache: Option<PathBuf>, token: String, port: u16) ->
         .layer(middleware::from_fn(safe_headers))
 }
 
+/// The line printed at startup. It carries no access token: the log is readable by anyone who
+/// can read the file, so the token goes only to the owner-only URL file.
+fn open_message(addr: &SocketAddr) -> String {
+    format!("Open: http://{addr}/ (the tray opens it with the access token)")
+}
+
 /// Binds on loopback and serves until Ctrl-C.
 pub async fn serve(cfg: PathBuf, bind: SocketAddr) -> Result<(), Box<dyn std::error::Error>> {
     let token = new_token();
     let listener = tokio::net::TcpListener::bind(bind).await?;
     let addr = listener.local_addr()?;
     println!("Stemma (sync only, no store on this computer) listening on http://{addr}");
+    // The log is not private: the token goes only to the owner-only URL file the tray reads,
+    // never to stdout.
     let url = format!("http://{addr}/?t={token}");
-    println!("Open: {url}");
+    println!("{}", open_message(&addr));
     // The tray opens this address; it is only good while this runs.
     creds::write_private(&cfg, URL_FILE, &url)?;
     let app = router(cfg.clone(), creds::cache_dir(), token, addr.port());
@@ -220,6 +228,15 @@ mod tests {
             b = b.header(*k, *v);
         }
         b.body(Body::empty()).unwrap()
+    }
+
+    /// Regression: the startup log printed `?t=<token>`, which left a usable login in a log file.
+    #[test]
+    fn startup_log_line_has_no_token() {
+        let addr: SocketAddr = "127.0.0.1:8080".parse().unwrap();
+        let line = open_message(&addr);
+        assert!(!line.contains("?t="), "token leaked into log: {line}");
+        assert!(line.contains("http://127.0.0.1:8080/"));
     }
 
     #[test]
