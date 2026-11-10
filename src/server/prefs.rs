@@ -17,6 +17,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 fn shades_json(s: &Shades) -> Value {
     json!({ "fill": hex(s.fill), "text": hex(s.text), "on": hex(s.on) })
@@ -30,6 +31,7 @@ fn prefs_json(p: &Prefs) -> Value {
     json!({
         "accent": p.accent,
         "theme": p.theme.as_str(),
+        "ui": p.ui,
         "palette": palette_json(&p.palette()),
         "presets": PRESETS.iter().map(|x| json!({
             "id": x.id,
@@ -64,6 +66,8 @@ pub async fn get(
 pub struct PrefsBody {
     accent: Option<String>,
     theme: Option<String>,
+    /// Device-independent settings, by name (see `repo::prefs::UI_KEYS`).
+    ui: Option<BTreeMap<String, String>>,
 }
 
 pub async fn set(
@@ -73,7 +77,11 @@ pub async fn set(
 ) -> ApiResult<Json<Value>> {
     let p = state
         .with_repo(move |r| {
-            r.set_prefs(sess.user_id, body.accent.as_deref(), body.theme.as_deref())
+            let p = r.set_prefs(sess.user_id, body.accent.as_deref(), body.theme.as_deref())?;
+            match &body.ui {
+                Some(ui) => r.set_ui_prefs(sess.user_id, ui),
+                None => Ok(p),
+            }
         })
         .await?;
     Ok(Json(prefs_json(&p)))

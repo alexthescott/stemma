@@ -26,7 +26,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
@@ -89,18 +90,36 @@ fn agent(timeout: Option<Duration>) -> ureq::Agent {
         .into()
 }
 
+/// Agents are built once and reused. A ureq agent keeps its open connections (TLS included) in its
+/// own pool, so a new agent per request paid a full handshake to the node every time; over a
+/// tailnet that was about half a second per call.
+static PROBE_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+static STREAM_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+
+fn shared_agent(
+    cell: &'static OnceLock<ureq::Agent>,
+    timeout: Option<Duration>,
+) -> &'static ureq::Agent {
+    cell.get_or_init(|| agent(timeout))
+}
+
 fn answers(server: &str) -> bool {
     matches!(
-        agent(Some(PROBE_TIMEOUT)).get(format!("{server}/healthz")).call(),
+        shared_agent(&PROBE_AGENT, Some(PROBE_TIMEOUT))
+            .get(format!("{server}/healthz"))
+            .call(),
         Ok(r) if r.status().as_u16() == 200
     )
 }
 
-/// Which node to use right now, remembered for a short while so every request does not probe.
+/// Which node to use right now. The answer is remembered for [`PROBE_TTL`]; once it is older, the
+/// answer already known is still used and a fresh round runs on a background thread, so no request
+/// waits on a probe after the first.
 pub struct Nodes {
     cfg: PathBuf,
     cache: Option<Arc<Store>>,
-    last: Mutex<Option<Probe>>,
+    last: Arc<Mutex<Option<Probe>>>,
+    refreshing: Arc<AtomicBool>,
 }
 
 /// The last round of asking the signed-in nodes, answered or not.
@@ -109,6 +128,15 @@ struct Probe {
     /// Who was asked. Signing in to another node makes the answer out of date.
     asked: Vec<String>,
     found: Option<String>,
+}
+
+/// Asks each node in order and keeps the first that answers.
+fn probe(all: &[(String, Entry)]) -> Probe {
+    Probe {
+        at: Instant::now(),
+        asked: all.iter().map(|(s, _)| s.clone()).collect(),
+        found: all.iter().find(|(s, _)| answers(s)).map(|(s, _)| s.clone()),
+    }
 }
 
 impl Nodes {
@@ -125,7 +153,8 @@ impl Nodes {
         Self {
             cfg,
             cache,
-            last: Mutex::new(None),
+            last: Arc::new(Mutex::new(None)),
+            refreshing: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -134,26 +163,47 @@ impl Nodes {
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
+    /// Starts a background probe unless one is already running.
+    fn refresh(&self) {
+        if self.refreshing.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let cfg = self.cfg.clone();
+        let last = Arc::clone(&self.last);
+        let refreshing = Arc::clone(&self.refreshing);
+        std::thread::spawn(move || {
+            let fresh = probe(&candidates(&cfg));
+            *last.lock().unwrap_or_else(|e| e.into_inner()) = Some(fresh);
+            refreshing.store(false, Ordering::Release);
+        });
+    }
+
     /// The first node that answers, in preference order, or `None` when none does.
     pub fn pick(&self) -> Option<(String, Entry)> {
         let all = candidates(&self.cfg);
         let asked: Vec<String> = all.iter().map(|(s, _)| s.clone()).collect();
-        let remembered = self
+        let known = self
             .last
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
-            .filter(|p| p.at.elapsed() < PROBE_TTL && p.asked == asked)
-            .map(|p| p.found.clone());
-        let server = remembered.unwrap_or_else(|| {
-            let found = all.iter().find(|(s, _)| answers(s)).map(|(s, _)| s.clone());
-            *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(Probe {
-                at: Instant::now(),
-                asked,
-                found: found.clone(),
-            });
-            found
-        })?;
+            .filter(|p| p.asked == asked)
+            .map(|p| (p.found.clone(), p.at.elapsed()));
+        let server = match known {
+            Some((found, age)) => {
+                if age >= PROBE_TTL {
+                    self.refresh();
+                }
+                found?
+            }
+            None => {
+                // Nothing known yet for these nodes: this one round has to be waited for.
+                let fresh = probe(&all);
+                let found = fresh.found.clone();
+                *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(fresh);
+                found?
+            }
+        };
         all.into_iter().find(|(s, _)| *s == server)
     }
 
@@ -372,7 +422,7 @@ fn call_node(up: Upstream, body_rx: mpsc::Receiver<std::io::Result<Bytes>>, answ
         cache: plan,
     } = answer;
     let url = format!("{server}{path_and_query}");
-    let agent = agent(None);
+    let agent = shared_agent(&STREAM_AGENT, None);
     // With a validated address the question to the node is about our copy, not the browser's:
     // with no copy the node must send a body we can keep, even if the browser has one.
     let validated = plan.as_ref().filter(|p| p.class == Class::Validated);
@@ -832,5 +882,65 @@ mod tests {
             assert!(Instant::now() < deadline, "not cleared");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+}
+
+#[cfg(test)]
+mod stale_probe_tests {
+    use super::*;
+    use std::sync::atomic::Ordering::SeqCst;
+
+    /// A node that answers `/healthz` with 200, and how many connections it has had.
+    fn healthy_node() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = hits.clone();
+        std::thread::spawn(move || {
+            for mut sock in listener.incoming().flatten() {
+                counted.fetch_add(1, SeqCst);
+                let mut buf = [0u8; 2048];
+                let _ = std::io::Read::read(&mut sock, &mut buf);
+                let _ = sock.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+            }
+        });
+        (format!("http://{addr}"), hits)
+    }
+
+    #[test]
+    fn an_expired_answer_is_used_at_once_and_refreshed_in_the_background() {
+        let cfg = tempfile::tempdir().unwrap();
+        let (server, hits) = healthy_node();
+        let mut signed_in = creds::Credentials::default();
+        signed_in.servers.insert(
+            server.clone(),
+            Entry {
+                user: "ann".into(),
+                token: "t".into(),
+                device: "d".into(),
+                expires_at: u64::MAX,
+            },
+        );
+        creds::save(cfg.path(), &signed_in).unwrap();
+        let nodes = Nodes::new(cfg.path().to_path_buf(), None);
+        assert_eq!(nodes.pick().map(|(s, _)| s), Some(server.clone()));
+        assert_eq!(hits.load(SeqCst), 1);
+
+        // Make the answer old. The next request must still get the node straight away.
+        {
+            let mut last = nodes.last.lock().unwrap();
+            last.as_mut().unwrap().at = Instant::now() - PROBE_TTL - Duration::from_secs(1);
+        }
+        assert_eq!(nodes.pick().map(|(s, _)| s), Some(server.clone()));
+
+        // And a fresh round runs in the background.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while hits.load(SeqCst) < 2 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(hits.load(SeqCst), 2, "the background round did not run");
     }
 }

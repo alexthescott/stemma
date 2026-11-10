@@ -5,7 +5,7 @@ import { get, post } from './api.js';
 
 interface PaletteSide { fill: string; text: string; on: string }
 export interface PalettePreset { id: string; name: string; palette: { light: PaletteSide; dark: PaletteSide } }
-export interface Prefs { theme: string; accent?: string; palette: { light: PaletteSide; dark: PaletteSide }; presets: PalettePreset[] }
+export interface Prefs { theme: string; accent?: string; palette: { light: PaletteSide; dark: PaletteSide }; presets: PalettePreset[]; ui?: Record<string, string> }
 
 let current: Prefs | null = null;
 
@@ -32,8 +32,44 @@ export async function loadPrefs() {
   return current;
 }
 
-/** Saves `{accent?, theme?}`; applies and returns the result. Throws ApiError if refused. */
-export async function savePrefs(change: { accent?: string; theme?: string }) {
+/** Back to nothing chosen (after sign-out), so the next person does not see these. */
+export function resetPrefs() {
+  current = null;
+  window.dispatchEvent(new Event('stemma-theme'));
+}
+
+/**
+ * A device-independent setting (one of the server's UI_KEYS) as this account chose it, or the
+ * fallback when nothing is chosen yet or the value is not one of `allowed`.
+ */
+export function uiPref<T extends string>(key: string, fallback: T, allowed: readonly T[]): T {
+  const v = current?.ui?.[key] as T | undefined;
+  return v && allowed.includes(v) ? v : fallback;
+}
+
+/** Saves one device-independent setting for the account; this page knows it straight away. */
+export function saveUiPref(key: string, value: string) {
+  if (current) current = { ...current, ui: { ...(current.ui || {}), [key]: value } };
+  post('/api/me/prefs', { ui: { [key]: value } }).catch(() => { /* offline: the choice is kept on this page only */ });
+}
+
+let lastLook = 0;
+/**
+ * Look at the account's settings again when the page comes back into view, so a change made on
+ * another device shows up without a reload.
+ */
+export function refreshPrefsOnReturn() {
+  const again = () => {
+    if (document.visibilityState === 'hidden' || Date.now() - lastLook < 5000) return;
+    lastLook = Date.now();
+    void loadPrefs();
+  };
+  document.addEventListener('visibilitychange', again);
+  window.addEventListener('focus', again);
+}
+
+/** Saves `{accent?, theme?, ui?}`; applies and returns the result. Throws ApiError if refused. */
+export async function savePrefs(change: { accent?: string; theme?: string; ui?: Record<string, string> }) {
   const prefs = await post<Prefs>('/api/me/prefs', change);
   applyPrefs(prefs);
   return prefs;

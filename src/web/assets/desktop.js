@@ -12,7 +12,8 @@ import { fileMarks } from './filemeta.js';
 import { openMenu } from './contextmenu.js';
 import { openTextEditor } from './texteditor.js';
 import { applyAll, uniqueName, nameProblem, parentOf, baseName, join, within, splitName, } from './editmodel.js';
-import { pref, setPref, kindLabel, plural, lazyThumbnail } from './deskutil.js';
+import { kindLabel, plural, lazyThumbnail } from './deskutil.js';
+import { uiPref, saveUiPref } from './prefs.js';
 import { buildListing, planPaste, planDuplicate, planMove, rangeBetween, navIndex, typedSoFar, } from './deskplan.js';
 import { drawPendingBar } from './pendingbar.js';
 import { pickFolder } from './movepicker.js';
@@ -40,8 +41,8 @@ export function fileDesktop(ctx) {
     const { project, line, base, baseDirs, pending } = ctx;
     const canEdit = !!ctx.edit;
     let staged = base;
-    let view = pref('stemma.fileView', 'icons', ['icons', 'list']);
-    let sort = pref('stemma.fileSort', 'name', ['name', 'size', 'kind']);
+    let view = uiPref('fileView', 'icons', ['icons', 'list']);
+    let sort = uiPref('fileSort', 'name', ['name', 'size', 'kind']);
     const selected = new Set();
     let anchor = null; // where shift-click ranges start
     let current = null; // the item the keyboard is on
@@ -261,8 +262,8 @@ export function fileDesktop(ctx) {
     const seg = (key, label, group, get, set) => h('button', {
         type: 'button', class: 'button small', 'aria-pressed': String(get() === key), onclick: () => set(key),
     }, label);
-    function setView(v) { view = v; setPref('stemma.fileView', v); render(); toolbar(); }
-    function setSort(s) { sort = s; setPref('stemma.fileSort', s); render(); toolbar(); }
+    function setView(v) { view = v; saveUiPref('fileView', v); render(); toolbar(); }
+    function setSort(s) { sort = s; saveUiPref('fileSort', s); render(); toolbar(); }
     const toolbarEl = h('div', { class: 'desk-toolbar' });
     function toolbar() {
         clear(toolbarEl);

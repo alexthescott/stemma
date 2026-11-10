@@ -7,12 +7,6 @@ const MOD = MAC ? '⌘' : 'Ctrl+';
 /** Shortcut labels shown in menus and tooltips. */
 export const KEYS = { open: '↵', rename: 'F2', del: MAC ? '⌫' : 'Del', copy: `${MOD}C`, cut: `${MOD}X`, paste: `${MOD}V`, dup: `${MOD}D`, info: `${MOD}I`, all: `${MOD}A`, undo: `${MOD}Z` };
 
-/** A remembered choice, if it is one of `allowed`; storage may be blocked. */
-export const pref = <T extends string>(key: string, fallback: T, allowed: readonly T[]): T => {
-  try { const v = localStorage.getItem(key) as T; return allowed.includes(v) ? v : fallback; } catch { return fallback; }
-};
-export const setPref = (key: string, v: string) => { try { localStorage.setItem(key, v); } catch { /* blocked */ } };
-
 /** Natural, case-insensitive name order ("track 2" before "track 10"). */
 export const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 const extOf = (name: string) => (name.includes('.') ? name.split('.').pop()!.toLowerCase() : '');

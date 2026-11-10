@@ -2,8 +2,8 @@
 // until you press an action, and every action reuses the existing dialog (fetch, push, merge).
 // Nothing here moves data by itself.
 import { h, clear, windowBox, fmtDate } from './dom.js';
-import { get, ApiError } from './api.js';
-import { getNodes, ago, message, enc, plural } from './jobs.js';
+import { get, lastSeen, ApiError } from './api.js';
+import { getNodes, nodeUrls, ago, message, enc, plural } from './jobs.js';
 import { fetchPanel } from './fetchpanel.js';
 import { openPushDialog } from './push.js';
 import { openMergeDialog } from './merge.js';
@@ -17,30 +17,33 @@ const STATES = {
     unknown: { label: 'not checked', help: 'This copy has no local line to compare with yet.', action: null },
 };
 const short = (id) => (id ? id.slice(0, 12) : '—');
+const OVERVIEW = '/api/sync/overview';
 export async function syncView(root, me) {
     clear(root);
     root.append(h('div', { class: 'page-head' }, h('h1', null, 'sync'), h('span', { class: 'muted' }, 'what this node holds, what came from where, and what a push or pull would do')));
-    const loading = h('p', { class: 'muted' }, 'Reading the store…');
-    root.append(loading);
-    let nodes = null;
-    if (me.role === 'admin')
-        nodes = await getNodes().catch(() => null);
-    const { projects } = await get('/api/projects');
-    const details = await Promise.all(projects.map((p) => get(`/api/projects/${enc(p.name)}`).then((d) => ({ ...p, detail: d }), (err) => ({ ...p, error: err }))));
-    // Newest version of each local line, for the "head" column.
-    const heads = new Map();
-    await Promise.all(details.flatMap((p) => (p.detail?.lines || []).filter((l) => !l.remote && l.head).map(async (l) => {
-        try {
-            const log = await get(`/api/projects/${enc(p.name)}/log?line=${enc(l.name)}`);
-            heads.set(`${p.name}\u0000${l.name}`, log.snapshots?.[0] || null);
+    const body = h('div');
+    root.append(body);
+    // Paint what this page last saw straight away, then replace it with the node's answer.
+    const paint = (ov, nodes) => {
+        const details = ov.projects.map((p) => ({ ...p, detail: p.detail }));
+        const heads = new Map();
+        for (const p of ov.projects) {
+            for (const [line, snap] of Object.entries(p.heads || {}))
+                heads.set(`${p.name}\u0000${line}`, snap);
         }
-        catch {
-            heads.set(`${p.name}\u0000${l.name}`, null);
-        }
-    })));
-    const refresh = () => syncView(root, me);
-    loading.remove();
-    root.append(summary(details), legendPane(), ...(nodes ? [storeWindow(nodes)] : []), ...details.map((p) => projectWindow(p, heads, refresh)), ...(nodes ? [peersWindow(nodes, refresh)] : []));
+        const refresh = () => syncView(root, me);
+        body.replaceChildren(summary(details), legendPane(), ...(nodes ? [storeWindow(nodes)] : []), ...details.map((p) => projectWindow(p, heads, refresh)), ...(nodes ? [peersWindow(nodes, refresh)] : []));
+    };
+    const cached = lastSeen(OVERVIEW);
+    if (cached)
+        paint(cached, me.role === 'admin' ? lastSeen(nodeUrls.list) ?? null : null);
+    else
+        body.append(h('p', { class: 'muted' }, 'Reading the store…'));
+    const [ov, nodes] = await Promise.all([
+        get(OVERVIEW),
+        me.role === 'admin' ? getNodes().catch(() => null) : Promise.resolve(null),
+    ]);
+    paint(ov, nodes);
 }
 function summary(details) {
     let locals = 0, copies = 0, pulls = 0, pushes = 0, merges = 0;

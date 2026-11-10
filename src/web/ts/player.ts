@@ -3,6 +3,7 @@
 // player in the file viewer); a docked bar shows it whenever the current page is not.
 import { h, fmtDuration } from './dom.js';
 import { visibleBars } from './wavemath.js';
+import { uiPref, saveUiPref } from './prefs.js';
 import { orderQueue, neighbour } from './queue.js';
 import type { AudioTags } from './model.js';
 
@@ -44,19 +45,15 @@ export function loadTrack(t: Track, { play = false }: { play?: boolean } = {}) {
 }
 
 // ---- the queue: the audio files of the folder being viewed, in album order ----
-const AUTO_KEY = 'stemma.autoNext';
 const TAG_FETCH_LIMIT = 100; // a folder of hundreds of samples is not an album: name order, no tag lookups
 const RESTART_AFTER = 3;     // "previous" restarts the track when it is further in than this many seconds
-let autoNext = true;
-try { autoNext = localStorage.getItem(AUTO_KEY) !== 'off'; } catch { /* storage blocked: keep the default */ }
 let queue: QueueItem[] = [];     // [{ key, path, title, href, load }] in play order
 let queueId = '';
 let queueSeq = 0;
 
-export const getAutoNext = () => autoNext;
+export const getAutoNext = () => uiPref('autoNext', 'on', ['on', 'off']) !== 'off';
 export function setAutoNext(on: boolean) {
-  autoNext = !!on;
-  try { localStorage.setItem(AUTO_KEY, autoNext ? 'on' : 'off'); } catch { /* storage blocked */ }
+  saveUiPref('autoNext', on ? 'on' : 'off');
   emit();
 }
 /** The queue in play order: [{ key, title, href, info }], `info` being the file's tags when known. */
@@ -133,18 +130,18 @@ export async function step(delta: number) {
   return true;
 }
 
-audio.addEventListener('ended', () => { if (autoNext) step(1); });
+audio.addEventListener('ended', () => { if (getAutoNext()) step(1); });
 // A track that fails to play (a proxy that could not be built, a file the browser can't decode)
 // never reaches 'ended', so move on from it rather than going quiet.
-audio.addEventListener('error', () => { if (autoNext && track && audio.getAttribute('src')) step(1); });
+audio.addEventListener('error', () => { if (getAutoNext() && track && audio.getAttribute('src')) step(1); });
 
 /** A button that switches auto-next on and off. */
 export function autoNextButton(signal?: AbortSignal) {
   const b = h('button', { type: 'button', class: 'button small auto-next', title: 'Play the next track when this one ends',
-    onclick: () => setAutoNext(!autoNext) });
+    onclick: () => setAutoNext(!getAutoNext()) });
   const paint = () => {
-    b.textContent = `auto-next ${autoNext ? 'on' : 'off'}`;
-    b.setAttribute('aria-pressed', String(autoNext));
+    b.textContent = `auto-next ${getAutoNext() ? 'on' : 'off'}`;
+    b.setAttribute('aria-pressed', String(getAutoNext()));
   };
   paint();
   onChange(paint, signal);

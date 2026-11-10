@@ -63,6 +63,8 @@ pub fn classify(is_get: bool, has_range: bool, path: &str, query: Option<&str>) 
         ["api", "projects"] | ["api", "projects", _] | ["api", "projects", _, "log"] => {
             Class::LastReceived
         }
+        // The account's settings and the sync overview: kept so an offline page still opens as it was.
+        ["api", "me", "prefs"] | ["api", "sync", "overview"] => Class::LastReceived,
         ["api", "projects", _, "tree" | "cover"] | ["api", "users", _, "avatar"] => {
             Class::Validated
         }
@@ -396,7 +398,6 @@ mod tests {
         // Account data, original files, playback copies, and anything not named.
         for p in [
             "/api/me",
-            "/api/me/prefs",
             "/api/status",
             "/api/projects/song/file",
             "/api/projects/song/zip",
@@ -405,6 +406,8 @@ mod tests {
         ] {
             assert_eq!(c(p, Some("ref=main&path=a.wav")), Never, "{p}");
         }
+        assert_eq!(c("/api/me/prefs", None), LastReceived);
+        assert_eq!(c("/api/sync/overview", None), LastReceived);
         let preview = "/api/projects/song/preview";
         assert_eq!(c(preview, Some("ref=main&path=a&kind=audio")), Never);
         assert_eq!(c(preview, Some("ref=main&path=a")), Never);

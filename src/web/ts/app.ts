@@ -1,6 +1,6 @@
 // Entry point: hash router, session bootstrap, status banner.
 import { h, logoMark } from './dom.js';
-import { get, post, restoreSession, setUnauthorizedHandler, ApiError } from './api.js';
+import { get, post, restoreSession, setUnauthorizedHandler, ApiError, forgetSeen } from './api.js';
 import { loginView, projectsView } from './views.js';
 import { projectView } from './project.js';
 import { stopWatching } from './waveprefetch.js';
@@ -11,7 +11,7 @@ import { settingsView } from './settings.js';
 import { syncHubView } from './synchub.js';
 import type { HubTab } from './synchub.js';
 import { foldersView } from './folders.js';
-import { loadPrefs, toggleTheme, isDark } from './prefs.js';
+import { loadPrefs, toggleTheme, isDark, resetPrefs, refreshPrefsOnReturn } from './prefs.js';
 import type { Role, SignedIn } from './model.js';
 
 type Route = ReturnType<typeof parseHash>;
@@ -78,6 +78,8 @@ function signOut() {
   user = null;
   role = 'member';
   frame = null;
+  forgetSeen();
+  resetPrefs();
   clearTrack();
   // The next person on this device starts clean. (Named in sw.ts as well.)
   if (typeof caches !== 'undefined') caches.delete('stemma-data-v1').catch(() => {});
@@ -141,7 +143,7 @@ async function render() {
   if (route.view === 'invite' || route.view === 'login') {
     const page = h('div');
     // Signing in doesn't reload the page, so apply this user's theme and highlight now.
-    const done = (r: SignedIn) => { user = r.user; role = r.role; loadPrefs(); location.hash = '#/'; };
+    const done = async (r: SignedIn) => { user = r.user; role = r.role; await loadPrefs(); location.hash = '#/'; };
     if (route.view === 'invite') inviteView(page, route.token!, done);
     else loginView(page, done);
     frame = null;
@@ -153,6 +155,8 @@ async function render() {
     try {
       const me = await restoreSession();
       user = me.user; role = me.role;
+      // Before any page reads a setting: the account's choices, not the defaults /theme.js guessed.
+      await loadPrefs();
     } catch (err) {
       // No such route: this server has no store, so there is nobody to sign in.
       if (err instanceof ApiError && err.status === 404) { clientMode = true; user = 'this computer'; }
@@ -220,5 +224,6 @@ void startOfflineSupport();
 installGlobalDrop();
 setUnauthorizedHandler(() => { signOut(); location.hash = '#/login'; });
 mountDock();
+refreshPrefsOnReturn();
 window.addEventListener('hashchange', render);
 render();

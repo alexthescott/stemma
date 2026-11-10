@@ -965,3 +965,77 @@ async fn a_computer_that_remembers_a_purged_version_still_syncs_cleanly() {
     assert!(paths.contains(&"laptop.txt".to_owned()));
     assert!(!paths.contains(&"notes.txt".to_owned()), "stays erased");
 }
+
+/// The one-call sync overview says the same as the per-project calls it replaces, and shows a
+/// person only the projects they can see.
+#[tokio::test]
+async fn sync_overview_matches_the_per_project_calls() {
+    use super::access_tests::world;
+    let w = world().await;
+    let overview = get(&w.e.app, "/api/sync/overview", &w.admin.0).await;
+    assert_eq!(overview.status, StatusCode::OK);
+    let rows = overview.json()["projects"].as_array().unwrap().clone();
+    let names: Vec<&str> = rows.iter().map(|r| r["name"].as_str().unwrap()).collect();
+    assert!(
+        names.contains(&"shared") && names.contains(&"secret"),
+        "{names:?}"
+    );
+
+    for row in &rows {
+        let name = row["name"].as_str().unwrap();
+        let detail = get(&w.e.app, &format!("/api/projects/{name}"), &w.admin.0).await;
+        assert_eq!(row["detail"], detail.json(), "detail of {name}");
+        let list = get(&w.e.app, "/api/projects", &w.admin.0).await.json();
+        let listed = list["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap();
+        for key in [
+            "access",
+            "owners",
+            "member_count",
+            "forked_from",
+            "cover",
+            "lines",
+        ] {
+            assert_eq!(row[key], listed[key], "{key} of {name}");
+        }
+        for line in detail.json()["lines"].as_array().unwrap() {
+            let line_name = line["name"].as_str().unwrap();
+            if !line["remote"].is_null() || line["head"].is_null() {
+                assert!(
+                    row["heads"].get(line_name).is_none(),
+                    "{name}/{line_name} has no head row"
+                );
+                continue;
+            }
+            let log = get(
+                &w.e.app,
+                &format!("/api/projects/{name}/log?line={line_name}"),
+                &w.admin.0,
+            )
+            .await
+            .json();
+            assert_eq!(
+                row["heads"][line_name], log["snapshots"][0],
+                "head of {name}/{line_name}"
+            );
+        }
+    }
+
+    let vera = get(&w.e.app, "/api/sync/overview", &w.vera.0).await;
+    let vera_json = vera.json();
+    let seen: Vec<&str> = vera_json["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        seen,
+        vec!["shared"],
+        "vera sees only the project she was given"
+    );
+}

@@ -11,6 +11,22 @@
 
 use super::{Repo, RepoError};
 use rusqlite::{params, OptionalExtension};
+use std::collections::BTreeMap;
+
+/// Settings that follow the account rather than the browser: each name a page uses, and the values
+/// it accepts. Stored in `user_prefs` as `ui.<name>`; anything else is refused.
+pub const UI_KEYS: &[(&str, &[&str])] = &[
+    ("fileView", &["icons", "list"]),
+    ("fileSort", &["name", "size", "kind"]),
+    ("historyView", &["list", "graph"]),
+    ("autoNext", &["on", "off"]),
+];
+
+fn ui_value_ok(name: &str, value: &str) -> bool {
+    UI_KEYS
+        .iter()
+        .any(|(k, values)| *k == name && values.contains(&value))
+}
 
 type Result<T> = std::result::Result<T, RepoError>;
 
@@ -157,6 +173,8 @@ pub struct Prefs {
     /// A preset id, or a custom color as lowercase `#rrggbb`.
     pub accent: String,
     pub theme: Theme,
+    /// The account's device-independent settings (see [`UI_KEYS`]).
+    pub ui: BTreeMap<String, String>,
 }
 
 impl Default for Prefs {
@@ -164,6 +182,7 @@ impl Default for Prefs {
         Self {
             accent: DEFAULT_ACCENT.to_owned(),
             theme: Theme::System,
+            ui: BTreeMap::new(),
         }
     }
 }
@@ -309,6 +328,20 @@ impl Repo {
         if let Some(t) = get("theme")?.and_then(|t| Theme::parse(&t).ok()) {
             prefs.theme = t;
         }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT key, value FROM user_prefs WHERE user_id = ?1 AND key LIKE 'ui.%'")?;
+        let rows = stmt.query_map(params![user_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (key, value) = row?;
+            if let Some(name) = key.strip_prefix("ui.") {
+                if ui_value_ok(name, &value) {
+                    prefs.ui.insert(name.to_owned(), value);
+                }
+            }
+        }
         Ok(prefs)
     }
 
@@ -334,6 +367,31 @@ impl Repo {
         }
         if let Some(t) = theme {
             put("theme", t.as_str())?;
+        }
+        tx.commit()?;
+        self.prefs(user_id)
+    }
+
+    /// Validates, then stores, device-independent settings. Nothing is stored if any is refused.
+    pub fn set_ui_prefs(
+        &mut self,
+        user_id: i64,
+        values: &BTreeMap<String, String>,
+    ) -> Result<Prefs> {
+        for (name, value) in values {
+            if !ui_value_ok(name, value) {
+                return Err(RepoError::Invalid(format!(
+                    "unknown setting {name:?}={value:?}"
+                )));
+            }
+        }
+        let tx = self.conn.transaction()?;
+        for (name, value) in values {
+            tx.execute(
+                "INSERT INTO user_prefs (user_id, key, value) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value",
+                params![user_id, format!("ui.{name}"), value],
+            )?;
         }
         tx.commit()?;
         self.prefs(user_id)

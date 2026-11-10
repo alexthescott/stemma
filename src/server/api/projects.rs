@@ -6,7 +6,7 @@ use super::super::session::Session;
 use super::super::AppState;
 use super::{hex, DEFAULT_REF};
 use crate::model::Hash;
-use crate::repo::Access;
+use crate::repo::{Access, ProjectId, ProjectInfo, Repo, RepoError, SigStatus, SnapshotInfo};
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue};
@@ -27,30 +27,44 @@ pub async fn list_projects(
     let out = state
         .with_read(move |r| {
             let projects = r.projects_for(sess.user_id, sess.role)?;
-            // Names of projects you can't see are never revealed, even as a fork origin.
-            let names: HashMap<_, _> = projects
+            let names = project_names(&projects);
+            projects
                 .iter()
-                .map(|(p, _)| (p.id, p.name.clone()))
-                .collect();
-            let mut out = Vec::new();
-            for (p, access) in &projects {
-                let lines = r.lines(p.id)?;
-                out.push(json!({
-                    "name": p.name,
-                    "access": access.as_str(),
-                    "owners": r.owners(p.id)?,
-                    "member_count": r.members(p.id)?.len(),
-                    "forked_from": p.forked_from.as_ref().map(|(pid, snap)| json!({
-                        "project": names.get(pid), "snapshot": hex(snap),
-                    })),
-                    "cover": r.cover_version(p.id)?,
-                    "lines": lines.iter().map(|(n, h)| json!({"name": n, "head": h.as_ref().map(hex)})).collect::<Vec<_>>(),
-                }));
-            }
-            Ok(out)
+                .map(|(p, access)| list_entry(r, p, access, &names))
+                .collect::<Result<Vec<_>, _>>()
         })
         .await?;
     Ok(Json(json!({ "projects": out })))
+}
+
+/// Names of the projects this caller can see. Names of projects they can't are never revealed,
+/// even as a fork origin.
+fn project_names(projects: &[(ProjectInfo, Access)]) -> HashMap<ProjectId, String> {
+    projects
+        .iter()
+        .map(|(p, _)| (p.id, p.name.clone()))
+        .collect()
+}
+
+/// One row of the project list.
+fn list_entry(
+    r: &Repo,
+    p: &ProjectInfo,
+    access: &Access,
+    names: &HashMap<ProjectId, String>,
+) -> Result<Value, RepoError> {
+    let lines = r.lines(p.id)?;
+    Ok(json!({
+        "name": p.name,
+        "access": access.as_str(),
+        "owners": r.owners(p.id)?,
+        "member_count": r.members(p.id)?.len(),
+        "forked_from": p.forked_from.as_ref().map(|(pid, snap)| json!({
+            "project": names.get(pid), "snapshot": hex(snap),
+        })),
+        "cover": r.cover_version(p.id)?,
+        "lines": lines.iter().map(|(n, h)| json!({"name": n, "head": h.as_ref().map(hex)})).collect::<Vec<_>>(),
+    }))
 }
 
 #[derive(Deserialize)]
@@ -390,54 +404,120 @@ pub async fn project_detail(
     let detail = state
         .with_read(move |r| {
             let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
-            let access = r.access(pid, sess.user_id, sess.role)?;
-            let names: HashMap<_, _> = r
-                .projects_for(sess.user_id, sess.role)?
-                .into_iter()
-                .map(|(p, _)| (p.id, p.name))
-                .collect();
-            let forked = r
-                .project_lineage(pid)?
-                .map(|(p, s)| json!({"project": names.get(&p), "snapshot": hex(&s)}));
-            let mirrors: HashMap<String, crate::repo::MirrorStatus> = r
-                .mirror_status(pid)?
-                .into_iter()
-                .map(|m| (m.mirror.clone(), m))
-                .collect();
-            let standings = r.line_standings(pid)?;
-            let lines: Vec<Value> = r
-                .lines(pid)?
-                .into_iter()
-                .map(|(n, h)| {
-                    let st = standings.iter().find(|l| l.name == n);
-                    let remote = if r.is_remote_line(pid, &n).unwrap_or(false) {
-                        Some(match mirrors.get(&n) {
-                            Some(m) => json!({
-                                "peer": m.peer_name,
-                                "line": m.remote_line,
-                                "local": m.local,
-                                "state": m.state.as_str(),
-                            }),
-                            None => json!({ "peer": null, "line": null, "local": null, "state": "unknown" }),
-                        })
-                    } else {
-                        None
-                    };
-                    json!({
-                        "name": n, "head": h.as_ref().map(hex), "remote": remote,
-                        "merged_into": st.and_then(|l| l.merged_into.clone()),
-                        "only_here": st.map_or(0, |l| l.only_here),
-                    })
-                })
-                .collect();
-            let deleted_lines = r.deleted_lines(pid)?.len();
-            // The project's ignore rules, so a client that mirrors the server onto a folder never
-            // treats a file the server deliberately skips as "extra".
-            let ignore = r.ignore_rules(pid)?.patterns().to_vec();
-            Ok(json!({"name": project, "access": access.as_str(), "owners": r.owners(pid)?, "cover": r.cover_version(pid)?, "forked_from": forked, "lines": lines, "deleted_lines": deleted_lines, "ignore": ignore}))
+            let names = project_names(&r.projects_for(sess.user_id, sess.role)?);
+            detail_json(r, &sess, pid, &project, &names)
         })
         .await?;
     Ok(Json(detail))
+}
+
+/// One project's detail, as the project page and the sync page read it.
+fn detail_json(
+    r: &Repo,
+    sess: &Session,
+    pid: ProjectId,
+    name: &str,
+    names: &HashMap<ProjectId, String>,
+) -> Result<Value, RepoError> {
+    let access = r.access(pid, sess.user_id, sess.role)?;
+    let forked = r
+        .project_lineage(pid)?
+        .map(|(p, s)| json!({"project": names.get(&p), "snapshot": hex(&s)}));
+    let mirrors: HashMap<String, crate::repo::MirrorStatus> = r
+        .mirror_status(pid)?
+        .into_iter()
+        .map(|m| (m.mirror.clone(), m))
+        .collect();
+    let standings = r.line_standings(pid)?;
+    let lines: Vec<Value> = r
+        .lines(pid)?
+        .into_iter()
+        .map(|(n, h)| {
+            let st = standings.iter().find(|l| l.name == n);
+            let remote = if r.is_remote_line(pid, &n).unwrap_or(false) {
+                Some(match mirrors.get(&n) {
+                    Some(m) => json!({
+                        "peer": m.peer_name,
+                        "line": m.remote_line,
+                        "local": m.local,
+                        "state": m.state.as_str(),
+                    }),
+                    None => {
+                        json!({ "peer": null, "line": null, "local": null, "state": "unknown" })
+                    }
+                })
+            } else {
+                None
+            };
+            json!({
+                "name": n, "head": h.as_ref().map(hex), "remote": remote,
+                "merged_into": st.and_then(|l| l.merged_into.clone()),
+                "only_here": st.map_or(0, |l| l.only_here),
+            })
+        })
+        .collect();
+    let deleted_lines = r.deleted_lines(pid)?.len();
+    // The project's ignore rules, so a client that mirrors the server onto a folder never
+    // treats a file the server deliberately skips as "extra".
+    let ignore = r.ignore_rules(pid)?.patterns().to_vec();
+    Ok(
+        json!({"name": name, "access": access.as_str(), "owners": r.owners(pid)?, "cover": r.cover_version(pid)?, "forked_from": forked, "lines": lines, "deleted_lines": deleted_lines, "ignore": ignore}),
+    )
+}
+
+/// Everything the sync page shows, for every project the caller can see, in one call: each
+/// project's row and detail, and the newest snapshot of each of its local lines (`heads`, keyed by
+/// line). The page used to ask for these one project and one line at a time.
+pub async fn sync_overview(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+) -> ApiResult<Json<Value>> {
+    let out = state
+        .with_read(move |r| {
+            let projects = r.projects_for(sess.user_id, sess.role)?;
+            let names = project_names(&projects);
+            let mut out = Vec::with_capacity(projects.len());
+            for (p, access) in &projects {
+                let mut entry = list_entry(r, p, access, &names)?;
+                entry["detail"] = detail_json(r, &sess, p.id, &p.name, &names)?;
+                let mut heads = serde_json::Map::new();
+                for (line, head) in r.lines(p.id)? {
+                    let Some(head) = head else { continue };
+                    if r.is_remote_line(p.id, &line).unwrap_or(false) {
+                        continue;
+                    }
+                    let info = r.snapshot(&head)?;
+                    let sig = r.signature_status(&[head])?.remove(&head);
+                    heads.insert(line, snapshot_json(&info, sig.as_ref()));
+                }
+                entry["heads"] = Value::Object(heads);
+                out.push(entry);
+            }
+            Ok(out)
+        })
+        .await?;
+    Ok(Json(json!({ "projects": out })))
+}
+
+/// A snapshot as the history and sync pages read it. `sig` is its signature standing, if known.
+fn snapshot_json(i: &SnapshotInfo, sig: Option<&SigStatus>) -> Value {
+    let signature = match sig {
+        Some(SigStatus::ThisNode) => json!({ "state": "this_node" }),
+        Some(SigStatus::Peer(n)) => json!({ "state": "peer", "peer": n }),
+        Some(SigStatus::UnknownKey(k)) => json!({
+            "state": "unknown_key",
+            "fingerprint": crate::identity::fingerprint(k),
+        }),
+        _ => json!({ "state": "unsigned" }),
+    };
+    json!({
+        "signature": signature,
+        "id": hex(&i.id),
+        "parents": i.snapshot.parents.iter().map(hex).collect::<Vec<_>>(),
+        "author": i.snapshot.author,
+        "timestamp": i.snapshot.timestamp,
+        "message": i.snapshot.message,
+    })
 }
 
 #[derive(Deserialize)]
@@ -465,27 +545,8 @@ pub async fn log(
             };
             let sigs = r.signature_status(&log.iter().map(|i| i.id).collect::<Vec<_>>())?;
             Ok(log
-                .into_iter()
-                .map(|i| {
-                    use crate::repo::SigStatus;
-                    let signature = match sigs.get(&i.id) {
-                        Some(SigStatus::ThisNode) => json!({ "state": "this_node" }),
-                        Some(SigStatus::Peer(n)) => json!({ "state": "peer", "peer": n }),
-                        Some(SigStatus::UnknownKey(k)) => json!({
-                            "state": "unknown_key",
-                            "fingerprint": crate::identity::fingerprint(k),
-                        }),
-                        _ => json!({ "state": "unsigned" }),
-                    };
-                    json!({
-                        "signature": signature,
-                        "id": hex(&i.id),
-                        "parents": i.snapshot.parents.iter().map(hex).collect::<Vec<_>>(),
-                        "author": i.snapshot.author,
-                        "timestamp": i.snapshot.timestamp,
-                        "message": i.snapshot.message,
-                    })
-                })
+                .iter()
+                .map(|i| snapshot_json(i, sigs.get(&i.id)))
                 .collect::<Vec<_>>())
         })
         .await?;

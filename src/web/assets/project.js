@@ -15,6 +15,7 @@ import { fileDesktop } from './desktop.js';
 import { localFolderWindows } from './localfolders.js';
 import { buildTree, applyAll, pendingFor, parentOf } from './editmodel.js';
 import { renderMarkdown } from './markdown.js';
+import { uiPref, saveUiPref } from './prefs.js';
 const COVER_NAMES = new Set(['cover', 'folder', 'front', 'album', 'albumart', 'artwork']);
 const COVER_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp']);
 /** An image named like cover art next to `f`: the stored path (origin) to ask the server for, or null. */
@@ -364,20 +365,12 @@ function sigBadge(sig, onMirror) {
 // History has two views: the list of one line's versions (with actions), and the graph of every
 // line together. The choice is remembered in this browser only.
 function historyWindow(c) {
-    const KEY = 'stemma.historyView';
-    let mode = 'list';
-    try {
-        mode = localStorage.getItem(KEY) === 'graph' ? 'graph' : 'list';
-    }
-    catch { /* storage blocked */ }
+    let mode = uiPref('historyView', 'list', ['list', 'graph']);
     const body = h('div');
     const buttons = {};
     const show = (m) => {
         mode = m;
-        try {
-            localStorage.setItem(KEY, m);
-        }
-        catch { /* storage blocked */ }
+        saveUiPref('historyView', m);
         for (const [k, b] of Object.entries(buttons))
             b.setAttribute('aria-pressed', String(k === m));
         body.replaceChildren(...(m === 'graph'

@@ -42,7 +42,18 @@ async function request<T = any>(method: string, url: string, body?: unknown): Pr
   return res.json();
 }
 
-export const get = <T = any>(url: string) => request<T>('GET', url);
+// The last answer this page got for each GET. A tab switch paints from it at once while the fresh
+// answer is on its way; sign-out forgets it (see app.ts).
+const seen = new Map<string, unknown>();
+/** The last answer for `url` from this page, if there was one. */
+export const lastSeen = <T = any>(url: string): T | undefined => seen.get(url) as T | undefined;
+export function forgetSeen() { seen.clear(); }
+
+export const get = async <T = any>(url: string): Promise<T> => {
+  const body = await request<T>('GET', url);
+  seen.set(url, body);
+  return body;
+};
 export const post = <T = any>(url: string, body?: unknown) => request<T>('POST', url, body ?? {});
 
 export async function login(name: string, password: string) {

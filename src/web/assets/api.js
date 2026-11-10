@@ -39,7 +39,17 @@ async function request(method, url, body) {
     }
     return res.json();
 }
-export const get = (url) => request('GET', url);
+// The last answer this page got for each GET. A tab switch paints from it at once while the fresh
+// answer is on its way; sign-out forgets it (see app.ts).
+const seen = new Map();
+/** The last answer for `url` from this page, if there was one. */
+export const lastSeen = (url) => seen.get(url);
+export function forgetSeen() { seen.clear(); }
+export const get = async (url) => {
+    const body = await request('GET', url);
+    seen.set(url, body);
+    return body;
+};
 export const post = (url, body) => request('POST', url, body ?? {});
 export async function login(name, password) {
     const r = await post('/api/login', { name, password });

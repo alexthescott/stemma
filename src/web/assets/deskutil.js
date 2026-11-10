@@ -5,20 +5,6 @@ const MAC = /Mac|iPhone|iPad/.test(navigator.platform || '');
 const MOD = MAC ? '⌘' : 'Ctrl+';
 /** Shortcut labels shown in menus and tooltips. */
 export const KEYS = { open: '↵', rename: 'F2', del: MAC ? '⌫' : 'Del', copy: `${MOD}C`, cut: `${MOD}X`, paste: `${MOD}V`, dup: `${MOD}D`, info: `${MOD}I`, all: `${MOD}A`, undo: `${MOD}Z` };
-/** A remembered choice, if it is one of `allowed`; storage may be blocked. */
-export const pref = (key, fallback, allowed) => {
-    try {
-        const v = localStorage.getItem(key);
-        return allowed.includes(v) ? v : fallback;
-    }
-    catch {
-        return fallback;
-    }
-};
-export const setPref = (key, v) => { try {
-    localStorage.setItem(key, v);
-}
-catch { /* blocked */ } };
 /** Natural, case-insensitive name order ("track 2" before "track 10"). */
 export const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 const extOf = (name) => (name.includes('.') ? name.split('.').pop().toLowerCase() : '');

@@ -14,7 +14,8 @@ import { openTextEditor } from './texteditor.js';
 import {
   applyAll, uniqueName, nameProblem, parentOf, baseName, join, within, splitName,
 } from './editmodel.js';
-import { pref, setPref, kindLabel, plural, lazyThumbnail } from './deskutil.js';
+import { kindLabel, plural, lazyThumbnail } from './deskutil.js';
+import { uiPref, saveUiPref } from './prefs.js';
 import {
   buildListing, planPaste, planDuplicate, planMove, rangeBetween, navIndex, typedSoFar,
 } from './deskplan.js';
@@ -71,8 +72,8 @@ export function fileDesktop(ctx: FileDesktopContext) {
   const { project, line, base, baseDirs, pending } = ctx;
   const canEdit = !!ctx.edit;
   let staged = base;
-  let view = pref<DeskView>('stemma.fileView', 'icons', ['icons', 'list']);
-  let sort = pref<SortKey>('stemma.fileSort', 'name', ['name', 'size', 'kind']);
+  let view = uiPref<DeskView>('fileView', 'icons', ['icons', 'list']);
+  let sort = uiPref<SortKey>('fileSort', 'name', ['name', 'size', 'kind']);
   const selected = new Set<string>();
   let anchor: string | null = null; // where shift-click ranges start
   let current: string | null = null; // the item the keyboard is on
@@ -272,8 +273,8 @@ export function fileDesktop(ctx: FileDesktopContext) {
   const seg = (key: DeskView, label: string, group: string, get: () => DeskView, set: (view: DeskView) => void) => h('button', {
     type: 'button', class: 'button small', 'aria-pressed': String(get() === key), onclick: () => set(key),
   }, label);
-  function setView(v: DeskView) { view = v; setPref('stemma.fileView', v); render(); toolbar(); }
-  function setSort(s: SortKey) { sort = s; setPref('stemma.fileSort', s); render(); toolbar(); }
+  function setView(v: DeskView) { view = v; saveUiPref('fileView', v); render(); toolbar(); }
+  function setSort(s: SortKey) { sort = s; saveUiPref('fileSort', s); render(); toolbar(); }
   const toolbarEl = h('div', { class: 'desk-toolbar' });
   function toolbar() {
     clear(toolbarEl);

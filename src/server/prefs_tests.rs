@@ -204,3 +204,51 @@ async fn theme_js_applies_the_callers_prefs_or_the_defaults() {
     assert!(js.contains("\"--on-sig-l\":\"#ffffff\""), "{js}");
     assert!(js.contains("\"--sig-d\":\"#6b88ff\""), "{js}");
 }
+
+/// Device-independent settings follow the account: saved once, read back on every device, kept
+/// per person, and anything not on the list is refused.
+#[tokio::test]
+async fn ui_settings_follow_the_account_and_are_validated() {
+    let e = two_users();
+    let (cookie, csrf) = login(&e.app).await;
+    let (other, other_csrf) = login_other(&e.app).await;
+
+    let v = get(&e.app, "/api/me/prefs", &cookie).await.json();
+    assert_eq!(v["ui"], json!({}), "nothing chosen yet");
+
+    let v = post(
+        &e.app,
+        "/api/me/prefs",
+        &cookie,
+        &csrf,
+        json!({"ui": {"fileView": "list", "autoNext": "off"}}),
+    )
+    .await
+    .json();
+    assert_eq!(v["ui"]["fileView"], "list");
+    assert_eq!(v["theme"], "system", "the colour settings are untouched");
+
+    // Another device, same account: the same answer. Another person: their own answer.
+    assert_eq!(
+        get(&e.app, "/api/me/prefs", &cookie).await.json()["ui"]["autoNext"],
+        "off"
+    );
+    assert_eq!(
+        get(&e.app, "/api/me/prefs", &other).await.json()["ui"],
+        json!({})
+    );
+
+    // A value off the list, or a name off the list, stores nothing at all.
+    for bad in [
+        json!({"ui": {"fileView": "mosaic"}}),
+        json!({"ui": {"fileView": "list", "nope": "x"}}),
+    ] {
+        let r = post(&e.app, "/api/me/prefs", &cookie, &csrf, bad).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(
+        get(&e.app, "/api/me/prefs", &cookie).await.json()["ui"]["fileView"],
+        "list"
+    );
+    let _ = other_csrf;
+}

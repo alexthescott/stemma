@@ -2,8 +2,8 @@
 // until you press an action, and every action reuses the existing dialog (fetch, push, merge).
 // Nothing here moves data by itself.
 import { h, clear, windowBox, fmtDate } from './dom.js';
-import { get, ApiError } from './api.js';
-import { getNodes, ago, message, enc, plural } from './jobs.js';
+import { get, lastSeen, ApiError } from './api.js';
+import { getNodes, nodeUrls, ago, message, enc, plural } from './jobs.js';
 import { fetchPanel } from './fetchpanel.js';
 import { openPushDialog } from './push.js';
 import { openMergeDialog } from './merge.js';
@@ -27,35 +27,42 @@ const STATES: Record<string, StateInfo> = {
 
 const short = (id: string | null | undefined) => (id ? id.slice(0, 12) : '—');
 
+const OVERVIEW = '/api/sync/overview';
+/** Every project the caller can see, with its detail and the head of each local line (`heads`). */
+type Overview = { projects: (Project & { detail: Project; heads: Record<string, Snapshot | null> })[] };
+
 export async function syncView(root: HTMLElement, me: { role: Role; user: string | null }) {
   clear(root);
   root.append(h('div', { class: 'page-head' }, h('h1', null, 'sync'),
     h('span', { class: 'muted' }, 'what this node holds, what came from where, and what a push or pull would do')));
-  const loading = h('p', { class: 'muted' }, 'Reading the store…');
-  root.append(loading);
+  const body = h('div');
+  root.append(body);
 
-  let nodes: NodesOverview | null = null;
-  if (me.role === 'admin') nodes = await getNodes().catch(() => null);
-  const { projects } = await get<{ projects: Project[] }>('/api/projects');
-  const details: ProjectDetails[] = await Promise.all(projects.map((p) => get<Project>(`/api/projects/${enc(p.name)}`).then(
-    (d): ProjectDetails => ({ ...p, detail: d }), (err): ProjectDetails => ({ ...p, error: err }))));
-  // Newest version of each local line, for the "head" column.
-  const heads: Heads = new Map();
-  await Promise.all(details.flatMap((p) => (p.detail?.lines || []).filter((l) => !l.remote && l.head).map(async (l) => {
-    try {
-      const log = await get<ProjectLog>(`/api/projects/${enc(p.name)}/log?line=${enc(l.name)}`);
-      heads.set(`${p.name}\u0000${l.name}`, log.snapshots?.[0] || null);
-    } catch { heads.set(`${p.name}\u0000${l.name}`, null); }
-  })));
+  // Paint what this page last saw straight away, then replace it with the node's answer.
+  const paint = (ov: Overview, nodes: NodesOverview | null) => {
+    const details: ProjectDetails[] = ov.projects.map((p) => ({ ...p, detail: p.detail }));
+    const heads: Heads = new Map();
+    for (const p of ov.projects) {
+      for (const [line, snap] of Object.entries(p.heads || {})) heads.set(`${p.name}\u0000${line}`, snap);
+    }
+    const refresh = () => syncView(root, me);
+    body.replaceChildren(
+      summary(details),
+      legendPane(),
+      ...(nodes ? [storeWindow(nodes)] : []),
+      ...details.map((p) => projectWindow(p, heads, refresh)),
+      ...(nodes ? [peersWindow(nodes, refresh)] : []));
+  };
 
-  const refresh = () => syncView(root, me);
-  loading.remove();
-  root.append(
-    summary(details),
-    legendPane(),
-    ...(nodes ? [storeWindow(nodes)] : []),
-    ...details.map((p) => projectWindow(p, heads, refresh)),
-    ...(nodes ? [peersWindow(nodes, refresh)] : []));
+  const cached = lastSeen<Overview>(OVERVIEW);
+  if (cached) paint(cached, me.role === 'admin' ? lastSeen<NodesOverview>(nodeUrls.list) ?? null : null);
+  else body.append(h('p', { class: 'muted' }, 'Reading the store…'));
+
+  const [ov, nodes] = await Promise.all([
+    get<Overview>(OVERVIEW),
+    me.role === 'admin' ? getNodes().catch(() => null) : Promise.resolve(null),
+  ]);
+  paint(ov, nodes);
 }
 
 function summary(details: ProjectDetails[]) {

@@ -147,6 +147,7 @@ pub fn router(state: AppState) -> Router {
             get(api::project_detail).delete(api::delete_project),
         )
         .route("/api/archived-projects", get(api::list_archived))
+        .route("/api/sync/overview", get(api::sync_overview))
         .route("/api/projects/{project}/purge", post(api::purge_history))
         .route("/api/projects/{project}/remove", post(api::remove_paths))
         .route("/api/projects/{project}/alias", get(api::snapshot_alias))

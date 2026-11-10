@@ -28,7 +28,41 @@ export async function loadPrefs() {
     catch { /* keep what /theme.js applied */ }
     return current;
 }
-/** Saves `{accent?, theme?}`; applies and returns the result. Throws ApiError if refused. */
+/** Back to nothing chosen (after sign-out), so the next person does not see these. */
+export function resetPrefs() {
+    current = null;
+    window.dispatchEvent(new Event('stemma-theme'));
+}
+/**
+ * A device-independent setting (one of the server's UI_KEYS) as this account chose it, or the
+ * fallback when nothing is chosen yet or the value is not one of `allowed`.
+ */
+export function uiPref(key, fallback, allowed) {
+    const v = current?.ui?.[key];
+    return v && allowed.includes(v) ? v : fallback;
+}
+/** Saves one device-independent setting for the account; this page knows it straight away. */
+export function saveUiPref(key, value) {
+    if (current)
+        current = { ...current, ui: { ...(current.ui || {}), [key]: value } };
+    post('/api/me/prefs', { ui: { [key]: value } }).catch(() => { });
+}
+let lastLook = 0;
+/**
+ * Look at the account's settings again when the page comes back into view, so a change made on
+ * another device shows up without a reload.
+ */
+export function refreshPrefsOnReturn() {
+    const again = () => {
+        if (document.visibilityState === 'hidden' || Date.now() - lastLook < 5000)
+            return;
+        lastLook = Date.now();
+        void loadPrefs();
+    };
+    document.addEventListener('visibilitychange', again);
+    window.addEventListener('focus', again);
+}
+/** Saves `{accent?, theme?, ui?}`; applies and returns the result. Throws ApiError if refused. */
 export async function savePrefs(change) {
     const prefs = await post('/api/me/prefs', change);
     applyPrefs(prefs);

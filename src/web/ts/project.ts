@@ -16,6 +16,7 @@ import type { FileDesktop } from './desktop.js';
 import { localFolderWindows } from './localfolders.js';
 import { buildTree, applyAll, pendingFor, parentOf } from './editmodel.js';
 import { renderMarkdown } from './markdown.js';
+import { uiPref, saveUiPref } from './prefs.js';
 import type { Kid } from './dom.js';
 import type { Tree, StagedFile } from './editmodel.js';
 import type { FileMeta } from './filemeta.js';
@@ -392,20 +393,18 @@ function sigBadge(sig: SnapshotSignature | null | undefined, onMirror: boolean) 
 // History has two views: the list of one line's versions (with actions), and the graph of every
 // line together. The choice is remembered in this browser only.
 function historyWindow(c: HistoryOptions) {
-  const KEY = 'stemma.historyView';
-  let mode = 'list';
-  try { mode = localStorage.getItem(KEY) === 'graph' ? 'graph' : 'list'; } catch { /* storage blocked */ }
+  let mode = uiPref<'list' | 'graph'>('historyView', 'list', ['list', 'graph']);
   const body = h('div');
   const buttons: Record<string, HTMLButtonElement> = {};
-  const show = (m: string) => {
+  const show = (m: 'list' | 'graph') => {
     mode = m;
-    try { localStorage.setItem(KEY, m); } catch { /* storage blocked */ }
+    saveUiPref('historyView', m);
     for (const [k, b] of Object.entries(buttons)) b.setAttribute('aria-pressed', String(k === m));
     body.replaceChildren(...(m === 'graph'
       ? [graphPanel({ project: c.name, line: c.line, headsAt: c.headsAt, currentSnap: c.currentSnap, snapParam: c.snapParam, go: c.go })]
       : historyPanel(c.name, c.log.snapshots, c.headsAt, c.currentSnap, c.snapParam, c.go, c.canEdit, c.onMirror)));
   };
-  const tab = (key: string, label: string) => (buttons[key] = h('button', { type: 'button', class: 'button small', onclick: () => show(key) }, label));
+  const tab = (key: 'list' | 'graph', label: string) => (buttons[key] = h('button', { type: 'button', class: 'button small', onclick: () => show(key) }, label));
   const toggle = h('div', { class: 'view-toggle', role: 'group', 'aria-label': 'History view' }, tab('list', 'list'), tab('graph', 'graph'));
   show(mode);
   return [toggle, body];
