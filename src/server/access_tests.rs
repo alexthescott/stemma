@@ -737,6 +737,103 @@ async fn only_the_admin_at_a_browser_can_reach_the_hosts_own_folders() {
     assert_eq!(admin.status, OK);
 }
 
+/// The host's admin opening the node from a phone, or through `tailscale serve` on the node's own
+/// computer, is not at that computer: its folders and disk stay out of reach, and the page is told
+/// it is remote so it offers no folder sync.
+#[tokio::test]
+async fn the_hosts_folders_are_closed_to_its_admin_from_another_computer() {
+    let w = world().await;
+    let cfg = tempfile::tempdir().unwrap();
+    let app = with_local_routes(&w, cfg.path());
+    let lan = std::net::SocketAddr::from(([192, 168, 1, 20], 50000));
+    let ts = "alexs-mac-mini.tail8fc87f.ts.net";
+    let remotes: [(&str, Req); 3] = [
+        (
+            "phone",
+            Req {
+                from: Some(lan),
+                host: Some("192.168.1.2:9000"),
+                ..Default::default()
+            },
+        ),
+        (
+            "tailscale serve",
+            Req {
+                host: Some(ts),
+                ..Default::default()
+            },
+        ),
+        (
+            "proxy header",
+            Req {
+                extra: vec![("x-forwarded-for", "100.64.0.7".into())],
+                ..Default::default()
+            },
+        ),
+    ];
+    for (who, base) in remotes {
+        let Req {
+            from, host, extra, ..
+        } = base;
+        let req = |cookie| Req {
+            cookie,
+            from,
+            host,
+            extra: extra.clone(),
+            ..Default::default()
+        };
+        let r = send(
+            &app,
+            Method::GET,
+            "/api/local/overview?peek=1",
+            req(Some(&w.admin.0)),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{who}");
+        let r = send(
+            &app,
+            Method::GET,
+            "/api/local/browse",
+            req(Some(&w.admin.0)),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{who}");
+        let i = send(&app, Method::GET, "/api/instance", req(None)).await;
+        assert_eq!(i.status, OK, "{who}");
+        assert_eq!(
+            i.json(),
+            json!({"kind": "remote", "store": true, "local_folders": false}),
+            "{who}"
+        );
+    }
+    let here = send(
+        &app,
+        Method::GET,
+        "/api/instance",
+        Req {
+            host: Some("127.0.0.1:9000"),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(
+        here.json(),
+        json!({"kind": "host", "store": true, "local_folders": true})
+    );
+    assert_eq!(here.header("cache-control"), "no-store");
+}
+
+/// A node with no client config on its computer has no folders to offer, even locally.
+#[tokio::test]
+async fn a_node_without_local_routes_offers_no_folders() {
+    let w = world().await;
+    let i = send(&w.e.app, Method::GET, "/api/instance", Req::default()).await;
+    assert_eq!(
+        i.json(),
+        json!({"kind": "host", "store": true, "local_folders": false})
+    );
+}
+
 /// The set-up screen lists the nodes this computer uses. On a node host that route was missing,
 /// so "set up this computer" showed "Not Found"; it must answer for the admin and stay closed to
 /// everyone else.

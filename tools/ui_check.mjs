@@ -160,6 +160,8 @@ async function main() {
   const page = new Page(ws);
   await page.send('Page.enable'); await page.send('Runtime.enable');
   await page.size(1280, 900);
+  // Screenshots are dark. Pages with no account (client mode) follow the system's choice, so ask for dark there too.
+  await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
   const errors = [];
   page.ws.addEventListener('message', (m) => { const d = JSON.parse(m.data); if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text); });
 
@@ -168,7 +170,15 @@ async function main() {
   await page.waitFor("document.querySelector('input[name=name]')", 'login form');
   await page.eval(`(() => { document.querySelector('input[name=name]').value = 'admin'; document.querySelector('input[name=password]').value = ${JSON.stringify(PASSWORD)}; document.querySelector('form').requestSubmit(); })()`);
   await page.waitFor("document.querySelector('.topbar')", 'top bar after login');
-  await page.theme('light'); // screenshots: light first, dark later
+  await page.theme('dark'); // screenshots are dark; the light theme is still checked further down
+  await page.go('#/');
+  await page.waitFor("document.querySelector('.project-list')", 'the project list');
+  await sleep(500);
+  await page.shot('projects.png');
+  await page.go(`#/p/${encodeURIComponent('Night Drive')}`);
+  await page.waitFor("document.body.innerText.includes('song.wav')", 'the project page');
+  await sleep(500);
+  await page.shot('project.png');
   check(await page.eval("[...document.querySelectorAll('.topbar nav a')].map((a) => a.textContent).join(',')") === 'projects,sync,people,settings', 'the top bar has one sync entry (folders and nodes sit inside it) and no storage entry (it is in settings)');
 
   // ---------- storage ----------
@@ -208,10 +218,10 @@ async function main() {
   await page.eval(`(async () => { const i = document.querySelector('.limit-form input[type=text]'); i.value = '1'; document.querySelector('.limit-form select').value = 'MB'; document.querySelector('.limit-form').requestSubmit(); })()`);
   await page.waitFor("document.body.innerText.includes('over its limit')", 'over-limit warning');
   check(true, 'a limit below what is stored shows the over-limit warning and says nothing was removed');
-  await page.shot('storage-over-limit-light.png');
+  await page.shot('storage-over-limit.png');
   await page.eval(`(async () => { const i = document.querySelector('.limit-form input[type=text]'); i.value = '500'; document.querySelector('.limit-form').requestSubmit(); })()`);
   await page.waitFor("!document.body.innerText.includes('over its limit')", 'limit restored');
-  await page.shot('storage-light.png');
+  await page.shot('storage.png');
 
   // ---------- sync overview ----------
   await page.go('#/sync');
@@ -312,7 +322,7 @@ async function main() {
   await page.waitFor("document.querySelector('.peer-win .grid button[aria-pressed=true]')", 'fetch grant');
   const pressed = await page.eval("[...document.querySelectorAll('.peer-win .grid tbody tr')].map((r) => r.querySelector('th').textContent + ':' + [...r.querySelectorAll('button')].map((b) => b.getAttribute('aria-pressed')).join('/'))");
   check(pressed.some((r) => /Night Drive:true\/false/.test(r)), 'allowing one direction leaves the other off');
-  await page.shot('nodes-light.png');
+  await page.shot('nodes.png');
 
   // What the mini may fetch from the laptop: the Sketches the laptop allowed.
   await page.waitFor("document.querySelector('.peer-win .remote .fetch-panel')", 'fetch panel for the laptop');
@@ -325,7 +335,7 @@ async function main() {
   t = await page.text('.fetch-all');
   check(/Sketches/.test(t) && /new to you/.test(t) && /Nothing has been downloaded/.test(t), 'FETCH only looks: it offers the laptop\u2019s Sketches and says nothing was downloaded');
   check(!/Sketches/.test(cli(A, ['peer', 'status', 'laptop'])), 'nothing was recorded yet: the copy does not exist until download is pressed');
-  await page.shot('nodes-fetch-light.png');
+  await page.shot('nodes-fetch.png');
   await page.click('.fetch-all .download');
   await page.waitFor("document.querySelector('.fetch-all')?.innerText.includes('Done:')", 'fetch to finish', 60000);
   check(/line@laptop|@laptop/.test(await page.text('.fetch-all')), 'after download, the lines are copies named line@laptop and the node says its own did not move');
@@ -352,7 +362,7 @@ async function main() {
   await page.click('.push-dialog button', 'preview');
   await page.waitFor("document.querySelector('.push-out')?.innerText.includes('would be sent')", 'push preview', 30000);
   check(!cli(B, ['peer', 'status', mini]).includes('brighter'), 'the preview sent nothing');
-  await page.shot('push-dialog-light.png', { full: false });
+  await page.shot('push-dialog.png', { full: false });
   await page.click('.push-dialog button', 'push');
   await page.waitFor("document.querySelector('.push-out')?.innerText.includes('Pushed')", 'push to finish', 60000);
   const arrived = cli(B, ['peer', 'status', mini]);
@@ -388,7 +398,7 @@ async function main() {
     await page.eval('location.reload()'); // a dialog from the section before may still be open
     await page.waitFor("document.querySelector('.local-folder-win')", 'the local folder after reloading', 30000);
     await sleep(500);
-    await page.shot('project-local-folder-light.png');
+    await page.shot('project-local-folder.png');
 
     // The project list says what follows what (from the last look, which the first visit starts).
     let seen = false;
@@ -406,6 +416,34 @@ async function main() {
     check(await page.eval("[...document.querySelectorAll('.topbar nav a')].some((a) => a.textContent === 'projects') && location.pathname === '/'"), 'on a node, folders sits inside the same app and top bar as projects');
     check(/Night Drive/.test(await page.text('.sync-table')), 'the node\'s own folders page lists the followed project');
     check(await page.eval("(() => { const c = document.querySelector('.live-count'); return !!c && c.hidden === true; })()"), 'the at-a-glance strip hides "syncing now" while nothing moves');
+    check(await page.eval("fetch('/api/instance').then((r) => r.json()).then((i) => i.kind === 'host' && i.local_folders)"), 'opened on the node\'s own computer, the page knows it is the host');
+
+    // The same admin through `tailscale serve` (or any proxy) is on another device: that device
+    // has no Stemma to sync with, and the node's own folders are not shown or reachable there.
+    await page.send('Network.enable');
+    await page.send('Network.setExtraHTTPHeaders', { headers: { 'Tailscale-User-Login': 'phone@example.com' } });
+    try {
+      await page.eval('location.hash = "#/p/Night%20Drive"; location.reload()');
+      await page.waitFor("document.querySelector('.copies-slot') && document.body.innerText.includes('song.wav')", 'the project page from another device', 30000);
+      await sleep(1200);
+      check(await page.eval("fetch('/api/instance').then((r) => r.json()).then((i) => i.kind === 'remote' && !i.local_folders)"), 'through a proxy the page knows it is remote');
+      check(await page.eval("!document.querySelector('.local-folder-win')"), 'from another device the project page offers no local folder');
+      check(await page.eval("fetch('/api/local/overview?peek=1').then((r) => r.status)") === 403, 'from another device the host\'s folders are refused by the server too');
+      await page.go('#/sync/folders');
+      await page.waitFor("document.querySelector('#hub-projects')", 'the sync page from another device', 30000);
+      check(await page.eval("!document.querySelector('#hub-folders') && ![...document.querySelectorAll('.tabs a')].some((a) => a.textContent === 'folders')"), 'from another device the sync page has no folders section');
+      await page.go('#/folders/setup');
+      await sleep(300);
+      check(await page.eval('location.hash') === '#/sync', 'from another device the folders screens send you back to sync');
+      await page.go('#/');
+      await page.waitFor("document.querySelector('.project-list')", 'the project list from another device', 30000);
+      await sleep(500);
+      check(await page.eval("!document.querySelector('.ls-follow')"), 'from another device the project list claims no folders "on this computer"');
+    } finally {
+      await page.send('Network.setExtraHTTPHeaders', { headers: {} });
+      await page.eval('location.reload()');
+      await sleep(800);
+    }
     await page.go('#/');
   }
 
@@ -433,7 +471,7 @@ async function main() {
     t = await page.text();
     check(/the whole node/.test(t) && /files only/.test(t) && /files and full history/.test(t), 'after connecting, it offers the whole node or some projects, and files only or full history');
     check(/Field Recordings/.test(t) && /Night Drive/.test(t), 'the node\'s shared projects are listed');
-    await page.shot('local-setup-light.png');
+    await page.shot('local-setup.png');
 
     // Bring one project in to a new folder.
     const frDir = join(tmp, 'SCOTTY_MUSIC');
@@ -444,7 +482,7 @@ async function main() {
     check(readFileSync(join(frReal, 'notes.md'), 'utf8') === '# field recordings\n', 'bringing a project in downloads its files into the chosen folder');
     t = await page.text();
     check(/not following/.test(t) && /Night Drive/.test(t) && !/shared with you, not following[^]*Field Recordings/.test(t), 'projects not brought in stay listed as "not following"');
-    await page.shot('local-overview-light.png');
+    await page.shot('local-overview.png');
 
     // A transfer that was cut off: the folder says what arrived and offers resume, not a fresh start.
     cli(A, ['snapshot', 'Field Recordings', '--dir', folder('field-more', { 'rain.flac': noise(3_100_000, 4), 'notes.md': '# field recordings\n', 'pier.txt': 'more from the pier\n' }), '-m', 'more from the pier']);
@@ -460,7 +498,7 @@ async function main() {
     await page.go(`#/folders/folder?dir=${encodeURIComponent(frReal)}`);
     await page.waitFor("document.body.innerText.includes('transfer interrupted')", 'the interrupted window on the folder page');
     check(/timed out/.test(await page.text()), 'the folder page says why it stopped');
-    await page.shot('local-interrupted-light.png');
+    await page.shot('local-interrupted.png');
     await page.click('.win button, button', 'resume');
     await page.waitFor("!document.body.innerText.includes('transfer interrupted') && document.querySelector('.page-head')", 'the folder page after resuming', 30000);
     check(!existsSync(cutOff) && readFileSync(join(frReal, 'pier.txt'), 'utf8') === 'more from the pier\n', 'resuming brings the rest in and clears the note');
@@ -484,7 +522,7 @@ async function main() {
     await page.click('.ls-file', 'rain.flac');
     await page.waitFor("document.querySelectorAll('.ls-sides audio').length === 2", 'both versions as players');
     check(true, 'selecting a conflicting audio file shows this folder\'s and the node\'s versions side by side');
-    await page.shot('local-reconcile-light.png');
+    await page.shot('local-reconcile.png');
     check(readFileSync(join(frReal, 'idea.txt'), 'utf8') === 'only here\n' && !existsSync(join(frReal, 'wind.wav')), 'looking changed nothing in the folder');
 
     // The plan: a conflict needs a choice before it can be applied.
@@ -495,7 +533,7 @@ async function main() {
     await page.waitFor("[...document.querySelectorAll('button')].some((b) => /apply this plan/.test(b.textContent) && !b.disabled)", 'apply enabled');
     t = await page.text();
     check(/will be added/.test(t) && /wind\.wav/.test(t), 'the plan lists the node\'s new file as an addition');
-    await page.shot('local-plan-light.png');
+    await page.shot('local-plan.png');
     await page.click('button', 'apply this plan');
     await page.waitFor("document.body.innerText.includes('review and push')", 'the plan applied', 30000);
     check(existsSync(join(frReal, 'wind.wav')) && readFileSync(join(frReal, 'idea.txt'), 'utf8') === 'only here\n', 'applying brings in the node\'s file and keeps mine');
@@ -559,14 +597,12 @@ async function main() {
   await page.go('#/sync/nodes');
   await page.waitFor("document.querySelector('.peer-win .remote .fetch-panel, .peer-win .remote .muted')", 'nodes again');
   await sleep(500);
-  await page.theme('dark');
+  await page.theme('light');
   await page.go('#/sync/nodes');
-  await page.waitFor("document.querySelector('.peer-win .remote .fetch-panel, .peer-win .remote .muted')", 'nodes in dark');
-  await sleep(500);
-  await page.shot('nodes-dark.png');
+  await page.waitFor("document.querySelector('.peer-win .remote .fetch-panel, .peer-win .remote .muted')", 'nodes in light');
   await page.go('#/settings/storage');
-  await page.waitFor("document.querySelector('table.grid')", 'storage again');
-  await page.shot('storage-dark.png');
+  await page.waitFor("document.querySelector('table.grid')", 'storage in light');
+  await page.theme('dark');
   await page.size(390, 844, true);
   for (const route of ['#/settings/storage', '#/sync/nodes']) {
     await page.go(route);
@@ -574,7 +610,7 @@ async function main() {
     await sleep(500);
     check(await page.eval('document.documentElement.scrollWidth <= innerWidth + 1'), `${route} fits a phone with no horizontal scroll`);
   }
-  await page.shot('nodes-phone-dark.png', { full: false });
+  await page.shot('nodes-phone.png', { full: false });
   check(errors.length === 0, `no uncaught page errors${errors.length ? `: ${errors[0]}` : ''}`);
 
   // ---------- the service worker, ending with the node gone (so this comes last) ----------

@@ -3,8 +3,8 @@
 use super::signin::{login, logout, me, status};
 use super::state::AppState;
 use super::{
-    accounts, api, assets, avatar, edit, filemeta, local, node_proxy, nodes, peer, prefs, session,
-    storage, tokens, upload, webauthn,
+    accounts, api, assets, avatar, edit, filemeta, local, locality, node_proxy, nodes, peer, prefs,
+    session, storage, tokens, upload, webauthn,
 };
 use axum::extract::DefaultBodyLimit;
 use axum::extract::State;
@@ -44,10 +44,30 @@ fn local_routes(config: Option<std::path::PathBuf>) -> Router<AppState> {
         .route_layer(middleware::from_fn(session::require_host_admin))
 }
 
+/// Which kind of page this is (see `locality`). Public: it says only what the page may offer.
+async fn instance(State(state): State<AppState>, parts: axum::http::request::Parts) -> Response {
+    let here = locality::is_local(parts.extensions.get(), &parts.headers);
+    let body = locality::Instance {
+        kind: if here {
+            locality::Kind::Host
+        } else {
+            locality::Kind::Remote
+        },
+        store: true,
+        local_folders: here && state.0.opts.local_sync_config.is_some(),
+    };
+    (
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(body),
+    )
+        .into_response()
+}
+
 pub fn router(state: AppState) -> Router {
     let local = local_routes(state.0.opts.local_sync_config.clone());
     let public = Router::new()
         .route("/healthz", get(healthz))
+        .route("/api/instance", get(instance))
         .route("/theme.js", get(prefs::theme_js))
         .route("/api/login", post(login))
         .route("/api/token-login", post(tokens::token_login))

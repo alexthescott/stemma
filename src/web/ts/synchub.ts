@@ -11,6 +11,7 @@ import { get } from './api.js';
 import { syncView } from './sync.js';
 import { foldersView } from './folders.js';
 import { nodesView } from './nodes.js';
+import { instance, localFolders } from './instance.js';
 import type { LocalOverview, FolderSummary, Role } from './model.js';
 
 export type HubTab = 'overview' | 'folders' | 'nodes';
@@ -50,6 +51,9 @@ function needsYou(folders: FolderSummary[]) {
 
 export async function syncHubView(root: HTMLElement, tab: HubTab, me: { role: Role; user: string | null }, again: () => unknown) {
   const admin = me.role === 'admin';
+  // This computer's folders: only from a browser on it. On a node they are its host's, so its admin
+  // only; on a sync-only computer they are the person's own, whatever their role on the node.
+  const mine = localFolders() && (admin || instance().kind === 'client');
   const section = (id: string) => h('div', { class: 'hub-section', id: `hub-${id}` });
   const needs = h('div', { class: 'hub-needs-slot' });
   const folders = section('folders');
@@ -72,16 +76,18 @@ export async function syncHubView(root: HTMLElement, tab: HubTab, me: { role: Ro
     h('div', { class: 'page-head' }, h('h1', null, 'sync'),
       h('span', { class: 'muted' }, 'what is out of step, and what moves when · nothing syncs by itself')),
     h('nav', { class: 'tabs', 'aria-label': 'Jump to' },
-      ...(admin ? [jump('folders', 'folders')] : []), jump('projects', 'projects'), ...(admin ? [jump('nodes', 'nodes')] : [])),
-    needs, ...(admin ? [folders] : []), projects, ...(admin ? [nodes] : []));
+      ...(mine ? [jump('folders', 'folders')] : []), jump('projects', 'projects'), ...(admin ? [jump('nodes', 'nodes')] : [])),
+    needs, ...(mine ? [folders] : []), projects, ...(admin ? [nodes] : []));
 
   const jobs: Promise<unknown>[] = [syncView(projects, me)];
-  if (admin) {
+  if (mine) {
     jobs.push(foldersView(folders, '', {}, again));
     jobs.push(get<LocalOverview>('/api/local/overview').then((ov) => {
       const w = needsYou(ov.folders || []);
       if (w) needs.append(w);
     }, () => {}));
+  }
+  if (admin) {
     let loaded = false;
     const loadNodes = () => { if (!loaded && nodes.open) { loaded = true; nodesView(nodesBody).catch((e) => nodesBody.append(h('p', { class: 'error' }, String(e)))); } };
     nodes.addEventListener('toggle', loadNodes);

@@ -3,6 +3,10 @@
 export type Access = 'owner' | 'editor' | 'viewer';
 export type Role = 'admin' | 'member';
 
+/** `GET /api/instance`: which kind of page this is (src/server/locality.rs). */
+export interface Instance { kind: 'host' | 'client' | 'remote'; store: boolean; local_folders: boolean }
+/** `GET /api/status`. */
+export interface ServerStatus { version: string; ffmpeg: boolean; ffprobe: boolean }
 export interface SignedIn { user: string; role: Role; csrf?: string; id?: number | string | null }
 
 export interface LineCopy { peer?: string | null; line?: string; local?: string; state: string }

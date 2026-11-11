@@ -5,7 +5,7 @@
 //! only with a token that stays on this computer. Nothing here opens or creates a store; a
 //! computer that has a store configured never comes this way (a missing drive stays an error).
 
-use super::{assets, files, local, node_proxy, session};
+use super::{assets, files, local, locality, node_proxy, session};
 use crate::client::creds;
 use crate::client::URL_FILE;
 use axum::extract::{Request, State};
@@ -44,18 +44,7 @@ fn query_param(query: &str, name: &str) -> Option<String> {
 
 impl Gate {
     fn host_ok(&self, headers: &HeaderMap) -> bool {
-        let host = headers
-            .get(header::HOST)
-            .and_then(|h| h.to_str().ok())
-            .unwrap_or("");
-        let p = self.port;
-        [
-            format!("127.0.0.1:{p}"),
-            format!("localhost:{p}"),
-            format!("[::1]:{p}"),
-        ]
-        .iter()
-        .any(|h| h == host)
+        super::locality::host_is_loopback_on(headers, self.port)
     }
 
     fn authorized(&self, headers: &HeaderMap) -> bool {
@@ -149,6 +138,17 @@ async fn no_service_worker() -> StatusCode {
     StatusCode::NOT_FOUND
 }
 
+/// Answered here, never by the node: this page is on this computer and has no store of its own,
+/// whether or not a node is reachable.
+async fn instance() -> Response {
+    let body = locality::Instance {
+        kind: locality::Kind::Client,
+        store: false,
+        local_folders: true,
+    };
+    ([(header::CACHE_CONTROL, "no-store")], axum::Json(body)).into_response()
+}
+
 pub fn router(cfg: PathBuf, cache: Option<PathBuf>, token: String, port: u16) -> Router {
     let nodes = Arc::new(node_proxy::Nodes::new(cfg.clone(), cache));
     let state = local::LocalState::new(cfg);
@@ -161,6 +161,7 @@ pub fn router(cfg: PathBuf, cache: Option<PathBuf>, token: String, port: u16) ->
         .merge(local::routes(state))
         .merge(node_proxy::local_routes(nodes.clone()))
         .merge(node_proxy::proxy_routes(nodes))
+        .route("/api/instance", axum::routing::get(instance))
         .route("/theme.js", axum::routing::get(no_theme))
         .route("/sw.js", axum::routing::get(no_service_worker))
         .fallback(assets::serve_asset)
@@ -244,6 +245,34 @@ mod tests {
         let (a, b) = (new_token(), new_token());
         assert_eq!(a.len(), 64);
         assert_ne!(a, b);
+    }
+
+    /// The page asks what it is before anything else. With no node signed in every other `/api/`
+    /// call is a 503, so this one must be answered here and never forwarded.
+    #[tokio::test]
+    async fn the_page_learns_it_is_a_client_without_a_node() {
+        let (app, token, _c) = app();
+        let cookie = format!("{COOKIE}={token}");
+        let r = app
+            .oneshot(req(
+                "GET",
+                "/api/instance",
+                "localhost:9",
+                &[("cookie", &cookie)],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(r.headers()[header::CACHE_CONTROL], "no-store");
+        let body = http_body_util::BodyExt::collect(r.into_body())
+            .await
+            .unwrap()
+            .to_bytes();
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"kind": "client", "store": false, "local_folders": true})
+        );
     }
 
     #[tokio::test]

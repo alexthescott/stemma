@@ -356,12 +356,20 @@ pub async fn require_auth(
 }
 
 /// For routes that act on the host computer itself: its admin, at a browser.
+/// Only from a browser on that computer: the admin on a phone, or through `tailscale serve`, has
+/// no Stemma of their own on that side, and the host's disk is not theirs to browse from afar.
 pub async fn require_host_admin(
     Extension(session): Extension<Session>,
     req: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
     super::accounts::require_admin_browser(&session)?;
+    if !super::locality::is_local(req.extensions().get(), req.headers()) {
+        return Err(ApiError::new(
+            axum::http::StatusCode::FORBIDDEN,
+            "this computer's folders can only be managed from a browser on this computer",
+        ));
+    }
     Ok(next.run(req).await)
 }
 

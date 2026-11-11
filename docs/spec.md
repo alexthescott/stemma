@@ -173,6 +173,7 @@ A **single-node** system. Done when all of the following work:
 - Path traversal: all file access goes through object IDs and manifest paths. Never join user-supplied strings onto filesystem paths.
 - Serve user files with `Content-Disposition` and correct `Content-Type`. Never render user-supplied HTML or SVG inline in the app's origin (serve SVG as an image only, or sandboxed).
 - Rate-limit login attempts.
+- A node's routes for its own computer (`/api/local/*`: linked folders, the disk browser) answer only a browser on that computer: a loopback connection with a loopback `Host` and no proxy headers. Through Tailscale or a reverse proxy they are refused, even for the admin.
 
 ## 11. Repository layout (suggested)
  

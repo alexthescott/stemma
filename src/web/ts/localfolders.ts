@@ -4,6 +4,7 @@
 import { h, shortId } from './dom.js';
 import { get } from './api.js';
 import { plural, basename, tag } from './folders.js';
+import { localFolders } from './instance.js';
 import type { FolderDetail, FolderSummary, LocalOverview, Snapshot } from './model.js';
 
 const enc = encodeURIComponent;
@@ -13,6 +14,7 @@ const SHOWN = 8; // changed files listed before "and N more"
 /** project name -> [{ dir, state, mine, behind }] from the last look. Never waits on a new look. */
 export async function localFollows() {
   const follows = new Map<string, FolderSummary[]>();
+  if (!localFolders()) return follows; // opened from another device: no folders here to show
   try {
     const ov = await get<LocalOverview>('/api/local/overview?peek=1');
     for (const f of ov.folders || []) {
@@ -99,6 +101,7 @@ function notKeptRow(name: string, head: Snapshot | null | undefined, line: strin
  * version of a line, since a folder follows its own line, which may not be the one the page shows.
  */
 export async function localFolderWindows(name: string, headFor: (line: string) => Promise<Snapshot | null | undefined>, currentLine = 'main') {
+  if (!localFolders()) return [];
   let r: { folders: FolderDetail[] };
   try { r = await get<{ folders: FolderDetail[] }>(`/api/local/project?name=${enc(name)}`); } catch { return []; }
   if (!r.folders.length) return [notKeptRow(name, await headFor(currentLine), currentLine)];

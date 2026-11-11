@@ -67,7 +67,7 @@ Layers run in that order, lowest first (`tests/it/layers.rs`).
 8. **Screenshots before every PR.** Before opening (or updating) a pull request that changes the web UI (or any user-visible behavior), update `README.md` with fresh screenshots (stored under `docs/screenshots/`) so the README always matches the current look. Rules:
    - Capture them **without taking over the user's screen**: use a headless browser (e.g. headless Chrome/Chromium/Playwright `--screenshot`) or the built-in browser pane against a throwaway server, never full-screen desktop capture or computer-use that moves the mouse, steals focus, or covers windows.
    - Run the server against a **temporary data dir seeded with mock data** (never the owner's real library or USB store), on a spare localhost port, and shut it down afterwards.
-   - Cover at least: project list, project page (file tree + history), and the file viewer (audio/image). Add shots for new screens. Capture the dark and light themes if the change touches styling.
+   - Cover at least: project list, project page (file tree + history), and the file viewer (audio/image). Add shots for new screens. Screenshots are dark theme only; no light copies.
    - Commit updated screenshots with the README change, in the same PR. Individual commits and pushes to a branch don't need them. If screenshots genuinely can't be captured (e.g. no headless browser available), say so and ask before opening the PR rather than skipping silently.
    - Keep images small (downscale/optimize; PNG or WebP) so the repo doesn't bloat.
 
@@ -85,7 +85,7 @@ A small menu-bar app (macOS first; Windows and Linux deferred) that shows backup
 
 ## 13a2. Files-only sync and the local web UI (owner-approved)
 
-A computer that only syncs folders keeps no store; the node is the source of truth. A diverged folder is reconciled in the web UI (the `#/folders` section of the main app, served by any server, or by `stemma serve` with no data directory configured; a project's page shows its local folder beside the node's version), with `stemma reconcile` as the same thing on the command line. Pushing, bringing changes in, stashing and taking theirs are always explicit; the only background work is a read-only hourly look. Anything that would replace a file the node has never seen keeps a copy in `.stemma-trash/` first. See `docs/sync-model.md` (Files-only mode) and `docs/archive/BUILD_PLAN.md` Part L.
+A computer that only syncs folders keeps no store; the node is the source of truth. A diverged folder is reconciled in the web UI (the `#/folders` section of the main app, opened on the node's own computer, or served by `stemma serve` with no data directory configured; never from another device, see "Which page am I?" in `docs/sync-model.md`; a project's page shows its local folder beside the node's version), with `stemma reconcile` as the same thing on the command line. Pushing, bringing changes in, stashing and taking theirs are always explicit; the only background work is a read-only hourly look. Anything that would replace a file the node has never seen keeps a copy in `.stemma-trash/` first. See `docs/sync-model.md` (Files-only mode) and `docs/archive/BUILD_PLAN.md` Part L.
 
 ## 13b. Working notes for Claude (learned from past sessions)
 

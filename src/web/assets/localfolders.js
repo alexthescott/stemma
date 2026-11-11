@@ -4,12 +4,15 @@
 import { h, shortId } from './dom.js';
 import { get } from './api.js';
 import { plural, basename, tag } from './folders.js';
+import { localFolders } from './instance.js';
 const enc = encodeURIComponent;
 const LETTER = { added: 'A', modified: 'M', deleted: 'D' };
 const SHOWN = 8; // changed files listed before "and N more"
 /** project name -> [{ dir, state, mine, behind }] from the last look. Never waits on a new look. */
 export async function localFollows() {
     const follows = new Map();
+    if (!localFolders())
+        return follows; // opened from another device: no folders here to show
     try {
         const ov = await get('/api/local/overview?peek=1');
         for (const f of ov.folders || []) {
@@ -78,6 +81,8 @@ function notKeptRow(name, head, line) {
  * version of a line, since a folder follows its own line, which may not be the one the page shows.
  */
 export async function localFolderWindows(name, headFor, currentLine = 'main') {
+    if (!localFolders())
+        return [];
     let r;
     try {
         r = await get(`/api/local/project?name=${enc(name)}`);

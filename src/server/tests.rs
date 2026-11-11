@@ -84,13 +84,20 @@ pub struct Req<'a> {
     pub extra: Vec<(&'static str, String)>,
     /// Raw request body (uploads); sent as application/octet-stream.
     pub raw: Option<Vec<u8>>,
+    /// The `Host` header; `localhost` when unset.
+    pub host: Option<&'a str>,
+    /// Where the connection comes from; loopback (a browser on this computer) when unset.
+    pub from: Option<std::net::SocketAddr>,
 }
 
 pub async fn send(app: &Router, method: Method, uri: &str, req: Req<'_>) -> Reply {
     let mut b = Request::builder()
         .method(method)
         .uri(uri)
-        .header("host", "localhost");
+        .header("host", req.host.unwrap_or("localhost"))
+        .extension(axum::extract::ConnectInfo(req.from.unwrap_or_else(|| {
+            std::net::SocketAddr::from(([127, 0, 0, 1], 50000))
+        })));
     if let Some(c) = req.cookie {
         b = b.header("cookie", format!("{}={c}", session::COOKIE_NAME));
     }

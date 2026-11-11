@@ -11,11 +11,12 @@ import { settingsView } from './settings.js';
 import { syncHubView } from './synchub.js';
 import { foldersView } from './folders.js';
 import { loadPrefs, toggleTheme, isDark, resetPrefs, refreshPrefsOnReturn } from './prefs.js';
+import { loadInstance, localFolders } from './instance.js';
 const app = document.getElementById('app');
 let user = null;
 let role = 'member';
-// True when this server has no store (a computer that only syncs folders): there are no accounts or
-// projects, only the folders screens, so the page skips sign-in and shows a short nav.
+// True when this computer's sync-only server has no node to show (see instance.ts): there are no
+// accounts or projects, only the folders screens, so the page skips sign-in and shows a short nav.
 let clientMode = false;
 function parseHash() {
     const raw = location.hash.replace(/^#/, '') || '/';
@@ -158,6 +159,7 @@ async function render() {
         return;
     }
     if (!user) {
+        const inst = await loadInstance();
         try {
             const me = await restoreSession();
             user = me.user;
@@ -166,19 +168,15 @@ async function render() {
             await loadPrefs();
         }
         catch (err) {
-            // No such route: this server has no store, so there is nobody to sign in.
-            if (err instanceof ApiError && err.status === 404) {
-                clientMode = true;
-                user = 'this computer';
-            }
-            else if (err instanceof ApiError && err.status === 503) {
-                // This computer's own server is up but no node answers. With no node signed in there is
-                // nothing else to show; with one, the page stays whole and the banner says it is offline.
-                const nodes = await get('/api/local/nodes').catch(() => ({ nodes: [] }));
-                // A service worker only ever runs against a node (client mode refuses to serve it), and it
-                // is what answered here: this is a phone that cannot reach its node, so keep the page.
-                if (!nodes.nodes.length && !navigator.serviceWorker?.controller)
-                    clientMode = true;
+            if (err instanceof ApiError && err.status === 503) {
+                // No node answers. On this computer's own sync-only server with no node signed in there
+                // is nothing else to show; with one, the page stays whole and the banner says it is
+                // offline. On a node this is a phone's service worker answering for it: keep the page.
+                if (inst.kind === 'client') {
+                    const nodes = await get('/api/local/nodes').catch(() => ({ nodes: [] }));
+                    if (!nodes.nodes.length)
+                        clientMode = true;
+                }
                 user = 'this computer';
             }
             else {
@@ -194,6 +192,11 @@ async function render() {
         location.hash = '#/folders';
         return;
     } // the only thing to show
+    // Opened from another device: that device's folders are not this server's to see or change.
+    if (route.view === 'folders' && !localFolders()) {
+        location.replace('#/sync');
+        return;
+    }
     // On a node the folders list is a section of the sync page (the drill-down screens keep their routes).
     if (route.view === 'folders' && !route.sub && !clientMode) {
         location.replace('#/sync/folders');

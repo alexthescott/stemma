@@ -116,6 +116,20 @@ interrupted apply is finished by planning again from the folder as it is. After 
 node's head, so what still differs is exactly what was kept of the folder's own work, ready to push as a normal fast-forward.
 A node host's own folders follow the same rules, through the same screens.
 
+#### Which page am I? (`GET /api/instance`)
+
+The page asks once at start and gets `{ kind, store, local_folders }`:
+
+| kind | served by | browser | folder sync |
+|---|---|---|---|
+| `host` | a node | on the node's own computer | the host's folders, for its admin |
+| `client` | `stemma serve` with no data directory, in front of a node | on this computer | this computer's folders, for anyone |
+| `remote` | a node | another device (a phone, the `tailscale serve` address) | none: no folders screens, panels or "on this computer" lines |
+
+A request counts as local only when it connects from loopback, its `Host` names loopback (`127.0.0.1`, `localhost`, `[::1]`), and it
+carries no proxy header (`X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `Tailscale-*`). Anything else is `remote`, and on a node the
+`/api/local/*` routes refuse it with 403 even for the admin (`src/server/locality.rs`).
+
 ### Lines that move or go away
 
 A folder follows one line. The node can change that line under it without touching any file here:
