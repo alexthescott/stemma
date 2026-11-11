@@ -22,15 +22,12 @@ Audio keeps playing while you browse. The bar at the bottom has previous and nex
 
 Projects can have a cover: any photo is turned into a 1-bit dithered plate (the original is never stored), shown on the project list.
 
-| Light | Dark |
+| | |
 |---|---|
-| ![Project list, light](docs/screenshots/projects-light.png) | ![Project list, dark](docs/screenshots/projects-dark.png) |
-| ![Project page: files and history, light](docs/screenshots/project-light.png) | ![Project page: files and history, dark](docs/screenshots/project-dark.png) |
-| ![Audio viewer with waveform, light](docs/screenshots/audio-light.png) | ![Audio viewer with waveform, dark](docs/screenshots/audio-dark.png) |
-| ![Image thumbnails in a folder, light](docs/screenshots/images-light.png) | ![Image thumbnails in a folder, dark](docs/screenshots/images-dark.png) |
-| ![Now-playing bar with auto-next while browsing a folder, light](docs/screenshots/audio-queue-light.png) | ![Now-playing bar with auto-next while browsing a folder, dark](docs/screenshots/audio-queue-dark.png) |
-| ![Storage: drive, limit and every project's size, light](docs/screenshots/storage-light.png) | ![Storage, dark](docs/screenshots/storage-dark.png) |
-| ![Nodes: linking, directions, fetch, light](docs/screenshots/nodes-light.png) | ![Nodes, dark](docs/screenshots/nodes-dark.png) |
+| ![Project list](docs/screenshots/projects.png) | ![Project page: files and history](docs/screenshots/project.png) |
+| ![Audio viewer with waveform](docs/screenshots/audio-dark.png) | ![Image thumbnails in a folder](docs/screenshots/images-dark.png) |
+| ![Now-playing bar with auto-next while browsing a folder](docs/screenshots/audio-queue-dark.png) | ![Storage: drive, limit and every project's size](docs/screenshots/storage.png) |
+| ![Nodes: linking, directions, fetch](docs/screenshots/nodes.png) | |
 
 ## Build
 
@@ -273,11 +270,11 @@ stemma serve --bind 127.0.0.1:9000   # no data dir configured: sync-only. Prints
 
 | Where each folder stands | Reconciling a diverged folder |
 |---|---|
-| ![The folders overview](docs/screenshots/local-overview-light.png) | ![The reconcile screen](docs/screenshots/local-reconcile-light.png) |
+| ![The folders overview](docs/screenshots/local-overview.png) | ![The reconcile screen](docs/screenshots/local-reconcile.png) |
 
 | Setting up a computer | The plan, before anything changes |
 |---|---|
-| ![Connecting and choosing what to follow](docs/screenshots/local-setup-light.png) | ![A plan of every file operation](docs/screenshots/local-plan-light.png) |
+| ![Connecting and choosing what to follow](docs/screenshots/local-setup.png) | ![A plan of every file operation](docs/screenshots/local-plan.png) |
 
 The folders page shows which folders are followed and where each stands (in sync, changed here, node is ahead, diverged, node not reachable,
 folder not found), the projects the node shares that you are not following (nothing downloads until you bring one in), and a
@@ -304,7 +301,7 @@ stemma reconcile <folder> --take-theirs --yes
 A project's own page also shows the folder on this computer that follows it, next to the node's version (what the node has, what
 changed here, and what to do about it), and the project list shows what follows what.
 
-![A project page with the folder that follows it](docs/screenshots/project-local-folder-light.png)
+![A project page with the folder that follows it](docs/screenshots/project-local-folder.png)
 
 While the node is unreachable the folder's changes are still listed, from a small cache of the last version's file list.
 
@@ -320,7 +317,7 @@ on this computer or anything on the node, and the project is offered again as "n
 A timeout or dropped connection doesn't throw away what already moved. The folder is marked **interrupted**, says how much arrived
 and why it stopped, and offers **resume**. This survives a restart, and re-running the same `stemma` command carries on in the same way.
 
-![An interrupted folder with a resume button](docs/screenshots/local-interrupted-light.png)
+![An interrupted folder with a resume button](docs/screenshots/local-interrupted.png)
 
 * **Coming down**, each finished file is kept as a checked temporary file in the folder (`*.stemma-part.tmp`), and a partial one
   carries on from where it stopped. No real file is touched until everything has arrived, and a first bring-in stays listed.
@@ -450,7 +447,7 @@ message. Nothing already stored is ever removed because of it. Stemma also keeps
 no matter what, so the database and previews are never starved. A local `stemma snapshot` is your own act and is not
 refused; it prints a warning if the store ends up over its limit.
 
-![Over the storage limit](docs/screenshots/storage-over-limit-light.png)
+![Over the storage limit](docs/screenshots/storage-over-limit.png)
 
 ## Nodes: fetch and push
 
@@ -475,7 +472,7 @@ transfer is a button press that moves whole versions (snapshots), so you always 
 
 | Fetching from a node | Pushing a project | On a phone |
 |---|---|---|
-| ![Fetching from a linked node](docs/screenshots/nodes-fetch-light.png) | ![The push dialog](docs/screenshots/push-dialog-light.png) | ![The Nodes page at phone width](docs/screenshots/nodes-phone-dark.png) |
+| ![Fetching from a linked node](docs/screenshots/nodes-fetch.png) | ![The push dialog](docs/screenshots/push-dialog.png) | ![The Nodes page at phone width](docs/screenshots/nodes-phone.png) |
 
 ## Running the server
 
