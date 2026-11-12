@@ -1,7 +1,7 @@
 // Upload dialog: drop a folder, files or a .zip, review what changed, save a new version.
 import { h, clear, fmtBytes } from './dom.js';
-import { get, post, del, sendFile, uploadUrls, ApiError } from './api.js';
-import { uploadQueue } from './uploadtransfer.js';
+import { get, post, del, uploadUrls, ApiError } from './api.js';
+import { uploadQueue, uploadZip } from './uploadtransfer.js';
 import { planNames } from './names.js';
 // ---- collecting what the user dropped or picked ----
 const readBatch = (reader) => new Promise((res, rej) => reader.readEntries(res, rej));
@@ -282,7 +282,10 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
             progressText.hidden = false;
             const zipItem = state.queue.find((q) => q.zip);
             if (zipItem && zipChoice === 'unpack') {
-                await sendFile('POST', uploadUrls.zip(id), zipItem.file, (loaded) => tick(loaded, zipItem.file.size));
+                await uploadZip(id, zipItem.file, (loaded) => tick(loaded, zipItem.file.size), {
+                    isAborted: () => aborted,
+                    onRetry: (text) => { progressText.textContent = text; },
+                });
                 state.doneBytes = zipItem.file.size;
             }
             else {

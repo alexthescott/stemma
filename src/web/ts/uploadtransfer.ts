@@ -72,10 +72,19 @@ async function waitToRetry(err: unknown, failures: number, io: UploadIo<never>, 
   await sleep(backoffMs(failures));
 }
 
+/**
+ * Sends a .zip to be unpacked into session `id`, in pieces like any big file, so no single request
+ * is bigger than a piece (Cloudflare and other proxies refuse request bodies over 100 MB).
+ */
+export async function uploadZip(id: string, file: File, report: (loaded: number) => void, io: Pick<UploadIo<never>, 'isAborted' | 'onRetry'>) {
+  const item = { file, path: file.name };
+  await uploadInPieces(id, item, report, { ...io, onProgress: () => {}, onItemDone: () => {} }, true);
+}
+
 /** Appends the file piece by piece; after a failure asks the server how much it has and carries on. */
-async function uploadInPieces(id: string, item: QueuedFile, report: (loaded: number) => void, io: UploadIo<never>) {
+async function uploadInPieces(id: string, item: QueuedFile, report: (loaded: number) => void, io: UploadIo<never>, zip = false) {
   const size = item.file.size;
-  const created = await post(uploadUrls.parts(id), { path: item.path, size });
+  const created = await post(uploadUrls.parts(id), { path: item.path, size, ...(zip ? { zip: true } : {}) });
   if (created.skipped) return;
   const part = created.part;
   let offset = created.offset;

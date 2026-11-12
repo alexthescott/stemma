@@ -451,6 +451,32 @@ fn the_frontend_never_builds_markup_from_strings() {
     }
 }
 
+/// Cloudflare (and other proxies) refuse request bodies over 100 MB, so the page sends anything
+/// big in pieces: files over the piece threshold, and zips to unpack, through `/parts`.
+#[test]
+fn the_page_never_sends_a_big_file_in_one_request() {
+    let transfer = read_asset("uploadtransfer.js");
+    let number = |name: &str| -> u64 {
+        let line = transfer
+            .lines()
+            .find(|l| l.contains(&format!("const {name} =")))
+            .unwrap_or_else(|| panic!("{name} not found"));
+        let expr = line.split('=').nth(1).unwrap().trim().trim_end_matches(';');
+        expr.split('*')
+            .map(|n| n.trim().parse::<u64>().unwrap())
+            .product()
+    };
+    let mb = 1024 * 1024;
+    assert!(number("PIECE_SIZE") <= 64 * mb);
+    assert!(number("PIECE_THRESHOLD") <= 64 * mb);
+    for name in asset_names().iter().filter(|n| n.ends_with(".js")) {
+        assert!(
+            !read_asset(name).contains("uploadUrls.zip("),
+            "{name} sends a whole zip in one request; use uploadZip (pieces)"
+        );
+    }
+}
+
 #[test]
 fn every_import_and_reference_resolves_to_an_embedded_file() {
     let names: HashSet<String> = asset_names().into_iter().collect();

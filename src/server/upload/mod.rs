@@ -73,6 +73,10 @@ struct PartFile {
     file_hash: Option<String>,
     len: AtomicU64,
     busy: AtomicBool,
+    /// A `.zip` to unpack into the upload when it is complete, rather than a file to keep. It
+    /// comes in pieces like any big file, so no single request is larger than a piece (proxies
+    /// such as Cloudflare refuse request bodies over 100 MB).
+    zip: bool,
 }
 
 impl Drop for PartFile {

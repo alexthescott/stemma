@@ -37,6 +37,8 @@ const DECLARE_BATCH: usize = 2_000;
 /// Files at least this big go up in pieces so a dropped connection resumes instead of restarting.
 const PIECE_THRESHOLD: u64 = 32 * 1024 * 1024;
 const PIECE_SIZE: u64 = 8 * 1024 * 1024;
+// No request may carry more than a proxy lets through: Cloudflare refuses bodies over 100 MB.
+const _: () = assert!(PIECE_THRESHOLD <= 64 * 1024 * 1024 && PIECE_SIZE <= 64 * 1024 * 1024);
 const MAX_RETRIES: u32 = 6;
 const UPLOAD_THREADS: usize = 3;
 /// Removing at least this many files, and more than half of them, looks like a mistake.

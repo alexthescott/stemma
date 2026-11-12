@@ -230,7 +230,8 @@ setUnauthorizedHandler(() => { signOut(); location.hash = '#/login'; });
 // Changes to this computer's settings need a passkey made here (only `localhost` can use one).
 setPasskeyConfirmer(async () => {
   if (location.hostname !== 'localhost') {
-    throw new ApiError(403, `open http://localhost:${location.port || '80'} on this computer to change its settings`);
+    const here = `${location.protocol}//localhost${location.port ? `:${location.port}` : ''}`;
+    throw new ApiError(403, `open ${here} on this computer to change its settings`);
   }
   try {
     await confirmWithPasskey();

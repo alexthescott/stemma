@@ -186,7 +186,20 @@ pub async fn zip(
         &super::super::session::generate_token()[..16]
     ));
     spool_to_file(&state, req.into_body(), tmp.clone()).await?;
+    unpack_into(&state, &id, sess.user_id, rules, tmp, compressed).await
+}
 
+/// Unpacks a zip that is complete on disk (`tmp`, removed afterwards) into the upload. The zip's
+/// own size (`compressed`) was reserved when it arrived and is handed back here; each unpacked
+/// file reserves its own room as it goes.
+pub(super) async fn unpack_into(
+    state: &AppState,
+    id: &str,
+    user_id: i64,
+    rules: crate::ingest::IgnoreRules,
+    tmp: std::path::PathBuf,
+    compressed: u64,
+) -> ApiResult<Json<Value>> {
     let st = state.clone();
     let unpack_path = tmp.clone();
     let runtime = tokio::runtime::Handle::current();
@@ -212,7 +225,7 @@ pub async fn zip(
     })?;
 
     let (added, root) = (unpacked.files.len(), unpacked.stripped_root.clone());
-    with_upload(&state, &id, sess.user_id, move |u| {
+    with_upload(state, id, user_id, move |u| {
         for (path, staged) in unpacked.files {
             u.files.insert(path, staged);
         }

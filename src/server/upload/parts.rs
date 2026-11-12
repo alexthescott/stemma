@@ -29,7 +29,13 @@ pub struct PartInit {
     size: u64,
     /// The whole file's hash. With it, a part left by an attempt that was cut off is carried on.
     file_hash: Option<String>,
+    /// A `.zip` to unpack when complete; `path` is then only its name, for messages.
+    #[serde(default)]
+    zip: bool,
 }
+
+/// The `path` a zip part is kept under: no project file can have it, so it never collides.
+const ZIP_PART: &str = "\0zip";
 
 pub async fn part_create(
     State(state): State<AppState>,
@@ -38,7 +44,12 @@ pub async fn part_create(
     Json(body): Json<PartInit>,
 ) -> ApiResult<Json<Value>> {
     let rules = with_upload(&state, &id, sess.user_id, |u| Ok(u.rules.clone()))?;
-    match classify(&rules, &body.path) {
+    let verdict = if body.zip {
+        Verdict::Keep(ZIP_PART.to_owned())
+    } else {
+        classify(&rules, &body.path)
+    };
+    match verdict {
         Verdict::Ignored => {
             with_upload(&state, &id, sess.user_id, |u| {
                 u.skipped += 1;
@@ -85,6 +96,7 @@ pub async fn part_create(
                 file_hash: body.file_hash,
                 len: AtomicU64::new(0),
                 busy: AtomicBool::new(false),
+                zip: body.zip,
             });
             let pid = part_id.clone();
             with_upload(&state, &id, sess.user_id, move |u| {
@@ -238,6 +250,23 @@ pub async fn part_finish(
     let have = p.len.load(Ordering::Acquire);
     if have != p.declared {
         return Ok(out_of_step(have, "the file is not complete yet"));
+    }
+    if p.zip {
+        let rules = with_upload(&state, &id, sess.user_id, move |u| {
+            u.parts.remove(&part);
+            Ok(u.rules.clone())
+        })?;
+        // `p` keeps the temp file until the unpacking is done with it.
+        let unpacked = super::zipfile::unpack_into(
+            &state,
+            &id,
+            sess.user_id,
+            rules,
+            p.file.clone(),
+            p.declared,
+        )
+        .await?;
+        return Ok(unpacked.into_response());
     }
     let st = state.clone();
     let part_file = p.clone();

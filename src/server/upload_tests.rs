@@ -435,6 +435,46 @@ async fn zip_upload_unpacks_strips_root_and_skips_junk() {
     assert_eq!(leftovers, 0);
 }
 
+/// A zip sent in pieces (so no request is bigger than a piece, under a proxy's body limit) unpacks
+/// exactly like one sent whole, and leaves nothing in tmp/.
+#[tokio::test]
+async fn a_zip_sent_in_pieces_is_unpacked_when_complete() {
+    let c = ctx(|r| {
+        r.create_project("p").unwrap();
+    })
+    .await;
+    let id = c.create("p").await;
+    let big = pseudo_random(3_000_000, 9);
+    let zip = make_zip(&[("Proj/a.txt", b"alpha"), ("Proj/big.bin", &big)]);
+    let r = post(
+        &c.e.app,
+        &format!("/api/uploads/{id}/parts"),
+        &c.tok,
+        &c.csrf,
+        json!({"path": "Proj.zip", "size": zip.len(), "zip": true}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+    let part = r.json()["part"].as_str().unwrap().to_owned();
+    let mut offset = 0u64;
+    for piece in zip.chunks(1_000_000) {
+        let r = c.part_patch(&id, &part, offset, piece).await;
+        assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+        offset = r.json()["offset"].as_u64().unwrap();
+    }
+    let r = c.part_finish(&id, &part).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+    assert_eq!(r.json()["files"], 2);
+    assert_eq!(r.json()["stripped_root"], "Proj");
+    assert_eq!(
+        c.commit(&id, "zip in pieces", "replace").await.status,
+        StatusCode::OK
+    );
+    assert_eq!(c.tree_paths("p").await, ["a.txt", "big.bin"]);
+    assert!(c.download("p", "big.bin").await == big);
+    assert_eq!(c.part_files(), 0, "the pieces are gone once unpacked");
+}
+
 /// Zips from macOS, Windows and `zip` are deflate-compressed; stored-only zips would hide a missing decoder.
 #[tokio::test]
 async fn deflate_compressed_zips_are_unpacked() {
