@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<!-- Everything here comes from this site or the nodes it lists: no fonts, scripts or counters from
+     anyone else. The status check loads each node's small public icon, nothing more. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https:; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>sndbyte</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+@font-face { font-family: "VT323"; src: url("fonts/vt323.woff2") format("woff2"); font-display: swap; }
+:root {
+  --paper: #f3f3ef; --ink: #0d0d0d; --mute: #55554f; --rule: #b9b9b2; --sig: #c42d00;
+  --display: "VT323", ui-monospace, monospace;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #0c0c0b; --ink: #ecebe4; --mute: #a3a29a; --rule: #3a3a36; --sig: #ff7a52; }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; min-height: 100vh; background: var(--paper); color: var(--ink);
+  font: 15px/1.5 var(--mono);
+  padding: max(2rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+           max(2rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+}
+main { max-width: 36rem; margin: 0 auto; }
+h1 { font: 400 3rem/1 var(--display); margin: 0 0 .25rem; }
+.lede { color: var(--mute); margin: 0 0 2rem; }
+.panel { border: 1px solid var(--ink); padding: 1rem; position: relative; margin-top: 1.5rem; }
+.panel > .title {
+  position: absolute; top: -.8em; left: .75rem; background: var(--paper); padding: 0 .35rem;
+  font: 400 1.25rem/1 var(--display);
+}
+ul { list-style: none; margin: 0; padding: 0; }
+li { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding: .6rem 0; border-top: 1px solid var(--rule); }
+li:first-child { border-top: 0; }
+.state { width: 4.5rem; flex: none; }
+.state.up { color: var(--ink); }
+.state.down { color: var(--sig); }
+.state.checking { color: var(--mute); }
+.who { flex: 1 1 12rem; min-width: 0; }
+.who small { display: block; color: var(--mute); overflow-wrap: anywhere; }
+a.button {
+  display: inline-block; min-height: 44px; padding: .55rem .75rem; color: var(--ink);
+  text-decoration: none; border: 1px solid var(--ink); touch-action: manipulation; white-space: nowrap;
+}
+a.button:hover, a.button:focus-visible { background: var(--ink); color: var(--paper); outline: none; }
+a.button[aria-disabled="true"] { color: var(--mute); border-color: var(--rule); pointer-events: none; }
+footer { color: var(--mute); margin-top: 2rem; font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>sndbyte</h1>
+  <p class="lede">a private place for sessions, stems and mixes. sign in at a node below.</p>
+  <section class="panel" aria-labelledby="nodes-title">
+    <span class="title" id="nodes-title">┤ nodes ├</span>
+    <ul id="nodes"><li><span class="state checking">…</span><span class="who">looking for nodes</span></li></ul>
+  </section>
+  <footer>if a node is down, its files are safe on its drive; try again later or use another node.</footer>
+</main>
+<script src="status.js"></script>
+</body>
+</html>

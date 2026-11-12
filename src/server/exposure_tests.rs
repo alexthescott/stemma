@@ -368,6 +368,67 @@ async fn a_bad_public_url_stops_the_server_from_starting() {
     assert!(err.to_string().contains("https://"), "{err}");
 }
 
+/// The static page on the bare domain (`sndbyte.link`) is the same *site* as the node
+/// (`node.sndbyte.link`), so SameSite cookies alone don't keep it out. The session cookie stays
+/// with the node's own name, and a change from the sibling page has no CSRF token to send.
+#[tokio::test]
+async fn a_sibling_page_on_the_bare_domain_gets_neither_the_cookie_nor_a_change() {
+    let e = public_env(|_| {});
+    let tls = vec![("x-forwarded-proto", "https".to_owned())];
+    let r = send(
+        &e.app,
+        Method::POST,
+        "/api/login",
+        Req {
+            host: Some("node.sndbyte.link"),
+            json: Some(json!({"name": super::tests::USER, "password": super::tests::PASSWORD})),
+            extra: tls.clone(),
+            ..Default::default()
+        },
+    )
+    .await;
+    let set = r.header("set-cookie").to_ascii_lowercase();
+    assert!(!set.contains("domain="), "host-only cookie: {set}");
+    let cookie = set
+        .strip_prefix("stemma_session=")
+        .and_then(|s| s.split(';').next())
+        .unwrap()
+        .to_owned();
+    let mut sibling = tls.clone();
+    sibling.push(("origin", "https://sndbyte.link".to_owned()));
+    let r = send(
+        &e.app,
+        Method::POST,
+        "/api/projects",
+        Req {
+            host: Some("node.sndbyte.link"),
+            cookie: Some(&cookie),
+            json: Some(json!({"name": "planted"})),
+            extra: sibling.clone(),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "no CSRF token, no change");
+    let r = send(
+        &e.app,
+        Method::POST,
+        "/api/login",
+        Req {
+            host: Some("node.sndbyte.link"),
+            json: Some(json!({"name": super::tests::USER, "password": super::tests::PASSWORD})),
+            extra: sibling,
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(
+        r.status,
+        StatusCode::FORBIDDEN,
+        "no signing in from the sibling page"
+    );
+}
+
 // ---- slow clients ----
 
 /// A client that sends its headers a little at a time is cut off at the deadline instead of
