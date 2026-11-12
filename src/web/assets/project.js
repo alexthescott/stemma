@@ -13,7 +13,7 @@ import { pushButton } from './push.js';
 import { loadFileMeta, fileMetaPanel } from './filemeta.js';
 import { fileDesktop } from './desktop.js';
 import { localFolderWindows } from './localfolders.js';
-import { buildTree, applyAll, pendingFor, parentOf } from './editmodel.js';
+import { buildTree, applyAll, pendingFor, parentOf, baseName } from './editmodel.js';
 import { renderMarkdown } from './markdown.js';
 import { uiPref, saveUiPref } from './prefs.js';
 const COVER_NAMES = new Set(['cover', 'folder', 'front', 'album', 'albumart', 'artwork']);
@@ -64,6 +64,9 @@ export async function projectView(root, name, params, me) {
     const soft = (p) => p.catch(() => null);
     const guessLog = soft(get(urls.log(name, guessLine)));
     const guessTree = soft(get(urls.tree(name, snapParam || guessLine)));
+    // A file open in the viewer gets a history of only the versions that changed it. Asked for
+    // alongside the rest; used only if the path turns out to be a file of this version.
+    const guessFileLog = params.path ? soft(get(urls.log(name, guessLine, false, params.path))) : null;
     const metaP = loadFileMeta(name);
     metaP.catch(() => { }); // still surfaced by Promise.all below; this only silences it if `detail` throws first
     const detail = await get(urls.detail(name));
@@ -90,6 +93,10 @@ export async function projectView(root, name, params, me) {
         headsAt.get(l.head).push(l.name);
     }
     const currentSnap = loadedTree?.snapshot;
+    const filePath = params.path && loadedTree?.entries.some((e) => e.path === params.path) ? params.path : '';
+    const fileLog = filePath
+        ? (sameLine && guessFileLog && await guessFileLog) || await soft(get(urls.log(name, line, false, filePath)))
+        : null;
     const go = (next) => { location.hash = hashFor(name, { line, ...next }); };
     const onDone = (toLine) => {
         // Go to the latest version of that line and re-render even if the URL is unchanged.
@@ -146,7 +153,7 @@ export async function projectView(root, name, params, me) {
     root.append(windowBox(`library \u25b8 ${name}`, header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge, syncSlot, localSlot), 'head-win'), ...(banner ? [banner] : []), // append(null) would print the text "null"
     h('div', { class: 'project-layout' }, h('div', { class: 'main-col' }, ...browserWindows({
         name, tree, line, snapParam, go, canEdit, edit, readOnlyWhy, upload, removal, meta, onDone, path: params.path || '',
-    })), windowBox(`history \u00b7 ${line}`, historyWindow({ name, line, log, headsAt, currentSnap, snapParam, go, canEdit, onMirror }), 'history')));
+    })), windowBox(`history \u00b7 ${line}`, historyWindow({ name, line, log, headsAt, currentSnap, snapParam, go, canEdit, onMirror, file: fileLog ? { path: filePath, log: fileLog } : null }), 'history')));
 }
 function header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge, syncBtn, copiesSlot) {
     // Lines that are fully merged into another and may be deleted by this person: grouped in the
@@ -368,6 +375,22 @@ function historyWindow(c) {
     let mode = uiPref('historyView', 'list', ['list', 'graph']);
     const body = h('div');
     const buttons = {};
+    // With a file open, the list shows only the versions that changed it, unless asked for all.
+    let fileOnly = !!c.file;
+    const listPanel = () => {
+        if (!c.file)
+            return historyPanel(c.name, c.log.snapshots, c.headsAt, c.currentSnap, c.snapParam, c.go, c.canEdit, c.onMirror);
+        const file = c.file;
+        const scope = (only, label) => h('button', {
+            type: 'button', class: 'button small', 'aria-pressed': String(fileOnly === only),
+            onclick: () => { fileOnly = only; show(mode); },
+        }, label);
+        const row = h('div', { class: 'view-toggle history-scope', role: 'group', 'aria-label': 'Which versions' }, scope(true, `changes to ${baseName(file.path)}`), scope(false, 'every version'));
+        if (fileOnly && !file.log.snapshots.length) {
+            return [row, h('p', { class: 'muted' }, 'no version on this line changed this file; it came from the version the line was forked from.')];
+        }
+        return [row, ...historyPanel(c.name, fileOnly ? file.log.snapshots : c.log.snapshots, c.headsAt, c.currentSnap, c.snapParam, c.go, c.canEdit, c.onMirror)];
+    };
     const show = (m) => {
         mode = m;
         saveUiPref('historyView', m);
@@ -375,7 +398,7 @@ function historyWindow(c) {
             b.setAttribute('aria-pressed', String(k === m));
         body.replaceChildren(...(m === 'graph'
             ? [graphPanel({ project: c.name, line: c.line, headsAt: c.headsAt, currentSnap: c.currentSnap, snapParam: c.snapParam, go: c.go })]
-            : historyPanel(c.name, c.log.snapshots, c.headsAt, c.currentSnap, c.snapParam, c.go, c.canEdit, c.onMirror)));
+            : listPanel()));
     };
     const tab = (key, label) => (buttons[key] = h('button', { type: 'button', class: 'button small', onclick: () => show(key) }, label));
     const toggle = h('div', { class: 'view-toggle', role: 'group', 'aria-label': 'History view' }, tab('list', 'list'), tab('graph', 'graph'));

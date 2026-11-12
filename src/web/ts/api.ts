@@ -79,7 +79,7 @@ export const urls = {
   zip: (project: string, ref: string, path?: string) => `${proj(project)}/zip?${q({ ref, ...(path ? { path } : {}) })}`,
   preview: (project: string, ref: string, path: string, kind: string) => `${proj(project)}/preview?${q({ ref, path, kind })}`,
   detail: proj,
-  log: (project: string, line: string, all = false) => `${proj(project)}/log?${q({ line, ...(all ? { all: '1' } : {}) })}`,
+  log: (project: string, line: string, all = false, path = '') => `${proj(project)}/log?${q({ line, ...(all ? { all: '1' } : {}), ...(path ? { path } : {}) })}`,
   tree: (project: string, ref: string) => `${proj(project)}/tree?${q({ ref })}`,
   forkProject: (project: string) => `${proj(project)}/fork-project`,
   forkLine: (project: string) => `${proj(project)}/fork-line`,

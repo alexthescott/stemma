@@ -1347,3 +1347,34 @@ async fn the_log_names_refusals_by_route_and_never_holds_secrets() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_files_history_lists_only_versions_that_changed_it() {
+    let e = album_env();
+    let (tok, _) = login(&e.app).await;
+    let count = |r: Reply| r.json()["snapshots"].as_array().unwrap().len();
+    let all = count(get(&e.app, "/api/projects/album/log?line=main", &tok).await);
+    assert!(all >= 1);
+    let some = sample_files()[0].0;
+    let one = count(
+        get(
+            &e.app,
+            &format!(
+                "/api/projects/album/log?line=main&path={}",
+                some.replace('/', "%2F").replace(' ', "%20")
+            ),
+            &tok,
+        )
+        .await,
+    );
+    assert_eq!(one, 1, "the version that added it");
+    let none = count(
+        get(
+            &e.app,
+            "/api/projects/album/log?line=main&path=nope.wav",
+            &tok,
+        )
+        .await,
+    );
+    assert_eq!(none, 0);
+}

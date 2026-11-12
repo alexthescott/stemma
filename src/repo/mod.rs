@@ -580,6 +580,52 @@ impl Repo {
         Ok(topological_newest_first(out))
     }
 
+    /// The versions of `log` (newest first, as [`Repo::log`] gives them) that changed `path`: a
+    /// file, or everything under a folder. A version counts when the path differs from its first
+    /// parent (the line it was made on), so a merge counts only for what it brought into this
+    /// line; the first version counts if the path is in it. Each manifest is read once.
+    pub fn log_touching(&self, log: Vec<SnapshotInfo>, path: &str) -> Result<Vec<SnapshotInfo>> {
+        let path = path.trim_matches('/');
+        let inside = format!("{path}/");
+        type State = Vec<(String, Hash, bool)>;
+        let mut states: std::collections::HashMap<Hash, State> = Default::default();
+        let mut state_of = |manifest_id: &Hash| -> Result<State> {
+            if let Some(s) = states.get(manifest_id) {
+                return Ok(s.clone());
+            }
+            let m = Manifest::decode(&self.blobs.get(manifest_id)?)?;
+            let s: State = m
+                .entries()
+                .iter()
+                .filter(|e| e.path == path || e.path.starts_with(&inside))
+                .map(|e| (e.path.clone(), e.file_hash, e.executable))
+                .collect();
+            states.insert(*manifest_id, s.clone());
+            Ok(s)
+        };
+        let manifests: std::collections::HashMap<Hash, Hash> =
+            log.iter().map(|i| (i.id, i.snapshot.manifest_id)).collect();
+        let mut out = Vec::new();
+        for info in log {
+            let mine = state_of(&info.snapshot.manifest_id)?;
+            let before = match info.snapshot.parents.first() {
+                None => State::new(),
+                Some(parent) => {
+                    let mid = match manifests.get(parent) {
+                        Some(m) => *m,
+                        // Forked from a version outside this line's history.
+                        None => self.snapshot(parent)?.snapshot.manifest_id,
+                    };
+                    state_of(&mid)?
+                }
+            };
+            if mine != before {
+                out.push(info);
+            }
+        }
+        Ok(out)
+    }
+
     pub fn manifest_of(&self, snapshot: &Hash) -> Result<Manifest> {
         let info = self.snapshot(snapshot)?;
         let bytes = self.blobs.get(&info.snapshot.manifest_id)?;

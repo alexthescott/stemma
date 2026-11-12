@@ -237,6 +237,14 @@ async function main() {
   const opts = await page.eval("[...document.querySelectorAll('.proj-head select option')].map((o) => o.textContent).join('|')");
   check(/take-2 \u00b7 1 ahead/.test(opts), 'the line picker says a line is ahead of the others');
   check(opts.split('|').includes('main'), `main is what lines are measured against, so it has no "ahead" note (${opts})`);
+  // A file's history lists only the versions that changed it: kick.txt is the same in "main edit".
+  await page.go('#/p/Lines%20Test?line=main&path=kick.txt');
+  await page.waitFor("document.querySelector('.history-scope')", 'the file history scope buttons');
+  await page.eval("[...document.querySelectorAll('[aria-label=\"History view\"] button')].find((b) => b.textContent === 'list').click()");
+  const msgs = () => page.eval("[...document.querySelectorAll('.history-list .snap-msg')].map((m) => m.textContent).join('|')");
+  check(await msgs() === 'base', `a file's history shows only the versions that changed it (${await msgs()})`);
+  await page.eval("[...document.querySelectorAll('.history-scope button')].find((b) => b.textContent === 'every version').click()");
+  check(await msgs() === 'main edit|base', `"every version" shows the whole line again (${await msgs()})`);
   // Deleting a line that holds versions nobody else has asks for its name; it can be restored.
   await page.go('#/p/Lines%20Test?line=take-2');
   await page.waitFor("document.querySelector('.menu summary')", 'menu');

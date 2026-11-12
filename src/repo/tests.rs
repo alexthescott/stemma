@@ -2548,3 +2548,103 @@ fn deleted_lines_expire_after_fourteen_days_and_can_be_purged_early() {
         "purging a line deletes no versions"
     );
 }
+
+#[test]
+fn a_files_history_holds_only_the_versions_that_changed_it() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    let v1 = put(
+        &mut r,
+        p,
+        "main",
+        &[("song.wav", b"a"), ("notes.txt", b"1")],
+        "start",
+    );
+    put(
+        &mut r,
+        p,
+        "main",
+        &[("song.wav", b"a"), ("notes.txt", b"2")],
+        "notes only",
+    );
+    let v3 = put(
+        &mut r,
+        p,
+        "main",
+        &[("song.wav", b"b"), ("notes.txt", b"2")],
+        "new mix",
+    );
+    put(
+        &mut r,
+        p,
+        "main",
+        &[("song.wav", b"b"), ("notes.txt", b"3")],
+        "notes again",
+    );
+    let v5 = put(&mut r, p, "main", &[("notes.txt", b"3")], "song removed");
+    let ids = |path: &str| -> Vec<Hash> {
+        let log = r.log(p, "main").unwrap();
+        r.log_touching(log, path)
+            .unwrap()
+            .into_iter()
+            .map(|i| i.id)
+            .collect()
+    };
+    assert_eq!(
+        ids("song.wav"),
+        vec![v5, v3, v1],
+        "newest first, nothing else"
+    );
+    assert_eq!(ids("notes.txt").len(), 3, "added, then changed twice");
+    assert!(ids("never-there.wav").is_empty());
+}
+
+#[test]
+fn a_folders_history_counts_changes_anywhere_inside_it_and_merges_count_once() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    let v1 = put(
+        &mut r,
+        p,
+        "main",
+        &[("stems/a.wav", b"a"), ("mix.wav", b"m")],
+        "start",
+    );
+    put(
+        &mut r,
+        p,
+        "main",
+        &[("stems/a.wav", b"a"), ("mix.wav", b"m2")],
+        "mix only",
+    );
+    let v3 = put(
+        &mut r,
+        p,
+        "main",
+        &[("stems/a.wav", b"a2"), ("mix.wav", b"m2")],
+        "stem",
+    );
+    let ids: Vec<Hash> = {
+        let log = r.log(p, "main").unwrap();
+        r.log_touching(log, "stems/")
+            .unwrap()
+            .into_iter()
+            .map(|i| i.id)
+            .collect()
+    };
+    assert_eq!(ids, vec![v3, v1]);
+    // "stems" must not match a sibling that only starts with the same letters.
+    put(
+        &mut r,
+        p,
+        "main",
+        &[
+            ("stems/a.wav", b"a2"),
+            ("mix.wav", b"m2"),
+            ("stems2/x.wav", b"x"),
+        ],
+        "other",
+    );
+    let log = r.log(p, "main").unwrap();
+    assert_eq!(r.log_touching(log, "stems").unwrap().len(), 2);
+}
