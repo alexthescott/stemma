@@ -28,8 +28,8 @@ async fn healthz(State(state): State<AppState>) -> Response {
 
 /// The local sync routes, for a node host's own linked folders. These act on the host computer's
 /// disk with the host's sign-ins, so unlike the rest of the app they are for its admin only.
-fn local_routes(config: Option<std::path::PathBuf>) -> Router<AppState> {
-    let Some(config) = config else {
+fn local_routes(state: &AppState) -> Router<AppState> {
+    let Some(config) = state.0.opts.local_sync_config.clone() else {
         return Router::new();
     };
     // The set-up screen also lists and orders the nodes this computer signs in to.
@@ -37,11 +37,53 @@ fn local_routes(config: Option<std::path::PathBuf>) -> Router<AppState> {
         config.clone(),
         crate::client::creds::cache_dir(),
     ));
-    let state = local::LocalState::new(config);
-    state.start_looking();
-    local::routes(state)
+    let local_state = local::LocalState::new(config);
+    local_state.start_looking();
+    local::routes(local_state)
         .merge(node_proxy::local_routes(nodes))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            session::require_machine_admin,
+        ))
         .route_layer(middleware::from_fn(session::require_host_admin))
+}
+
+/// Changes to this computer rather than to someone's projects: its storage and previews, the
+/// nodes it trusts and the accounts on it. Reading them works as before; changing them needs an
+/// admin at this computer who confirmed with a passkey (`session::require_machine_admin`).
+fn machine_routes(state: &AppState) -> Router<AppState> {
+    Router::new()
+        .route(
+            "/api/users",
+            get(accounts::list_users).post(accounts::add_user),
+        )
+        .route(
+            "/api/users/{name}",
+            axum::routing::delete(accounts::remove_user),
+        )
+        .route("/api/users/{name}/invite", post(accounts::reinvite))
+        .route("/api/users/{name}/role", post(accounts::set_role))
+        .route("/api/nodes", get(nodes::list))
+        .route("/api/nodes/invite", post(nodes::invite))
+        .route("/api/nodes/join", post(nodes::join))
+        .route("/api/nodes/jobs/{id}", get(nodes::job))
+        .route("/api/nodes/{peer}", axum::routing::delete(nodes::remove))
+        .route("/api/nodes/{peer}/grants", post(nodes::set_grants))
+        .route("/api/nodes/{peer}/address", post(nodes::set_address))
+        .route("/api/nodes/{peer}/remote", get(nodes::remote))
+        .route("/api/nodes/{peer}/jobs", post(nodes::start_job))
+        .route("/api/storage", get(storage::get))
+        .route("/api/storage/limit", post(storage::set_limit))
+        .route("/api/storage/previews", get(storage::previews))
+        .route("/api/storage/previews/clear", post(storage::clear_previews))
+        .route(
+            "/api/storage/previews/settings",
+            post(storage::set_preview_settings),
+        )
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            session::require_machine_admin,
+        ))
 }
 
 /// Which kind of page this is (see `locality`). Public: it says only what the page may offer.
@@ -64,7 +106,8 @@ async fn instance(State(state): State<AppState>, parts: axum::http::request::Par
 }
 
 pub fn router(state: AppState) -> Router {
-    let local = local_routes(state.0.opts.local_sync_config.clone());
+    let local = local_routes(&state);
+    let machine = machine_routes(&state);
     let public = Router::new()
         .route("/healthz", get(healthz))
         .route("/api/instance", get(instance))
@@ -126,38 +169,17 @@ pub fn router(state: AppState) -> Router {
             "/api/webauthn/register/finish",
             post(webauthn::register_finish),
         )
+        .route("/api/webauthn/confirm/start", post(webauthn::confirm_start))
+        .route(
+            "/api/webauthn/confirm/finish",
+            post(webauthn::confirm_finish),
+        )
         .route("/api/tokens", get(tokens::list))
         .route("/api/tokens/{id}", axum::routing::delete(tokens::revoke))
         .route("/api/logout", post(logout))
         .route("/api/me/password", post(accounts::change_password))
-        .route(
-            "/api/users",
-            get(accounts::list_users).post(accounts::add_user),
-        )
-        .route(
-            "/api/users/{name}",
-            axum::routing::delete(accounts::remove_user),
-        )
-        .route("/api/users/{name}/invite", post(accounts::reinvite))
-        .route("/api/users/{name}/role", post(accounts::set_role))
+        .merge(machine)
         .route("/api/status", get(status))
-        .route("/api/nodes", get(nodes::list))
-        .route("/api/nodes/invite", post(nodes::invite))
-        .route("/api/nodes/join", post(nodes::join))
-        .route("/api/nodes/jobs/{id}", get(nodes::job))
-        .route("/api/nodes/{peer}", axum::routing::delete(nodes::remove))
-        .route("/api/nodes/{peer}/grants", post(nodes::set_grants))
-        .route("/api/nodes/{peer}/address", post(nodes::set_address))
-        .route("/api/nodes/{peer}/remote", get(nodes::remote))
-        .route("/api/nodes/{peer}/jobs", post(nodes::start_job))
-        .route("/api/storage", get(storage::get))
-        .route("/api/storage/limit", post(storage::set_limit))
-        .route("/api/storage/previews", get(storage::previews))
-        .route("/api/storage/previews/clear", post(storage::clear_previews))
-        .route(
-            "/api/storage/previews/settings",
-            post(storage::set_preview_settings),
-        )
         .route(
             "/api/projects",
             get(api::list_projects).post(api::create_project),
@@ -270,6 +292,11 @@ pub fn router(state: AppState) -> Router {
         .layer(middleware::from_fn_with_state(
             state.clone(),
             session::client_ip,
+        ))
+        // Outermost: a request for an address this node does not answer at goes no further.
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            super::exposure::guard,
         ))
         .with_state(state)
 }

@@ -9,6 +9,7 @@ mod cache;
 pub mod client_mode;
 mod edit;
 mod error;
+pub mod exposure;
 mod filemeta;
 mod files;
 pub mod local;
@@ -70,6 +71,9 @@ mod cover_tests;
 
 #[cfg(test)]
 mod edit_tests;
+
+#[cfg(test)]
+mod exposure_tests;
 
 #[cfg(test)]
 mod filemeta_tests;

@@ -26,7 +26,7 @@ async fn the_cache_is_listed_by_kind_and_cleared_without_touching_anything_else(
     let thumb = put(&dir, 2, "thumb256", 100);
     let stray = dir.join("notes.txt");
     std::fs::write(&stray, "mine").unwrap();
-    let (cookie, csrf) = login(&e.app).await;
+    let (cookie, csrf) = e.admin().await;
 
     let r = get(&e.app, "/api/storage/previews", &cookie).await;
     assert_eq!(r.status, StatusCode::OK);
@@ -136,7 +136,7 @@ async fn switched_off_kinds_and_the_global_switch_stop_new_previews_but_serve_th
     // Nothing previews `fresh.png` before the switches change. One job makes both thumbnail sizes,
     // so any size of `cover.png` may already be cached, and what is cached is still served.
     let e = media_env(vec![("fresh.png", png_bytes(300, 150))]);
-    let (tok, csrf) = login(&e.app).await;
+    let (tok, csrf) = e.admin().await;
     let set =
         |body: serde_json::Value| post(&e.app, "/api/storage/previews/settings", &tok, &csrf, body);
 

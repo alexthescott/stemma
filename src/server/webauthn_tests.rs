@@ -15,12 +15,12 @@ use webauthn_authenticator_rs::WebauthnAuthenticator;
 use webauthn_rs::prelude::{CreationChallengeResponse, Url};
 
 /// The origin the default test env's relying party is built for (localhost dev fallback, 8080).
-fn origin() -> Url {
+pub(super) fn origin() -> Url {
     Url::parse("http://localhost:8080").unwrap()
 }
 
 /// Drives a full registration ceremony against the server and returns the finish reply.
-async fn register(
+pub(super) async fn register(
     app: &Router,
     cookie: &str,
     csrf: &str,

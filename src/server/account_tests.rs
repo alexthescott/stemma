@@ -59,7 +59,7 @@ async fn login_as(app: &Router, name: &str, password: &str) -> Reply {
 /// Admin + an activated member "buddy" (password "buddy-password").
 async fn with_buddy() -> (Env, (String, String), (String, String)) {
     let e = env();
-    let admin = login(&e.app).await;
+    let admin = e.admin().await;
     let token = add(&e.app, &admin.0, &admin.1, "buddy", "member").await;
     let r = accept(&e.app, &token, "buddy-password").await;
     assert_eq!(r.status, StatusCode::OK);
@@ -70,14 +70,14 @@ async fn with_buddy() -> (Env, (String, String), (String, String)) {
 #[tokio::test]
 async fn me_reports_the_role() {
     let e = env();
-    let (tok, _) = login(&e.app).await;
+    let (tok, _) = e.admin().await;
     assert_eq!(get(&e.app, "/api/me", &tok).await.json()["role"], "admin");
 }
 
 #[tokio::test]
 async fn invite_flow_end_to_end() {
     let e = env();
-    let (tok, csrf) = login(&e.app).await;
+    let (tok, csrf) = e.admin().await;
     let token = add(&e.app, &tok, &csrf, "buddy", "member").await;
 
     // The link shows who it is for, without logging anyone in.
@@ -146,7 +146,7 @@ async fn invite_flow_end_to_end() {
 #[tokio::test]
 async fn expired_invites_are_refused() {
     let e = env();
-    let (tok, csrf) = login(&e.app).await;
+    let (tok, csrf) = e.admin().await;
     add(&e.app, &tok, &csrf, "buddy", "member").await;
     {
         let mut repo = crate::repo::Repo::open(&e.dd).unwrap();
@@ -433,7 +433,7 @@ async fn login_and_invite_responses_say_who_and_what_role() {
         (admin.json()["user"].as_str(), admin.json()["role"].as_str()),
         (Some("alex"), Some("admin"))
     );
-    let (tok, csrf) = login(&e.app).await;
+    let (tok, csrf) = e.admin().await;
     let token = add(&e.app, &tok, &csrf, "buddy", "member").await;
     let joined = accept(&e.app, &token, "buddy-password").await;
     assert_eq!(

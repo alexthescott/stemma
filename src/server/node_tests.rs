@@ -14,7 +14,7 @@ async fn storage_reports_unique_and_shared_bytes_so_forks_do_not_double_count() 
         r.fork_project(pid, "main", "album-remix").unwrap();
         commit_samples(r, "other", &[("a.bin", pseudo_random(2_000_000, 99))]);
     });
-    let (tok, _csrf) = login(&e.app).await;
+    let (tok, _csrf) = e.admin().await;
     let r = get(&e.app, "/api/storage?refresh=true", &tok).await;
     assert_eq!(r.status, StatusCode::OK);
     let j = r.json();
@@ -83,7 +83,7 @@ async fn members_see_only_their_projects_and_no_store_figures() {
 #[tokio::test]
 async fn the_admin_can_set_and_clear_the_limit_and_it_is_kept_in_config() {
     let e = env();
-    let (tok, csrf) = login(&e.app).await;
+    let (tok, csrf) = e.admin().await;
     let r = post(
         &e.app,
         "/api/storage/limit",
@@ -128,7 +128,7 @@ async fn uploads_that_do_not_fit_under_the_limit_are_refused_before_anything_is_
     let e = env_with(|r| {
         commit_samples(r, "album", &[("a.txt", b"hi".to_vec())]);
     });
-    let (tok, csrf) = login(&e.app).await;
+    let (tok, csrf) = e.admin().await;
     let r = post(
         &e.app,
         "/api/storage/limit",
@@ -253,7 +253,7 @@ async fn directions_are_set_per_project_and_per_peer() {
         r.add_peer("bob", &"ab".repeat(32), Some("http://100.64.0.2:8080"))
             .unwrap();
     });
-    let (tok, csrf) = login(&e.app).await;
+    let (tok, csrf) = e.admin().await;
     let list = || async { get(&e.app, "/api/nodes", &tok).await.json() };
     let names = |v: &serde_json::Value| -> Vec<String> {
         v.as_array()
@@ -343,7 +343,7 @@ async fn invites_unpairing_and_job_argument_checks() {
         r.add_peer("bob", &"cd".repeat(32), Some("http://100.64.0.2:8080"))
             .unwrap();
     });
-    let (tok, csrf) = login(&e.app).await;
+    let (tok, csrf) = e.admin().await;
     let r = post(&e.app, "/api/nodes/invite", &tok, &csrf, json!({})).await;
     assert_eq!(r.status, StatusCode::OK);
     assert!(r.json()["code"].as_str().unwrap().len() >= 8);
@@ -394,7 +394,7 @@ async fn a_node_without_an_address_says_so_instead_of_failing() {
     let e = env_with(|r| {
         r.add_peer("bob", &"ef".repeat(32), None).unwrap();
     });
-    let (tok, _csrf) = login(&e.app).await;
+    let (tok, _csrf) = e.admin().await;
     let r = get(&e.app, "/api/nodes/bob/remote", &tok).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.json()["reachable"], false);
@@ -407,7 +407,7 @@ async fn a_nodes_address_can_be_changed_cleared_and_must_be_valid() {
         r.add_peer("bob", &"ab".repeat(32), Some("http://100.64.0.2:8080"))
             .unwrap();
     });
-    let (tok, csrf) = login(&e.app).await;
+    let (tok, csrf) = e.admin().await;
     let url_of = |j: &serde_json::Value| j["peer"]["url"].clone();
     let r = post(
         &e.app,
@@ -462,7 +462,7 @@ async fn a_zip_that_expands_past_the_limit_is_refused_before_anything_is_stored(
     let e = env_with(|r| {
         commit_samples(r, "album", &[("a.txt", b"hi".to_vec())]);
     });
-    let (tok, csrf) = login(&e.app).await;
+    let (tok, csrf) = e.admin().await;
     let limit = |v: serde_json::Value| {
         let (app, tok, csrf) = (e.app.clone(), tok.clone(), csrf.clone());
         async move {

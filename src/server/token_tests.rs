@@ -196,14 +196,14 @@ async fn a_token_authenticates_without_csrf_and_cookies_still_need_it() {
     .await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(
-        get(&e.app, "/api/projects/from-laptop", &login(&e.app).await.0)
+        get(&e.app, "/api/projects/from-laptop", &e.admin().await.0)
             .await
             .status,
         StatusCode::OK
     );
 
     // ...but a cookie session without the CSRF header is still refused.
-    let (cookie, csrf) = login(&e.app).await;
+    let (cookie, csrf) = e.admin().await;
     let r = send(
         &e.app,
         Method::POST,
@@ -234,7 +234,7 @@ async fn a_token_authenticates_without_csrf_and_cookies_still_need_it() {
 async fn fresh() -> (Env, String, String) {
     let e = env();
     let good = token_for(&e.app, USER, PASSWORD).await;
-    let (cookie, _) = login(&e.app).await;
+    let (cookie, _) = e.admin().await;
     (e, good, cookie)
 }
 
@@ -378,7 +378,7 @@ async fn expired_and_revoked_tokens_stop_working() {
     let e = env();
     let a = token_for(&e.app, USER, PASSWORD).await;
     let b = token_for(&e.app, USER, PASSWORD).await;
-    let (cookie, csrf) = login(&e.app).await;
+    let (cookie, csrf) = e.admin().await;
 
     // Revoke `a` by id from the list (a cookie session may manage tokens).
     let list = get(&e.app, "/api/tokens", &cookie).await.json();
@@ -464,7 +464,7 @@ async fn listing_never_leaks_secrets_and_tracks_use() {
         assert!(t.get(field).is_some(), "{field}");
     }
     // The same listing from a cookie session marks nothing as current.
-    let (cookie, _) = login(&e.app).await;
+    let (cookie, _) = e.admin().await;
     assert_eq!(
         get(&e.app, "/api/tokens", &cookie).await.json()["tokens"][0]["current"],
         false
@@ -476,7 +476,7 @@ async fn a_token_can_sign_itself_out_but_a_cookie_cannot_use_current() {
     let e = env();
     let token = token_for(&e.app, USER, PASSWORD).await;
     let other = token_for(&e.app, USER, PASSWORD).await;
-    let (cookie, csrf) = login(&e.app).await;
+    let (cookie, csrf) = e.admin().await;
     let r = send(
         &e.app,
         Method::DELETE,
@@ -574,7 +574,7 @@ async fn a_new_password_or_removing_the_user_ends_every_token() {
     let alex_a = token_for(&e.app, USER, PASSWORD).await;
 
     // Alex changes their password (cookie session): all of Alex's tokens die, the buddy's don't.
-    let (cookie, csrf) = login(&e.app).await;
+    let (cookie, csrf) = e.admin().await;
     let r = post(
         &e.app,
         "/api/me/password",
@@ -619,6 +619,7 @@ async fn a_new_password_or_removing_the_user_ends_every_token() {
             .to_owned();
         (tok, r.json()["csrf"].as_str().unwrap().to_owned())
     };
+    e.state.mark_confirmed(&csrf);
     let r = send(
         &e.app,
         Method::DELETE,

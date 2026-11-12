@@ -589,7 +589,7 @@ fn mirror_env() -> Env {
 #[tokio::test]
 async fn the_project_page_data_says_how_each_copied_line_compares() {
     let e = mirror_env();
-    let (tok, _csrf) = login(&e.app).await;
+    let (tok, _csrf) = e.admin().await;
     let r = get(&e.app, "/api/projects/album", &tok).await;
     assert_eq!(r.status, StatusCode::OK);
     let lines = r.json()["lines"].clone();
@@ -620,7 +620,7 @@ async fn the_project_page_data_says_how_each_copied_line_compares() {
 #[tokio::test]
 async fn a_copied_line_can_be_fast_forwarded_with_the_ordinary_merge() {
     let e = mirror_env();
-    let (tok, csrf) = login(&e.app).await;
+    let (tok, csrf) = e.admin().await;
     let r = post(
         &e.app,
         "/api/projects/album/merge",
@@ -660,7 +660,7 @@ async fn a_copied_line_can_be_fast_forwarded_with_the_ordinary_merge() {
 #[tokio::test]
 async fn sync_now_needs_a_peer_to_sync_with_and_editor_rights() {
     let e = mirror_env();
-    let (tok, csrf) = login(&e.app).await;
+    let (tok, csrf) = e.admin().await;
     let s = get(&e.app, "/api/projects/album/peer-sync", &tok).await;
     assert_eq!(s.json()["available"], true);
     assert_eq!(s.json()["running"], false);
@@ -745,7 +745,7 @@ async fn signatures_are_served_only_for_shared_snapshots() {
 #[tokio::test]
 async fn the_log_says_who_vouches_for_each_version() {
     let e = mirror_env();
-    let (tok, _csrf) = login(&e.app).await;
+    let (tok, _csrf) = e.admin().await;
     let r = get(&e.app, "/api/projects/album/log?line=main", &tok).await;
     for snap in r.json()["snapshots"].as_array().unwrap() {
         assert_eq!(snap["signature"]["state"], "this_node");
@@ -967,7 +967,7 @@ async fn pushes_past_the_storage_limit_are_refused_with_507() {
         .unwrap()
         .allow_push("bob", "album")
         .unwrap();
-    let (tok, csrf) = login(&w.env.app).await;
+    let (tok, csrf) = w.env.admin().await;
     let r = post(
         &w.env.app,
         "/api/storage/limit",

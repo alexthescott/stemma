@@ -567,22 +567,10 @@ async fn healthz_is_public_minimal_and_read_only() {
 }
 
 fn env_behind_proxy(trust: bool) -> Env {
-    let e = env();
-    let app = super::router(
-        super::AppState::new(
-            &e.dd,
-            super::ServeOptions {
-                trust_proxy: trust,
-                ..Default::default()
-            },
-        )
-        .unwrap(),
-    );
-    Env {
-        _dir: e._dir,
-        dd: e.dd,
-        app,
-    }
+    env().with_options(super::ServeOptions {
+        trust_proxy: trust,
+        ..Default::default()
+    })
 }
 
 /// A failed login for a distinct user name (so only the per-address limit can trip), as seen from `ip`.

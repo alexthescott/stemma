@@ -76,7 +76,17 @@ pub(super) struct Inner {
     pub(super) webauthn: Arc<::webauthn_rs::Webauthn>,
     /// In-flight passkey ceremonies (registration + login challenges), by opaque state id.
     pub(super) ceremonies: Mutex<webauthn::Ceremonies>,
+    /// The relying party for `http://localhost:<port>`, always present. Changes to this computer
+    /// are confirmed with a passkey made for it, which only a browser on this computer can use.
+    pub(super) local_webauthn: Arc<::webauthn_rs::Webauthn>,
+    /// Browser sessions (by their CSRF value) that confirmed with a localhost passkey, and when.
+    pub(super) confirmed: Mutex<std::collections::HashMap<String, std::time::Instant>>,
+    /// Which addresses this node answers at (see `exposure`).
+    pub(super) exposure: super::exposure::Exposure,
 }
+
+/// How long a passkey confirmation lets an admin change this computer's settings.
+pub const CONFIRMATION_TTL: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// How many reads can run at once. More would only queue on the same disk.
 const READ_CONNECTIONS: usize = 4;
@@ -189,9 +199,17 @@ impl AppState {
             repo.clone(),
         );
         previews.set_policy(dd.config.previews_enabled, &dd.config.previews_off);
+        let localhost_port = opts.passkey_localhost_port.unwrap_or(8080);
         let webauthn =
-            webauthn::build_webauthn(&dd.config, opts.passkey_localhost_port.unwrap_or(8080))
-                .map_err(RepoError::Invalid)?;
+            webauthn::build_webauthn(&dd.config, localhost_port).map_err(RepoError::Invalid)?;
+        let local_webauthn =
+            webauthn::build_local_webauthn(localhost_port).map_err(RepoError::Invalid)?;
+        let exposure = super::exposure::Exposure::from_config(
+            &dd.config.public_urls,
+            &dd.config.passkey_origins,
+            dd.config.client_ip_header.as_deref(),
+        )
+        .map_err(RepoError::Invalid)?;
         if opts.prebuild_previews {
             crate::preview::prebuild::start(previews.clone(), repo.clone(), blobs.clone());
         }
@@ -221,7 +239,33 @@ impl AppState {
             push_known: Mutex::new(BoundedCache::new(super::peer::PUSH_KNOWN_CACHED)),
             webauthn: Arc::new(webauthn),
             ceremonies: Mutex::new(webauthn::Ceremonies::default()),
+            local_webauthn: Arc::new(local_webauthn),
+            confirmed: Mutex::default(),
+            exposure,
         })))
+    }
+
+    pub(super) fn exposure(&self) -> &super::exposure::Exposure {
+        &self.0.exposure
+    }
+
+    /// Records that this browser session just confirmed with a localhost passkey.
+    pub(super) fn mark_confirmed(&self, session_csrf: &str) {
+        let mut c = self.0.confirmed.lock().unwrap_or_else(|e| e.into_inner());
+        c.retain(|_, at| at.elapsed() < CONFIRMATION_TTL);
+        c.insert(session_csrf.to_owned(), std::time::Instant::now());
+    }
+
+    /// Whether this browser session confirmed with a localhost passkey recently enough.
+    pub(super) fn is_confirmed(&self, session_csrf: &str) -> bool {
+        !session_csrf.is_empty()
+            && self
+                .0
+                .confirmed
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(session_csrf)
+                .is_some_and(|at| at.elapsed() < CONFIRMATION_TTL)
     }
 
     /// Runs a closure against the repo on a blocking thread (SQLite is synchronous).
@@ -327,8 +371,18 @@ impl AppState {
         self.0.limiter.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub(crate) fn webauthn(&self) -> &Arc<::webauthn_rs::Webauthn> {
-        &self.0.webauthn
+    /// The relying party for a browser here or elsewhere: a browser on this computer always uses
+    /// the `localhost` one, so the passkeys it makes are the ones that can confirm changes here.
+    pub(crate) fn webauthn_for(&self, here: bool) -> &Arc<::webauthn_rs::Webauthn> {
+        if here {
+            &self.0.local_webauthn
+        } else {
+            &self.0.webauthn
+        }
+    }
+
+    pub(crate) fn local_webauthn(&self) -> &Arc<::webauthn_rs::Webauthn> {
+        &self.0.local_webauthn
     }
 
     pub(crate) fn ceremonies(&self) -> std::sync::MutexGuard<'_, webauthn::Ceremonies> {
@@ -337,7 +391,7 @@ impl AppState {
 
     /// Whether a browser on this request's host can use passkeys (its host is one the relying
     /// party was built for). Used only to decide whether to show the passkey button.
-    pub(crate) fn passkey_host_allowed(&self, headers: &HeaderMap) -> bool {
+    pub(crate) fn passkey_host_allowed(&self, headers: &HeaderMap, here: bool) -> bool {
         let Some(host) = headers
             .get(header::HOST)
             .and_then(|v| v.to_str().ok())
@@ -345,8 +399,7 @@ impl AppState {
         else {
             return false;
         };
-        self.0
-            .webauthn
+        self.webauthn_for(here)
             .get_allowed_origins()
             .iter()
             .any(|o| o.host_str().is_some_and(|h| h.eq_ignore_ascii_case(&host)))

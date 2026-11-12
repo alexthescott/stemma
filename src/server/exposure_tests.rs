@@ -1,0 +1,415 @@
+//! Reaching a node from elsewhere: which addresses it answers at, HTTPS for public ones, whose
+//! address a proxy may report, and the passkey that changes to this computer need.
+
+use super::tests::{env, get, login, post, send, Env, Req};
+use super::webauthn_tests::{origin, register};
+use axum::http::{Method, StatusCode};
+use serde_json::{json, Value};
+use webauthn_authenticator_rs::softpasskey::SoftPasskey;
+use webauthn_authenticator_rs::WebauthnAuthenticator;
+use webauthn_rs::prelude::{RequestChallengeResponse, Url};
+
+const LIMIT: &str = "/api/storage/limit";
+
+fn limit_body() -> Value {
+    json!({ "limit_bytes": 123_000_000_000u64 })
+}
+
+/// The same store with `public_urls` (and anything else) set in its config.toml.
+fn public_env(edit: impl FnOnce(&mut crate::repo::StoreConfig)) -> Env {
+    let e = env();
+    let mut cfg = e.dd.config.clone();
+    cfg.public_urls = vec!["https://node.sndbyte.link".to_owned()];
+    edit(&mut cfg);
+    std::fs::write(
+        e.dd.root().join("config.toml"),
+        toml::to_string(&cfg).unwrap(),
+    )
+    .unwrap();
+    e.with_options(Default::default())
+}
+
+async fn change_limit(
+    e: &Env,
+    cookie: &str,
+    csrf: &str,
+    extra: Vec<(&'static str, String)>,
+) -> (StatusCode, Value) {
+    let r = send(
+        &e.app,
+        Method::POST,
+        LIMIT,
+        Req {
+            cookie: Some(cookie),
+            csrf: Some(csrf),
+            json: Some(limit_body()),
+            extra,
+            ..Default::default()
+        },
+    )
+    .await;
+    let body = serde_json::from_slice(&r.body).unwrap_or(Value::Null);
+    (r.status, body)
+}
+
+/// Runs the passkey check from `at` and returns the finish reply.
+async fn confirm_from(
+    e: &Env,
+    cookie: &str,
+    csrf: &str,
+    auth: &mut SoftPasskey,
+    at: Url,
+) -> super::tests::Reply {
+    let start = post(
+        &e.app,
+        "/api/webauthn/confirm/start",
+        cookie,
+        csrf,
+        json!({}),
+    )
+    .await;
+    assert_eq!(start.status, StatusCode::OK, "{:?}", start.json());
+    let start = start.json();
+    let rcr: RequestChallengeResponse = serde_json::from_value(start["options"].clone()).unwrap();
+    let cred = auth
+        .do_authentication(at, rcr)
+        .expect("authenticator signs");
+    post(
+        &e.app,
+        "/api/webauthn/confirm/finish",
+        cookie,
+        csrf,
+        json!({ "state_id": start["state_id"], "credential": cred }),
+    )
+    .await
+}
+
+// ---- changes to this computer need a localhost passkey ----
+
+#[tokio::test]
+async fn changing_this_computer_needs_a_passkey_but_reading_does_not() {
+    let e = env();
+    let (cookie, csrf) = login(&e.app).await;
+    let (status, body) = change_limit(&e, &cookie, &csrf, vec![]).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["needs"], "passkey", "the page knows to ask for one");
+    assert_eq!(
+        get(&e.app, "/api/storage", &cookie).await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        get(&e.app, "/api/users", &cookie).await.status,
+        StatusCode::OK
+    );
+    // Every kind of change is covered, not only the storage limit.
+    for (method, uri, body) in [
+        (
+            Method::POST,
+            "/api/users",
+            json!({"name": "sam", "role": "member"}),
+        ),
+        (Method::DELETE, "/api/users/nobody", json!({})),
+        (
+            Method::POST,
+            "/api/users/nobody/role",
+            json!({"role": "admin"}),
+        ),
+        (Method::POST, "/api/nodes/invite", json!({})),
+        (Method::POST, "/api/storage/previews/clear", json!({})),
+        (
+            Method::POST,
+            "/api/storage/previews/settings",
+            json!({"enabled": false}),
+        ),
+    ] {
+        let r = send(
+            &e.app,
+            method.clone(),
+            uri,
+            Req {
+                cookie: Some(&cookie),
+                csrf: Some(&csrf),
+                json: Some(body),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{method} {uri}");
+        assert_eq!(r.json()["needs"], "passkey", "{method} {uri}");
+    }
+}
+
+#[tokio::test]
+async fn a_localhost_passkey_unlocks_changes_for_that_session_only() {
+    let e = env();
+    let (cookie, csrf) = login(&e.app).await;
+    let mut auth = SoftPasskey::new(true);
+    let r = register(&e.app, &cookie, &csrf, &mut auth, "this mac").await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+
+    let r = confirm_from(&e, &cookie, &csrf, &mut auth, origin()).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+    assert_eq!(
+        change_limit(&e, &cookie, &csrf, vec![]).await.0,
+        StatusCode::OK
+    );
+
+    // Another session of the same admin has not confirmed.
+    let (other, other_csrf) = login(&e.app).await;
+    assert_eq!(
+        change_limit(&e, &other, &other_csrf, vec![]).await.0,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+async fn a_passkey_signed_for_another_origin_does_not_confirm() {
+    let e = env();
+    let (cookie, csrf) = login(&e.app).await;
+    let mut auth = SoftPasskey::new(true);
+    register(&e.app, &cookie, &csrf, &mut auth, "this mac").await;
+    // The relying party is http://localhost:8080; a signature over any other origin is refused
+    // by the server itself, not only by the browser.
+    let elsewhere = Url::parse("http://localhost:9999").unwrap();
+    let r = confirm_from(&e, &cookie, &csrf, &mut auth, elsewhere).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        change_limit(&e, &cookie, &csrf, vec![]).await.0,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+async fn without_a_passkey_the_page_is_told_to_add_one() {
+    let e = env();
+    let (cookie, csrf) = login(&e.app).await;
+    let r = post(
+        &e.app,
+        "/api/webauthn/confirm/start",
+        &cookie,
+        &csrf,
+        json!({}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn confirmed_or_not_a_browser_elsewhere_cannot_change_this_computer() {
+    let e = env();
+    let (cookie, csrf) = e.admin().await;
+    for extra in [
+        vec![("cf-connecting-ip", "198.51.100.4".to_owned())],
+        vec![("x-forwarded-for", "198.51.100.4".to_owned())],
+        vec![("origin", "https://node.sndbyte.link".to_owned())],
+    ] {
+        let (status, body) = change_limit(&e, &cookie, &csrf, extra.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{extra:?}");
+        assert_ne!(
+            body["needs"], "passkey",
+            "{extra:?}: no passkey can help here"
+        );
+    }
+    // Nor can it start a passkey check.
+    let r = send(
+        &e.app,
+        Method::POST,
+        "/api/webauthn/confirm/start",
+        Req {
+            cookie: Some(&cookie),
+            csrf: Some(&csrf),
+            json: Some(json!({})),
+            host: Some("node.sndbyte.link"),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn members_cannot_confirm() {
+    let e = super::tests::env_with(|r| {
+        r.create_user_with_role(
+            "sam",
+            &super::auth::hash_password("sam's long password").unwrap(),
+            crate::repo::Role::Member,
+        )
+        .unwrap();
+    });
+    let r = send(
+        &e.app,
+        Method::POST,
+        "/api/login",
+        Req {
+            json: Some(json!({"name": "sam", "password": "sam's long password"})),
+            ..Default::default()
+        },
+    )
+    .await;
+    let cookie = r
+        .header("set-cookie")
+        .strip_prefix("stemma_session=")
+        .and_then(|s| s.split(';').next())
+        .unwrap()
+        .to_owned();
+    let csrf = r.json()["csrf"].as_str().unwrap().to_owned();
+    let r = post(
+        &e.app,
+        "/api/webauthn/confirm/start",
+        &cookie,
+        &csrf,
+        json!({}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+}
+
+// ---- which addresses a public node answers at ----
+
+#[tokio::test]
+async fn a_public_node_refuses_names_it_was_not_given() {
+    let e = public_env(|_| {});
+    for host in ["evil.example", "203.0.113.7:9000", "sndbyte.link"] {
+        let r = send(
+            &e.app,
+            Method::GET,
+            "/healthz",
+            Req {
+                host: Some(host),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::MISDIRECTED_REQUEST, "{host}");
+    }
+    for host in ["localhost:9000", "192.168.1.20:9000", "mac-mini.local:9000"] {
+        let r = send(
+            &e.app,
+            Method::GET,
+            "/healthz",
+            Req {
+                host: Some(host),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::OK, "{host}");
+    }
+}
+
+#[tokio::test]
+async fn the_public_address_is_only_served_over_https() {
+    let e = public_env(|_| {});
+    let plain = send(
+        &e.app,
+        Method::GET,
+        "/projects?x=1",
+        Req {
+            host: Some("node.sndbyte.link"),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(plain.status, StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(
+        plain.header("location"),
+        "https://node.sndbyte.link/projects?x=1"
+    );
+
+    let login = send(
+        &e.app,
+        Method::POST,
+        "/api/login",
+        Req {
+            host: Some("node.sndbyte.link"),
+            json: Some(json!({"name": super::tests::USER, "password": super::tests::PASSWORD})),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(
+        login.status,
+        StatusCode::FORBIDDEN,
+        "a password never crosses plain HTTP"
+    );
+
+    let tls = send(
+        &e.app,
+        Method::POST,
+        "/api/login",
+        Req {
+            host: Some("node.sndbyte.link"),
+            json: Some(json!({"name": super::tests::USER, "password": super::tests::PASSWORD})),
+            extra: vec![("x-forwarded-proto", "https".into())],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(tls.status, StatusCode::OK);
+    assert!(tls.header("set-cookie").contains("; Secure"));
+    assert!(tls.header("strict-transport-security").contains("max-age="));
+}
+
+#[tokio::test]
+async fn a_bad_public_url_stops_the_server_from_starting() {
+    let e = env();
+    let mut cfg = e.dd.config.clone();
+    cfg.public_urls = vec!["http://node.sndbyte.link".to_owned()];
+    std::fs::write(
+        e.dd.root().join("config.toml"),
+        toml::to_string(&cfg).unwrap(),
+    )
+    .unwrap();
+    let dd = crate::repo::DataDir::open(e.dd.root()).unwrap();
+    let err = super::AppState::new(&dd, Default::default())
+        .err()
+        .expect("refused");
+    assert!(err.to_string().contains("https://"), "{err}");
+}
+
+// ---- whose address a proxy may report ----
+
+async fn bad_login(e: &Env, n: usize, from: std::net::SocketAddr, visitor: &str) -> StatusCode {
+    send(
+        &e.app,
+        Method::POST,
+        "/api/login",
+        Req {
+            json: Some(json!({"name": format!("nobody{n}"), "password": "wrong password"})),
+            extra: vec![("cf-connecting-ip", visitor.to_owned())],
+            from: Some(from),
+            ..Default::default()
+        },
+    )
+    .await
+    .status
+}
+
+#[tokio::test]
+async fn the_configured_client_ip_header_gives_each_visitor_their_own_limit() {
+    let e = public_env(|c| c.client_ip_header = Some("cf-connecting-ip".to_owned()));
+    let tunnel = std::net::SocketAddr::from(([127, 0, 0, 1], 50000));
+    let mut n = 0;
+    while bad_login(&e, n, tunnel, "198.51.100.1").await != StatusCode::TOO_MANY_REQUESTS {
+        n += 1;
+        assert!(n < 50, "the limiter never tripped");
+    }
+    // A different visitor through the same tunnel is not locked out with them.
+    assert_eq!(
+        bad_login(&e, n + 1, tunnel, "198.51.100.2").await,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn the_client_ip_header_is_ignored_from_other_machines() {
+    let e = public_env(|c| c.client_ip_header = Some("cf-connecting-ip".to_owned()));
+    let lan = std::net::SocketAddr::from(([192, 168, 1, 50], 50000));
+    let mut n = 0;
+    // Someone on the network varying the header still shares one limit: their own address.
+    while bad_login(&e, n, lan, &format!("198.51.100.{n}")).await != StatusCode::TOO_MANY_REQUESTS {
+        n += 1;
+        assert!(n < 50, "a forged header dodged the limiter");
+    }
+}

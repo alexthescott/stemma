@@ -18,6 +18,29 @@ pub struct Env {
     pub _dir: TempDir,
     pub dd: DataDir,
     pub app: Router,
+    pub state: AppState,
+}
+
+impl Env {
+    /// The same store served again with other options (or after editing its config).
+    pub fn with_options(self, opts: ServeOptions) -> Env {
+        let dd = DataDir::open(self.dd.root()).unwrap();
+        let state = AppState::new(&dd, opts).unwrap();
+        Env {
+            _dir: self._dir,
+            dd,
+            app: router(state.clone()),
+            state,
+        }
+    }
+
+    /// Logs in as the admin, at a browser on this computer that has confirmed with a passkey, so
+    /// changes to this computer's settings go through. `webauthn_tests` covers the real check.
+    pub async fn admin(&self) -> (String, String) {
+        let (cookie, csrf) = login(&self.app).await;
+        self.state.mark_confirmed(&csrf);
+        (cookie, csrf)
+    }
 }
 
 /// Fresh store with one admin; `setup` can add projects/snapshots before the server starts.
@@ -49,8 +72,13 @@ fn env_build(setup: impl FnOnce(&mut Repo), admin_owns_all: bool) -> Env {
             }
         }
     }
-    let app = router(AppState::new(&dd, ServeOptions::default()).unwrap());
-    Env { _dir: dir, dd, app }
+    let state = AppState::new(&dd, ServeOptions::default()).unwrap();
+    Env {
+        _dir: dir,
+        dd,
+        app: router(state.clone()),
+        state,
+    }
 }
 
 pub fn env() -> Env {
@@ -1130,7 +1158,7 @@ async fn audio_waveform_and_proxy_end_to_end() {
         ("stems/tone.wav", std::fs::read(&wav).unwrap()),
         ("loop.mp3", b"not really mp3".to_vec()),
     ]);
-    let (tok, csrf) = login(&e.app).await;
+    let (tok, csrf) = e.admin().await;
     // Waveforms and playback copies start switched off; this test is about making them.
     let on = post(
         &e.app,

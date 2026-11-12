@@ -58,7 +58,7 @@ pub(super) async fn world() -> World {
             }
         }
     });
-    let admin = login(&e.app).await;
+    let admin = e.admin().await;
     let secret_snapshot = get(&e.app, "/api/projects/secret/log", &admin.0)
         .await
         .json()["snapshots"][0]["id"]
@@ -546,7 +546,7 @@ async fn admins_see_only_projects_they_are_members_of() {
         r.set_member_by_id(r.project_id("olgas").unwrap(), olga, Access::Owner)
             .unwrap();
     });
-    let (tok, _) = login(&e.app).await;
+    let (tok, _) = e.admin().await;
 
     let list = get(&e.app, "/api/projects", &tok).await.json();
     let names: Vec<_> = list["projects"]

@@ -9,7 +9,7 @@ use crate::repo::Role;
 use axum::extract::{Extension, Request, State};
 use axum::http::{header, HeaderMap, Method};
 use axum::middleware::Next;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -229,14 +229,22 @@ impl RateLimiter {
 }
 
 /// Resolves the caller's IP from the connection, not from forwarded headers, which a client
-/// could forge to dodge the limiter. Only with `trust_proxy` (we sit behind our own reverse
-/// proxy) is the last `X-Forwarded-For` entry used: the one the proxy itself appended.
+/// could forge to dodge the limiter. With `client_ip_header` configured, a connection from this
+/// computer (where the proxy runs) is believed about the visitor's address. Only with
+/// `trust_proxy` (we sit behind our own reverse proxy) is the last `X-Forwarded-For` entry used:
+/// the one the proxy itself appended.
 pub async fn client_ip(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
-    let peer = req
+    let peer_ip = req
         .extensions()
         .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-        .map(|c| c.0.ip().to_string());
-    let ip = if state.0.opts.trust_proxy {
+        .map(|c| c.0.ip());
+    let peer = peer_ip.map(|ip| ip.to_string());
+    let from_header = state
+        .exposure()
+        .client_ip(req.headers(), peer_ip.is_some_and(|ip| ip.is_loopback()));
+    let ip = if let Some(visitor) = from_header {
+        Some(visitor.to_string())
+    } else if state.0.opts.trust_proxy {
         forwarded_ip(req.headers()).or(peer)
     } else {
         peer
@@ -386,6 +394,43 @@ pub async fn require_host_admin(
             axum::http::StatusCode::FORBIDDEN,
             "this computer's folders can only be managed from a browser on this computer",
         ));
+    }
+    Ok(next.run(req).await)
+}
+
+/// What a change to this computer answers when the browser has not confirmed with a passkey yet.
+/// The page runs the check (`/api/webauthn/confirm/*`) and sends the change again.
+pub const NEEDS_PASSKEY: &str = "passkey";
+
+/// For changes to this computer: its storage and previews, the nodes it trusts, its accounts and
+/// its linked folders. Reads pass through to the handler's own checks. A change needs an admin at
+/// a browser on this computer who confirmed with a `localhost` passkey in the last
+/// `CONFIRMATION_TTL`. Header checks alone cannot rule out a proxy on this machine that disguises
+/// a remote browser as a local one; a passkey made for `localhost` can only be used by a browser
+/// that really is at `localhost`. The command line, which needs the data folder itself, is the
+/// way in when no passkey is at hand.
+pub async fn require_machine_admin(
+    State(state): State<AppState>,
+    Extension(session): Extension<Session>,
+    req: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    if matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS) {
+        return Ok(next.run(req).await);
+    }
+    super::accounts::require_admin_browser(&session)?;
+    if !super::locality::is_local(req.extensions().get(), req.headers()) {
+        return Err(ApiError::new(
+            axum::http::StatusCode::FORBIDDEN,
+            "this computer's settings can only be changed from a browser on it",
+        ));
+    }
+    if !state.is_confirmed(&session.csrf) {
+        let body = serde_json::json!({
+            "error": "confirm with a passkey on this computer first",
+            "needs": NEEDS_PASSKEY,
+        });
+        return Ok((axum::http::StatusCode::FORBIDDEN, axum::Json(body)).into_response());
     }
     Ok(next.run(req).await)
 }

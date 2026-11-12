@@ -86,6 +86,18 @@ pub struct StoreConfig {
     /// config says nothing gets the same.
     #[serde(default = "heavy_kinds")]
     pub previews_off: Vec<String>,
+    /// The public addresses this node answers at, e.g. `https://node.sndbyte.link`, whatever sits
+    /// in front of it (Cloudflare Tunnel, Caddy, `tailscale serve`). Each must be HTTPS. When any
+    /// is listed, a request naming another host is refused (loopback, bare IP addresses and
+    /// `.local` names still work), and a request for a listed address that did not arrive over
+    /// HTTPS is sent there. Empty: any host name is answered, as before.
+    #[serde(default)]
+    pub public_urls: Vec<String>,
+    /// The header the proxy in front writes each visitor's address into, e.g. `cf-connecting-ip`
+    /// (Cloudflare), so login limits apply per visitor instead of to everyone at once. Trusted
+    /// only on connections from this computer, where the proxy runs.
+    #[serde(default)]
+    pub client_ip_header: Option<String>,
 }
 
 fn yes() -> bool {
@@ -119,6 +131,8 @@ impl Default for StoreConfig {
             storage_limit_bytes: None,
             previews_enabled: true,
             previews_off: heavy_kinds(),
+            public_urls: Vec::new(),
+            client_ip_header: None,
         }
     }
 }

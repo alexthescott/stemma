@@ -3,6 +3,7 @@
 //! ceremonies live in memory (`Ceremonies`) keyed by an opaque, single-use state id.
 
 use super::error::{ApiError, ApiResult};
+use super::locality::Here;
 use super::session::{self, ClientIp, Session};
 use super::{issue_session, AppState};
 use crate::model::to_hex as hex;
@@ -37,6 +38,16 @@ pub(super) fn build_webauthn(
             vec![format!("http://localhost:{localhost_port}")],
         )
     };
+    relying_party(&rp_id, &origins)
+}
+
+/// The relying party for a browser on this computer, at `http://localhost:<port>`. Passkeys made
+/// for it work nowhere else, which is what lets them confirm changes to this computer.
+pub(super) fn build_local_webauthn(localhost_port: u16) -> Result<Webauthn, String> {
+    relying_party("localhost", &[format!("http://localhost:{localhost_port}")])
+}
+
+fn relying_party(rp_id: &str, origins: &[String]) -> Result<Webauthn, String> {
     let urls: Vec<Url> = origins
         .iter()
         .map(|o| Url::parse(o).map_err(|e| format!("bad passkey origin {o:?}: {e}")))
@@ -44,7 +55,7 @@ pub(super) fn build_webauthn(
     let first = urls
         .first()
         .ok_or("at least one passkey origin is required")?;
-    let mut builder = WebauthnBuilder::new(&rp_id, first).map_err(|e| {
+    let mut builder = WebauthnBuilder::new(rp_id, first).map_err(|e| {
         format!("passkey config: rp_id {rp_id:?} is not a parent of origin {first}: {e}")
     })?;
     for extra in &urls[1..] {
@@ -65,6 +76,11 @@ enum Ceremony {
     },
     Login {
         state: DiscoverableAuthentication,
+    },
+    /// An admin at this computer proving it is them before changing its settings.
+    Confirm {
+        user_id: i64,
+        state: PasskeyAuthentication,
     },
 }
 
@@ -136,12 +152,17 @@ fn log_webauthn(context: &str, e: &WebauthnError) {
 
 // ---- public: is the button worth showing, and usernameless login ----
 
-pub(super) async fn available(State(state): State<AppState>, headers: HeaderMap) -> Json<Value> {
-    Json(json!({ "enabled": state.passkey_host_allowed(&headers) }))
+pub(super) async fn available(
+    State(state): State<AppState>,
+    Here(here): Here,
+    headers: HeaderMap,
+) -> Json<Value> {
+    Json(json!({ "enabled": state.passkey_host_allowed(&headers, here) }))
 }
 
 pub(super) async fn login_start(
     State(state): State<AppState>,
+    Here(here): Here,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     if !session::origin_matches_host(&headers) {
@@ -151,7 +172,7 @@ pub(super) async fn login_start(
         ));
     }
     let (rcr, ceremony) = state
-        .webauthn()
+        .webauthn_for(here)
         .start_discoverable_authentication()
         .map_err(|e| {
             log_webauthn("login/start", &e);
@@ -172,6 +193,7 @@ pub(super) struct LoginFinish {
 pub(super) async fn login_finish(
     State(state): State<AppState>,
     Extension(ip): Extension<ClientIp>,
+    Here(here): Here,
     headers: HeaderMap,
     Json(body): Json<LoginFinish>,
 ) -> ApiResult<Response> {
@@ -200,7 +222,7 @@ pub(super) async fn login_finish(
         ));
     };
 
-    let wa = state.webauthn().clone();
+    let wa = state.webauthn_for(here).clone();
     let cred = body.credential;
     // Which user (handle) and which of their credentials the authenticator asserts.
     let (handle, cred_id) = wa
@@ -263,6 +285,7 @@ pub(super) struct RegisterStart {
 pub(super) async fn register_start(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
+    Here(here): Here,
     Json(body): Json<RegisterStart>,
 ) -> ApiResult<Json<Value>> {
     if s.token_id.is_some() {
@@ -311,7 +334,7 @@ pub(super) async fn register_start(
         .collect();
 
     let (ccr, ceremony) = state
-        .webauthn()
+        .webauthn_for(here)
         .start_passkey_registration(handle, &s.name, &s.name, Some(exclude))
         .map_err(|e| {
             log_webauthn("register/start", &e);
@@ -334,6 +357,7 @@ pub(super) struct RegisterFinish {
 pub(super) async fn register_finish(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
+    Here(here): Here,
     Json(body): Json<RegisterFinish>,
 ) -> ApiResult<Json<Value>> {
     if s.token_id.is_some() {
@@ -357,7 +381,7 @@ pub(super) async fn register_finish(
     }
 
     let passkey = state
-        .webauthn()
+        .webauthn_for(here)
         .finish_passkey_registration(&body.credential, &ceremony)
         .map_err(|e| {
             log_webauthn("register/finish", &e);
@@ -401,4 +425,122 @@ pub(super) async fn delete_credential(
         return Err(ApiError::not_found("passkey"));
     }
     Ok(Json(json!({ "ok": true })))
+}
+
+// ---- confirming a change to this computer ----
+
+/// Only an admin, signed in at a browser on this computer, confirms changes to it.
+fn confirm_allowed(s: &Session, here: bool) -> ApiResult<()> {
+    super::accounts::require_admin_browser(s)?;
+    if !here {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "this computer's settings can only be changed from a browser on it",
+        ));
+    }
+    Ok(())
+}
+
+/// Starts a passkey check with the `localhost` relying party. Passkeys the admin made anywhere
+/// else are offered too, but the browser and the signature check only accept one made here.
+pub(super) async fn confirm_start(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+    Here(here): Here,
+) -> ApiResult<Json<Value>> {
+    confirm_allowed(&s, here)?;
+    let user_id = s.user_id;
+    let stored = state
+        .with_repo(move |r| r.stored_passkeys_for_user(user_id))
+        .await?;
+    let passkeys: Vec<Passkey> = stored
+        .iter()
+        .filter_map(|s| serde_json::from_str(&s.passkey_json).ok())
+        .collect();
+    if passkeys.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "add a passkey on this computer first (settings, then passkeys)",
+        ));
+    }
+    let (rcr, ceremony) = state
+        .local_webauthn()
+        .start_passkey_authentication(&passkeys)
+        .map_err(|e| {
+            log_webauthn("confirm/start", &e);
+            ApiError::internal("passkey start failed")
+        })?;
+    let state_id = state.ceremonies().insert(Ceremony::Confirm {
+        user_id,
+        state: ceremony,
+    });
+    Ok(Json(json!({ "state_id": state_id, "options": rcr })))
+}
+
+#[derive(Deserialize)]
+pub(super) struct ConfirmFinish {
+    state_id: String,
+    credential: PublicKeyCredential,
+}
+
+/// Checks the passkey and, if it is one made on this computer, lets this browser session change
+/// this computer's settings for `CONFIRMATION_TTL`.
+pub(super) async fn confirm_finish(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+    Here(here): Here,
+    Json(body): Json<ConfirmFinish>,
+) -> ApiResult<Json<Value>> {
+    confirm_allowed(&s, here)?;
+    let key = format!("confirm:{}", s.user_id);
+    if let Err(wait) = state.limiter().check(&key, Instant::now()) {
+        return Err(ApiError::too_many(
+            format!("too many passkey attempts; try again in {wait}s"),
+            wait,
+        ));
+    }
+    let Some(Ceremony::Confirm {
+        user_id,
+        state: ceremony,
+    }) = state.ceremonies().take(&body.state_id)
+    else {
+        return Err(ApiError::bad_request(
+            "no such passkey check (it may have expired); try again",
+        ));
+    };
+    if user_id != s.user_id {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "wrong account"));
+    }
+    let auth = state
+        .local_webauthn()
+        .finish_passkey_authentication(&body.credential, &ceremony)
+        .map_err(|e| {
+            log_webauthn("confirm/finish", &e);
+            state.limiter().record_failure(&key, Instant::now());
+            ApiError::new(StatusCode::FORBIDDEN, "that passkey was not accepted")
+        })?;
+    let cred_hex = hex(auth.cred_id());
+    let stored = state
+        .with_repo(move |r| r.stored_passkeys_for_user(user_id))
+        .await?;
+    if let Some(found) = stored.into_iter().find(|p| p.cred_id == cred_hex) {
+        let mut passkey: Passkey =
+            serde_json::from_str(&found.passkey_json).map_err(ApiError::internal)?;
+        if passkey.update_credential(&auth) == Some(true) {
+            let updated = serde_json::to_string(&passkey).map_err(ApiError::internal)?;
+            state
+                .with_repo(move |r| r.update_credential(&cred_hex, &updated))
+                .await?;
+        } else {
+            state
+                .with_repo(move |r| r.touch_credential(&cred_hex))
+                .await?;
+        }
+    }
+    state.limiter().reset(&key);
+    state.mark_confirmed(&s.csrf);
+    Ok(Json(json!({
+        "ok": true,
+        "seconds": super::state::CONFIRMATION_TTL.as_secs(),
+    })))
 }

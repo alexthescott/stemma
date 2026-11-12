@@ -11,7 +11,13 @@
 //!
 //! "Local" fails closed: the connection must come from loopback, the `Host` must name loopback
 //! (a `tailscale serve` or other proxy on the same machine passes on its own public name, and a
-//! DNS-rebinding page has its own name too), and no proxy header may be present.
+//! DNS-rebinding page has its own name too), no proxy header may be present, and a browser
+//! `Origin`, when sent, must name loopback too.
+//!
+//! No header check can catch a proxy on the same machine that is set up to rewrite `Host` to
+//! `localhost` and strip everything it adds. That is why changes to this computer also need a
+//! fresh passkey made for `localhost` (`session::require_machine_admin`): a browser elsewhere
+//! cannot produce one, whatever a proxy does to its requests.
 
 use axum::extract::ConnectInfo;
 use axum::http::{header, HeaderMap};
@@ -21,13 +27,36 @@ use std::net::SocketAddr;
 /// The host names a browser on this computer reaches loopback by.
 const LOOPBACK_NAMES: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
 
-/// Headers a reverse proxy adds. Any of them means the browser is somewhere else.
-const PROXY_HEADERS: [&str; 4] = [
+/// Headers reverse proxies and tunnels add: the generic ones, then Caddy and nginx, Cloudflare,
+/// Akamai/Fastly and Fly. Any of them means the browser is somewhere else. Tailscale's own
+/// headers are matched by prefix in `proxied`.
+pub(super) const PROXY_HEADERS: [&str; 14] = [
+    "forwarded",
+    "via",
     "x-forwarded-for",
     "x-forwarded-host",
-    "forwarded",
+    "x-forwarded-proto",
+    "x-forwarded-port",
     "x-real-ip",
+    "x-original-forwarded-for",
+    "cf-connecting-ip",
+    "cf-ray",
+    "cf-visitor",
+    "cdn-loop",
+    "true-client-ip",
+    "fly-client-ip",
 ];
+
+/// `name` is a loopback name, with a numeric port or none.
+fn names_loopback(name: &str) -> bool {
+    LOOPBACK_NAMES.iter().any(|n| {
+        name == *n
+            || name
+                .strip_prefix(n)
+                .and_then(|rest| rest.strip_prefix(':'))
+                .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
 
 fn host_header(headers: &HeaderMap) -> &str {
     headers
@@ -44,14 +73,7 @@ pub fn host_is_loopback_on(headers: &HeaderMap, port: u16) -> bool {
 
 /// The `Host` names loopback, with any port or none.
 fn host_is_loopback(headers: &HeaderMap) -> bool {
-    let host = host_header(headers);
-    LOOPBACK_NAMES.iter().any(|n| {
-        host == *n
-            || host
-                .strip_prefix(n)
-                .and_then(|rest| rest.strip_prefix(':'))
-                .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-    })
+    names_loopback(host_header(headers))
 }
 
 fn proxied(headers: &HeaderMap) -> bool {
@@ -59,9 +81,42 @@ fn proxied(headers: &HeaderMap) -> bool {
         || headers.keys().any(|k| k.as_str().starts_with("tailscale-"))
 }
 
+/// A browser's `Origin`, when it sends one, names loopback. A browser elsewhere keeps its own
+/// origin even when a proxy rewrites `Host`; `null` (sandboxed or opaque pages) is not local.
+fn origin_is_loopback(headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN) else {
+        return true;
+    };
+    origin
+        .to_str()
+        .ok()
+        .and_then(|o| {
+            o.strip_prefix("http://")
+                .or_else(|| o.strip_prefix("https://"))
+        })
+        .is_some_and(names_loopback)
+}
+
 /// True only for a browser on this computer talking to this server directly.
 pub fn is_local(peer: Option<&ConnectInfo<SocketAddr>>, headers: &HeaderMap) -> bool {
-    peer.is_some_and(|p| p.0.ip().is_loopback()) && host_is_loopback(headers) && !proxied(headers)
+    peer.is_some_and(|p| p.0.ip().is_loopback())
+        && host_is_loopback(headers)
+        && !proxied(headers)
+        && origin_is_loopback(headers)
+}
+
+/// Extracts whether the request comes from a browser on this computer (`is_local`).
+pub struct Here(pub bool);
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Here {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(Here(is_local(parts.extensions.get(), &parts.headers)))
+    }
 }
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,6 +191,47 @@ mod tests {
             let hs = headers(&[("host", "localhost:9000"), (h, "203.0.113.5")]);
             assert!(!is_local(Some(&peer(LO)), &hs), "{h}");
         }
+    }
+
+    #[test]
+    fn a_tunnel_or_proxy_on_the_same_computer_is_remote() {
+        // cloudflared and Caddy connect over loopback but pass on the public host name...
+        let tunnel = headers(&[
+            ("host", "node.sndbyte.link"),
+            ("cf-connecting-ip", "198.51.100.4"),
+        ]);
+        assert!(!is_local(Some(&peer(LO)), &tunnel));
+        // ...and even when told to send `Host: localhost`, their own headers give them away.
+        for h in [
+            "cf-ray",
+            "cdn-loop",
+            "x-forwarded-proto",
+            "via",
+            "true-client-ip",
+        ] {
+            let hs = headers(&[("host", "localhost:9000"), (h, "x")]);
+            assert!(!is_local(Some(&peer(LO)), &hs), "{h}");
+        }
+    }
+
+    #[test]
+    fn a_browser_elsewhere_keeps_its_origin_through_a_disguising_proxy() {
+        // A proxy that rewrites Host and strips its own headers still passes on the browser's
+        // Origin, which names the public address.
+        for origin in [
+            "https://node.sndbyte.link",
+            "null",
+            "http://localhost.evil.example",
+            "http://localhost:9x",
+        ] {
+            let hs = headers(&[("host", "localhost:9000"), ("origin", origin)]);
+            assert!(!is_local(Some(&peer(LO)), &hs), "{origin}");
+        }
+        let own = headers(&[
+            ("host", "localhost:9000"),
+            ("origin", "http://localhost:9000"),
+        ]);
+        assert!(is_local(Some(&peer(LO)), &own));
     }
 
     #[test]
