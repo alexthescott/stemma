@@ -108,6 +108,20 @@ export async function registerPasskey(label: string | undefined, password: strin
   });
 }
 
+/** Proves the admin at this computer is who they say before a change to its settings. Only a
+ * passkey made at `http://localhost` works, so the page must be open at that address. */
+export async function confirmWithPasskey() {
+  const start = await post('/api/webauthn/confirm/start');
+  let cred;
+  try {
+    cred = await navigator.credentials.get({ publicKey: toRequestOptions(start.options.publicKey) });
+  } catch (err) { guardCeremony(err); }
+  return post('/api/webauthn/confirm/finish', {
+    state_id: start.state_id,
+    credential: assertionToJSON(cred as AssertionCredential),
+  });
+}
+
 /** Usernameless login. Returns the same `{ user, role, csrf }` shape as a password login. */
 export async function loginWithPasskey() {
   const start = await post('/api/webauthn/login/start');

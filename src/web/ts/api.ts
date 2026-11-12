@@ -12,7 +12,12 @@ export class ApiError extends Error {
 export function setCsrf(token: string | null | undefined) { csrf = token || ''; }
 export function setUnauthorizedHandler(fn: () => void) { onUnauthorized = fn; }
 
-async function request<T = any>(method: string, url: string, body?: unknown): Promise<T> {
+// Changes to this computer's settings answer 403 `{ needs: 'passkey' }` until the admin confirms
+// with a passkey made on this computer (see webauthn.ts). The page asks once and sends it again.
+let confirmPasskey: (() => Promise<unknown>) | null = null;
+export function setPasskeyConfirmer(fn: () => Promise<unknown>) { confirmPasskey = fn; }
+
+async function request<T = any>(method: string, url: string, body?: unknown, retried = false): Promise<T> {
   const opts: RequestInit & { headers: Record<string, string> } = { method, headers: {}, credentials: 'same-origin' };
   if (body !== undefined) {
     opts.headers['content-type'] = 'application/json';
@@ -36,7 +41,12 @@ async function request<T = any>(method: string, url: string, body?: unknown): Pr
   }
   if (!res.ok) {
     let msg = res.statusText;
-    try { msg = (await res.json()).error || msg; } catch { /* not json */ }
+    let needs = '';
+    try { const b = await res.json(); msg = b.error || msg; needs = b.needs || ''; } catch { /* not json */ }
+    if (res.status === 403 && needs === 'passkey' && confirmPasskey && !retried) {
+      await confirmPasskey();
+      return request<T>(method, url, body, true);
+    }
     throw new ApiError(res.status, msg);
   }
   return res.json();

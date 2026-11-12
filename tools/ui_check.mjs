@@ -142,7 +142,9 @@ async function main() {
 
   const nodeA = serve(A, A_PORT); serve(B, B_PORT);
   await Promise.all([waitHttp(`http://127.0.0.1:${A_PORT}/healthz`), waitHttp(`http://127.0.0.1:${B_PORT}/healthz`)]);
-  const aUrl = `http://127.0.0.1:${A_PORT}`, bUrl = `http://127.0.0.1:${B_PORT}`;
+  // The mini is opened at `localhost`, the one address a passkey for this computer works at (changes
+  // to its settings need one); the laptop by IP, like a node somewhere else.
+  const aUrl = `http://localhost:${A_PORT}`, bUrl = `http://127.0.0.1:${B_PORT}`;
 
   // The laptop links to the mini the usual way (invite code made in the browser below), and the mini
   // links to the laptop from the browser so its Nodes page has something to show.
@@ -171,6 +173,23 @@ async function main() {
   await page.eval(`(() => { document.querySelector('input[name=name]').value = 'admin'; document.querySelector('input[name=password]').value = ${JSON.stringify(PASSWORD)}; document.querySelector('form').requestSubmit(); })()`);
   await page.waitFor("document.querySelector('.topbar')", 'top bar after login');
   await page.theme('dark'); // screenshots are dark; the light theme is still checked further down
+
+  // ---------- changes to this computer need a passkey ----------
+  // A virtual authenticator stands in for Touch ID: it answers every prompt as a verified user.
+  await page.send('WebAuthn.enable', { enableUI: false });
+  const { authenticatorId } = await page.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+  const limitPost = (gb) => `fetch('/api/me').then((r) => r.json()).then((m) => fetch('/api/storage/limit', { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': m.csrf }, body: JSON.stringify({ limit_bytes: ${gb} * 1e9 }) })).then(async (r) => ({ status: r.status, body: await r.json() }))`;
+  const before = await page.eval(limitPost(500));
+  check(before.status === 403 && before.body.needs === 'passkey', 'a change to this computer is refused until the admin confirms with a passkey');
+  // The page's own modules, at the versioned address it loaded them from (one instance each).
+  const mod = (file) => `import(document.querySelector('script[type=module]').src.replace(/app\\.js$/, '${file}'))`;
+  await page.eval(`${mod('webauthn.js')}.then((m) => m.registerPasskey('ui check', ${JSON.stringify(PASSWORD)}))`);
+  const keys = await page.send('WebAuthn.getCredentials', { authenticatorId });
+  check(keys.credentials.length === 1, 'a passkey for this computer is made at http://localhost');
+  // The page's own request helper asks for the passkey and sends the change again by itself.
+  await page.eval(`${mod('api.js')}.then((m) => m.post('/api/storage/limit', { limit_bytes: 500e9 }))`);
+  const after = await page.eval(limitPost(500));
+  check(after.status === 200, 'after the passkey prompt the page’s changes go through');
   await page.go('#/');
   await page.waitFor("document.querySelector('.project-list')", 'the project list');
   await sleep(500);

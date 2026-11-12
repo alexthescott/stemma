@@ -6,7 +6,11 @@ export class ApiError extends Error {
 }
 export function setCsrf(token) { csrf = token || ''; }
 export function setUnauthorizedHandler(fn) { onUnauthorized = fn; }
-async function request(method, url, body) {
+// Changes to this computer's settings answer 403 `{ needs: 'passkey' }` until the admin confirms
+// with a passkey made on this computer (see webauthn.ts). The page asks once and sends it again.
+let confirmPasskey = null;
+export function setPasskeyConfirmer(fn) { confirmPasskey = fn; }
+async function request(method, url, body, retried = false) {
     const opts = { method, headers: {}, credentials: 'same-origin' };
     if (body !== undefined) {
         opts.headers['content-type'] = 'application/json';
@@ -31,10 +35,17 @@ async function request(method, url, body) {
     }
     if (!res.ok) {
         let msg = res.statusText;
+        let needs = '';
         try {
-            msg = (await res.json()).error || msg;
+            const b = await res.json();
+            msg = b.error || msg;
+            needs = b.needs || '';
         }
         catch { /* not json */ }
+        if (res.status === 403 && needs === 'passkey' && confirmPasskey && !retried) {
+            await confirmPasskey();
+            return request(method, url, body, true);
+        }
         throw new ApiError(res.status, msg);
     }
     return res.json();

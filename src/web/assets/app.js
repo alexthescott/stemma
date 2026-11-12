@@ -1,6 +1,7 @@
 // Entry point: hash router, session bootstrap, status banner.
 import { h, logoMark } from './dom.js';
-import { get, post, restoreSession, setUnauthorizedHandler, ApiError, forgetSeen } from './api.js';
+import { get, post, restoreSession, setUnauthorizedHandler, setPasskeyConfirmer, ApiError, forgetSeen } from './api.js';
+import { confirmWithPasskey, PasskeyCancelled } from './webauthn.js';
 import { loginView, projectsView } from './views.js';
 import { projectView } from './project.js';
 import { stopWatching } from './waveprefetch.js';
@@ -259,6 +260,20 @@ async function startOfflineSupport() {
 void startOfflineSupport();
 installGlobalDrop();
 setUnauthorizedHandler(() => { signOut(); location.hash = '#/login'; });
+// Changes to this computer's settings need a passkey made here (only `localhost` can use one).
+setPasskeyConfirmer(async () => {
+    if (location.hostname !== 'localhost') {
+        throw new ApiError(403, `open http://localhost:${location.port || '80'} on this computer to change its settings`);
+    }
+    try {
+        await confirmWithPasskey();
+    }
+    catch (err) {
+        if (err instanceof PasskeyCancelled)
+            throw new ApiError(403, 'this change needs your passkey for this computer');
+        throw err;
+    }
+});
 mountDock();
 refreshPrefsOnReturn();
 window.addEventListener('hashchange', render);
