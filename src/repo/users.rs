@@ -251,10 +251,36 @@ impl Repo {
         Ok(())
     }
 
+    /// Names of the projects (archived ones too) where this user is an owner and nobody else is.
+    fn projects_only_owned_by(&self, user: i64) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT p.name FROM projects p
+             JOIN project_members m ON m.project_id = p.id AND m.user_id = ?1 AND m.role = 'owner'
+             WHERE NOT EXISTS (SELECT 1 FROM project_members o
+                               WHERE o.project_id = p.id AND o.role = 'owner' AND o.user_id != ?1)
+             ORDER BY p.name",
+        )?;
+        let names = stmt
+            .query_map([user], |r| r.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(names)
+    }
+
     pub fn remove_user(&mut self, name: &str) -> Result<()> {
         let user = self.require_user(name)?;
         if user.role == Role::Admin && self.admin_count_excluding(user.id)? == 0 {
             return Err(RepoError::Invalid("can't remove the last admin".into()));
+        }
+        let orphaned = self.projects_only_owned_by(user.id)?;
+        if !orphaned.is_empty() {
+            return Err(RepoError::Invalid(format!(
+                "{name} is the only owner of {}. Make someone else an owner first (or delete the project).",
+                orphaned
+                    .iter()
+                    .map(|p| format!("{p:?}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
         }
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM sessions WHERE user_id = ?1", [user.id])?;

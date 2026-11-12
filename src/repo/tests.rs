@@ -1065,6 +1065,34 @@ fn removing_a_user_drops_their_memberships() {
     assert_eq!(r.access(p, vera, Role::Member).unwrap(), Access::None);
 }
 
+#[test]
+fn a_sole_owner_cannot_be_removed_until_someone_else_owns_the_project() {
+    let (_d, mut r) = repo();
+    r.create_user("boss", "$argon2id$x").unwrap();
+    member(&mut r, "vera");
+    member(&mut r, "sam");
+    let p = r.create_project("album").unwrap();
+    r.set_member(p, "vera", Access::Owner).unwrap();
+    r.set_member(p, "sam", Access::Editor).unwrap();
+    // Editors never block anyone's removal.
+    let kim = member(&mut r, "kim");
+    r.set_member(p, "kim", Access::Editor).unwrap();
+    r.remove_user("kim").unwrap();
+    assert_eq!(r.access(p, kim, Role::Member).unwrap(), Access::None);
+    let err = r.remove_user("vera").unwrap_err().to_string();
+    assert!(err.contains("album"), "names the project: {err}");
+    assert!(
+        r.user_by_name("vera").unwrap().is_some(),
+        "nothing was removed"
+    );
+    assert_eq!(r.members(p).unwrap().len(), 2, "memberships untouched");
+    // A second owner unblocks it.
+    r.set_member(p, "sam", Access::Owner).unwrap();
+    r.remove_user("vera").unwrap();
+    // Now sam is the only owner, so sam is protected in turn.
+    r.remove_user("sam").unwrap_err();
+}
+
 // ---- M14: merging lines ----
 
 fn put(r: &mut Repo, p: ProjectId, line: &str, files: &[(&str, &[u8])], msg: &str) -> Hash {
