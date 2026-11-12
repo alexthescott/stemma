@@ -15,8 +15,23 @@ use std::time::{Duration, Instant};
 
 pub const COOKIE_NAME: &str = "stemma_session";
 pub const SESSION_TTL_SECS: u64 = 30 * 24 * 3600;
+/// Failures in a row (within `FAILURE_WINDOW`) before the limiter starts making callers wait.
 const MAX_FAILURES: usize = 5;
 const FAILURE_WINDOW: Duration = Duration::from_secs(300);
+/// Past `MAX_FAILURES`, the wait since the last failure starts here and doubles with each more.
+const BASE_DELAY: Duration = Duration::from_secs(5);
+/// ...and never grows past this, so anyone who keeps a known name busy only ever costs its
+/// owner about a minute, not the full window.
+const MAX_DELAY: Duration = Duration::from_secs(60);
+
+/// How long after its last failure a key that has failed `failures` times must be left alone.
+fn required_delay(failures: usize) -> Duration {
+    if failures < MAX_FAILURES {
+        return Duration::ZERO;
+    }
+    let doublings = (failures - MAX_FAILURES).min(16) as u32;
+    BASE_DELAY.saturating_mul(1 << doublings).min(MAX_DELAY)
+}
 
 #[derive(Clone, Debug)]
 pub struct Session {
@@ -140,10 +155,12 @@ impl RateLimiter {
             return Ok(());
         };
         list.retain(|t| now.duration_since(*t) < FAILURE_WINDOW);
-        if list.len() >= MAX_FAILURES {
-            let oldest = list[0];
-            let wait = FAILURE_WINDOW.saturating_sub(now.duration_since(oldest));
-            return Err(wait.as_secs().max(1));
+        if let Some(last) = list.last() {
+            let delay = required_delay(list.len());
+            let waited = now.duration_since(*last);
+            if waited < delay {
+                return Err((delay - waited).as_secs_f64().ceil().max(1.0) as u64);
+            }
         }
         if list.is_empty() {
             self.failures.remove(key);
@@ -491,7 +508,7 @@ mod tests {
     }
 
     #[test]
-    fn rate_limiter_locks_after_five_failures_and_resets() {
+    fn rate_limiter_makes_callers_wait_after_five_failures_and_resets() {
         let mut l = RateLimiter::default();
         let t = Instant::now();
         for _ in 0..5 {
@@ -499,7 +516,7 @@ mod tests {
             l.record_failure("ip", t);
         }
         let wait = l.check("ip", t).unwrap_err();
-        assert!(wait > 0 && wait <= 300);
+        assert_eq!(wait, 5, "the first wait is short");
         assert!(l.check("other", t).is_ok());
         assert!(
             l.check("ip", t + FAILURE_WINDOW + Duration::from_secs(1))
@@ -514,6 +531,30 @@ mod tests {
 #[cfg(test)]
 mod limiter_tests {
     use super::*;
+
+    #[test]
+    fn the_wait_grows_with_each_failure_but_is_capped_and_never_a_hard_lock() {
+        let secs = |n| required_delay(n).as_secs();
+        assert_eq!(secs(4), 0);
+        assert_eq!([secs(5), secs(6), secs(7), secs(8)], [5, 10, 20, 40]);
+        assert_eq!([secs(9), secs(10), secs(1000)], [60, 60, 60]);
+
+        // A name that keeps being guessed at is usable again a minute after the last guess,
+        // although every one of those failures is still inside the window.
+        let mut l = RateLimiter::default();
+        let t = Instant::now();
+        for _ in 0..12 {
+            l.record_failure("user:ann", t);
+        }
+        assert_eq!(l.check("user:ann", t).unwrap_err(), 60);
+        assert_eq!(
+            l.check("user:ann", t + Duration::from_secs(45))
+                .unwrap_err(),
+            15
+        );
+        assert!(l.check("user:ann", t + Duration::from_secs(60)).is_ok());
+        assert!(l.failures["user:ann"].len() == 12, "still remembered");
+    }
 
     #[test]
     fn the_limiter_forgets_old_keys_instead_of_growing_forever() {
