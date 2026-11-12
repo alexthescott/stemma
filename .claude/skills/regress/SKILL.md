@@ -5,7 +5,7 @@ description: Run the Stemma regression battery (fmt, clippy, cargo tests, JS syn
 
 # Regression battery
 
-Run `tools/regress.sh` (quick) or `tools/regress.sh --full` (adds the headless-browser UI check; use when any `src/web/` or `src/server/` file changed). `--slow` adds the `#[ignore]`d tests; use it before a PR.
+Run `tools/regress.sh` (quick) or `tools/regress.sh --full` (adds the headless-browser UI check and the exposure probe, `/exposure-check`; use when any `src/web/` or `src/server/` file changed). `--slow` adds the `#[ignore]`d tests; use it before a PR.
 
 - It only uses temp dirs and spare ports. Never run it against, or point it at, `/Volumes/Stemma` or port 9000.
 - On failure it prints the last 25 lines of each failing stage. Read the full log path it prints, diagnose, and report the root cause. Fix only if asked or if the failure is clearly from your own change.

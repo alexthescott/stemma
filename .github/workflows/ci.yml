@@ -31,3 +31,9 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --all-targets
+      # Throwaway nodes in each exposure (local, tailnet, public), attacked over real sockets.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: cargo build
+      - run: python tools/exposure_check.py

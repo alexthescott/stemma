@@ -65,7 +65,16 @@ fn with_versioned_assets(html: &str, id: &str) -> String {
     out
 }
 
-pub async fn serve_asset(uri: Uri, headers: HeaderMap) -> Response {
+pub async fn serve_asset(method: axum::http::Method, uri: Uri, headers: HeaderMap) -> Response {
+    // The app and its files are only ever read. TRACE, PUT and the rest get no page back.
+    if method != axum::http::Method::GET && method != axum::http::Method::HEAD {
+        return (
+            StatusCode::METHOD_NOT_ALLOWED,
+            [(header::ALLOW, "GET, HEAD")],
+            "method not allowed",
+        )
+            .into_response();
+    }
     let raw = uri.path().trim_start_matches('/');
     // An address from another build still answers, but only ours may be kept for good.
     let (path, pinned) = match raw.strip_prefix(VERSIONED).and_then(|r| r.split_once('/')) {

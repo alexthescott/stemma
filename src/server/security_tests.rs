@@ -275,6 +275,26 @@ async fn unknown_api_routes_do_not_fall_through_to_the_app_shell() {
 }
 
 #[tokio::test]
+async fn the_app_shell_answers_only_reads() {
+    let e = env();
+    for method in ["TRACE", "PUT", "DELETE", "PATCH", "POST"] {
+        let m = Method::from_bytes(method.as_bytes()).unwrap();
+        for path in ["/", "/projects", "/app.js"] {
+            let r = send(&e.app, m.clone(), path, Req::default()).await;
+            assert_eq!(r.status, StatusCode::METHOD_NOT_ALLOWED, "{method} {path}");
+            assert!(
+                !r.header("content-type").starts_with("text/html"),
+                "{method} {path}"
+            );
+        }
+    }
+    assert_eq!(
+        send(&e.app, Method::HEAD, "/", Req::default()).await.status,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
 async fn errors_do_not_leak_server_paths() {
     let e = env_with(|r| commit_samples(r, "album", &sample_files()));
     let (tok, _) = login(&e.app).await;

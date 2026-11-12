@@ -3,7 +3,8 @@
 # it never touches the live store or port 9000.
 #
 #   tools/regress.sh           quick: fmt, clippy, unit+integration tests, TypeScript, JS syntax
-#   tools/regress.sh --full    quick + headless-browser UI check (tools/ui_check.mjs)
+#   tools/regress.sh --full    quick + headless-browser UI check (tools/ui_check.mjs) and the
+#                              exposure probe (tools/exposure_check.py, throwaway nodes only)
 #   tools/regress.sh --slow    full + the #[ignore]d slow tests (e.g. >4 GiB files)
 #
 # Prints one PASS/FAIL line per stage and a summary; exits non-zero if any stage failed.
@@ -45,6 +46,7 @@ stage "js syntax"      js_syntax
 if [[ "$mode" == "--full" || "$mode" == "--slow" ]]; then
   stage "build (debug)" cargo build
   stage "ui e2e"        node tools/ui_check.mjs
+  stage "exposure"      python3 tools/exposure_check.py
 fi
 [[ "$mode" == "--slow" ]] && stage "slow tests" cargo test --all-targets -- --ignored
 
