@@ -4,7 +4,7 @@ import { get, post, del, ApiError } from './api.js';
 import type { CheckResult, NodeJob, NodesOverview } from './model.js';
 
 export const enc = encodeURIComponent;
-export const message = (err: unknown) => (err instanceof ApiError ? err.message : 'Something went wrong');
+export const message = (err: unknown) => (err instanceof ApiError ? err.message : 'something went wrong');
 
 export const nodeUrls = {
   list: '/api/nodes',
@@ -36,7 +36,7 @@ export async function runJob(peer: string, body: JobRequest, onTick?: (job: Node
     onTick?.(job);
     if (job.state !== 'running') return job;
   }
-  throw new ApiError(0, 'The transfer is taking very long. Check the Nodes page later.');
+  throw new ApiError(0, 'the transfer is taking very long. check the Nodes page later.');
 }
 
 // Sizes the way drives are sold (1 GB = 1,000,000,000 bytes), matching the limit the server enforces.

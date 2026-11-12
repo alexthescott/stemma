@@ -8,7 +8,7 @@ import type { LineCopy, Project } from './model.js';
 export interface PeerBannerOptions { project: string; detail: Project; line: string; lineNames: string[]; me: string; onDone: (line?: string) => void }
 interface PeerSyncStatus { available?: boolean; running?: boolean; error?: string }
 
-const message = (err: unknown) => (err instanceof ApiError ? err.message : 'Something went wrong');
+const message = (err: unknown) => (err instanceof ApiError ? err.message : 'something went wrong');
 
 export const remoteOf = (detail: Project, line: string) => detail.lines.find((l) => l.name === line)?.remote || null;
 
@@ -37,7 +37,7 @@ export function peerBanner({ project, detail, line, lineNames, me, onDone }: Pee
     if (mayMerge) {
       actions.push(h('button', { class: 'button primary', onclick: () => openMergeDialog({ project, into: remote.local!, from: line, lines: lineNames, onDone: () => onDone(remote.local) }) }, label));
     } else {
-      actions.push(h('span', { class: 'muted' }, `Only an owner can change \u201c${remote.local}\u201d. You can fork this line to work on it yourself.`));
+      actions.push(h('span', { class: 'muted' }, `only an owner can change \u201c${remote.local}\u201d. you can fork this line to work on it yourself.`));
     }
   }
   if (remote.state === 'new' && (detail.access === 'owner' || detail.access === 'editor')) {
@@ -80,7 +80,7 @@ export async function syncNowButton(project: string, detail: Project, onDone: ()
     try {
       await post(urls.peerSync(project), {});
       const s = await poll();
-      if (s && s.error) { note.textContent = `Sync failed: ${s.error}`; btn.disabled = false; return; }
+      if (s && s.error) { note.textContent = `sync failed: ${s.error}`; btn.disabled = false; return; }
       onDone();
     } catch (err) { note.textContent = message(err); btn.disabled = false; }
   }

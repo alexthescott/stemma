@@ -39,7 +39,7 @@ export async function settingsView(root: HTMLElement, user: string, role: Role =
   const save = async (change: { accent?: string; theme?: string }, said: string) => {
     say('', false);
     try { paint(await savePrefs(change)); say(`saved \u00b7 ${said}`, false); } catch (err) {
-      say(err instanceof ApiError ? err.message : 'Could not save. Is the server running?', true);
+      say(err instanceof ApiError ? err.message : 'could not save. is the server running?', true);
     }
   };
 
@@ -76,7 +76,7 @@ export async function settingsView(root: HTMLElement, user: string, role: Role =
     h('p', { class: 'tagline' }, 'The one color in the interface: primary buttons, the played part of a waveform, the current version, change marks. Everything else stays ink on paper.'),
     h('div', { class: 'accent-grid', role: 'group', 'aria-label': 'Highlight presets' }, picks.map((p) => p.btn)),
     custom,
-    h('p', { class: 'muted' }, 'Small text uses a darker or lighter shade of your color so it stays readable (4.5:1) in both themes. A color too close to either background is refused, with a note.'),
+    h('p', { class: 'muted' }, 'small text uses a darker or lighter shade of your color so it stays readable (4.5:1) in both themes. a color too close to either background is refused, with a note.'),
   ]);
 
   // ---- theme ----
@@ -86,7 +86,7 @@ export async function settingsView(root: HTMLElement, user: string, role: Role =
   }));
   const theme = windowBox('theme', [
     h('div', { class: 'theme-picks', role: 'group', 'aria-label': 'Theme' }, themeBtns.map((t) => t.btn)),
-    h('p', { class: 'muted' }, 'The ◐ button in the top bar switches between light and dark at any time.'),
+    h('p', { class: 'muted' }, 'the ◐ button in the top bar switches between light and dark at any time.'),
   ]);
 
   // ---- account (moved here from the top bar) ----

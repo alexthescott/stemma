@@ -41,7 +41,7 @@ export function renderViewer(container, { project, ref, entry, folderCover, sibl
     else if (entry.kind === 'pdf')
         showPdf(body, name, fileUrl);
     else
-        body.append(h('div', { class: 'placeholder big' }, icon('other'), h('p', null, 'No preview for this file type.')));
+        body.append(h('div', { class: 'placeholder big' }, icon('other'), h('p', null, 'no preview for this file type.')));
 }
 // The browser's own PDF viewer, framed. Phones often show only the first page in a frame,
 // so there is always a plain link to open it full size.
@@ -56,7 +56,7 @@ async function showImage(body, project, ref, entry, fileUrl, e) {
         body.append(h('img', { class: 'media image', src: fileUrl, alt: entry.path }));
         return;
     }
-    const note = pendingNote('Preparing preview…');
+    const note = pendingNote('preparing preview…');
     const img = h('img', { class: 'media image', alt: entry.path, hidden: true });
     body.append(note, img);
     const { state, res } = await fetchPreview(urls.preview(project, ref, entry.path, 'thumb1024'));
@@ -66,7 +66,7 @@ async function showImage(body, project, ref, entry, fileUrl, e) {
         note.remove();
     }
     else {
-        note.textContent = state === 'failed' ? 'Preview failed. You can still download the file.' : 'No preview available.';
+        note.textContent = state === 'failed' ? 'preview failed. you can still download the file.' : 'no preview available.';
     }
 }
 // Formats browsers play as they are: the server never builds a playback copy for these, so there
@@ -221,9 +221,9 @@ async function showText(body, entry, fileUrl, e) {
         if (view !== pre)
             pre.replaceWith(view);
         if (truncated)
-            body.append(pendingNote(`Showing the first ${fmtBytes(TEXT_PREVIEW_LIMIT)}.`));
+            body.append(pendingNote(`showing the first ${fmtBytes(TEXT_PREVIEW_LIMIT)}.`));
     }
     catch {
-        pre.textContent = 'Could not load this file.';
+        pre.textContent = 'could not load this file.';
     }
 }

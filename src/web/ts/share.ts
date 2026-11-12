@@ -8,7 +8,7 @@ const LEVELS = [
   ['editor', 'Editor', 'Can also upload new versions and create lines.'],
   ['owner', 'Owner', 'Can also share the project with others.'],
 ];
-const message = (err: unknown) => (err instanceof ApiError ? err.message : 'Something went wrong');
+const message = (err: unknown) => (err instanceof ApiError ? err.message : 'something went wrong');
 
 const LEVEL_LABEL: Record<string, string> = { owner: 'Owner', editor: 'Editor', viewer: 'Viewer' };
 
@@ -30,8 +30,8 @@ export async function openAccessDialog(project: string, me: string, { canManage 
     const order = { owner: 0, editor: 1, viewer: 2 };
     const sorted = [...members].sort((a, b) => order[a.access] - order[b.access] || a.user.localeCompare(b.user));
     body.append(
-      h('p', null, `You are ${you === 'owner' ? 'an owner' : you === 'editor' ? 'an editor' : 'a viewer'} of this project.`),
-      h('p', { class: 'muted' }, 'It is private: only the people below can see it, admins included.'),
+      h('p', null, `you are ${you === 'owner' ? 'an owner' : you === 'editor' ? 'an editor' : 'a viewer'} of this project.`),
+      h('p', { class: 'muted' }, 'it is private: only the people below can see it, admins included.'),
       h('ul', { class: 'user-list' }, sorted.map((m) => h('li', { class: 'user-row' },
         h('div', null, h('strong', null, m.user), m.user === me && h('span', { class: 'muted' }, ' (you)'),
           m.pending && h('span', { class: 'badge' }, 'invited')),
@@ -46,7 +46,7 @@ export async function openShareDialog(project: string, me: string) {
   const error = h('p', { class: 'error', role: 'alert' });
   const dialog: HTMLDialogElement = h('dialog', { class: 'wide' }, h('div', { class: 'stack' },
     h('h2', null, `Share ${project}`),
-    h('p', { class: 'muted' }, 'This project is private: only the people listed here can see it, admins included. A project always keeps at least one owner, and its creator stays an owner.'),
+    h('p', { class: 'muted' }, 'this project is private: only the people listed here can see it, admins included. a project always keeps at least one owner, and its creator stays an owner.'),
     body, error,
     h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
   dialog.addEventListener('close', () => dialog.remove());
@@ -65,7 +65,7 @@ export async function openShareDialog(project: string, me: string) {
     clear(body);
 
     const list = h('ul', { class: 'user-list' });
-    if (!members.length) list.append(h('li', { class: 'muted' }, 'Nobody else has access yet.'));
+    if (!members.length) list.append(h('li', { class: 'muted' }, 'nobody else has access yet.'));
     for (const m of members) {
       // The creator always stays an owner: show that, offer nothing to change.
       if (m.creator) {
@@ -104,7 +104,7 @@ export async function openShareDialog(project: string, me: string) {
           } }, 'Share')),
         h('p', { class: 'muted' }, LEVELS.map(([, label, hint]) => `${label}: ${hint}`).join(' '))));
     } else {
-      body.append(h('p', { class: 'muted' }, 'Everyone on this server already has access. Invite more people from the People page.'));
+      body.append(h('p', { class: 'muted' }, 'everyone on this server already has access. invite more people from the people page.'));
     }
   }
   await render();

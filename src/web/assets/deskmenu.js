@@ -34,6 +34,9 @@ export function fileMenuItems(s, act) {
         if (one.origin)
             out.push(menuItem('Download', () => act.download(one.path)));
     }
+    // Only a folder the saved version already has: one made or moved in this session has no zip yet.
+    if (one.isDir && one.state === '')
+        out.push(menuItem('Download as .zip', () => act.download(one.path)));
     if (one.isDir && s.canEdit) {
         out.push(menuItem('New folder inside', () => act.newFolder(one.path)), menuItem('New text file inside', () => act.newTextFile(one.path)), ctx.upload && menuItem('Upload into…', () => ctx.upload(one.path)), menuItem('Paste into', () => act.pasteInto(one.path), { hint: KEYS.paste, disabled: !s.hasClip }));
     }

@@ -66,7 +66,7 @@ export function suggestProjectName(items) {
     // Server rule: no control characters, no leading/trailing spaces.
     // eslint-disable-next-line no-control-regex
     name = name.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
-    return name.slice(0, 120) || 'New project';
+    return name.slice(0, 120) || 'new project';
 }
 let overlay = null;
 let depth = 0;
@@ -134,7 +134,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
     const nameBox = h('label', { hidden: !creating }, 'Project name', nameInput);
     const pickFolder = h('input', { type: 'file', webkitdirectory: true, hidden: true, onchange: (e) => add(collectPicked(e.target.files)) });
     const pickFiles = h('input', { type: 'file', multiple: true, hidden: true, onchange: (e) => add(collectPicked(e.target.files)) });
-    const zone = h('div', { class: 'dropzone' }, h('p', null, h('strong', { class: 'drag-hint' }, 'Drop a folder, files or a .zip here')), h('div', { class: 'row' }, h('button', { type: 'button', class: 'button', onclick: () => pickFolder.click() }, 'choose folder'), h('button', { type: 'button', class: 'button', onclick: () => pickFiles.click() }, 'choose files or .zip')), pickFolder, pickFiles);
+    const zone = h('div', { class: 'dropzone' }, h('p', null, h('strong', { class: 'drag-hint' }, 'drop a folder, files or a .zip here')), h('div', { class: 'row' }, h('button', { type: 'button', class: 'button', onclick: () => pickFolder.click() }, 'choose folder'), h('button', { type: 'button', class: 'button', onclick: () => pickFiles.click() }, 'choose files or .zip')), pickFolder, pickFiles);
     zone.addEventListener('dragover', (e) => e.preventDefault());
     zone.addEventListener('drop', async (e) => {
         e.preventDefault();
@@ -201,7 +201,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
     /** Creates the project, adding " 2", " 3"... when the name is taken. */
     async function createProject(base) {
         if (!base)
-            throw new ApiError(400, 'Give the project a name');
+            throw new ApiError(400, 'give the project a name');
         for (let n = 1; n <= 50; n++) {
             const name = n === 1 ? base : `${base} ${n}`;
             try {
@@ -214,10 +214,10 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
                     throw err;
             }
         }
-        throw new ApiError(409, 'Too many projects with that name; pick another');
+        throw new ApiError(409, 'too many projects with that name; pick another');
     }
     function showError(err) {
-        error.textContent = err instanceof ApiError ? err.message : 'Something went wrong';
+        error.textContent = err instanceof ApiError ? err.message : 'something went wrong';
     }
     async function add(newItems) {
         if (busy || !newItems.length)
@@ -231,7 +231,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
             state.queue = newItems.map((i) => ({ ...i, zip: true }));
             note.textContent = `${newItems[0].file.name} · ${fmtBytes(newItems[0].file.size)}` + (into ? ` · a .zip is unpacked at the top level, not inside “${into}”` : '');
             phase = 'upload';
-            saveBtn.textContent = creating ? 'Create project and upload' : 'Upload';
+            saveBtn.textContent = creating ? 'create project and upload' : 'upload';
             saveBtn.disabled = false;
             return;
         }
@@ -250,7 +250,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
         if (creating || state.namePlan.bad.length) {
             // Wait for the person: confirm the project name and/or choose what happens to bad names.
             phase = 'upload';
-            saveBtn.textContent = creating ? 'Create project and upload' : 'Upload';
+            saveBtn.textContent = creating ? 'create project and upload' : 'upload';
             saveBtn.disabled = false;
             if (creating) {
                 nameInput.focus();
@@ -267,7 +267,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
         zone.classList.add('disabled');
         saveBtn.disabled = true;
         phase = 'save';
-        saveBtn.textContent = creating ? 'Save first version' : 'Save version';
+        saveBtn.textContent = creating ? 'save first version' : 'save version';
         zipBox.hidden = true;
         namesBox.hidden = true;
         applyNameChoice();
@@ -275,7 +275,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
             note.textContent = `${note.textContent} \u00b7 ${state.nameNote}`;
         try {
             if (!state.queue.length)
-                throw new ApiError(400, 'Nothing left to upload');
+                throw new ApiError(400, 'nothing left to upload');
             const id = await ensureSession();
             nameInput.disabled = true;
             progress.hidden = false;
@@ -288,7 +288,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
             else {
                 await uploadAll(id);
             }
-            progressText.textContent = state.failures.length ? `${state.failures.length} file(s) could not be uploaded` : 'Upload complete';
+            progressText.textContent = state.failures.length ? `${state.failures.length} file(s) could not be uploaded` : 'upload complete';
             modeBox.hidden = false;
             await refresh();
         }
@@ -298,7 +298,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
             if (!sessionId) {
                 // Nothing was sent yet: let the person fix the problem and try again (or drop something else).
                 zone.classList.remove('disabled');
-                saveBtn.textContent = creating ? 'Create project and upload' : 'Upload';
+                saveBtn.textContent = creating ? 'create project and upload' : 'upload';
                 phase = 'upload';
                 saveBtn.disabled = !state.queue.length;
             }
@@ -353,13 +353,13 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
         if (s.unchanged)
             parts.push(`${s.unchanged} unchanged`);
         // Build through h(): Element.append(null) would add the literal text "null".
-        summary.append(h('div', null, h('p', { class: 'summary-line' }, parts.length ? parts.join(' · ') : 'Nothing to upload yet'), s.stripped_root && h('p', { class: 'muted' }, `Using the contents of “${s.stripped_root}”.`), s.skipped ? h('p', { class: 'muted' }, `${s.skipped} junk file${s.skipped === 1 ? '' : 's'} skipped (.DS_Store, Backup folders, …).`) : null, list('New files', s.examples.added, s.added), list('Changed files', s.examples.modified, s.modified), list('Removed files', s.examples.removed, s.removed), s.warnings.map((w) => h('p', { class: 'muted' }, w))));
+        summary.append(h('div', null, h('p', { class: 'summary-line' }, parts.length ? parts.join(' · ') : 'Nothing to upload yet'), s.stripped_root && h('p', { class: 'muted' }, `using the contents of “${s.stripped_root}”.`), s.skipped ? h('p', { class: 'muted' }, `${s.skipped} junk file${s.skipped === 1 ? '' : 's'} skipped (.DS_Store, Backup folders, …).`) : null, list('New files', s.examples.added, s.added), list('Changed files', s.examples.modified, s.modified), list('Removed files', s.examples.removed, s.removed), s.warnings.map((w) => h('p', { class: 'muted' }, w))));
         const issues = [...s.problems, ...state.failures];
         if (issues.length) {
-            summary.append(h('div', { class: 'error-box' }, h('strong', null, 'This can’t be saved yet'), h('p', { class: 'muted' }, 'Rename these on your computer (they can’t exist on every platform) and upload again.'), h('ul', { class: 'mini-list' }, issues.slice(0, 30).map((p) => h('li', null, p)), issues.length > 30 && h('li', null, `…and ${issues.length - 30} more`))));
+            summary.append(h('div', { class: 'error-box' }, h('strong', null, 'This can’t be saved yet'), h('p', { class: 'muted' }, 'rename these on your computer (they can’t exist on every platform) and upload again.'), h('ul', { class: 'mini-list' }, issues.slice(0, 30).map((p) => h('li', null, p)), issues.length > 30 && h('li', null, `…and ${issues.length - 30} more`))));
         }
         else if (!s.can_commit && s.files) {
-            summary.append(h('p', { class: 'muted' }, 'This matches the current version exactly, so there is nothing to save.'));
+            summary.append(h('p', { class: 'muted' }, 'this matches the current version exactly, so there is nothing to save.'));
         }
         saveBtn.disabled = !(s.can_commit && !state.failures.length);
     }

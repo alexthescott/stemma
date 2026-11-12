@@ -199,10 +199,10 @@ async function main() {
   // The redraw after a save is what proves it: the "Off:" note appears with it (the old box is
   // disabled while saving, so wait for the new one before clicking again).
   await page.eval("document.querySelector('#cache-on').click()");
-  await page.waitFor("document.querySelector('.cache-win') && /Off: nothing new is made/.test(document.querySelector('.cache-win').innerText)", 'the global switch turns the cache off');
+  await page.waitFor("document.querySelector('.cache-win') && /off: nothing new is made/.test(document.querySelector('.cache-win').innerText)", 'the global switch turns the cache off');
   check(await page.eval("fetch('/api/storage/previews').then((r) => r.json()).then((j) => j.enabled === false)"), 'the global switch is saved on the server');
   await page.eval("document.querySelector('#cache-on').click()");
-  await page.waitFor("document.querySelector('.cache-win') && !/Off: nothing new is made/.test(document.querySelector('.cache-win').innerText) && document.querySelector('#cache-on').checked", 'the global switch turns the cache back on');
+  await page.waitFor("document.querySelector('.cache-win') && !/off: nothing new is made/.test(document.querySelector('.cache-win').innerText) && document.querySelector('#cache-on').checked", 'the global switch turns the cache back on');
   check(true, 'the cache switches save and redraw');
   await page.go('#/storage'); // the old address still lands on it
   await page.waitFor("document.querySelector('.cache-win')", 'the old storage address opens the storage tab');
@@ -302,7 +302,7 @@ async function main() {
   await page.waitFor("document.querySelector('.node-win')", 'nodes page');
   check(await page.eval("[...document.querySelectorAll('.tabs a')].map((a) => a.textContent).join(',')") === 'folders,projects,nodes', 'the sync page is one page with jump links to folders, projects and nodes');
   check(await page.eval("['hub-folders', 'hub-projects', 'hub-nodes'].every((id) => !!document.getElementById(id)) && document.getElementById('hub-nodes').open"), 'the folders, projects and nodes sections are all on the page, and the one asked for is open');
-  check(/No node is linked yet/.test(await page.text()), 'before linking, the page says so');
+  check(/no node is linked yet/.test(await page.text()), 'before linking, the page says so');
   await page.eval(`(() => { const f = document.querySelector('.join-form'); const [u, c] = f.querySelectorAll('input[type=text]'); u.value = ${JSON.stringify(bUrl)}; c.value = ${JSON.stringify(bCode)}; const t = f.querySelectorAll('input[type=text]'); t[2].value = 'laptop'; t[3].value = ${JSON.stringify(aUrl)}; f.requestSubmit(); })()`);
   await page.waitFor("document.querySelector('.peer-win')", 'the linked node');
   t = await page.text();
@@ -337,7 +337,7 @@ async function main() {
   check(!/Sketches/.test(cli(A, ['peer', 'status', 'laptop'])), 'nothing was recorded yet: the copy does not exist until download is pressed');
   await page.shot('nodes-fetch.png');
   await page.click('.fetch-all .download');
-  await page.waitFor("document.querySelector('.fetch-all')?.innerText.includes('Done:')", 'fetch to finish', 60000);
+  await page.waitFor("document.querySelector('.fetch-all')?.innerText.includes('done:')", 'fetch to finish', 60000);
   check(/line@laptop|@laptop/.test(await page.text('.fetch-all')), 'after download, the lines are copies named line@laptop and the node says its own did not move');
   const lines = cli(A, ['peer', 'status', 'laptop']);
   check(/Sketches/.test(lines), 'the copy is in the library (peer status)');
@@ -364,10 +364,10 @@ async function main() {
   check(!cli(B, ['peer', 'status', mini]).includes('brighter'), 'the preview sent nothing');
   await page.shot('push-dialog.png', { full: false });
   await page.click('.push-dialog button', 'push');
-  await page.waitFor("document.querySelector('.push-out')?.innerText.includes('Pushed')", 'push to finish', 60000);
+  await page.waitFor("document.querySelector('.push-out')?.innerText.includes('pushed')", 'push to finish', 60000);
   const arrived = cli(B, ['peer', 'status', mini]);
   check(/brighter/.test(arrived), 'after the push the laptop holds the line as a copy it can merge');
-  check(/Pushed 1 version/.test(await page.text('.push-out')), 'the dialog reports what was sent');
+  check(/pushed 1 version/.test(await page.text('.push-out')), 'the dialog reports what was sent');
 
   // ---------- folders inside the node's own pages ----------
   console.log('Folders inside projects');

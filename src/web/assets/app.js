@@ -223,7 +223,7 @@ async function render() {
     catch (err) {
         if (err instanceof ApiError && err.status === 401)
             return;
-        main.append(h('div', { class: 'error-box' }, h('h2', null, err instanceof ApiError && err.status === 404 ? 'Not found' : 'Something went wrong'), h('p', null, err.message)));
+        main.append(h('div', { class: 'error-box' }, h('h2', null, err instanceof ApiError && err.status === 404 ? 'not found' : 'something went wrong'), h('p', null, err.message)));
     }
     if (stale())
         return;

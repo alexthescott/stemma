@@ -84,7 +84,7 @@ export function fileMetaPanel(meta: FileMeta | null, hash: string) {
     error.textContent = '';
     if (btn) btn.disabled = true;
     try { await fn(); } catch (err) {
-      error.textContent = err instanceof ApiError ? err.message : 'Something went wrong';
+      error.textContent = err instanceof ApiError ? err.message : 'something went wrong';
     } finally {
       if (btn && btn.isConnected) btn.disabled = false;
     }
@@ -141,7 +141,7 @@ export function fileMetaPanel(meta: FileMeta | null, hash: string) {
         h('p', { class: 'note-text' }, n.text),
         h('div', { class: 'muted' }, `${n.author} · ${fmtDate(n.at)} `, actions));
     }));
-    if (!notes.length) list.append(h('li', { class: 'muted empty-note' }, 'No notes yet.'));
+    if (!notes.length) list.append(h('li', { class: 'muted empty-note' }, 'no notes yet.'));
   };
   draw();
   meta.watch(panel, (changedHash) => { if (changedHash === hash) draw(); });
@@ -152,6 +152,6 @@ export function fileMetaPanel(meta: FileMeta | null, hash: string) {
     list,
     form,
     error,
-    h('p', { class: 'muted hint' }, 'Labels and notes stay with this exact file content in this project, in every version that has it. Favorites are yours alone.'));
+    h('p', { class: 'muted hint' }, 'labels and notes stay with this exact file content in this project, in every version that has it. favorites are yours alone.'));
   return panel;
 }

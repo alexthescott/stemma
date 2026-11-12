@@ -34,7 +34,7 @@ export function avatarEditor(me, onChange) {
                 onChange?.();
             }
             catch (err) {
-                error.textContent = err instanceof ApiError ? err.message : 'Could not save that picture.';
+                error.textContent = err instanceof ApiError ? err.message : 'could not save that picture.';
             }
         } });
     const remove = h('button', { type: 'button', class: 'button small', onclick: async () => {
@@ -44,8 +44,8 @@ export function avatarEditor(me, onChange) {
                 onChange?.();
             }
             catch (err) {
-                error.textContent = err instanceof ApiError ? err.message : 'Could not remove the picture.';
+                error.textContent = err instanceof ApiError ? err.message : 'could not remove the picture.';
             }
         } }, 'remove picture');
-    return h('div', { class: 'avatar-editor' }, preview, h('div', null, h('button', { type: 'button', class: 'button', onclick: () => file.click() }, 'change picture'), ' ', remove, file, error, h('p', { class: 'muted' }, 'Shown next to your name on this node. Any photo works; it is cropped to a square.')));
+    return h('div', { class: 'avatar-editor' }, preview, h('div', null, h('button', { type: 'button', class: 'button', onclick: () => file.click() }, 'change picture'), ' ', remove, file, error, h('p', { class: 'muted' }, 'shown next to your name on this node. any photo works; it is cropped to a square.')));
 }

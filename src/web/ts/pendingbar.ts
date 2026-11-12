@@ -27,7 +27,7 @@ export function drawPendingBar(box: HTMLElement, { pending, project, edit }: { p
   const dropBtn = h('button', { type: 'button', class: 'button small' }, 'discard all');
   undoBtn.addEventListener('click', () => pending.set(ops.slice(0, -1)));
   dropBtn.addEventListener('click', () => {
-    if (ops.length < 3 || confirm(`Discard ${ops.length} pending changes?`)) { pending.clear(); closeMenu(); }
+    if (ops.length < 3 || confirm(`discard ${ops.length} pending changes?`)) { pending.clear(); closeMenu(); }
   });
   saveBtn.addEventListener('click', async () => {
     err.textContent = '';
@@ -42,7 +42,7 @@ export function drawPendingBar(box: HTMLElement, { pending, project, edit }: { p
     } catch (e) {
       err.textContent = e instanceof ApiError && e.status === 409
         ? `${e.message}. Discard your changes to see the newest version, or copy what you need first.`
-        : (e instanceof ApiError ? e.message : 'Could not save.');
+        : (e instanceof ApiError ? e.message : 'could not save.');
       saveBtn.disabled = false;
     }
   });

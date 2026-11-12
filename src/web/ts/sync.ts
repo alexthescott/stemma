@@ -56,7 +56,7 @@ export async function syncView(root: HTMLElement, me: { role: Role; user: string
 
   const cached = lastSeen<Overview>(OVERVIEW);
   if (cached) paint(cached, me.role === 'admin' ? lastSeen<NodesOverview>(nodeUrls.list) ?? null : null);
-  else body.append(h('p', { class: 'muted' }, 'Reading the store…'));
+  else body.append(h('p', { class: 'muted' }, 'reading the store…'));
 
   const [ov, nodes] = await Promise.all([
     get<Overview>(OVERVIEW),
@@ -134,7 +134,7 @@ function projectWindow(p: ProjectDetails, heads: Heads, refresh: Refresh) {
     })));
     parts.push(slot);
   } else {
-    parts.push(h('p', { class: 'muted' }, 'No copies from peers yet. Pair a node and pull to see its lines here.'));
+    parts.push(h('p', { class: 'muted' }, 'no copies from peers yet. pair a node and pull to see its lines here.'));
   }
   return windowBox(p.name, parts);
 }
@@ -164,7 +164,7 @@ function actions(project: string, copy: string, r: LineCopy, st: StateInfo, line
 
 function peersWindow(nodes: NodesOverview, refresh: Refresh) {
   if (!nodes.peers?.length) {
-    return windowBox('linked nodes', [h('p', { class: 'muted' }, 'No node is linked. See nodes to pair one.')]);
+    return windowBox('linked nodes', [h('p', { class: 'muted' }, 'no node is linked. see nodes to pair one.')]);
   }
   return windowBox('linked nodes', nodes.peers.map((p) => h('div', { class: 'sync-peer' },
     h('h3', null, p.name),
@@ -173,7 +173,7 @@ function peersWindow(nodes: NodesOverview, refresh: Refresh) {
       h('dt', null, 'fingerprint'), h('dd', null, h('code', null, p.fingerprint || '—'))),
     p.activity?.length
       ? table(['project', 'last', 'when'], p.activity.map((a) => [a.project, a.kind, `${fmtDate(a.at)} (${ago(a.at)})`]))
-      : h('p', { class: 'muted' }, 'Nothing fetched or pushed yet.'))));
+      : h('p', { class: 'muted' }, 'nothing fetched or pushed yet.'))));
 }
 
 // Reference, not content: closed until asked for.

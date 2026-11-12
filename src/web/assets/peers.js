@@ -3,7 +3,7 @@
 import { h } from './dom.js';
 import { get, post, urls, ApiError } from './api.js';
 import { openMergeDialog } from './merge.js';
-const message = (err) => (err instanceof ApiError ? err.message : 'Something went wrong');
+const message = (err) => (err instanceof ApiError ? err.message : 'something went wrong');
 export const remoteOf = (detail, line) => detail.lines.find((l) => l.name === line)?.remote || null;
 // What a person needs to know, in words, for each state.
 function describe(remote, line) {
@@ -31,7 +31,7 @@ export function peerBanner({ project, detail, line, lineNames, me, onDone }) {
             actions.push(h('button', { class: 'button primary', onclick: () => openMergeDialog({ project, into: remote.local, from: line, lines: lineNames, onDone: () => onDone(remote.local) }) }, label));
         }
         else {
-            actions.push(h('span', { class: 'muted' }, `Only an owner can change \u201c${remote.local}\u201d. You can fork this line to work on it yourself.`));
+            actions.push(h('span', { class: 'muted' }, `only an owner can change \u201c${remote.local}\u201d. you can fork this line to work on it yourself.`));
         }
     }
     if (remote.state === 'new' && (detail.access === 'owner' || detail.access === 'editor')) {
@@ -84,7 +84,7 @@ export async function syncNowButton(project, detail, onDone) {
             await post(urls.peerSync(project), {});
             const s = await poll();
             if (s && s.error) {
-                note.textContent = `Sync failed: ${s.error}`;
+                note.textContent = `sync failed: ${s.error}`;
                 btn.disabled = false;
                 return;
             }

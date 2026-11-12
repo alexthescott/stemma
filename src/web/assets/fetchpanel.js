@@ -23,7 +23,7 @@ export function fetchPanel(peer, project, onDone) {
         lookBtn.disabled = true;
         results.replaceChildren();
         status.className = 'muted';
-        status.textContent = `Asking ${peer} what’s new…`;
+        status.textContent = `asking ${peer} what’s new…`;
         try {
             const job = await runJob(peer, { action: 'check', ...(project ? { project } : {}) });
             if (job.state === 'failed') {
@@ -40,7 +40,7 @@ export function fetchPanel(peer, project, onDone) {
     }
     function fail(text) {
         status.className = 'error';
-        status.textContent = `Could not check ${peer}: ${text}`;
+        status.textContent = `could not check ${peer}: ${text}`;
         busy = false;
         lookBtn.disabled = false;
     }
@@ -71,7 +71,7 @@ export function fetchPanel(peer, project, onDone) {
         btn.disabled = true;
         lookBtn.disabled = true;
         status.className = 'muted';
-        status.textContent = `Downloading from ${peer}… every piece is verified before it is stored.`;
+        status.textContent = `downloading from ${peer}… every piece is verified before it is stored.`;
         try {
             const job = await runJob(peer, { action: 'fetch', ...(project ? { project } : {}) });
             if (job.state === 'failed') {
@@ -83,7 +83,7 @@ export function fetchPanel(peer, project, onDone) {
             const versions = done.reduce((n, p) => n + p.snapshots, 0);
             const bytes = done.reduce((n, p) => n + p.bytes, 0);
             status.className = 'muted';
-            status.textContent = `Done: ${plural(versions, 'version')}, ${fmtBytes(bytes)} from ${peer}. Their lines are here as copies named line@${peer}; yours did not move.`;
+            status.textContent = `done: ${plural(versions, 'version')}, ${fmtBytes(bytes)} from ${peer}. their lines are here as copies named line@${peer}; yours did not move.`;
             btn.remove();
             lookBtn.disabled = false;
             onDone?.();

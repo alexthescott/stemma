@@ -74,7 +74,7 @@ export async function openTextEditor({ path, size, load, onKeep }: TextEditorOpt
         h('button', { type: 'button', class: 'button', onclick: close }, 'cancel'),
         keep)));
   dialog.addEventListener('cancel', (e) => {
-    if (dirty() && !confirm('Close without keeping your changes?')) e.preventDefault();
+    if (dirty() && !confirm('close without keeping your changes?')) e.preventDefault();
   });
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);
@@ -82,7 +82,7 @@ export async function openTextEditor({ path, size, load, onKeep }: TextEditorOpt
 
   if (size > EDIT_LIMIT) {
     area.value = '';
-    error.textContent = `This file is ${fmtBytes(size)}; the editor opens files up to ${fmtBytes(EDIT_LIMIT)}. Upload a new copy instead.`;
+    error.textContent = `this file is ${fmtBytes(size)}; the editor opens files up to ${fmtBytes(EDIT_LIMIT)}. upload a new copy instead.`;
     return;
   }
   try {
@@ -93,7 +93,7 @@ export async function openTextEditor({ path, size, load, onKeep }: TextEditorOpt
     area.setSelectionRange(0, 0);
   } catch {
     area.value = '';
-    error.textContent = 'Could not load this file.';
+    error.textContent = 'could not load this file.';
   }
   refresh();
 }

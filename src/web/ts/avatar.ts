@@ -31,17 +31,17 @@ export function avatarEditor(me: { id?: number | string | null; user: string }, 
     if (!f) return;
     error.textContent = '';
     try { await sendFile('PUT', '/api/me/avatar', f); onChange?.(); }
-    catch (err) { error.textContent = err instanceof ApiError ? err.message : 'Could not save that picture.'; }
+    catch (err) { error.textContent = err instanceof ApiError ? err.message : 'could not save that picture.'; }
   } });
   const remove = h('button', { type: 'button', class: 'button small', onclick: async () => {
     error.textContent = '';
     try { await del('/api/me/avatar'); onChange?.(); }
-    catch (err) { error.textContent = err instanceof ApiError ? err.message : 'Could not remove the picture.'; }
+    catch (err) { error.textContent = err instanceof ApiError ? err.message : 'could not remove the picture.'; }
   } }, 'remove picture');
   return h('div', { class: 'avatar-editor' },
     preview,
     h('div', null,
       h('button', { type: 'button', class: 'button', onclick: () => file.click() }, 'change picture'),
       ' ', remove, file, error,
-      h('p', { class: 'muted' }, 'Shown next to your name on this node. Any photo works; it is cropped to a square.')));
+      h('p', { class: 'muted' }, 'shown next to your name on this node. any photo works; it is cropped to a square.')));
 }

@@ -4,7 +4,7 @@ import { get, post, del, acceptInvite, accountUrls, ApiError } from './api.js';
 import { passkeysSupported, registerPasskey, PasskeyCancelled } from './webauthn.js';
 import type { AccountRow, DeviceToken, PasskeyRow, SignedIn } from './model.js';
 
-const message = (err: unknown) => (err instanceof ApiError ? err.message : 'Something went wrong');
+const message = (err: unknown) => (err instanceof ApiError ? err.message : 'something went wrong');
 
 export async function inviteView(root: HTMLElement, token: string, onDone: (session: SignedIn) => void) {
   clear(root);
@@ -13,8 +13,8 @@ export async function inviteView(root: HTMLElement, token: string, onDone: (sess
     who = (await get(accountUrls.invitePublic(token))).user;
   } catch {
     root.append(h('main', { class: 'login' }, h('h1', null, 'Stemma'),
-      h('p', null, 'This invite link is invalid or has expired.'),
-      h('p', { class: 'muted' }, 'Ask the person who invited you for a new one.')));
+      h('p', null, 'this invite link is invalid or has expired.'),
+      h('p', { class: 'muted' }, 'ask the person who invited you for a new one.')));
     return;
   }
   const error = h('p', { class: 'error', role: 'alert' });
@@ -22,11 +22,11 @@ export async function inviteView(root: HTMLElement, token: string, onDone: (sess
   const again = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
   root.append(h('main', { class: 'login' },
     h('h1', null, 'Stemma'),
-    h('p', null, `Welcome, ${who}. Choose a password to finish setting up your account.`),
+    h('p', null, `welcome, ${who}. choose a password to finish setting up your account.`),
     h('form', { class: 'stack', onsubmit: async (e) => {
       e.preventDefault();
       error.textContent = '';
-      if (pw.value !== again.value) { error.textContent = 'The passwords do not match.'; return; }
+      if (pw.value !== again.value) { error.textContent = 'the passwords do not match.'; return; }
       try {
         const r = await acceptInvite(token, pw.value);
         onDone(r);
@@ -42,8 +42,8 @@ function linkBox(token: string) {
   const url = `${location.origin}/#/invite/${token}`;
   const input = h('input', { type: 'text', readonly: true, value: url, 'aria-label': 'Invite link' });
   const copy = h('button', { type: 'button', class: 'button small', onclick: async () => {
-    try { await navigator.clipboard.writeText(url); copy.textContent = 'Copied'; }
-    catch { input.select(); copy.textContent = 'Press Ctrl/Cmd+C'; }
+    try { await navigator.clipboard.writeText(url); copy.textContent = 'copied'; }
+    catch { input.select(); copy.textContent = 'press Ctrl/Cmd+C'; }
   } }, 'Copy');
   return h('div', { class: 'link-box' }, input, copy);
 }
@@ -51,7 +51,7 @@ function linkBox(token: string) {
 function showInvite(name: string, token: string) {
   const dialog: HTMLDialogElement = h('dialog', { class: 'wide' }, h('div', { class: 'stack' },
     h('h2', null, `Invite link for ${name}`),
-    h('p', { class: 'muted' }, 'Send this to them privately. It works once and expires in 7 days. They choose their own password.'),
+    h('p', { class: 'muted' }, 'send this to them privately. it works once and expires in 7 days. they choose their own password.'),
     linkBox(token),
     h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
   dialog.addEventListener('close', () => dialog.remove());
@@ -71,7 +71,7 @@ export async function usersView(root: HTMLElement, me: string, rerender: () => v
         h('span', { class: `badge${u.role === 'admin' ? ' line' : ''}` }, u.role),
         u.pending && h('span', { class: 'badge' }, 'invited'),
         self && h('span', { class: 'muted' }, ' (you)'),
-        h('div', { class: 'muted' }, `Added ${fmtDate(u.created_at)}`)),
+        h('div', { class: 'muted' }, `added ${fmtDate(u.created_at)}`)),
       h('div', { class: 'row' },
         h('button', { class: 'button small', onclick: async () => {
           try { const r = await post(accountUrls.invite(u.name)); showInvite(u.name, r.token); }
@@ -82,14 +82,14 @@ export async function usersView(root: HTMLElement, me: string, rerender: () => v
           catch (err) { alert(message(err)); }
         } }, u.role === 'admin' ? 'Make member' : 'Make admin'),
         !self && h('button', { class: 'button small danger', onclick: async () => {
-          if (!confirm(`Remove ${u.name}? They are signed out immediately. Their uploads stay in the history.`)) return;
+          if (!confirm(`remove ${u.name}? they are signed out immediately. their uploads stay in the history.`)) return;
           try { await del(accountUrls.user(u.name)); rerender(); } catch (err) { alert(message(err)); }
         } }, 'Remove'))));
   }
   root.append(
     h('div', { class: 'page-head' }, h('h1', null, 'People'),
       h('button', { class: 'button primary', onclick: () => addDialog(rerender) }, 'invite someone')),
-    h('p', { class: 'muted' }, 'Members only see projects that have been shared with them. Admins see everything and manage people.'),
+    h('p', { class: 'muted' }, 'members only see projects that have been shared with them. admins see everything and manage people.'),
     rows);
 }
 
@@ -127,14 +127,14 @@ export function passwordDialog() {
   const dialog: HTMLDialogElement = h('dialog', null, h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
     e.preventDefault();
     error.textContent = '';
-    if (next.value !== again.value) { error.textContent = 'The new passwords do not match.'; return; }
+    if (next.value !== again.value) { error.textContent = 'the new passwords do not match.'; return; }
     try {
       await post(accountUrls.password, { current: current.value, new: next.value });
       dialog.close();
     } catch (err) { error.textContent = message(err); }
   } },
     h('h2', null, 'change password'),
-    h('p', { class: 'muted' }, 'Your other sessions are signed out.'),
+    h('p', { class: 'muted' }, 'your other sessions are signed out.'),
     h('label', null, 'Current password', current),
     h('label', null, 'New password (at least 8 characters)', next),
     h('label', null, 'Repeat new password', again),
@@ -165,7 +165,7 @@ export async function passkeysDialog() {
   const addBtn = h('button', { class: 'button primary', onclick: () => add() }, 'add a passkey');
   const dialog: HTMLDialogElement = h('dialog', { class: 'wide' }, h('div', { class: 'stack' },
     h('h2', null, 'passkeys'),
-    h('p', { class: 'muted' }, 'Sign in with Touch ID, Face ID, Windows Hello or your phone instead of a password. Passkeys are tied to this site’s address.'),
+    h('p', { class: 'muted' }, 'sign in with Touch ID, Face ID, Windows Hello or your phone instead of a password. passkeys are tied to this site’s address.'),
     body,
     error,
     h('div', { class: 'row end' },
@@ -180,7 +180,7 @@ export async function passkeysDialog() {
     clear(body);
     error.textContent = '';
     if (!passkeysSupported()) {
-      body.append(h('p', { class: 'muted' }, 'This browser does not support passkeys.'));
+      body.append(h('p', { class: 'muted' }, 'this browser does not support passkeys.'));
       return;
     }
     // A passkey is bound to the server's configured hostname; elsewhere the browser would refuse.
@@ -193,12 +193,12 @@ export async function passkeysDialog() {
     let passkeys: PasskeyRow[];
     try { passkeys = (await get<{ passkeys: PasskeyRow[] }>('/api/webauthn/credentials')).passkeys; }
     catch (err) { body.append(h('p', { class: 'error' }, message(err))); return; }
-    if (!passkeys.length) { body.append(h('p', { class: 'muted' }, 'No passkeys yet. Add one to sign in without a password.')); return; }
+    if (!passkeys.length) { body.append(h('p', { class: 'muted' }, 'no passkeys yet. add one to sign in without a password.')); return; }
     body.append(h('ul', { class: 'user-list' }, passkeys.map((k) => h('li', { class: 'user-row' },
       h('div', null, h('strong', null, k.name), h('br'),
-        h('span', { class: 'muted' }, `Added ${fmtDate(k.created_at)} · last used ${when(k.last_used)}`)),
+        h('span', { class: 'muted' }, `added ${fmtDate(k.created_at)} · last used ${when(k.last_used)}`)),
       h('button', { class: 'button small danger', onclick: async () => {
-        if (!confirm(`Remove the passkey "${k.name}"? It can no longer be used to sign in.`)) return;
+        if (!confirm(`remove the passkey "${k.name}"? it can no longer be used to sign in.`)) return;
         try { await del(`/api/webauthn/credentials/${k.id}`); await load(); }
         catch (err) { error.textContent = message(err); }
       } }, 'Remove')))));
@@ -216,7 +216,7 @@ export async function passkeysDialog() {
     catch (err) {
       if (err instanceof PasskeyCancelled) return;
       // The browser's own WebAuthn errors (e.g. SecurityError) explain more than a generic line.
-      error.textContent = err instanceof DOMException ? `Passkey failed: ${err.message}` : message(err);
+      error.textContent = err instanceof DOMException ? `passkey failed: ${err.message}` : message(err);
     } finally { addBtn.disabled = false; }
   }
 
@@ -228,7 +228,7 @@ export async function devicesDialog() {
   const body = h('div', { class: 'stack' });
   const dialog: HTMLDialogElement = h('dialog', { class: 'wide' }, h('div', { class: 'stack' },
     h('h2', null, 'signed-in devices'),
-    h('p', { class: 'muted' }, 'Computers that sync with this server. To add one, run ',
+    h('p', { class: 'muted' }, 'computers that sync with this server. to add one, run ',
       h('code', null, `stemma login ${location.origin}`), ' on it. Revoking signs that device out immediately.'),
     body,
     h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
@@ -241,10 +241,10 @@ export async function devicesDialog() {
     clear(body);
     let tokens: DeviceToken[];
     try { tokens = (await get<{ tokens: DeviceToken[] }>(accountUrls.tokens)).tokens; } catch (err) { body.append(h('p', { class: 'error' }, message(err))); return; }
-    if (!tokens.length) { body.append(h('p', { class: 'muted' }, 'No devices are signed in.')); return; }
+    if (!tokens.length) { body.append(h('p', { class: 'muted' }, 'no devices are signed in.')); return; }
     body.append(h('ul', { class: 'user-list' }, tokens.map((t) => h('li', { class: 'user-row' },
       h('div', null, h('strong', null, t.name), t.current && h('span', { class: 'badge' }, 'this device'), h('br'),
-        h('span', { class: 'muted' }, `Last used ${when(t.last_used)} \u00b7 expires ${fmtDate(t.expires_at)}`)),
+        h('span', { class: 'muted' }, `last used ${when(t.last_used)} \u00b7 expires ${fmtDate(t.expires_at)}`)),
       h('button', { class: 'button small danger', onclick: async () => {
         try { await del(accountUrls.token(t.id)); await load(); } catch (err) { body.append(h('p', { class: 'error' }, message(err))); }
       } }, 'Revoke')))));

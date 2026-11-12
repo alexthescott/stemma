@@ -21,7 +21,7 @@ export function openRemoveDialog({ project, line, path, isDir, canErase, onDone 
   const refresh = () => {
     const erase = eraseBox.checked;
     nameRow.hidden = !erase;
-    submit.textContent = erase ? 'Erase permanently' : 'Remove';
+    submit.textContent = erase ? 'erase permanently' : 'remove';
     submit.className = erase ? 'button danger solid' : 'button primary';
     submit.disabled = erase && (!planned || nameInput.value !== project);
   };
@@ -29,28 +29,28 @@ export function openRemoveDialog({ project, line, path, isDir, canErase, onDone 
   const loadPreview = async () => {
     clear(preview);
     preview.hidden = false;
-    preview.append(h('p', { class: 'muted' }, 'Checking the history\u2026'));
+    preview.append(h('p', { class: 'muted' }, 'checking the history\u2026'));
     planned = false;
     refresh();
     try {
       const { plan } = await post<{ plan: PurgePlan }>(urls.purge(project), { paths: [path], dry_run: true });
       clear(preview);
       if (!plan.files_matched) {
-        preview.append(h('p', null, 'Nothing in the history matches this path.'));
+        preview.append(h('p', null, 'nothing in the history matches this path.'));
         return;
       }
       const otherLines = plan.live_in_lines.filter((l) => l !== line);
       preview.append(...[
-        h('p', null, `Found ${plural(plan.files_matched, 'file')} (${fmtBytes(plan.bytes_matched)}) in ${plural(plan.versions_containing, 'version')}. `,
+        h('p', null, `found ${plural(plan.files_matched, 'file')} (${fmtBytes(plan.bytes_matched)}) in ${plural(plan.versions_containing, 'version')}. `,
           `${plural(plan.versions_rewritten, 'version')} will get new ids, and about ${fmtBytes(plan.bytes_freed)} is freed on the server.`),
         otherLines.length > 0 && h('p', { class: 'badge warn' }, `Also in the latest version of: ${otherLines.join(', ')}. Those lines lose it too.`),
-        plan.held_by_other_projects > 0 && h('p', { class: 'muted' }, 'Other projects (forks) still hold copies; they are not touched and the files stay on disk for them.'),
-        plan.held_by_mirror_lines.length > 0 && h('p', { class: 'muted' }, `Lines copied from other nodes keep it: ${plan.held_by_mirror_lines.join(', ')}.`),
-        h('p', { class: 'muted' }, 'Computers or nodes that already copied these files keep their copies. This can\u2019t be undone.')].filter(Boolean) as Node[]);
+        plan.held_by_other_projects > 0 && h('p', { class: 'muted' }, 'other projects (forks) still hold copies; they are not touched and the files stay on disk for them.'),
+        plan.held_by_mirror_lines.length > 0 && h('p', { class: 'muted' }, `lines copied from other nodes keep it: ${plan.held_by_mirror_lines.join(', ')}.`),
+        h('p', { class: 'muted' }, 'computers or nodes that already copied these files keep their copies. this can\u2019t be undone.')].filter(Boolean) as Node[]);
       planned = true;
     } catch (err) {
       clear(preview);
-      preview.append(h('p', { class: 'error' }, err instanceof ApiError ? err.message : 'Something went wrong'));
+      preview.append(h('p', { class: 'error' }, err instanceof ApiError ? err.message : 'something went wrong'));
     }
     refresh();
   };
@@ -71,15 +71,15 @@ export function openRemoveDialog({ project, line, path, isDir, canErase, onDone 
         dialog.close();
         onDone();
       } catch (err) {
-        error.textContent = err instanceof ApiError ? err.message : 'Something went wrong';
+        error.textContent = err instanceof ApiError ? err.message : 'something went wrong';
         refresh();
       }
     } },
       h('h2', null, `Remove \u201C${path}\u201D?`),
-      h('p', null, `This saves a new version of \u201C${line}\u201D without this ${what}. Earlier versions keep it, so you can still go back.`),
+      h('p', null, `this saves a new version of \u201C${line}\u201D without this ${what}. earlier versions keep it, so you can still go back.`),
       canErase && h('label', { class: 'radio', for: 'erase-box' }, eraseBox,
         h('span', null, h('strong', null, 'Also erase it from every earlier version, permanently'),
-          h('br'), h('span', { class: 'muted' }, 'Rewrites this project\u2019s history so the files are gone from the node.'))),
+          h('br'), h('span', { class: 'muted' }, 'rewrites this project\u2019s history so the files are gone from the node.'))),
       preview, nameRow, error,
       h('div', { class: 'row end' },
         h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),

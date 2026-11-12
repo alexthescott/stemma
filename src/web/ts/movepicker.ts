@@ -20,7 +20,7 @@ export function pickFolder(staged: Tree, paths: string[], onPick: (folder: strin
   const ok = h('button', { type: 'submit', class: 'button primary' }, 'move here');
   const dialog: HTMLDialogElement = h('dialog', null, h('form', { method: 'dialog', class: 'stack', onsubmit: (e) => {
     e.preventDefault();
-    if (choice === null) { error.textContent = 'Pick a folder.'; return; }
+    if (choice === null) { error.textContent = 'pick a folder.'; return; }
     dialog.close();
     onPick(choice);
   } },

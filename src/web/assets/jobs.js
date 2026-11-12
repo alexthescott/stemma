@@ -2,7 +2,7 @@
 // and small formatters. Nothing here runs by itself: every transfer starts from a button.
 import { get, post, del, ApiError } from './api.js';
 export const enc = encodeURIComponent;
-export const message = (err) => (err instanceof ApiError ? err.message : 'Something went wrong');
+export const message = (err) => (err instanceof ApiError ? err.message : 'something went wrong');
 export const nodeUrls = {
     list: '/api/nodes',
     invite: '/api/nodes/invite',
@@ -25,7 +25,7 @@ export async function runJob(peer, body, onTick) {
         if (job.state !== 'running')
             return job;
     }
-    throw new ApiError(0, 'The transfer is taking very long. Check the Nodes page later.');
+    throw new ApiError(0, 'the transfer is taking very long. check the Nodes page later.');
 }
 // Sizes the way drives are sold (1 GB = 1,000,000,000 bytes), matching the limit the server enforces.
 export function fmtSize(n) {

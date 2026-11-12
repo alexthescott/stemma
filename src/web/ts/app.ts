@@ -192,7 +192,7 @@ async function render() {
     else await projectsView(main);
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) return;
-    main.append(h('div', { class: 'error-box' }, h('h2', null, err instanceof ApiError && err.status === 404 ? 'Not found' : 'Something went wrong'), h('p', null, (err as Error).message)));
+    main.append(h('div', { class: 'error-box' }, h('h2', null, err instanceof ApiError && err.status === 404 ? 'not found' : 'something went wrong'), h('p', null, (err as Error).message)));
   }
   if (stale()) return;
   if (!frame) {

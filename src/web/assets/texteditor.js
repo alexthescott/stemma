@@ -65,7 +65,7 @@ export async function openTextEditor({ path, size, load, onKeep }) {
     keep.addEventListener('click', finish);
     const dialog = h('dialog', { class: 'wide editor-dialog', 'aria-label': `Edit ${name}` }, h('div', { class: 'stack' }, h('h2', null, name), area, preview, status, error, h('div', { class: 'row end' }, toggle, h('button', { type: 'button', class: 'button', onclick: close }, 'cancel'), keep)));
     dialog.addEventListener('cancel', (e) => {
-        if (dirty() && !confirm('Close without keeping your changes?'))
+        if (dirty() && !confirm('close without keeping your changes?'))
             e.preventDefault();
     });
     dialog.addEventListener('close', () => dialog.remove());
@@ -73,7 +73,7 @@ export async function openTextEditor({ path, size, load, onKeep }) {
     dialog.showModal();
     if (size > EDIT_LIMIT) {
         area.value = '';
-        error.textContent = `This file is ${fmtBytes(size)}; the editor opens files up to ${fmtBytes(EDIT_LIMIT)}. Upload a new copy instead.`;
+        error.textContent = `this file is ${fmtBytes(size)}; the editor opens files up to ${fmtBytes(EDIT_LIMIT)}. upload a new copy instead.`;
         return;
     }
     try {
@@ -85,7 +85,7 @@ export async function openTextEditor({ path, size, load, onKeep }) {
     }
     catch {
         area.value = '';
-        error.textContent = 'Could not load this file.';
+        error.textContent = 'could not load this file.';
     }
     refresh();
 }

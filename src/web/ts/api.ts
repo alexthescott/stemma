@@ -32,7 +32,7 @@ async function request<T = any>(method: string, url: string, body?: unknown): Pr
   }
   if (res.status === 401 && !url.endsWith('/api/login')) {
     onUnauthorized();
-    throw new ApiError(401, 'Please log in');
+    throw new ApiError(401, 'please log in');
   }
   if (!res.ok) {
     let msg = res.statusText;
@@ -76,7 +76,7 @@ export const deleteProjectUrl = (project: string) => `${proj(project)}?${q({ con
 export const urls = {
   file: (project: string, ref: string, path: string, download = false) =>
     `${proj(project)}/file?${q({ ref, path, ...(download ? { download: '1' } : {}) })}`,
-  zip: (project: string, ref: string) => `${proj(project)}/zip?${q({ ref })}`,
+  zip: (project: string, ref: string, path?: string) => `${proj(project)}/zip?${q({ ref, ...(path ? { path } : {}) })}`,
   preview: (project: string, ref: string, path: string, kind: string) => `${proj(project)}/preview?${q({ ref, path, kind })}`,
   detail: proj,
   log: (project: string, line: string, all = false) => `${proj(project)}/log?${q({ line, ...(all ? { all: '1' } : {}) })}`,
@@ -105,7 +105,7 @@ export function sendFile(method: string, url: string, file: XMLHttpRequestBodyIn
     xhr.onload = () => {
       let body: any = null;
       try { body = JSON.parse(xhr.responseText); } catch { /* not json */ }
-      if (xhr.status === 401) { onUnauthorized(); reject(new ApiError(401, 'Please log in')); }
+      if (xhr.status === 401) { onUnauthorized(); reject(new ApiError(401, 'please log in')); }
       else if (xhr.status >= 200 && xhr.status < 300) resolve(body);
       else {
         const err = new ApiError(xhr.status, body?.error || xhr.statusText);
@@ -113,7 +113,7 @@ export function sendFile(method: string, url: string, file: XMLHttpRequestBodyIn
         reject(err);
       }
     };
-    xhr.onerror = () => reject(new ApiError(0, 'Network error during upload'));
+    xhr.onerror = () => reject(new ApiError(0, 'network error during upload'));
     xhr.send(file);
   });
 }

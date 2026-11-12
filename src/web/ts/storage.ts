@@ -51,7 +51,7 @@ function storeWindow(s: StoreStatus, refresh: Refresh) {
   const nearly = limit && fraction >= 0.9;
   if (limit) {
     parts.push(meter('store', fraction, `${fmtBytes(s.bytes)} of your ${fmtBytes(limit)} limit`, nearly));
-    if (s.bytes > limit) parts.push(h('p', { class: 'error', role: 'alert' }, `The store is over its limit by ${fmtBytes(s.bytes - limit)}. New uploads, fetches and pushes are refused until space is freed or the limit is raised. Nothing already stored was removed.`));
+    if (s.bytes > limit) parts.push(h('p', { class: 'error', role: 'alert' }, `the store is over its limit by ${fmtBytes(s.bytes - limit)}. new uploads, fetches and pushes are refused until space is freed or the limit is raised. nothing already stored was removed.`));
     else if (nearly) parts.push(h('p', { class: 'badge warn note', role: 'status' }, `Only ${fmtBytes(limit - s.bytes)} left under the limit.`));
   } else {
     parts.push(h('p', null, h('strong', null, 'store '), `${fmtBytes(s.bytes)} · no limit set (only the drive’s free space limits growth)`));
@@ -62,7 +62,7 @@ function storeWindow(s: StoreStatus, refresh: Refresh) {
     parts.push(meter('drive', used / s.drive_total_bytes, `${fmtBytes(s.drive_free_bytes)} free of ${fmtBytes(s.drive_total_bytes)}`, low));
     parts.push(h('p', { class: 'muted' }, `Stemma keeps ${fmtBytes(s.free_floor_bytes)} of the drive free no matter what, so the database and previews are never starved.`));
   } else {
-    parts.push(h('p', { class: 'muted' }, 'This system did not report the drive’s size.'));
+    parts.push(h('p', { class: 'muted' }, 'this system did not report the drive’s size.'));
   }
   if (s.unreferenced_bytes > 0) {
     parts.push(h('p', { class: 'muted' }, `${fmtBytes(s.unreferenced_bytes)} is stored but used by no project (abandoned uploads, deleted projects). \`stemma gc --delete\` reclaims it.`));
@@ -85,7 +85,7 @@ function limitForm(limit: number | null | undefined, refresh: Refresh) {
     e.preventDefault();
     const n = Number(amount.value.replace(',', '.'));
     const mult = UNITS.find(([u]) => u === unit.value)![1];
-    if (!Number.isFinite(n) || n <= 0) { err.textContent = 'Enter a size above zero.'; return; }
+    if (!Number.isFinite(n) || n <= 0) { err.textContent = 'enter a size above zero.'; return; }
     apply(Math.round(n * mult));
   } },
     h('label', null, '> limit', h('span', { class: 'row' }, amount, unit)),
@@ -105,7 +105,7 @@ const KIND_NAMES: Record<string, string> = {
 // Everything here is derived from the stored files, so clearing costs only the time to make it again.
 async function previewCacheWindow(refresh: Refresh) {
   const cache = await get<PreviewCache>('/api/storage/previews').catch(() => null);
-  if (!cache) return windowBox('preview cache', [h('p', { class: 'muted' }, 'The cache could not be read.')], 'cache-win');
+  if (!cache) return windowBox('preview cache', [h('p', { class: 'muted' }, 'the cache could not be read.')], 'cache-win');
   const err = h('p', { class: 'error', role: 'alert' });
   const clearing = async (btn: HTMLButtonElement, kind: string | null, question: string) => {
     if (!confirm(question)) return;
@@ -137,14 +137,14 @@ async function previewCacheWindow(refresh: Refresh) {
   const all: HTMLButtonElement = h('button', { class: 'button danger', type: 'button', disabled: cache.files === 0,
     onclick: () => clearing(all, null, `Clear the whole preview cache (${plural(cache.files, 'file')}, ${fmtBytes(cache.bytes)})? Thumbnails, waveforms and playback copies are made again when needed. No project data is touched.`) }, 'clear all…');
   return windowBox('preview cache', [
-    h('p', null, cache.files ? `${plural(cache.files, 'file')}, ${fmtBytes(cache.bytes)}.` : 'Nothing cached.',
+    h('p', null, cache.files ? `${plural(cache.files, 'file')}, ${fmtBytes(cache.bytes)}.` : 'nothing cached.',
       cache.building ? ` ${cache.building} being made now.` : ''),
     h('label', { class: 'check' }, master, ' make previews'),
-    cache.enabled ? null : h('p', { class: 'muted' }, 'Off: nothing new is made or built ahead, and a file shows no preview until this is on again. What is already cached is still shown.'),
+    cache.enabled ? null : h('p', { class: 'muted' }, 'off: nothing new is made or built ahead, and a file shows no preview until this is on again. what is already cached is still shown.'),
     h('div', { class: 'table-wrap' }, h('table', { class: 'grid' },
       h('thead', null, h('tr', null, ['on', 'kind (biggest first)', 'files', 'size', ''].map((c) => h('th', { scope: 'col' }, c)))),
       h('tbody', null, rows))),
-    h('p', { class: 'muted' }, 'Thumbnails, waveforms and playback copies, made from the stored files and shared by every version and fork. ',
+    h('p', { class: 'muted' }, 'thumbnails, waveforms and playback copies, made from the stored files and shared by every version and fork. ',
       cache.prebuild && cache.enabled ? 'While the server runs they are built ahead of time, newest first, one at a time, so a file is usually ready before you open it. After a clear they are rebuilt the same way.'
         : 'Building ahead of time is off on this server (it was started with --no-prebuild), so they are made when a file is opened.'),
     h('div', { class: 'row' }, all), err,
@@ -180,7 +180,7 @@ function nodeChips(nodes: Nodes, project: string) {
 }
 
 function projectTable(rows: ProjectStorage[], info: ProjectInfo, nodes: Nodes, role: Role, refresh: Refresh) {
-  if (!rows.length) return h('p', { class: 'muted' }, 'No projects yet.');
+  if (!rows.length) return h('p', { class: 'muted' }, 'no projects yet.');
   const head = ['project', 'size', 'only here', 'shared', 'lines', 'origin', ...(nodes ? ['nodes'] : []), ''];
   const tr = (p: ProjectStorage) => {
     const i = info.get(p.name);
@@ -201,7 +201,7 @@ function projectTable(rows: ProjectStorage[], info: ProjectInfo, nodes: Nodes, r
     h('table', { class: 'grid' },
       h('thead', null, h('tr', null, head.map((c) => h('th', { scope: 'col' }, c)))),
       h('tbody', null, rows.map(tr))),
-    h('p', { class: 'muted' }, 'Size counts everything a project can reach, every version, once. “only here” is what deleting it would free; “shared” is data a fork or a copy from another node also uses.'),
+    h('p', { class: 'muted' }, 'size counts everything a project can reach, every version, once. “only here” is what deleting it would free; “shared” is data a fork or a copy from another node also uses.'),
     nodes && h('p', { class: 'muted' }, '↓ the node may fetch this project from you · ↑ the node may push into it (arrives as a copy; your own lines never move).'));
 }
 
@@ -212,7 +212,7 @@ function actions(p: ProjectStorage, i: Project | undefined, refresh: Refresh) {
   }
   if (i?.access === 'owner') {
     out.push(h('button', { class: 'button small', type: 'button', onclick: async (e) => {
-      if (!confirm(`Archive “${p.name}”? It disappears from the list; its history and files are kept and it can be restored.`)) return;
+      if (!confirm(`archive “${p.name}”? it disappears from the list; its history and files are kept and it can be restored.`)) return;
       e.target.disabled = true;
       try { await post(urls.archive(p.name)); refresh(); } catch (err) { e.target.disabled = false; alert(message(err)); }
     } }, 'archive…'));

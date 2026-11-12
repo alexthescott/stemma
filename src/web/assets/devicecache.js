@@ -59,14 +59,14 @@ async function clearGroup(group) {
 }
 export async function deviceCacheWindow(refresh) {
     if (!('caches' in window)) {
-        return windowBox('this device', [h('p', { class: 'muted' }, 'This browser keeps nothing for Stemma (it has no cache storage, or it is blocked).')], 'device-win');
+        return windowBox('this device', [h('p', { class: 'muted' }, 'this browser keeps nothing for Stemma (it has no cache storage, or it is blocked).')], 'device-win');
     }
     let totals;
     try {
         totals = await measure();
     }
     catch {
-        return windowBox('this device', [h('p', { class: 'muted' }, 'This device’s cache could not be read.')], 'device-win');
+        return windowBox('this device', [h('p', { class: 'muted' }, 'this device’s cache could not be read.')], 'device-win');
     }
     const err = h('p', { class: 'error', role: 'alert' });
     const clearing = async (btn, group, question) => {
@@ -96,9 +96,9 @@ export async function deviceCacheWindow(refresh) {
     const est = await navigator.storage?.estimate?.().catch(() => null);
     const total = est?.usage ? `This site uses about ${fmtBytes(est.usage)} here${est.quota ? ` of roughly ${fmtBytes(est.quota)} the browser allows` : ''}, all of it counted, not only what is listed.` : '';
     return windowBox('this device', [
-        h('p', null, files ? `${plural(files, 'saved item')}, ${fmtBytes(bytes)}.` : 'Nothing saved on this device.'),
+        h('p', null, files ? `${plural(files, 'saved item')}, ${fmtBytes(bytes)}.` : 'nothing saved on this device.'),
         h('div', { class: 'table-wrap' }, h('table', { class: 'grid' }, h('thead', null, h('tr', null, ['kept for offline (biggest first)', 'items', 'size', ''].map((c) => h('th', { scope: 'col' }, c)))), h('tbody', null, rows))),
-        h('p', { class: 'muted' }, 'What this browser or home-screen app keeps so it still shows what it has seen when the node can’t be reached. It is separate from the node’s preview cache above and from the switches there. Songs and original files are never kept. ', total),
+        h('p', { class: 'muted' }, 'what this browser or home-screen app keeps so it still shows what it has seen when the node can’t be reached. it is separate from the node’s preview cache above and from the switches there. songs and original files are never kept. ', total),
         h('div', { class: 'row' }, all), err,
     ], 'device-win');
 }

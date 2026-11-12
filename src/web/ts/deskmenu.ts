@@ -70,6 +70,8 @@ export function fileMenuItems(s: MenuState, act: DeskCommands): (MenuEntry | fal
     if (s.canEditText(s.staged.files.get(one.path))) out.push(menuItem('Edit text…', () => act.editText(one.path)));
     if (one.origin) out.push(menuItem('Download', () => act.download(one.path)));
   }
+  // Only a folder the saved version already has: one made or moved in this session has no zip yet.
+  if (one.isDir && one.state === '') out.push(menuItem('Download as .zip', () => act.download(one.path)));
   if (one.isDir && s.canEdit) {
     out.push(menuItem('New folder inside', () => act.newFolder(one.path)),
       menuItem('New text file inside', () => act.newTextFile(one.path)),

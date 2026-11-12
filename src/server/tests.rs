@@ -742,6 +742,71 @@ async fn zip_contains_every_file_byte_exact() {
 }
 
 #[tokio::test]
+async fn a_folder_zip_holds_only_that_folder_under_its_own_name() {
+    use std::io::Read;
+    let files: Vec<(&str, Vec<u8>)> = vec![
+        ("a/b/c.txt", b"c".to_vec()),
+        ("a/b/d/e.txt", b"e".to_vec()),
+        ("a/z.txt", b"z".to_vec()),
+        ("ab/x.txt", b"x".to_vec()), // shares the text "a" but is another folder
+        ("top.txt", b"t".to_vec()),
+    ];
+    let e = env_with(|r| commit_samples(r, "album", &files));
+    let (tok, _) = login(&e.app).await;
+    let r = get(&e.app, "/api/projects/album/zip?ref=main&path=a%2Fb", &tok).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(
+        r.header("content-disposition").contains("album-b-"),
+        "{}",
+        r.header("content-disposition")
+    );
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(r.body)).unwrap();
+    let mut names: Vec<String> = archive
+        .file_names()
+        .map(|n| n.unwrap().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["b/c.txt", "b/d/e.txt"]);
+    let mut got = String::new();
+    archive
+        .by_name("b/d/e.txt")
+        .unwrap()
+        .read_to_string(&mut got)
+        .unwrap();
+    assert_eq!(got, "e");
+
+    // A top-level folder keeps its name; a trailing slash is fine.
+    let r = get(&e.app, "/api/projects/album/zip?ref=main&path=a%2F", &tok).await;
+    let archive = zip::ZipArchive::new(std::io::Cursor::new(r.body)).unwrap();
+    let mut names: Vec<_> = archive
+        .file_names()
+        .map(|n| n.unwrap().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["a/b/c.txt", "a/b/d/e.txt", "a/z.txt"]);
+}
+
+#[tokio::test]
+async fn a_folder_zip_refuses_paths_that_are_not_folders_of_that_version() {
+    let e = album_env();
+    let (tok, _) = login(&e.app).await;
+    let zip = |path: &str| format!("/api/projects/album/zip?ref=main&path={path}");
+    for (path, want) in [
+        ("nope", StatusCode::NOT_FOUND),
+        ("song.wav", StatusCode::NOT_FOUND), // a file, not a folder
+        ("di", StatusCode::NOT_FOUND),       // only part of a folder's name
+        ("..%2Fdir", StatusCode::BAD_REQUEST),
+        ("dir%2F..%2Fdir", StatusCode::BAD_REQUEST),
+        ("dir%5Cx", StatusCode::BAD_REQUEST),
+        ("", StatusCode::BAD_REQUEST),
+        ("%2F", StatusCode::BAD_REQUEST),
+    ] {
+        assert_eq!(get(&e.app, &zip(path), &tok).await.status, want, "{path:?}");
+    }
+    assert_eq!(get(&e.app, &zip("dir"), &tok).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn write_endpoints_need_csrf_and_work_with_it() {
     let e = album_env();
     let (tok, csrf) = login(&e.app).await;

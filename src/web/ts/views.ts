@@ -21,7 +21,7 @@ export function loginView(root: HTMLElement, onLoggedIn: (session: SignedIn) => 
       onLoggedIn(await loginWithPasskey());
     } catch (err) {
       if (!(err instanceof PasskeyCancelled)) {
-        error.textContent = err instanceof ApiError ? err.message : 'Passkey sign-in failed';
+        error.textContent = err instanceof ApiError ? err.message : 'passkey sign-in failed';
       }
       passkey.disabled = false;
     }
@@ -46,7 +46,7 @@ export function loginView(root: HTMLElement, onLoggedIn: (session: SignedIn) => 
           const r = await login(name.value, password.value);
           onLoggedIn(r);
         } catch (err) {
-          error.textContent = err instanceof ApiError ? err.message : 'Could not reach the server';
+          error.textContent = err instanceof ApiError ? err.message : 'could not reach the server';
           submit.disabled = false;
         }
       } },
@@ -150,7 +150,7 @@ function archivedSection(archived: ArchivedProject[], refresh: () => void) {
     p.access === 'owner' && h('span', { class: 'row' },
       h('button', { class: 'button small', onclick: async (e) => {
         e.target.disabled = true;
-        try { await post(urls.restore(p.name)); refresh(); } catch (err) { e.target.disabled = false; alert(err instanceof ApiError ? err.message : 'Something went wrong'); }
+        try { await post(urls.restore(p.name)); refresh(); } catch (err) { e.target.disabled = false; alert(err instanceof ApiError ? err.message : 'something went wrong'); }
       } }, 'Restore'),
       h('button', { class: 'button small danger', onclick: () => deleteDialog(p.name, null, refresh) }, 'delete permanently\u2026')));
   return h('details', { class: 'archived' },
@@ -167,7 +167,7 @@ function newProjectDialog() {
       await post('/api/projects', { name: input.value.trim() });
       dialog.close();
       location.hash = hashFor(input.value.trim());
-    } catch (err) { error.textContent = err instanceof ApiError ? err.message : 'Something went wrong'; }
+    } catch (err) { error.textContent = err instanceof ApiError ? err.message : 'something went wrong'; }
   } },
     h('h2', null, 'new project'), h('label', null, 'Name', input), error,
     h('div', { class: 'row end' },

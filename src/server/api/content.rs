@@ -186,15 +186,62 @@ impl Write for ChannelWriter {
     }
 }
 
+#[derive(Deserialize)]
+pub struct ZipQuery {
+    #[serde(rename = "ref")]
+    reference: Option<String>,
+    /// Only this folder (and what is inside it), instead of the whole version.
+    path: Option<String>,
+}
+
+/// The folder a zip is limited to, checked against the version's own listing. The text only
+/// ever selects manifest entries; it is never joined onto a filesystem path.
+fn zip_folder(manifest: &Manifest, requested: &str) -> ApiResult<String> {
+    let folder = requested.trim_matches('/');
+    if folder.is_empty()
+        || folder.contains('\\')
+        || folder
+            .split('/')
+            .any(|c| c.is_empty() || c == "." || c == "..")
+    {
+        return Err(ApiError::bad_request("that is not a folder path"));
+    }
+    let inside = format!("{folder}/");
+    let exists = manifest
+        .dirs()
+        .iter()
+        .any(|d| d == folder || d.starts_with(&inside))
+        || manifest
+            .entries()
+            .iter()
+            .any(|e| e.path.starts_with(&inside));
+    if exists {
+        Ok(folder.to_owned())
+    } else {
+        Err(ApiError::not_found("no such folder in this version"))
+    }
+}
+
 pub async fn zip(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,
     Path(project): Path<String>,
-    Query(q): Query<RefQuery>,
+    Query(q): Query<ZipQuery>,
 ) -> ApiResult<Response> {
     let (snap, manifest) = state
-        .resolve_manifest(sess.who(), project.clone(), q.reference())
+        .resolve_manifest(
+            sess.who(),
+            project.clone(),
+            q.reference
+                .clone()
+                .unwrap_or_else(|| DEFAULT_REF.to_owned()),
+        )
         .await?;
+    let folder = q
+        .path
+        .as_deref()
+        .map(|p| zip_folder(&manifest, p))
+        .transpose()?;
     let Some(permit) = state.try_stream_slot() else {
         return Err(ApiError::busy());
     };
@@ -205,6 +252,7 @@ pub async fn zip(
         let result = write_zip(
             &producer,
             &manifest,
+            folder.as_deref(),
             ChannelWriter {
                 tx: tx.clone(),
                 buf: Vec::new(),
@@ -214,9 +262,17 @@ pub async fn zip(
             let _ = tx.blocking_send(Err(e));
         }
     });
+    let what = match &q.path {
+        Some(p) => format!(
+            "{}-{}",
+            project,
+            p.trim_matches('/').rsplit('/').next().unwrap_or_default()
+        ),
+        None => project.clone(),
+    };
     let name = format!(
         "{}-{}.zip",
-        project.replace(['/', '"', '\\'], "_"),
+        what.replace(['/', '"', '\\'], "_"),
         &hex(&snap)[..8]
     );
     let mut res = Response::new(Body::from_stream(ReceiverStream::new(rx)));
@@ -234,15 +290,30 @@ pub async fn zip(
     Ok(res)
 }
 
-fn write_zip(state: &AppState, manifest: &Arc<Manifest>, out: ChannelWriter) -> io::Result<()> {
+/// Writes the version (or just `folder` of it) as a zip. A folder's files sit under the folder's
+/// own name, so unzipping gives one tidy folder.
+fn write_zip(
+    state: &AppState,
+    manifest: &Arc<Manifest>,
+    folder: Option<&str>,
+    out: ChannelWriter,
+) -> io::Result<()> {
     use zip::write::SimpleFileOptions;
     use zip::{CompressionMethod, ZipWriter};
     let mut zw = ZipWriter::new_stream(out);
-    for dir in manifest.dirs() {
-        zw.add_directory(format!("{dir}/"), SimpleFileOptions::default())
+    // The part of a path to drop so `folder/x/y` becomes `folder/x/y` under its own name:
+    // `parent/` comes off, the folder's name stays.
+    let strip = folder.map(|f| f.rfind('/').map_or(0, |i| i + 1));
+    let wanted = |path: &str| match folder {
+        None => true,
+        Some(f) => path == f || path.strip_prefix(f).is_some_and(|r| r.starts_with('/')),
+    };
+    let named = |path: &str| strip.map_or(path, |n| &path[n..]).to_owned();
+    for dir in manifest.dirs().iter().filter(|d| wanted(d)) {
+        zw.add_directory(format!("{}/", named(dir)), SimpleFileOptions::default())
             .map_err(io::Error::other)?;
     }
-    for e in manifest.entries() {
+    for e in manifest.entries().iter().filter(|e| wanted(&e.path)) {
         // Belt and braces: ingest, upload and pull all validate paths, but an archive entry name
         // is what a user's unzipper trusts, so never write one that could escape its folder.
         if e.path.contains('\\')
@@ -260,7 +331,7 @@ fn write_zip(state: &AppState, manifest: &Arc<Manifest>, out: ChannelWriter) -> 
             .compression_method(CompressionMethod::Stored)
             .large_file(e.size >= u64::from(u32::MAX))
             .unix_permissions(if e.executable { 0o755 } else { 0o644 });
-        zw.start_file(e.path.as_str(), opts)
+        zw.start_file(named(&e.path), opts)
             .map_err(io::Error::other)?;
         crate::store::write_file(state.blobs(), &e.chunks, &mut zw)
             .map_err(|e| io::Error::other(e.to_string()))?;

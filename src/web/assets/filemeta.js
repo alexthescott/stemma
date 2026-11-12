@@ -99,7 +99,7 @@ export function fileMetaPanel(meta, hash) {
             await fn();
         }
         catch (err) {
-            error.textContent = err instanceof ApiError ? err.message : 'Something went wrong';
+            error.textContent = err instanceof ApiError ? err.message : 'something went wrong';
         }
         finally {
             if (btn && btn.isConnected)
@@ -156,11 +156,11 @@ export function fileMetaPanel(meta, hash) {
             return h('li', null, h('p', { class: 'note-text' }, n.text), h('div', { class: 'muted' }, `${n.author} · ${fmtDate(n.at)} `, actions));
         }));
         if (!notes.length)
-            list.append(h('li', { class: 'muted empty-note' }, 'No notes yet.'));
+            list.append(h('li', { class: 'muted empty-note' }, 'no notes yet.'));
     };
     draw();
     meta.watch(panel, (changedHash) => { if (changedHash === hash)
         draw(); });
-    panel.append(h('div', { class: 'meta-row' }, favBtn, canLabel ? labels : labelText), h('h3', null, 'notes'), list, form, error, h('p', { class: 'muted hint' }, 'Labels and notes stay with this exact file content in this project, in every version that has it. Favorites are yours alone.'));
+    panel.append(h('div', { class: 'meta-row' }, favBtn, canLabel ? labels : labelText), h('h3', null, 'notes'), list, form, error, h('p', { class: 'muted hint' }, 'labels and notes stay with this exact file content in this project, in every version that has it. favorites are yours alone.'));
     return panel;
 }

@@ -19,7 +19,7 @@ export function pickFolder(staged, paths, onPick) {
     const dialog = h('dialog', null, h('form', { method: 'dialog', class: 'stack', onsubmit: (e) => {
             e.preventDefault();
             if (choice === null) {
-                error.textContent = 'Pick a folder.';
+                error.textContent = 'pick a folder.';
                 return;
             }
             dialog.close();

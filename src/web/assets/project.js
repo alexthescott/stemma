@@ -183,7 +183,7 @@ function header(name, detail, line, lineNames, ref, currentSnap, go, onDone, can
                 onDone();
             }
             catch (err) {
-                alert(err instanceof ApiError ? err.message : 'Something went wrong');
+                alert(err instanceof ApiError ? err.message : 'something went wrong');
             } } },
         detail.access === 'owner' && { label: 'share', onclick: () => openShareDialog(name, me) },
         detail.access === 'owner' && { label: 'archive\u2026', onclick: () => archiveDialog(name) },
@@ -218,7 +218,7 @@ function pickCover(name, onDone) {
                 onDone();
             }
             catch (err) {
-                alert(err instanceof ApiError ? err.message : 'Something went wrong');
+                alert(err instanceof ApiError ? err.message : 'something went wrong');
             }
         } });
     document.body.append(input);
@@ -258,13 +258,13 @@ function pendingTextView(container, f) {
     const name = f.path.split('/').pop();
     const isMd = /\.(md|markdown)$/i.test(name);
     container.append(h('div', { class: 'viewer-head' }, h('h2', null, name), h('div', { class: 'muted' }, `${fmtBytes(f.size)} · not saved yet`)), h('div', { class: 'viewer-body' }, f.content === ''
-        ? h('p', { class: 'muted' }, 'Empty so far. Use “edit text” to write something.')
+        ? h('p', { class: 'muted' }, 'empty so far. use “edit text” to write something.')
         : (isMd ? renderMarkdown(f.content) : h('pre', { class: 'text-preview' }, f.content))));
 }
 function browserWindows(c) {
     const { name, tree, line, snapParam, go, canEdit, edit, readOnlyWhy, upload, removal, meta, onDone, path } = c;
     if (!tree)
-        return [windowBox('files', h('div', { class: 'empty' }, h('p', null, 'No versions yet.'), h('p', { class: 'muted' }, canEdit ? 'Drop a folder, files or a .zip anywhere on this page, or use "upload new version". From a terminal: stemma snapshot <project> --dir <folder> -m "message"' : 'Nothing has been saved to this project yet.')))];
+        return [windowBox('files', h('div', { class: 'empty' }, h('p', null, 'no versions yet.'), h('p', { class: 'muted' }, canEdit ? 'drop a folder, files or a .zip anywhere on this page, or use "upload new version". from a terminal: stemma snapshot <project> --dir <folder> -m "message"' : 'nothing has been saved to this project yet.')))];
     const base = buildTree(tree.entries, tree.dirs || []);
     const baseDirs = base.allDirs();
     // Pending changes belong to one version of one line; a newer version means starting fresh.
@@ -292,7 +292,7 @@ function browserWindows(c) {
             location.hash = target;
     };
     const uploadInto = async (into, dataTransfer) => {
-        if (pending.ops.length && !confirm('Uploading saves a new version straight away. Save or discard your pending changes first, or they will be lost. Upload anyway?'))
+        if (pending.ops.length && !confirm('uploading saves a new version straight away. save or discard your pending changes first, or they will be lost. upload anyway?'))
             return;
         const items = dataTransfer ? await collectDropped(dataTransfer) : [];
         openUploadDialog({ project: name, ...upload, onDone, items, into });
@@ -337,7 +337,7 @@ function browserWindows(c) {
     if (snapParam)
         out.push(h('p', { class: 'badge note' }, `Viewing snapshot ${tree.snapshot.slice(0, 8)}`, ' ', h('a', { href: hashFor(name, { line }) }, 'back to latest on this line')));
     if (!tree.snapshot)
-        out.push(h('p', { class: 'muted' }, 'Nothing has been saved to this line yet. Make a folder or a text file here, or upload files.'));
+        out.push(h('p', { class: 'muted' }, 'nothing has been saved to this line yet. make a folder or a text file here, or upload files.'));
     out.push(desk.el);
     const wins = [];
     if (file) {
@@ -385,7 +385,7 @@ function historyWindow(c) {
 function historyPanel(name, snapshots, headsAt, currentSnap, snapParam, go, canEdit, onMirror) {
     const list = h('ol', { class: 'history-list' });
     if (!snapshots.length)
-        return [h('p', { class: 'muted' }, 'Nothing here yet.')];
+        return [h('p', { class: 'muted' }, 'nothing here yet.')];
     const lookup = new Set(snapshots.map((s) => s.id));
     const item = (s) => {
         const lines = headsAt.get(s.id) || [];
@@ -427,10 +427,10 @@ function archiveDialog(name) {
                 location.hash = '#/';
             }
             catch (err) {
-                error.textContent = err instanceof ApiError ? err.message : 'Something went wrong';
+                error.textContent = err instanceof ApiError ? err.message : 'something went wrong';
                 confirmBtn.disabled = false;
             }
-        } }, h('h2', null, `Archive \u201C${name}\u201D?`), h('p', null, 'It disappears from the project list and becomes read-only (no uploads or syncing) for everyone. All of its history and files are kept on this node.'), h('p', { class: 'muted' }, 'Folders on your computers that are linked to it are not touched. You can restore it from \u201CArchived\u201D on the project list at any time.'), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), confirmBtn)));
+        } }, h('h2', null, `Archive \u201C${name}\u201D?`), h('p', null, 'it disappears from the project list and becomes read-only (no uploads or syncing) for everyone. all of its history and files are kept on this node.'), h('p', { class: 'muted' }, 'folders on your computers that are linked to it are not touched. you can restore it from \u201CArchived\u201D on the project list at any time.'), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), confirmBtn)));
     dialog.addEventListener('close', () => dialog.remove());
     document.body.append(dialog);
     dialog.showModal();
@@ -453,10 +453,10 @@ export function deleteDialog(name, detail, onDone = () => { location.hash = '#/'
                 onDone();
             }
             catch (err) {
-                error.textContent = err instanceof ApiError ? err.message : 'Something went wrong';
+                error.textContent = err instanceof ApiError ? err.message : 'something went wrong';
                 confirmBtn.disabled = input.value !== name;
             }
-        } }, h('h2', null, `Delete \u201C${name}\u201D permanently?`), h('p', null, 'This removes the project and its whole version history from this node, for everyone, and frees the files only it used. It can\u2019t be undone.'), h('p', { class: 'muted' }, 'Want to keep the history? Use \u201CArchive\u201D instead. Projects forked from this one keep working and keep their own copy of the history. Folders on your computers that were synced to it are not touched.'), detail?.forked_from && h('p', { class: 'muted' }, 'The project it was forked from is not affected.'), h('label', null, `Type \u201C${name}\u201D to confirm`, input), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), confirmBtn)));
+        } }, h('h2', null, `Delete \u201C${name}\u201D permanently?`), h('p', null, 'this removes the project and its whole version history from this node, for everyone, and frees the files only it used. it can\u2019t be undone.'), h('p', { class: 'muted' }, 'want to keep the history? use \u201CArchive\u201D instead. projects forked from this one keep working and keep their own copy of the history. folders on your computers that were synced to it are not touched.'), detail?.forked_from && h('p', { class: 'muted' }, 'the project it was forked from is not affected.'), h('label', null, `Type \u201C${name}\u201D to confirm`, input), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), confirmBtn)));
     dialog.addEventListener('close', () => dialog.remove());
     document.body.append(dialog);
     dialog.showModal();
@@ -486,9 +486,9 @@ function forkDialog(project, snapshotId, currentLine, canEdit) {
                 }
             }
             catch (err) {
-                error.textContent = err instanceof ApiError ? err.message : 'Something went wrong';
+                error.textContent = err instanceof ApiError ? err.message : 'something went wrong';
             }
-        } }, h('h2', null, `Fork from ${shortId(snapshotId)}`), h('p', { class: 'muted' }, 'Nothing is copied: the fork shares all data with the original.'), mode('project', 'New project', 'Carry on in a new direction with its own history.', true), canEdit && mode('line', 'New line in this project', 'A named branch next to the others (advanced).', false), h('label', null, 'Name', nameInput), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'fork'))));
+        } }, h('h2', null, `Fork from ${shortId(snapshotId)}`), h('p', { class: 'muted' }, 'nothing is copied: the fork shares all data with the original.'), mode('project', 'New project', 'Carry on in a new direction with its own history.', true), canEdit && mode('line', 'New line in this project', 'A named branch next to the others (advanced).', false), h('label', null, 'Name', nameInput), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'fork'))));
     dialog.addEventListener('close', () => dialog.remove());
     document.body.append(dialog);
     dialog.showModal();

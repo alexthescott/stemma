@@ -4,8 +4,6 @@
 * Upload progress that survives a page reload; per-file retry in the upload dialog.
 * Record empty directories when ingesting a folder or syncing (the manifest has `dirs` now, and the web UI uses it; `stemma snapshot`, the sync client and `sync --down` still skip them).
 * An option to *store with a mapped name* for Windows-invalid names instead of rejecting the folder (needs a format decision).
-* Windows: a `stemma agent` that runs every link's watch loop plus status for a future tray, with a
-  single-instance guard (named mutex) and a named pipe for "sync now" / "pause" (BUILD_PLAN I2).
 * Client web cache: a setting for its size limit (fixed at 512 MiB), and keeping playback copies of tracks already played.
 * Windows: the hash cache (`cache-*.json`) lives with the credentials in `%APPDATA%\stemma` (roaming);
   moving it to `%LOCALAPPDATA%` only matters for roaming profiles.
@@ -13,7 +11,6 @@
   "at startup" variant for a headless host is BUILD_PLAN I6.
 * Per-DAW "collect all and save" helpers and path-rewrite adapters (docs/spec.md §9).
 * Debounced file-watcher auto-snapshots.
-* Signed snapshots (ed25519) and Phase 2 sync over Tailscale/iroh.
 * Video poster frames and proxies.
 
 ## Tray on Linux
@@ -24,20 +21,17 @@ Windows toasts use PowerShell's app identity for now; a real AppUserModelID come
 
 ## Left over from sync (see docs/sync.md "Not done")
 * Prune mirrors of lines the peer deleted; offer it in `peer status`.
-* Push (so a node behind NAT can be the active side), and pairing that works both ways at once.
+* Pairing that works both ways at once.
 * Per-user signing keys; optional backfill signing for versions this node can prove it made.
 * Serve and fetch very large manifests as streams instead of reading them whole.
 * Optional auto-purge of archived projects after N days (archiving currently keeps them until someone deletes them permanently).
-* Per-file metadata (labels, notes, favorites) is built (BUILD_PLAN Part G, design notes in `src/repo/filemeta.rs`).
-  Still open: filter the file list by label or favorites; editing a note (today: delete and re-add); per-file
+* File metadata (labels, notes, favorites; design notes in `src/repo/filemeta.rs`): filter the file list by label or favorites; editing a note (today: delete and re-add); per-file
   timestamped comments on audio (Phase 3) can grow out of notes.
-* Pre-built previews are done (`preview/prebuild.rs`). Still open: prioritize waveform + metadata ahead of the slower audio proxy.
+* Previews: prioritize waveform + metadata ahead of the slower audio proxy.
 * Backups: a scheduled `stemma backup` (launchd `StartCalendarInterval`) and a backup of the `previews/` cache is deliberately not included.
 * Graph view: collapse long straight runs, and show forked-from history of a forked project.
 * Interface preferences (highlight color, theme) are per node today (`user_prefs`). Carrying them to the
   user's other nodes would need per-user identity across nodes (Phase 2 signing keys) first.
-* Web UI: the remaining sentence-case strings set at runtime (progress and status text, dialog prose) could
-  move to the lowercase voice the buttons and titles now use.
 
 ## Left over from the file desktop (see docs/architecture.md "Desktop-style edits")
 * Stage a rename or move for a *file you are viewing* without losing playback; the viewer reloads when its file changes.
@@ -46,7 +40,6 @@ Windows toasts use PowerShell's app identity for now; a real AppUserModelID come
 * Undo/redo stack with redo; keyboard shortcuts for new folder (browsers reserve Cmd+Shift+N).
 * Compare a text file's pending edit with the saved one (a diff).
 * Upload into a folder of a lone `.zip` (today a zip always unpacks at the top level; individual files and folders go where you drop them).
-* Folder download as .zip from the context menu (the zip endpoint is whole-version only).
 
 ## Left over from the security and performance review (November 2026)
 Found by reading the code; the speed-ups below were not measured, so measure before and after.
@@ -66,16 +59,13 @@ Found by reading the code; the speed-ups below were not measured, so measure bef
 * Previews copy the source file to `tmp/` before ffmpeg reads it, and decode an image once per thumbnail size.
 * Web UI: about 35 unbundled modules each revalidate on load; content-hashed URLs with long `max-age` would remove that.
 * Release profile: `lto = "fat"` and `codegen-units = 1` may give a few percent; not measured.
-* Login lockout is per name and per address, so anyone can lock a known name out for five minutes. A growing delay
-  (not a hard lock) would be kinder.
 
-- Admin break-glass access to a private project, with an audit trail (admins currently get no implicit access).
-- Removing a user who is the sole owner of a project leaves it with no owner; reassign or block.
+* Admin break-glass access to a private project, with an audit trail (admins currently get no implicit access).
 
-- Storage: per-snapshot "added bytes" in the history list, and the used/limit figure in `stemma status --json` so the tray can warn near the limit.
-- Push: pushing a project the receiver has never seen (create it from the push, behind an explicit grant), and resuming a single huge chunk mid-object.
-- Nodes: show the name the other node uses for this one in the push preview (today: "line@(your name there)"); a "paused" state per node.
-- Storage: refuse (not just warn) a local `stemma snapshot` that would pass the limit, behind a flag.
+* Storage: per-snapshot "added bytes" in the history list.
+* Push: pushing a project the receiver has never seen (create it from the push, behind an explicit grant), and resuming a single huge chunk mid-object.
+* Nodes: show the name the other node uses for this one in the push preview (today: "line@(your name there)"); a "paused" state per node.
+* Storage: refuse (not just warn) a local `stemma snapshot` that would pass the limit, behind a flag.
 * Plan screen: untick single files to leave them as they are (today a plan is applied whole).
 * A "clear recovery folder" button once its contents are pushed or no longer wanted.
 * Choose the line a folder follows when bringing a project in (it follows `main`).

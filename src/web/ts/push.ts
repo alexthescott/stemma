@@ -22,7 +22,7 @@ async function pushTargets(project: string) {
 
 /** Opens the push dialog. `peer` and `lines` are optional starting choices. */
 export function openPushDialog({ project, peer = null, lines = null, onDone }: PushOptions) {
-  const body = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Looking for nodes that accept pushes…'));
+  const body = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'looking for nodes that accept pushes…'));
   const dialog = h('dialog', { class: 'push-dialog' }, h('h2', null, `Push “${project}”`), body);
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);
@@ -38,11 +38,11 @@ export function openPushDialog({ project, peer = null, lines = null, onDone }: P
     } catch (err) { body.replaceChildren(h('p', { class: 'error' }, message(err)), close); return; }
     const own = detail.lines.filter((l) => !l.remote && l.head).map((l) => l.name);
     const open = targets.filter((t) => t.ok);
-    if (!own.length) { body.replaceChildren(h('p', null, 'This project has no versions of your own to push yet.'), close); return; }
+    if (!own.length) { body.replaceChildren(h('p', null, 'this project has no versions of your own to push yet.'), close); return; }
     if (!open.length) {
       body.replaceChildren(
-        h('p', null, 'No linked node accepts pushes to this project yet.'),
-        h('p', { class: 'muted' }, 'On the other node, open Nodes, find this node, and allow pushes for “' + project + '”. (Pushing never changes their lines; what you send arrives as copies they can merge.)'),
+        h('p', null, 'no linked node accepts pushes to this project yet.'),
+        h('p', { class: 'muted' }, 'on the other node, open Nodes, find this node, and allow pushes for “' + project + '”. (Pushing never changes their lines; what you send arrives as copies they can merge.)'),
         ...targets.filter((t) => t.why).map((t) => h('p', { class: 'muted' }, `${t.name}: ${t.why}`)),
         close);
       return;
@@ -63,10 +63,10 @@ export function openPushDialog({ project, peer = null, lines = null, onDone }: P
 
     async function preview() {
       const chosen = picked();
-      if (!chosen.length) { error.textContent = 'Choose at least one line.'; return; }
+      if (!chosen.length) { error.textContent = 'choose at least one line.'; return; }
       reset();
       previewBtn.disabled = true;
-      out.textContent = `Asking ${who.value} what it already has…`;
+      out.textContent = `asking ${who.value} what it already has…`;
       try {
         const job = await runJob(who.value, { action: 'push-preview', project, lines: chosen });
         if (job.state === 'failed') { out.replaceChildren(); error.textContent = job.error!; return; }
@@ -87,18 +87,18 @@ export function openPushDialog({ project, peer = null, lines = null, onDone }: P
       sendBtn.disabled = true;
       previewBtn.disabled = true;
       error.textContent = '';
-      out.textContent = `Pushing to ${who.value}…`;
+      out.textContent = `pushing to ${who.value}…`;
       try {
         const job = await runJob(who.value, { action: 'push', project, lines: picked() });
         if (job.state === 'failed') { out.replaceChildren(); error.textContent = job.error!; previewBtn.disabled = false; return; }
         const r = job.result.report;
-        out.replaceChildren(h('p', null, `Pushed ${plural(r.snapshots, 'version')} (${fmtBytes(r.bytes)}). On ${who.value}: ${r.lines.join(', ') || 'no new lines'}. The people there can now merge it.`));
+        out.replaceChildren(h('p', null, `pushed ${plural(r.snapshots, 'version')} (${fmtBytes(r.bytes)}). on ${who.value}: ${r.lines.join(', ') || 'no new lines'}. the people there can now merge it.`));
         onDone?.();
       } catch (err) { out.replaceChildren(); error.textContent = message(err); previewBtn.disabled = false; }
     }
 
     body.replaceChildren(
-      h('p', { class: 'muted' }, 'Pushing sends whole versions. It adds copies on the other node and never moves or merges anything there.'),
+      h('p', { class: 'muted' }, 'pushing sends whole versions. it adds copies on the other node and never moves or merges anything there.'),
       h('label', null, 'send to', who),
       h('fieldset', { class: 'lines-pick' }, h('legend', null, 'lines'), ...boxes),
       out, error,

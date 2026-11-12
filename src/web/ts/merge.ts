@@ -19,7 +19,7 @@ export interface MergeOptions {
 
 type Step = 'preview' | 'decide' | 'done';
 
-const message = (err: unknown) => (err instanceof ApiError ? err.message : 'Something went wrong');
+const message = (err: unknown) => (err instanceof ApiError ? err.message : 'something went wrong');
 const KIND: Record<string, string> = { added: 'new', modified: 'changed', deleted: 'deleted' };
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const ext = (p: string) => (p.split('.').pop() || '').toLowerCase();
@@ -61,7 +61,7 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
     const src = from.value;
     const head = h('div', { class: 'stack' },
       h('h2', null, `Merge ${src} into ${into}`),
-      h('p', { class: 'muted' }, `You are bringing ${src}’s work into ${into}. Nothing changes until you merge, and the result is one new version on ${into}. ${src} stays exactly as it is.`),
+      h('p', { class: 'muted' }, `you are bringing ${src}’s work into ${into}. nothing changes until you merge, and the result is one new version on ${into}. ${src} stays exactly as it is.`),
       h('div', { class: 'row wrap' }, h('label', { class: 'picker' }, 'bring in work from ', from), h('span', null, 'into'), h('strong', { class: 'badge' }, into)));
     body.append(head);
     if (pv.state === 'up_to_date') {
@@ -72,7 +72,7 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
     if (pv.state === 'fast_forward') {
       body.append(
         h('p', null, `“${into}” hasn’t changed since “${src}” branched off, so it can simply move forward to match it.`),
-        h('p', { class: 'muted' }, 'No new version is created; the history stays a straight line.'),
+        h('p', { class: 'muted' }, 'no new version is created; the history stays a straight line.'),
         h('div', { class: 'row end' }, btn('cancel', close), btn('move forward', () => submit(), 'button primary')));
       return;
     }
@@ -94,7 +94,7 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
           need
             ? h('ul', { class: 'mini-list' }, pv.conflicts.map((c) => h('li', null, c.path)))
             : h('p', { class: 'muted' }, 'nothing'))),
-      !pv.base ? h('p', { class: 'muted' }, 'These lines have no shared history, so every file present in both is compared directly.') : '',
+      !pv.base ? h('p', { class: 'muted' }, 'these lines have no shared history, so every file present in both is compared directly.') : '',
     );
     if (need) {
       body.append(h('div', { class: 'row end' }, btn('cancel', close), btn(`review the ${plural(need, 'file')} →`, () => { step = 'decide'; current = 0; render(); }, 'button primary')));
@@ -148,7 +148,7 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
         nav,
         h('div', { class: 'stack' },
           h('strong', null, c.path),
-          h('p', { class: 'muted' }, `Both sides changed this file after they split. Pick what the merged version should hold.`),
+          h('p', { class: 'muted' }, `both sides changed this file after they split. pick what the merged version should hold.`),
           h('div', { class: 'merge-pair' },
             card('ours', `keep ${into}’s`, into, side(c.ours)),
             card('theirs', `take ${src}’s`, src, side(c.theirs))),
@@ -200,9 +200,9 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
           : `New version ${shortId(r.snapshot)}. It has two parents: where ${into} was, and where ${src} was.`)),
       canTidy ? h('div', { class: 'merge-card' },
         h('label', { class: 'radio compact' }, tidy, h('strong', null, `delete line “${src}” (restorable for 14 days)`)),
-        h('p', { class: 'muted' }, `Its work is all in ${into} now, so nothing is lost. Left unticked, the line stays and keeps its “merged into ${into}” note. Folders that follow ${src} can then follow ${into} in one step.`)) : '',
+        h('p', { class: 'muted' }, `its work is all in ${into} now, so nothing is lost. left unticked, the line stays and keeps its “merged into ${into}” note. folders that follow ${src} can then follow ${into} in one step.`)) : '',
       r.previous ? h('div', { class: 'merge-card undo' }, h('strong', null, 'changed your mind?'),
-        h('p', { class: 'muted' }, `Put ${into} back at ${shortId(r.previous)}. The merged result isn’t deleted; it moves to a line of its own.`),
+        h('p', { class: 'muted' }, `put ${into} back at ${shortId(r.previous)}. the merged result isn’t deleted; it moves to a line of its own.`),
         btn(`move ${into} back to ${shortId(r.previous)}`, undo)) : '',
       err2,
       h('div', { class: 'row end' }, btn('done', finish, 'button primary')));
@@ -213,7 +213,7 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
   function render() {
     clear(body);
     error.textContent = '';
-    if (!preview) { body.append(h('h2', null, `Merge into “${into}”`), h('p', { class: 'muted' }, 'Comparing…')); return; }
+    if (!preview) { body.append(h('h2', null, `merge into “${into}”`), h('p', { class: 'muted' }, 'comparing…')); return; }
     if (step === 'done') renderDone();
     else if (step === 'decide') renderDecide();
     else renderPreview();
@@ -222,7 +222,7 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
   async function load() {
     preview = null; choices.clear(); step = 'preview';
     render();
-    if (!from.value) { clear(body); body.append(h('p', null, 'There are no other lines to merge from.'), h('div', { class: 'row end' }, btn('close', close))); return; }
+    if (!from.value) { clear(body); body.append(h('p', null, 'there are no other lines to merge from.'), h('div', { class: 'row end' }, btn('close', close))); return; }
     try { preview = await get<MergePreview>(mergeUrls.preview(project, from.value, into)); render(); }
     catch (err) { clear(body); error.textContent = message(err); body.append(h('div', { class: 'row end' }, btn('close', close))); }
   }

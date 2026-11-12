@@ -14,17 +14,17 @@ function svg(tag, attrs) {
 }
 /** Fetches the whole graph and draws it. Returns the element immediately; it fills in when ready. */
 export function graphPanel({ project, line, headsAt, currentSnap, snapParam, go }) {
-    const box = h('div', { class: 'graph' }, h('p', { class: 'muted' }, 'Loading the graph…'));
+    const box = h('div', { class: 'graph' }, h('p', { class: 'muted' }, 'loading the graph…'));
     get(urls.log(project, line, true)).then(({ snapshots }) => {
         box.replaceChildren(...drawGraph(snapshots, { headsAt, currentSnap, snapParam, go }));
     }, () => {
-        box.replaceChildren(h('p', { class: 'error' }, 'Could not load the graph.'));
+        box.replaceChildren(h('p', { class: 'error' }, 'could not load the graph.'));
     });
     return box;
 }
 export function drawGraph(snapshots, { headsAt, currentSnap, snapParam, go }) {
     if (!snapshots.length)
-        return [h('p', { class: 'muted' }, 'Nothing here yet.')];
+        return [h('p', { class: 'muted' }, 'nothing here yet.')];
     const g = layoutGraph(snapshots);
     const width = g.lanes * COL_W + COL_W / 2;
     const height = snapshots.length * ROW_H;

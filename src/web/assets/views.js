@@ -19,7 +19,7 @@ export function loginView(root, onLoggedIn) {
             }
             catch (err) {
                 if (!(err instanceof PasskeyCancelled)) {
-                    error.textContent = err instanceof ApiError ? err.message : 'Passkey sign-in failed';
+                    error.textContent = err instanceof ApiError ? err.message : 'passkey sign-in failed';
                 }
                 passkey.disabled = false;
             }
@@ -46,7 +46,7 @@ export function loginView(root, onLoggedIn) {
                     onLoggedIn(r);
                 }
                 catch (err) {
-                    error.textContent = err instanceof ApiError ? err.message : 'Could not reach the server';
+                    error.textContent = err instanceof ApiError ? err.message : 'could not reach the server';
                     submit.disabled = false;
                 }
             } }, h('label', null, '> name', name), h('label', null, '> password', password), error, submit, passkeyRow)
@@ -118,7 +118,7 @@ function archivedSection(archived, refresh) {
             }
             catch (err) {
                 e.target.disabled = false;
-                alert(err instanceof ApiError ? err.message : 'Something went wrong');
+                alert(err instanceof ApiError ? err.message : 'something went wrong');
             }
         } }, 'Restore'), h('button', { class: 'button small danger', onclick: () => deleteDialog(p.name, null, refresh) }, 'delete permanently\u2026')));
     return h('details', { class: 'archived' }, h('summary', null, `archived (${archived.length})`), h('ul', { class: 'archived-list' }, archived.map(row)));
@@ -134,7 +134,7 @@ function newProjectDialog() {
                 location.hash = hashFor(input.value.trim());
             }
             catch (err) {
-                error.textContent = err instanceof ApiError ? err.message : 'Something went wrong';
+                error.textContent = err instanceof ApiError ? err.message : 'something went wrong';
             }
         } }, h('h2', null, 'new project'), h('label', null, 'Name', input), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'create'))));
     dialog.addEventListener('close', () => dialog.remove());

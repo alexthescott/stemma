@@ -23,8 +23,8 @@ export async function nodesView(root: HTMLElement) {
     thisNode(data.node, refresh),
     bigFetch(data),
     ...(peerWindows.length ? peerWindows : [windowBox('linked nodes', [
-      h('p', null, 'No node is linked yet.'),
-      h('p', { class: 'muted' }, 'Create an invite code here and enter it on the other node, or enter a code from the other node above.')])]));
+      h('p', null, 'no node is linked yet.'),
+      h('p', { class: 'muted' }, 'create an invite code here and enter it on the other node, or enter a code from the other node above.')])]));
 }
 
 // ---- this node, and linking ----
@@ -36,9 +36,9 @@ function thisNode(node: ThisNode, refresh: Refresh) {
     try {
       const r = await post(nodeUrls.invite);
       invite.replaceChildren(
-        h('p', null, 'One-time code (valid ', Math.round(r.expires_in_secs / 60), ' minutes, works once):'),
+        h('p', null, 'one-time code (valid ', Math.round(r.expires_in_secs / 60), ' minutes, works once):'),
         h('p', { class: 'code-box' }, r.code),
-        h('p', { class: 'muted' }, `On the other node: Nodes ▸ “link to a node”, enter this node’s address and the code. Both screens show a fingerprint; they should match what each side shows for the other (this node: ${r.fingerprint}).`));
+        h('p', { class: 'muted' }, `on the other node: nodes ▸ “link to a node”, enter this node’s address and the code. both screens show a fingerprint; they should match what each side shows for the other (this node: ${r.fingerprint}).`));
     } catch (err) { invite.replaceChildren(h('p', { class: 'error' }, message(err))); }
     inviteBtn.disabled = false;
   } }, 'create an invite code');
@@ -63,13 +63,13 @@ function thisNode(node: ThisNode, refresh: Refresh) {
     h('label', null, '> their code', code),
     h('label', null, '> call it (optional)', name),
     h('label', null, '> your address (optional)', mine),
-    h('p', { class: 'muted' }, 'Give your address if the other node should also be able to fetch from and push to this one. Leave it empty if only this node will start transfers (a laptop behind a router, say).'),
+    h('p', { class: 'muted' }, 'give your address if the other node should also be able to fetch from and push to this one. leave it empty if only this node will start transfers (a laptop behind a router, say).'),
     h('label', { class: 'check' }, insecure, ' allow an unencrypted connection to a public address (the code could be read on the way; prefer https or a private network such as Tailscale)'),
     err, joinBtn);
 
   return windowBox('this node', [
     h('p', null, h('strong', null, node.name), ' ', h('span', { class: 'badge' }, node.fingerprint)),
-    h('p', { class: 'muted' }, 'The fingerprint is this node’s identity. Compare it with what the other node shows for you before trusting a link.'),
+    h('p', { class: 'muted' }, 'the fingerprint is this node’s identity. compare it with what the other node shows for you before trusting a link.'),
     h('div', { class: 'two-col' },
       h('section', null, h('h2', null, 'let another node link to this one'), inviteBtn, invite),
       h('section', null, h('h2', null, 'link to a node'), join))], 'node-win');
@@ -102,7 +102,7 @@ function bigFetch(data: NodesOverview) {
 // ---- one linked node ----
 
 function peerWindow(p: Peer, projects: string[], refresh: Refresh) {
-  const remote = h('div', { class: 'remote' }, h('p', { class: 'muted' }, 'Asking the node what it allows…'));
+  const remote = h('div', { class: 'remote' }, h('p', { class: 'muted' }, 'asking the node what it allows…'));
   const state = h('span', { class: 'badge' }, 'checking…');
   get<PeerRemote>(nodeUrls.remote(p.name)).then((r) => fillRemote(remote, state, p, r, refresh)).catch((err) => {
     state.textContent = 'unreachable';
@@ -115,7 +115,7 @@ function peerWindow(p: Peer, projects: string[], refresh: Refresh) {
     ? h('ul', { class: 'plain' }, p.activity.map((a) => h('li', { class: 'muted' },
       `${({ fetch: 'You fetched', push: 'You pushed', received: 'They pushed' } as Record<string, string>)[a.kind] || a.kind} “${a.project}” ${ago(a.at)}`,
       h('span', { class: 'when' }, ` (${fmtDate(a.at)})`))))
-    : h('p', { class: 'muted' }, 'No transfers with this node yet.');
+    : h('p', { class: 'muted' }, 'no transfers with this node yet.');
 
   return windowBox(`node ▸ ${p.name}`, [
     h('div', { class: 'row wrap center' },
@@ -128,7 +128,7 @@ function peerWindow(p: Peer, projects: string[], refresh: Refresh) {
     h('h2', null, 'history'), history,
     addressForm(p, refresh),
     h('div', { class: 'row end' }, h('button', { class: 'button danger small', type: 'button', onclick: async () => {
-      if (!confirm(`Unlink ${p.name}? Copies already received stay; they just can’t exchange more until you link again.`)) return;
+      if (!confirm(`unlink ${p.name}? copies already received stay; they just can’t exchange more until you link again.`)) return;
       try { await unpair(p.name); refresh(); } catch (err) { alert(message(err)); }
     } }, 'unlink this node'))], 'peer-win');
 }
@@ -143,12 +143,12 @@ function addressForm(p: Peer, refresh: Refresh) {
       err.textContent = '';
       try { await post(nodeUrls.address(p.name), { url: input.value.trim() || null }); refresh(); } catch (er) { err.textContent = message(er); }
     } }, input, h('button', { class: 'button small', type: 'submit' }, 'save'), err),
-    h('p', { class: 'muted' }, 'Where this node is reached from here. Change it if its name or IP moved. The link itself (the keys) is not affected.'));
+    h('p', { class: 'muted' }, 'where this node is reached from here. change it if its name or IP moved. the link itself (the keys) is not affected.'));
 }
 
 // Per local project: may they fetch it from me, may they push into it. Words, not just boxes.
 function grantTable(p: Peer, projects: string[], refresh: Refresh) {
-  if (!projects.length) return h('p', { class: 'muted' }, 'You have no projects yet.');
+  if (!projects.length) return h('p', { class: 'muted' }, 'you have no projects yet.');
   const err = h('p', { class: 'error', role: 'alert' });
   const has = (list: { name: string }[], name: string) => list.some((x) => x.name === name);
   const toggle = (project: string, field: string, on: boolean) => async (e: Event) => {
@@ -182,8 +182,8 @@ function fillRemote(el: HTMLElement, state: HTMLElement, p: Peer, r: PeerRemote,
   if (!r.reachable) {
     state.textContent = 'unreachable';
     state.className = 'badge warn';
-    el.replaceChildren(h('p', { class: 'error' }, r.error || 'No answer.'),
-      h('p', { class: 'muted' }, 'If it is on a laptop or behind a router, it can still push to you; you can’t reach it from here.'));
+    el.replaceChildren(h('p', { class: 'error' }, r.error || 'no answer.'),
+      h('p', { class: 'muted' }, 'if it is on a laptop or behind a router, it can still push to you; you can’t reach it from here.'));
     return;
   }
   state.textContent = 'reachable';

@@ -4,7 +4,7 @@ import { h, clear, fmtDate } from './dom.js';
 import { get, post, lineUrls, ApiError } from './api.js';
 import type { DeletedLine, ProjectLine } from './model.js';
 
-const message = (err: unknown) => (err instanceof ApiError ? err.message : 'Something went wrong');
+const message = (err: unknown) => (err instanceof ApiError ? err.message : 'something went wrong');
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** "merged into main", "3 ahead": what a line is relative to the others, or '' if nothing to say. */
@@ -52,7 +52,7 @@ export function openTidyDialog({ project, lines, onDone }: TidyOptions) {
   const go = h('button', { type: 'button', class: 'button primary' }, 'delete ticked lines');
   const dialog: HTMLDialogElement = h('dialog', { class: 'wide line-dialog' }, h('div', { class: 'stack' },
     h('h2', null, 'Tidy up merged lines'),
-    h('p', { class: 'muted' }, 'Every version on these lines is also in another line, so nothing is lost. They stay restorable for 14 days.'),
+    h('p', { class: 'muted' }, 'every version on these lines is also in another line, so nothing is lost. they stay restorable for 14 days.'),
     ...boxes.map(({ l, box }) => h('label', { class: 'radio compact' }, box, h('span', null, h('strong', null, l.name), ` \u00b7 merged into ${l.merged_into}`))),
     error,
     h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), go)));
@@ -101,11 +101,11 @@ export function openDeleteLineDialog({ project, line, onDone }: DeleteLineOption
     h('h2', null, `Delete line “${line.name}”?`),
     holds
       ? h('div', { class: 'callout' }, h('strong', null, `${plural(holds, 'version')} ${holds === 1 ? 'is' : 'are'} in no other line.`),
-        h('p', null, 'You can restore the line for 14 days from “deleted lines”. After that the line is gone for good; the versions stay on the node until its storage is cleaned up.'))
+        h('p', null, 'you can restore the line for 14 days from “deleted lines”. after that the line is gone for good; the versions stay on the node until its storage is cleaned up.'))
       : h('p', null, line.merged_into
         ? `Every version is in ${line.merged_into}. Nothing is lost.`
         : 'No version is lost. You can restore the line for 14 days.'),
-    h('p', { class: 'muted' }, 'Folders that follow this line keep all their files. They will show “line gone”.'),
+    h('p', { class: 'muted' }, 'folders that follow this line keep all their files. they will show “line gone”.'),
     holds ? h('label', null, 'Type the line name to confirm', typed) : null,
     error,
     h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), go)));
@@ -120,11 +120,11 @@ const daysLeft = (s: number) => {
 };
 
 export function openDeletedLinesDialog({ project, onDone }: { project: string; onDone: (restored?: string) => void }) {
-  const list = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Loading…'));
+  const list = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'loading…'));
   const error = h('p', { class: 'error', role: 'alert' });
   const dialog: HTMLDialogElement = h('dialog', { class: 'wide line-dialog' }, h('div', { class: 'stack' },
     h('h2', null, 'Deleted lines'),
-    h('p', { class: 'muted' }, 'Kept for 14 days, then removed. Deleting a line never deletes versions or files.'),
+    h('p', { class: 'muted' }, 'kept for 14 days, then removed. deleting a line never deletes versions or files.'),
     list, error,
     h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'close'))));
   dialog.addEventListener('close', () => dialog.remove());
@@ -154,14 +154,14 @@ export function openDeletedLinesDialog({ project, onDone }: { project: string; o
     h('div', { class: 'row wrap' },
       h('button', { type: 'button', class: 'button primary small', onclick: () => act(lineUrls.restore(project), d.name) }, 'restore'),
       h('button', { type: 'button', class: 'button small', onclick: () => {
-        if (confirm(`Remove “${d.name}” now instead of in ${daysLeft(d.seconds_left).replace(' left', '')}? No version or file is deleted; only the line.`)) act(lineUrls.purge(project), d.name);
+        if (confirm(`remove “${d.name}” now instead of in ${daysLeft(d.seconds_left).replace(' left', '')}? no version or file is deleted; only the line.`)) act(lineUrls.purge(project), d.name);
       } }, 'delete permanently…')));
 
   async function load() {
     try {
       const { lines } = await get<{ lines: DeletedLine[] }>(lineUrls.deleted(project));
       clear(list);
-      list.append(...(lines.length ? lines.map(row) : [h('p', null, 'No deleted lines.')]));
+      list.append(...(lines.length ? lines.map(row) : [h('p', null, 'no deleted lines.')]));
     } catch (err) { clear(list); error.textContent = message(err); }
   }
   load();

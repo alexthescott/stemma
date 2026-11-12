@@ -95,7 +95,7 @@ export function fileDesktop(ctx: FileDesktopContext) {
     clearTimeout(flashTimer);
     if (text) flashTimer = setTimeout(() => { flashEl.hidden = true; }, bad ? 7000 : 3500);
   };
-  const fail = (err: unknown) => flash(err instanceof ApiError ? err.message : ((err as Error | null)?.message || 'Something went wrong'), true);
+  const fail = (err: unknown) => flash(err instanceof ApiError ? err.message : ((err as Error | null)?.message || 'something went wrong'), true);
 
   const surface = h('div', { class: 'surface', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': 'Files', tabindex: '0' });
   const crumbs = h('nav', { class: 'crumbs', 'aria-label': 'Folder' });
@@ -112,7 +112,7 @@ export function fileDesktop(ctx: FileDesktopContext) {
     return true;
   };
   const stage = (...ops: EditOp[]) => canEdit && ops.length > 0 && commit(pending.withAdded(...ops));
-  const refuse = () => { flash(ctx.readOnlyWhy || 'You can’t change this version.', true); };
+  const refuse = () => { flash(ctx.readOnlyWhy || 'you can’t change this version.', true); };
 
   // ---- the shown list ----
   const listing = () => buildListing(staged, ctx.dir, baseDirs, sort);
@@ -158,7 +158,7 @@ export function fileDesktop(ctx: FileDesktopContext) {
       // The saved version changed under these edits, or storage held something stale: start clean.
       pending.set([]);
       staged = base;
-      flash(`Your pending changes no longer fit this version and were dropped. (${(e as Error).message})`, true);
+      flash(`your pending changes no longer fit this version and were dropped. (${(e as Error).message})`, true);
     }
     // Walk up to a folder that still exists (the one we were in may have been moved or deleted).
     let dir = ctx.dir;
@@ -343,11 +343,11 @@ export function fileDesktop(ctx: FileDesktopContext) {
   function pasteInto(dir = ctx.dir) {
     if (!canEdit) return refuse();
     if (!clip || clip.project !== project || clip.line !== line) {
-      return flash('Nothing to paste here. Cut or copy something in this project first.', true);
+      return flash('nothing to paste here. cut or copy something in this project first.', true);
     }
     const cut = clip.mode === 'cut';
     stagePlan(planPaste(staged, clip, dir), {
-      emptyText: 'Nothing to paste.',
+      emptyText: 'nothing to paste.',
       after: (ops: MoveOp[]) => {
         if (cut) clip = null;
         select(ops.map((o) => o.to).filter((p) => parentOf(p) === ctx.dir), { focus: false });
@@ -433,7 +433,7 @@ export function fileDesktop(ctx: FileDesktopContext) {
         if (!res.ok) throw new Error(String(res.status));
         return res.text();
       },
-      onKeep: (text: string) => { if (stage({ op: 'write', path, content: text })) flash('Edit kept. It’s saved with the other changes.'); },
+      onKeep: (text: string) => { if (stage({ op: 'write', path, content: text })) flash('edit kept. it’s saved with the other changes.'); },
     });
   }
 
@@ -442,8 +442,10 @@ export function fileDesktop(ctx: FileDesktopContext) {
 
   function download(path: string) {
     const f = staged.files.get(path);
-    if (!f || !f.origin) return;
-    const a = h('a', { href: urls.file(project, ctx.ref, f.origin, true), download: baseName(path) });
+    // A folder downloads as a zip of what the saved version holds under that name.
+    const href = f ? (f.origin ? urls.file(project, ctx.ref, f.origin, true) : '') : (staged.isDir(path) ? urls.zip(project, ctx.ref, path) : '');
+    if (!href) return;
+    const a = h('a', { href, download: f ? baseName(path) : `${baseName(path)}.zip` });
     document.body.append(a);
     a.click();
     a.remove();
@@ -558,7 +560,7 @@ export function fileDesktop(ctx: FileDesktopContext) {
         e.stopPropagation();
         let data: Clipboard;
         try { data = JSON.parse(e.dataTransfer!.getData(MIME)); } catch { return; }
-        if (data.project !== project || data.line !== line) return flash('That belongs to another project or line.', true);
+        if (data.project !== project || data.line !== line) return flash('that belongs to another project or line.', true);
         if (e.altKey) copyTo(data.paths, dir); else moveTo(data.paths, dir);
       } else if (hasFiles(e) && ctx.upload) {
         e.preventDefault();

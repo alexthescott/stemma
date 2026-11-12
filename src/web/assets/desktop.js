@@ -64,7 +64,7 @@ export function fileDesktop(ctx) {
         if (text)
             flashTimer = setTimeout(() => { flashEl.hidden = true; }, bad ? 7000 : 3500);
     };
-    const fail = (err) => flash(err instanceof ApiError ? err.message : (err?.message || 'Something went wrong'), true);
+    const fail = (err) => flash(err instanceof ApiError ? err.message : (err?.message || 'something went wrong'), true);
     const surface = h('div', { class: 'surface', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': 'Files', tabindex: '0' });
     const crumbs = h('nav', { class: 'crumbs', 'aria-label': 'Folder' });
     const count = h('span', { class: 'muted count', 'aria-live': 'polite' });
@@ -86,7 +86,7 @@ export function fileDesktop(ctx) {
         return true;
     };
     const stage = (...ops) => canEdit && ops.length > 0 && commit(pending.withAdded(...ops));
-    const refuse = () => { flash(ctx.readOnlyWhy || 'You can’t change this version.', true); };
+    const refuse = () => { flash(ctx.readOnlyWhy || 'you can’t change this version.', true); };
     // ---- the shown list ----
     const listing = () => buildListing(staged, ctx.dir, baseDirs, sort);
     const STATE_MARK = { new: ['+', 'New, not saved yet'], edited: ['~', 'Edited, not saved yet'], moved: ['→', 'Moved or renamed, not saved yet'] };
@@ -128,7 +128,7 @@ export function fileDesktop(ctx) {
             // The saved version changed under these edits, or storage held something stale: start clean.
             pending.set([]);
             staged = base;
-            flash(`Your pending changes no longer fit this version and were dropped. (${e.message})`, true);
+            flash(`your pending changes no longer fit this version and were dropped. (${e.message})`, true);
         }
         // Walk up to a folder that still exists (the one we were in may have been moved or deleted).
         let dir = ctx.dir;
@@ -333,11 +333,11 @@ export function fileDesktop(ctx) {
         if (!canEdit)
             return refuse();
         if (!clip || clip.project !== project || clip.line !== line) {
-            return flash('Nothing to paste here. Cut or copy something in this project first.', true);
+            return flash('nothing to paste here. cut or copy something in this project first.', true);
         }
         const cut = clip.mode === 'cut';
         stagePlan(planPaste(staged, clip, dir), {
-            emptyText: 'Nothing to paste.',
+            emptyText: 'nothing to paste.',
             after: (ops) => {
                 if (cut)
                     clip = null;
@@ -457,16 +457,18 @@ export function fileDesktop(ctx) {
                 return res.text();
             },
             onKeep: (text) => { if (stage({ op: 'write', path, content: text }))
-                flash('Edit kept. It’s saved with the other changes.'); },
+                flash('edit kept. it’s saved with the other changes.'); },
         });
     }
     // ---- info ----
     const openInfo = (paths) => showInfo({ staged, ref: ctx.ref, meta: ctx.meta, itemOf }, paths);
     function download(path) {
         const f = staged.files.get(path);
-        if (!f || !f.origin)
+        // A folder downloads as a zip of what the saved version holds under that name.
+        const href = f ? (f.origin ? urls.file(project, ctx.ref, f.origin, true) : '') : (staged.isDir(path) ? urls.zip(project, ctx.ref, path) : '');
+        if (!href)
             return;
-        const a = h('a', { href: urls.file(project, ctx.ref, f.origin, true), download: baseName(path) });
+        const a = h('a', { href, download: f ? baseName(path) : `${baseName(path)}.zip` });
         document.body.append(a);
         a.click();
         a.remove();
@@ -615,7 +617,7 @@ export function fileDesktop(ctx) {
                     return;
                 }
                 if (data.project !== project || data.line !== line)
-                    return flash('That belongs to another project or line.', true);
+                    return flash('that belongs to another project or line.', true);
                 if (e.altKey)
                     copyTo(data.paths, dir);
                 else

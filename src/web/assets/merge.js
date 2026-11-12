@@ -5,7 +5,7 @@
 // Nothing changes until the person presses merge, and merge makes one new version.
 import { h, clear, fmtBytes, shortId } from './dom.js';
 import { get, post, mergeUrls, lineUrls, urls, ApiError } from './api.js';
-const message = (err) => (err instanceof ApiError ? err.message : 'Something went wrong');
+const message = (err) => (err instanceof ApiError ? err.message : 'something went wrong');
 const KIND = { added: 'new', modified: 'changed', deleted: 'deleted' };
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const ext = (p) => (p.split('.').pop() || '').toLowerCase();
@@ -40,14 +40,14 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
     function renderPreview() {
         const pv = preview;
         const src = from.value;
-        const head = h('div', { class: 'stack' }, h('h2', null, `Merge ${src} into ${into}`), h('p', { class: 'muted' }, `You are bringing ${src}’s work into ${into}. Nothing changes until you merge, and the result is one new version on ${into}. ${src} stays exactly as it is.`), h('div', { class: 'row wrap' }, h('label', { class: 'picker' }, 'bring in work from ', from), h('span', null, 'into'), h('strong', { class: 'badge' }, into)));
+        const head = h('div', { class: 'stack' }, h('h2', null, `Merge ${src} into ${into}`), h('p', { class: 'muted' }, `you are bringing ${src}’s work into ${into}. nothing changes until you merge, and the result is one new version on ${into}. ${src} stays exactly as it is.`), h('div', { class: 'row wrap' }, h('label', { class: 'picker' }, 'bring in work from ', from), h('span', null, 'into'), h('strong', { class: 'badge' }, into)));
         body.append(head);
         if (pv.state === 'up_to_date') {
             body.append(h('p', null, `“${into}” already has everything from “${src}”. Nothing to merge.`), h('div', { class: 'row end' }, btn('close', close)));
             return;
         }
         if (pv.state === 'fast_forward') {
-            body.append(h('p', null, `“${into}” hasn’t changed since “${src}” branched off, so it can simply move forward to match it.`), h('p', { class: 'muted' }, 'No new version is created; the history stays a straight line.'), h('div', { class: 'row end' }, btn('cancel', close), btn('move forward', () => submit(), 'button primary')));
+            body.append(h('p', null, `“${into}” hasn’t changed since “${src}” branched off, so it can simply move forward to match it.`), h('p', { class: 'muted' }, 'no new version is created; the history stays a straight line.'), h('div', { class: 'row end' }, btn('cancel', close), btn('move forward', () => submit(), 'button primary')));
             return;
         }
         const need = pv.conflicts.length;
@@ -55,7 +55,7 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
             ? h('ul', { class: 'mini-list' }, pv.auto.slice(0, 8).map((a) => h('li', null, `${a.path} `, h('span', { class: 'muted' }, KIND[a.kind]))), pv.auto.length > 8 && h('li', { class: 'muted' }, `…and ${pv.auto.length - 8} more`))
             : h('p', { class: 'muted' }, 'nothing')), h('div', { class: `merge-col${need ? ' hot' : ''}` }, h('h3', null, `needs you · ${need}`), need
             ? h('ul', { class: 'mini-list' }, pv.conflicts.map((c) => h('li', null, c.path)))
-            : h('p', { class: 'muted' }, 'nothing'))), !pv.base ? h('p', { class: 'muted' }, 'These lines have no shared history, so every file present in both is compared directly.') : '');
+            : h('p', { class: 'muted' }, 'nothing'))), !pv.base ? h('p', { class: 'muted' }, 'these lines have no shared history, so every file present in both is compared directly.') : '');
         if (need) {
             body.append(h('div', { class: 'row end' }, btn('cancel', close), btn(`review the ${plural(need, 'file')} →`, () => { step = 'decide'; current = 0; render(); }, 'button primary')));
         }
@@ -95,7 +95,7 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
         }, `${choices.has(x.path) ? '✓' : i === current ? '▸' : '·'} ${x.path}`)), pv.auto.length ? h('span', { class: 'muted' }, `+ ${plural(pv.auto.length, 'change')} come in on their own`) : null);
         note.placeholder = `Merge ${src} into ${into}`;
         const ready = decided() === pv.conflicts.length;
-        body.append(h('div', { class: 'row between wrap' }, h('h2', null, `Merge ${src} into ${into} · decide`), h('span', { class: 'badge' }, `${decided()} of ${pv.conflicts.length} decided`)), h('div', { class: 'merge-decide' }, nav, h('div', { class: 'stack' }, h('strong', null, c.path), h('p', { class: 'muted' }, `Both sides changed this file after they split. Pick what the merged version should hold.`), h('div', { class: 'merge-pair' }, card('ours', `keep ${into}’s`, into, side(c.ours)), card('theirs', `take ${src}’s`, src, side(c.theirs))), c.ours && c.theirs ? h('div', { class: `merge-card both${choices.get(c.path) === 'both' ? ' picked' : ''}` }, radio('both', 'keep both'), h('p', { class: 'muted' }, `${into}’s stays where it is and ${src}’s is added beside it under another name. Nothing is lost.`)) : null)), h('div', { class: 'merge-foot' }, h('label', null, 'Message', note), h('div', { class: 'row end' }, btn('back', () => { step = 'preview'; render(); }), current < pv.conflicts.length - 1 && !ready ? btn('next file →', () => { current += 1; render(); }) : null, btn('merge →', () => submit(), 'button primary', !ready))));
+        body.append(h('div', { class: 'row between wrap' }, h('h2', null, `Merge ${src} into ${into} · decide`), h('span', { class: 'badge' }, `${decided()} of ${pv.conflicts.length} decided`)), h('div', { class: 'merge-decide' }, nav, h('div', { class: 'stack' }, h('strong', null, c.path), h('p', { class: 'muted' }, `both sides changed this file after they split. pick what the merged version should hold.`), h('div', { class: 'merge-pair' }, card('ours', `keep ${into}’s`, into, side(c.ours)), card('theirs', `take ${src}’s`, src, side(c.theirs))), c.ours && c.theirs ? h('div', { class: `merge-card both${choices.get(c.path) === 'both' ? ' picked' : ''}` }, radio('both', 'keep both'), h('p', { class: 'muted' }, `${into}’s stays where it is and ${src}’s is added beside it under another name. Nothing is lost.`)) : null)), h('div', { class: 'merge-foot' }, h('label', null, 'Message', note), h('div', { class: 'row end' }, btn('back', () => { step = 'preview'; render(); }), current < pv.conflicts.length - 1 && !ready ? btn('next file →', () => { current += 1; render(); }) : null, btn('merge →', () => submit(), 'button primary', !ready))));
     }
     // ---- step 3: done ----------------------------------------------------------------------
     function renderDone() {
@@ -132,14 +132,14 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
         }
         body.append(h('div', { class: 'merge-headline done' }, h('span', { class: 'muted' }, r.fast_forward ? 'moved forward' : 'merged'), h('strong', null, `${src} is now in ${into}`), h('span', null, r.fast_forward
             ? `${into} now points at ${shortId(r.snapshot)}.`
-            : `New version ${shortId(r.snapshot)}. It has two parents: where ${into} was, and where ${src} was.`)), canTidy ? h('div', { class: 'merge-card' }, h('label', { class: 'radio compact' }, tidy, h('strong', null, `delete line “${src}” (restorable for 14 days)`)), h('p', { class: 'muted' }, `Its work is all in ${into} now, so nothing is lost. Left unticked, the line stays and keeps its “merged into ${into}” note. Folders that follow ${src} can then follow ${into} in one step.`)) : '', r.previous ? h('div', { class: 'merge-card undo' }, h('strong', null, 'changed your mind?'), h('p', { class: 'muted' }, `Put ${into} back at ${shortId(r.previous)}. The merged result isn’t deleted; it moves to a line of its own.`), btn(`move ${into} back to ${shortId(r.previous)}`, undo)) : '', err2, h('div', { class: 'row end' }, btn('done', finish, 'button primary')));
+            : `New version ${shortId(r.snapshot)}. It has two parents: where ${into} was, and where ${src} was.`)), canTidy ? h('div', { class: 'merge-card' }, h('label', { class: 'radio compact' }, tidy, h('strong', null, `delete line “${src}” (restorable for 14 days)`)), h('p', { class: 'muted' }, `its work is all in ${into} now, so nothing is lost. left unticked, the line stays and keeps its “merged into ${into}” note. folders that follow ${src} can then follow ${into} in one step.`)) : '', r.previous ? h('div', { class: 'merge-card undo' }, h('strong', null, 'changed your mind?'), h('p', { class: 'muted' }, `put ${into} back at ${shortId(r.previous)}. the merged result isn’t deleted; it moves to a line of its own.`), btn(`move ${into} back to ${shortId(r.previous)}`, undo)) : '', err2, h('div', { class: 'row end' }, btn('done', finish, 'button primary')));
     }
     // ---- plumbing --------------------------------------------------------------------------
     function render() {
         clear(body);
         error.textContent = '';
         if (!preview) {
-            body.append(h('h2', null, `Merge into “${into}”`), h('p', { class: 'muted' }, 'Comparing…'));
+            body.append(h('h2', null, `merge into “${into}”`), h('p', { class: 'muted' }, 'comparing…'));
             return;
         }
         if (step === 'done')
@@ -156,7 +156,7 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
         render();
         if (!from.value) {
             clear(body);
-            body.append(h('p', null, 'There are no other lines to merge from.'), h('div', { class: 'row end' }, btn('close', close)));
+            body.append(h('p', null, 'there are no other lines to merge from.'), h('div', { class: 'row end' }, btn('close', close)));
             return;
         }
         try {
