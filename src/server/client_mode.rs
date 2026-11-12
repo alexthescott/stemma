@@ -188,14 +188,12 @@ pub async fn serve(cfg: PathBuf, bind: SocketAddr) -> Result<(), Box<dyn std::er
     // The tray opens this address; it is only good while this runs.
     creds::write_private(&cfg, URL_FILE, &url)?;
     let app = router(cfg.clone(), creds::cache_dir(), token, addr.port());
-    let served = axum::serve(listener, app.into_make_service())
-        .with_graceful_shutdown(async {
-            crate::platform::shutdown_signal().await;
-            println!("shutting down");
-        })
-        .await;
+    super::serve_on(listener, app, super::HEADER_READ_TIMEOUT, async {
+        crate::platform::shutdown_signal().await;
+        println!("shutting down");
+    })
+    .await;
     let _ = std::fs::remove_file(cfg.join(URL_FILE));
-    served?;
     Ok(())
 }
 

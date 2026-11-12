@@ -368,6 +368,68 @@ async fn a_bad_public_url_stops_the_server_from_starting() {
     assert!(err.to_string().contains("https://"), "{err}");
 }
 
+// ---- slow clients ----
+
+/// A client that sends its headers a little at a time is cut off at the deadline instead of
+/// holding a connection (and a slot) forever; an ordinary request on the same server works and
+/// sees its own address.
+#[tokio::test]
+async fn a_client_trickling_its_headers_is_cut_off() {
+    use std::io::{Read, Write};
+    use std::time::{Duration, Instant};
+    let app =
+        axum::Router::new().route(
+            "/who",
+            axum::routing::get(
+                |axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<
+                    std::net::SocketAddr,
+                >| async move { peer.ip().to_string() },
+            ),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(super::serve_on(
+        listener,
+        app,
+        Duration::from_millis(300),
+        async {
+            let _ = stopped.await;
+        },
+    ));
+
+    let ok = tokio::task::spawn_blocking(move || {
+        let mut s = std::net::TcpStream::connect(addr).unwrap();
+        s.write_all(b"GET /who HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        out
+    })
+    .await
+    .unwrap();
+    assert!(
+        ok.starts_with("HTTP/1.1 200") && ok.ends_with("127.0.0.1"),
+        "{ok}"
+    );
+
+    let cut = tokio::task::spawn_blocking(move || {
+        let mut s = std::net::TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s.write_all(b"GET /who HTTP/1.1\r\nHost: loc").unwrap();
+        let start = Instant::now();
+        let mut buf = [0u8; 256];
+        // The server closes the connection (possibly after a 408) well before our 5 s.
+        let _ = s.read(&mut buf);
+        start.elapsed()
+    })
+    .await
+    .unwrap();
+    assert!(cut < Duration::from_secs(3), "held for {cut:?}");
+    let _ = stop.send(());
+    server.await.unwrap();
+}
+
 // ---- whose address a proxy may report ----
 
 async fn bad_login(e: &Env, n: usize, from: std::net::SocketAddr, visitor: &str) -> StatusCode {
