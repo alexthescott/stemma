@@ -44,7 +44,7 @@ pub fn pull_with(
         }
     };
     let id = link_id(&link.dir);
-    let _lock = lock_link(cfg, &id)?;
+    let _lock = lock_link(cfg, &id, "a pull")?;
     // Whatever the transfer counts is also written for the tray and `status`, while it runs.
     let progress = progress.unwrap_or_default();
     let _mirror = super::super::progress::mirror(

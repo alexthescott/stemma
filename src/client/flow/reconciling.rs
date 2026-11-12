@@ -102,7 +102,12 @@ pub fn apply_with(
     progress: Option<std::sync::Arc<Progress>>,
 ) -> ClientResult<ApplyReport> {
     let id = link_id(&link.dir);
-    let _lock = lock_link(cfg, &id)?;
+    let what = if yes {
+        "applying a plan"
+    } else {
+        "a plan preview"
+    };
+    let _lock = lock_link(cfg, &id, what)?;
     let last = link.last_synced.clone().ok_or_else(|| {
         ClientError::Refused(
             "this folder has never been synced, so there is nothing to merge".into(),
@@ -182,7 +187,7 @@ pub fn open_theirs(
 pub fn stash_update(link: &mut Link, cfg: &Path) -> ClientResult<StashRecord> {
     let id = link_id(&link.dir);
     let rec = {
-        let _lock = lock_link(cfg, &id)?;
+        let _lock = lock_link(cfg, &id, "setting changes aside")?;
         let last = link.last_synced.clone().ok_or_else(|| {
             ClientError::Refused(
                 "this folder has never been synced, so there is nothing to stash".into(),
@@ -225,7 +230,7 @@ pub fn reapply(
     yes: bool,
 ) -> ClientResult<ApplyReport> {
     let id = link_id(&link.dir);
-    let _lock = lock_link(cfg, &id)?;
+    let _lock = lock_link(cfg, &id, "putting changes back")?;
     let rec = stash::load(cfg, &id)
         .ok_or_else(|| ClientError::Refused("there is no stash waiting for this folder".into()))?;
     let (http, detail, _) = connect(link, cfg)?;
