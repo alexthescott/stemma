@@ -172,3 +172,23 @@ Carried over from `docs/archive/BUILD_PLAN.md`, which has the context for each.
       (docs/sync.md). Firewall: nothing to open on the tailnet interface when bound to loopback + serve.
 * Docs: `docs/hosting.md` gets a Windows section (Tailscale install, `tailscale serve`, power plan,
       "Private" network profile, sleep, drive letters changing for USB drives, use a volume GUID path).
+
+## Reaching nodes from the internet (noted 2026-11-12, not built)
+
+* **Several nodes behind one public address.** Cloudflare Tunnel can run replicas of one tunnel, but
+  two nodes with their own stores behind one name would answer differently from request to request.
+  The workable shape is a directory: the static page at the bare domain (`site/`) lists the nodes
+  (`mini.sndbyte.link`, `pi.sndbyte.link`, ...), checks which are up, and sends people to one. Needs no
+  server-side code.
+* **A slow backup node on a Raspberry Pi over the tailnet.** Already possible with peer push and a
+  `pull` grant; worth a hosting.md recipe (drive, power, `stemma serve` as a systemd unit, Tailscale).
+* **Copies on other nodes when one loses files.** If a node's drive is pulled or files go missing,
+  `stemma verify` reports them; a later `repair --from <peer>` could fetch the missing chunks by hash
+  from a node that holds the same snapshots. Content addressing makes this safe; nothing is fetched
+  that does not hash right.
+* **Very large manifests through Cloudflare.** A peer push sends each object in one request; a
+  manifest for hundreds of thousands of files could pass Cloudflare's 100 MB request limit. Send big
+  objects in pieces too if that ever happens.
+* **Passkey labels per address.** The passkeys list could say which address each passkey works at
+  (`localhost` or the public name); that needs the relying party stored with each credential (a schema
+  migration).

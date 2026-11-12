@@ -7,11 +7,14 @@ use it without running anything.
 |---|---|---|
 | At home, one machine (Mac Mini) | `stemma serve`, data on an external drive | the same Wi-Fi |
 | Sharing with friends, no public server | the same, plus **Tailscale** | friends you add to your tailnet |
+| A public address, served from home | the same, plus **Cloudflare Tunnel** (or **Caddy** and a forwarded port) | anyone with the link and an account |
 | Wanting a public address | a small VPS with **Docker Compose + Caddy** | anyone with the link and an account |
 | A friend of the host | nothing: open an invite link in a browser | wherever the host is reachable |
 
 Stemma never phones home, never needs an outside service, and does not do TLS itself: HTTPS comes
-from Caddy (or Tailscale) in front of it.
+from whatever is in front of it (Cloudflare, Caddy or Tailscale). Whichever way people reach a node,
+**its own settings are only ever changed at the node's computer** (see "Changing this computer's
+settings" below).
 
 ## 1. At home (Mac Mini)
 
@@ -145,6 +148,119 @@ tailscale funnel --bg 8080           # replaces `tailscale serve`; `tailscale fu
   Then create their account with the tailnet URL as the base:
   `stemma user add sam --base-url https://mac-mini.tail1234.ts.net`.
 
+## 2b. A public address from home: Cloudflare Tunnel, or Caddy and a forwarded port
+
+For a domain of your own (say `sndbyte.link`) pointing at the machine at home. One layout that works
+well: the bare domain is a small static page on GitHub Pages (`site/` in this repo, see
+[`site/README.md`](../site/README.md)) that links to the node and says when it is down, and the node
+itself is a subdomain such as `node.sndbyte.link`.
+
+Whatever carries the traffic, tell Stemma its public address in `<data_dir>/config.toml`:
+
+```toml
+public_urls = ["https://node.sndbyte.link"]
+client_ip_header = "cf-connecting-ip"      # Cloudflare; "x-real-ip" with the Caddy setup below
+passkey_rp_id = "node.sndbyte.link"
+passkey_origins = ["https://node.sndbyte.link"]
+```
+
+and keep Stemma on loopback (`--bind 127.0.0.1:9000`), so only the tunnel or proxy on the same
+machine can reach it. With `public_urls` set:
+
+* The node answers only its public name, `localhost`, private and tailnet IP addresses and `.local`
+  names. Any other host name (someone else's domain pointed at your IP, a DNS-rebinding page) gets
+  `421`.
+* The public name is only served over HTTPS. A plain-HTTP request for it is sent to `https://`, and a
+  login or any other change over plain HTTP is refused. This catches a port forwarded straight to
+  Stemma by mistake.
+* Cookies are `Secure` and HSTS is sent there.
+* `client_ip_header` gives each visitor their own login limit. It is believed only on connections
+  from this computer, where the tunnel or proxy runs.
+* `public_urls` must be `https://` addresses. Anything else stops the server from starting.
+
+Check the result from outside with `python3 tools/exposure_check.py --live https://node.sndbyte.link`
+(read-only, see `/exposure-check`).
+
+### Cloudflare Tunnel (no open ports)
+
+`cloudflared` runs next to Stemma and keeps an outgoing connection to Cloudflare. Nothing is
+forwarded on the router and your home IP address stays private. It works the same on macOS,
+Windows and Linux.
+
+```sh
+brew install cloudflared            # Windows: winget install Cloudflare.cloudflared
+cloudflared tunnel login            # pick the sndbyte.link zone
+cloudflared tunnel create stemma
+cloudflared tunnel route dns stemma node.sndbyte.link
+```
+
+`~/.cloudflared/config.yml`:
+
+```yaml
+tunnel: stemma
+credentials-file: /Users/<you>/.cloudflared/<tunnel-id>.json
+ingress:
+  - hostname: node.sndbyte.link
+    service: http://127.0.0.1:9000
+  - service: http_status:404
+```
+
+Then `sudo cloudflared service install` to start it at boot (a launchd job on macOS, a service on
+Windows and Linux).
+
+* Leave Cloudflare's caching at its default. Stemma marks account data `no-store`, and file
+  addresses carry no extension Cloudflare would cache. Don't add a "Cache Everything" rule.
+* Cloudflare refuses request bodies over 100 MB on its free plan. Stemma never sends one: the web
+  page, folder sync and zips go up in 8 MB pieces, and nodes send one ≤4 MB chunk per request.
+  Downloads have no such limit, and streaming starts at once, well inside Cloudflare's 100-second
+  wait for a first byte.
+* Cloudflare's terms limit serving a large share of non-HTML content (video, big downloads)
+  through its free proxy. Streaming audio to a handful of people is the kind of use it tolerates,
+  but nobody can promise that. If it becomes a problem, Tailscale (above) or Caddy (below) carry the
+  same node without changes.
+* Don't put Cloudflare Access in front of the whole host. Other nodes and synced folders reach the
+  node with their own keys and tokens and would be shut out.
+
+### Caddy and a forwarded port (any OS, no third party in the path)
+
+Forward ports 80 and 443 on the router to the machine, install Caddy (`brew install caddy`,
+`winget install CaddyServer.Caddy`, or your Linux package manager), and use a `Caddyfile`:
+
+```
+node.sndbyte.link {
+    reverse_proxy 127.0.0.1:9000 {
+        header_up X-Real-IP {remote_host}
+    }
+}
+```
+
+Caddy gets and renews the certificate itself. Set `client_ip_header = "x-real-ip"`. Point a DNS record
+for `node.sndbyte.link` at your home IP (Cloudflare "DNS only", grey cloud), with a dynamic-DNS
+updater if your provider changes it. Forward to Caddy, never to Stemma's port: Stemma speaks only
+plain HTTP, and with `public_urls` set it refuses to serve the public name that way anyway.
+
+### Changing this computer's settings
+
+People reach a node from anywhere, but what the node's computer is set up to do (the storage limit
+and previews, which nodes it trusts, who has an account, linked folders) is changed only at that
+computer. Viewing it works from anywhere.
+
+* Open `http://localhost:9000` **on the node's computer** (not `127.0.0.1`: passkeys need the name
+  `localhost`). Screen Sharing from another Mac counts.
+* The first time, add a passkey there (settings, then passkeys). On a Mac Mini without Touch ID, use
+  your iPhone (scan the QR code) or a security key. This passkey is separate from any you use at
+  `node.sndbyte.link`, because each passkey belongs to one address.
+* Each change then asks for that passkey. A confirmation lasts 10 minutes for that browser.
+* Lost the passkey? Sign in at `http://localhost:9000` with the password and add a new one. The
+  command line (`stemma storage`, `stemma user`, `stemma peer`) also works without one, since it
+  needs the data folder itself.
+
+Why a passkey and not only "is this browser on this computer": a tunnel or proxy on the same
+machine connects from `127.0.0.1` too. Stemma recognizes the headers Cloudflare, Caddy, Tailscale
+and the common proxies add, and the visitor's `Origin`. But a proxy can be configured to hide all of
+that. A passkey made for `localhost` can only be used by a browser that really is at `localhost`,
+whatever a proxy does.
+
 ## 3. A public address: VPS + Docker Compose + Caddy
 
 Needs a domain pointing at the server and ports 80 and 443 open.
@@ -168,6 +284,11 @@ Flags the compose file passes, and why:
   rate limiting is per person rather than one shared bucket for everyone behind the proxy.
   **Only safe when nothing but your proxy can reach the Stemma port.** If the server is directly
   reachable, anyone could forge the header and dodge the limit.
+
+On a VPS there is no browser at the node's computer, so its own settings (storage limit, previews,
+nodes, accounts) are changed with the command line, e.g.
+`docker compose exec stemma stemma storage --limit 750GB`. Set `public_urls` in the store's
+`config.toml` to your HTTPS address as well.
 
 Provisioning without a terminal: set `STEMMA_ADMIN_PASSWORD_FILE` to a file whose first line is the
 password and run `stemma init`; the password is checked against the same policy as the interactive path.
@@ -206,9 +327,13 @@ their own that the owner reviews and merges.
 ## Security checklist
 
 * Admin password is long and unique; people get invite links rather than shared passwords.
-* The public setup is behind Caddy (HTTPS); the Stemma port is not published to the host.
+* A public address is listed in `public_urls` (HTTPS only), and Stemma binds `127.0.0.1` behind
+  Cloudflare Tunnel, Caddy or Tailscale. The Stemma port itself is never forwarded or published.
+* The admin has a passkey made at `http://localhost:<port>` on the node's computer.
+* `python3 tools/exposure_check.py --config <data_dir>` and `--live https://<your address>` are clean.
 * Backups exist and `stemma verify` passes before you rely on them.
-* Keep `--trust-proxy` off unless a proxy you control is the only way in.
+* Keep `--trust-proxy` off unless a proxy you control is the only way in. With a tunnel or proxy on
+  the same machine, prefer `client_ip_header`, which is believed only from this computer.
 
 ## Storage limit and the drive
 

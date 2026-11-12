@@ -173,7 +173,11 @@ A **single-node** system. Done when all of the following work:
 - Path traversal: all file access goes through object IDs and manifest paths. Never join user-supplied strings onto filesystem paths.
 - Serve user files with `Content-Disposition` and correct `Content-Type`. Never render user-supplied HTML or SVG inline in the app's origin (serve SVG as an image only, or sandboxed).
 - Rate-limit login attempts.
-- A node's routes for its own computer (`/api/local/*`: linked folders, the disk browser) answer only a browser on that computer: a loopback connection with a loopback `Host` and no proxy headers. Through Tailscale or a reverse proxy they are refused, even for the admin.
+- A node's routes for its own computer (`/api/local/*`: linked folders, the disk browser) answer only a browser on that computer: a loopback connection with a loopback `Host`, no proxy or tunnel headers, and a loopback `Origin` when one is sent. Through Tailscale, Cloudflare or a reverse proxy they are refused, even for the admin.
+- Three exposures, one set of rules, no code per proxy: local/LAN (nothing configured), a tailnet, and a public URL (`public_urls` in `config.toml`, HTTPS only; Cloudflare Tunnel or Caddy in front). With `public_urls` set, the node answers only those names, loopback, private/tailnet IPs and `.local`; the public names only over HTTPS. `client_ip_header` names the header the proxy on the same machine writes the visitor's address into, believed only from loopback.
+- Changes to the node's computer (storage and previews, trusted nodes, accounts, linked folders) need an admin at a browser on that computer who confirmed with a passkey made for `localhost` within the last 10 minutes. Header checks can be defeated by a proxy on the same machine that disguises its requests; a `localhost` passkey cannot, since the signed client data carries the browser's real origin. Reading those settings works from anywhere; the CLI, which needs the data folder, needs no passkey.
+- Every connection has a deadline for its request headers. No upload path sends a request body over 64 MB (Cloudflare refuses 100 MB).
+- `tools/exposure_check.py` (`/exposure-check`) attacks throwaway nodes in each exposure; it runs in `regress.sh --full` and in CI on every OS.
 
 ## 11. Repository layout (suggested)
  
