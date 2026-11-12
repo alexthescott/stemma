@@ -1,5 +1,8 @@
 //! Stemma CLI entry point.
 
+// First, so its macros (`log_info!` and friends) are in scope in every module below.
+#[macro_use]
+mod logging;
 mod cli;
 mod client;
 mod db;

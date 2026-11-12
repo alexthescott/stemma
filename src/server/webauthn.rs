@@ -131,7 +131,7 @@ fn clean_label(label: Option<String>) -> String {
 
 /// Logs the detail of a passkey failure server-side while the client gets a generic message.
 fn log_webauthn(context: &str, e: &WebauthnError) {
-    eprintln!("passkey {context}: {e}");
+    log_warn!("passkey", "{context}: {e}");
 }
 
 // ---- public: is the button worth showing, and usernameless login ----

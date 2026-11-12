@@ -54,9 +54,9 @@ impl ApiError {
     }
 }
 
-/// Server-side detail goes to stderr only; clients get a generic message.
+/// Server-side detail goes to the log only; clients get a generic message.
 fn tracing_log(msg: &str) {
-    eprintln!("internal error: {msg}");
+    log_error!("api", "internal error: {msg}");
 }
 
 impl From<RepoError> for ApiError {
@@ -86,7 +86,9 @@ impl From<StoreError> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let mut res = (self.status, Json(json!({ "error": self.message }))).into_response();
+        let mut res = (self.status, Json(json!({ "error": &self.message }))).into_response();
+        res.extensions_mut()
+            .insert(super::request_log::LoggedError(self.message));
         if let Some(wait) = self.retry_after {
             res.headers_mut()
                 .insert(axum::http::header::RETRY_AFTER, wait.into());

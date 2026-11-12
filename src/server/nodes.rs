@@ -414,7 +414,10 @@ pub async fn start_job(
     let st = state.clone();
     let root = state.0.data_root.clone();
     let job_id = id.clone();
+    let named = format!("node job {id} ({} with {peer})", body.action);
+    log_info!("nodes", "{named} started");
     tokio::task::spawn_blocking(move || {
+        let began = std::time::Instant::now();
         let out = std::env::current_exe().and_then(|exe| {
             std::process::Command::new(exe)
                 .arg("--data-dir")
@@ -440,11 +443,15 @@ pub async fn start_job(
             }
             Ok(o) => {
                 let full = String::from_utf8_lossy(&o.stderr).trim().to_owned();
-                eprintln!("node job failed: {full}");
                 (None, Some(job_failure_reason(&full)))
             }
             Err(e) => (None, Some(e.to_string())),
         };
+        let took = began.elapsed().as_secs_f32();
+        match &error {
+            Some(e) => log_warn!("nodes", "{named} failed after {took:.1}s: {e}"),
+            None => log_info!("nodes", "{named} finished in {took:.1}s"),
+        }
         let mut jobs = st.0.jobs.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(j) = jobs.get_mut(&job_id) {
             j.state = if error.is_some() { "failed" } else { "done" };
@@ -459,7 +466,7 @@ pub async fn start_job(
 /// The one line worth showing from a failed job's stderr: the first that is not a warning, since
 /// startup warnings (such as loose permissions on the store) print before the actual error.
 fn job_failure_reason(stderr: &str) -> String {
-    let is_reason = |line: &&str| !line.trim().is_empty() && !line.starts_with("warning:");
+    let is_reason = |line: &&str| !crate::logging::is_not_the_reason(line);
     let reason = stderr.lines().find(is_reason);
     let line = reason.or_else(|| stderr.lines().next()).unwrap_or("");
     line.chars().take(300).collect()

@@ -271,6 +271,7 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             session::client_ip,
         ))
+        .layer(middleware::from_fn(super::request_log::log_requests))
         .with_state(state)
 }
 

@@ -667,12 +667,13 @@ fn watch_only_looks_and_never_sends_or_changes_anything() {
             .env("STEMMA_CLIENT_DIR", &w.client_dir)
             .env_remove("STEMMA_DATA_DIR")
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            // `watch` reports through the log (stderr), one timestamped line per change.
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .unwrap(),
     );
-    let mut out = guard.0.stdout.take().unwrap();
+    let mut out = guard.0.stderr.take().unwrap();
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
         let mut buf = [0u8; 4096];

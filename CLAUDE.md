@@ -91,6 +91,8 @@ A computer that only syncs folders keeps no store; the node is the source of tru
 
 **The live instance on this Mac** is run by launchd, not by hand: `app.stemma.serve` (127.0.0.1:9000, store `/Volumes/Stemma/stemma`), `app.stemma.watch`, `app.stemma.tray`. Logs: `~/Library/Logs/stemma-{serve,watch,tray}.log`. The installed binary is `~/.local/bin/stemma`. Never run a second `stemma serve` against the live store.
 
+**Logging**: service output goes through `log_info!` / `log_warn!` / `log_error!` / `log_debug!` / `log_warn_once!` (`src/logging.rs`): one line per event, local time with offset, `[component]`. Log what was refused or failed, background work starting and finishing, and slow requests; never tokens, cookies, passwords or bodies (`server::tests::the_log_names_refusals_by_route_and_never_holds_secrets`). `STEMMA_LOG=debug` for more. CLI output meant for a person stays plain `println!`/`eprintln!`.
+
 **Layering**: `tests/it/layers.rs` fails if production code imports from a higher module layer. If a new module needs a place, add it to the `LAYERS` table there; don't add exceptions to get past it.
 
 **Measuring**: `python3 tools/perf_baseline.py OUT.json [--builds]` times the store commands, API, page load and (with `--builds`) compile and test runs on throwaway data. Measure before optimising; machine drift can move a number by 40% between sessions, so compare two binaries in the same session (`--stemma PATH`).

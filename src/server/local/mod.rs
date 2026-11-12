@@ -140,7 +140,13 @@ impl LocalState {
     pub fn refresh(&self) -> Value {
         // Read before looking: a change made during the look then shows up as out of date.
         let stamp = self.config_stamp();
+        let began = std::time::Instant::now();
         let v = overview::build(&self.cfg, crate::client::now_secs());
+        log_debug!(
+            "look",
+            "looked at every folder in {:.1}s",
+            began.elapsed().as_secs_f32()
+        );
         *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(v.clone());
         *self
             .looked_at_config
@@ -179,6 +185,7 @@ impl LocalState {
     /// Runs `work` on its own thread as a job the page can follow, and returns the job's id.
     fn spawn_job(
         &self,
+        what: &'static str,
         project: String,
         folder: String,
         work: impl FnOnce(&LocalState, Arc<Progress>) -> JobStatus + Send + 'static,
@@ -209,8 +216,18 @@ impl LocalState {
             );
         }
         let me = self.clone();
+        let named = format!("job {id} ({what}, {})", jobs_project(&me, id));
+        log_info!("job", "{named} started");
         std::thread::spawn(move || {
+            let began = std::time::Instant::now();
             let status = work(&me, progress);
+            let took = began.elapsed().as_secs_f32();
+            match &status {
+                JobStatus::Failed { error, .. } => {
+                    log_warn!("job", "{named} failed after {took:.1}s: {error}")
+                }
+                _ => log_info!("job", "{named} finished in {took:.1}s"),
+            }
             if let Some(job) = me
                 .jobs
                 .lock()
@@ -226,89 +243,104 @@ impl LocalState {
     /// Starts bringing a project in and returns the job's id.
     fn start_follow(&self, b: FollowBody, choices: BTreeMap<String, Choice>) -> u64 {
         let (project, folder) = (b.project.clone(), b.dir.clone());
-        self.spawn_job(project, folder.clone(), move |me, progress| {
-            let result = flow::follow(
-                me.cfg(),
-                &b.server,
-                &b.project,
-                Path::new(&b.dir),
-                &b.line,
-                &choices,
-                Some(progress),
-            );
-            me.refresh();
-            match result {
-                Ok(link) => JobStatus::Done { dir: link.dir },
-                Err(e) => JobStatus::Failed {
-                    error: e.to_string(),
-                    resume_dir: resumable_dir(me.cfg(), &folder),
-                },
-            }
-        })
+        self.spawn_job(
+            "bringing a project in",
+            project,
+            folder.clone(),
+            move |me, progress| {
+                let result = flow::follow(
+                    me.cfg(),
+                    &b.server,
+                    &b.project,
+                    Path::new(&b.dir),
+                    &b.line,
+                    &choices,
+                    Some(progress),
+                );
+                me.refresh();
+                match result {
+                    Ok(link) => JobStatus::Done { dir: link.dir },
+                    Err(e) => JobStatus::Failed {
+                        error: e.to_string(),
+                        resume_dir: resumable_dir(me.cfg(), &folder),
+                    },
+                }
+            },
+        )
     }
 
     /// Brings a never-synced folder in, reported through the same job endpoint.
     fn start_adopt(&self, project: String, dir: String, choices: BTreeMap<String, Choice>) -> u64 {
-        self.spawn_job(project, dir.clone(), move |me, progress| {
-            let result = with_link(me.cfg(), &dir, |link| {
-                flow::adopt(link, me.cfg(), &choices, Some(progress))?;
-                Ok(link.dir.clone())
-            });
-            match result {
-                Ok(dir) => {
-                    me.refresh();
-                    JobStatus::Done { dir }
+        self.spawn_job(
+            "adopting a folder",
+            project,
+            dir.clone(),
+            move |me, progress| {
+                let result = with_link(me.cfg(), &dir, |link| {
+                    flow::adopt(link, me.cfg(), &choices, Some(progress))?;
+                    Ok(link.dir.clone())
+                });
+                match result {
+                    Ok(dir) => {
+                        me.refresh();
+                        JobStatus::Done { dir }
+                    }
+                    Err(e) => JobStatus::Failed {
+                        error: e.to_string(),
+                        resume_dir: None,
+                    },
                 }
-                Err(e) => JobStatus::Failed {
-                    error: e.to_string(),
-                    resume_dir: None,
-                },
-            }
-        })
+            },
+        )
     }
 
     /// Carries on with a transfer that was cut off, reported through the same job endpoint.
     fn start_resume(&self, link: Link, record: resume::Record) -> u64 {
         let (project, dir) = (link.project, link.dir);
-        self.spawn_job(project, dir.clone(), move |me, progress| {
-            let link_key = links::link_id(&dir);
-            let cfg = me.cfg();
-            let p = Some(progress);
-            let result = with_link(cfg, &dir, |l| match record.op {
-                resume::Op::Pull => down::pull_with(l, cfg, true, p).map(drop),
-                resume::Op::Adopt { choices } => flow::adopt(l, cfg, &choices, p),
-                resume::Op::Apply { choices, label } => {
-                    flow::apply_with(l, cfg, &choices, &label, true, p).map(drop)
+        self.spawn_job(
+            "resuming a transfer",
+            project,
+            dir.clone(),
+            move |me, progress| {
+                let link_key = links::link_id(&dir);
+                let cfg = me.cfg();
+                let p = Some(progress);
+                let result = with_link(cfg, &dir, |l| match record.op {
+                    resume::Op::Pull => down::pull_with(l, cfg, true, p).map(drop),
+                    resume::Op::Adopt { choices } => flow::adopt(l, cfg, &choices, p),
+                    resume::Op::Apply { choices, label } => {
+                        flow::apply_with(l, cfg, &choices, &label, true, p).map(drop)
+                    }
+                    resume::Op::Push { force } => sync::sync_once(
+                        l,
+                        cfg,
+                        &sync::Options {
+                            quiet: true,
+                            force,
+                            progress: p,
+                        },
+                    )
+                    .map(drop),
+                });
+                // A transfer can end before it reaches the part that keeps the note: nothing left to
+                // bring in, or a refusal. Either way there is nothing to resume any more.
+                if result
+                    .as_ref()
+                    .err()
+                    .is_none_or(ClientError::needs_attention)
+                {
+                    resume::clear(cfg, &link_key);
                 }
-                resume::Op::Push { force } => sync::sync_once(
-                    l,
-                    cfg,
-                    &sync::Options {
-                        quiet: true,
-                        force,
-                        progress: p,
+                me.refresh();
+                match result {
+                    Ok(()) => JobStatus::Done { dir: dir.clone() },
+                    Err(e) => JobStatus::Failed {
+                        error: e.to_string(),
+                        resume_dir: resumable_dir(cfg, &dir),
                     },
-                )
-                .map(drop),
-            });
-            // A transfer can end before it reaches the part that keeps the note: nothing left to
-            // bring in, or a refusal. Either way there is nothing to resume any more.
-            if result
-                .as_ref()
-                .err()
-                .is_none_or(ClientError::needs_attention)
-            {
-                resume::clear(cfg, &link_key);
-            }
-            me.refresh();
-            match result {
-                Ok(()) => JobStatus::Done { dir: dir.clone() },
-                Err(e) => JobStatus::Failed {
-                    error: e.to_string(),
-                    resume_dir: resumable_dir(cfg, &dir),
-                },
-            }
-        })
+                }
+            },
+        )
     }
 
     /// Every job that is still running, with where it is up to, for a page that did not start it.
@@ -505,7 +537,7 @@ mod job_tests {
         let cfg = tempfile::tempdir().unwrap();
         let st = LocalState::new(cfg.path().to_path_buf());
         for _ in 0..KEEP_FINISHED_JOBS * 3 {
-            st.spawn_job("p".into(), "/x".into(), |_, _| done());
+            st.spawn_job("a test", "p".into(), "/x".into(), |_, _| done());
             wait_until_finished(&st);
         }
         let kept = st.jobs.lock().unwrap().len();
@@ -597,4 +629,14 @@ mod hourly_look_tests {
         }
         panic!("no look happened without a visit");
     }
+}
+
+/// The project a job was started for, to name it in the log.
+fn jobs_project(st: &LocalState, id: u64) -> String {
+    st.jobs
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&id)
+        .map(|j| j.project.clone())
+        .unwrap_or_default()
 }

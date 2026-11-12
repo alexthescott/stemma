@@ -26,6 +26,7 @@ mod webauthn;
 use crate::repo::DataDir;
 use std::net::SocketAddr;
 
+pub(crate) mod request_log;
 mod routes;
 mod signin;
 mod state;
@@ -43,14 +44,20 @@ pub async fn serve(
     opts.passkey_localhost_port.get_or_insert(bind.port());
     let state = AppState::new(dd, opts)?;
     let listener = tokio::net::TcpListener::bind(bind).await?;
-    println!("Stemma listening on http://{}", listener.local_addr()?);
+    log_info!(
+        "serve",
+        "{} {} listening on http://{}",
+        crate::APP_NAME,
+        env!("CARGO_PKG_VERSION"),
+        listener.local_addr()?
+    );
     axum::serve(
         listener,
         router(state).into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(async {
         crate::platform::shutdown_signal().await;
-        println!("shutting down");
+        log_info!("serve", "shutting down");
     })
     .await?;
     Ok(())
