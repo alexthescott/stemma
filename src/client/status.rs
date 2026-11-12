@@ -37,6 +37,38 @@ pub struct Host {
     /// open the right address whatever port or interface the server was started on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_url: Option<String>,
+    /// (`--remote`) How full the store is. Measuring walks every object, so a plain `status`
+    /// leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<StoreUsage>,
+}
+
+/// Bytes the store holds against its configured limit, and what the drive has left.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoreUsage {
+    pub used_bytes: u64,
+    pub limit_bytes: Option<u64>,
+    pub drive_free_bytes: Option<u64>,
+}
+
+impl StoreUsage {
+    /// Percent of the limit in use, if there is a limit.
+    pub fn percent_of_limit(&self) -> Option<u64> {
+        self.limit_bytes
+            .map(|l| self.used_bytes.saturating_mul(100) / l.max(1))
+    }
+}
+
+/// Measures the store at `dir` without creating or changing anything. `None` if it can't be read.
+pub fn store_usage(dir: &Path) -> Option<StoreUsage> {
+    let dd = crate::repo::DataDir::open(dir).ok()?;
+    let blobs = crate::store::LooseFileStore::new(dd.objects_dir(), dd.tmp_dir()).ok()?;
+    let used_bytes = crate::repo::storage::used_bytes(&blobs).ok()?;
+    Some(StoreUsage {
+        used_bytes,
+        limit_bytes: dd.config.storage_limit_bytes,
+        drive_free_bytes: crate::platform::disk_space(dd.root()).map(|d| d.free),
+    })
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,6 +193,7 @@ pub fn probe_host(data_dir: Option<&Path>, serving: impl Fn(&Path) -> Option<boo
             data_dir: None,
             message: "no data directory configured on this computer".into(),
             web_url: None,
+            storage: None,
         };
     };
     let shown = Some(dir.display().to_string());
@@ -170,18 +203,21 @@ pub fn probe_host(data_dir: Option<&Path>, serving: impl Fn(&Path) -> Option<boo
             data_dir: shown,
             message: "not found or not an initialized store (is the drive plugged in?)".into(),
             web_url: None,
+            storage: None,
         },
         Some(true) => Host {
             state: HostState::Serving,
             data_dir: shown,
             message: "serving".into(),
             web_url: None,
+            storage: None,
         },
         Some(false) => Host {
             state: HostState::Stopped,
             data_dir: shown,
             message: "store present, server not running".into(),
             web_url: None,
+            storage: None,
         },
     }
 }
@@ -335,6 +371,17 @@ pub fn render_text(s: &Status) -> String {
     };
     out.push_str(&host_line);
     out.push('\n');
+    if let Some(u) = &s.host.storage {
+        let hb = crate::repo::storage::human_bytes;
+        out.push_str(&match (u.limit_bytes, u.percent_of_limit()) {
+            (Some(l), Some(pct)) => format!(
+                "Store: {} of {} limit ({pct}% used)\n",
+                hb(u.used_bytes),
+                hb(l)
+            ),
+            _ => format!("Store: {} (no limit set)\n", hb(u.used_bytes)),
+        });
+    }
     if s.folders.is_empty() {
         out.push_str("Folders: none linked. Use: stemma link <project> --dir <folder>\n");
         return out;
@@ -377,6 +424,11 @@ pub fn run(
     let mut host = probe_host(data_dir, crate::repo::DataDir::probe_serving);
     if let (HostState::Serving, Some(dir)) = (host.state, data_dir) {
         host.web_url = crate::repo::DataDir::serving_addr(dir).map(local_web_url);
+    }
+    if let (true, HostState::Serving | HostState::Stopped, Some(dir)) =
+        (remote, host.state, data_dir)
+    {
+        host.storage = store_usage(dir);
     }
     let links = super::links::load(config)?;
     let now = std::time::SystemTime::now()
@@ -443,6 +495,7 @@ mod tests {
             data_dir: Some("/x".into()),
             message: "m".into(),
             web_url: None,
+            storage: None,
         }
     }
 
@@ -524,6 +577,44 @@ mod tests {
         assert!(text.contains("folder missing"));
         let empty = build(host(HostState::Stopped), &Links::default(), 0, |_| true);
         assert!(render_text(&empty).contains("none linked"));
+    }
+
+    #[test]
+    fn storage_percent_and_json_shape() {
+        let u = StoreUsage {
+            used_bytes: 920,
+            limit_bytes: Some(1000),
+            drive_free_bytes: None,
+        };
+        assert_eq!(u.percent_of_limit(), Some(92));
+        assert_eq!(
+            StoreUsage {
+                limit_bytes: None,
+                ..u
+            }
+            .percent_of_limit(),
+            None
+        );
+        let mut h = host(HostState::Serving);
+        h.storage = Some(u);
+        let j = serde_json::to_value(build(h, &Links::default(), 0, |_| true)).unwrap();
+        assert_eq!(j["host"]["storage"]["used_bytes"], 920);
+        assert_eq!(j["host"]["storage"]["limit_bytes"], 1000);
+        // Absent unless measured, so plain `status --json` is unchanged.
+        let plain = serde_json::to_value(build(
+            host(HostState::Serving),
+            &Links::default(),
+            0,
+            |_| true,
+        ))
+        .unwrap();
+        assert!(plain["host"].get("storage").is_none());
+    }
+
+    #[test]
+    fn store_usage_ignores_a_missing_store() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(store_usage(&dir.path().join("nope")).is_none());
     }
 
     #[test]

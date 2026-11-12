@@ -156,6 +156,9 @@ pub fn folder_line(f: &FolderStatus) -> String {
     format!("{}: {what}", folder_name(f))
 }
 
+/// Percent of the storage limit at which the tray starts warning.
+const STORAGE_WARN_PERCENT: u64 = 90;
+
 /// Messages worth a notification: a folder that has just become diverged or errored, or a
 /// drive that has just gone missing. Only changes are reported (never the same problem twice in
 /// a row), and nothing else is ever announced. `prev` is the last status seen, if any; the very
@@ -178,15 +181,38 @@ pub fn notifications(prev: Option<&Status>, now: &Status) -> Vec<String> {
     if missing(now) && !prev.is_some_and(missing) {
         out.push("The server's drive is missing. Is it plugged in?".to_owned());
     }
+    let nearly_full = |s: &Status| {
+        s.host
+            .storage
+            .and_then(|u| u.percent_of_limit())
+            .is_some_and(|p| p >= STORAGE_WARN_PERCENT)
+    };
+    if nearly_full(now) && !prev.is_some_and(nearly_full) {
+        let pct = now
+            .host
+            .storage
+            .and_then(|u| u.percent_of_limit())
+            .unwrap_or(0);
+        out.push(format!(
+            "The store is {pct}% of its limit. Free space or raise it with `stemma storage --limit`."
+        ));
+    }
     out
 }
 
 /// The disabled header line about the server on this computer, if there is one.
 pub fn host_line(s: &Status) -> Option<String> {
+    let full = s
+        .host
+        .storage
+        .and_then(|u| u.percent_of_limit())
+        .filter(|p| *p >= STORAGE_WARN_PERCENT)
+        .map(|p| format!(" (store {p}% full)"))
+        .unwrap_or_default();
     match s.host.state {
         HostState::NotConfigured => None,
-        HostState::Serving => Some("Server: running".to_owned()),
-        HostState::Stopped => Some("Server: not running".to_owned()),
+        HostState::Serving => Some(format!("Server: running{full}")),
+        HostState::Stopped => Some(format!("Server: not running{full}")),
         HostState::DriveMissing => Some("Server: drive missing".to_owned()),
         HostState::Unknown => Some("Server: unknown".to_owned()),
     }
@@ -473,6 +499,7 @@ mod tests {
                 data_dir: None,
                 message: String::new(),
                 web_url: None,
+                storage: None,
             },
             folders: states.iter().map(|s| folder("/m/Album", *s)).collect(),
         }
@@ -578,6 +605,25 @@ mod tests {
         let gone = st(HostState::DriveMissing, &[Synced]);
         assert_eq!(n(Some(&ok), &gone).len(), 1);
         assert!(n(Some(&gone), &gone).is_empty());
+        // Storage: announced when it first reaches 90% of the limit, not on every poll.
+        let usage = |used| crate::client::status::StoreUsage {
+            used_bytes: used,
+            limit_bytes: Some(100),
+            drive_free_bytes: None,
+        };
+        let with = |used| {
+            let mut s = st(HostState::Serving, &[Synced]);
+            s.host.storage = Some(usage(used));
+            s
+        };
+        assert!(n(None, &with(89)).is_empty());
+        assert_eq!(n(Some(&with(89)), &with(90)).len(), 1);
+        assert!(n(Some(&with(90)), &with(95)).is_empty());
+        assert_eq!(
+            host_line(&with(95)).unwrap(),
+            "Server: running (store 95% full)"
+        );
+        assert_eq!(host_line(&with(10)).unwrap(), "Server: running");
     }
 
     #[test]
