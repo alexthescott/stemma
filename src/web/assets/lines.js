@@ -4,8 +4,12 @@ import { h, clear, fmtDate } from './dom.js';
 import { get, post, lineUrls, ApiError } from './api.js';
 const message = (err) => (err instanceof ApiError ? err.message : 'something went wrong');
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-/** "merged into main", "3 ahead": what a line is relative to the others, or '' if nothing to say. */
+/** "merged into main", "3 ahead": what a line is relative to the others, or '' if nothing to say.
+ *  main is what the others are measured against, so it gets no note: "main · 15 ahead" would only
+ *  count versions that copies of other nodes' lines have not caught up with. */
 export function lineNote(l) {
+    if (l.name === 'main')
+        return '';
     if (l.merged_into)
         return `merged into ${l.merged_into}`;
     return l.only_here ? `${l.only_here} ahead` : '';

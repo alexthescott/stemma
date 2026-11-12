@@ -236,6 +236,7 @@ async function main() {
   await page.waitFor("document.querySelector('.proj-head select')", 'the Lines Test page');
   const opts = await page.eval("[...document.querySelectorAll('.proj-head select option')].map((o) => o.textContent).join('|')");
   check(/take-2 \u00b7 1 ahead/.test(opts), 'the line picker says a line is ahead of the others');
+  check(opts.split('|').includes('main'), `main is what lines are measured against, so it has no "ahead" note (${opts})`);
   // Deleting a line that holds versions nobody else has asks for its name; it can be restored.
   await page.go('#/p/Lines%20Test?line=take-2');
   await page.waitFor("document.querySelector('.menu summary')", 'menu');
