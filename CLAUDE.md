@@ -50,7 +50,7 @@ src/cli/           the command line
 src/web/           frontend: edit ts/, assets/*.js are generated
 tests/it/          end-to-end tests, one target
 tools/             regress.sh, ui_check.mjs, perf_baseline.py
-docs/              spec.md, encoding.md, architecture.md, sync.md, sync-model.md, hosting.md, ideas.md
+docs/              spec.md, encoding.md, architecture.md, sync.md, sync-model.md, hosting.md, ideas.md, known-bugs.md
 ```
 
 Layers run in that order, lowest first (`tests/it/layers.rs`).
