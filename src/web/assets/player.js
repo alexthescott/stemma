@@ -28,6 +28,7 @@ export function loadTrack(t, { play = false } = {}) {
     }
     const wasPlaying = !audio.paused && !audio.ended;
     track = { ...t, ...knownInfo.get(t.key) };
+    lastGood = 0;
     audio.src = t.src;
     if (wasPlaying || play)
         audio.play().catch(() => { });
@@ -141,10 +142,63 @@ export async function step(delta) {
 }
 audio.addEventListener('ended', () => { if (getAutoNext())
     step(1); });
-// A track that fails to play (a proxy that could not be built, a file the browser can't decode)
-// never reaches 'ended', so move on from it rather than going quiet.
-audio.addEventListener('error', () => { if (getAutoNext() && track && audio.getAttribute('src'))
-    step(1); });
+// ---- resuming: a paused element can go bad (iOS drops a paused stream's connection), after which
+// every play() fails until the page reloads. Resume reloads the same file at the same place instead.
+let lastGood = 0; // the last position the track actually played at
+let wantPlay = false; // playing, or asked to play, as opposed to paused by someone
+let reloads = 0; // reloads since the track last made progress, so a truly broken file can't loop
+audio.addEventListener('play', () => { wantPlay = true; });
+audio.addEventListener('pause', () => { wantPlay = false; });
+audio.addEventListener('timeupdate', () => {
+    if (audio.error || audio.currentTime <= 0)
+        return;
+    if (audio.currentTime > lastGood + 1)
+        reloads = 0;
+    lastGood = audio.currentTime;
+});
+/** Load the current track's file again, back at the place it had reached, and play it. */
+function reload() {
+    if (!track || reloads >= 2)
+        return;
+    reloads++;
+    const at = lastGood;
+    audio.src = track.src;
+    if (at > 0)
+        audio.addEventListener('loadedmetadata', () => { audio.currentTime = at; lastGood = at; }, { once: true });
+    audio.play().catch(() => { });
+}
+/** Play, or carry on after a pause: what every play button and the lock screen's play call. */
+export function resume() {
+    if (!track || !audio.getAttribute('src'))
+        return;
+    if (audio.error) {
+        reloads = 0;
+        reload();
+        return;
+    }
+    audio.play().then(() => { reloads = 0; }, (e) => {
+        const name = e?.name;
+        // Not allowed: needs a tap, and a reload wouldn't get one. Aborted: a pause or a new track won.
+        if (name === 'NotAllowedError' || name === 'AbortError')
+            return;
+        reloads = 0;
+        reload();
+    });
+}
+audio.addEventListener('error', () => {
+    if (!track || !audio.getAttribute('src'))
+        return;
+    // It had been playing: the connection went, not the file. Pick up where it was (now, or when play is next pressed).
+    if (lastGood > 0) {
+        if (wantPlay)
+            reload();
+        return;
+    }
+    // A track that fails to play (a proxy that could not be built, a file the browser can't decode)
+    // never reaches 'ended', so move on from it rather than going quiet.
+    if (getAutoNext())
+        step(1);
+});
 /** A button that switches auto-next on and off. */
 export function autoNextButton(signal) {
     const b = h('button', { type: 'button', class: 'button small auto-next', title: 'Play the next track when this one ends',
@@ -199,7 +253,7 @@ function syncMediaSession() {
 }
 if ('mediaSession' in navigator) {
     const handlers = {
-        play: () => audio.play().catch(() => { }),
+        play: () => resume(),
         pause: () => audio.pause(),
         seekbackward: (d) => { audio.currentTime = Math.max(0, audio.currentTime - (d?.seekOffset || 10)); },
         seekforward: (d) => { audio.currentTime = Math.min(audio.duration || Infinity, audio.currentTime + (d?.seekOffset || 10)); },
@@ -262,6 +316,7 @@ export function clearTrack() {
     audio.removeAttribute('src');
     audio.load();
     track = null;
+    lastGood = 0;
     syncMediaSession();
     emit();
 }
@@ -346,7 +401,7 @@ function seekable(bar) {
 }
 const isPlaying = () => !audio.paused && !audio.ended;
 const togglePlay = () => { if (audio.paused)
-    audio.play().catch(() => { });
+    resume();
 else
     audio.pause(); };
 const trackTitle = () => track?.tagTitle || track?.title || '';

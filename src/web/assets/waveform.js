@@ -6,7 +6,7 @@
 // the window rather than the length of the audio: a short hit fills the canvas with many thin
 // bars, and zooming into a long track reveals finer peaks until the data runs out.
 import { h, fmtDuration } from './dom.js';
-import { audio, autoNextButton, stepButton } from './player.js';
+import { audio, autoNextButton, resume, stepButton } from './player.js';
 import { maxZoom as zoomLimit, clampWindow, zoomWindow, visibleBars } from './wavemath.js';
 const BAR_PX = 2; // CSS pixels per bar
 const FOLLOW_AT = 0.35; // where the playhead sits while zoomed-in playback scrolls the waveform
@@ -45,7 +45,7 @@ export function waveformPlayer({ key, peaks = null, duration = 0, status = '', l
     const stepFor = (secs) => Math.min(secs, Math.max(0.05, totalDur() * 0.1));
     const skip = (d) => { audio.currentTime = Math.max(0, Math.min(totalDur(), audio.currentTime + d)); draw(); };
     const play = h('button', { type: 'button', class: 'button primary round', 'aria-label': 'Play', onclick: () => { if (audio.paused)
-            audio.play().catch(() => { });
+            resume();
         else
             audio.pause(); } }, '▶');
     const sync = () => {

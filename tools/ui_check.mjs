@@ -825,6 +825,39 @@ async function main() {
   check(true, 'a song is loaded into the player without waiting for its waveform');
   // iOS only lets the lock screen scrub a media element that is in the document.
   check(await page.eval("String(document.querySelector('body > audio')?.src || '').includes('song.wav')"), 'the player\'s audio element is in the document (the lock screen can scrub it)');
+  // A paused track whose element has gone bad (iOS drops a paused stream) must resume, not stay
+  // stuck until the app is relaunched: play reloads the same file and goes back to where it was.
+  const resumed = await page.eval(`${mod('player.js')}.then(async (p) => {
+    const a = p.audio;
+    const within = (ms, pr) => Promise.race([pr, new Promise((r) => setTimeout(r, ms))]);
+    // A real, decodable file (the seeded song.wav is random bytes): 3 s of 8 kHz 8-bit silence.
+    const n = 24000, b = new DataView(new ArrayBuffer(44 + n)); let o = 0;
+    const s4 = (t) => { for (const c of t) b.setUint8(o++, c.charCodeAt(0)); };
+    const u32 = (v) => { b.setUint32(o, v, true); o += 4; }; const u16 = (v) => { b.setUint16(o, v, true); o += 2; };
+    s4('RIFF'); u32(36 + n); s4('WAVE'); s4('fmt '); u32(16); u16(1); u16(1); u32(8000); u32(8000); u16(1); u16(8); s4('data'); u32(n);
+    for (let i = 0; i < n; i++) b.setUint8(44 + i, 128);
+    const src = URL.createObjectURL(new Blob([b.buffer], { type: 'audio/wav' }));
+    const meta = () => within(5000, new Promise((r) => { if (a.readyState >= 1) r(); else a.addEventListener('loadedmetadata', r, { once: true }); }));
+    p.loadTrack({ key: 'ui-resume', title: 'silence.wav', src });
+    await meta();
+    a.currentTime = 1.5; a.dispatchEvent(new Event('timeupdate'));
+    window.__audioSrc = '';
+    a.dispatchEvent(new Event('error')); // paused, mid-track: the connection went, not the file
+    const stayed = p.getTrack()?.key === 'ui-resume' && window.__audioSrc === '';
+    const real = a.play;
+    a.play = function () { a.play = real; return Promise.reject(new DOMException('gone', 'NotSupportedError')); };
+    p.resume();
+    await new Promise((r) => setTimeout(r, 50));
+    const reloaded = window.__audioSrc === src;
+    await meta();
+    await new Promise((r) => setTimeout(r, 100));
+    a.pause();
+    const at = a.currentTime;
+    p.clearTrack();
+    return { stayed, reloaded, at };
+  })`);
+  check(resumed.stayed, 'an error while paused mid-track keeps the track (no skip, no reload yet)');
+  check(resumed.reloaded && Math.abs(resumed.at - 1.5) < 0.2, `play after the element went bad reloads the track at the same place (at ${resumed.at})`);
   // While the waveform is pending the placeholder moves (a swell travels along it); it is still when it is not.
   const frame1 = await page.eval("document.querySelector('canvas.waveform').toDataURL()");
   await page.eval("new Promise((r) => setTimeout(r, 400))");
