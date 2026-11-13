@@ -189,7 +189,7 @@ pub async fn serve(cfg: PathBuf, bind: SocketAddr) -> Result<(), Box<dyn std::er
     );
     // The log is not private: the token goes only to the owner-only URL file the tray reads,
     // never to stdout.
-    let url = format!("http://{addr}/?t={token}");
+    let url = format!("{}/?t={token}", crate::client::status::local_web_url(addr));
     log_info!("serve", "{}", open_message(&addr));
     // The tray opens this address; it is only good while this runs.
     creds::write_private(&cfg, URL_FILE, &url)?;

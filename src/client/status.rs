@@ -166,22 +166,20 @@ pub fn build(host: Host, links: &Links, now: u64, folder_exists: impl Fn(&Path) 
     Status { host, folders }
 }
 
-/// The URL a browser on this computer should use for a server bound to `addr`. A server bound to
-/// all interfaces is reached on loopback from here.
+/// The URL a browser on this computer should use for a server bound to `addr`. A server on
+/// loopback, or on all interfaces, is opened at `localhost`: passkeys only work there, and the
+/// sign-in cookie belongs to the name, so `127.0.0.1` would be a second, signed-out site.
 pub fn local_web_url(addr: std::net::SocketAddr) -> String {
-    let ip = if addr.ip().is_unspecified() {
-        if addr.is_ipv4() {
-            "127.0.0.1".to_owned()
-        } else {
-            "[::1]".to_owned()
-        }
+    let ip = addr.ip();
+    let host = if ip.is_loopback() || ip.is_unspecified() {
+        "localhost".to_owned()
     } else {
-        match addr.ip() {
+        match ip {
             std::net::IpAddr::V6(v6) => format!("[{v6}]"),
             std::net::IpAddr::V4(v4) => v4.to_string(),
         }
     };
-    format!("http://{ip}:{}", addr.port())
+    format!("http://{host}:{}", addr.port())
 }
 
 /// Probes the data directory without changing it. `serving` is true when another process
@@ -467,12 +465,15 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn local_web_url_uses_loopback_for_wildcard_binds() {
+    fn local_web_url_opens_loopback_and_wildcard_binds_at_localhost() {
         let url = |a: &str| local_web_url(a.parse().unwrap());
-        assert_eq!(url("127.0.0.1:8080"), "http://127.0.0.1:8080");
-        assert_eq!(url("0.0.0.0:8080"), "http://127.0.0.1:8080");
-        assert_eq!(url("[::]:8080"), "http://[::1]:8080");
-        assert_eq!(url("[::1]:9000"), "http://[::1]:9000");
+        assert_eq!(url("127.0.0.1:8080"), "http://localhost:8080");
+        assert_eq!(url("0.0.0.0:8080"), "http://localhost:8080");
+        assert_eq!(url("[::]:8080"), "http://localhost:8080");
+        assert_eq!(url("[::1]:9000"), "http://localhost:9000");
+        // A server bound to one other address is only reached there.
+        assert_eq!(url("100.101.102.103:9000"), "http://100.101.102.103:9000");
+        assert_eq!(url("[fd7a::1]:9000"), "http://[fd7a::1]:9000");
     }
 
     use super::super::links::Link;

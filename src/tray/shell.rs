@@ -282,7 +282,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let client_url = client_mode_url();
                     let url = match &last {
                         Some(Ok(s)) => model::ui_url(s, client_url.as_deref()),
-                        _ => client_url.unwrap_or_else(|| "http://127.0.0.1:8080".to_owned()),
+                        _ => client_url.unwrap_or_else(|| "http://localhost:8080".to_owned()),
                     };
                     // Only ever a web address: `open` and the Windows shell take file paths too.
                     if model::is_web_address(&url) {

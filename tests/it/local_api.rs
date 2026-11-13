@@ -273,7 +273,7 @@ fn the_ui_server_is_closed_to_anyone_without_the_token() {
         .expect("the server leaves its address");
     assert_eq!(
         left.trim(),
-        format!("http://127.0.0.1:{p}/?t={}", w.ui.token)
+        format!("http://localhost:{p}/?t={}", w.ui.token)
     );
     // With the cookie the main app itself is served (there is no separate page), and the old
     // address still lands on it.

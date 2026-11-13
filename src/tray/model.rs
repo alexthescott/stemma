@@ -335,7 +335,7 @@ pub fn with_activity(
 }
 
 /// Where the local server is and the token it wants, from the `local-url` file
-/// (`http://127.0.0.1:PORT/?t=TOKEN`). `None` for anything that is not a loopback address.
+/// (`http://localhost:PORT/?t=TOKEN`). `None` for anything that is not a loopback address.
 pub fn parse_local_url(url: &str) -> Option<(String, String)> {
     let rest = url.trim().strip_prefix("http://")?;
     let (host, query) = rest.split_once("/?")?;
@@ -382,7 +382,7 @@ pub fn web_url(s: &Status) -> String {
     }
     s.folders
         .first()
-        .map_or_else(|| "http://127.0.0.1:8080".to_owned(), |f| f.server.clone())
+        .map_or_else(|| "http://localhost:8080".to_owned(), |f| f.server.clone())
 }
 
 /// The web UI this computer's person should see. The client's own screens (`stemma serve` in
@@ -636,7 +636,7 @@ mod tests {
         assert_eq!(web_url(&s), "http://nas:8090");
         assert_eq!(
             web_url(&status(HostState::Serving, &[])),
-            "http://127.0.0.1:8080"
+            "http://localhost:8080"
         );
         assert_eq!(host_line(&s).as_deref(), Some("Server: not running"));
     }
