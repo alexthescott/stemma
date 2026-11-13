@@ -399,12 +399,14 @@ function historyWindow(c) {
         return [h('div', { class: 'view-toggle history-scope', role: 'group', 'aria-label': 'Which versions' }, pick(true, what), pick(false, 'every version'))];
     };
     const listPanel = () => {
+        // "forked here" asks whether a version's parent is on this line, not in the filtered list.
+        const onLine = new Set(c.log.snapshots.map((s) => s.id));
         if (!scope || !scoped)
-            return historyPanel(c.name, c.log.snapshots, c.headsAt, c.currentSnap, c.snapParam, c.go, c.canEdit, c.onMirror);
+            return historyPanel(c.name, c.log.snapshots, onLine, c.headsAt, c.currentSnap, c.snapParam, c.go, c.canEdit, c.onMirror);
         if (!scope.log.snapshots.length) {
             return [h('p', { class: 'muted' }, `no version on this line changed this ${scope.isDir ? 'folder' : 'file'}; it came from the version the line was forked from.`)];
         }
-        return historyPanel(c.name, scope.log.snapshots, c.headsAt, c.currentSnap, c.snapParam, c.go, c.canEdit, c.onMirror);
+        return historyPanel(c.name, scope.log.snapshots, onLine, c.headsAt, c.currentSnap, c.snapParam, c.go, c.canEdit, c.onMirror);
     };
     const show = (m) => {
         mode = m;
@@ -420,15 +422,14 @@ function historyWindow(c) {
     show(mode);
     return [toggle, body];
 }
-function historyPanel(name, snapshots, headsAt, currentSnap, snapParam, go, canEdit, onMirror) {
+function historyPanel(name, snapshots, onLine, headsAt, currentSnap, snapParam, go, canEdit, onMirror) {
     const list = h('ol', { class: 'history-list' });
     if (!snapshots.length)
         return [h('p', { class: 'muted' }, 'nothing here yet.')];
-    const lookup = new Set(snapshots.map((s) => s.id));
     const item = (s) => {
         const lines = headsAt.get(s.id) || [];
         const isCurrent = s.id === currentSnap;
-        return h('li', { class: `snap${isCurrent ? ' current' : ''}` }, h('span', { class: 'dot', 'aria-hidden': 'true' }), h('div', { class: 'snap-body' }, h('div', { class: 'snap-msg' }, s.message || '(no message)'), h('div', { class: 'muted snap-by' }, byline(s.author, 18), ` \u00b7 ${fmtDate(s.timestamp)} \u00b7 `, h('code', null, shortId(s.id))), h('div', { class: 'badges' }, lines.map((l) => h('span', { class: 'badge line' }, l)), sigBadge(s.signature, onMirror), s.parents.length > 1 && h('span', { class: 'badge' }, 'merge'), s.parents.length === 1 && !lookup.has(s.parents[0]) && h('span', { class: 'badge' }, 'forked here')), h('div', { class: 'snap-actions' }, h('button', { class: 'button small', onclick: () => go({ snap: s.id }) }, isCurrent && snapParam ? 'viewing' : 'browse'), h('button', { class: 'button small', onclick: () => forkDialog(name, s.id, null, canEdit) }, 'fork from this version'))));
+        return h('li', { class: `snap${isCurrent ? ' current' : ''}` }, h('span', { class: 'dot', 'aria-hidden': 'true' }), h('div', { class: 'snap-body' }, h('div', { class: 'snap-msg' }, s.message || '(no message)'), h('div', { class: 'muted snap-by' }, byline(s.author, 18), ` \u00b7 ${fmtDate(s.timestamp)} \u00b7 `, h('code', null, shortId(s.id))), h('div', { class: 'badges' }, lines.map((l) => h('span', { class: 'badge line' }, l)), sigBadge(s.signature, onMirror), s.parents.length > 1 && h('span', { class: 'badge' }, 'merge'), s.parents.length === 1 && !onLine.has(s.parents[0]) && h('span', { class: 'badge' }, 'forked here')), h('div', { class: 'snap-actions' }, h('button', { class: 'button small', onclick: () => go({ snap: s.id }) }, isCurrent && snapParam ? 'viewing' : 'browse'), h('button', { class: 'button small', onclick: () => forkDialog(name, s.id, null, canEdit) }, 'fork from this version'))));
     };
     // Versions made by `stemma watch` pile up; fold consecutive runs of them. A version that is
     // a line's head stays visible on its own, so nothing a person would look for is hidden.

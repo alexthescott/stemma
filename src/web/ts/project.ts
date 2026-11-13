@@ -428,11 +428,13 @@ function historyWindow(c: HistoryOptions) {
       pick(true, what), pick(false, 'every version'))];
   };
   const listPanel = () => {
-    if (!scope || !scoped) return historyPanel(c.name, c.log.snapshots, c.headsAt, c.currentSnap, c.snapParam, c.go, c.canEdit, c.onMirror);
+    // "forked here" asks whether a version's parent is on this line, not in the filtered list.
+    const onLine = new Set(c.log.snapshots.map((s) => s.id));
+    if (!scope || !scoped) return historyPanel(c.name, c.log.snapshots, onLine, c.headsAt, c.currentSnap, c.snapParam, c.go, c.canEdit, c.onMirror);
     if (!scope.log.snapshots.length) {
       return [h('p', { class: 'muted' }, `no version on this line changed this ${scope.isDir ? 'folder' : 'file'}; it came from the version the line was forked from.`)];
     }
-    return historyPanel(c.name, scope.log.snapshots, c.headsAt, c.currentSnap, c.snapParam, c.go, c.canEdit, c.onMirror);
+    return historyPanel(c.name, scope.log.snapshots, onLine, c.headsAt, c.currentSnap, c.snapParam, c.go, c.canEdit, c.onMirror);
   };
   const show = (m: 'list' | 'graph') => {
     mode = m;
@@ -448,10 +450,9 @@ function historyWindow(c: HistoryOptions) {
   return [toggle, body];
 }
 
-function historyPanel(name: string, snapshots: Snapshot[], headsAt: HeadsAt, currentSnap: string | undefined, snapParam: string, go: Go, canEdit: boolean, onMirror: boolean) {
+function historyPanel(name: string, snapshots: Snapshot[], onLine: Set<string>, headsAt: HeadsAt, currentSnap: string | undefined, snapParam: string, go: Go, canEdit: boolean, onMirror: boolean) {
   const list = h('ol', { class: 'history-list' });
   if (!snapshots.length) return [h('p', { class: 'muted' }, 'nothing here yet.')];
-  const lookup = new Set(snapshots.map((s) => s.id));
   const item = (s: Snapshot) => {
     const lines = headsAt.get(s.id) || [];
     const isCurrent = s.id === currentSnap;
@@ -464,7 +465,7 @@ function historyPanel(name: string, snapshots: Snapshot[], headsAt: HeadsAt, cur
           lines.map((l) => h('span', { class: 'badge line' }, l)),
           sigBadge(s.signature, onMirror),
           s.parents.length > 1 && h('span', { class: 'badge' }, 'merge'),
-          s.parents.length === 1 && !lookup.has(s.parents[0]) && h('span', { class: 'badge' }, 'forked here')),
+          s.parents.length === 1 && !onLine.has(s.parents[0]) && h('span', { class: 'badge' }, 'forked here')),
         h('div', { class: 'snap-actions' },
           h('button', { class: 'button small', onclick: () => go({ snap: s.id }) }, isCurrent && snapParam ? 'viewing' : 'browse'),
           h('button', { class: 'button small', onclick: () => forkDialog(name, s.id, null, canEdit) }, 'fork from this version'))));

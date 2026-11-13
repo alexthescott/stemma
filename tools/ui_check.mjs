@@ -284,6 +284,12 @@ async function main() {
   check(await msgs() === 'base', `a file's history shows only the versions that changed it (${await msgs()})`);
   await page.eval("[...document.querySelectorAll('.history-scope button')].find((b) => b.textContent === 'every version').click()");
   check(await msgs() === 'main edit|base', `"every version" shows the whole line again (${await msgs()})`);
+  // A filtered list hides the parent of "take edit", but it is still on the line: not "forked here".
+  await page.go('#/p/Lines%20Test?line=take-2&path=new.txt');
+  await page.waitFor("document.querySelector('.history-scope') && document.querySelector('.history-list .snap-msg')", 'the history of new.txt on take-2');
+  check(await msgs() === 'take edit', `new.txt's history is the version that added it (${await msgs()})`);
+  check(!/forked here/.test(await page.text('.history-list')), 'a version whose parent is filtered out of the list is not called "forked here"');
+  check(await page.eval("(() => { const w = document.querySelector('.history-scope').getBoundingClientRect(); return [...document.querySelectorAll('.history-scope button')].every((b) => b.getBoundingClientRect().right <= w.right + 1); })()"), 'the history scope buttons stay inside the history window');
   // Deleting a line that holds versions nobody else has asks for its name; it can be restored.
   await page.go('#/p/Lines%20Test?line=take-2');
   await page.waitFor("document.querySelector('.menu summary')", 'menu');
