@@ -3965,6 +3965,7 @@ dependencies = [
  "http-body-util",
  "hyper-util",
  "image",
+ "libc",
  "rpassword",
  "rusqlite",
  "rust-embed",

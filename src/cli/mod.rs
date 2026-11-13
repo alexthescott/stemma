@@ -75,6 +75,13 @@ fn serve_client_mode(args: ServeArgs) -> CliResult {
 }
 
 fn run_with(cli: Cli) -> CliResult {
+    // The long-running services keep their logs in check before writing to them.
+    match &cli.command {
+        Command::Serve(_) => crate::logging::start_service_log("serve"),
+        Command::Watch { .. } => crate::logging::start_service_log("watch"),
+        Command::Tray { .. } => crate::logging::start_service_log("tray"),
+        _ => {}
+    }
     if matches!(cli.command, Command::Serve(_)) && no_store_configured(&cli.data_dir) {
         let Command::Serve(args) = cli.command else {
             unreachable!("checked above")

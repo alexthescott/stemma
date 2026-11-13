@@ -136,7 +136,7 @@ pub fn start(svc: PreviewService, repo: Arc<Mutex<Repo>>, blobs: Arc<dyn BlobSto
             }
         });
     if let Err(e) = spawned {
-        eprintln!("could not start the preview pre-builder: {e}");
+        log_warn!("preview", "could not start the preview pre-builder: {e}");
     }
 }
 

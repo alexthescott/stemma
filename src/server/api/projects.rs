@@ -525,6 +525,8 @@ pub struct LogQuery {
     line: Option<String>,
     /// Any value: the whole graph of every line, not just one line's history.
     all: Option<String>,
+    /// Only the versions of the line that changed this file (or anything in this folder).
+    path: Option<String>,
 }
 
 pub async fn log(
@@ -538,11 +540,19 @@ pub async fn log(
     let snapshots = state
         .with_read(move |r| {
             let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
-            let log = if all {
+            let mut log = if all {
                 r.project_log(pid)?
             } else {
                 r.log(pid, &line)?
             };
+            // Only ever compared with manifest paths; never joined onto a filesystem path.
+            if let Some(path) = q
+                .path
+                .as_deref()
+                .filter(|p| !p.trim_matches('/').is_empty())
+            {
+                log = r.log_touching(log, path)?;
+            }
             let sigs = r.signature_status(&log.iter().map(|i| i.id).collect::<Vec<_>>())?;
             Ok(log
                 .iter()

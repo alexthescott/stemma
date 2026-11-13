@@ -167,6 +167,7 @@ pub fn router(cfg: PathBuf, cache: Option<PathBuf>, token: String, port: u16) ->
         .fallback(assets::serve_asset)
         .layer(middleware::from_fn_with_state(gate_state, gate))
         .layer(middleware::from_fn(safe_headers))
+        .layer(middleware::from_fn(super::request_log::log_requests))
 }
 
 /// The line printed at startup. It carries no access token: the log is readable by anyone who
@@ -180,17 +181,22 @@ pub async fn serve(cfg: PathBuf, bind: SocketAddr) -> Result<(), Box<dyn std::er
     let token = new_token();
     let listener = tokio::net::TcpListener::bind(bind).await?;
     let addr = listener.local_addr()?;
-    println!("Stemma (sync only, no store on this computer) listening on http://{addr}");
+    log_info!(
+        "serve",
+        "{} {} (sync only, no store on this computer) listening on http://{addr}",
+        crate::APP_NAME,
+        env!("CARGO_PKG_VERSION")
+    );
     // The log is not private: the token goes only to the owner-only URL file the tray reads,
     // never to stdout.
     let url = format!("http://{addr}/?t={token}");
-    println!("{}", open_message(&addr));
+    log_info!("serve", "{}", open_message(&addr));
     // The tray opens this address; it is only good while this runs.
     creds::write_private(&cfg, URL_FILE, &url)?;
     let app = router(cfg.clone(), creds::cache_dir(), token, addr.port());
     super::serve_on(listener, app, super::HEADER_READ_TIMEOUT, async {
         crate::platform::shutdown_signal().await;
-        println!("shutting down");
+        log_info!("serve", "shutting down");
     })
     .await;
     let _ = std::fs::remove_file(cfg.join(URL_FILE));

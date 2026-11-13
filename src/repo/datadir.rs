@@ -210,9 +210,11 @@ impl DataDir {
         // Stores made before init tightened the folder: say so rather than change a layout the
         // owner may have set up on purpose (a service account, a shared drive).
         if crate::platform::is_shared(root) {
-            eprintln!(
-                "warning: {} can be read by other users on this computer; it holds password \
-                 hashes and the node key. Run: chmod 700 {:?}",
+            // Once per process: the server opens the store again on some requests.
+            log_warn_once!(
+                "store",
+                "{} can be read by other users on this computer; it holds password hashes and \
+                 the node key. Run: chmod 700 {:?}",
                 root.display(),
                 root
             );

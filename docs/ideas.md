@@ -4,6 +4,10 @@
 * Upload progress that survives a page reload; per-file retry in the upload dialog.
 * Record empty directories when ingesting a folder or syncing (the manifest has `dirs` now, and the web UI uses it; `stemma snapshot`, the sync client and `sync --down` still skip them).
 * An option to *store with a mapped name* for Windows-invalid names instead of rejecting the folder (needs a format decision).
+* Windows: a `stemma agent` that runs every link's watch loop plus status for a future tray, with a
+  single-instance guard (named mutex) and a named pipe for "sync now" / "pause" (BUILD_PLAN I2).
+* Interrupted writes of the client hash cache leave `cache-*.json.<pid>-<n>.tmp` files in the config folder;
+  sweep ones older than a day when a sync starts.
 * Client web cache: a setting for its size limit (fixed at 512 MiB), and keeping playback copies of tracks already played.
 * Windows: the hash cache (`cache-*.json`) lives with the credentials in `%APPDATA%\stemma` (roaming);
   moving it to `%LOCALAPPDATA%` only matters for roaming profiles.

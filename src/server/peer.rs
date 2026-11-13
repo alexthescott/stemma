@@ -827,7 +827,7 @@ pub async fn sync_now(
                 Ok(o) if o.status.success() => {}
                 Ok(o) => {
                     let full = String::from_utf8_lossy(&o.stderr).trim().to_owned();
-                    eprintln!("peer sync with {peer} failed: {full}");
+                    log_warn!("peer", "sync of {name} with {peer} failed: {full}");
                     // Anyone who can view the project sees this, so only the first line,
                     // without the rest of whatever the command printed.
                     let msg: String = full

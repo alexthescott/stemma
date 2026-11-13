@@ -1321,3 +1321,88 @@ async fn static_assets_revalidate_with_etag_and_compress_text() {
     .await;
     assert_eq!(png.header("content-encoding"), "");
 }
+
+#[tokio::test]
+async fn the_log_names_refusals_by_route_and_never_holds_secrets() {
+    crate::logging::capture();
+    let e = album_env();
+    let (tok, csrf) = login(&e.app).await;
+    let invite = "invite-secret-4f9a1c0d";
+    let r = send(
+        &e.app,
+        Method::GET,
+        &format!("/api/invites/{invite}"),
+        Req::default(),
+    )
+    .await;
+    assert!(r.status.is_client_error(), "{}", r.status);
+    let zip = "/api/projects/album/zip?ref=main&path=nope&t=query-secret-77e1";
+    assert_eq!(get(&e.app, zip, &tok).await.status, StatusCode::NOT_FOUND);
+    for _ in 0..7 {
+        send(
+            &e.app,
+            Method::POST,
+            "/api/login",
+            Req {
+                json: Some(json!({"name": USER, "password": "wrong-pw-secret-31b"})),
+                ..Default::default()
+            },
+        )
+        .await;
+    }
+    let lines = crate::logging::captured();
+    assert!(
+        lines.iter().any(|l| l.contains("/api/invites/{token}")),
+        "a refusal is logged by its route pattern: {lines:#?}"
+    );
+    assert!(
+        lines.iter().any(
+            |l| l.contains("/api/projects/{project}/zip → 404") && l.contains("no such folder")
+        ),
+        "with the reason: {lines:#?}"
+    );
+    for secret in [
+        PASSWORD,
+        &tok,
+        &csrf,
+        invite,
+        "query-secret-77e1",
+        "wrong-pw-secret-31b",
+    ] {
+        assert!(
+            !lines.iter().any(|l| l.contains(secret)),
+            "{secret:?} reached the log: {lines:#?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_files_history_lists_only_versions_that_changed_it() {
+    let e = album_env();
+    let (tok, _) = login(&e.app).await;
+    let count = |r: Reply| r.json()["snapshots"].as_array().unwrap().len();
+    let all = count(get(&e.app, "/api/projects/album/log?line=main", &tok).await);
+    assert!(all >= 1);
+    let some = sample_files()[0].0;
+    let one = count(
+        get(
+            &e.app,
+            &format!(
+                "/api/projects/album/log?line=main&path={}",
+                some.replace('/', "%2F").replace(' ', "%20")
+            ),
+            &tok,
+        )
+        .await,
+    );
+    assert_eq!(one, 1, "the version that added it");
+    let none = count(
+        get(
+            &e.app,
+            "/api/projects/album/log?line=main&path=nope.wav",
+            &tok,
+        )
+        .await,
+    );
+    assert_eq!(none, 0);
+}

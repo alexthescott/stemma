@@ -40,19 +40,6 @@ impl Default for Config {
     }
 }
 
-fn stamp() -> String {
-    // No date crate in the client; the time of day is enough to read a log.
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    format!(
-        "[{:02}:{:02}:{:02}]",
-        secs / 3600 % 24,
-        secs / 60 % 60,
-        secs % 60
-    )
-}
-
 /// A short phrase for what a state means for the person.
 fn describe(state: FolderState, mine: usize, behind: usize) -> String {
     match state {
@@ -78,7 +65,7 @@ fn round(dir: &Path, picked: &[String], seen: &mut BTreeMap<String, FolderState>
     let all = match links::load(dir) {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("{} cannot read the linked folders: {e}", stamp());
+            log_error!("watch", "cannot read the linked folders: {e}");
             return offline;
         }
     };
@@ -89,16 +76,16 @@ fn round(dir: &Path, picked: &[String], seen: &mut BTreeMap<String, FolderState>
                     offline.push(link.dir.clone());
                 }
                 if seen.insert(link.dir.clone(), i.state) != Some(i.state) {
-                    println!(
-                        "{} {} ({}): {}",
-                        stamp(),
+                    log_info!(
+                        "watch",
+                        "{} ({}): {}",
                         link.dir,
                         link.project,
                         describe(i.state, i.mine.len(), i.theirs.len())
                     );
                 }
             }
-            Err(e) => eprintln!("{} {}: {e}", stamp(), link.dir),
+            Err(e) => log_warn!("watch", "{}: {e}", link.dir),
         }
     }
     offline
@@ -138,8 +125,9 @@ pub fn watch(target: Option<&str>, cfg: &Config, dir: &Path) -> CliResult {
     if picked.is_empty() {
         return Err("no folders are linked; use: stemma link <project> --dir <folder>".into());
     }
-    println!(
-        "Looking at {} folder{} every {}s. This only looks: nothing is sent or changed. Ctrl-C to stop.",
+    log_info!(
+        "watch",
+        "looking at {} folder{} every {}s. This only looks: nothing is sent or changed. Ctrl-C to stop.",
         picked.len(),
         if picked.len() == 1 { "" } else { "s" },
         cfg.interval.as_secs()

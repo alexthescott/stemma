@@ -22,7 +22,7 @@ ls ~/Library/LaunchAgents/app.stemma.*.plist
 - `store`: this machine has the drive. `serve` must use the store; if it is missing, that is an error (see step 5).
 - `client`: no drive attached. This is **not** a failure. `stemma serve` with no data dir runs sync-only ("Stemma (sync only, no store on this computer)"). Redeploy as normal, then check the log for that line instead of store lines. Do not create a store, and do not pass a data dir.
 
-Read the serve port from the plist (`ProgramArguments`, `--bind`), do not hard-code it. Current value on this Mac is `127.0.0.1:8080`. The port 9000 in older notes is stale.
+Read the serve port from the plist (`ProgramArguments`, `--bind`), do not hard-code it. Current value on this Mac is `127.0.0.1:9000`.
 
 ## 1. Build (rustup is not on the default PATH)
 

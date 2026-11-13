@@ -27,6 +27,7 @@ mod webauthn;
 use crate::repo::DataDir;
 use std::net::SocketAddr;
 
+pub(crate) mod request_log;
 mod routes;
 mod signin;
 mod state;
@@ -51,10 +52,16 @@ pub async fn serve(
     opts.passkey_localhost_port.get_or_insert(bind.port());
     let state = AppState::new(dd, opts)?;
     let listener = tokio::net::TcpListener::bind(bind).await?;
-    println!("Stemma listening on http://{}", listener.local_addr()?);
+    log_info!(
+        "serve",
+        "{} {} listening on http://{}",
+        crate::APP_NAME,
+        env!("CARGO_PKG_VERSION"),
+        listener.local_addr()?
+    );
     serve_on(listener, router(state), HEADER_READ_TIMEOUT, async {
         crate::platform::shutdown_signal().await;
-        println!("shutting down");
+        log_info!("serve", "shutting down");
     })
     .await;
     Ok(())
@@ -86,7 +93,7 @@ pub async fn serve_on(
                 Ok(c) => c,
                 Err(e) => {
                     // Out of file descriptors and the like: wait a moment rather than spin.
-                    eprintln!("accept failed: {e}");
+                    log_warn!("serve", "accept failed: {e}");
                     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                     continue;
                 }

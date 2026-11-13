@@ -255,7 +255,7 @@ pub fn mirror_once(
         }
     };
     let id = link_id(&link.dir);
-    let _lock = lock_link(cfg, &id)?;
+    let _lock = lock_link(cfg, &id, "bringing in the node's version")?;
     let (http, detail, _) = connect(link, cfg)?;
     super::super::sync::follow_purges(&http, link);
 

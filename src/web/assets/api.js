@@ -80,7 +80,7 @@ export const urls = {
     zip: (project, ref, path) => `${proj(project)}/zip?${q({ ref, ...(path ? { path } : {}) })}`,
     preview: (project, ref, path, kind) => `${proj(project)}/preview?${q({ ref, path, kind })}`,
     detail: proj,
-    log: (project, line, all = false) => `${proj(project)}/log?${q({ line, ...(all ? { all: '1' } : {}) })}`,
+    log: (project, line, all = false, path = '') => `${proj(project)}/log?${q({ line, ...(all ? { all: '1' } : {}), ...(path ? { path } : {}) })}`,
     tree: (project, ref) => `${proj(project)}/tree?${q({ ref })}`,
     forkProject: (project) => `${proj(project)}/fork-project`,
     forkLine: (project) => `${proj(project)}/fork-line`,

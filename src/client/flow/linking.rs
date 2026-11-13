@@ -190,7 +190,7 @@ pub fn adopt(
     progress: Option<std::sync::Arc<Progress>>,
 ) -> ClientResult<()> {
     let id = link_id(&link.dir);
-    let _lock = lock_link(cfg, &id)?;
+    let _lock = lock_link(cfg, &id, "linking")?;
     let progress = progress.unwrap_or_default();
     let _mirror = super::super::progress::mirror(
         super::super::progress::mirror_path(cfg, &id),

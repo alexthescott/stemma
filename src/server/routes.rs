@@ -293,6 +293,7 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             session::client_ip,
         ))
+        .layer(middleware::from_fn(super::request_log::log_requests))
         // Outermost: a request for an address this node does not answer at goes no further.
         .layer(middleware::from_fn_with_state(
             state.clone(),

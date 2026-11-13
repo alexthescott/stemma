@@ -308,7 +308,7 @@ fn kinds_for(class: Class, ext: &str) -> Vec<&'static str> {
 fn record(shared: &Shared, content: &Hash, kind: &str, result: Result<String, String>) {
     // Most audio has no embedded art; that is an answer, not something to log.
     if let (Err(msg), true) = (&result, kind != "cover") {
-        eprintln!("preview {kind} for {content} failed: {msg}");
+        log_warn!("preview", "{kind} for {content} failed: {msg}");
     }
     let mut repo = shared.repo.lock().unwrap_or_else(|e| e.into_inner());
     let outcome = match &result {
@@ -316,7 +316,7 @@ fn record(shared: &Shared, content: &Hash, kind: &str, result: Result<String, St
         Err(_) => repo.preview_set(content, kind, "failed", None),
     };
     if let Err(e) = outcome {
-        eprintln!("could not record preview status: {e}");
+        log_warn!("preview", "could not record preview status: {e}");
     }
 }
 

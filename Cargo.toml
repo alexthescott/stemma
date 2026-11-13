@@ -40,6 +40,10 @@ ureq = { version = "3.5.1", default-features = false, features = ["rustls", "jso
 webauthn-rs = { version = "0.6.2", features = ["conditional-ui"] }
 zip = { version = "9.2.2", default-features = false, features = ["deflate-flate2"] }
 
+# Local time with its offset for log lines (`localtime_r`). Already in the tree through tokio.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # The status icon (`stemma tray`): the macOS menu bar and the Windows notification area.
 # tray-icon draws the icon and menu (and re-exports the menu crate); tao is the event loop it
 # needs. Linux builds do not pull them in.

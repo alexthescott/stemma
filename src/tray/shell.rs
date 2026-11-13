@@ -241,7 +241,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 {
                     Ok(t) => Some(t),
                     Err(e) => {
-                        eprintln!("stemma tray: could not create the tray icon: {e}");
+                        log_error!("tray", "could not create the tray icon: {e}");
                         None
                     }
                 };

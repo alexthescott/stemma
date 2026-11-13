@@ -7,8 +7,11 @@ import type { DeletedLine, ProjectLine } from './model.js';
 const message = (err: unknown) => (err instanceof ApiError ? err.message : 'something went wrong');
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-/** "merged into main", "3 ahead": what a line is relative to the others, or '' if nothing to say. */
-export function lineNote(l: Pick<ProjectLine, 'merged_into' | 'only_here'>): string {
+/** "merged into main", "3 ahead": what a line is relative to the others, or '' if nothing to say.
+ *  main is what the others are measured against, so it gets no note: "main · 15 ahead" would only
+ *  count versions that copies of other nodes' lines have not caught up with. */
+export function lineNote(l: Pick<ProjectLine, 'name' | 'merged_into' | 'only_here'>): string {
+  if (l.name === 'main') return '';
   if (l.merged_into) return `merged into ${l.merged_into}`;
   return l.only_here ? `${l.only_here} ahead` : '';
 }
