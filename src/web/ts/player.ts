@@ -316,6 +316,10 @@ const artSrc = (t: Track | null) => t?.artwork?.[0]?.src || '';
 /** The mini player (always there while a track is loaded) and the full "now playing" sheet it opens. */
 export function mountDock() {
   const phone = matchMedia('(max-width: 720px)');
+  // In the document, outside #app (which pages replace): iOS only lets the lock screen scrub an
+  // element that is in a page. Detached, it showed the track but with a bar you couldn't grab.
+  // With no `controls` attribute it takes no space.
+  if (!audio.isConnected) document.body.append(audio);
 
   // ---- the mini player ----
   const art = h('div', { class: 'dock-art', 'aria-hidden': 'true' });

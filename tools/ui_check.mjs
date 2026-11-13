@@ -702,6 +702,8 @@ async function main() {
   await page.go(`#/p/${encodeURIComponent('Night Drive')}?path=song.wav`);
   await page.waitFor("String(window.__audioSrc || '').includes('song.wav')", 'the song to be loaded while its waveform is still pending');
   check(true, 'a song is loaded into the player without waiting for its waveform');
+  // iOS only lets the lock screen scrub a media element that is in the document.
+  check(await page.eval("String(document.querySelector('body > audio')?.src || '').includes('song.wav')"), 'the player\'s audio element is in the document (the lock screen can scrub it)');
   // While the waveform is pending the placeholder moves (a swell travels along it); it is still when it is not.
   const frame1 = await page.eval("document.querySelector('canvas.waveform').toDataURL()");
   await page.eval("new Promise((r) => setTimeout(r, 400))");
