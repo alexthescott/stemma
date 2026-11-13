@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError } from '../../src/web/assets/api.js';
-import { isRetryable, backoffMs } from '../../src/web/assets/uploadtransfer.js';
+import { isRetryable, backoffMs, withRetry } from '../../src/web/assets/uploadtransfer.js';
 
 test('dropped connections and server errors are retried', () => {
   assert.ok(isRetryable(new TypeError('Failed to fetch')));
@@ -23,4 +23,25 @@ test('timeouts and throttling only count for requests that carry data', () => {
 
 test('the wait doubles from one second and stops growing at fifteen', () => {
   assert.deepEqual([1, 2, 3, 4, 5, 6].map(backoffMs), [1000, 2000, 4000, 8000, 15000, 15000]);
+});
+
+test('a dropped connection is waited out and the request sent again', async () => {
+  let tries = 0;
+  const notes = [];
+  const result = await withRetry(async () => {
+    if (++tries < 3) throw new ApiError(0, 'network error during upload');
+    return 'ok';
+  }, { onRetry: (t) => notes.push(t) }, { throttled: true }, async () => {});
+  assert.equal(result, 'ok');
+  assert.equal(tries, 3);
+  assert.equal(notes.length, 2, 'the person is told about each wait');
+});
+
+test('a refusal is sent once, and a node that never comes back is given up on', async () => {
+  let tries = 0;
+  await assert.rejects(withRetry(async () => { tries++; throw new ApiError(404, 'gone'); }, { onRetry() {} }, {}, async () => {}), /gone/);
+  assert.equal(tries, 1);
+  tries = 0;
+  await assert.rejects(withRetry(async () => { tries++; throw new ApiError(503, 'down'); }, { onRetry() {} }, {}, async () => {}), /down/);
+  assert.equal(tries, 7, 'six retries after the first try');
 });

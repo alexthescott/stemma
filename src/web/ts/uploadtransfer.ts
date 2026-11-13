@@ -54,7 +54,7 @@ export async function uploadQueue<Item extends QueuedFile>(id: string, queue: It
       let failure: unknown = null;
       try {
         if (item.file.size >= PIECE_THRESHOLD) await uploadInPieces(id, item, report, io);
-        else await sendFile('PUT', uploadUrls.file(id, item.path), item.file, report);
+        else await withRetry(() => sendFile('PUT', uploadUrls.file(id, item.path), item.file, report), io, { throttled: true });
       } catch (err) {
         failure = err;
       }
@@ -66,10 +66,25 @@ export async function uploadQueue<Item extends QueuedFile>(id: string, queue: It
 }
 
 /** Waits out one failure, telling the person; throws `err` when it should not be retried. */
-async function waitToRetry(err: unknown, failures: number, io: UploadIo<never>, retryOptions: RetryOptions) {
+async function waitToRetry(err: unknown, failures: number, io: Pick<UploadIo<never>, 'onRetry'>, retryOptions: RetryOptions, wait = sleep) {
   if (!isRetryable(err, retryOptions) || failures > MAX_RETRIES) throw err;
   io.onRetry(`Connection problem, retrying (${failures}/${MAX_RETRIES})…`);
-  await sleep(backoffMs(failures));
+  await wait(backoffMs(failures));
+}
+
+/**
+ * Runs `send` until it works, waiting out dropped connections and server restarts. Only safe for
+ * requests that may be repeated: sending the same file to the same path just replaces it.
+ * `wait` is the pause between tries (tests pass a quick one).
+ */
+export async function withRetry<T>(send: () => Promise<T>, io: Pick<UploadIo<never>, 'onRetry'>, retryOptions: RetryOptions = {}, wait = sleep): Promise<T> {
+  for (let failures = 1; ; failures++) {
+    try {
+      return await send();
+    } catch (err) {
+      await waitToRetry(err, failures, io, retryOptions, wait);
+    }
+  }
 }
 
 /**
@@ -84,7 +99,7 @@ export async function uploadZip(id: string, file: File, report: (loaded: number)
 /** Appends the file piece by piece; after a failure asks the server how much it has and carries on. */
 async function uploadInPieces(id: string, item: QueuedFile, report: (loaded: number) => void, io: UploadIo<never>, zip = false) {
   const size = item.file.size;
-  const created = await post(uploadUrls.parts(id), { path: item.path, size, ...(zip ? { zip: true } : {}) });
+  const created = await withRetry(() => post(uploadUrls.parts(id), { path: item.path, size, ...(zip ? { zip: true } : {}) }), io);
   if (created.skipped) return;
   const part = created.part;
   let offset = created.offset;

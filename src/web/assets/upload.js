@@ -117,11 +117,12 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
     let zipChoice = 'unpack';
     let nameChoice = 'rename'; // what to do with names Windows can't have: keep every file, or leave them out
     const totalBytes = () => state.queue.reduce((n, q) => n + q.file.size, 0);
-    const state = { queue: [], rootNote: null, done: 0, doneBytes: 0, failures: [] };
+    const state = { queue: [], rootNote: null, done: 0, doneBytes: 0, failures: [], lost: false };
     const note = h('p', { class: 'muted' });
     const progress = h('progress', { max: 1, value: 0, hidden: true });
     const progressText = h('p', { class: 'muted', hidden: true });
     const summary = h('div', { class: 'upload-summary', 'aria-live': 'polite' });
+    const failBox = h('div', { class: 'upload-failed', 'aria-live': 'polite', hidden: true });
     const error = h('p', { class: 'error', role: 'alert' });
     const message = h('textarea', { rows: 2, placeholder: 'What changed? (optional)', 'aria-label': 'Version message' });
     const modeBox = h('fieldset', { class: 'modes', hidden: true });
@@ -174,7 +175,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
         ? 'Drop a folder and it becomes a project, with its first version. Nothing is created until you click Upload.'
         : createFrom
             ? `Goes onto your own line \u201C${line}\u201D (started from \u201C${createFrom}\u201D the first time). An owner can merge it in later. Nothing changes until you save.`
-            : `To ${project}, line ${line}. Nothing changes until you save.`), zone, nameBox, note, namesBox, progress, progressText, zipBox, modeBox, summary, message, error, h('div', { class: 'row end' }, cancelBtn, saveBtn)));
+            : `To ${project}, line ${line}. Nothing changes until you save.`), zone, nameBox, note, namesBox, progress, progressText, zipBox, modeBox, failBox, summary, message, error, h('div', { class: 'row end' }, cancelBtn, saveBtn)));
     dialog.addEventListener('close', async () => {
         aborted = true;
         if (sessionId && !committed) {
@@ -280,20 +281,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
             nameInput.disabled = true;
             progress.hidden = false;
             progressText.hidden = false;
-            const zipItem = state.queue.find((q) => q.zip);
-            if (zipItem && zipChoice === 'unpack') {
-                await uploadZip(id, zipItem.file, (loaded) => tick(loaded, zipItem.file.size), {
-                    isAborted: () => aborted,
-                    onRetry: (text) => { progressText.textContent = text; },
-                });
-                state.doneBytes = zipItem.file.size;
-            }
-            else {
-                await uploadAll(id);
-            }
-            progressText.textContent = state.failures.length ? `${state.failures.length} file(s) could not be uploaded` : 'upload complete';
-            modeBox.hidden = false;
-            await refresh();
+            await transfer(id, state.queue);
         }
         catch (err) {
             showError(err);
@@ -316,27 +304,118 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
         progress.value = Math.min(1, sofar / total);
         progressText.textContent = `${fmtBytes(sofar)} of ${fmtBytes(total)}`;
     }
-    const uploadAll = (id) => uploadQueue(id, state.queue, {
-        isAborted: () => aborted,
-        onProgress: tick,
-        onRetry: (text) => { progressText.textContent = text; },
-        onItemDone: (item, err) => {
-            // Name problems are shown in the summary; anything else is a failed transfer.
-            if (err && !(err instanceof ApiError && err.status === 422))
-                state.failures.push(`${item.path}: ${err.message}`);
-            state.doneBytes += item.file.size;
-            state.done++;
-        },
-    });
+    /** Sends `items` into upload `id`, then shows what arrived and anything that didn't. */
+    async function transfer(id, items) {
+        const zipItem = items.find((q) => q.zip);
+        if (zipItem && zipChoice === 'unpack') {
+            try {
+                await uploadZip(id, zipItem.file, (loaded) => tick(loaded, zipItem.file.size), {
+                    isAborted: () => aborted,
+                    onRetry: (text) => { progressText.textContent = text; },
+                });
+            }
+            catch (err) {
+                noteFailure(zipItem, err);
+            }
+            state.doneBytes += zipItem.file.size;
+        }
+        else {
+            await uploadQueue(id, items, {
+                isAborted: () => aborted,
+                onProgress: tick,
+                onRetry: (text) => { progressText.textContent = text; },
+                onItemDone: (item, err) => {
+                    // Names the node refused are listed in the summary; anything else didn't arrive.
+                    if (err && !(err instanceof ApiError && err.status === 422))
+                        noteFailure(item, err);
+                    state.doneBytes += item.file.size;
+                    state.done++;
+                },
+            });
+        }
+        if (aborted)
+            return;
+        progressText.textContent = state.failures.length ? `${state.failures.length} file${state.failures.length === 1 ? '' : 's'} didn\u2019t upload` : 'upload complete';
+        modeBox.hidden = false;
+        await refresh();
+    }
+    function noteFailure(item, err) {
+        if (err instanceof ApiError && err.status === 404)
+            state.lost = true;
+        state.failures.push({ item, message: err instanceof Error ? err.message : String(err) });
+    }
+    /** The node forgot this upload: everything has to go again. */
+    function markLost() {
+        state.lost = true;
+        if (!state.failures.length)
+            state.failures = state.queue.map((item) => ({ item, message: 'the node no longer has this upload' }));
+    }
     async function refresh() {
         if (!sessionId || aborted)
             return;
+        renderFailures();
+        if (state.lost) {
+            clear(summary);
+            saveBtn.disabled = true;
+            return;
+        }
         try {
             const s = await get(uploadUrls.summary(sessionId, mode));
             renderSummary(s);
         }
         catch (err) {
+            if (err instanceof ApiError && err.status === 404) {
+                markLost();
+                await refresh();
+                return;
+            }
             showError(err);
+        }
+    }
+    // Files that didn't arrive get their own box, apart from names to fix, with a way to send just
+    // those again or to drop the whole upload. Nothing that did arrive is sent twice, unless the node
+    // lost the upload (a restart), when a retry starts a fresh one.
+    function renderFailures() {
+        clear(failBox);
+        failBox.hidden = !state.failures.length;
+        if (!state.failures.length)
+            return;
+        const n = state.failures.length;
+        const retryBtn = h('button', { type: 'button', class: 'button primary', onclick: () => retryFailed() }, state.lost ? 'upload again' : `retry ${n} file${n === 1 ? '' : 's'}`);
+        const discardBtn = h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'discard this upload');
+        failBox.append(h('div', { class: 'error-box' }, h('strong', null, state.lost ? 'The node lost this upload' : `${n} file${n === 1 ? '' : 's'} didn\u2019t upload`), h('p', { class: 'muted' }, state.lost
+            ? 'it probably restarted part way through. nothing was saved. uploading again sends everything from the start.'
+            : 'the connection dropped or the node had a problem. everything else arrived; retrying sends only these.'), !state.lost && h('ul', { class: 'mini-list' }, state.failures.slice(0, 30).map((f) => h('li', null, `${f.item.path}: ${f.message}`)), n > 30 && h('li', null, `\u2026and ${n - 30} more`)), h('div', { class: 'row' }, discardBtn, retryBtn)));
+    }
+    async function retryFailed() {
+        if (busy || !state.failures.length)
+            return;
+        busy = true;
+        saveBtn.disabled = true;
+        error.textContent = '';
+        let items = state.failures.map((f) => f.item);
+        if (state.lost) {
+            if (sessionId) {
+                try {
+                    await del(uploadUrls.abort(sessionId));
+                }
+                catch { /* already gone */ }
+            }
+            sessionId = null;
+            items = state.queue;
+        }
+        state.failures = [];
+        state.lost = false;
+        state.doneBytes = totalBytes() - items.reduce((n, q) => n + q.file.size, 0);
+        renderFailures();
+        try {
+            await transfer(await ensureSession(), items);
+        }
+        catch (err) {
+            showError(err);
+        }
+        finally {
+            busy = false;
         }
     }
     function list(title, names, total) {
@@ -357,7 +436,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
             parts.push(`${s.unchanged} unchanged`);
         // Build through h(): Element.append(null) would add the literal text "null".
         summary.append(h('div', null, h('p', { class: 'summary-line' }, parts.length ? parts.join(' · ') : 'Nothing to upload yet'), s.stripped_root && h('p', { class: 'muted' }, `using the contents of “${s.stripped_root}”.`), s.skipped ? h('p', { class: 'muted' }, `${s.skipped} junk file${s.skipped === 1 ? '' : 's'} skipped (.DS_Store, Backup folders, …).`) : null, list('New files', s.examples.added, s.added), list('Changed files', s.examples.modified, s.modified), list('Removed files', s.examples.removed, s.removed), s.warnings.map((w) => h('p', { class: 'muted' }, w))));
-        const issues = [...s.problems, ...state.failures];
+        const issues = s.problems;
         if (issues.length) {
             summary.append(h('div', { class: 'error-box' }, h('strong', null, 'This can’t be saved yet'), h('p', { class: 'muted' }, 'rename these on your computer (they can’t exist on every platform) and upload again.'), h('ul', { class: 'mini-list' }, issues.slice(0, 30).map((p) => h('li', null, p)), issues.length > 30 && h('li', null, `…and ${issues.length - 30} more`))));
         }
@@ -379,7 +458,10 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
             onDone?.(line, project);
         }
         catch (err) {
-            showError(err);
+            if (err instanceof ApiError && err.status === 404)
+                markLost();
+            else
+                showError(err);
             await refresh();
         }
         finally {

@@ -316,7 +316,51 @@ async function main() {
   await page.click('.ph-actions button', 'upload');
   await page.waitFor("document.querySelector('dialog.wide .dropzone')", 'the upload dialog');
   check(await page.eval("[...document.querySelectorAll('dialog.wide label')].every((l) => !/Project name/.test(l.textContent) || l.offsetParent === null)"), 'the upload dialog for an existing project has no visible "Project name" field');
+  // Uploads that go wrong. The page's XHR is wrapped: a.txt's first send drops the connection,
+  // b.txt is refused while window.__failB is set, and every file goes to an upload the node
+  // doesn't know while window.__lose is set (as after a restart).
+  await page.eval(`(() => {
+    const P = XMLHttpRequest.prototype;
+    window.__xhr = { open: P.open, send: P.send };
+    P.open = function (method, url, ...rest) {
+      this.__url = url;
+      if (/\\/file\\?path=b\\.txt/.test(url) && window.__failB) method = 'POST';
+      if (/\\/file\\?/.test(url) && window.__lose) url = url.replace(/uploads\\/[^/]+\\//, 'uploads/nosuchupload/');
+      return window.__xhr.open.call(this, method, url, ...rest);
+    };
+    P.send = function (body) {
+      if (/\\/file\\?path=a\\.txt/.test(this.__url) && !window.__droppedA) { window.__droppedA = true; setTimeout(() => this.onerror()); return; }
+      return window.__xhr.send.call(this, body);
+    };
+  })()`);
+  const pickTxt = "(() => { const dt = new DataTransfer(); for (const n of ['a', 'b', 'c']) dt.items.add(new File([n], n + '.txt')); const i = document.querySelectorAll('dialog.wide input[type=file]')[1]; i.files = dt.files; i.dispatchEvent(new Event('change')); })()";
+  await page.eval('window.__failB = true');
+  await page.eval(pickTxt);
+  await page.waitFor("!document.querySelector('dialog.wide .upload-failed').hidden", 'the failed-files box', 20000);
+  const failText = await page.text('dialog.wide .upload-failed');
+  check(/1 file didn’t upload/.test(failText) && /b\.txt/.test(failText) && !/a\.txt/.test(failText), `a dropped connection is retried by itself; a refused file is listed on its own (${failText})`);
+  check(!/rename these/.test(await page.text('dialog.wide')), 'a file that failed to arrive is not called a name to fix');
+  check(await page.eval("[...document.querySelectorAll('dialog.wide button')].find((b) => b.textContent === 'save version').disabled"), 'save stays off while a file is missing');
+  await page.eval('window.__failB = false');
+  await page.click('dialog.wide .upload-failed button', 'retry 1 file');
+  await page.waitFor("document.querySelector('dialog.wide .upload-failed').hidden && /3 new/.test(document.querySelector('dialog.wide .summary-line')?.textContent || '')", 'the retry');
+  check(/3 new/.test(await page.text('dialog.wide .summary-line')), `retrying sends the missing file and the upload is whole (${await page.text('dialog.wide .summary-line')})`);
+  check(!await page.eval("[...document.querySelectorAll('dialog.wide button')].find((b) => b.textContent === 'save version').disabled"), 'after the retry the version can be saved');
   await page.eval("document.querySelector('dialog.wide').close()");
+  await page.waitFor("!document.querySelector('dialog.wide')", 'the upload dialog closing');
+  // The node lost the upload: everything goes again into a fresh one.
+  await page.click('.ph-actions button', 'upload');
+  await page.waitFor("document.querySelector('dialog.wide .dropzone')", 'the upload dialog again');
+  await page.eval('window.__lose = true');
+  await page.eval(pickTxt);
+  await page.waitFor("!document.querySelector('dialog.wide .upload-failed').hidden", 'the lost-upload box', 20000);
+  check(/lost this upload/.test(await page.text('dialog.wide .upload-failed')), 'when the node forgets an upload, the dialog says so');
+  await page.eval('window.__lose = false');
+  await page.click('dialog.wide .upload-failed button', 'upload again');
+  await page.waitFor("document.querySelector('dialog.wide .upload-failed').hidden && /3 new/.test(document.querySelector('dialog.wide .summary-line')?.textContent || '')", 'a lost upload sent again from the start');
+  await page.click('dialog.wide button', 'cancel');
+  await page.waitFor("!document.querySelector('dialog.wide')", 'the upload dialog closing');
+  await page.eval("(() => { XMLHttpRequest.prototype.open = window.__xhr.open; XMLHttpRequest.prototype.send = window.__xhr.send; })()");
   await page.click('.ph-actions button', 'merge');
   await page.waitFor("document.querySelector('dialog.merge-flow .merge-headline')", 'the merge preview');
   await page.eval("(() => { const s = document.querySelector('dialog.merge-flow select'); s.value = 'take-2'; s.dispatchEvent(new Event('change')); })()");
