@@ -103,9 +103,9 @@ function audioDetails(m: AudioProbe) {
   return box.childNodes.length ? box : null;
 }
 
-async function findArtwork(project: string, ref: string, entry: ViewedEntry, folderCover: string | null) {
+async function findArtwork(project: string, ref: string, path: string, folderCover: string | null) {
   const abs = (u: string) => new URL(u, location.href).href;
-  const cover = urls.preview(project, ref, entry.path, 'cover');
+  const cover = urls.preview(project, ref, path, 'cover');
   let r = await fetchPreview(cover);
   if (r.state === 'ready') { await r.res.arrayBuffer(); return [{ src: abs(cover), sizes: '512x512' }]; }
   if (!folderCover) return null;
@@ -128,12 +128,16 @@ async function playbackSource(project: string, ref: string, path: string) {
 }
 
 /** Tells the player which files come before and after this one. `siblings`: [{ path, origin, file_hash, href }]. */
-function offerQueue(project: string, ref: string, siblings: AudioSibling[] | null) {
+function offerQueue(project: string, ref: string, siblings: AudioSibling[] | null, folderCover: string | null) {
   if (!siblings || siblings.length < 2) return;
   const id = [project, ref, ...siblings.map((s) => s.file_hash)].join('\u0000');
   const items = siblings.map((s) => ({
     key: trackKey(s.file_hash, s.origin), path: s.path, title: s.path.split('/').pop()!, href: s.href, origin: s.origin,
     load: async () => {
+      // Auto-next can move on while this page shows another file (or none), so the track brings its
+      // own artwork rather than relying on a viewer to open it. It never holds up playback.
+      findArtwork(project, ref, s.origin, folderCover)
+        .then((artwork) => { if (artwork) setTrackInfo(trackKey(s.file_hash, s.origin), { artwork }); }).catch(() => {});
       const wave = peekWave(s.file_hash);
       return { src: await playbackSource(project, ref, s.origin), peaks: wave?.peaks };
     },
@@ -147,7 +151,7 @@ function offerQueue(project: string, ref: string, siblings: AudioSibling[] | nul
 }
 
 async function showAudio(body: HTMLElement, project: string, ref: string, entry: ViewedEntry, fileUrl: string, current: () => boolean, folderCover: string | null, siblings: AudioSibling[] | null) {
-  offerQueue(project, ref, siblings);
+  offerQueue(project, ref, siblings, folderCover);
   // Everything this view will ever show gets its final size now (a player the right height, a strip
   // for the file's details), so nothing below it moves as the data arrives or when you click on to
   // the next file.
@@ -166,8 +170,9 @@ async function showAudio(body: HTMLElement, project: string, ref: string, entry:
     setTrackInfo(trackKey(entry.file_hash, entry.path), { tagTitle: t.title, artist: t.artist, album: t.album });
   }).catch(() => {});
   // Artwork for the lock screen: the file's embedded cover, else an image in its folder.
-  findArtwork(project, ref, entry, folderCover).then((artwork) => {
-    if (artwork && current()) setTrackInfo(trackKey(entry.file_hash, entry.path), { artwork });
+  // Kept by track even if you've moved on: it is this file's art whenever it plays.
+  findArtwork(project, ref, entry.path, folderCover).then((artwork) => {
+    if (artwork) setTrackInfo(trackKey(entry.file_hash, entry.path), { artwork });
   }).catch(() => {});
   // Scrolling past this file may already have loaded its waveform: then no waveform request is needed.
   const warm = peekWave(entry.file_hash);

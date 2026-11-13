@@ -157,12 +157,14 @@ export function stepButton(delta: number, signal: AbortSignal | undefined, cls =
   return b;
 }
 
-/** Add what the file's tags say (title, artist, album) to the current track, if `key` is still it. */
+/** Add what the file's tags and artwork say to track `key`: kept for when it loads, and shown now if it is playing.
+ *  Each call adds to what is known (tags and artwork arrive separately), never replaces it. */
 export function setTrackInfo(key: string, info: TrackInfo) {
-  knownInfo.set(key, info);
+  knownInfo.set(key, { ...knownInfo.get(key), ...info });
   if (!track || track.key !== key) return;
   track = { ...track, ...info };
   syncMediaSession();
+  emit(); // the dock and sheet repaint the title and cover
 }
 const knownInfo = new Map<string, TrackInfo>(); // tags can arrive before the track is loaded
 

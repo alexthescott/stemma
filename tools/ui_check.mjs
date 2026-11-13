@@ -210,6 +210,27 @@ async function main() {
   await page.waitFor("document.querySelector('.user-who .avatar')", 'the people page shows avatars');
   check(await page.eval("[...document.querySelectorAll('.user-who .avatar')].length >= 1 && !!document.querySelector('.user-who .avatar img')"), 'the people page shows each person\'s picture, or initials');
 
+  // ---------- cover art follows the player from track to track ----------
+  // Art and tags arrive separately and in either order; the later one must not wipe the earlier,
+  // and art arriving after a track starts must reach the dock without waiting for a play/pause.
+  const art = await page.eval(`${mod('player.js')}.then((p) => {
+    const img = (c) => 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="' + c + '"/></svg>');
+    p.setTrackInfo('ui-a', { artwork: [{ src: img('red') }] });
+    p.setTrackInfo('ui-a', { tagTitle: 'track a', artist: 'ui' });
+    p.loadTrack({ key: 'ui-a', title: 'a.mp3', src: '' });
+    const first = { art: !!p.getTrack().artwork?.length, title: p.getTrack().tagTitle, dock: document.querySelector('.dock-art img')?.getAttribute('src') === img('red') };
+    p.loadTrack({ key: 'ui-b', title: 'b.mp3', src: '' });
+    const blank = !document.querySelector('.dock-art img');
+    p.setTrackInfo('ui-b', { artwork: [{ src: img('blue') }] });
+    const late = document.querySelector('.dock-art img')?.getAttribute('src') === img('blue');
+    p.clearTrack();
+    return { ...first, blank, late };
+  })`);
+  check(art.art && art.title === 'track a', 'a track keeps its cover art when its tags arrive after it');
+  check(art.dock, 'the dock shows the cover art of the track it loads');
+  check(art.blank, 'the next track does not keep the previous track\'s cover');
+  check(art.late, 'cover art that arrives after the track starts appears in the dock straight away');
+
   await page.go('#/');
   await page.waitFor("document.querySelector('.project-list')", 'the project list');
   await sleep(500);
