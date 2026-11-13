@@ -7,8 +7,7 @@ import { ApiError } from './api.js';
 import { passwordDialog, passkeysDialog, devicesDialog } from './accounts.js';
 import { loadPrefs, savePrefs, currentPrefs } from './prefs.js';
 import { avatarEditor } from './avatar.js';
-import { get } from './api.js';
-import type { Role, SignedIn } from './model.js';
+import type { Role } from './model.js';
 import type { Prefs } from './prefs.js';
 
 const THEMES = [['light', 'light'], ['dark', 'dark'], ['system', 'follow system']];
@@ -90,9 +89,8 @@ export async function settingsView(root: HTMLElement, user: string, role: Role =
   ]);
 
   // ---- account (moved here from the top bar) ----
-  const me = await get<SignedIn>('/api/me').catch(() => ({ user, id: null }));
   const account = windowBox('account', [
-    avatarEditor(me, () => settingsView(root, user, role)),
+    avatarEditor(user),
     h('p', { class: 'tagline' }, `Signed in as ${user}.`),
     h('div', { class: 'theme-picks' },
       h('button', { type: 'button', class: 'button', onclick: () => passwordDialog() }, 'change password'),

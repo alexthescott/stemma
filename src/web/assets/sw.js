@@ -17,7 +17,7 @@ function classify(url) {
     const parts = url.pathname.replace(/^\//, '').split('/');
     if (parts[0] !== 'api')
         return null;
-    if (parts[1] === 'users')
+    if (parts[1] === 'users' || parts[1] === 'people')
         return parts.length === 4 && parts[3] === 'avatar' ? 'validated' : null;
     if (parts[1] !== 'projects')
         return null;

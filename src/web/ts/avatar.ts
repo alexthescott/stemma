@@ -4,15 +4,28 @@
 import { h } from './dom.js';
 import { sendFile, del, ApiError } from './api.js';
 
-/** A round avatar for user `id` named `name`. Falls back to initials when there is no picture. */
-export function avatar(id: number | string | null | undefined, name: string, size = 32) {
+// Names already known to have no picture, so a long history by someone without one asks once.
+const missing = new Set<string>();
+// Raised when your own picture changes, so this page fetches the new one instead of reusing the old.
+let bust = 0;
+
+/** A round avatar for the account `name`: its picture, or initials when there is none. */
+export function avatar(name: string, size = 32) {
   const initials = h('span', { class: 'avatar-initials', 'aria-hidden': 'true' }, initialsOf(name));
-  const wrap = h('span', { class: 'avatar', title: name, style: { width: `${size}px`, height: `${size}px` } }, initials);
-  if (id == null) return wrap;
-  const img = h('img', { alt: '', src: `/api/users/${id}/avatar`, loading: 'lazy', width: size, height: size });
-  img.addEventListener('load', () => { wrap.replaceChildren(img); });
-  img.addEventListener('error', () => {});
+  const wrap = h('span', { class: 'avatar', title: name, 'data-name': name, 'data-size': size, style: { width: `${size}px`, height: `${size}px`, fontSize: `${Math.max(9, Math.round(size * 0.4))}px` } }, initials);
+  if (!name || missing.has(name)) return wrap;
+  const src = `/api/people/${encodeURIComponent(name)}/avatar${bust ? `?v=${bust}` : ''}`;
+  const img = h('img', { alt: '', src, loading: 'lazy', decoding: 'async', width: size, height: size });
+  // In the page from the start, over the initials: a lazy image outside the document never loads.
+  img.addEventListener('load', () => { initials.remove(); });
+  img.addEventListener('error', () => { missing.add(name); img.remove(); });
+  wrap.append(img);
   return wrap;
+}
+
+/** `name` with their avatar in front, for lists and bylines. */
+export function byline(name: string, size = 20) {
+  return h('span', { class: 'byline' }, avatar(name, size), h('span', null, name));
 }
 
 export function initialsOf(name: string) {
@@ -22,20 +35,29 @@ export function initialsOf(name: string) {
 }
 
 /** The settings control: preview, change picture, remove. `onChange` runs after a save or removal. */
-export function avatarEditor(me: { id?: number | string | null; user: string }, onChange?: () => void) {
-  const preview = avatar(me.id, me.user, 96);
+export function avatarEditor(name: string, onChange?: () => void) {
+  // Every avatar of yours already on the page (the top bar included) is redrawn with the new one.
+  const changed = () => {
+    bust++;
+    missing.delete(name);
+    for (const old of document.querySelectorAll<HTMLElement>('.avatar[data-name]')) {
+      if (old.dataset.name === name) old.replaceWith(avatar(name, Number(old.dataset.size) || 32));
+    }
+    onChange?.();
+  };
+  const preview = avatar(name, 96);
   const error = h('p', { class: 'muted error', role: 'status' });
   const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
     const f = file.files?.[0];
     file.value = '';
     if (!f) return;
     error.textContent = '';
-    try { await sendFile('PUT', '/api/me/avatar', f); onChange?.(); }
+    try { await sendFile('PUT', '/api/me/avatar', f); changed(); }
     catch (err) { error.textContent = err instanceof ApiError ? err.message : 'could not save that picture.'; }
   } });
   const remove = h('button', { type: 'button', class: 'button small', onclick: async () => {
     error.textContent = '';
-    try { await del('/api/me/avatar'); onChange?.(); }
+    try { await del('/api/me/avatar'); changed(); }
     catch (err) { error.textContent = err instanceof ApiError ? err.message : 'could not remove the picture.'; }
   } }, 'remove picture');
   return h('div', { class: 'avatar-editor' },

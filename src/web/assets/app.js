@@ -13,6 +13,7 @@ import { syncHubView } from './synchub.js';
 import { foldersView } from './folders.js';
 import { loadPrefs, toggleTheme, isDark, resetPrefs, refreshPrefsOnReturn } from './prefs.js';
 import { loadInstance, localFolders } from './instance.js';
+import { avatar } from './avatar.js';
 const app = document.getElementById('app');
 let user = null;
 let role = 'member';
@@ -118,7 +119,7 @@ function buildTopbar() {
             themeBtn.setAttribute('aria-label', themeLabel());
             themeBtn.title = themeLabel();
         } }, '◐');
-    const bar = h('header', { class: 'topbar' }, h('a', { href: '#/', class: 'brand' }, logoMark(), 'stemma'), h('nav', { 'aria-label': 'Main' }, links.projects, links.sync, links.users, links.settings), h('span', { class: 'spacer' }), h('a', { href: '#/settings', class: 'toplink user-link', title: 'Your account and settings' }, user), themeBtn, h('button', { class: 'button small logout-btn', onclick: async () => {
+    const bar = h('header', { class: 'topbar' }, h('a', { href: '#/', class: 'brand' }, logoMark(), 'stemma'), h('nav', { 'aria-label': 'Main' }, links.projects, links.sync, links.users, links.settings), h('span', { class: 'spacer' }), h('a', { href: '#/settings', class: 'toplink user-link', title: 'Your account and settings' }, avatar(user, 22), h('span', { class: 'user-name' }, user)), themeBtn, h('button', { class: 'button small logout-btn', onclick: async () => {
             try {
                 await post('/api/logout');
             }

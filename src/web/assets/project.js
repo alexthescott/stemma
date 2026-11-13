@@ -16,6 +16,7 @@ import { localFolderWindows } from './localfolders.js';
 import { buildTree, applyAll, pendingFor, parentOf, baseName } from './editmodel.js';
 import { renderMarkdown } from './markdown.js';
 import { uiPref, saveUiPref } from './prefs.js';
+import { byline } from './avatar.js';
 const COVER_NAMES = new Set(['cover', 'folder', 'front', 'album', 'albumart', 'artwork']);
 const COVER_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp']);
 /** An image named like cover art next to `f`: the stored path (origin) to ask the server for, or null. */
@@ -413,7 +414,7 @@ function historyPanel(name, snapshots, headsAt, currentSnap, snapParam, go, canE
     const item = (s) => {
         const lines = headsAt.get(s.id) || [];
         const isCurrent = s.id === currentSnap;
-        return h('li', { class: `snap${isCurrent ? ' current' : ''}` }, h('span', { class: 'dot', 'aria-hidden': 'true' }), h('div', { class: 'snap-body' }, h('div', { class: 'snap-msg' }, s.message || '(no message)'), h('div', { class: 'muted' }, `${s.author} \u00b7 ${fmtDate(s.timestamp)} \u00b7 `, h('code', null, shortId(s.id))), h('div', { class: 'badges' }, lines.map((l) => h('span', { class: 'badge line' }, l)), sigBadge(s.signature, onMirror), s.parents.length > 1 && h('span', { class: 'badge' }, 'merge'), s.parents.length === 1 && !lookup.has(s.parents[0]) && h('span', { class: 'badge' }, 'forked here')), h('div', { class: 'snap-actions' }, h('button', { class: 'button small', onclick: () => go({ snap: s.id }) }, isCurrent && snapParam ? 'viewing' : 'browse'), h('button', { class: 'button small', onclick: () => forkDialog(name, s.id, null, canEdit) }, 'fork from this version'))));
+        return h('li', { class: `snap${isCurrent ? ' current' : ''}` }, h('span', { class: 'dot', 'aria-hidden': 'true' }), h('div', { class: 'snap-body' }, h('div', { class: 'snap-msg' }, s.message || '(no message)'), h('div', { class: 'muted snap-by' }, byline(s.author, 18), ` \u00b7 ${fmtDate(s.timestamp)} \u00b7 `, h('code', null, shortId(s.id))), h('div', { class: 'badges' }, lines.map((l) => h('span', { class: 'badge line' }, l)), sigBadge(s.signature, onMirror), s.parents.length > 1 && h('span', { class: 'badge' }, 'merge'), s.parents.length === 1 && !lookup.has(s.parents[0]) && h('span', { class: 'badge' }, 'forked here')), h('div', { class: 'snap-actions' }, h('button', { class: 'button small', onclick: () => go({ snap: s.id }) }, isCurrent && snapParam ? 'viewing' : 'browse'), h('button', { class: 'button small', onclick: () => forkDialog(name, s.id, null, canEdit) }, 'fork from this version'))));
     };
     // Versions made by `stemma watch` pile up; fold consecutive runs of them. A version that is
     // a line's head stays visible on its own, so nothing a person would look for is hidden.

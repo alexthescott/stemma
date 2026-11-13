@@ -98,4 +98,30 @@ async fn signed_out_callers_cannot_read_pictures() {
     let w = world().await;
     let r = send(&w.e.app, Method::GET, "/api/users/1/avatar", Req::default()).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    let r = send(
+        &w.e.app,
+        Method::GET,
+        "/api/people/vera/avatar",
+        Req::default(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn pictures_are_found_by_name_and_a_stranger_has_none() {
+    let w = world().await;
+    send_raw(&w, "vera", Method::PUT, Some(photo(120, 90))).await;
+    let (tok, _) = who(&w, "eddie");
+    let got = get(&w.e.app, "/api/people/vera/avatar", tok).await;
+    assert_eq!(got.status, StatusCode::OK);
+    assert_eq!(got.header("content-type"), "image/png");
+    // Asked again each time, so a new picture is not hidden behind a cached old one.
+    assert_eq!(got.header("cache-control"), "private, no-cache");
+    // Someone with no picture, or an author from another node: none, and the page shows initials.
+    for name in ["eddie", "someone-elsewhere"] {
+        let (tok, _) = who(&w, "eddie");
+        let r = get(&w.e.app, &format!("/api/people/{name}/avatar"), tok).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{name}");
+    }
 }

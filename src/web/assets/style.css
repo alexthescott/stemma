@@ -115,7 +115,7 @@ code { font-family: var(--mono); font-size: .92em; }
 .topbar nav { display: flex; flex-wrap: wrap; gap: 0 .25rem; }
 .toplink { text-decoration: none; padding: .7rem .4rem; }
 .toplink[aria-current="page"] { text-decoration: underline; text-decoration-thickness: 2px; }
-.toplink.user-link { color: var(--mute); }
+.toplink.user-link { color: var(--mute); display: inline-flex; align-items: center; gap: .45rem; }
 .toplink.user-link:hover { color: var(--sig-text); }
 .content { max-width: 1240px; margin: 0 auto; padding: 32px max(var(--gutter), env(safe-area-inset-right)) 64px max(var(--gutter), env(safe-area-inset-left)); }
 .banner { background: var(--sig); color: var(--on-sig); padding: .6rem 1rem; text-align: center; font-weight: 700; border-bottom: 1px solid var(--ink); }
@@ -774,9 +774,16 @@ dialog.editor-dialog { width: min(920px, 96vw); }
 /* Profile pictures (avatar.js). Round; initials show until a picture is set. */
 .avatar { display: inline-grid; place-items: center; border-radius: 50%; overflow: hidden; flex: none;
   background: var(--soft); color: var(--ink); font-weight: 600; font-size: 0.8em; line-height: 1; vertical-align: middle; }
-.avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar { position: relative; }
+.avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
 .avatar-initials { letter-spacing: 0.02em; }
 .avatar-editor { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.75rem; }
+.avatar { border: 1px solid var(--ink); box-sizing: border-box; }
+/* A name with its picture in front: version authors, note authors. */
+.byline { display: inline-flex; align-items: center; gap: .35rem; vertical-align: middle; }
+.snap-by { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .25rem; }
+/* People lists (people page, sharing): picture, then name and details. */
+.user-who { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
 
 /* Sync page (sync.js): plain tables and labelled states; colour only for state. */
 .sync-summary { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }

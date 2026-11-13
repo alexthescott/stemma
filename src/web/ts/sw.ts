@@ -35,7 +35,7 @@ type Kept = 'validated' | 'listing' | null;
 function classify(url: URL): Kept {
   const parts = url.pathname.replace(/^\//, '').split('/');
   if (parts[0] !== 'api') return null;
-  if (parts[1] === 'users') return parts.length === 4 && parts[3] === 'avatar' ? 'validated' : null;
+  if (parts[1] === 'users' || parts[1] === 'people') return parts.length === 4 && parts[3] === 'avatar' ? 'validated' : null;
   if (parts[1] !== 'projects') return null;
   if (parts.length === 2 || parts.length === 3) return 'listing';
   if (parts.length !== 4) return null;

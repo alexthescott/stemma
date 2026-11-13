@@ -3,6 +3,7 @@ import { h, clear, fmtDate } from './dom.js';
 import { get, post, del, acceptInvite, accountUrls, ApiError } from './api.js';
 import { passkeysSupported, registerPasskey, PasskeyCancelled } from './webauthn.js';
 import type { AccountRow, DeviceToken, PasskeyRow, SignedIn } from './model.js';
+import { avatar } from './avatar.js';
 
 const message = (err: unknown) => (err instanceof ApiError ? err.message : 'something went wrong');
 
@@ -66,12 +67,12 @@ export async function usersView(root: HTMLElement, me: string, rerender: () => v
   for (const u of users) {
     const self = u.name === me;
     rows.append(h('li', { class: 'user-row' },
-      h('div', null,
+      h('div', { class: 'user-who' }, avatar(u.name, 40), h('div', null,
         h('strong', null, u.name), ' ',
         h('span', { class: `badge${u.role === 'admin' ? ' line' : ''}` }, u.role),
         u.pending && h('span', { class: 'badge' }, 'invited'),
         self && h('span', { class: 'muted' }, ' (you)'),
-        h('div', { class: 'muted' }, `added ${fmtDate(u.created_at)}`)),
+        h('div', { class: 'muted' }, `added ${fmtDate(u.created_at)}`))),
       h('div', { class: 'row' },
         h('button', { class: 'button small', onclick: async () => {
           try { const r = await post(accountUrls.invite(u.name)); showInvite(u.name, r.token); }

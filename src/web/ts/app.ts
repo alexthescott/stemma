@@ -15,6 +15,7 @@ import { foldersView } from './folders.js';
 import { loadPrefs, toggleTheme, isDark, resetPrefs, refreshPrefsOnReturn } from './prefs.js';
 import { loadInstance, localFolders } from './instance.js';
 import type { LocalNode, Role, ServerStatus, SignedIn } from './model.js';
+import { avatar } from './avatar.js';
 
 type Route = ReturnType<typeof parseHash>;
 type Topbar = HTMLElement & { setCurrent(view: string, route?: Route): void };
@@ -119,7 +120,7 @@ function buildTopbar() {
     h('a', { href: '#/', class: 'brand' }, logoMark(), 'stemma'),
     h('nav', { 'aria-label': 'Main' }, links.projects, links.sync, links.users, links.settings),
     h('span', { class: 'spacer' }),
-    h('a', { href: '#/settings', class: 'toplink user-link', title: 'Your account and settings' }, user),
+    h('a', { href: '#/settings', class: 'toplink user-link', title: 'Your account and settings' }, avatar(user!, 22), h('span', { class: 'user-name' }, user)),
     themeBtn,
     h('button', { class: 'button small logout-btn', onclick: async () => {
       try { await post('/api/logout'); } catch { /* already out */ }

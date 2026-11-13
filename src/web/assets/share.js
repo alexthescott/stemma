@@ -1,6 +1,7 @@
 // Share dialog: who can see and change a project (owners only).
 import { h, clear } from './dom.js';
 import { get, post, del, shareUrls, ApiError } from './api.js';
+import { avatar } from './avatar.js';
 const LEVELS = [
     ['viewer', 'Viewer', 'Can browse, download and fork into a project of their own.'],
     ['editor', 'Editor', 'Can also upload new versions and create lines.'],
@@ -20,7 +21,7 @@ export async function openAccessDialog(project, me, { canManage = false } = {}) 
         const { you, members } = await get(shareUrls.access(project));
         const order = { owner: 0, editor: 1, viewer: 2 };
         const sorted = [...members].sort((a, b) => order[a.access] - order[b.access] || a.user.localeCompare(b.user));
-        body.append(h('p', null, `you are ${you === 'owner' ? 'an owner' : you === 'editor' ? 'an editor' : 'a viewer'} of this project.`), h('p', { class: 'muted' }, 'it is private: only the people below can see it, admins included.'), h('ul', { class: 'user-list' }, sorted.map((m) => h('li', { class: 'user-row' }, h('div', null, h('strong', null, m.user), m.user === me && h('span', { class: 'muted' }, ' (you)'), m.pending && h('span', { class: 'badge' }, 'invited')), h('span', null, m.creator && h('span', { class: 'badge' }, 'creator'), h('span', { class: m.access === 'owner' ? 'badge line' : 'badge' }, LEVEL_LABEL[m.access] || m.access))))));
+        body.append(h('p', null, `you are ${you === 'owner' ? 'an owner' : you === 'editor' ? 'an editor' : 'a viewer'} of this project.`), h('p', { class: 'muted' }, 'it is private: only the people below can see it, admins included.'), h('ul', { class: 'user-list' }, sorted.map((m) => h('li', { class: 'user-row' }, h('div', { class: 'user-who' }, avatar(m.user, 32), h('strong', null, m.user), m.user === me && h('span', { class: 'muted' }, ' (you)'), m.pending && h('span', { class: 'badge' }, 'invited')), h('span', null, m.creator && h('span', { class: 'badge' }, 'creator'), h('span', { class: m.access === 'owner' ? 'badge line' : 'badge' }, LEVEL_LABEL[m.access] || m.access))))));
     }
     catch (err) {
         body.append(h('p', { class: 'error', role: 'alert' }, message(err)));
@@ -51,7 +52,7 @@ export async function openShareDialog(project, me) {
         for (const m of members) {
             // The creator always stays an owner: show that, offer nothing to change.
             if (m.creator) {
-                list.append(h('li', { class: 'user-row' }, h('div', null, h('strong', null, m.user), m.user === me && h('span', { class: 'muted' }, ' (you)')), h('div', { class: 'row' }, h('span', { class: 'badge' }, 'creator'), h('span', { class: 'badge line' }, 'Owner'))));
+                list.append(h('li', { class: 'user-row' }, h('div', { class: 'user-who' }, avatar(m.user, 32), h('strong', null, m.user), m.user === me && h('span', { class: 'muted' }, ' (you)')), h('div', { class: 'row' }, h('span', { class: 'badge' }, 'creator'), h('span', { class: 'badge line' }, 'Owner'))));
                 continue;
             }
             const sel = levelSelect(m.access);
@@ -64,7 +65,7 @@ export async function openShareDialog(project, me) {
                     error.textContent = message(err);
                 }
             });
-            list.append(h('li', { class: 'user-row' }, h('div', null, h('strong', null, m.user), m.pending && h('span', { class: 'badge' }, 'invited'), m.user === me && h('span', { class: 'muted' }, ' (you)')), h('div', { class: 'row' }, sel, h('button', { class: 'button small danger', onclick: async () => {
+            list.append(h('li', { class: 'user-row' }, h('div', { class: 'user-who' }, avatar(m.user, 32), h('strong', null, m.user), m.pending && h('span', { class: 'badge' }, 'invited'), m.user === me && h('span', { class: 'muted' }, ' (you)')), h('div', { class: 'row' }, sel, h('button', { class: 'button small danger', onclick: async () => {
                     try {
                         await del(shareUrls.member(project, m.user));
                         await render();

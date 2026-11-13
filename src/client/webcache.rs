@@ -65,7 +65,7 @@ pub fn classify(is_get: bool, has_range: bool, path: &str, query: Option<&str>) 
         }
         // The account's settings and the sync overview: kept so an offline page still opens as it was.
         ["api", "me", "prefs"] | ["api", "sync", "overview"] => Class::LastReceived,
-        ["api", "projects", _, "tree" | "cover"] | ["api", "users", _, "avatar"] => {
+        ["api", "projects", _, "tree" | "cover"] | ["api", "users" | "people", _, "avatar"] => {
             Class::Validated
         }
         ["api", "projects", _, "preview"]
@@ -391,6 +391,7 @@ mod tests {
         assert_eq!(c("/api/projects/song/tree", Some("ref=main")), Validated);
         assert_eq!(c("/api/projects/song/cover", Some("v=3")), Validated);
         assert_eq!(c("/api/users/7/avatar", None), Validated);
+        assert_eq!(c("/api/people/vera/avatar", None), Validated);
         for kind in PREVIEW_KINDS {
             let q = format!("ref=main&path=a.wav&kind={kind}");
             assert_eq!(c("/api/projects/song/preview", Some(&q)), Validated);

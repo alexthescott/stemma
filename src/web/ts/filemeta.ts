@@ -3,6 +3,7 @@
 import { h, fmtDate } from './dom.js';
 import { get, post, del, ApiError } from './api.js';
 import type { FileMetaData, FileNote } from './model.js';
+import { byline } from './avatar.js';
 
 export type FileMeta = NonNullable<Awaited<ReturnType<typeof loadFileMeta>>>;
 
@@ -139,7 +140,7 @@ export function fileMetaPanel(meta: FileMeta | null, hash: string) {
       actions?.addEventListener('click', () => attempt(actions!, () => meta.deleteNote(hash, n.id)));
       return h('li', null,
         h('p', { class: 'note-text' }, n.text),
-        h('div', { class: 'muted' }, `${n.author} · ${fmtDate(n.at)} `, actions));
+        h('div', { class: 'muted snap-by' }, byline(n.author, 18), ` · ${fmtDate(n.at)} `, actions));
     }));
     if (!notes.length) list.append(h('li', { class: 'muted empty-note' }, 'no notes yet.'));
   };

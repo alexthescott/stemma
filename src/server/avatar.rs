@@ -49,19 +49,42 @@ pub async fn get_for_user(
     Path(user): Path<i64>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    let Some((png, version)) = state.with_read(move |r| r.avatar(user)).await? else {
+    let found = state.with_read(move |r| r.avatar(user)).await?;
+    picture(found, &headers)
+}
+
+/// The same picture by account name, which is what the page has beside a version, a note or a
+/// member. A name with no account here (a version pulled from another node) is simply "no picture".
+pub async fn get_for_name(
+    State(state): State<AppState>,
+    Extension(_sess): Extension<Session>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let found = state
+        .with_read(move |r| match r.user_by_name(&name)? {
+            Some(u) => r.avatar(u.id),
+            None => Ok(None),
+        })
+        .await?;
+    picture(found, &headers)
+}
+
+fn picture(found: Option<(Vec<u8>, u64)>, headers: &HeaderMap) -> ApiResult<Response> {
+    let Some((png, version)) = found else {
         return Err(ApiError::not_found("no picture"));
     };
     let etag = format!("avatar-{version}");
-    if files::client_has(&headers, &format!("\"{etag}\"")) {
+    if files::client_has(headers, &format!("\"{etag}\"")) {
         return Ok(files::not_modified(&etag));
     }
     let mut res = Response::new(Body::from(png));
     let h = res.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
+    // Asked again each time (a 304 when unchanged), so a new picture shows at once everywhere.
     h.insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static("private, max-age=3600"),
+        HeaderValue::from_static("private, no-cache"),
     );
     if let Ok(v) = HeaderValue::from_str(&format!("\"{etag}\"")) {
         h.insert(header::ETAG, v);

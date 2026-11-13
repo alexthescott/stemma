@@ -7,7 +7,6 @@ import { ApiError } from './api.js';
 import { passwordDialog, passkeysDialog, devicesDialog } from './accounts.js';
 import { loadPrefs, savePrefs, currentPrefs } from './prefs.js';
 import { avatarEditor } from './avatar.js';
-import { get } from './api.js';
 const THEMES = [['light', 'light'], ['dark', 'dark'], ['system', 'follow system']];
 const sections = (current) => tabStrip('Settings', [
     { href: '#/settings', label: 'look & account', current: current === 'look' },
@@ -75,9 +74,8 @@ export async function settingsView(root, user, role = 'member', section = '') {
         h('p', { class: 'muted' }, 'the ◐ button in the top bar switches between light and dark at any time.'),
     ]);
     // ---- account (moved here from the top bar) ----
-    const me = await get('/api/me').catch(() => ({ user, id: null }));
     const account = windowBox('account', [
-        avatarEditor(me, () => settingsView(root, user, role)),
+        avatarEditor(user),
         h('p', { class: 'tagline' }, `Signed in as ${user}.`),
         h('div', { class: 'theme-picks' }, h('button', { type: 'button', class: 'button', onclick: () => passwordDialog() }, 'change password'), h('button', { type: 'button', class: 'button', title: 'Sign in with Touch ID, Face ID or your phone', onclick: () => passkeysDialog() }, 'passkeys'), h('button', { type: 'button', class: 'button', title: 'Computers signed in with the stemma command', onclick: () => devicesDialog() }, 'devices')),
     ]);

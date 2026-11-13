@@ -121,7 +121,7 @@ async function main() {
   // Mock library on the Mac Mini ("A"): an album, a fork of it, and a field-recording set.
   const album = folder('album', { 'song.wav': noise(4_200_000, 1), 'stems/drums.wav': noise(2_600_000, 2), 'notes.txt': 'first mix\n', 'cover/art.png': noise(90_000, 3) });
   cli(A, ['project', 'create', 'Night Drive']);
-  cli(A, ['snapshot', 'Night Drive', '--dir', album, '-m', 'first mix']);
+  cli(A, ['snapshot', 'Night Drive', '--dir', album, '--author', 'admin', '-m', 'first mix']);
   cli(A, ['fork-project', 'Night Drive', '--from', 'main', '--name', 'Night Drive (remix)']);
   const field = folder('field', { 'rain.flac': noise(3_100_000, 4), 'notes.md': '# field recordings\n' });
   cli(A, ['project', 'create', 'Field Recordings']);
@@ -190,6 +190,26 @@ async function main() {
   await page.eval(`${mod('api.js')}.then((m) => m.post('/api/storage/limit', { limit_bytes: 500e9 }))`);
   const after = await page.eval(limitPost(500));
   check(after.status === 200, 'after the passkey prompt the page’s changes go through');
+  // ---------- profile pictures ----------
+  // A picture set once shows wherever that name does: the top bar, and versions they made.
+  const putAvatar = await page.eval(`(async () => {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const g = c.getContext('2d'); g.fillStyle = '#ff5a2e'; g.fillRect(0, 0, 64, 64); g.fillStyle = '#ecebe4'; g.fillRect(16, 16, 32, 32);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+    const csrf = (await fetch('/api/me').then((r) => r.json())).csrf;
+    return (await fetch('/api/me/avatar', { method: 'PUT', headers: { 'x-csrf-token': csrf }, body: blob })).status;
+  })()`);
+  check(putAvatar === 200, 'a profile picture can be set');
+  await page.send('Page.reload');
+  await page.waitFor("document.querySelector('.user-link .avatar img')", 'the top bar shows your picture');
+  check(true, 'the top bar shows your profile picture');
+  await page.go(`#/p/${encodeURIComponent('Night Drive')}`);
+  await page.waitFor("document.querySelector('.snap-by .avatar img')", 'a version shows its author\'s picture');
+  check(true, 'a version shows its author\'s profile picture');
+  await page.go('#/users');
+  await page.waitFor("document.querySelector('.user-who .avatar')", 'the people page shows avatars');
+  check(await page.eval("[...document.querySelectorAll('.user-who .avatar')].length >= 1 && !!document.querySelector('.user-who .avatar img')"), 'the people page shows each person\'s picture, or initials');
+
   await page.go('#/');
   await page.waitFor("document.querySelector('.project-list')", 'the project list');
   await sleep(500);

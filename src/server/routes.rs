@@ -156,6 +156,7 @@ pub fn router(state: AppState) -> Router {
             axum::routing::put(avatar::put_mine).delete(avatar::delete_mine),
         )
         .route("/api/users/{id}/avatar", get(avatar::get_for_user))
+        .route("/api/people/{name}/avatar", get(avatar::get_for_name))
         .route("/api/webauthn/credentials", get(webauthn::list_credentials))
         .route(
             "/api/webauthn/credentials/{id}",

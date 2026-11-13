@@ -22,6 +22,7 @@ import type { Tree, StagedFile } from './editmodel.js';
 import type { FileMeta } from './filemeta.js';
 import type { Project, ProjectLine, ProjectLog, Snapshot, SnapshotSignature, VersionTree } from './model.js';
 import type { AudioSibling, ViewedEntry } from './viewer.js';
+import { byline } from './avatar.js';
 
 export interface PageTarget { line?: string; snap?: string; path?: string }
 type Go = (next: PageTarget) => void;
@@ -446,7 +447,7 @@ function historyPanel(name: string, snapshots: Snapshot[], headsAt: HeadsAt, cur
       h('span', { class: 'dot', 'aria-hidden': 'true' }),
       h('div', { class: 'snap-body' },
         h('div', { class: 'snap-msg' }, s.message || '(no message)'),
-        h('div', { class: 'muted' }, `${s.author} \u00b7 ${fmtDate(s.timestamp)} \u00b7 `, h('code', null, shortId(s.id))),
+        h('div', { class: 'muted snap-by' }, byline(s.author, 18), ` \u00b7 ${fmtDate(s.timestamp)} \u00b7 `, h('code', null, shortId(s.id))),
         h('div', { class: 'badges' },
           lines.map((l) => h('span', { class: 'badge line' }, l)),
           sigBadge(s.signature, onMirror),

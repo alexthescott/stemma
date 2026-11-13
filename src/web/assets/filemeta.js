@@ -2,6 +2,7 @@
 // they follow the same file across versions and lines. Everything user-written goes in as text.
 import { h, fmtDate } from './dom.js';
 import { get, post, del, ApiError } from './api.js';
+import { byline } from './avatar.js';
 const base = (project) => `/api/projects/${encodeURIComponent(project)}/filemeta`;
 /** Loads the project's file metadata. `null` if it can't be read: the page works without it. */
 export async function loadFileMeta(project) {
@@ -153,7 +154,7 @@ export function fileMetaPanel(meta, hash) {
         list.replaceChildren(...notes.map((n) => {
             const actions = (n.mine || isOwner) ? h('button', { type: 'button', class: 'linklike', 'aria-label': `Delete note by ${n.author}` }, 'delete') : null;
             actions?.addEventListener('click', () => attempt(actions, () => meta.deleteNote(hash, n.id)));
-            return h('li', null, h('p', { class: 'note-text' }, n.text), h('div', { class: 'muted' }, `${n.author} · ${fmtDate(n.at)} `, actions));
+            return h('li', null, h('p', { class: 'note-text' }, n.text), h('div', { class: 'muted snap-by' }, byline(n.author, 18), ` · ${fmtDate(n.at)} `, actions));
         }));
         if (!notes.length)
             list.append(h('li', { class: 'muted empty-note' }, 'no notes yet.'));
