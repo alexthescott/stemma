@@ -620,6 +620,16 @@ async function main() {
     check(/not following/.test(t) && /Night Drive/.test(t) && !/shared with you, not following[^]*Field Recordings/.test(t), 'projects not brought in stay listed as "not following"');
     await page.shot('local-overview.png');
 
+    // A project nothing was saved to yet: no error, the page says what bringing it in means.
+    cli(A, ['project', 'create', 'Empty Song']);
+    await page.go('#/folders/bring?project=Empty%20Song');
+    await page.waitFor("document.querySelector('#bring-dir') && !/comparing/.test(document.querySelector('.ls-compare')?.textContent || 'comparing')", 'the bring-in page of an empty project');
+    t = await page.text('.ls-compare');
+    check(/nothing has been saved to this project yet/.test(t) && !/no versions yet/.test(t), `an empty project can be brought in, and the page says pushing makes the first version (${t.slice(0, 80)})`);
+    check(/copy as pathname/.test(await page.text()), 'the bring-in page says how to paste a folder\'s path from Finder');
+    await page.go('#/folders');
+    await page.waitFor("document.querySelector('.sync-table')", 'the overview again');
+
     // A transfer that was cut off: the folder says what arrived and offers resume, not a fresh start.
     cli(A, ['snapshot', 'Field Recordings', '--dir', folder('field-more', { 'rain.flac': noise(3_100_000, 4), 'notes.md': '# field recordings\n', 'pier.txt': 'more from the pier\n' }), '-m', 'more from the pier']);
     const linkId = readdirSync(clientDir).find((n) => /^link-.*\.lock$/.test(n)).replace(/^link-|\.lock$/g, '');

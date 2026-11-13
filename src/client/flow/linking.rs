@@ -138,8 +138,9 @@ pub fn relink(cfg: &Path, old_dir: &str, new_dir: &Path) -> ClientResult<Link> {
 
 /// What a folder that is not followed yet has against a line on the node. Read-only.
 pub struct NewComparison {
-    /// The line's newest version on the node.
-    pub head: String,
+    /// The line's newest version on the node; `None` for a project nothing was saved to yet,
+    /// where every file in the folder is its own (the first push makes the first version).
+    pub head: Option<String>,
     pub theirs: Vec<Entry>,
     /// This folder's files: path to hash. Empty when the folder does not exist yet.
     pub local: BTreeMap<String, String>,
@@ -163,9 +164,16 @@ pub fn compare_new(
         last_synced_at: None,
     };
     let (http, detail, _) = connect(&link, cfg)?;
-    let head = line_head(&detail, line)
-        .ok_or_else(|| ClientError::Refused(format!("the line {line:?} has no versions yet")))?;
-    let theirs = down::fetch_manifest(&http, project, &head)?;
+    if !line_exists(&detail, line) {
+        return Err(ClientError::Refused(format!(
+            "the project has no line {line:?} on the node"
+        )));
+    }
+    let head = line_head(&detail, line);
+    let theirs = match &head {
+        Some(h) => down::fetch_manifest(&http, project, h)?,
+        None => Vec::new(),
+    };
     let local = if dir.is_dir() {
         scan_local(&link, cfg, Some(&detail["ignore"]))?.hashes
     } else {
@@ -276,6 +284,18 @@ pub fn follow(
         last_synced: None,
         last_synced_at: None,
     };
+    // A project nothing was saved to yet has nothing to bring in: the folder just follows it,
+    // and whatever is in it goes up as the first version when the person pushes.
+    let (_, detail, _) = connect(&link, cfg)?;
+    if !line_exists(&detail, line) {
+        return Err(ClientError::Refused(format!(
+            "the project has no line {line:?} on the node"
+        )));
+    }
+    if line_head(&detail, line).is_none() {
+        links::update(cfg, |all| all.add(link.clone()))?;
+        return Ok(link);
+    }
     links::update(cfg, |all| all.add(link.clone()))?;
     let done = if nonempty {
         adopt(&mut link, cfg, choices, progress)

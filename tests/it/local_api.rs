@@ -594,6 +594,86 @@ fn bringing_a_project_in_runs_as_a_job_with_progress() {
     );
 }
 
+/// A project nothing was saved to yet: the comparison says every file here is this folder's own,
+/// bringing it in just follows it (there is nothing to download), and the first push makes the
+/// project's first version. It used to fail with "the line main has no versions yet".
+#[test]
+fn a_project_with_no_versions_can_be_brought_in_and_pushed_to() {
+    let w = world();
+    let ui = &w.ui;
+    assert_eq!(
+        ui.post(
+            "/api/local/connect",
+            json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
+        )
+        .status,
+        200
+    );
+    let server = w.node_url();
+    let enc = |s: &str| s.replace('/', "%2F");
+
+    // A folder that already has work in it.
+    let dir = w.tmp.path().join("other");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("idea.wav"), b"first idea").unwrap();
+    let c = ui.get(&format!(
+        "/api/local/compare?server={}&project=other-project&dir={}&line=main",
+        enc(&server),
+        enc(dir.to_str().unwrap())
+    ));
+    assert_eq!(c.status, 200, "{}", c.body);
+    let c = c.json();
+    assert!(c["head"].is_null(), "{c}");
+    assert_eq!(c["files"][0]["path"], "idea.wav");
+    assert_eq!(c["files"][0]["status"], "local_only", "{c}");
+
+    let r = ui.post(
+        "/api/local/follow/start",
+        json!({"server": server, "project": "other-project", "dir": dir.to_str().unwrap()}),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let (job, _) = wait_for_job(ui, r.json()["job"].as_u64().unwrap());
+    assert_eq!(job["status"], "done", "{job}");
+    assert_eq!(
+        fs::read(dir.join("idea.wav")).unwrap(),
+        b"first idea",
+        "nothing here was touched"
+    );
+    let followed = ui.get("/api/local/overview").json()["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["project"] == "other-project")
+        .cloned()
+        .unwrap();
+    assert_eq!(followed["state"], "never_synced", "{followed}");
+
+    // The first push makes the project's first version, and the folder is then in step.
+    let folder = followed["dir"].as_str().unwrap().to_owned();
+    let p = ui.post("/api/local/push", json!({"dir": folder}));
+    assert_eq!(p.status, 200, "{}", p.body);
+    assert!(p.json()["snapshot"].is_string(), "{}", p.body);
+    let after = ui.get("/api/local/overview").json()["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["project"] == "other-project")
+        .cloned()
+        .unwrap();
+    assert_eq!(after["state"], "synced", "{after}");
+
+    // An empty project into a folder that doesn't exist yet: the folder is made, empty.
+    let fresh = w.tmp.path().join("fresh-empty");
+    w.store(&["project", "create", "blank"]);
+    let r = ui.post(
+        "/api/local/follow/start",
+        json!({"server": server, "project": "blank", "dir": fresh.to_str().unwrap()}),
+    );
+    let (job, _) = wait_for_job(ui, r.json()["job"].as_u64().unwrap());
+    assert_eq!(job["status"], "done", "{job}");
+    assert!(fresh.is_dir());
+}
+
 #[test]
 fn a_bring_in_that_cannot_start_reports_why_and_an_unknown_job_is_not_found() {
     let w = world();

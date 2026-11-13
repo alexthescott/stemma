@@ -518,7 +518,11 @@ function neverSyncedWindow(dir: string, f: FolderDetail, err: HTMLElement, redo:
     }
     redo();
   }) }, 'bring in from the node');
-  pane.run();
+  // With nothing on the node there is nothing to bring in: this folder's files are the first version.
+  const first: HTMLButtonElement = h('button', { class: 'button primary', type: 'button', onclick: () => act(first, err, async () => {
+    if (await pushDir(dir, err, redo)) redo();
+  }) }, 'push as the first version');
+  pane.run().then(() => { if (pane.noVersions()) go.replaceWith(first); });
   // The bring-in and its progress sit above the list, so they are the first thing on the page.
   return windowBox('not synced yet', [
     h('p', { class: 'muted' }, f.interrupted
@@ -707,7 +711,12 @@ export async function thisComputerWindows(err: HTMLElement): Promise<Node[]> {
 // bring in. Nothing else is on this page, so it is clear what is being asked.
 async function bringView(root: HTMLElement, project: string) {
   const err = h('p', { class: 'error' });
-  const ov = await get<LocalOverview>('/api/local/overview');
+  let ov = await get<LocalOverview>('/api/local/overview');
+  // The overview is from the last look; a project made since isn't in it yet. Look again once.
+  const known = (o: LocalOverview) => o.folders.some((f) => f.project === project) || o.not_following.some((x) => x.project === project);
+  if (ov.remotes.length && !known(ov)) {
+    try { ov = await post<LocalOverview>('/api/local/check'); } catch { /* say "not found" below */ }
+  }
   root.append(
     h('div', { class: 'muted' }, h('a', { href: '#/folders' }, 'sync'), ' / ', h('a', { href: `#/p/${enc(project)}` }, project), ' / bring in'),
     h('h1', null, `bring ${project} into a folder`),
@@ -750,6 +759,7 @@ async function bringView(root: HTMLElement, project: string) {
       h('label', { for: 'bring-dir' }, 'folder on this computer'),
       h('div', { class: 'ls-row' }, dir,
         h('button', { class: 'button small', type: 'button', onclick: () => pickFolder(dir.value, (chosen) => { dir.value = chosen; panel.run(); }) }, 'choose…')),
+      h('p', { class: 'muted hint' }, 'or paste a path: in Finder, select the folder and press \u2325\u2318C (copy as pathname).'),
       h('ul', { class: 'muted ls-explain' },
         h('li', null, 'an empty or new folder: the project’s files are downloaded into it.'),
         h('li', null, 'a folder that already has the files: they are compared first, and matching files are not downloaded again.'),
@@ -881,6 +891,7 @@ function comparePanel(server: string, project: string, dirInput: { value: string
   const choices = new Map<string, string>();
   const statusCells = new Map<string, { el: HTMLElement; status: string }>(); // path -> { el, status } of each row's compared cell
   let differing: string[] = [];
+  let noVersions = false; // the project has nothing saved yet: every file here is the folder's own
   const run = async () => {
     const dir = dirInput.value.trim();
     choices.clear();
@@ -890,10 +901,11 @@ function comparePanel(server: string, project: string, dirInput: { value: string
     box.replaceChildren(h('p', { class: 'muted' }, 'comparing…'));
     try {
       const lineQ = line ? `&line=${enc(line)}` : '';
-      const c = await get<{ files: CompareFile[] }>(`/api/local/compare?server=${enc(server)}&project=${enc(project)}&dir=${enc(dir)}${lineQ}`);
+      const c = await get<{ head: string | null; files: CompareFile[] }>(`/api/local/compare?server=${enc(server)}&project=${enc(project)}&dir=${enc(dir)}${lineQ}`);
       const counts: Record<CompareFile['status'], number> = { same: 0, node_only: 0, local_only: 0, differs: 0 };
       for (const f of c.files) counts[f.status] += 1;
       differing = c.files.filter((f) => f.status === 'differs').map((f) => f.path);
+      noVersions = !c.head;
       const chip = (n: number, text: string) => h('span', { class: 'sync-chip' }, h('strong', null, String(n)), ' ', text);
       const rows = c.files.map((f) => {
         const cell = f.status === 'differs'
@@ -908,6 +920,7 @@ function comparePanel(server: string, project: string, dirInput: { value: string
         return h('tr', null, h('td', null, f.path), h('td', null, status), h('td', null, cell));
       });
       box.replaceChildren(
+        noVersions ? h('p', { class: 'muted' }, 'nothing has been saved to this project yet, so there is nothing to download. the folder follows it, and pushing its files makes the first version.') : '',
         h('div', { class: 'sync-summary' },
           chip(counts.node_only, 'to come in'), chip(counts.local_only, 'only in this folder (kept, ready to push)'),
           chip(counts.same, 'already the same'), chip(counts.differs, 'differ, choose')),
@@ -938,7 +951,7 @@ function comparePanel(server: string, project: string, dirInput: { value: string
       c.el.className = 'sync-state ls-synced';
     }
   };
-  return { el: box, run, settled, mark };
+  return { el: box, run, settled, mark, noVersions: () => noVersions };
 }
 
 // Which signed-in node this computer tries first. The first one that answers is used; the rest

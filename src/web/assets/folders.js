@@ -495,7 +495,13 @@ function neverSyncedWindow(dir, f, err, redo, slot = {}) {
             }
             redo();
         }) }, 'bring in from the node');
-    pane.run();
+    // With nothing on the node there is nothing to bring in: this folder's files are the first version.
+    const first = h('button', { class: 'button primary', type: 'button', onclick: () => act(first, err, async () => {
+            if (await pushDir(dir, err, redo))
+                redo();
+        }) }, 'push as the first version');
+    pane.run().then(() => { if (pane.noVersions())
+        go.replaceWith(first); });
     // The bring-in and its progress sit above the list, so they are the first thing on the page.
     return windowBox('not synced yet', [
         h('p', { class: 'muted' }, f.interrupted
@@ -673,7 +679,15 @@ export async function thisComputerWindows(err) {
 // bring in. Nothing else is on this page, so it is clear what is being asked.
 async function bringView(root, project) {
     const err = h('p', { class: 'error' });
-    const ov = await get('/api/local/overview');
+    let ov = await get('/api/local/overview');
+    // The overview is from the last look; a project made since isn't in it yet. Look again once.
+    const known = (o) => o.folders.some((f) => f.project === project) || o.not_following.some((x) => x.project === project);
+    if (ov.remotes.length && !known(ov)) {
+        try {
+            ov = await post('/api/local/check');
+        }
+        catch { /* say "not found" below */ }
+    }
     root.append(h('div', { class: 'muted' }, h('a', { href: '#/folders' }, 'sync'), ' / ', h('a', { href: `#/p/${enc(project)}` }, project), ' / bring in'), h('h1', null, `bring ${project} into a folder`), h('p', null, 'keeps the project as ordinary files in a folder on this computer, for your daw. the history stays on the node; when the files change here, you push them as a new version.'), err);
     if (!ov.remotes.length) {
         root.append(connectWindow(err));
@@ -716,6 +730,7 @@ async function bringView(root, project) {
     root.append(windowBox('1 · which folder', [
         h('label', { for: 'bring-dir' }, 'folder on this computer'),
         h('div', { class: 'ls-row' }, dir, h('button', { class: 'button small', type: 'button', onclick: () => pickFolder(dir.value, (chosen) => { dir.value = chosen; panel.run(); }) }, 'choose…')),
+        h('p', { class: 'muted hint' }, 'or paste a path: in Finder, select the folder and press \u2325\u2318C (copy as pathname).'),
         h('ul', { class: 'muted ls-explain' }, h('li', null, 'an empty or new folder: the project’s files are downloaded into it.'), h('li', null, 'a folder that already has the files: they are compared first, and matching files are not downloaded again.'), h('li', null, 'a file that differs: you choose which to keep, below. nothing is overwritten without a choice.'), h('li', null, 'a file only in your folder: it stays, ready to push as a new version.'))
     ]), windowBox('2 · what will happen', panel.el), windowBox('3 · bring it in', [h('div', { class: 'ls-row' }, go, h('a', { class: 'button', href: '#/folders' }, 'cancel')), note]));
     await panel.run();
@@ -831,6 +846,7 @@ function comparePanel(server, project, dirInput, line = null) {
     const choices = new Map();
     const statusCells = new Map(); // path -> { el, status } of each row's compared cell
     let differing = [];
+    let noVersions = false; // the project has nothing saved yet: every file here is the folder's own
     const run = async () => {
         const dir = dirInput.value.trim();
         choices.clear();
@@ -848,6 +864,7 @@ function comparePanel(server, project, dirInput, line = null) {
             for (const f of c.files)
                 counts[f.status] += 1;
             differing = c.files.filter((f) => f.status === 'differs').map((f) => f.path);
+            noVersions = !c.head;
             const chip = (n, text) => h('span', { class: 'sync-chip' }, h('strong', null, String(n)), ' ', text);
             const rows = c.files.map((f) => {
                 const cell = f.status === 'differs'
@@ -857,7 +874,7 @@ function comparePanel(server, project, dirInput, line = null) {
                 statusCells.set(f.path, { el: status, status: f.status });
                 return h('tr', null, h('td', null, f.path), h('td', null, status), h('td', null, cell));
             });
-            box.replaceChildren(h('div', { class: 'sync-summary' }, chip(counts.node_only, 'to come in'), chip(counts.local_only, 'only in this folder (kept, ready to push)'), chip(counts.same, 'already the same'), chip(counts.differs, 'differ, choose')), c.files.length ? h('div', { class: 'sync-table-wrap' }, h('table', { class: 'sync-table' }, h('thead', null, h('tr', null, ['file', 'compared', 'keep'].map((t) => h('th', null, t)))), h('tbody', null, rows))) : h('p', { class: 'muted' }, 'nothing in this folder and nothing on the node.'));
+            box.replaceChildren(noVersions ? h('p', { class: 'muted' }, 'nothing has been saved to this project yet, so there is nothing to download. the folder follows it, and pushing its files makes the first version.') : '', h('div', { class: 'sync-summary' }, chip(counts.node_only, 'to come in'), chip(counts.local_only, 'only in this folder (kept, ready to push)'), chip(counts.same, 'already the same'), chip(counts.differs, 'differ, choose')), c.files.length ? h('div', { class: 'sync-table-wrap' }, h('table', { class: 'sync-table' }, h('thead', null, h('tr', null, ['file', 'compared', 'keep'].map((t) => h('th', null, t)))), h('tbody', null, rows))) : h('p', { class: 'muted' }, 'nothing in this folder and nothing on the node.'));
         }
         catch (e) {
             box.replaceChildren(h('p', { class: 'error' }, e.message));
@@ -885,7 +902,7 @@ function comparePanel(server, project, dirInput, line = null) {
             c.el.className = 'sync-state ls-synced';
         }
     };
-    return { el: box, run, settled, mark };
+    return { el: box, run, settled, mark, noVersions: () => noVersions };
 }
 // Which signed-in node this computer tries first. The first one that answers is used; the rest
 // are tried in this order when it does not.
