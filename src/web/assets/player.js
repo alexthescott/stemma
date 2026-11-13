@@ -201,10 +201,18 @@ if ('mediaSession' in navigator) {
         pause: () => audio.pause(),
         seekbackward: (d) => { audio.currentTime = Math.max(0, audio.currentTime - (d?.seekOffset || 10)); },
         seekforward: (d) => { audio.currentTime = Math.min(audio.duration || Infinity, audio.currentTime + (d?.seekOffset || 10)); },
-        seekto: (d) => { if (d && Number.isFinite(d.seekTime)) {
-            audio.currentTime = d.seekTime;
-            syncPosition();
-        } },
+        // Tell the lock screen where it was dragged to, not audio.currentTime: on iOS that still reads
+        // the old time until the seek lands, which snapped the scrubber back (it syncs again on 'seeked').
+        seekto: (d) => {
+            if (!d || !Number.isFinite(d.seekTime))
+                return;
+            const to = Math.max(0, Math.min(audio.duration || Infinity, d.seekTime));
+            if (d.fastSeek && typeof audio.fastSeek === 'function')
+                audio.fastSeek(to);
+            else
+                audio.currentTime = to;
+            syncPosition(to);
+        },
     };
     for (const [name, fn] of Object.entries(handlers)) {
         try {
@@ -215,8 +223,12 @@ if ('mediaSession' in navigator) {
 }
 // iOS only draws a draggable scrubber on the lock screen once it is told the duration and position.
 let lastPosSync = 0;
-function syncPosition() {
-    if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState)
+function syncPosition(position = audio.currentTime) {
+    if (!('mediaSession' in navigator))
+        return;
+    // Said outright: left to guess, the lock screen can show playing while paused and run the time on.
+    navigator.mediaSession.playbackState = !track ? 'none' : audio.paused ? 'paused' : 'playing';
+    if (!navigator.mediaSession.setPositionState)
         return;
     const d = audio.duration;
     try {
@@ -227,13 +239,13 @@ function syncPosition() {
         navigator.mediaSession.setPositionState({
             duration: d,
             playbackRate: audio.playbackRate || 1,
-            position: Math.min(d, Math.max(0, audio.currentTime)),
+            position: Math.min(d, Math.max(0, position)),
         });
     }
     catch { /* not supported here */ }
 }
 for (const ev of ['loadedmetadata', 'durationchange', 'play', 'pause', 'seeked', 'ratechange', 'emptied']) {
-    audio.addEventListener(ev, syncPosition);
+    audio.addEventListener(ev, () => syncPosition());
 }
 // Re-sync now and then so the lock screen can't drift.
 audio.addEventListener('timeupdate', () => {
