@@ -2,7 +2,7 @@
 // Layout is in graphlayout.js; this only draws it. All text goes through textContent.
 import { h, fmtDate } from './dom.js';
 import { get, urls } from './api.js';
-import { layoutGraph, edgePath } from './graphlayout.js';
+import { layoutGraph, edgePath, simplifyHistory } from './graphlayout.js';
 const COL_W = 16;
 const ROW_H = 58;
 const NS = 'http://www.w3.org/2000/svg';
@@ -13,9 +13,17 @@ function svg(tag, attrs) {
     return el;
 }
 /** Fetches the whole graph and draws it. Returns the element immediately; it fills in when ready. */
-export function graphPanel({ project, line, headsAt, currentSnap, snapParam, go }) {
+export function graphPanel({ project, line, path, headsAt, currentSnap, snapParam, go }) {
     const box = h('div', { class: 'graph' }, h('p', { class: 'muted' }, 'loading the graph…'));
-    get(urls.log(project, line, true)).then(({ snapshots }) => {
+    Promise.all([
+        get(urls.log(project, line, true)),
+        path ? get(urls.log(project, line, true, path)) : null,
+    ]).then(([all, touching]) => {
+        const snapshots = touching ? simplifyHistory(all.snapshots, new Set(touching.snapshots.map((s) => s.id))) : all.snapshots;
+        if (touching && !snapshots.length) {
+            box.replaceChildren(h('p', { class: 'muted' }, 'no version changed this.'));
+            return;
+        }
         box.replaceChildren(...drawGraph(snapshots, { headsAt, currentSnap, snapParam, go }));
     }, () => {
         box.replaceChildren(h('p', { class: 'error' }, 'could not load the graph.'));

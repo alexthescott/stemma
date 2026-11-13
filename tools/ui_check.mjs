@@ -417,6 +417,28 @@ async function main() {
   check(/brighter/.test(arrived), 'after the push the laptop holds the line as a copy it can merge');
   check(/pushed 1 version/.test(await page.text('.push-out')), 'the dialog reports what was sent');
 
+  // ---------- history scoped to the folder being browsed ----------
+  // On "brighter", stems/ changed and cover/ did not: inside cover/ only the first version shows.
+  await page.eval("document.querySelectorAll('dialog[open]').forEach((d) => d.close())");
+  const histMsgs = "[...document.querySelectorAll('.history-list .snap-msg')].map((m) => m.textContent).join('|')";
+  await page.go('#/p/Night%20Drive?line=brighter&path=cover');
+  await page.waitFor("document.querySelector('.history-scope')", 'the history scope buttons inside a folder');
+  check(await page.eval(histMsgs) === 'first mix', 'inside a folder that has not changed since the first version, history shows only that version');
+  check(await page.eval("document.querySelector('.history-scope [aria-pressed=true]').textContent") === 'changes in cover/', 'the history says it is showing changes in this folder');
+  await page.click('.history-scope button', 'every version');
+  check(await page.eval(histMsgs) === 'brighter mix with synth|first mix', 'asked for every version, the folder\'s history shows the whole line');
+  await page.go('#/p/Night%20Drive?line=brighter&path=stems');
+  await page.waitFor("document.querySelector('.history-scope')", 'the history scope buttons in stems/');
+  check(await page.eval(histMsgs) === 'brighter mix with synth|first mix', 'a folder that changed shows each version that changed it');
+  await page.click('.win.history .view-toggle button', 'graph');
+  await page.go('#/p/Night%20Drive?line=brighter&path=cover');
+  await page.waitFor("document.querySelector('.graph-list')", 'the graph inside cover/');
+  check(await page.eval("[...document.querySelectorAll('.graph-row .graph-msg')].map((m) => m.textContent).join('|')") === 'first mix', 'the graph inside a folder shows only the versions that changed it');
+  await page.click('.win.history .view-toggle button', 'list');
+  await page.go('#/p/Night%20Drive?line=brighter');
+  await page.waitFor("document.querySelector('.history-list') && !document.querySelector('.history-scope')", 'the project root history');
+  check(await page.eval(histMsgs) === 'brighter mix with synth|first mix', 'at the top of the project, history shows every version with no scope buttons');
+
   // ---------- folders inside the node's own pages ----------
   console.log('Folders inside projects');
   {

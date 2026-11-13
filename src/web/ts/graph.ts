@@ -2,12 +2,17 @@
 // Layout is in graphlayout.js; this only draws it. All text goes through textContent.
 import { h, fmtDate } from './dom.js';
 import { get, urls } from './api.js';
-import { layoutGraph, edgePath } from './graphlayout.js';
+import { layoutGraph, edgePath, simplifyHistory } from './graphlayout.js';
 import type { ProjectLog, Snapshot } from './model.js';
 import type { PageTarget } from './project.js';
 
 interface GraphDrawOptions { headsAt: Map<string, string[]>; currentSnap?: string; snapParam: string; go(next: PageTarget): void }
-interface GraphPanelOptions extends GraphDrawOptions { project: string; line: string }
+interface GraphPanelOptions extends GraphDrawOptions {
+  project: string;
+  line: string;
+  /** A folder or file: only the versions that changed it, still joined up as a graph. */
+  path?: string;
+}
 
 const COL_W = 16;
 const ROW_H = 58;
@@ -20,9 +25,14 @@ function svg(tag: string, attrs: Record<string, string | number>) {
 }
 
 /** Fetches the whole graph and draws it. Returns the element immediately; it fills in when ready. */
-export function graphPanel({ project, line, headsAt, currentSnap, snapParam, go }: GraphPanelOptions) {
+export function graphPanel({ project, line, path, headsAt, currentSnap, snapParam, go }: GraphPanelOptions) {
   const box = h('div', { class: 'graph' }, h('p', { class: 'muted' }, 'loading the graph…'));
-  get<ProjectLog>(urls.log(project, line, true)).then(({ snapshots }) => {
+  Promise.all([
+    get<ProjectLog>(urls.log(project, line, true)),
+    path ? get<ProjectLog>(urls.log(project, line, true, path)) : null,
+  ]).then(([all, touching]) => {
+    const snapshots = touching ? simplifyHistory(all.snapshots, new Set(touching.snapshots.map((s) => s.id))) : all.snapshots;
+    if (touching && !snapshots.length) { box.replaceChildren(h('p', { class: 'muted' }, 'no version changed this.')); return; }
     box.replaceChildren(...drawGraph(snapshots, { headsAt, currentSnap, snapParam, go }));
   }, () => {
     box.replaceChildren(h('p', { class: 'error' }, 'could not load the graph.'));

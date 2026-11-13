@@ -63,3 +63,22 @@ test('paths are well formed for straight, bending and adjacent edges', () => {
     assert.ok(!d.includes('NaN'));
   }
 });
+
+test('a folder\'s history keeps only its versions and joins them through the ones left out', async () => {
+  const { simplifyHistory } = await import('../../src/web/assets/graphlayout.js');
+  const ids = (vs) => vs.map((x) => [x.id, ...x.parents].join('<'));
+  // d <- c <- b <- a; the folder changed in a and c only.
+  const line = [v('d', 'c'), v('c', 'b'), v('b', 'a'), v('a')];
+  assert.deepEqual(ids(simplifyHistory(line, new Set(['c', 'a']))), ['c<a', 'a']);
+  // Changed only in the first version: one version, no parents.
+  assert.deepEqual(ids(simplifyHistory(line, new Set(['a']))), ['a']);
+  // A merge whose sides both skip back to the same kept version joins it once.
+  const merged = [v('m', 'x', 'y'), v('x', 'a'), v('y', 'a'), v('a')];
+  assert.deepEqual(ids(simplifyHistory(merged, new Set(['m', 'a']))), ['m<a', 'a']);
+  // Two lines that each changed the folder still meet at their shared kept ancestor.
+  const forked = [v('p', 'q'), v('r', 's'), v('q', 'a'), v('s', 'a'), v('a')];
+  assert.deepEqual(ids(simplifyHistory(forked, new Set(['p', 'r', 'a']))), ['p<a', 'r<a', 'a']);
+  // A parent that was never loaded is passed through: history goes on beyond the list.
+  assert.deepEqual(ids(simplifyHistory([v('b', 'a'), v('a', 'older')], new Set(['b']))), ['b<older']);
+  assert.ok(layoutGraph(simplifyHistory(forked, new Set(['p', 'r', 'a'])) ));
+});

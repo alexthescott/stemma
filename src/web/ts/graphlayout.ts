@@ -74,3 +74,27 @@ export function edgePath(e: GraphEdge, { colW, rowH, pad = colW / 2 }: { colW: n
   d += xl === x1 ? ` L${x1} ${y1}` : ` ${bend(xl, Math.max(yJoin, yBend), x1, y1)}`;
   return d;
 }
+
+/**
+ * Only the versions in `keep`, with each parent replaced by its nearest kept ancestors, so the
+ * graph of a folder or file still joins up where the versions in between are left out (like
+ * `git log -- <path>`). A parent missing from `versions` is passed through: history goes on
+ * beyond what was loaded. Order is kept: newest first, children before parents.
+ */
+export function simplifyHistory<T extends GraphVersion>(versions: T[], keep: Set<string>): T[] {
+  const known = new Set(versions.map((v) => v.id));
+  const nearest = new Map<string, string[]>(); // id -> the kept versions it stands for
+  const through = (parents: string[]) => {
+    const out: string[] = [];
+    for (const p of parents) {
+      for (const id of known.has(p) ? nearest.get(p) || [] : [p]) if (!out.includes(id)) out.push(id);
+    }
+    return out;
+  };
+  // Parents come after their children, so walking from the end meets every parent first.
+  for (let i = versions.length - 1; i >= 0; i--) {
+    const v = versions[i];
+    nearest.set(v.id, keep.has(v.id) ? [v.id] : through(v.parents));
+  }
+  return versions.filter((v) => keep.has(v.id)).map((v) => ({ ...v, parents: through(v.parents) }));
+}
