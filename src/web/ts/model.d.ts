@@ -128,6 +128,8 @@ export interface MergeResult { snapshot: string; fast_forward: boolean; previous
 export type Reach = 'internet' | 'tailnet' | 'lan' | 'this-computer';
 export interface NodeAddress { url: string; reach: Reach }
 /** A new invite link. `addresses`: where the node can be opened, widest reach first. */
+/** `POST /api/me/name`: the account's name after the change. */
+export interface Renamed { ok: true; name: string }
 export interface Invite { user: string; token: string; expires_at: number; addresses?: NodeAddress[] }
 export interface ProjectMember { user: string; access: Access; pending?: boolean; creator?: boolean }
 

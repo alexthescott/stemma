@@ -319,6 +319,19 @@ async function main() {
   await page.waitFor("!document.body.innerText.includes('over its limit')", 'limit restored');
   await page.shot('storage.png');
 
+  // ---------- changing your own name ----------
+  console.log('Account name');
+  await page.go('#/settings');
+  await page.waitFor("[...document.querySelectorAll('button')].some((b) => b.textContent === 'change name')", 'the change name button');
+  await page.eval("[...document.querySelectorAll('button')].find((b) => b.textContent === 'change name').click()");
+  await page.waitFor("document.querySelector('dialog[open] input[autocomplete=username]')", 'the change name dialog');
+  await page.eval(`(() => { const d = document.querySelector('dialog[open]'); d.querySelector('input[autocomplete=username]').value = 'admin-renamed'; d.querySelector('input[type=password]').value = ${JSON.stringify(PASSWORD)}; d.querySelector('form').requestSubmit(); })()`);
+  await page.waitFor("!document.querySelector('dialog[open]') && document.body.innerText.includes('Signed in as admin-renamed')", 'the settings page with the new name');
+  check(await page.eval("fetch('/api/me').then((r) => r.json()).then((m) => m.user)") === 'admin-renamed', 'settings renames the signed-in account and the session stays');
+  // Put the name back: later steps sign in as admin.
+  const back = await page.eval(`fetch('/api/me').then((r) => r.json()).then((m) => fetch('/api/me/name', { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': m.csrf }, body: JSON.stringify({ name: 'admin', current: ${JSON.stringify(PASSWORD)} }) })).then((r) => r.status)`);
+  check(back === 200, 'renaming back to admin works');
+
   // ---------- sync overview ----------
   await page.go('#/sync');
   await page.waitFor("document.querySelector('.info-pane')", 'the sync overview');

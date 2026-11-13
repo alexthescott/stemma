@@ -1,4 +1,4 @@
-//! Accounts: invite links, admin user management, changing your own password.
+//! Accounts: invite links, admin user management, changing your own password or name.
 
 use super::error::{ApiError, ApiResult};
 use super::session::{self, ClientIp, Session};
@@ -172,21 +172,16 @@ pub struct PasswordChange {
     new: String,
 }
 
-pub async fn change_password(
-    State(state): State<AppState>,
-    Extension(s): Extension<Session>,
-    headers: HeaderMap,
-    Json(body): Json<PasswordChange>,
-) -> ApiResult<Json<Value>> {
-    auth::check_password_policy(&body.new).map_err(ApiError::bad_request)?;
+/// Checks `current` against the caller's password, rate-limited per account. Changes to your own
+/// account (password, name) ask for it so a session left open somewhere can't take the account.
+async fn verify_current_password(state: &AppState, s: &Session, current: String) -> ApiResult<()> {
     let key = format!("pw:{}", s.user_id);
-    begin_attempt(&state, &key)?;
+    begin_attempt(state, &key)?;
     let name = s.name.clone();
     let stored = state.with_repo(move |r| r.user_for_login(&name)).await?;
     let Some((_, phc)) = stored else {
         return Err(ApiError::unauthorized());
     };
-    let current = body.current;
     let ok = tokio::task::spawn_blocking(move || auth::verify_password(&current, &phc))
         .await
         .map_err(ApiError::internal)?;
@@ -197,6 +192,17 @@ pub async fn change_password(
         ));
     }
     state.limiter().reset(&key);
+    Ok(())
+}
+
+pub async fn change_password(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+    headers: HeaderMap,
+    Json(body): Json<PasswordChange>,
+) -> ApiResult<Json<Value>> {
+    auth::check_password_policy(&body.new).map_err(ApiError::bad_request)?;
+    verify_current_password(&state, &s, body.current).await?;
 
     let new = body.new;
     let hash = tokio::task::spawn_blocking(move || auth::hash_password(&new))
@@ -209,6 +215,40 @@ pub async fn change_password(
         .with_repo(move |r| r.set_password(&name, &hash, keep.as_deref()))
         .await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+pub struct NameChange {
+    current: String,
+    name: String,
+}
+
+/// Renames the signed-in account, from any browser (the same as `stemma user rename`).
+/// Sessions, passkeys and tokens follow the account id, so nobody is signed out; earlier
+/// versions keep the old name as their author.
+pub async fn change_name(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+    Json(body): Json<NameChange>,
+) -> ApiResult<Json<Value>> {
+    if s.token_id.is_some() {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "account changes are not available to signed-in devices; use the web page",
+        ));
+    }
+    let new = body.name.trim().to_owned();
+    crate::repo::validate_user_name(&new)?;
+    verify_current_password(&state, &s, body.current).await?;
+    let old = s.name.clone();
+    let renamed = new.clone();
+    state
+        .with_repo(move |r| r.rename_user(&old, &renamed))
+        .await?;
+    if s.name != new {
+        log_info!("accounts", "{} renamed their account to {}", s.name, new);
+    }
+    Ok(Json(json!({ "ok": true, "name": new })))
 }
 
 // ---- public: accepting an invite ----

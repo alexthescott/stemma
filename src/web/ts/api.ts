@@ -149,6 +149,7 @@ export const accountUrls = {
   invite: (name: string) => `/api/users/${encodeURIComponent(name)}/invite`,
   role: (name: string) => `/api/users/${encodeURIComponent(name)}/role`,
   password: '/api/me/password',
+  name: '/api/me/name',
   tokens: '/api/tokens',
   token: (id: string) => `/api/tokens/${encodeURIComponent(id)}`,
   invitePublic: (token: string) => `/api/invites/${encodeURIComponent(token)}`,

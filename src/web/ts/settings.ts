@@ -4,7 +4,7 @@
 import { h, clear, windowBox, ditherBand, tabStrip } from './dom.js';
 import { storageView } from './storage.js';
 import { ApiError } from './api.js';
-import { passwordDialog, passkeysDialog, devicesDialog } from './accounts.js';
+import { passwordDialog, nameDialog, passkeysDialog, devicesDialog } from './accounts.js';
 import { loadPrefs, savePrefs, currentPrefs } from './prefs.js';
 import { avatarEditor } from './avatar.js';
 import type { Role } from './model.js';
@@ -93,6 +93,7 @@ export async function settingsView(root: HTMLElement, user: string, role: Role =
     avatarEditor(user),
     h('p', { class: 'tagline' }, `Signed in as ${user}.`),
     h('div', { class: 'theme-picks' },
+      h('button', { type: 'button', class: 'button', onclick: () => nameDialog(user) }, 'change name'),
       h('button', { type: 'button', class: 'button', onclick: () => passwordDialog() }, 'change password'),
       h('button', { type: 'button', class: 'button', title: 'Sign in with Touch ID, Face ID or your phone', onclick: () => passkeysDialog() }, 'passkeys'),
       h('button', { type: 'button', class: 'button', title: 'Computers signed in with the stemma command', onclick: () => devicesDialog() }, 'devices')),

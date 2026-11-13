@@ -381,6 +381,96 @@ async fn changing_your_password() {
     );
 }
 
+/// Renaming your own account works from any browser, not just one on the node's computer.
+#[tokio::test]
+async fn changing_your_name_from_another_computer() {
+    let (e, (atok, _), (btok, bcsrf)) = with_buddy().await;
+    let rename = |name: &str, current: &str| {
+        let body = json!({"name": name, "current": current});
+        let (app, tok, csrf) = (e.app.clone(), btok.clone(), bcsrf.clone());
+        async move {
+            send(
+                &app,
+                Method::POST,
+                "/api/me/name",
+                Req {
+                    cookie: Some(&tok),
+                    csrf: Some(&csrf),
+                    json: Some(body),
+                    host: Some("stemma.example.com"),
+                    from: Some(std::net::SocketAddr::from(([203, 0, 113, 7], 50000))),
+                    ..Default::default()
+                },
+            )
+            .await
+        }
+    };
+
+    assert_eq!(
+        rename("buddy2", "nope-nope").await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        rename("has space", "buddy-password").await.status,
+        StatusCode::BAD_REQUEST
+    );
+    let admin = get(&e.app, "/api/me", &atok).await.json()["user"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        rename(&admin, "buddy-password").await.status,
+        StatusCode::CONFLICT,
+        "a name that is taken"
+    );
+
+    let ok = rename("buddy2", "buddy-password").await;
+    assert_eq!(
+        ok.status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&ok.body)
+    );
+    assert_eq!(
+        get(&e.app, "/api/me", &btok).await.json()["user"],
+        "buddy2",
+        "same session, new name"
+    );
+    assert_eq!(
+        login_as(&e.app, "buddy", "buddy-password").await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        login_as(&e.app, "buddy2", "buddy-password").await.status,
+        StatusCode::OK
+    );
+
+    // A token left on a laptop can't rename the account.
+    let minted = send(
+        &e.app,
+        Method::POST,
+        "/api/token-login",
+        Req {
+            json: Some(json!({"name": "buddy2", "password": "buddy-password", "device": "laptop"})),
+            ..Default::default()
+        },
+    )
+    .await;
+    let token = minted.json()["token"].as_str().unwrap().to_owned();
+    let by_token = send(
+        &e.app,
+        Method::POST,
+        "/api/me/name",
+        Req {
+            json: Some(json!({"name": "buddy3", "current": "buddy-password"})),
+            extra: vec![("authorization", format!("Bearer {token}"))],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(by_token.status, StatusCode::FORBIDDEN);
+}
+
 #[tokio::test]
 async fn reinvite_resets_a_forgotten_password() {
     let (e, (atok, acsrf), (btok, _)) = with_buddy().await;

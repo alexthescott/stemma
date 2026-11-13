@@ -1,4 +1,4 @@
-// Invite page, admin Users page, change-password dialog.
+// Invite page, admin Users page, change-password and change-name dialogs.
 import { h, clear, fmtDate } from './dom.js';
 import { get, post, del, acceptInvite, accountUrls, ApiError } from './api.js';
 import { passkeysSupported, registerPasskey, PasskeyCancelled } from './webauthn.js';
@@ -153,6 +153,34 @@ export function passwordDialog() {
     document.body.append(dialog);
     dialog.showModal();
     current.focus();
+}
+/** Renames the signed-in account. Sessions, passkeys and devices stay signed in; the page reloads
+ *  so every place that shows the name picks up the new one. */
+export function nameDialog(user) {
+    const name = h('input', { type: 'text', value: user, autocomplete: 'username', required: true, maxlength: 64, pattern: '\\S+', spellcheck: 'false', autocapitalize: 'off' });
+    const current = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+    const error = h('p', { class: 'error', role: 'alert' });
+    const dialog = h('dialog', null, h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
+            e.preventDefault();
+            error.textContent = '';
+            const next = name.value.trim();
+            if (next === user) {
+                dialog.close();
+                return;
+            }
+            try {
+                await post(accountUrls.name, { name: next, current: current.value });
+                dialog.close();
+                location.reload();
+            }
+            catch (err) {
+                error.textContent = message(err);
+            }
+        } }, h('h2', null, 'change name'), h('p', { class: 'muted' }, 'you sign in with the new name from now on. you stay signed in everywhere, and earlier versions still show the old name as their author.'), h('label', null, 'New name (no spaces)', name), h('label', null, 'Current password', current), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'change name'))));
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+    name.select();
 }
 // A friendly default name for a new passkey, based on the browser's platform.
 function deviceGuess() {

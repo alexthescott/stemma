@@ -179,6 +179,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/tokens/{id}", axum::routing::delete(tokens::revoke))
         .route("/api/logout", post(logout))
         .route("/api/me/password", post(accounts::change_password))
+        .route("/api/me/name", post(accounts::change_name))
         .merge(machine)
         .route("/api/status", get(status))
         .route(
