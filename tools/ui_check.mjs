@@ -537,6 +537,11 @@ async function main() {
     check(/Night Drive/.test(await page.text('.sync-table')), 'the node\'s own folders page lists the followed project');
     check(await page.eval("(() => { const c = document.querySelector('.live-count'); return !!c && c.hidden === true; })()"), 'the at-a-glance strip hides "syncing now" while nothing moves');
     check(await page.eval("fetch('/api/instance').then((r) => r.json()).then((i) => i.kind === 'host' && i.local_folders)"), 'opened on the node\'s own computer, the page knows it is the host');
+    // This computer's settings live in the nodes section, above the node's pairings.
+    await page.go('#/sync/nodes');
+    await page.waitFor("document.querySelector('#hub-nodes[open] .hub-this-computer .ls-card')", 'this computer in the nodes section', 30000);
+    t = await page.text('#hub-nodes');
+    check(/nodes this computer uses/.test(t) && /files only/.test(t) && !/the whole node/.test(t), 'the sync page\'s nodes section holds this computer\'s settings');
 
     // The same admin through `tailscale serve` (or any proxy) is on another device: that device
     // has no Stemma to sync with, and the node's own folders are not shown or reachable there.
@@ -587,16 +592,27 @@ async function main() {
     check(!/log out/.test(await page.text('.topbar')), 'with no store there is nothing to sign in to');
     check(/connect to a node/.test(await page.text()), 'first run asks which node to connect to');
     await page.eval(`(() => { document.getElementById('c-url').value = ${JSON.stringify(aUrl)}; document.getElementById('c-user').value = 'admin'; document.getElementById('c-pass').value = ${JSON.stringify(PASSWORD)}; document.querySelector('.ls-form').requestSubmit(); })()`);
-    await page.waitFor("document.querySelector('.ls-card')", 'scope choices after connecting');
+    await page.waitFor("document.querySelector('.ls-card')", 'this computer\'s settings after connecting');
     t = await page.text();
-    check(/the whole node/.test(t) && /files only/.test(t) && /files and full history/.test(t), 'after connecting, it offers the whole node or some projects, and files only or full history');
-    check(/Field Recordings/.test(t) && /Night Drive/.test(t), 'the node\'s shared projects are listed');
+    check(/files only/.test(t) && /files and full history/.test(t) && /nodes this computer uses/.test(t), 'after connecting, set up shows what this computer keeps and which node it uses');
+    check(!/the whole node/.test(t) && !/bring in selected/.test(t), 'set up no longer asks what to follow or lists projects to bring in');
     await page.shot('local-setup.png');
 
-    // Bring one project in to a new folder.
+    // Bring one project in to a new folder, from its own page.
+    await page.go('#/folders');
+    await page.waitFor("document.querySelector('.ls-nf')", 'the projects not followed yet');
+    t = await page.text();
+    check(/Field Recordings/.test(t) && /Night Drive/.test(t), 'the node\'s shared projects are listed as not following');
+    await page.go('#/folders/setup?project=Field%20Recordings');
+    await page.waitFor("document.querySelector('#bring-dir') && /to come in/.test(document.querySelector('.ls-compare')?.textContent || '')", 'the bring-in page, from an old set up link');
+    t = await page.text();
+    check(/bring Field Recordings into a folder/.test(t) && /an empty or new folder/.test(t), 'bring in is a page about one project, saying what happens to the folder');
+    check(!/Night Drive/.test(t) && await page.eval("!document.querySelector('input[type=radio], .ls-card')"),'the bring-in page asks nothing about other projects or this computer\'s settings');
     const frDir = join(tmp, 'SCOTTY_MUSIC');
-    await page.eval(`(() => { document.querySelector('[id="p-Field Recordings"]').checked = true; document.querySelector('input[aria-label="folder for Field Recordings"]').value = ${JSON.stringify(frDir)}; })()`);
-    await page.click('button', 'bring in selected');
+    await page.eval(`(() => { const i = document.getElementById('bring-dir'); i.value = ${JSON.stringify(frDir)}; i.dispatchEvent(new Event('change')); })()`);
+    await page.waitFor("/to come in/.test(document.querySelector('.ls-compare')?.textContent || '')", 'the comparison for the new folder');
+    await page.shot('local-bring.png');
+    await page.click('button', 'bring in Field Recordings');
     await page.waitFor("document.querySelector('.sync-table') && document.body.innerText.includes('in sync')", 'the followed folder in the overview', 30000);
     const frReal = realpathSync(frDir);
     check(readFileSync(join(frReal, 'notes.md'), 'utf8') === '# field recordings\n', 'bringing a project in downloads its files into the chosen folder');

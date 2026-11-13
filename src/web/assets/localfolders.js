@@ -73,7 +73,7 @@ function copiesRow(f, head) {
 }
 // A project nobody here keeps a copy of: say so, and how to start.
 function notKeptRow(name, head, line) {
-    return h('div', { class: 'copies local-folder-win not-kept' }, h('div', { class: 'copy node-copy' }, h('div', { class: 'muted' }, 'on the node'), head ? h('div', null, h('strong', null, line), ' \u00b7 ', head.message || '(no message)') : h('div', { class: 'muted' }, 'no versions yet')), h('div', { class: 'copy-mid' }, h('a', { class: 'button small', href: `#/folders/setup?project=${enc(name)}` }, 'bring in to a folder\u2026')), h('div', { class: 'copy local-copy muted' }, h('div', null, 'on this computer'), h('div', null, 'not kept here. the files stay on the node.')));
+    return h('div', { class: 'copies local-folder-win not-kept' }, h('div', { class: 'copy node-copy' }, h('div', { class: 'muted' }, 'on the node'), head ? h('div', null, h('strong', null, line), ' \u00b7 ', head.message || '(no message)') : h('div', { class: 'muted' }, 'no versions yet')), h('div', { class: 'copy-mid' }, h('a', { class: 'button small', href: `#/folders/bring?project=${enc(name)}` }, 'bring in to a folder\u2026')), h('div', { class: 'copy local-copy muted' }, h('div', null, 'on this computer'), h('div', null, 'not kept here. the files stay on the node.')));
 }
 /**
  * The rows for a project's header: one per folder here that follows it, or a "not kept here" row if

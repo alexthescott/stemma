@@ -10,7 +10,7 @@ import type { ApiError } from './api.js';
 import type { Kid } from './dom.js';
 import type {
   ApplyDone, ApplyPlan, CompareFile, FolderBrowse, FolderDetail, FolderSummary, Interrupted, LocalActivity, LocalJob, LocalNode,
-  LocalOverview, LocalRemote, NotFollowed, PlanConflict, PlanItem, TransferProgress,
+  LocalOverview, PlanConflict, PlanItem, TransferProgress,
 } from './model.js';
 
 type Side = 'mine' | 'theirs';
@@ -242,7 +242,7 @@ async function overviewView(root: HTMLElement) {
       h('span', { class: 'sync-chip live-count', hidden: true }, h('strong', null, '0'), ' syncing now'))),
     foldersWindow(ov, err, refresh),
     notFollowingWindow(ov),
-    computerWindow(ov),
+    computerWindow(ov, root.classList.contains('hub-section')),
   ].filter(Boolean) as Node[]);
 }
 
@@ -305,18 +305,19 @@ function notFollowingWindow(ov: LocalOverview) {
     h('li', { class: 'ls-nf' },
       h('span', null, h('strong', null, p.project), ' ', h('span', { class: 'sync-state' }, 'not following'), h('br'),
         h('span', { class: 'muted' }, 'nothing is downloaded until you bring it in')),
-      h('a', { class: 'button small', href: `#/folders/setup?project=${enc(p.project)}` }, 'bring in…')));
+      h('a', { class: 'button small', href: `#/folders/bring?project=${enc(p.project)}` }, 'bring in…')));
   return windowBox(`shared with you, not following · ${ov.not_following.length}`, h('ul', { class: 'plain' }, items));
 }
 
-function computerWindow(ov: LocalOverview) {
+// Where this computer's settings live: the sync page's nodes section on a node, the set up page on
+// a computer with no store.
+function computerWindow(ov: LocalOverview, inHub: boolean) {
   const r = ov.remotes[0];
   return windowBox('this computer', h('dl', { class: 'sync-kv' },
     h('dt', null, 'node'), h('dd', null, r.server, r.error ? h('span', { class: 'error' }, ` · ${r.error}`) : null),
     h('dt', null, 'signed in as'), h('dd', null, `${r.user} on ${r.device}`),
-    h('dt', null, 'follows'), h('dd', null, r.scope === 'node' ? 'everything the node shares' : 'only the projects brought in'),
     h('dt', null, 'keeps'), h('dd', null, ov.mode === 'node' ? 'files and full history (own node)' : 'files only (folder sync)'),
-    h('dt', null, 'change'), h('dd', null, h('a', { href: '#/folders/setup' }, 'set up'))));
+    h('dt', null, 'change'), h('dd', null, h('a', { href: inHub ? '#/sync/nodes' : '#/folders/setup' }, inHub ? 'nodes' : 'set up'))));
 }
 
 // ---- one folder -----------------------------------------------------------------------------
@@ -666,32 +667,97 @@ async function planView(root: HTMLElement, dir: string, kind: string | null) {
   await draw();
 }
 
-// ---- set up ---------------------------------------------------------------------------------
+// ---- this computer, and bringing one project in ----------------------------------------------
 
+// The settings of this computer as a whole: which node it is signed in to, whether it keeps
+// history of its own, and which node it tries first. On a node they sit in the sync page's nodes
+// section; on a computer with no store this is the "set up" page. Bringing a project into a folder
+// is not here: that is a page of its own, reached from the project.
 async function setupView(root: HTMLElement, params: URLSearchParams) {
-  const ov = await get<LocalOverview>('/api/local/overview');
+  // Old links asked this page to bring a project in.
+  const project = params.get('project');
+  if (project) { location.replace(`#/folders/bring?project=${enc(project)}`); return; }
   const err = h('p', { class: 'error' });
-  root.append(h('div', { class: 'page-head' }, h('h1', null, 'set up this computer'),
-    h('span', { class: 'muted' }, 'choose a node, what to follow, and where folders live. nothing is sent or brought down until you press a button.')), err);
+  root.append(h('div', { class: 'page-head' }, h('h1', null, 'this computer'),
+    h('span', { class: 'muted' }, 'the node this computer syncs folders with. to put a project in a folder, use “bring in…” beside it.')), err);
+  root.append(...await thisComputerWindows(err));
+}
 
-  if (!ov.remotes.length) { root.append(connectWindow(err)); return; }
+/** Connect (when no node is signed in yet), or what this computer keeps and which node it uses. */
+export async function thisComputerWindows(err: HTMLElement): Promise<Node[]> {
+  const ov = await get<LocalOverview>('/api/local/overview');
+  if (!ov.remotes.length) return [connectWindow(err)];
   const r = ov.remotes[0];
-  root.append(windowBox('connected', h('div', { class: 'ls-row' },
-    h('span', null, h('strong', null, r.server), ' ', h('span', { class: 'muted' }, `signed in as ${r.user}`)),
-    r.error ? h('span', { class: 'error' }, r.error) : null)));
-
   const radio = (name: string, value: string, current: string, title: string, text: string, onchange: (value: string) => void) => h('label', { class: `ls-card${current === value ? ' sel' : ''}` },
     h('input', { type: 'radio', name, value, checked: current === value ? true : null, onchange: () => onchange(value) }),
     h('span', null, h('strong', null, title), h('br'), h('span', { class: 'muted' }, text)));
   const save = async (fn: () => Promise<unknown>) => { try { await fn(); render(); } catch (e) { err.textContent = (e as Error).message; } };
-  root.append(
-    windowBox('what does this computer follow?', h('div', { class: 'ls-cards' },
-      radio('scope', 'node', r.scope, 'the whole node', 'everything the node shares with you is listed. you bring each project in when you want it.', (v) => save(() => post('/api/local/scope', { server: r.server, scope: v }))),
-      radio('scope', 'projects', r.scope, 'only some projects', 'follow the projects you bring in below. the rest stay on the node.', (v) => save(() => post('/api/local/scope', { server: r.server, scope: v }))))),
+  return [
+    windowBox('connected', h('div', { class: 'ls-row' },
+      h('span', null, h('strong', null, r.server), ' ', h('span', { class: 'muted' }, `signed in as ${r.user}`)),
+      r.error ? h('span', { class: 'error' }, r.error) : null)),
     windowBox('this computer keeps', h('div', { class: 'ls-cards' },
       radio('mode', 'folder', ov.mode, 'files only', 'real folders for your daw. history stays on the node. if you diverge, you reconcile here.', (v) => save(() => post('/api/local/mode', { mode: v }))),
-      radio('mode', 'node', ov.mode, 'files and full history', 'this computer runs its own store and can pair with other nodes (set up with stemma init).', (v) => save(() => post('/api/local/mode', { mode: v }))))));
-  root.append(await nodeOrderWindow(err), await bringInWindow(ov, r, params, err));
+      radio('mode', 'node', ov.mode, 'files and full history', 'this computer runs its own store and can pair with other nodes (set up with stemma init).', (v) => save(() => post('/api/local/mode', { mode: v }))))),
+    await nodeOrderWindow(err),
+  ];
+}
+
+// One project into one folder on this computer: pick the folder, see what will happen to it, press
+// bring in. Nothing else is on this page, so it is clear what is being asked.
+async function bringView(root: HTMLElement, project: string) {
+  const err = h('p', { class: 'error' });
+  const ov = await get<LocalOverview>('/api/local/overview');
+  root.append(
+    h('div', { class: 'muted' }, h('a', { href: '#/folders' }, 'sync'), ' / ', h('a', { href: `#/p/${enc(project)}` }, project), ' / bring in'),
+    h('h1', null, `bring ${project} into a folder`),
+    h('p', null, 'keeps the project as ordinary files in a folder on this computer, for your daw. the history stays on the node; when the files change here, you push them as a new version.'),
+    err);
+  if (!ov.remotes.length) { root.append(connectWindow(err)); return; }
+  const r = ov.remotes[0];
+  const followed = ov.folders.find((f) => f.project === project);
+  if (followed) {
+    root.append(windowBox('already here', h('p', null, `${project} is already in `, h('span', { class: 'ls-path' }, followed.dir), '. ',
+      h('a', { href: `#/folders/folder?dir=${enc(followed.dir)}` }, 'open that folder'))));
+    return;
+  }
+  const p = ov.not_following.find((x) => x.project === project);
+  if (!p) {
+    root.append(windowBox('not found', h('p', { class: 'muted' }, `the node at ${r.server} doesn’t share a project called “${project}” with ${r.user}.`)));
+    return;
+  }
+  const dir: HTMLInputElement = h('input', { type: 'text', id: 'bring-dir', value: p.suggested_dir, autocomplete: 'off', onchange: () => panel.run() });
+  const panel = comparePanel(r.server, p.project, dir);
+  const note = h('div', { class: 'muted', role: 'status' });
+  const go: HTMLButtonElement = h('button', { class: 'button primary', type: 'button', onclick: () => act(go, err, async () => {
+    const choices = panel.settled();
+    if (choices === null) { err.textContent = 'choose what to keep for each file that differs first'; return; }
+    note.className = 'muted';
+    note.textContent = 'starting…';
+    try {
+      const { job } = await post<{ job: string }>('/api/local/follow/start', { server: r.server, project: p.project, dir: dir.value.trim(), choices });
+      await watchJob(job, note);
+    } catch (e) {
+      const resumeDir = (e as { resumeDir?: string | null }).resumeDir;
+      note.replaceChildren((e as Error).message, ...(resumeDir ? [' ', h('a', { href: `#/folders/folder?dir=${enc(resumeDir)}` }, 'what arrived is kept: resume…')] : []));
+      note.className = 'error';
+      return;
+    }
+    location.hash = '#/folders';
+  }) }, `bring in ${p.project}`);
+  root.append(
+    windowBox('1 · which folder', [
+      h('label', { for: 'bring-dir' }, 'folder on this computer'),
+      h('div', { class: 'ls-row' }, dir,
+        h('button', { class: 'button small', type: 'button', onclick: () => pickFolder(dir.value, (chosen) => { dir.value = chosen; panel.run(); }) }, 'choose…')),
+      h('ul', { class: 'muted ls-explain' },
+        h('li', null, 'an empty or new folder: the project’s files are downloaded into it.'),
+        h('li', null, 'a folder that already has the files: they are compared first, and matching files are not downloaded again.'),
+        h('li', null, 'a file that differs: you choose which to keep, below. nothing is overwritten without a choice.'),
+        h('li', null, 'a file only in your folder: it stays, ready to push as a new version.'))]),
+    windowBox('2 · what will happen', panel.el),
+    windowBox('3 · bring it in', [h('div', { class: 'ls-row' }, go, h('a', { class: 'button', href: '#/folders' }, 'cancel')), note]));
+  await panel.run();
 }
 
 function connectWindow(err: HTMLElement) {
@@ -898,62 +964,6 @@ async function nodeOrderWindow(err: HTMLElement) {
     : h('p', { class: 'muted' }, 'no node is signed in yet. connect one above.'));
 }
 
-async function bringInWindow(ov: LocalOverview, r: LocalRemote, params: URLSearchParams, err: HTMLElement) {
-  const list = ov.not_following;
-  if (!list.length) return windowBox('projects on the node', h('p', { class: 'muted' }, 'nothing else is shared with you.'));
-  const inputs = new Map<string, HTMLInputElement>();
-  const boxes = new Map<string, HTMLInputElement>();
-  const status = new Map<string, HTMLElement>();
-  const panels = new Map<string, ComparePanel>();
-  const rows = list.map((p) => {
-    const box = h('input', { type: 'checkbox', id: `p-${p.project}`, 'aria-label': `bring in ${p.project}`, checked: params.get('project') === p.project ? true : null });
-    const dir: HTMLInputElement = h('input', { type: 'text', value: p.suggested_dir, 'aria-label': `folder for ${p.project}`, onchange: () => panel.run() });
-    const note = h('span', { class: 'muted' });
-    const panel = comparePanel(r.server, p.project, dir);
-    inputs.set(p.project, dir); boxes.set(p.project, box); status.set(p.project, note); panels.set(p.project, panel);
-    return h('tr', null,
-      h('td', null, box),
-      h('td', null, h('label', { for: `p-${p.project}` }, h('strong', null, p.project))),
-      h('td', null, dir,
-        h('div', null, h('button', { class: 'button small', type: 'button', onclick: () => pickFolder(dir.value, (chosen) => { dir.value = chosen; panel.run(); }) }, 'choose…'), ' ',
-          h('button', { class: 'button small', type: 'button', onclick: () => panel.run() }, 'compare'))),
-      h('td', null, note),
-      h('td', null, h('div', null, panel.el)));
-  });
-  // Projects are brought in with the table showing each; a project with no folder check yet is compared on open.
-  list.forEach((p) => panels.get(p.project)!.run());
-  const go: HTMLButtonElement = h('button', { class: 'button primary', type: 'button', onclick: () => act(go, err, async () => {
-    const picked = list.filter((p) => boxes.get(p.project)!.checked);
-    if (!picked.length) { err.textContent = 'tick a project first'; return; }
-    const plans = picked.map((p) => ({ p, choices: panels.get(p.project)!.settled() }));
-    const unsettled = plans.find((x) => x.choices === null);
-    if (unsettled) { err.textContent = `choose what to keep for each differing file in ${unsettled.p.project}`; return; }
-    let failed = false;
-    for (const { p, choices } of plans) {
-      const note = status.get(p.project)!;
-      note.className = 'muted';
-      note.textContent = 'starting…';
-      try {
-        const { job } = await post<{ job: string }>('/api/local/follow/start', { server: r.server, project: p.project, dir: inputs.get(p.project)!.value.trim(), choices });
-        await watchJob(job, note);
-        note.textContent = 'done';
-      } catch (e) {
-        failed = true;
-        const resumeDir = (e as { resumeDir?: string | null }).resumeDir;
-        note.replaceChildren((e as Error).message, ...(resumeDir ? [' ', h('a', { href: `#/folders/folder?dir=${enc(resumeDir)}` }, 'what arrived is kept: resume…')] : []));
-        note.className = 'error';
-      }
-    }
-    if (!failed) location.hash = '#/folders';
-  }) }, 'bring in selected');
-  return windowBox(`projects on the node · ${list.length}`, [
-    h('p', { class: 'muted' }, 'an empty folder downloads the project. a folder with files is compared first: files that differ need a choice, and files only in this folder stay here, ready to push.'),
-    h('div', { class: 'sync-table-wrap' }, h('table', { class: 'sync-table' },
-      h('thead', null, h('tr', null, ['', 'project', 'local folder', '', 'comparison'].map((t) => h('th', null, t)))),
-      h('tbody', null, rows))),
-    h('div', { class: 'ls-row' }, go)]);
-}
-
 // ---- entry ----------------------------------------------------------------------------------
 
 // Draws the folders page for `#/folders/<sub>?<params>` into `root`. `again` redraws the same
@@ -962,6 +972,7 @@ export async function foldersView(root: HTMLElement, sub: string, params: Record
   render = again;
   const q = new URLSearchParams(params);
   if (sub === 'setup') await setupView(root, q);
+  else if (sub === 'bring') await bringView(root, q.get('project') || '');
   else if (sub === 'folder') await folderView(root, q.get('dir') || '');
   else if (sub === 'plan') await planView(root, q.get('dir') || '', q.get('kind'));
   else await overviewView(root);

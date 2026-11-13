@@ -9,7 +9,7 @@
 import { h, windowBox } from './dom.js';
 import { get } from './api.js';
 import { syncView } from './sync.js';
-import { foldersView } from './folders.js';
+import { foldersView, thisComputerWindows } from './folders.js';
 import { nodesView } from './nodes.js';
 import { instance, localFolders } from './instance.js';
 const enc = encodeURIComponent;
@@ -51,7 +51,9 @@ export async function syncHubView(root, tab, me, again) {
     const projects = section('projects');
     const nodes = h('details', { class: 'hub-section hub-nodes', id: 'hub-nodes', open: tab === 'nodes' });
     const nodesBody = h('div', { class: 'hub-section' });
-    nodes.append(h('summary', { class: 'button' }, 'nodes · other Stemma nodes you exchange versions with'), nodesBody);
+    nodes.append(h('summary', { class: 'button' }, admin
+        ? 'nodes · this computer\u2019s connection, and other Stemma nodes you exchange versions with'
+        : 'nodes · the node this computer syncs folders with'), nodesBody);
     const jump = (id, label) => h('a', {
         class: 'tab', href: `#/sync/${id === 'projects' ? '' : id}`,
         onclick: (e) => {
@@ -62,7 +64,7 @@ export async function syncHubView(root, tab, me, again) {
             history.replaceState(null, '', `#/sync/${id === 'projects' ? '' : id}`);
         },
     }, label);
-    root.replaceChildren(h('div', { class: 'page-head' }, h('h1', null, 'sync'), h('span', { class: 'muted' }, 'what is out of step, and what moves when · nothing syncs by itself')), h('nav', { class: 'tabs', 'aria-label': 'Jump to' }, ...(mine ? [jump('folders', 'folders')] : []), jump('projects', 'projects'), ...(admin ? [jump('nodes', 'nodes')] : [])), needs, ...(mine ? [folders] : []), projects, ...(admin ? [nodes] : []));
+    root.replaceChildren(h('div', { class: 'page-head' }, h('h1', null, 'sync'), h('span', { class: 'muted' }, 'what is out of step, and what moves when · nothing syncs by itself')), h('nav', { class: 'tabs', 'aria-label': 'Jump to' }, ...(mine ? [jump('folders', 'folders')] : []), jump('projects', 'projects'), ...(admin || mine ? [jump('nodes', 'nodes')] : [])), needs, ...(mine ? [folders] : []), projects, ...(admin || mine ? [nodes] : []));
     const jobs = [syncView(projects, me)];
     if (mine) {
         jobs.push(foldersView(folders, '', {}, again));
@@ -72,12 +74,25 @@ export async function syncHubView(root, tab, me, again) {
                 needs.append(w);
         }, () => { }));
     }
-    if (admin) {
+    if (admin || mine) {
+        // This computer's own settings first (which node its folders use, whether it keeps history),
+        // then, for an admin, the node's pairings with other nodes.
         let loaded = false;
-        const loadNodes = () => { if (!loaded && nodes.open) {
+        const loadNodes = () => {
+            if (loaded || !nodes.open)
+                return;
             loaded = true;
-            nodesView(nodesBody).catch((e) => nodesBody.append(h('p', { class: 'error' }, String(e))));
-        } };
+            const failed = (e) => nodesBody.append(h('p', { class: 'error' }, String(e)));
+            const mineBox = h('div', { class: 'hub-this-computer' });
+            const peersBox = h('div');
+            const err = h('p', { class: 'error' });
+            nodesBody.append(mineBox, peersBox);
+            if (mine) {
+                thisComputerWindows(err).then((ws) => mineBox.append(h('div', { class: 'page-head' }, h('h1', null, 'this computer'), h('span', { class: 'muted' }, 'the node this computer’s folders sync with, and what it keeps')), err, ...ws)).catch(failed);
+            }
+            if (admin)
+                nodesView(peersBox).catch(failed);
+        };
         nodes.addEventListener('toggle', loadNodes);
         loadNodes();
     }
