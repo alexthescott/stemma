@@ -205,8 +205,32 @@ ingress:
   - service: http_status:404
 ```
 
-Then `sudo cloudflared service install` to start it at boot (a launchd job on macOS, a service on
-Windows and Linux).
+Then install it as a service (Windows and Linux: `cloudflared service install` as administrator/root).
+
+On macOS, run `cloudflared service install` **without** `sudo`. That makes a login launch agent that
+reads `~/.cloudflared/config.yml` and starts with the `app.stemma.*` agents. With `sudo` you get a
+boot-time daemon, which reads `/etc/cloudflared/` instead. The agent it writes runs bare `cloudflared`,
+which exits without starting the tunnel (its log says to "use `cloudflared tunnel run`"). Add the
+two arguments and reload it:
+
+```sh
+P=~/Library/LaunchAgents/com.cloudflare.cloudflared.plist
+plutil -insert ProgramArguments.1 -string tunnel "$P"
+plutil -insert ProgramArguments.2 -string run "$P"
+launchctl bootout gui/$(id -u)/com.cloudflare.cloudflared; launchctl bootstrap gui/$(id -u) "$P"
+grep -c "Registered tunnel connection" ~/Library/Logs/com.cloudflare.cloudflared.err.log   # > 0
+```
+
+Running `cloudflared service install` again rewrites the plist, so repeat this afterwards.
+
+* Moving from Tailscale Funnel to the tunnel: `tailscale funnel off` also removes the `tailscale serve`
+  setup. Run `tailscale serve --bg 9000` afterwards if the tailnet address should keep working, and
+  keep it in `public_urls` (or `passkey_origins`) so Stemma answers it.
+* Only set `client_ip_header = "cf-connecting-ip"` once Funnel is off. Funnel also connects from this
+  computer, so through it anyone could send that header and dodge the login limit.
+* Right after `cloudflared tunnel route dns`, the node's own Mac may still have "no such name"
+  cached and fail to reach the address while other machines can. Wait, or flush:
+  `sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder`.
 
 * Leave Cloudflare's caching at its default. Stemma marks account data `no-store`, and file
   addresses carry no extension Cloudflare would cache. Don't add a "Cache Everything" rule.
