@@ -13,6 +13,7 @@ import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, rmSync
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createServer } from 'node:net';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = process.env.STEMMA_BIN || join(root, 'target/debug/stemma');
@@ -112,7 +113,18 @@ class Page {
   }
 }
 
+/** Throws if something already listens on `port`: a node left over from an earlier run would
+ *  answer in place of this run's, and its old data makes checks fail for no reason. */
+function portFree(port) {
+  return new Promise((ok, fail) => {
+    const srv = createServer();
+    srv.once('error', () => fail(new Error(`port ${port} is in use (a node left from an earlier run? see \`lsof -nP -iTCP:${port} -sTCP:LISTEN\`)`)));
+    srv.listen(port, '127.0.0.1', () => srv.close(() => ok()));
+  });
+}
+
 async function main() {
+  for (const port of [A_PORT, B_PORT, LOCAL_PORT, CDP_PORT]) await portFree(port);
   console.log('Setting up two throwaway nodes\u2026');
   const A = join(tmp, 'mini'), B = join(tmp, 'laptop');
   mkdirSync(join(tmp, 'client'), { recursive: true });
