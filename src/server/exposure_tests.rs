@@ -536,3 +536,53 @@ async fn the_client_ip_header_is_ignored_from_other_machines() {
         assert!(n < 50, "a forged header dodged the limiter");
     }
 }
+
+#[tokio::test]
+async fn an_invite_points_at_the_address_that_reaches_the_most_people() {
+    // Configured tailnet first: the public address still comes first, and an admin at localhost
+    // is never handed a localhost link to send to someone else.
+    let e = public_env(|c| {
+        c.public_urls = vec![
+            "https://mini.tail1234.ts.net".to_owned(),
+            "https://node.sndbyte.link".to_owned(),
+        ];
+    });
+    let (cookie, csrf) = e.admin().await;
+    for (uri, body) in [
+        ("/api/users", json!({ "name": "sam" })),
+        ("/api/users/sam/invite", json!({})),
+    ] {
+        let r = send(
+            &e.app,
+            Method::POST,
+            uri,
+            Req {
+                cookie: Some(&cookie),
+                csrf: Some(&csrf),
+                json: Some(body),
+                host: Some("localhost:9000"),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(
+            r.status,
+            StatusCode::OK,
+            "{uri}: {}",
+            String::from_utf8_lossy(&r.body)
+        );
+        let addrs = r.json()["addresses"].clone();
+        assert_eq!(
+            addrs[0],
+            json!({ "url": "https://node.sndbyte.link", "reach": "internet" }),
+            "{uri}"
+        );
+        assert_eq!(
+            addrs[1],
+            json!({ "url": "https://mini.tail1234.ts.net", "reach": "tailnet" }),
+            "{uri}"
+        );
+        let last = addrs.as_array().unwrap().last().unwrap().clone();
+        assert_eq!(last["reach"], "this-computer", "{uri}");
+    }
+}

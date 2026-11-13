@@ -64,6 +64,8 @@ pub(super) struct Inner {
     pub(super) node: crate::identity::NodeKey,
     pub(super) node_name: String,
     pub(super) data_root: std::path::PathBuf,
+    /// The configured public addresses, for links handed to other people (invites).
+    pub(super) public_urls: Vec<String>,
     /// Background "sync now" runs by project name (see `peer_sync`).
     pub(super) peer_sync: Mutex<std::collections::HashMap<String, peer::SyncRun>>,
     /// Chunk ids of the few snapshots peers are currently pulling (see `peer::object`).
@@ -233,6 +235,7 @@ impl AppState {
                 .map_err(|e| RepoError::Invalid(e.to_string()))?,
             node_name: crate::client::default_device_name(),
             data_root: dd.root().to_owned(),
+            public_urls: dd.config.public_urls.clone(),
             peer_sync: Mutex::new(std::collections::HashMap::new()),
             peer_chunks: Mutex::new(BoundedCache::new(super::peer::PEER_CHUNKS_CACHED)),
             push_received: peer::ReceivedSets::default(),

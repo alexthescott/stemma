@@ -132,13 +132,15 @@ block saving until you rename them. Zips may be deflate-compressed; entries that
 ## Inviting a friend (accounts and sharing)
 
 ```sh
-stemma user add sam --base-url http://my-mac-mini:8080   # prints a one-time invite link (valid 7 days)
+stemma user add sam                                      # prints a one-time invite link (valid 7 days)
 stemma project share album sam --access editor           # viewer | editor | owner
 stemma project members album
 ```
 
 Or do both in the browser: **People** (admins) to invite, **Share** on a project (owners) to grant access.
-The invite link lets them choose their own password; the same mechanism resets a forgotten one
+The link uses the address that reaches the most people: a public address from `public_urls`, then
+your tailnet, then the wifi (only if `serve` listens beyond this computer). The browser dialog offers
+the others too; `--base-url` picks one by hand. The invite link lets them choose their own password; the same mechanism resets a forgotten one
 (`stemma user invite sam`, or **Reset password link**).
 
 * **Projects are private to their members.** Everyone, admins included, sees only the projects they own or that were shared

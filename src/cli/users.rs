@@ -22,13 +22,40 @@ fn read_new_password(from_stdin: bool, who: &str) -> Result<String, Box<dyn Erro
     Ok(password)
 }
 
-fn print_invite(name: &str, token: &str, base_url: &str) {
+/// Prints the invite link at `base_url`, or else at the address that reaches the most people.
+fn print_invite(dd: &DataDir, name: &str, token: &str, base_url: Option<&str>) {
+    use crate::net::reach::{self, Reach};
+    let chosen = match base_url {
+        Some(u) => Some((u.trim_end_matches('/').to_owned(), None)),
+        None => {
+            let bind = DataDir::serving_addr(dd.root());
+            let lan = bind
+                .filter(|b| b.ip().is_unspecified())
+                .and_then(|_| reach::lan_ip());
+            reach::addresses(&dd.config.public_urls, bind, lan)
+                .into_iter()
+                .next()
+                .map(|a| (a.url, Some(a.reach)))
+        }
+    };
+    let (url, reach) = chosen.unwrap_or_else(|| {
+        (
+            "http://localhost:8080".to_owned(),
+            Some(Reach::ThisComputer),
+        )
+    });
     println!("Send {name} this link (single use, valid 7 days):");
-    println!("  {}/#/invite/{token}", base_url.trim_end_matches('/'));
+    println!("  {url}/#/invite/{token}");
     println!("They choose their own password; you never see it.");
+    if reach == Some(Reach::ThisComputer) {
+        println!(
+            "Note: this address only works on this computer. Add the address others reach this \
+             node at to `public_urls` in config.toml, or pass --base-url."
+        );
+    }
 }
 
-pub(super) fn user_command(repo: &mut Repo, command: UserCommand) -> CliResult {
+pub(super) fn user_command(dd: &DataDir, repo: &mut Repo, command: UserCommand) -> CliResult {
     use crate::repo::Role;
     use crate::server::accounts::{new_invite, INVITE_TTL_SECS};
     match command {
@@ -42,12 +69,12 @@ pub(super) fn user_command(repo: &mut Repo, command: UserCommand) -> CliResult {
             repo.add_pending_user(&name, role)?;
             repo.create_invite(&name, &hash, repo.now() + INVITE_TTL_SECS)?;
             println!("Created {} {name:?}.", role.as_str());
-            print_invite(&name, &token, &base_url);
+            print_invite(dd, &name, &token, base_url.as_deref());
         }
         UserCommand::Invite { name, base_url } => {
             let (token, hash) = new_invite();
             repo.create_invite(&name, &hash, repo.now() + INVITE_TTL_SECS)?;
-            print_invite(&name, &token, &base_url);
+            print_invite(dd, &name, &token, base_url.as_deref());
         }
         UserCommand::List => {
             for u in repo.list_users()? {

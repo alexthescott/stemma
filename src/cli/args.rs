@@ -462,8 +462,6 @@ pub(super) enum ServiceCommand {
     },
 }
 
-const DEFAULT_BASE_URL: &str = "http://127.0.0.1:8080";
-
 #[derive(Subcommand)]
 pub(super) enum UserCommand {
     /// Create an account and print a one-time invite link (valid 7 days).
@@ -472,15 +470,17 @@ pub(super) enum UserCommand {
         /// Give the account admin rights (sees every project, manages users).
         #[arg(long)]
         admin: bool,
-        /// Address people use to reach this server; only used to print the link.
-        #[arg(long, default_value = DEFAULT_BASE_URL)]
-        base_url: String,
+        /// Address people use to reach this server; only used to print the link. Default: the
+        /// one that reaches the most people (a public address, then the tailnet, then the wifi).
+        #[arg(long)]
+        base_url: Option<String>,
     },
     /// Print a fresh invite link for an existing account (also resets a forgotten password).
     Invite {
         name: String,
-        #[arg(long, default_value = DEFAULT_BASE_URL)]
-        base_url: String,
+        /// As for `add`.
+        #[arg(long)]
+        base_url: Option<String>,
     },
     List,
     /// Set a password directly.

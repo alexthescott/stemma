@@ -50,8 +50,8 @@ pub(super) fn store_command(command: Command, root: &Path) -> CliResult {
             password_stdin,
         } => init(root, &admin_name, password_stdin),
         Command::User { command } => {
-            let (_dd, mut repo) = open_repo(root)?;
-            user_command(&mut repo, command)
+            let (dd, mut repo) = open_repo(root)?;
+            user_command(&dd, &mut repo, command)
         }
         Command::Node { command } => {
             let dd = DataDir::open(root)?;

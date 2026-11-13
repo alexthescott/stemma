@@ -210,6 +210,30 @@ async function main() {
   await page.waitFor("document.querySelector('.user-who .avatar')", 'the people page shows avatars');
   check(await page.eval("[...document.querySelectorAll('.user-who .avatar')].length >= 1 && !!document.querySelector('.user-who .avatar img')"), 'the people page shows each person\'s picture, or initials');
 
+  // ---------- invite links point where the invited person can reach ----------
+  // This node has no public address: the link is this computer's, and the dialog says so.
+  const inviteLink = async (name) => {
+    await page.click('button', 'invite someone');
+    await page.eval(`(() => { const d = document.querySelector('dialog[open]'); d.querySelector('input').value = ${JSON.stringify(name)}; d.querySelector('form').requestSubmit(); })()`);
+    await page.waitFor("document.querySelector('dialog[open] .link-box input')?.value", 'the invite link');
+    const r = await page.eval("({ link: document.querySelector('dialog[open] .link-box input').value, who: document.querySelector('dialog[open] .invite-reach').textContent, choices: [...document.querySelectorAll('dialog[open] .invite-addresses button')].map((b) => b.textContent) })");
+    await page.eval("document.querySelector('dialog[open]').close()");
+    return r;
+  };
+  const local = await inviteLink('ui-invite-a');
+  check(local.link.startsWith(`http://localhost:${A_PORT}/#/invite/`) && /only works on this computer/.test(local.who), 'with no public address the invite link is this computer\'s, and says it only works here');
+  // With public addresses (the server ranks them; this stands in for its answer), the widest one
+  // is the link, never the localhost the admin happens to be at, and the others are a tap away.
+  await page.eval(`(() => { const real = window.fetch; window.__realFetch = real;
+    window.fetch = async (u, o) => { const r = await real(u, o); if (!(o && o.method === 'POST' && String(u).endsWith('/api/users'))) return r;
+      const j = await r.json(); j.addresses = [{ url: 'https://node.example.com', reach: 'internet' }, { url: 'https://mini.tail1234.ts.net', reach: 'tailnet' }, { url: 'http://localhost:${A_PORT}', reach: 'this-computer' }];
+      return new Response(JSON.stringify(j), { status: r.status, headers: r.headers }); }; })()`);
+  const pub = await inviteLink('ui-invite-b');
+  await page.eval('window.fetch = window.__realFetch');
+  check(pub.link.startsWith('https://node.example.com/#/invite/') && /anyone on the internet/.test(pub.who), 'the invite link uses the address that reaches the most people');
+  check(JSON.stringify(pub.choices) === JSON.stringify(['anyone', 'tailscale', 'this computer']), 'the node\'s other addresses are offered by who they reach');
+  await page.eval(`${mod('api.js')}.then(async (m) => { await m.del(m.accountUrls.user('ui-invite-a')); await m.del(m.accountUrls.user('ui-invite-b')); })`);
+
   // ---------- cover art follows the player from track to track ----------
   // Art and tags arrive separately and in either order; the later one must not wipe the earlier,
   // and art arriving after a track starts must reach the dock without waiting for a play/pause.

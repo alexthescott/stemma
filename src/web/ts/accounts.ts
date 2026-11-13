@@ -2,7 +2,7 @@
 import { h, clear, fmtDate } from './dom.js';
 import { get, post, del, acceptInvite, accountUrls, ApiError } from './api.js';
 import { passkeysSupported, registerPasskey, PasskeyCancelled } from './webauthn.js';
-import type { AccountRow, DeviceToken, PasskeyRow, SignedIn } from './model.js';
+import type { AccountRow, DeviceToken, Invite, NodeAddress, PasskeyRow, Reach, SignedIn } from './model.js';
 import { avatar } from './avatar.js';
 
 const message = (err: unknown) => (err instanceof ApiError ? err.message : 'something went wrong');
@@ -39,21 +39,41 @@ export async function inviteView(root: HTMLElement, token: string, onDone: (sess
       h('button', { class: 'button primary', type: 'submit' }, 'create account'))));
 }
 
-function linkBox(token: string) {
-  const url = `${location.origin}/#/invite/${token}`;
-  const input = h('input', { type: 'text', readonly: true, value: url, 'aria-label': 'Invite link' });
+const REACH_LABEL: Record<Reach, string> = { internet: 'anyone', tailnet: 'tailscale', lan: 'this wifi', 'this-computer': 'this computer' };
+const REACH_WHO: Record<Reach, string> = {
+  internet: 'works for anyone on the internet.',
+  tailnet: 'works for devices on your tailscale network.',
+  lan: 'works for devices on the same wifi as this computer.',
+  'this-computer': 'only works on this computer. to invite someone elsewhere, add the address they reach this node at to public_urls in config.toml.',
+};
+
+/** The invite link at the address that reaches the most people, with the node's other addresses
+ *  a tap away. The page's own address is only a fallback: `localhost` here is nobody else's. */
+function linkBox(token: string, addresses: NodeAddress[]) {
+  const options: NodeAddress[] = addresses.length ? addresses : [{ url: location.origin, reach: 'this-computer' }];
+  const input = h('input', { type: 'text', readonly: true, 'aria-label': 'Invite link' });
+  const who = h('p', { class: 'muted invite-reach' });
   const copy = h('button', { type: 'button', class: 'button small', onclick: async () => {
-    try { await navigator.clipboard.writeText(url); copy.textContent = 'copied'; }
+    try { await navigator.clipboard.writeText(input.value); copy.textContent = 'copied'; }
     catch { input.select(); copy.textContent = 'press Ctrl/Cmd+C'; }
   } }, 'Copy');
-  return h('div', { class: 'link-box' }, input, copy);
+  const pick = options.length > 1 ? h('div', { class: 'row invite-addresses', role: 'group', 'aria-label': 'Who the link is for' }) : null;
+  const choose = (i: number) => {
+    input.value = `${options[i].url}/#/invite/${token}`;
+    who.textContent = REACH_WHO[options[i].reach];
+    copy.textContent = 'Copy';
+    pick?.querySelectorAll('button').forEach((b, j) => b.setAttribute('aria-pressed', String(i === j)));
+  };
+  pick?.append(...options.map((a, i) => h('button', { type: 'button', class: 'button small', title: a.url, onclick: () => choose(i) }, REACH_LABEL[a.reach])));
+  choose(0);
+  return h('div', { class: 'stack' }, h('div', { class: 'link-box' }, input, copy), who, pick);
 }
 
-function showInvite(name: string, token: string) {
+function showInvite({ user, token, addresses }: Invite) {
   const dialog: HTMLDialogElement = h('dialog', { class: 'wide' }, h('div', { class: 'stack' },
-    h('h2', null, `Invite link for ${name}`),
+    h('h2', null, `Invite link for ${user}`),
     h('p', { class: 'muted' }, 'send this to them privately. it works once and expires in 7 days. they choose their own password.'),
-    linkBox(token),
+    linkBox(token, addresses || []),
     h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);
@@ -75,7 +95,7 @@ export async function usersView(root: HTMLElement, me: string, rerender: () => v
         h('div', { class: 'muted' }, `added ${fmtDate(u.created_at)}`))),
       h('div', { class: 'row' },
         h('button', { class: 'button small', onclick: async () => {
-          try { const r = await post(accountUrls.invite(u.name)); showInvite(u.name, r.token); }
+          try { showInvite(await post<Invite>(accountUrls.invite(u.name))); }
           catch (err) { alert(message(err)); }
         } }, u.pending ? 'New invite link' : 'Reset password link'),
         !self && h('button', { class: 'button small', onclick: async () => {
@@ -101,9 +121,9 @@ function addDialog(rerender: () => void) {
   const dialog: HTMLDialogElement = h('dialog', null, h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
     e.preventDefault();
     try {
-      const r = await post(accountUrls.users, { name: name.value.trim(), role: role.value });
+      const r = await post<Invite>(accountUrls.users, { name: name.value.trim(), role: role.value });
       dialog.close();
-      showInvite(r.user, r.token);
+      showInvite(r);
       rerender();
     } catch (err) { error.textContent = message(err); }
   } },

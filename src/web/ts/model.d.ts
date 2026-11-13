@@ -124,6 +124,11 @@ export interface MergeChange { path: string; kind: 'added' | 'modified' | 'delet
 export interface MergePreview { state: string; auto: MergeChange[]; conflicts: MergeConflict[]; base?: string | null; ours?: string | null; theirs?: string }
 export interface MergeResult { snapshot: string; fast_forward: boolean; previous?: string | null }
 
+/** Who can open an address: anyone, the tailnet, the wifi, or only this computer. */
+export type Reach = 'internet' | 'tailnet' | 'lan' | 'this-computer';
+export interface NodeAddress { url: string; reach: Reach }
+/** A new invite link. `addresses`: where the node can be opened, widest reach first. */
+export interface Invite { user: string; token: string; expires_at: number; addresses?: NodeAddress[] }
 export interface ProjectMember { user: string; access: Access; pending?: boolean; creator?: boolean }
 
 export interface PurgePlan {

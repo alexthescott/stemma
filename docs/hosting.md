@@ -145,8 +145,9 @@ tailscale funnel --bg 8080           # replaces `tailscale serve`; `tailscale fu
 * To test Funnel, use a device that's off your tailnet (a phone on cellular with Tailscale off).
   Requests from the serving machine itself to its own Funnel address fail.
 * Friends: share the host machine with them from the admin console (**Machines** > the host > **Share**).
-  Then create their account with the tailnet URL as the base:
-  `stemma user add sam --base-url https://mac-mini.tail1234.ts.net`.
+  Then create their account. With the tailnet URL in `public_urls` the invite link uses it (a
+  public address, if you have one, comes first; the dialog in **People** offers both). Or give it
+  by hand: `stemma user add sam --base-url https://mac-mini.tail1234.ts.net`.
 
 ## 2b. A public address from home: Cloudflare Tunnel, or Caddy and a forwarded port
 
