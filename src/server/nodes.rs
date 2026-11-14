@@ -319,6 +319,131 @@ fn arg_ok(s: &str) -> bool {
     !s.is_empty() && !s.starts_with('-') && !s.contains('\0') && s.len() <= 200
 }
 
+/// The command a job runs, after `stemma --data-dir <store>`. Every name is checked here, before
+/// it can reach the command line.
+fn job_args(
+    action: &str,
+    peer: &str,
+    project: Option<&str>,
+    lines: &[String],
+) -> Result<Vec<String>, ApiError> {
+    if project.is_some_and(|p| !arg_ok(p)) {
+        return Err(ApiError::bad_request("unusable project name"));
+    }
+    if lines.iter().any(|l| !arg_ok(l)) {
+        return Err(ApiError::bad_request("unusable line name"));
+    }
+    let mut args: Vec<String> = vec!["peer".into()];
+    match action {
+        "check" | "fetch" => {
+            args.push(if action == "check" { "check" } else { "pull" }.into());
+            args.push(peer.into());
+            args.extend(project.map(String::from));
+        }
+        "push" | "push-preview" => {
+            let project =
+                project.ok_or_else(|| ApiError::bad_request("choose the project to push"))?;
+            args.extend(["push".into(), peer.into(), project.into()]);
+            for l in lines {
+                args.push("--line".into());
+                args.push(l.clone());
+            }
+            if action == "push-preview" {
+                args.push("--dry-run".into());
+            }
+        }
+        _ => return Err(ApiError::bad_request("unknown action")),
+    }
+    args.push("--json".into());
+    if !arg_ok(peer) {
+        return Err(ApiError::bad_request("unusable node name"));
+    }
+    Ok(args)
+}
+
+/// Records a new running job and makes room for it by dropping the oldest finished ones. One
+/// transfer with a node at a time.
+fn register_job(state: &AppState, peer: &str, action: &str) -> ApiResult<String> {
+    let id = super::session::generate_token()[..16].to_owned();
+    let mut jobs = state.0.jobs.lock().unwrap_or_else(|e| e.into_inner());
+    if jobs
+        .values()
+        .any(|j| j.peer == peer && j.state == "running")
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            format!("another transfer with {peer} is still running"),
+        ));
+    }
+    if jobs.len() >= KEEP_JOBS {
+        let mut done: Vec<_> = jobs
+            .iter()
+            .filter(|(_, j)| j.state != "running")
+            .map(|(k, j)| (j.finished.unwrap_or(0), k.clone()))
+            .collect();
+        done.sort();
+        for (_, k) in done.into_iter().take(KEEP_JOBS / 2) {
+            jobs.remove(&k);
+        }
+    }
+    jobs.insert(
+        id.clone(),
+        Job {
+            peer: peer.to_owned(),
+            action: action.to_owned(),
+            state: "running",
+            started: now(),
+            ..Default::default()
+        },
+    );
+    Ok(id)
+}
+
+/// What a finished job printed: its result is the last line that is JSON.
+fn last_json_line(stdout: &str) -> Option<Value> {
+    stdout
+        .lines()
+        .rev()
+        .find_map(|l| serde_json::from_str::<Value>(l.trim()).ok())
+}
+
+/// Runs this binary as a separate process (so a slow transfer never stalls the web server) and
+/// returns its result, or why it failed.
+fn run_job_process(root: &std::path::Path, args: &[String]) -> (Option<Value>, Option<String>) {
+    let out = std::env::current_exe().and_then(|exe| {
+        std::process::Command::new(exe)
+            .arg("--data-dir")
+            .arg(root)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .output()
+    });
+    match out {
+        Ok(o) if o.status.success() => match last_json_line(&String::from_utf8_lossy(&o.stdout)) {
+            Some(v) => (Some(v), None),
+            None => (
+                None,
+                Some("the transfer finished but gave no result".to_owned()),
+            ),
+        },
+        Ok(o) => {
+            let full = String::from_utf8_lossy(&o.stderr).trim().to_owned();
+            (None, Some(job_failure_reason(&full)))
+        }
+        Err(e) => (None, Some(e.to_string())),
+    }
+}
+
+fn finish_job(state: &AppState, id: &str, result: Option<Value>, error: Option<String>) {
+    let mut jobs = state.0.jobs.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(j) = jobs.get_mut(id) {
+        j.state = if error.is_some() { "failed" } else { "done" };
+        j.result = result;
+        j.error = error;
+        j.finished = Some(now());
+    }
+}
+
 /// `POST /api/nodes/{peer}/jobs`: starts one explicit action and returns its id at once.
 pub async fn start_job(
     State(state): State<AppState>,
@@ -327,137 +452,27 @@ pub async fn start_job(
     Json(body): Json<JobBody>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     require_admin_browser(&s)?;
-    let mut args: Vec<String> = vec!["peer".into()];
-    let project = body.project.clone().filter(|p| !p.is_empty());
-    if let Some(p) = &project {
-        if !arg_ok(p) {
-            return Err(ApiError::bad_request("unusable project name"));
-        }
-    }
-    if body.lines.iter().any(|l| !arg_ok(l)) {
-        return Err(ApiError::bad_request("unusable line name"));
-    }
-    match body.action.as_str() {
-        "check" | "fetch" => {
-            args.push(
-                if body.action == "check" {
-                    "check"
-                } else {
-                    "pull"
-                }
-                .into(),
-            );
-            args.push(peer.clone());
-            args.extend(project.clone());
-            args.push("--json".into());
-        }
-        "push" | "push-preview" => {
-            let project = project
-                .clone()
-                .ok_or_else(|| ApiError::bad_request("choose the project to push"))?;
-            args.extend(["push".into(), peer.clone(), project]);
-            for l in &body.lines {
-                args.push("--line".into());
-                args.push(l.clone());
-            }
-            if body.action == "push-preview" {
-                args.push("--dry-run".into());
-            }
-            args.push("--json".into());
-        }
-        _ => return Err(ApiError::bad_request("unknown action")),
-    }
-    // The peer must exist; its name is also checked as an argument.
-    if !arg_ok(&peer) {
-        return Err(ApiError::bad_request("unusable node name"));
-    }
+    let project = body.project.as_deref().filter(|p| !p.is_empty());
+    let args = job_args(&body.action, &peer, project, &body.lines)?;
+    // The peer must exist.
     let name = peer.clone();
     state
         .with_repo(move |r| r.peer_by_name(&name).map(|_| ()))
         .await?;
 
-    let id = super::session::generate_token()[..16].to_owned();
-    {
-        let mut jobs = state.0.jobs.lock().unwrap_or_else(|e| e.into_inner());
-        if jobs
-            .values()
-            .any(|j| j.peer == peer && j.state == "running")
-        {
-            return Err(ApiError::new(
-                StatusCode::CONFLICT,
-                format!("another transfer with {peer} is still running"),
-            ));
-        }
-        if jobs.len() >= KEEP_JOBS {
-            let mut done: Vec<_> = jobs
-                .iter()
-                .filter(|(_, j)| j.state != "running")
-                .map(|(k, j)| (j.finished.unwrap_or(0), k.clone()))
-                .collect();
-            done.sort();
-            for (_, k) in done.into_iter().take(KEEP_JOBS / 2) {
-                jobs.remove(&k);
-            }
-        }
-        jobs.insert(
-            id.clone(),
-            Job {
-                peer: peer.clone(),
-                action: body.action.clone(),
-                state: "running",
-                started: now(),
-                ..Default::default()
-            },
-        );
-    }
-    let st = state.clone();
-    let root = state.0.data_root.clone();
-    let job_id = id.clone();
+    let id = register_job(&state, &peer, &body.action)?;
     let named = format!("node job {id} ({} with {peer})", body.action);
     log_info!("nodes", "{named} started");
+    let (st, root, job_id) = (state.clone(), state.0.data_root.clone(), id.clone());
     tokio::task::spawn_blocking(move || {
         let began = std::time::Instant::now();
-        let out = std::env::current_exe().and_then(|exe| {
-            std::process::Command::new(exe)
-                .arg("--data-dir")
-                .arg(&root)
-                .args(&args)
-                .stdin(std::process::Stdio::null())
-                .output()
-        });
-        let (result, error) = match out {
-            Ok(o) if o.status.success() => {
-                let text = String::from_utf8_lossy(&o.stdout);
-                match text
-                    .lines()
-                    .rev()
-                    .find_map(|l| serde_json::from_str::<Value>(l.trim()).ok())
-                {
-                    Some(v) => (Some(v), None),
-                    None => (
-                        None,
-                        Some("the transfer finished but gave no result".to_owned()),
-                    ),
-                }
-            }
-            Ok(o) => {
-                let full = String::from_utf8_lossy(&o.stderr).trim().to_owned();
-                (None, Some(job_failure_reason(&full)))
-            }
-            Err(e) => (None, Some(e.to_string())),
-        };
+        let (result, error) = run_job_process(&root, &args);
         let took = began.elapsed().as_secs_f32();
         match &error {
             Some(e) => log_warn!("nodes", "{named} failed after {took:.1}s: {e}"),
             None => log_info!("nodes", "{named} finished in {took:.1}s"),
         }
-        let mut jobs = st.0.jobs.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(j) = jobs.get_mut(&job_id) {
-            j.state = if error.is_some() { "failed" } else { "done" };
-            j.result = result;
-            j.error = error;
-            j.finished = Some(now());
-        }
+        finish_job(&st, &job_id, result, error);
     });
     Ok((StatusCode::ACCEPTED, Json(json!({ "id": id }))))
 }
@@ -510,5 +525,73 @@ mod job_failure_reason_tests {
     #[test]
     fn the_reason_is_capped() {
         assert_eq!(job_failure_reason(&"x".repeat(500)).len(), 300);
+    }
+}
+
+#[cfg(test)]
+mod job_args_tests {
+    use super::{job_args, last_json_line};
+
+    fn args(action: &str, project: Option<&str>, lines: &[&str]) -> Result<Vec<String>, String> {
+        let lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+        job_args(action, "mini", project, &lines).map_err(|e| e.message)
+    }
+
+    #[test]
+    fn check_and_fetch_become_peer_check_and_pull() {
+        assert_eq!(
+            args("check", None, &[]).unwrap(),
+            ["peer", "check", "mini", "--json"]
+        );
+        assert_eq!(
+            args("fetch", Some("Night Drive"), &[]).unwrap(),
+            ["peer", "pull", "mini", "Night Drive", "--json"]
+        );
+    }
+
+    #[test]
+    fn a_push_needs_its_project_and_names_each_line() {
+        assert_eq!(
+            args("push", None, &[]).unwrap_err(),
+            "choose the project to push"
+        );
+        assert_eq!(
+            args("push", Some("Song"), &["mine", "alt"]).unwrap(),
+            ["peer", "push", "mini", "Song", "--line", "mine", "--line", "alt", "--json"]
+        );
+    }
+
+    #[test]
+    fn a_push_preview_changes_nothing() {
+        let a = args("push-preview", Some("Song"), &[]).unwrap();
+        assert!(a.contains(&"--dry-run".to_string()));
+    }
+
+    #[test]
+    fn a_name_cannot_pass_for_an_option() {
+        assert_eq!(
+            args("fetch", Some("--data-dir"), &[]).unwrap_err(),
+            "unusable project name"
+        );
+        assert_eq!(
+            args("push", Some("Song"), &["-x"]).unwrap_err(),
+            "unusable line name"
+        );
+        assert_eq!(
+            job_args("check", "-mini", None, &[]).unwrap_err().message,
+            "unusable node name"
+        );
+    }
+
+    #[test]
+    fn an_unknown_action_is_refused() {
+        assert_eq!(args("delete", None, &[]).unwrap_err(), "unknown action");
+    }
+
+    #[test]
+    fn the_result_is_the_last_line_that_is_json() {
+        let out = "starting\n{\"a\":1}\nfinished\n{\"b\":2}\nbye\n";
+        assert_eq!(last_json_line(out).unwrap()["b"], 2);
+        assert!(last_json_line("nothing to see").is_none());
     }
 }
