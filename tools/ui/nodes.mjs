@@ -1,0 +1,102 @@
+// Nodes, fetch, push, and history scoped to a folder.
+import { check, cli, noise, folder, root } from './harness.mjs';
+
+export async function nodes(ctx) {
+  const { page, A, B, aUrl, bUrl, bCode } = ctx;
+  let t;
+  // ---------- nodes ----------
+  console.log('Nodes');
+  await page.go('#/sync/nodes');
+  await page.waitFor("document.querySelector('.node-win')", 'nodes page');
+  check(await page.eval("[...document.querySelectorAll('.tabs a')].map((a) => a.textContent).join(',')") === 'folders,projects,nodes', 'the sync page is one page with jump links to folders, projects and nodes');
+  check(await page.eval("['hub-folders', 'hub-projects', 'hub-nodes'].every((id) => !!document.getElementById(id)) && document.getElementById('hub-nodes').open"), 'the folders, projects and nodes sections are all on the page, and the one asked for is open');
+  check(/no node is linked yet/.test(await page.text()), 'before linking, the page says so');
+  await page.eval(`(() => { const f = document.querySelector('.join-form'); const [u, c] = f.querySelectorAll('input[type=text]'); u.value = ${JSON.stringify(bUrl)}; c.value = ${JSON.stringify(bCode)}; const t = f.querySelectorAll('input[type=text]'); t[2].value = 'laptop'; t[3].value = ${JSON.stringify(aUrl)}; f.requestSubmit(); })()`);
+  await page.waitFor("document.querySelector('.peer-win')", 'the linked node');
+  t = await page.text();
+  check(/node \u25b8 laptop/.test(t), 'joining with the code links the node');
+  await page.waitFor("document.querySelector('.peer-win .badge')?.textContent !== ''", 'status');
+  await page.waitFor("[...document.querySelectorAll('.peer-win .badge')].some((b) => b.textContent === 'reachable')", 'reachable status');
+  check(true, 'the linked node is shown as reachable');
+
+  // Because the form gave the mini\u2019s address, the laptop can reach the mini as well. Each side grants one direction.
+  const mini = cli(B, ['peer', 'list']).split(/\s+/)[0]; // what the laptop calls the mini (the mini\u2019s own name for itself)
+  cli(B, ['peer', 'allow', mini, 'Sketches']);          // the mini may fetch the laptop's sketches
+  await page.go('#/sync/nodes');
+  await page.waitFor("document.querySelector('.peer-win .grid')", 'grant table');
+  check(/Night Drive/.test(await page.text('.peer-win .grid')), 'the direction table lists this node\u2019s projects');
+  // Allow the laptop to fetch Night Drive from the mini, in the browser.
+  await page.eval("[...document.querySelectorAll('.peer-win .grid tbody tr')].find((r) => r.querySelector('th').textContent === 'Night Drive').querySelector('td:nth-child(2) button').click()");
+  await page.waitFor("document.querySelector('.peer-win .grid button[aria-pressed=true]')", 'fetch grant');
+  const pressed = await page.eval("[...document.querySelectorAll('.peer-win .grid tbody tr')].map((r) => r.querySelector('th').textContent + ':' + [...r.querySelectorAll('button')].map((b) => b.getAttribute('aria-pressed')).join('/'))");
+  check(pressed.some((r) => /Night Drive:true\/false/.test(r)), 'allowing one direction leaves the other off');
+  await page.shot('nodes.png');
+
+  // What the mini may fetch from the laptop: the Sketches the laptop allowed.
+  await page.waitFor("document.querySelector('.peer-win .remote .fetch-panel')", 'fetch panel for the laptop');
+  check(/Sketches/.test(await page.text('.peer-win .remote')), 'what the laptop shares appears under "what you may do on laptop"');
+
+  // ---------- the big FETCH ----------
+  console.log('Fetch');
+  await page.click('.fetch-win .big');
+  await page.waitFor("document.querySelector('.fetch-all .download')", 'a download offer', 30000);
+  t = await page.text('.fetch-all');
+  check(/Sketches/.test(t) && /new to you/.test(t) && /Nothing has been downloaded/.test(t), 'FETCH only looks: it offers the laptop\u2019s Sketches and says nothing was downloaded');
+  check(!/Sketches/.test(cli(A, ['peer', 'status', 'laptop'])), 'nothing was recorded yet: the copy does not exist until download is pressed');
+  await page.shot('nodes-fetch.png');
+  await page.click('.fetch-all .download');
+  await page.waitFor("document.querySelector('.fetch-all')?.innerText.includes('done:')", 'fetch to finish', 60000);
+  check(/line@laptop|@laptop/.test(await page.text('.fetch-all')), 'after download, the lines are copies named line@laptop and the node says its own did not move');
+  const lines = cli(A, ['peer', 'status', 'laptop']);
+  check(/Sketches/.test(lines), 'the copy is in the library (peer status)');
+
+  // ---------- push ----------
+  console.log('Push');
+  // The laptop pulls Night Drive from the mini, then allows pushes into it for the mini.
+  cli(A, ['peer', 'allow', 'laptop', 'Night Drive']);
+  cli(B, ['peer', 'pull', mini, 'Night Drive']);
+  cli(B, ['peer', 'allow-push', mini, 'Night Drive']);
+  // A new line of work on the mini, to push to the laptop.
+  cli(A, ['fork', 'Night Drive', '--from', 'main', '--line', 'brighter']);
+  const brighter = folder('brighter', { 'song.wav': noise(4_200_000, 1), 'stems/drums.wav': noise(2_600_000, 2), 'notes.txt': 'brighter mix\n', 'cover/art.png': noise(90_000, 3), 'stems/synth.wav': noise(1_200_000, 8) });
+  cli(A, ['snapshot', 'Night Drive', '--dir', brighter, '--line', 'brighter', '-m', 'brighter mix with synth']);
+  await page.go('#/p/Night%20Drive?line=brighter');
+  await page.waitFor("[...document.querySelectorAll('button')].some((b) => b.textContent.trim().startsWith('push'))", 'push button on the project page');
+  check(true, 'an admin sees a push button on a line of their own');
+  await page.click('button', 'push');
+  await page.waitFor("document.querySelector('.push-dialog select')", 'push dialog with a node to pick');
+  check(/laptop/.test(await page.text('.push-dialog')), 'the dialog offers only nodes that accept pushes for this project');
+  await page.eval("[...document.querySelectorAll('.push-dialog input[type=checkbox]')].forEach((c) => { c.checked = c.value === 'brighter'; })");
+  await page.click('.push-dialog button', 'preview');
+  await page.waitFor("document.querySelector('.push-out')?.innerText.includes('would be sent')", 'push preview', 30000);
+  check(!cli(B, ['peer', 'status', mini]).includes('brighter'), 'the preview sent nothing');
+  await page.shot('push-dialog.png', { full: false });
+  await page.click('.push-dialog button', 'push');
+  await page.waitFor("document.querySelector('.push-out')?.innerText.includes('pushed')", 'push to finish', 60000);
+  const arrived = cli(B, ['peer', 'status', mini]);
+  check(/brighter/.test(arrived), 'after the push the laptop holds the line as a copy it can merge');
+  check(/pushed 1 version/.test(await page.text('.push-out')), 'the dialog reports what was sent');
+
+  // ---------- history scoped to the folder being browsed ----------
+  // On "brighter", stems/ changed and cover/ did not: inside cover/ only the first version shows.
+  await page.eval("document.querySelectorAll('dialog[open]').forEach((d) => d.close())");
+  const histMsgs = "[...document.querySelectorAll('.history-list .snap-msg')].map((m) => m.textContent).join('|')";
+  await page.go('#/p/Night%20Drive?line=brighter&path=cover');
+  await page.waitFor("document.querySelector('.history-scope')", 'the history scope buttons inside a folder');
+  check(await page.eval(histMsgs) === 'first mix', 'inside a folder that has not changed since the first version, history shows only that version');
+  check(await page.eval("document.querySelector('.history-scope [aria-pressed=true]').textContent") === 'changes in cover/', 'the history says it is showing changes in this folder');
+  await page.click('.history-scope button', 'every version');
+  check(await page.eval(histMsgs) === 'brighter mix with synth|first mix', 'asked for every version, the folder\'s history shows the whole line');
+  await page.go('#/p/Night%20Drive?line=brighter&path=stems');
+  await page.waitFor("document.querySelector('.history-scope')", 'the history scope buttons in stems/');
+  check(await page.eval(histMsgs) === 'brighter mix with synth|first mix', 'a folder that changed shows each version that changed it');
+  await page.click('.win.history .view-toggle button', 'graph');
+  await page.go('#/p/Night%20Drive?line=brighter&path=cover');
+  await page.waitFor("document.querySelector('.graph-list')", 'the graph inside cover/');
+  check(await page.eval("[...document.querySelectorAll('.graph-row .graph-msg')].map((m) => m.textContent).join('|')") === 'first mix', 'the graph inside a folder shows only the versions that changed it');
+  await page.click('.win.history .view-toggle button', 'list');
+  await page.go('#/p/Night%20Drive?line=brighter');
+  await page.waitFor("document.querySelector('.history-list') && !document.querySelector('.history-scope')", 'the project root history');
+  check(await page.eval(histMsgs) === 'brighter mix with synth|first mix', 'at the top of the project, history shows every version with no scope buttons');
+
+}

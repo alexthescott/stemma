@@ -49,7 +49,7 @@ src/service/, src/service.rs, src/tray/   background service and status icon
 src/cli/           the command line
 src/web/           frontend: edit ts/, assets/*.js are generated
 tests/it/          end-to-end tests, one target
-tools/             regress.sh, ui_check.mjs, perf_baseline.py
+tools/             regress.sh, ui_check.mjs (runner) + ui/ (harness, one file per scenario), perf_baseline.py
 docs/              spec.md, encoding.md, architecture.md, sync.md, sync-model.md, hosting.md, ideas.md, known-bugs.md
 ```
 

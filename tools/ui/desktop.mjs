@@ -1,0 +1,101 @@
+// The file desktop: keyboard, rename, delete, copy, drag.
+import { check, sleep, folder, keep } from './harness.mjs';
+
+export async function desktop(ctx) {
+  const { page, A } = ctx;
+  let t;
+  // ---------- the file desktop: keyboard, rename, delete, copy, drag (pins behaviour before refactors) ----------
+  console.log('File desktop');
+  {
+    await page.go('#/p/Night%20Drive');
+    await page.eval('window.confirm = () => true');
+    await page.waitFor("document.querySelector('.desktop .item')", 'the file desktop');
+    const names = () => page.eval("[...document.querySelectorAll('.desktop .item')].map((i) => i.dataset.path)");
+    const selected = () => page.eval("[...document.querySelectorAll('.desktop .item[aria-selected=\"true\"]')].map((i) => i.dataset.path)");
+    const key = (k, mods = {}) => page.eval(`(() => { const s = document.querySelector('.desktop .surface'); s.focus(); s.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true, ...${JSON.stringify(mods)} })); })()`);
+    const clickItem = (path) => page.eval(`document.querySelector('.desktop .item[data-path=${JSON.stringify(path)}]').click()`);
+    const pendingText = () => page.eval("document.querySelector('.pending-bar')?.innerText ?? ''");
+    const discard = async () => { if (await page.eval("!!document.querySelector('.pending-bar')")) { await page.click('.pending-bar button', 'discard all'); await sleep(200); } };
+    const flash = () => page.eval("(() => { const f = document.querySelector('.desktop .flash'); return f && !f.hidden ? f.textContent : ''; })()");
+
+    let n = await names();
+    check(['song.wav', 'notes.txt', 'stems', 'cover'].every((x) => n.includes(x)), `the desktop lists the version's files and folders (${n.join(', ')})`);
+    await key('Escape'); await sleep(50);
+    check((await selected()).length === 0, 'nothing is selected at first');
+    await key('ArrowRight'); await sleep(50);
+    check((await selected()).length === 1, 'an arrow key selects one item');
+    await key('a', { ctrlKey: true }); await sleep(50);
+    check((await selected()).length === n.length, 'Ctrl+A selects every item');
+    await key('Escape'); await sleep(50);
+    check((await selected()).length === 0, 'Escape clears the selection');
+    await key('s'); await sleep(50);
+    check(JSON.stringify(await selected()) === JSON.stringify(['stems']), 'typing a letter jumps to the first name (in display order) that starts with it');
+    await page.eval('document.querySelector(".desktop .item[data-path=\\"notes.txt\\"]").dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }))');
+    await clickItem('notes.txt'); await sleep(50);
+    check(JSON.stringify(await selected()) === JSON.stringify(['notes.txt']), 'clicking an item selects just it');
+
+    // Rename in place (F2): a clash is refused, a free name is staged and shows as moved.
+    await key('F2'); await sleep(100);
+    check(await page.eval("!!document.querySelector('.desktop .rename-input')"), 'F2 opens an in-place rename box');
+    const rename = (name) => page.eval(`(() => { const i = document.querySelector('.desktop .rename-input'); i.value = ${JSON.stringify(name)}; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); })()`);
+    await rename('song.wav'); await sleep(100);
+    check(/already here/.test(await flash()), 'renaming onto an existing name is refused, and says why');
+    await rename('liner-notes.txt'); await sleep(150);
+    n = await names();
+    check(n.includes('liner-notes.txt') && !n.includes('notes.txt'), 'a rename shows the new name at once');
+    check(await page.eval("document.querySelector('.desktop .item[data-path=\"liner-notes.txt\"]')?.classList.contains('is-moved')"), 'a renamed item is marked as not saved yet');
+    check(/1 change|1 pending|change/i.test(await pendingText()), `the pending changes bar says something changed (${(await pendingText()).slice(0, 40).replace(/\n/g, ' ')})`);
+    await key('z', { ctrlKey: true }); await sleep(150);
+    n = await names();
+    check(n.includes('notes.txt') && !n.includes('liner-notes.txt'), 'Ctrl+Z takes the last change back');
+
+    // Delete, then duplicate and copy/paste.
+    await clickItem('notes.txt'); await key('Delete'); await sleep(150);
+    n = await names();
+    check(!n.includes('notes.txt'), 'Delete removes the item from the next version');
+    check(/only removed from the next version/.test(await flash()), 'and says older versions keep it');
+    await key('z', { ctrlKey: true }); await sleep(150);
+    check((await names()).includes('notes.txt'), 'the deletion can be undone');
+    await clickItem('notes.txt'); await key('d', { ctrlKey: true }); await sleep(150);
+    n = await names();
+    check(n.filter((x) => x.startsWith('notes')).length === 2, `Ctrl+D makes a copy beside the original (${n.filter((x) => x.startsWith('notes')).join(', ')})`);
+    await discard();
+    await clickItem('song.wav'); await key('c', { ctrlKey: true }); await key('v', { ctrlKey: true }); await sleep(150);
+    n = await names();
+    check(n.filter((x) => x.startsWith('song')).length === 2, 'Ctrl+C then Ctrl+V pastes a copy into the same folder');
+    await discard();
+
+    // Drag a file onto a folder tile moves it there.
+    const drag = (from, to, extra = {}) => page.eval(`(() => {
+      const dt = new DataTransfer();
+      const a = document.querySelector('.desktop .item[data-path=${JSON.stringify(from)}]');
+      const b = document.querySelector('.desktop .item[data-path=${JSON.stringify(to)}]');
+      const fire = (el, type) => el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt, ...${JSON.stringify(extra)} }));
+      fire(a, 'dragstart'); fire(b, 'dragover'); fire(b, 'drop'); fire(a, 'dragend');
+    })()`);
+    await drag('notes.txt', 'stems'); await sleep(200);
+    n = await names();
+    check(!n.includes('notes.txt'), 'dropping a file on a folder moves it out of this folder');
+    check(/change|moved/i.test(await pendingText()), 'and it is a pending change, not saved yet');
+    await discard();
+    await drag('notes.txt', 'stems', { altKey: true }); await sleep(200);
+    n = await names();
+    check(n.includes('notes.txt'), 'dropping with Alt copies instead: the original stays');
+    await discard();
+
+    // The right-click menu and the keyboard route to it.
+    await page.eval('document.querySelector(".desktop .item[data-path=\\"notes.txt\\"]").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }))');
+    await page.waitFor("document.querySelector('.ctx-menu')", 'the file menu');
+    t = await page.text('.ctx-menu');
+    check(/rename/i.test(t) && /delete/i.test(t) && /download/i.test(t), 'right-click offers rename, delete and download');
+    await page.eval("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))"); await sleep(100);
+    await page.eval("document.querySelectorAll('.ctx-menu').forEach((m) => m.remove())");
+
+    // The list view shows the same files in a table with sortable columns.
+    await discard();
+    await page.go('#/p/Night%20Drive');
+    await page.waitFor("document.querySelector('.desktop .item')", 'the desktop again');
+    check(await page.eval("document.querySelectorAll('.desktop .item').length") === n.length, 'reloading the page shows the same items; nothing was saved by accident');
+  }
+
+}

@@ -1,0 +1,22 @@
+// The node goes away: a kept page still opens, and signing out empties what was kept.
+import { check, dataKeys, sleep } from './harness.mjs';
+
+export async function nodegone(ctx) {
+  const { page, nodeA } = ctx;
+  await page.eval('window.fetch = window.__realFetch');
+  await page.send('Page.reload', { ignoreCache: false });
+  await page.waitFor("document.body.innerText.includes('song.wav')", 'the project page after a reload', 20000);
+  await page.waitFor("performance.getEntriesByType('resource').some((r) => r.name.includes('/v/'))", 'the assets of the reloaded page');
+  const fetched = await page.eval("performance.getEntriesByType('resource').filter((r) => r.name.includes('/v/') && r.transferSize > 0).map((r) => r.name)");
+  check(fetched.length === 0, `a reload asks the node for no versioned assets (asked for: ${fetched.slice(0, 3).join(', ')})`);
+  await nodeA.kill();
+  await sleep(500);
+  await page.send('Page.reload', { ignoreCache: false });
+  await page.waitFor("document.querySelector('.node-banner') && document.body.innerText.includes('song.wav')", 'the project page with the node gone', 20000);
+  check(await page.eval("!document.querySelector('.node-banner').hidden"), 'with the node gone a kept project page opens and the banner says so');
+  check(await page.eval("location.hash.startsWith('#/p/')"), 'with the node gone the app stays on the page asked for');
+  await page.click('.logout-btn');
+  await page.waitFor("document.querySelector('input[name=name]')", 'the login form after signing out');
+  await page.waitFor(`${dataKeys}.then((k) => k.length === 0)`, 'the kept data to be cleared');
+  check(true, 'signing out empties the kept data');
+}

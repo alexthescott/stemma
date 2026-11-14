@@ -1,0 +1,126 @@
+// What every UI scenario shares: the temporary directory, the nodes' command line, the browser's
+// DevTools client, and the pass/fail count. Importing this checks that a browser and a build exist.
+//
+// No dependencies: Node 22+ (global WebSocket) and a Chromium-family browser. Set BROWSER=/path
+// to choose one.
+
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, rmSync, realpathSync, readdirSync, renameSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'node:net';
+
+export const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+export const BIN = process.env.STEMMA_BIN || join(root, 'target/debug/stemma');
+export const args = process.argv.slice(2);
+export const shotsDir = args.includes('--shots') ? resolve(args[args.indexOf('--shots') + 1]) : null;
+export const keep = args.includes('--keep');
+export const PASSWORD = 'correct horse battery';
+export const A_PORT = 18480, B_PORT = 18481, LOCAL_PORT = 18482, SETUP_PORT = 18483, CDP_PORT = 19333;
+
+const BROWSERS = [
+  process.env.BROWSER,
+  '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/microsoft-edge',
+  'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+].filter(Boolean);
+export const browserPath = BROWSERS.find((p) => existsSync(p));
+if (!browserPath) { console.error('No Chromium-family browser found; set BROWSER=/path/to/it'); process.exit(2); }
+if (!existsSync(BIN)) { console.error(`Build first: cargo build (${BIN} not found)`); process.exit(2); }
+
+export const tmp = mkdtempSync(join(tmpdir(), 'stemma-ui-'));
+export const procs = [];
+export let passed = 0;
+export const failures = [];
+export const check = (ok, what) => { if (ok) { passed++; console.log(`  ok   ${what}`); } else { failures.push(what); console.log(`  FAIL ${what}`); } };
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export function cli(store, argv, input) {
+  const r = spawnSync(BIN, ['--data-dir', store, ...argv], { input, encoding: 'utf8', env: { ...process.env, STEMMA_CLIENT_DIR: join(tmp, 'client') } });
+  if (r.status !== 0) throw new Error(`stemma ${argv.join(' ')} failed:\n${r.stdout}${r.stderr}`);
+  return r.stdout;
+}
+
+export function noise(len, seed) {
+  const b = Buffer.alloc(len);
+  let x = (BigInt(seed) * 0x9E3779B97F4A7C15n) | 1n;
+  for (let i = 0; i < len; i++) { x ^= (x << 13n) & 0xFFFFFFFFFFFFFFFFn; x ^= x >> 7n; x ^= (x << 17n) & 0xFFFFFFFFFFFFFFFFn; b[i] = Number((x >> 24n) & 0xFFn); }
+  return b;
+}
+export function folder(name, files) {
+  const dir = join(tmp, 'src', name);
+  for (const [p, data] of Object.entries(files)) {
+    const full = join(dir, p);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, data);
+  }
+  return dir;
+}
+
+export function serve(store, port) {
+  // A node reads the client config directory for its own folder links; keep it to this run's, never the real one.
+  const p = spawn(BIN, ['--data-dir', store, 'serve', '--bind', `127.0.0.1:${port}`, '--no-prebuild'], { stdio: 'ignore', env: { ...process.env, STEMMA_CLIENT_DIR: join(tmp, 'client') } });
+  procs.push(p);
+  return p;
+}
+export async function waitHttp(url) {
+  for (let i = 0; i < 100; i++) { try { const r = await fetch(url); if (r.ok) return; } catch { /* not yet */ } await sleep(100); }
+  throw new Error(`${url} never came up`);
+}
+
+// ---- minimal DevTools client ----
+export class Page {
+  constructor(ws) { this.ws = ws; this.id = 0; this.pending = new Map(); ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && this.pending.has(d.id)) { const { res, rej } = this.pending.get(d.id); this.pending.delete(d.id); d.error ? rej(new Error(d.error.message)) : res(d.result); } }; }
+  send(method, params = {}) { const id = ++this.id; this.ws.send(JSON.stringify({ id, method, params })); return new Promise((res, rej) => this.pending.set(id, { res, rej })); }
+  async eval(expr) {
+    const r = await this.send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+    return r.result.value;
+  }
+  async waitFor(expr, what, ms = 15000) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) { try { if (await this.eval(`!!(${expr})`)) return true; } catch { /* page navigating */ } await sleep(120); }
+    const seen = await this.eval("document.body.innerText.slice(0, 400)").catch(() => '(page not readable)');
+    throw new Error(`timed out waiting for: ${what}\nthe page said: ${seen}`);
+  }
+  async go(hash) { await this.eval(`location.hash = ${JSON.stringify(hash)}`); await sleep(150); }
+  async click(selector, text) {
+    const ok = await this.eval(`(() => { const els = [...document.querySelectorAll(${JSON.stringify(selector)})]; const el = ${text ? `els.find((e) => e.textContent.trim().includes(${JSON.stringify(text)}))` : 'els[0]'}; if (!el) return false; el.click(); return true; })()`);
+    if (!ok) throw new Error(`nothing to click: ${selector} ${text || ''}`);
+  }
+  text(selector = 'body') { return this.eval(`document.querySelector(${JSON.stringify(selector)})?.innerText ?? ''`); }
+  async shot(name, { full = true } = {}) {
+    if (!shotsDir) return;
+    mkdirSync(shotsDir, { recursive: true });
+    const r = await this.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: full });
+    writeFileSync(join(shotsDir, name), Buffer.from(r.data, 'base64'));
+  }
+  async theme(t) {
+    await this.eval(`(async () => { const csrf = (await fetch('/api/me').then((r) => r.json())).csrf; await fetch('/api/me/prefs', { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': csrf }, body: JSON.stringify({ theme: ${JSON.stringify(t)} }) }); })()`);
+    await this.eval('location.reload()');
+    await sleep(800);
+    await this.waitFor("document.querySelector('.topbar')", 'page after changing theme');
+  }
+  async size(w, h, mobile = false) {
+    await this.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile });
+  }
+}
+
+/** Throws if something already listens on `port`: a node left over from an earlier run would
+ *  answer in place of this run's, and its old data makes checks fail for no reason. */
+export function portFree(port) {
+  return new Promise((ok, fail) => {
+    const srv = createServer();
+    srv.once('error', () => fail(new Error(`port ${port} is in use (a node left from an earlier run? see \`lsof -nP -iTCP:${port} -sTCP:LISTEN\`)`)));
+    srv.listen(port, '127.0.0.1', () => srv.close(() => ok()));
+  });
+}
+
+/** The page's own modules, at the versioned address it loaded them from (one instance each). */
+export const mod = (file) => `import(document.querySelector('script[type=module]').src.replace(/app\\.js$/, '${file}'))`;
+
+/** What the service worker has kept of the node's answers. */
+export const dataKeys = "caches.open('stemma-data-v1').then((c) => c.keys()).then((k) => k.map((r) => r.url))";
