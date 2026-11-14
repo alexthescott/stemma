@@ -84,23 +84,16 @@ pub struct Target<'a> {
     pub opts: &'a ApplyOptions,
 }
 
-/// Applies `items` to the folder in `target`.
-pub fn apply_plan(target: &Target, items: &[PlanItem]) -> Result<PlanApplied, DownError> {
-    let Target {
-        root,
-        local,
-        base,
-        snapshot,
-        src,
-        trash,
-        opts,
-    } = *target;
-    let base: BTreeMap<&str, &str> = base
-        .iter()
-        .map(|e| (e.path.as_str(), e.hash.as_str()))
-        .collect();
+/// A file fetched and checked, waiting beside its destination to be moved into place.
+struct Staged<'a> {
+    item: &'a PlanItem,
+    dest: PathBuf,
+    tmp: PathBuf,
+}
 
-    // 0. Look before touching anything: names are safe and nothing unseen is in the way.
+/// Step 0. Looks before touching anything: names are safe and nothing unseen is in the way.
+fn check_plan(target: &Target, items: &[PlanItem]) -> Result<(), DownError> {
+    let Target { root, local, .. } = *target;
     for it in items {
         let dest = super::down::write_path(root, &it.path)?;
         let source_hash = it.source.as_ref().map(|s| s.hash.as_str());
@@ -124,112 +117,160 @@ pub fn apply_plan(target: &Target, items: &[PlanItem]) -> Result<PlanApplied, Do
             }
         }
     }
+    Ok(())
+}
 
-    // 1. Fetch and verify every file to write. Nothing real is touched yet.
+/// Step 1. Fetches and verifies every file to write, beside where it will go. Nothing real is
+/// touched; what was fetched stays for the next run if this fails part way.
+fn fetch_all<'a>(target: &Target, items: &'a [PlanItem]) -> Result<Vec<Staged<'a>>, DownError> {
+    let Target {
+        root,
+        snapshot,
+        src,
+        opts,
+        ..
+    } = *target;
     let progress = opts.progress.as_deref();
-    announce(
-        progress,
+    let to_write = || {
         items
             .iter()
             .filter(|i| i.op != Op::Delete)
-            .filter_map(|i| i.source.as_ref()),
-    );
-    super::down::clear_stale_parts(
-        root,
-        &super::down::parts_for(
-            root,
-            items
-                .iter()
-                .filter(|i| i.op != Op::Delete)
-                .filter_map(|i| i.source.as_ref()),
-        ),
-    );
-    let mut temps: Vec<(&PlanItem, PathBuf, PathBuf)> = Vec::new();
-    let mut fetched = Ok(());
+            .filter_map(|i| i.source.as_ref())
+    };
+    announce(progress, to_write());
+    super::down::clear_stale_parts(root, &super::down::parts_for(root, to_write()));
+    let mut staged = Vec::new();
     for it in items.iter().filter(|i| i.op != Op::Delete) {
         let Some(entry) = &it.source else { continue };
         let dest = safe_join(root, &it.path)?;
         let tmp = temp_path(&dest, entry);
         if let Some(parent) = dest.parent() {
-            if let Err(x) = fs::create_dir_all(parent) {
-                fetched = Err(failed(&format!("cannot create {}", parent.display()), x));
-                break;
-            }
+            fs::create_dir_all(parent)
+                .map_err(|x| failed(&format!("cannot create {}", parent.display()), x))?;
         }
-        if let Err(x) = fetch_one(src, snapshot, entry, &tmp, progress) {
-            fetched = Err(x);
-            break;
-        }
-        temps.push((it, dest, tmp));
+        fetch_one(src, snapshot, entry, &tmp, progress)?;
+        staged.push(Staged {
+            item: it,
+            dest,
+            tmp,
+        });
     }
-    // What was fetched stays for the next run; nothing real has been touched.
-    fetched?;
+    Ok(staged)
+}
 
-    let mut done = PlanApplied::default();
-    let mut ops = 0usize;
-    let mut step = || -> Result<(), DownError> {
-        ops += 1;
-        if opts.stop_after == Some(ops) {
+/// Steps 2 and 3: the only ones that change the folder. Each file is checked again just before it
+/// is touched, and anything the node has never seen goes to the trash first.
+struct Applying<'a, 't> {
+    target: &'t Target<'a>,
+    base: BTreeMap<&'t str, &'t str>,
+    done: PlanApplied,
+    ops: usize,
+}
+
+impl<'a, 't> Applying<'a, 't> {
+    fn new(target: &'t Target<'a>) -> Self {
+        let base = target
+            .base
+            .iter()
+            .map(|e| (e.path.as_str(), e.hash.as_str()))
+            .collect();
+        Applying {
+            target,
+            base,
+            done: PlanApplied::default(),
+            ops: 0,
+        }
+    }
+
+    /// Counts one change, and stops there if the caller asked to be interrupted after it.
+    fn step(&mut self) -> Result<(), DownError> {
+        self.ops += 1;
+        if self.target.opts.stop_after == Some(self.ops) {
             return Err(DownError::Interrupted);
         }
         Ok(())
-    };
-    // Is this file's content something the node has never seen?
-    let unsynced = |path: &str, cur: &str| base.get(path).is_none_or(|b| *b != cur);
+    }
 
-    // 2. Write.
-    for (it, dest, tmp) in &temps {
-        let Some(entry) = &it.source else { continue };
-        let cur = current_hash(dest)?;
-        if cur.as_deref() == Some(entry.hash.as_str()) {
-            let _ = fs::remove_file(tmp); // already in place
-            continue;
-        }
-        if cur.as_ref() != local.get(&it.path) {
-            return Err(changed_meanwhile(&it.path));
-        }
-        match (it.op, &cur) {
-            (Op::Replace, Some(h)) => {
-                if unsynced(&it.path, h) {
-                    keep_in_trash(trash, &it.path, dest)?;
-                    done.kept += 1;
+    /// Is this file's content something the node has never seen?
+    fn unsynced(&self, path: &str, cur: &str) -> bool {
+        self.base.get(path).is_none_or(|b| *b != cur)
+    }
+
+    /// Step 2.
+    fn write(&mut self, staged: &[Staged]) -> Result<(), DownError> {
+        let local = self.target.local;
+        for Staged {
+            item: it,
+            dest,
+            tmp,
+        } in staged
+        {
+            let Some(entry) = &it.source else { continue };
+            let cur = current_hash(dest)?;
+            if cur.as_deref() == Some(entry.hash.as_str()) {
+                let _ = fs::remove_file(tmp); // already in place
+                continue;
+            }
+            if cur.as_ref() != local.get(&it.path) {
+                return Err(changed_meanwhile(&it.path));
+            }
+            match (it.op, &cur) {
+                (Op::Replace, Some(h)) => {
+                    if self.unsynced(&it.path, h) {
+                        keep_in_trash(self.target.trash, &it.path, dest)?;
+                        self.done.kept += 1;
+                    }
+                    crate::platform::retry_in_use(|| fs::rename(tmp, dest))
+                        .map_err(|x| in_use_or_failed("replace", dest, x))?;
+                    self.done.replaced += 1;
                 }
-                crate::platform::retry_in_use(|| fs::rename(tmp, dest))
-                    .map_err(|x| in_use_or_failed("replace", dest, x))?;
-                done.replaced += 1;
+                _ => {
+                    install_new(tmp, dest)?;
+                    self.done.added += 1;
+                }
             }
-            _ => {
-                install_new(tmp, dest)?;
-                done.added += 1;
+            if let Some(parent) = dest.parent() {
+                sync_dir(parent);
             }
+            self.done.bytes += entry.size;
+            self.step()?;
         }
-        if let Some(parent) = dest.parent() {
-            sync_dir(parent);
-        }
-        done.bytes += entry.size;
-        step()?;
+        Ok(())
     }
 
-    // 3. Remove.
-    for it in items.iter().filter(|i| i.op == Op::Delete) {
-        let dest = safe_join(root, &it.path)?;
-        let Some(cur) = current_hash(&dest)? else {
-            continue;
-        };
-        if local.get(&it.path) != Some(&cur) {
-            return Err(changed_meanwhile(&it.path));
+    /// Step 3.
+    fn remove(&mut self, items: &[PlanItem]) -> Result<(), DownError> {
+        let (root, local) = (self.target.root, self.target.local);
+        for it in items.iter().filter(|i| i.op == Op::Delete) {
+            let dest = safe_join(root, &it.path)?;
+            let Some(cur) = current_hash(&dest)? else {
+                continue;
+            };
+            if local.get(&it.path) != Some(&cur) {
+                return Err(changed_meanwhile(&it.path));
+            }
+            if self.unsynced(&it.path, &cur) {
+                keep_in_trash(self.target.trash, &it.path, &dest)?;
+                self.done.kept += 1;
+            }
+            crate::platform::retry_in_use(|| fs::remove_file(&dest))
+                .map_err(|x| in_use_or_failed("remove", &dest, x))?;
+            prune_empty_parents(root, &dest);
+            self.done.deleted += 1;
+            self.step()?;
         }
-        if unsynced(&it.path, &cur) {
-            keep_in_trash(trash, &it.path, &dest)?;
-            done.kept += 1;
-        }
-        crate::platform::retry_in_use(|| fs::remove_file(&dest))
-            .map_err(|x| in_use_or_failed("remove", &dest, x))?;
-        prune_empty_parents(root, &dest);
-        done.deleted += 1;
-        step()?;
+        Ok(())
     }
-    Ok(done)
+}
+
+/// Applies `items` to the folder in `target`: look first, fetch everything, then write and remove.
+pub fn apply_plan(target: &Target, items: &[PlanItem]) -> Result<PlanApplied, DownError> {
+    check_plan(target, items)?;
+    let staged = fetch_all(target, items)?;
+    let mut applying = Applying::new(target);
+    applying.write(&staged)?;
+    applying.remove(items)?;
+    Ok(applying.done)
 }
 
 #[cfg(test)]

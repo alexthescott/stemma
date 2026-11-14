@@ -6,7 +6,9 @@ use super::error::{ApiError, ApiResult};
 use super::session::Session;
 use super::AppState;
 use crate::model::Hash;
-use crate::repo::{apply_edits, describe_edits, Access, EditOp, StoredFile, MAX_EDIT_OPS};
+use crate::repo::{
+    apply_edits, describe_edits, Access, EditOp, Repo, RepoError, Role, StoredFile, MAX_EDIT_OPS,
+};
 use crate::server::error::blocking;
 use crate::store::ingest_reader;
 use axum::extract::{Path, State};
@@ -42,12 +44,9 @@ pub struct EditBody {
     ops: Vec<OpBody>,
 }
 
-pub async fn edit(
-    State(state): State<AppState>,
-    Extension(sess): Extension<Session>,
-    Path(project): Path<String>,
-    Json(body): Json<EditBody>,
-) -> ApiResult<Response> {
+/// What the request asks for, once it is known to be reasonable: the message to save with and the
+/// version it is based on (`None` for a line with no versions).
+fn check_body(body: &EditBody) -> Result<(String, Option<Hash>), ApiError> {
     if body.ops.is_empty() {
         return Err(ApiError::bad_request("there are no changes to save"));
     }
@@ -56,29 +55,26 @@ pub async fn edit(
             "at most {MAX_EDIT_OPS} changes can be saved at once"
         )));
     }
-    let message = body.message.unwrap_or_default().trim().to_owned();
+    let message = body.message.clone().unwrap_or_default().trim().to_owned();
     if message.len() > 10_000 {
         return Err(ApiError::bad_request("message is too long"));
     }
-    let expected: Option<Hash> = match body.base.as_str() {
+    let expected = match body.base.as_str() {
         "" => None,
         hex => Some(hex.parse().map_err(|_| {
             ApiError::bad_request("base must be a full snapshot id (64 lowercase hex characters)")
         })?),
     };
+    Ok((message, expected))
+}
 
-    // Check access before accepting any bytes.
-    let (p, uid, role) = (project.clone(), sess.user_id, sess.role);
-    state
-        .with_repo(move |r| r.require(&p, uid, role, Access::Editor).map(|_| ()))
-        .await?;
-
-    // Text goes into the chunk store first. Until the version is saved these are unreferenced
-    // objects, which gc's grace period protects.
+/// Turns the browser's changes into edit operations. Text goes into the chunk store first; until
+/// the version is saved these are unreferenced objects, which gc's grace period protects.
+async fn store_text(state: &AppState, ops: Vec<OpBody>) -> ApiResult<Vec<EditOp>> {
     let mut total = 0usize;
-    let mut ops = Vec::with_capacity(body.ops.len());
-    for op in body.ops {
-        ops.push(match op {
+    let mut out = Vec::with_capacity(ops.len());
+    for op in ops {
+        out.push(match op {
             OpBody::Mkdir { path } => EditOp::Mkdir { path },
             OpBody::Move { from, to } => EditOp::Move { from, to },
             OpBody::Copy { from, to } => EditOp::Copy { from, to },
@@ -92,10 +88,7 @@ pub async fn edit(
                     ));
                 }
                 let st = state.clone();
-                let rec = blocking(move || {
-                    ingest_reader(st.blobs(), content.as_bytes())
-                })
-        .await??;
+                let rec = blocking(move || ingest_reader(st.blobs(), content.as_bytes())).await??;
                 EditOp::Write {
                     path,
                     file: StoredFile {
@@ -107,50 +100,117 @@ pub async fn edit(
             }
         });
     }
+    Ok(out)
+}
 
-    let author = sess.name.clone();
-    let (line, create_from) = (body.line, body.create_from);
-    let (uid, role) = (sess.user_id, sess.role);
-    let outcome = state
-        .with_repo(move |r| {
-            let pid = r.require(&project, uid, role, Access::Editor)?;
-            let exists = r.lines(pid)?.iter().any(|(n, _)| *n == line);
-            // What this save is based on: the line's head, or where a new line would start.
-            let head = if exists {
-                r.line_head(pid, &line)?
-            } else {
-                match &create_from {
-                    Some(from) => Some(r.resolve_in(pid, from)?),
-                    None => return Err(crate::repo::RepoError::NotFound(format!("line {line:?}"))),
-                }
-            };
-            if head != expected {
-                return Ok(Err(head));
+/// One save, ready to be made in the repository.
+struct Save {
+    project: String,
+    uid: i64,
+    role: Role,
+    line: String,
+    create_from: Option<String>,
+    /// The version the person was looking at.
+    expected: Option<Hash>,
+    ops: Vec<EditOp>,
+    message: String,
+    author: String,
+}
+
+/// What came of a save.
+enum Saved {
+    Made {
+        snapshot: Hash,
+        line: String,
+        changes: usize,
+    },
+    /// The edits leave the version exactly as it was.
+    Unchanged,
+    /// The line has moved on since the person started; this is where it is now.
+    Moved(Option<Hash>),
+}
+
+impl Save {
+    fn commit(self, r: &mut Repo) -> Result<Saved, RepoError> {
+        let Save {
+            project,
+            uid,
+            role,
+            line,
+            create_from,
+            expected,
+            ops,
+            message,
+            author,
+        } = self;
+        let pid = r.require(&project, uid, role, Access::Editor)?;
+        let exists = r.lines(pid)?.iter().any(|(n, _)| *n == line);
+        // What this save is based on: the line's head, or where a new line would start.
+        let head = if exists {
+            r.line_head(pid, &line)?
+        } else {
+            match &create_from {
+                Some(from) => Some(r.resolve_in(pid, from)?),
+                None => return Err(RepoError::NotFound(format!("line {line:?}"))),
             }
-            let base = head.map(|h| r.manifest_of(&h)).transpose()?;
-            let manifest = apply_edits(base.as_ref(), &ops)?;
-            if base.as_ref().is_some_and(|b| b.id() == manifest.id())
-                || (base.is_none() && manifest.entries().is_empty() && manifest.dirs().is_empty())
-            {
-                return Ok(Ok(None));
+        };
+        if head != expected {
+            return Ok(Saved::Moved(head));
+        }
+        let base = head.map(|h| r.manifest_of(&h)).transpose()?;
+        let manifest = apply_edits(base.as_ref(), &ops)?;
+        if base.as_ref().is_some_and(|b| b.id() == manifest.id())
+            || (base.is_none() && manifest.entries().is_empty() && manifest.dirs().is_empty())
+        {
+            return Ok(Saved::Unchanged);
+        }
+        if !exists {
+            if let Some(from) = &create_from {
+                r.fork_line(pid, from, &line)?;
             }
-            if !exists {
-                if let Some(from) = &create_from {
-                    r.fork_line(pid, from, &line)?;
-                }
-            }
-            let message = if message.is_empty() {
-                describe_edits(&ops)
-            } else {
-                message
-            };
-            let snapshot = r.commit(pid, &line, &manifest, &author, &message)?;
-            Ok(Ok(Some((snapshot, line, ops.len()))))
+        }
+        let message = if message.is_empty() {
+            describe_edits(&ops)
+        } else {
+            message
+        };
+        let snapshot = r.commit(pid, &line, &manifest, &author, &message)?;
+        Ok(Saved::Made {
+            snapshot,
+            line,
+            changes: ops.len(),
         })
+    }
+}
+
+pub async fn edit(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+    Json(body): Json<EditBody>,
+) -> ApiResult<Response> {
+    let (message, expected) = check_body(&body)?;
+
+    // Check access before accepting any bytes.
+    let (p, uid, role) = (project.clone(), sess.user_id, sess.role);
+    state
+        .with_repo(move |r| r.require(&p, uid, role, Access::Editor).map(|_| ()))
         .await?;
 
-    match outcome {
-        Err(head) => Ok((
+    let ops = store_text(&state, body.ops).await?;
+    let save = Save {
+        project,
+        uid: sess.user_id,
+        role: sess.role,
+        line: body.line,
+        create_from: body.create_from,
+        expected,
+        ops,
+        message,
+        author: sess.name.clone(),
+    };
+    match state.with_repo(move |r| save.commit(r)).await? {
+        Saved::Moved(head) => Ok((
             StatusCode::CONFLICT,
             Json(json!({
                 "error": "this line has changed since you started; nothing was saved",
@@ -158,15 +218,66 @@ pub async fn edit(
             })),
         )
             .into_response()),
-        Ok(None) => Err(ApiError::new(
+        Saved::Unchanged => Err(ApiError::new(
             StatusCode::CONFLICT,
             "no changes: these edits leave the version exactly as it was",
         )),
-        Ok(Some((snapshot, line, changes))) => Ok(Json(json!({
+        Saved::Made {
+            snapshot,
+            line,
+            changes,
+        } => Ok(Json(json!({
             "snapshot": snapshot.to_hex(),
             "line": line,
             "changes": changes,
         }))
         .into_response()),
+    }
+}
+
+#[cfg(test)]
+mod body_tests {
+    use super::*;
+
+    fn body(base: &str, ops: usize, message: Option<&str>) -> EditBody {
+        EditBody {
+            line: "main".into(),
+            base: base.into(),
+            create_from: None,
+            message: message.map(String::from),
+            ops: (0..ops)
+                .map(|i| OpBody::Mkdir {
+                    path: format!("d{i}"),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn an_empty_save_is_refused() {
+        assert_eq!(
+            check_body(&body("", 0, None)).unwrap_err().message,
+            "there are no changes to save"
+        );
+    }
+
+    #[test]
+    fn too_many_changes_are_refused() {
+        assert!(check_body(&body("", MAX_EDIT_OPS + 1, None)).is_err());
+        assert!(check_body(&body("", MAX_EDIT_OPS, None)).is_ok());
+    }
+
+    #[test]
+    fn the_base_is_empty_or_a_full_snapshot_id() {
+        assert!(check_body(&body("", 1, None)).unwrap().1.is_none());
+        assert!(check_body(&body("abc", 1, None)).is_err());
+        let full = "a".repeat(64);
+        assert!(check_body(&body(&full, 1, None)).unwrap().1.is_some());
+    }
+
+    #[test]
+    fn the_message_is_trimmed_and_capped() {
+        assert_eq!(check_body(&body("", 1, Some("  hi \n"))).unwrap().0, "hi");
+        assert!(check_body(&body("", 1, Some(&"x".repeat(10_001)))).is_err());
     }
 }
