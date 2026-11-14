@@ -13,14 +13,14 @@ import { openMenu } from './contextmenu.js';
 import { applyAll, parentOf, join, within } from './editmodel.js';
 import { kindLabel, plural, lazyThumbnail } from './deskutil.js';
 import { uiPref, saveUiPref } from './prefs.js';
-import { buildListing, rangeBetween, navIndex, typedSoFar } from './deskplan.js';
+import { buildListing } from './deskplan.js';
 import { drawPendingBar } from './pendingbar.js';
 import { fileMenuItems } from './deskmenu.js';
-import { attachLongPress, attachRubberBand } from './deskgestures.js';
 import { clipboard } from './deskstate.js';
 import type { Desk } from './deskstate.js';
 import { makeCommands } from './deskcommands.js';
-import type { Clipboard, DeskItem, DeskView, DrawnItem, SortKey } from './deskplan.js';
+import { attachInput } from './deskinput.js';
+import type { DeskItem, DeskView, DrawnItem, SortKey } from './deskplan.js';
 import type { EditOp, PendingChanges, Tree } from './editmodel.js';
 import type { FileMeta } from './filemeta.js';
 import type { EditTarget } from './pendingbar.js';
@@ -297,10 +297,11 @@ export function fileDesktop(ctx: FileDesktopContext) {
   });
 
   // ---- commands ----
+  const commands = makeCommands(desk);
   const {
     open, newFolder, newTextFile, removeSelected, copyToClip, pasteInto, duplicate, moveTo, copyTo,
     movePicker, startRename, canEditText, editText, openInfo, download,
-  } = makeCommands(desk);
+  } = commands;
 
   // ---- menus ----
   const menuActions = {
@@ -315,169 +316,8 @@ export function fileDesktop(ctx: FileDesktopContext) {
     openMenu({ x, y, items: fileMenuItems(state, menuActions), label: 'File actions', restore: restore || surface });
   }
 
-  // ---- mouse and touch ----
-  surface.addEventListener('pointerdown', (e) => { desk.lastPointer = e.pointerType || 'mouse'; }, true);
-
-  surface.addEventListener('click', (e) => {
-    const node = (e.target as Element).closest<HTMLElement>('.item');
-    if (!node || (e.target as Element).closest('input')) return;
-    const it = itemOf(node.dataset.path!);
-    if (!it) return;
-    if (desk.lastPointer === 'touch' && !e.shiftKey && !selected.size) { select([it.path]); open(it); return; }
-    if (e.shiftKey && desk.anchor !== null) {
-      selected.clear();
-      for (const p of rangeBetween(desk.items, desk.anchor, it.path)) selected.add(p);
-      desk.current = it.path;
-      paintSelection();
-      node.focus();
-    } else if (e.metaKey || e.ctrlKey) {
-      if (selected.has(it.path)) selected.delete(it.path); else selected.add(it.path);
-      desk.anchor = it.path; desk.current = it.path;
-      paintSelection();
-      node.focus();
-    } else if (desk.lastPointer === 'touch') {
-      open(it);
-    } else {
-      select([it.path]);
-    }
-  });
-
-  surface.addEventListener('dblclick', (e) => {
-    const node = (e.target as Element).closest<HTMLElement>('.item');
-    if (!node || (e.target as Element).closest('input,.more')) return;
-    open(itemOf(node.dataset.path!));
-  });
-
-  surface.addEventListener('contextmenu', (e) => {
-    if ((e.target as Element).closest('input,textarea')) return;
-    e.preventDefault();
-    const node = (e.target as Element).closest<HTMLElement>('.item');
-    if (node) {
-      const it = itemOf(node.dataset.path!);
-      if (it && !selected.has(it.path)) select([it.path], { focus: false });
-    } else {
-      selected.clear();
-      paintSelection();
-    }
-    showMenu(e.clientX, e.clientY, node || surface);
-  });
-
-  attachLongPress(surface, (e, node) => {
-    const it = node && itemOf(node.dataset.path!);
-    if (it && !selected.has(it.path)) select([it.path], { focus: false });
-    showMenu(e.clientX, e.clientY, node || surface);
-  });
-
-  attachRubberBand(surface, {
-    selected,
-    getItems: () => desk.items,
-    paint: paintSelection,
-    onClickAway: () => { selected.clear(); paintSelection(); surface.focus({ preventScroll: true }); },
-  });
-
-  // ---- drag and drop ----
-  const MIME = 'application/x-stemma-paths';
-  surface.addEventListener('dragstart', (e) => {
-    const node = (e.target as Element).closest?.<HTMLElement>('.item');
-    if (!node || !canEdit || desk.renaming) { e.preventDefault(); return; }
-    const it = itemOf(node.dataset.path!);
-    if (!it) return;
-    if (!selected.has(it.path)) select([it.path], { focus: false });
-    e.dataTransfer!.setData(MIME, JSON.stringify({ project, line, paths: targets() }));
-    e.dataTransfer!.effectAllowed = 'copyMove';
-    for (const p of selected) itemOf(p)?.el.classList.add('dragging');
-  });
-  surface.addEventListener('dragend', () => {
-    for (const i of desk.items) i.el.classList.remove('dragging');
-    for (const n of el.querySelectorAll('.drop-target')) n.classList.remove('drop-target');
-  });
-
-  const ours = (e: DragEvent) => e.dataTransfer && [...e.dataTransfer.types].includes(MIME);
-  const hasFiles = (e: DragEvent) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
-
-  /** Makes `node` (a folder tile, a breadcrumb, the surface) accept dropped desk.items for folder `dir`. */
-  function armDropTarget(node: HTMLElement, dir: string) {
-    node.addEventListener('dragover', (e) => {
-      if (!canEdit) return;
-      if (ours(e)) { e.preventDefault(); e.dataTransfer!.dropEffect = e.altKey ? 'copy' : 'move'; node.classList.add('drop-target'); }
-      else if (hasFiles(e) && ctx.upload) { e.preventDefault(); e.dataTransfer!.dropEffect = 'copy'; node.classList.add('drop-target'); }
-    });
-    node.addEventListener('dragleave', (e) => { if (!node.contains(e.relatedTarget as Node | null)) node.classList.remove('drop-target'); });
-    node.addEventListener('drop', async (e) => {
-      node.classList.remove('drop-target');
-      if (!canEdit) return;
-      if (ours(e)) {
-        e.preventDefault();
-        e.stopPropagation();
-        let data: Clipboard;
-        try { data = JSON.parse(e.dataTransfer!.getData(MIME)); } catch { return; }
-        if (data.project !== project || data.line !== line) return flash('that belongs to another project or line.', true);
-        if (e.altKey) copyTo(data.paths, dir); else moveTo(data.paths, dir);
-      } else if (hasFiles(e) && ctx.upload) {
-        e.preventDefault();
-        e.stopPropagation(); // not the page-wide "upload a new version" drop
-        ctx.upload(dir, e.dataTransfer!);
-      }
-    });
-  }
-  // The surface itself means "this folder"; folder tiles arm themselves as they are made.
-  armDropTarget(surface, ctx.dir);
-
-  // ---- keyboard ----
-  surface.addEventListener('keydown', (e) => {
-    if ((e.target as Element).closest('input,textarea') || desk.renaming) return;
-    const mod = e.metaKey || e.ctrlKey;
-    const k = e.key;
-    const i = desk.items.findIndex((x) => x.path === desk.current);
-    const go = (n: number) => {
-      if (!desk.items.length) return;
-      const next = desk.items[Math.max(0, Math.min(desk.items.length - 1, n))];
-      if (e.shiftKey) {
-        if (desk.anchor === null) desk.anchor = desk.current ?? next.path;
-        selected.clear();
-        for (const p of rangeBetween(desk.items, desk.anchor, next.path)) selected.add(p);
-        desk.current = next.path;
-        paintSelection();
-        next.el.focus();
-      } else {
-        select([next.path]);
-        desk.anchor = next.path;
-      }
-      e.preventDefault();
-    };
-    const cols = () => {
-      if (desk.view === 'list' || !desk.items.length) return 1;
-      const top = desk.items[0].el.offsetTop;
-      return Math.max(1, desk.items.filter((x) => x.el.offsetTop === top).length);
-    };
-    const target = navIndex(k, { at: i, view: desk.view, count: desk.items.length, columns: cols });
-    if (target !== null) go(target);
-    else if (k === 'Enter' && !mod) { const it = itemOf(desk.current!); if (it) { e.preventDefault(); open(it); } }
-    else if (k === ' ' && !mod) { const it = itemOf(desk.current!); if (it && !it.isDir) { e.preventDefault(); open(it); } }
-    else if (k === 'F2') { e.preventDefault(); if (targets().length === 1) startRename(targets()[0]); }
-    else if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); if (selected.size) removeSelected(); }
-    else if (k === 'Escape') { selected.clear(); clipboard.value = null; paintSelection(); }
-    else if (k === 'ContextMenu' || (k === 'F10' && e.shiftKey)) {
-      e.preventDefault();
-      const it = itemOf(desk.current!);
-      const r = (it?.el || surface).getBoundingClientRect();
-      showMenu(r.left + 12, r.top + 12, it?.el || surface);
-    } else if (mod && k.toLowerCase() === 'a') { e.preventDefault(); select(desk.items.map((x) => x.path)); }
-    else if (mod && k.toLowerCase() === 'c') { e.preventDefault(); copyToClip('copy'); }
-    else if (mod && k.toLowerCase() === 'x') { e.preventDefault(); copyToClip('cut'); }
-    else if (mod && k.toLowerCase() === 'v') { e.preventDefault(); pasteInto(targets().length === 1 && itemOf(targets()[0])?.isDir ? targets()[0] : ctx.dir); }
-    else if (mod && k.toLowerCase() === 'd') { e.preventDefault(); duplicate(); }
-    else if (mod && k.toLowerCase() === 'i') { e.preventDefault(); openInfo(selected.size ? targets() : [ctx.dir]); }
-    else if (mod && k.toLowerCase() === 'z' && !e.shiftKey && pending.ops.length) { e.preventDefault(); pending.set(pending.ops.slice(0, -1)); }
-    else if (!mod && !e.altKey && k.length === 1) {
-      // Type a few letters to jump to a name.
-      const now = Date.now();
-      desk.typed = typedSoFar(desk.typed, desk.typedAt, k, now);
-      desk.typedAt = now;
-      const hit = desk.items.find((x) => x.name.toLowerCase().startsWith(desk.typed));
-      if (hit) { select([hit.path]); desk.anchor = hit.path; }
-    }
-  });
+  // ---- mouse, touch, drag and drop, keyboard ----
+  const { armDropTarget } = attachInput(Object.assign(desk, commands, { showMenu }));
 
   // ---- put it together ----
   const unwatch = pending.onChange(() => {
