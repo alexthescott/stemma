@@ -15,7 +15,7 @@
 
 use super::files::client_has;
 use crate::client::creds::{self, Entry};
-use crate::client::webcache::{self, Class, Key, Meta, Store, Writer};
+use crate::client::webcache::{self, Class, Entry as KeptEntry, Key, Meta, Store, Writer};
 use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
@@ -407,80 +407,52 @@ fn pump(
     }
 }
 
-/// Makes the call to the node on a blocking thread and streams its answer back.
-fn call_node(up: Upstream, body_rx: mpsc::Receiver<std::io::Result<Bytes>>, answer: Answer) {
-    let Upstream {
-        server,
-        token,
-        method,
-        path_and_query,
-        headers,
-    } = up;
-    let Answer {
-        head: head_tx,
-        chunks: chunk_tx,
-        cache: plan,
-    } = answer;
-    let url = format!("{server}{path_and_query}");
+/// Sends the browser's request to the node, with our token and whichever of the browser's headers
+/// are safe to pass on. With `own_validator` the question is about our copy, not the browser's: the
+/// browser's validator is left out, and `ours` (the kept copy's, if there is one) is sent instead.
+fn send_to_node(
+    up: &Upstream,
+    url: &str,
+    own_validator: bool,
+    ours: Option<&str>,
+    body_rx: mpsc::Receiver<std::io::Result<Bytes>>,
+) -> Result<ureq::http::Response<ureq::Body>, String> {
+    let mut b = ureq::http::Request::builder()
+        .method(up.method.clone())
+        .uri(url)
+        .header("authorization", format!("Bearer {}", up.token));
+    for name in PASS_ON {
+        if own_validator && *name == "if-none-match" {
+            continue;
+        }
+        if let Some(v) = up.headers.get(*name) {
+            b = b.header(*name, v);
+        }
+    }
+    if let Some(etag) = ours {
+        b = b.header("if-none-match", etag);
+    }
     let agent = shared_agent(&STREAM_AGENT, None);
-    // With a validated address the question to the node is about our copy, not the browser's:
-    // with no copy the node must send a body we can keep, even if the browser has one.
-    let validated = plan.as_ref().filter(|p| p.class == Class::Validated);
-    let mut hit = validated.and_then(|p| p.store.lookup(&server, &p.user, &p.url));
-    let ours = hit.as_ref().and_then(|h| h.entry.etag.clone());
-    let browser_has_ours = ours.as_deref().is_some_and(|e| client_has(&headers, e));
-    let own_validator = validated.is_some();
-    let send_headers = |mut b: ureq::http::request::Builder| {
-        b = b.header("authorization", format!("Bearer {token}"));
-        for name in PASS_ON {
-            if own_validator && *name == "if-none-match" {
-                continue;
-            }
-            if let Some(v) = headers.get(*name) {
-                b = b.header(*name, v);
-            }
-        }
-        if let Some(etag) = &ours {
-            b = b.header("if-none-match", etag);
-        }
-        b
-    };
-    let result = if matches!(method, Method::GET | Method::HEAD | Method::DELETE) {
-        let b = send_headers(
-            ureq::http::Request::builder()
-                .method(method.clone())
-                .uri(&url),
-        );
-        match b.body(()) {
-            Ok(req) => agent.run(req).map_err(|e| e.to_string()),
-            Err(e) => Err(e.to_string()),
-        }
+    if matches!(up.method, Method::GET | Method::HEAD | Method::DELETE) {
+        let req = b.body(()).map_err(|e| e.to_string())?;
+        agent.run(req).map_err(|e| e.to_string())
     } else {
         let mut reader = ChanReader {
             rx: body_rx,
             cur: Bytes::new(),
         };
-        let b = send_headers(
-            ureq::http::Request::builder()
-                .method(method.clone())
-                .uri(&url),
-        );
-        match b.body(ureq::SendBody::from_reader(&mut reader)) {
-            Ok(req) => agent.run(req).map_err(|e| e.to_string()),
-            Err(e) => Err(e.to_string()),
-        }
-    };
-    let mut resp = match result {
-        Ok(r) => r,
-        Err(e) => {
-            let _ = head_tx.send(Err(e));
-            return;
-        }
-    };
-    let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+        let req = b
+            .body(ureq::SendBody::from_reader(&mut reader))
+            .map_err(|e| e.to_string())?;
+        agent.run(req).map_err(|e| e.to_string())
+    }
+}
+
+/// The node's headers that go on to the browser.
+fn headers_for_browser(node: &ureq::http::HeaderMap) -> HeaderMap {
     let mut out = HeaderMap::new();
     for name in PASS_BACK {
-        if let Some(v) = resp.headers().get(*name) {
+        if let Some(v) = node.get(*name) {
             if let (Ok(n), Ok(v)) = (
                 HeaderName::from_bytes(name.as_bytes()),
                 HeaderValue::from_bytes(v.as_bytes()),
@@ -489,29 +461,85 @@ fn call_node(up: Upstream, body_rx: mpsc::Receiver<std::io::Result<Bytes>>, answ
             }
         }
     }
+    out
+}
+
+/// The headers of an answer that comes from our copy on disk.
+fn headers_of_kept(entry: &KeptEntry, size: u64) -> HeaderMap {
+    let mut out = HeaderMap::new();
+    let stored = [
+        (header::CONTENT_TYPE, entry.content_type.clone()),
+        (header::CACHE_CONTROL, entry.cache_control.clone()),
+        (header::ETAG, entry.etag.clone()),
+        (header::CONTENT_LENGTH, Some(size.to_string())),
+    ];
+    for (name, value) in stored {
+        if let Some(v) = value.and_then(|v| HeaderValue::from_str(&v).ok()) {
+            out.insert(name, v);
+        }
+    }
+    out
+}
+
+/// A writer to keep this answer, when this address is kept and the answer is worth keeping: a
+/// validated address is only useful with an ETag to ask about next time.
+fn copy_of_answer<'a>(
+    plan: Option<&'a Plan>,
+    server: &str,
+    status: StatusCode,
+    meta: &Meta,
+) -> Option<Writer<'a>> {
+    let p = plan.filter(|p| {
+        status == StatusCode::OK && (p.class == Class::LastReceived || meta.etag.is_some())
+    })?;
+    let meta = Meta {
+        etag: meta.etag.clone().filter(|_| p.class == Class::Validated),
+        content_type: meta.content_type.clone(),
+        cache_control: meta.cache_control.clone(),
+    };
+    let key = Key {
+        server,
+        user: &p.user,
+        url: &p.url,
+    };
+    p.store.writer(key, meta)
+}
+
+/// Makes the call to the node on a blocking thread and streams its answer back.
+fn call_node(up: Upstream, body_rx: mpsc::Receiver<std::io::Result<Bytes>>, answer: Answer) {
+    let Answer {
+        head: head_tx,
+        chunks: chunk_tx,
+        cache: plan,
+    } = answer;
+    let url = format!("{}{}", up.server, up.path_and_query);
+    // With a validated address the question to the node is about our copy, not the browser's:
+    // with no copy the node must send a body we can keep, even if the browser has one.
+    let validated = plan.as_ref().filter(|p| p.class == Class::Validated);
+    let mut hit = validated.and_then(|p| p.store.lookup(&up.server, &p.user, &p.url));
+    let ours = hit.as_ref().and_then(|h| h.entry.etag.clone());
+    let browser_has_ours = ours.as_deref().is_some_and(|e| client_has(&up.headers, e));
+    let own_validator = validated.is_some();
+    let mut resp = match send_to_node(&up, &url, own_validator, ours.as_deref(), body_rx) {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = head_tx.send(Err(e));
+            return;
+        }
+    };
+    let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let out = headers_for_browser(resp.headers());
     if matches!(status.as_u16(), 401 | 403 | 404) {
         if let Some(p) = &plan {
-            p.store.forget(&server, &p.user, &p.url);
+            p.store.forget(&up.server, &p.user, &p.url);
         }
     }
     // Unchanged, and the browser does not have it: the answer comes from disk.
     if status == StatusCode::NOT_MODIFIED && !browser_has_ours {
         if let Some(mut kept) = hit.take() {
-            let mut from_disk = HeaderMap::new();
-            let stored = [
-                (header::CONTENT_TYPE, kept.entry.content_type.clone()),
-                (header::CACHE_CONTROL, kept.entry.cache_control.clone()),
-                (header::ETAG, ours.clone()),
-                (header::CONTENT_LENGTH, Some(kept.size.to_string())),
-            ];
-            for (name, value) in stored {
-                if let Some(v) = value.and_then(|v| HeaderValue::from_str(&v).ok()) {
-                    from_disk.insert(name, v);
-                }
-            }
             let _ = head_tx.send(Ok(Head {
                 status: StatusCode::OK,
-                headers: from_disk,
+                headers: headers_of_kept(&kept.entry, kept.size),
             }));
             pump(&mut kept.file, &chunk_tx, None, None);
             return;
@@ -527,25 +555,7 @@ fn call_node(up: Upstream, body_rx: mpsc::Receiver<std::io::Result<Bytes>>, answ
         status,
         headers: out,
     }));
-    // A validated address is only useful with an ETag to ask about next time.
-    let copy = plan
-        .as_ref()
-        .filter(|p| {
-            status == StatusCode::OK && (p.class == Class::LastReceived || meta.etag.is_some())
-        })
-        .and_then(|p| {
-            let meta = Meta {
-                etag: meta.etag.clone().filter(|_| p.class == Class::Validated),
-                content_type: meta.content_type.clone(),
-                cache_control: meta.cache_control.clone(),
-            };
-            let key = Key {
-                server: &server,
-                user: &p.user,
-                url: &p.url,
-            };
-            p.store.writer(key, meta)
-        });
+    let copy = copy_of_answer(plan.as_ref(), &up.server, status, &meta);
     let mut reader = resp.body_mut().as_reader();
     pump(&mut reader, &chunk_tx, copy, announced);
 }
@@ -942,5 +952,37 @@ mod stale_probe_tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(hits.load(SeqCst), 2, "the background round did not run");
+    }
+}
+
+#[cfg(test)]
+mod answer_headers_tests {
+    use super::*;
+
+    #[test]
+    fn only_safe_headers_go_back_to_the_browser() {
+        let mut node = ureq::http::HeaderMap::new();
+        node.insert("content-type", "text/plain".parse().unwrap());
+        node.insert("etag", "\"v1\"".parse().unwrap());
+        node.insert("set-cookie", "stemma_session=secret".parse().unwrap());
+        node.insert("www-authenticate", "Bearer".parse().unwrap());
+        let out = headers_for_browser(&node);
+        assert_eq!(out.get("content-type").unwrap(), "text/plain");
+        assert_eq!(out.get("etag").unwrap(), "\"v1\"");
+        assert!(out.get("set-cookie").is_none());
+        assert!(out.get("www-authenticate").is_none());
+    }
+
+    #[test]
+    fn an_answer_from_disk_carries_what_was_kept_and_its_size() {
+        let entry: KeptEntry = serde_json::from_str(
+            r#"{"etag":"\"v1\"","content_type":"image/png","cache_control":null,"body":"x"}"#,
+        )
+        .unwrap();
+        let out = headers_of_kept(&entry, 42);
+        assert_eq!(out.get("content-type").unwrap(), "image/png");
+        assert_eq!(out.get("etag").unwrap(), "\"v1\"");
+        assert_eq!(out.get("content-length").unwrap(), "42");
+        assert!(out.get("cache-control").is_none());
     }
 }
