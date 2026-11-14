@@ -345,7 +345,7 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> ClientResult<Re
                 None => open_upload(&http, link, &lines)?,
             };
         let session_id = session.id.clone();
-        let outcome = (|| {
+        let outcome: ClientResult<Report> = (|| {
             // What we believe the line looked like. If it differs from the server's idea, it moved.
             let base = link
                 .last_synced
@@ -353,42 +353,20 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> ClientResult<Re
                 .or_else(|| line_head.clone())
                 .unwrap_or_default();
 
-            let declared = declare_all(&http, &session_id, &hashed, &mut report)?;
-            resume::save_upload(
-                cfg,
-                &id,
-                &resume::UploadState {
-                    server: link.server.clone(),
-                    project: link.project.clone(),
-                    line: link.line.clone(),
-                    session: session_id.clone(),
-                    paths: hashed.iter().map(|h| h.rel.clone()).collect(),
+            send_files(
+                &Push {
+                    http: &http,
+                    cfg,
+                    id: &id,
+                    hashed: &hashed,
+                    opts,
+                    progress: &progress,
+                    say: &say,
                 },
-            );
-            let to_send: Vec<&Hashed> = hashed
-                .iter()
-                .filter(|h| declared.need.contains(&h.rel))
-                .collect();
-            let send_bytes: u64 = to_send.iter().map(|h| h.size).sum();
-            if !to_send.is_empty() {
-                say(format!(
-                    "Uploading {} file{} ({}) ...",
-                    to_send.len(),
-                    if to_send.len() == 1 { "" } else { "s" },
-                    human(send_bytes)
-                ));
-            }
-            progress.resume_files(declared.staged, declared.staged_bytes);
-            upload_all(
-                &http,
+                link,
                 &session_id,
-                &to_send,
-                (declared.staged, declared.staged_bytes),
-                opts.quiet,
-                &progress,
+                &mut report,
             )?;
-            report.uploaded_files = to_send.len();
-            report.uploaded_bytes = send_bytes;
 
             if !summarize_upload(&http, &session_id, &mut report)? {
                 report.up_to_date = true;
@@ -403,29 +381,16 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> ClientResult<Re
                 let lost = files_lost(&http, link, &base, &hashed, &report);
                 refuse_mass_removal(&report, lost, hashed.is_empty())?;
             }
-
-            let message = format!(
-                "sync: {} new, {} changed, {} removed ({})",
-                report.added, report.modified, report.removed, device
-            );
-            let r = http.post_json(
-                &format!("/api/uploads/{session_id}/commit"),
-                &json!({ "mode": "replace", "base": base, "on_mismatch": "branch", "message": message }),
-            )?;
-            if r.status == 409
-                && r.body["error"]
-                    .as_str()
-                    .is_some_and(|e| e.contains("no changes"))
-            {
-                report.up_to_date = true;
-                report.behind = line_moved(link, line_head.as_deref());
-                return Ok(std::mem::take(&mut report));
+            match commit_upload(&http, &session_id, &base, &device, &report)? {
+                Some(body) => {
+                    session.done = true;
+                    record_commit(link, &body, &mut report);
+                }
+                None => {
+                    report.up_to_date = true;
+                    report.behind = line_moved(link, line_head.as_deref());
+                }
             }
-            if !r.ok() {
-                return Err(r.error());
-            }
-            session.done = true;
-            record_commit(link, &r.body, &mut report);
             Ok(std::mem::take(&mut report))
         })();
         match &outcome {
@@ -435,6 +400,98 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> ClientResult<Re
         }
         outcome
     })
+}
+
+/// What a push needs besides the link: where it talks, what it found in the folder, and how to say so.
+struct Push<'a> {
+    http: &'a Http,
+    cfg: &'a Path,
+    id: &'a str,
+    hashed: &'a [Hashed],
+    opts: &'a Options,
+    progress: &'a Progress,
+    say: &'a dyn Fn(String),
+}
+
+/// Tells the node what the folder holds, remembers the upload (so a cut-off push can carry on),
+/// then sends the files the node does not have yet.
+fn send_files(push: &Push, link: &Link, session_id: &str, report: &mut Report) -> ClientResult<()> {
+    let Push {
+        http,
+        cfg,
+        id,
+        hashed,
+        opts,
+        progress,
+        say,
+    } = push;
+    let declared = declare_all(http, session_id, hashed, report)?;
+    resume::save_upload(
+        cfg,
+        id,
+        &resume::UploadState {
+            server: link.server.clone(),
+            project: link.project.clone(),
+            line: link.line.clone(),
+            session: session_id.to_owned(),
+            paths: hashed.iter().map(|h| h.rel.clone()).collect(),
+        },
+    );
+    let to_send: Vec<&Hashed> = hashed
+        .iter()
+        .filter(|h| declared.need.contains(&h.rel))
+        .collect();
+    let send_bytes: u64 = to_send.iter().map(|h| h.size).sum();
+    if !to_send.is_empty() {
+        say(format!(
+            "Uploading {} file{} ({}) ...",
+            to_send.len(),
+            if to_send.len() == 1 { "" } else { "s" },
+            human(send_bytes)
+        ));
+    }
+    progress.resume_files(declared.staged, declared.staged_bytes);
+    upload_all(
+        http,
+        session_id,
+        &to_send,
+        (declared.staged, declared.staged_bytes),
+        opts.quiet,
+        progress,
+    )?;
+    report.uploaded_files = to_send.len();
+    report.uploaded_bytes = send_bytes;
+    Ok(())
+}
+
+/// Commits the upload as the line's next version and returns the node's answer. `None` when the
+/// node found nothing new in it.
+fn commit_upload(
+    http: &Http,
+    session_id: &str,
+    base: &str,
+    device: &str,
+    report: &Report,
+) -> ClientResult<Option<Value>> {
+    let message = format!(
+        "sync: {} new, {} changed, {} removed ({})",
+        report.added, report.modified, report.removed, device
+    );
+    let r = http.post_json(
+        &format!("/api/uploads/{session_id}/commit"),
+        &json!({ "mode": "replace", "base": base, "on_mismatch": "branch", "message": message }),
+    )?;
+    let nothing_new = r.status == 409
+        && r.body["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("no changes"));
+    if nothing_new {
+        return Ok(None);
+    }
+    if !r.ok() {
+        return Err(r.error());
+    }
+    Ok(Some(r.body))
 }
 
 /// The upload session a push that was cut off left on the node, if it can be carried on with: the
