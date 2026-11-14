@@ -1,5 +1,6 @@
-//! `stemma service`: install Stemma as a macOS launchd login agent, so the server (or the folder
-//! watcher, or the tray) starts at login and comes back if it stops.
+//! `stemma service`: install Stemma as a background service, so the server (or the folder watcher,
+//! or the tray) starts at login and comes back if it stops: a launchd login agent on macOS, a
+//! Task Scheduler task on Windows (`schtasks`), a systemd user unit on Linux (`systemd`).
 //!
 //! The plist text and the file locations are plain functions, tested everywhere. Only the calls
 //! to `launchctl` are macOS-specific, and they are skipped with `--no-load`.
@@ -13,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub mod schtasks;
+pub mod systemd;
 
 type Res<T> = Result<T, Box<dyn Error>>;
 
@@ -42,6 +44,30 @@ impl Kind {
             Kind::Serve => "serve",
             Kind::Watch => "watch",
             Kind::Tray => "tray",
+        }
+    }
+}
+
+/// What keeps Stemma running on this operating system. Each has its own module; the commands ask
+/// `Manager::current()` once instead of testing the operating system wherever they differ.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Manager {
+    /// macOS: this module.
+    Launchd,
+    /// Windows 11: `schtasks`.
+    TaskScheduler,
+    /// Linux, including a Raspberry Pi: `systemd`.
+    Systemd,
+}
+
+impl Manager {
+    pub fn current() -> Manager {
+        if cfg!(windows) {
+            Manager::TaskScheduler
+        } else if cfg!(target_os = "macos") {
+            Manager::Launchd
+        } else {
+            Manager::Systemd
         }
     }
 }
@@ -117,13 +143,15 @@ pub fn plist_path(home: &Path, kind: Kind) -> PathBuf {
         .join(format!("{}.plist", kind.label()))
 }
 
-/// The agent's log: `~/Library/Logs` on macOS, `%LOCALAPPDATA%\stemma\logs` on Windows.
+/// The agent's log, in the folder every other Stemma log goes to (`platform::log_dir`).
 pub fn log_path(home: &Path, kind: Kind) -> PathBuf {
-    let dir = if cfg!(windows) {
-        crate::platform::log_dir().unwrap_or_else(|| home.join("AppData/Local/stemma/logs"))
-    } else {
-        home.join("Library/Logs")
-    };
+    let dir = crate::platform::log_dir().unwrap_or_else(|| {
+        home.join(match Manager::current() {
+            Manager::Launchd => "Library/Logs",
+            Manager::TaskScheduler => "AppData/Local/stemma/logs",
+            Manager::Systemd => ".local/state/stemma",
+        })
+    });
     dir.join(format!("stemma-{}.log", kind.name()))
 }
 

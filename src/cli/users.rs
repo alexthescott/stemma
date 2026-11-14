@@ -127,7 +127,12 @@ pub(super) fn password_from_file(path: &Path) -> Result<String, Box<dyn Error>> 
     Ok(password)
 }
 
-pub(super) fn init(root: &Path, admin_name: &str, password_stdin: bool) -> CliResult {
+pub(super) fn init(
+    root: &Path,
+    admin_name: &str,
+    password_stdin: bool,
+    remember: bool,
+) -> CliResult {
     let from_file = std::env::var_os(ADMIN_PASSWORD_FILE_ENV).filter(|v| !v.is_empty());
     let password = match from_file {
         Some(file) if !password_stdin => password_from_file(Path::new(&file))?,
@@ -138,5 +143,23 @@ pub(super) fn init(root: &Path, admin_name: &str, password_stdin: bool) -> CliRe
     let mut repo = Repo::open(&dd)?;
     repo.create_user(admin_name, &hash)?;
     println!("initialized store at {}", root.display());
+    if remember {
+        remember_location(root)?;
+    } else {
+        println!(
+            "Next: `stemma --data-dir {} serve`. Add --remember to init (or set data_dir in the user config) to leave out --data-dir.",
+            root.display()
+        );
+    }
+    Ok(())
+}
+
+/// Writes the store's absolute location to the user config file.
+fn remember_location(root: &Path) -> CliResult {
+    let config = super::user_config_path().ok_or("no config folder: HOME is not set")?;
+    let absolute = crate::platform::canonicalize(root)?;
+    crate::repo::remember_data_dir(&config, &absolute)
+        .map_err(|e| format!("the store was created, but not remembered: {e}"))?;
+    println!("remembered it in {}", config.display());
     Ok(())
 }

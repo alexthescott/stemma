@@ -48,7 +48,8 @@ pub(super) fn store_command(command: Command, root: &Path) -> CliResult {
         Command::Init {
             admin_name,
             password_stdin,
-        } => init(root, &admin_name, password_stdin),
+            remember,
+        } => init(root, &admin_name, password_stdin, remember),
         Command::User { command } => {
             let (dd, mut repo) = open_repo(root)?;
             user_command(&dd, &mut repo, command)

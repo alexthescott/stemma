@@ -27,6 +27,10 @@ pub(super) enum Command {
         /// (Containers can instead set STEMMA_ADMIN_PASSWORD_FILE to a file holding it.)
         #[arg(long)]
         password_stdin: bool,
+        /// Write this store's location to the user config file, so later commands, the
+        /// background services and the tray find it without `--data-dir`.
+        #[arg(long)]
+        remember: bool,
     },
     /// Sign in to a Stemma server from this computer (stores a per-device token).
     Login {

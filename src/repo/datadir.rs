@@ -336,9 +336,67 @@ pub fn resolve_data_dir(
     Err(DataDirError::NoDataDir)
 }
 
+/// Records `data_dir` in the user-level config file, so later commands, the background services
+/// and the tray find the store without being told. Other keys in the file are kept.
+///
+/// An existing `data_dir` that names a different store is never replaced: two stores on one
+/// computer is a choice for the person to make by editing the file, not something to undo quietly.
+/// The file is written beside itself and renamed, so a reader never sees half of it.
+pub fn remember_data_dir(config: &Path, data_dir: &Path) -> Result<(), DataDirError> {
+    let mut table: toml::Table = match fs::read_to_string(config) {
+        Ok(text) => text
+            .parse()
+            .map_err(|e| DataDirError::BadConfig(format!("{}: {e}", config.display())))?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => toml::Table::new(),
+        Err(e) => return Err(e.into()),
+    };
+    let wanted = data_dir.to_string_lossy().into_owned();
+    match table.get("data_dir").and_then(|v| v.as_str()) {
+        Some(same) if same == wanted => return Ok(()),
+        Some(other) => {
+            return Err(DataDirError::BadConfig(format!(
+                "{} already names {other} as the data directory; edit it by hand to change that",
+                config.display()
+            )))
+        }
+        None => {}
+    }
+    table.insert("data_dir".into(), toml::Value::String(wanted));
+    if let Some(parent) = config.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let staged = config.with_extension("toml.new");
+    fs::write(&staged, toml::to_string_pretty(&table).unwrap_or_default())?;
+    fs::rename(&staged, config)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn remembering_the_data_dir_keeps_other_keys_and_never_swaps_stores() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("stemma/config.toml");
+        let store = dir.path().join("music");
+        remember_data_dir(&config, &store).unwrap();
+        assert_eq!(resolve_data_dir(None, None, Some(&config)).unwrap(), store);
+        // Same store again: fine, and nothing else in the file is lost.
+        fs::write(
+            &config,
+            format!("other = 1\ndata_dir = {:?}\n", store.to_string_lossy()),
+        )
+        .unwrap();
+        remember_data_dir(&config, &store).unwrap();
+        assert!(fs::read_to_string(&config).unwrap().contains("other = 1"));
+        // A different store is refused and the file is untouched.
+        let before = fs::read_to_string(&config).unwrap();
+        let err = remember_data_dir(&config, &dir.path().join("other-drive")).unwrap_err();
+        assert!(err.to_string().contains("edit it by hand"), "{err}");
+        assert_eq!(fs::read_to_string(&config).unwrap(), before);
+        assert!(!config.with_extension("toml.new").exists());
+    }
 
     #[test]
     fn heavy_previews_start_off_and_an_old_config_gets_the_same() {

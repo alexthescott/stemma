@@ -7,15 +7,19 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 
 pub(super) fn service_command(command: ServiceCommand, data_dir: Option<PathBuf>) -> CliResult {
-    use crate::service::{self, Kind, Launchctl};
+    use crate::service::{self, Kind, Launchctl, Manager};
     let home = service::home_dir()?;
     match command {
         ServiceCommand::Install(install) => install_service(install, data_dir, &home)?,
         ServiceCommand::Uninstall { kind } => {
-            let removed = if cfg!(windows) {
-                service::schtasks::uninstall(kind)?
-            } else {
-                service::uninstall(kind, &home, Launchctl::Run)?
+            let removed = match Manager::current() {
+                Manager::TaskScheduler => service::schtasks::uninstall(kind)?,
+                Manager::Launchd => service::uninstall(kind, &home, Launchctl::Run)?,
+                Manager::Systemd => service::systemd::uninstall(
+                    kind,
+                    &service::systemd::default_unit_dir(&home),
+                    false,
+                )?,
             };
             let outcome = if removed {
                 "stopped and removed"
@@ -32,10 +36,14 @@ pub(super) fn service_command(command: ServiceCommand, data_dir: Option<PathBuf>
         } => service::schtasks::run(kind, keep_awake, &log, &args)?,
         ServiceCommand::Status => {
             for kind in Kind::ALL {
-                let state = if cfg!(windows) {
-                    service::schtasks::state(kind, &service::log_path(&home, kind))
-                } else {
-                    service::state(kind, &home)
+                let state = match Manager::current() {
+                    Manager::TaskScheduler => {
+                        service::schtasks::state(kind, &service::log_path(&home, kind))
+                    }
+                    Manager::Launchd => service::state(kind, &home),
+                    Manager::Systemd => {
+                        service::systemd::state(kind, &service::systemd::default_unit_dir(&home))
+                    }
                 };
                 println!("{:<18} {}", kind.label(), state_text(state));
             }
@@ -55,7 +63,7 @@ fn state_text(state: crate::service::State) -> String {
 }
 
 fn install_service(install: ServiceInstall, data_dir: Option<PathBuf>, home: &Path) -> CliResult {
-    use crate::service::{self, Kind, Spec};
+    use crate::service::{self, Kind, Manager, Spec};
     if install.kind == Kind::Tray && !cfg!(any(target_os = "macos", windows)) {
         return Err("the tray is only available on macOS and Windows for now".into());
     }
@@ -71,10 +79,10 @@ fn install_service(install: ServiceInstall, data_dir: Option<PathBuf>, home: &Pa
         caffeinate: install.kind == Kind::Serve && !install.no_caffeinate,
         log: service::log_path(home, install.kind).display().to_string(),
     };
-    if cfg!(windows) {
-        install_windows_task(&spec, &install)
-    } else {
-        install_launch_agent(&spec, &install, home)
+    match Manager::current() {
+        Manager::TaskScheduler => install_windows_task(&spec, &install),
+        Manager::Launchd => install_launch_agent(&spec, &install, home),
+        Manager::Systemd => install_systemd_unit(&spec, &install, home),
     }
 }
 
@@ -88,8 +96,10 @@ fn warn_if_build_binary(exe: &str) {
     }
     let stable = if cfg!(windows) {
         r"%LOCALAPPDATA%\Programs\stemma"
-    } else {
+    } else if cfg!(target_os = "macos") {
         "/usr/local/bin"
+    } else {
+        "~/.local/bin"
     };
     eprintln!(
         "note: this agent will run {exe}, a build-folder binary that `cargo clean` removes; \
@@ -196,6 +206,43 @@ fn install_launch_agent(
         println!(
             "The Mac Mini should log in automatically after a restart (System Settings > Users & Groups).\n\
              If the drive is unplugged the server keeps retrying every 30 seconds until it is back."
+        );
+    }
+    Ok(())
+}
+
+fn install_systemd_unit(
+    spec: &crate::service::Spec,
+    install: &ServiceInstall,
+    home: &Path,
+) -> CliResult {
+    use crate::service::{systemd, Kind};
+    if install.print {
+        print!("{}", systemd::unit(spec));
+        return Ok(());
+    }
+    let units = systemd::default_unit_dir(home);
+    let done = systemd::install(spec, &units, install.no_load)?;
+    println!("wrote {}", done.path.display());
+    if install.no_load {
+        println!(
+            "not started; it starts at next login (or: systemctl --user enable --now {})",
+            systemd::unit_name(spec.kind)
+        );
+    } else {
+        println!("started; it starts again at every login. Log: {}", spec.log);
+    }
+    if install.kind == Kind::Serve {
+        if done.lingering {
+            println!("It also starts at boot, before anyone logs in.");
+        } else if !install.no_load {
+            println!(
+                "To start at boot with nobody logged in, run: sudo loginctl enable-linger $USER"
+            );
+        }
+        println!(
+            "If the drive is not mounted yet the server keeps retrying every 30 seconds until it is.\n\
+             Mount it by a fixed name (an /etc/fstab line with nofail), not by whichever /dev/sdX it got."
         );
     }
     Ok(())

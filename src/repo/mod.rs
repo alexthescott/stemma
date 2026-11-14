@@ -33,7 +33,9 @@ mod webauthn;
 pub use access::Access;
 pub use backup::{backup, BackupOptions};
 pub use checkout::checkout;
-pub use datadir::{resolve_data_dir, DataDir, DataDirError, StoreConfig, DATA_DIR_ENV};
+pub use datadir::{
+    remember_data_dir, resolve_data_dir, DataDir, DataDirError, StoreConfig, DATA_DIR_ENV,
+};
 pub use edit::{
     apply as apply_edits, describe as describe_edits, Op as EditOp, StoredFile,
     MAX_OPS as MAX_EDIT_OPS,
