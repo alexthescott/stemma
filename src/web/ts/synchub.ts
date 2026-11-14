@@ -9,7 +9,8 @@
 import { h, windowBox } from './dom.js';
 import { get } from './api.js';
 import { syncView } from './sync.js';
-import { foldersView, thisComputerWindows } from './folders.js';
+import { foldersView } from './folders.js';
+import { thisComputerWindows } from './foldersetup.js';
 import { nodesView } from './nodes.js';
 import { instance, localFolders } from './instance.js';
 import type { LocalOverview, FolderSummary, Role } from './model.js';

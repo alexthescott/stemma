@@ -3,7 +3,7 @@
 // All of it is read-only decoration; changing anything happens in the folders screens.
 import { h, shortId } from './dom.js';
 import { get } from './api.js';
-import { plural, basename, tag } from './folders.js';
+import { plural, basename, tag } from './folderkit.js';
 import { localFolders } from './instance.js';
 import { enc } from './util.js';
 const LETTER = { added: 'A', modified: 'M', deleted: 'D' };
