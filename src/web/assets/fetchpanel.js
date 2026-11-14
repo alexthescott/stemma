@@ -64,7 +64,7 @@ export function fetchPanel(peer, project, onDone) {
         if (result.room != null && bytes > result.room) {
             btn.disabled = true;
             status.className = 'error';
-            status.textContent = `${peer}’s changes need about ${fmtBytes(bytes)} but only ${fmtBytes(result.room)} fits under this node’s storage limit. Raise the limit or free space on the Storage page.`;
+            status.textContent = `${peer}’s changes need about ${fmtBytes(bytes)} but only ${fmtBytes(result.room)} fits under this node’s storage limit. Raise the limit or free space under settings ▸ storage.`;
         }
     }
     async function download(btn) {

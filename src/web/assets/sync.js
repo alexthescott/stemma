@@ -138,7 +138,7 @@ function actions(project, copy, r, st, lineNames, refresh, slot) {
 }
 function peersWindow(nodes, refresh) {
     if (!nodes.peers?.length) {
-        return windowBox('linked nodes', [h('p', { class: 'muted' }, 'no node is linked. see nodes to pair one.')]);
+        return windowBox('linked nodes', [h('p', { class: 'muted' }, 'no node is linked. ', h('a', { href: '#/sync/nodes' }, 'pair one under nodes'), '.')]);
     }
     return windowBox('linked nodes', nodes.peers.map((p) => h('div', { class: 'sync-peer' }, h('h3', null, p.name), h('dl', { class: 'sync-kv' }, h('dt', null, 'address'), h('dd', null, p.url || '—'), h('dt', null, 'fingerprint'), h('dd', null, h('code', null, p.fingerprint || '—'))), p.activity?.length
         ? table(['project', 'last', 'when'], p.activity.map((a) => [a.project, a.kind, `${fmtDate(a.at)} (${ago(a.at)})`]))

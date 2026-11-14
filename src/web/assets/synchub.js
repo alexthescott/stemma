@@ -40,6 +40,8 @@ function needsYou(folders) {
     rows.sort((a, b) => Number(b.w.primary) - Number(a.w.primary));
     return windowBox(`needs you · ${rows.length}`, h('div', { class: 'hub-needs' }, rows.map(({ f, w }) => h('div', { class: `hub-need${w.primary ? ' hot' : ''}` }, h('div', null, h('strong', null, f.project), ' ', h('span', { class: 'muted' }, base(f.dir)), h('br'), h('span', null, w.text)), h('a', { class: `button small${w.primary ? ' primary' : ''}`, href: w.href }, w.label)))), 'hub-needs-win');
 }
+/** The address of a jump tab: the page itself for projects, else its section. */
+const tabAddress = (id) => (id === 'projects' ? '#/sync' : `#/sync/${id}`);
 export async function syncHubView(root, tab, me, again) {
     const admin = me.role === 'admin';
     // This computer's folders: only from a browser on it. On a node they are its host's, so its admin
@@ -55,13 +57,13 @@ export async function syncHubView(root, tab, me, again) {
         ? 'nodes · this computer\u2019s connection, and other Stemma nodes you exchange versions with'
         : 'nodes · the node this computer syncs folders with'), nodesBody);
     const jump = (id, label) => h('a', {
-        class: 'tab', href: `#/sync/${id === 'projects' ? '' : id}`,
+        class: 'tab', href: tabAddress(id),
         onclick: (e) => {
             e.preventDefault();
             if (id === 'nodes')
                 nodes.open = true;
             document.getElementById(`hub-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            history.replaceState(null, '', `#/sync/${id === 'projects' ? '' : id}`);
+            history.replaceState(null, '', tabAddress(id));
         },
     }, label);
     root.replaceChildren(h('div', { class: 'page-head' }, h('h1', null, 'sync'), h('span', { class: 'muted' }, 'what is out of step, and what moves when · nothing syncs by itself')), h('nav', { class: 'tabs', 'aria-label': 'Jump to' }, ...(mine ? [jump('folders', 'folders')] : []), jump('projects', 'projects'), ...(admin || mine ? [jump('nodes', 'nodes')] : [])), needs, ...(mine ? [folders] : []), projects, ...(admin || mine ? [nodes] : []));

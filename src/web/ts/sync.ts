@@ -164,7 +164,7 @@ function actions(project: string, copy: string, r: LineCopy, st: StateInfo, line
 
 function peersWindow(nodes: NodesOverview, refresh: Refresh) {
   if (!nodes.peers?.length) {
-    return windowBox('linked nodes', [h('p', { class: 'muted' }, 'no node is linked. see nodes to pair one.')]);
+    return windowBox('linked nodes', [h('p', { class: 'muted' }, 'no node is linked. ', h('a', { href: '#/sync/nodes' }, 'pair one under nodes'), '.')]);
   }
   return windowBox('linked nodes', nodes.peers.map((p) => h('div', { class: 'sync-peer' },
     h('h3', null, p.name),

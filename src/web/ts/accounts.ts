@@ -7,6 +7,15 @@ import { avatar } from './avatar.js';
 
 const message = (err: unknown) => (err instanceof ApiError ? err.message : 'something went wrong');
 
+/** Where a passkey can be added from the address this page is open at. */
+function passkeyAddressAdvice(): string {
+  if (location.hostname === '127.0.0.1' || location.hostname === '[::1]') {
+    const here = `${location.protocol}//localhost${location.port ? `:${location.port}` : ''}`;
+    return `Passkeys don’t work at this address. On this computer, open ${here} instead.`;
+  }
+  return 'Passkeys aren’t set up for this address. Open Stemma at its HTTPS address (for example over Tailscale), or at localhost on the node’s own computer, to add one.';
+}
+
 export async function inviteView(root: HTMLElement, token: string, onDone: (session: SignedIn) => void) {
   clear(root);
   let who: string;
@@ -240,7 +249,7 @@ export async function passkeysDialog() {
     addBtn.hidden = !enabled;
     if (!enabled) {
       body.append(h('p', { class: 'muted' },
-        'Passkeys aren’t set up for this address. Open Stemma at its HTTPS address (for example over Tailscale) to add one.'));
+        passkeyAddressAdvice()));
     }
     let passkeys: PasskeyRow[];
     try { passkeys = (await get<{ passkeys: PasskeyRow[] }>('/api/webauthn/credentials')).passkeys; }
@@ -298,6 +307,10 @@ export async function devicesDialog() {
       h('div', null, h('strong', null, t.name), t.current && h('span', { class: 'badge' }, 'this device'), h('br'),
         h('span', { class: 'muted' }, `last used ${when(t.last_used)} \u00b7 expires ${fmtDate(t.expires_at)}`)),
       h('button', { class: 'button small danger', onclick: async () => {
+        const question = t.current
+          ? 'Revoke this device? This computer will stop syncing until you sign in again.'
+          : `Revoke “${t.name}”? It is signed out at once.`;
+        if (!window.confirm(question)) return;
         try { await del(accountUrls.token(t.id)); await load(); } catch (err) { body.append(h('p', { class: 'error' }, message(err))); }
       } }, 'Revoke')))));
   }

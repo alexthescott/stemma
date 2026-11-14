@@ -39,7 +39,7 @@ function parseHash(): { view: string; name?: string; token?: string; sub?: strin
   // Storage lives in settings, and nodes and folders on the sync page; the old addresses still land there.
   if (path === '/storage') return { view: 'settings', sub: 'storage' };
   if (path === '/nodes') return { view: 'sync', sub: 'nodes' };
-  const sync = /^\/sync(?:\/(folders|nodes))?$/.exec(path);
+  const sync = /^\/sync(?:\/(folders|nodes)?)?$/.exec(path);
   if (sync) return { view: 'sync', sub: sync[1] || '' };
   const folders = /^\/folders(?:\/([a-z]+))?$/.exec(path);
   if (folders) return { view: 'folders', sub: folders[1] || '', params };

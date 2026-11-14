@@ -17,17 +17,22 @@ export function setUnauthorizedHandler(fn: () => void) { onUnauthorized = fn; }
 let confirmPasskey: (() => Promise<unknown>) | null = null;
 export function setPasskeyConfirmer(fn: () => Promise<unknown>) { confirmPasskey = fn; }
 
+/** The headers every change carries: the CSRF token, and the mark this computer's own server asks
+ * for (with no store the page is served by it, and it accepts changes only from its own page). */
+function changeHeaders(): Record<string, string> {
+  return { 'x-csrf-token': csrf, 'x-stemma-local': '1' };
+}
+
+// A wrong passkey or password answers 401 as well; that is a failed sign-in, not an expired session.
+const isSignInAttempt = (url: string) => url.endsWith('/api/login') || url.includes('/api/webauthn/login/');
+
 async function request<T = any>(method: string, url: string, body?: unknown, retried = false): Promise<T> {
   const opts: RequestInit & { headers: Record<string, string> } = { method, headers: {}, credentials: 'same-origin' };
   if (body !== undefined) {
     opts.headers['content-type'] = 'application/json';
     opts.body = JSON.stringify(body);
   }
-  if (method !== 'GET') {
-    opts.headers['x-csrf-token'] = csrf;
-    // With no store the page is served by the local server, which accepts changes only from its own page.
-    opts.headers['x-stemma-local'] = '1';
-  }
+  if (method !== 'GET') Object.assign(opts.headers, changeHeaders());
   const res = await fetch(url, opts);
   // This computer's own server says when the node it uses cannot be reached (see app.js's banner).
   if (res.status === 503 || res.headers.get('x-stemma-offline')) {
@@ -35,7 +40,7 @@ async function request<T = any>(method: string, url: string, body?: unknown, ret
   } else if (res.ok && url.startsWith('/api/')) {
     window.dispatchEvent(new CustomEvent('stemma:node', { detail: { offline: false } }));
   }
-  if (res.status === 401 && !url.endsWith('/api/login')) {
+  if (res.status === 401 && !isSignInAttempt(url)) {
     onUnauthorized();
     throw new ApiError(401, 'please log in');
   }
@@ -109,7 +114,7 @@ export function sendFile(method: string, url: string, file: XMLHttpRequestBodyIn
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open(method, url);
-    xhr.setRequestHeader('x-csrf-token', csrf);
+    for (const [name, value] of Object.entries(changeHeaders())) xhr.setRequestHeader(name, value);
     xhr.setRequestHeader('content-type', 'application/octet-stream');
     xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(e.loaded); };
     xhr.onload = () => {

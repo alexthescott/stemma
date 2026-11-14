@@ -172,7 +172,7 @@ function fillRemote(el, state, p, r, refresh) {
     const parts = [];
     parts.push(h('h3', null, '↓ you may fetch'));
     if (!fetchable.length)
-        parts.push(h('p', { class: 'muted' }, `${p.name} has not shared anything with you yet. Ask its admin to allow it under Nodes.`));
+        parts.push(h('p', { class: 'muted' }, `${p.name} has not shared anything with you yet. Ask its admin to allow it under sync ▸ nodes.`));
     else {
         const all = fetchPanel(p.name, null, refresh);
         parts.push(h('p', null, fetchable.map((x) => x.name).join(', ')), all);

@@ -1,4 +1,4 @@
-// Shared bits for the Storage and Nodes pages: the explicit node actions (check, fetch, push)
+// Shared bits for settings ▸ storage and sync ▸ nodes: the explicit node actions (check, fetch, push)
 // and small formatters. Nothing here runs by itself: every transfer starts from a button.
 import { get, post, del, ApiError } from './api.js';
 export const enc = encodeURIComponent;
@@ -25,7 +25,7 @@ export async function runJob(peer, body, onTick) {
         if (job.state !== 'running')
             return job;
     }
-    throw new ApiError(0, 'the transfer is taking very long. check the Nodes page later.');
+    throw new ApiError(0, 'the transfer is taking very long. check sync ▸ nodes later.');
 }
 // Sizes the way drives are sold (1 GB = 1,000,000,000 bytes), matching the limit the server enforces.
 export function fmtSize(n) {

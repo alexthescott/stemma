@@ -338,6 +338,10 @@ async function main() {
   check(await page.eval("!document.querySelector('.info-pane').open && !document.querySelector('.win .sync-legend')"), 'the explanation of the sync states is an info pane, closed until asked for');
   await page.click('.info-pane summary');
   check(await page.eval("document.querySelector('.info-pane').open && document.querySelectorAll('.info-pane dt').length >= 5"), 'opening the info pane lists what each state means');
+  // The "projects" jump tab used to write `#/sync/`, which the router sent to the project list.
+  await page.go('#/sync/');
+  await page.waitFor("document.querySelector('.info-pane')", 'the sync overview from a trailing slash');
+  check(await page.eval("document.querySelector('.tabs') !== null"), 'the sync address with a trailing slash is still the sync page');
 
   // ---------- merge flow and deleting a line ----------
   console.log('Lines');
@@ -667,6 +671,12 @@ async function main() {
     check(/files only/.test(t) && /files and full history/.test(t) && /nodes this computer uses/.test(t), 'after connecting, set up shows what this computer keeps and which node it uses');
     check(!/the whole node/.test(t) && !/bring in selected/.test(t), 'set up no longer asks what to follow or lists projects to bring in');
     await page.shot('local-setup.png');
+
+    // Uploads, covers and avatars go up as raw files (XHR); this computer's own server refuses a
+    // change that is not marked as coming from its page. A file the node has no use for is answered
+    // by the node (404, not found), never turned back at the gate with 403.
+    const upload = await page.eval(`import('/api.js').then((m) => m.sendFile('PUT', '/api/projects/nothing-here/files/x', new Blob(['x'])).then(() => 0, (e) => e.status))`);
+    check(upload !== 403, `a file sent from this computer's page passes its own server's gate (answered ${upload})`);
 
     // Bring one project in to a new folder, from its own page.
     await page.go('#/folders');

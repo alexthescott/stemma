@@ -42,7 +42,7 @@ export function openPushDialog({ project, peer = null, lines = null, onDone }: P
     if (!open.length) {
       body.replaceChildren(
         h('p', null, 'no linked node accepts pushes to this project yet.'),
-        h('p', { class: 'muted' }, 'on the other node, open Nodes, find this node, and allow pushes for “' + project + '”. (Pushing never changes their lines; what you send arrives as copies they can merge.)'),
+        h('p', { class: 'muted' }, 'on the other node, open sync ▸ nodes, find this node, and allow pushes for “' + project + '”. (Pushing never changes their lines; what you send arrives as copies they can merge.)'),
         ...targets.filter((t) => t.why).map((t) => h('p', { class: 'muted' }, `${t.name}: ${t.why}`)),
         close);
       return;

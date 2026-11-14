@@ -49,6 +49,9 @@ function needsYou(folders: FolderSummary[]) {
       h('a', { class: `button small${w!.primary ? ' primary' : ''}`, href: w!.href }, w!.label)))), 'hub-needs-win');
 }
 
+/** The address of a jump tab: the page itself for projects, else its section. */
+const tabAddress = (id: string) => (id === 'projects' ? '#/sync' : `#/sync/${id}`);
+
 export async function syncHubView(root: HTMLElement, tab: HubTab, me: { role: Role; user: string | null }, again: () => unknown) {
   const admin = me.role === 'admin';
   // This computer's folders: only from a browser on it. On a node they are its host's, so its admin
@@ -65,12 +68,12 @@ export async function syncHubView(root: HTMLElement, tab: HubTab, me: { role: Ro
     : 'nodes · the node this computer syncs folders with'), nodesBody);
 
   const jump = (id: string, label: string) => h('a', {
-    class: 'tab', href: `#/sync/${id === 'projects' ? '' : id}`,
+    class: 'tab', href: tabAddress(id),
     onclick: (e: Event) => {
       e.preventDefault();
       if (id === 'nodes') nodes.open = true;
       document.getElementById(`hub-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      history.replaceState(null, '', `#/sync/${id === 'projects' ? '' : id}`);
+      history.replaceState(null, '', tabAddress(id));
     },
   }, label);
 

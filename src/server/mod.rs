@@ -54,9 +54,10 @@ pub async fn serve(
     let listener = tokio::net::TcpListener::bind(bind).await?;
     log_info!(
         "serve",
-        "{} {} listening on http://{}",
+        "{} {} listening on {} (bound {})",
         crate::APP_NAME,
         env!("CARGO_PKG_VERSION"),
+        crate::client::status::local_web_url(listener.local_addr()?),
         listener.local_addr()?
     );
     serve_on(listener, router(state), HEADER_READ_TIMEOUT, async {

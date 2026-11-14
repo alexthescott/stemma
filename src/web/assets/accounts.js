@@ -4,6 +4,14 @@ import { get, post, del, acceptInvite, accountUrls, ApiError } from './api.js';
 import { passkeysSupported, registerPasskey, PasskeyCancelled } from './webauthn.js';
 import { avatar } from './avatar.js';
 const message = (err) => (err instanceof ApiError ? err.message : 'something went wrong');
+/** Where a passkey can be added from the address this page is open at. */
+function passkeyAddressAdvice() {
+    if (location.hostname === '127.0.0.1' || location.hostname === '[::1]') {
+        const here = `${location.protocol}//localhost${location.port ? `:${location.port}` : ''}`;
+        return `Passkeys don’t work at this address. On this computer, open ${here} instead.`;
+    }
+    return 'Passkeys aren’t set up for this address. Open Stemma at its HTTPS address (for example over Tailscale), or at localhost on the node’s own computer, to add one.';
+}
 export async function inviteView(root, token, onDone) {
     clear(root);
     let who;
@@ -216,7 +224,7 @@ export async function passkeysDialog() {
         const { enabled } = await get('/api/webauthn/available').catch(() => ({ enabled: true }));
         addBtn.hidden = !enabled;
         if (!enabled) {
-            body.append(h('p', { class: 'muted' }, 'Passkeys aren’t set up for this address. Open Stemma at its HTTPS address (for example over Tailscale) to add one.'));
+            body.append(h('p', { class: 'muted' }, passkeyAddressAdvice()));
         }
         let passkeys;
         try {
@@ -291,6 +299,11 @@ export async function devicesDialog() {
             return;
         }
         body.append(h('ul', { class: 'user-list' }, tokens.map((t) => h('li', { class: 'user-row' }, h('div', null, h('strong', null, t.name), t.current && h('span', { class: 'badge' }, 'this device'), h('br'), h('span', { class: 'muted' }, `last used ${when(t.last_used)} \u00b7 expires ${fmtDate(t.expires_at)}`)), h('button', { class: 'button small danger', onclick: async () => {
+                const question = t.current
+                    ? 'Revoke this device? This computer will stop syncing until you sign in again.'
+                    : `Revoke “${t.name}”? It is signed out at once.`;
+                if (!window.confirm(question))
+                    return;
                 try {
                     await del(accountUrls.token(t.id));
                     await load();
