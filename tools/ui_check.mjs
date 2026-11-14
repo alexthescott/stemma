@@ -435,6 +435,29 @@ async function main() {
   await page.click('dialog.wide button', 'cancel');
   await page.waitFor("!document.querySelector('dialog.wide')", 'the upload dialog closing');
   await page.eval("(() => { XMLHttpRequest.prototype.open = window.__xhr.open; XMLHttpRequest.prototype.send = window.__xhr.send; })()");
+  // Names Windows can't have: the dialog waits for a choice, and each choice does what it says.
+  const pickNames = (names) => `(() => { const dt = new DataTransfer(); for (const n of ${JSON.stringify(names)}) dt.items.add(new File([n], n)); const i = document.querySelectorAll('dialog.wide input[type=file]')[1]; i.files = dt.files; i.dispatchEvent(new Event('change')); })()`;
+  for (const choice of ['rename', 'skip']) {
+    await page.click('.ph-actions button', 'upload');
+    await page.waitFor("document.querySelector('dialog.wide .dropzone')", 'the upload dialog for odd names');
+    await page.eval(pickNames(['fine.txt', 'what?.txt']));
+    await page.waitFor("!document.querySelector('dialog.wide fieldset.modes').hidden || [...document.querySelectorAll('dialog.wide legend')].some((l) => /can.t exist on Windows/.test(l.textContent))", 'the name choice');
+    check(/1 name can.t exist on Windows/.test(await page.text('dialog.wide')) && await page.eval("![...document.querySelectorAll('dialog.wide button')].find((b) => b.textContent === 'upload').disabled"), `a name Windows can't have waits for a choice (${choice})`);
+    check(await page.eval("document.querySelector('dialog.wide .upload-summary').children.length === 0"), 'nothing is uploaded before the choice is made');
+    if (choice === 'skip') await page.eval("document.querySelector('dialog.wide input[name=names][value=skip]').click()");
+    await page.click('dialog.wide button', 'upload');
+    await page.waitFor("/new/.test(document.querySelector('dialog.wide .summary-line')?.textContent || '')", `the summary after ${choice}`);
+    const noteText = await page.text('dialog.wide');
+    check(choice === 'rename' ? /2 new/.test(noteText) && /1 name renamed to work on Windows/.test(noteText) : /1 new/.test(noteText) && /1 file left out/.test(noteText), `choosing "${choice}" is applied to what is uploaded (${noteText.slice(0, 200).replace(/\s+/g, ' ')})`);
+    if (choice === 'rename') {
+      // Replacing the whole version leaves out what was not uploaded, and the summary says so.
+      await page.eval("document.querySelector('dialog.wide input[name=mode][value=replace]').click()");
+      await page.waitFor("/removed/.test(document.querySelector('dialog.wide .summary-line')?.textContent || '')", 'the replace summary');
+      check(/removed/.test(await page.text('dialog.wide .summary-line')), 'replace mode recounts the summary with the files it would leave out');
+    }
+    await page.click('dialog.wide button', 'cancel');
+    await page.waitFor("!document.querySelector('dialog.wide')", 'the upload dialog closing');
+  }
   await page.click('.ph-actions button', 'merge');
   await page.waitFor("document.querySelector('dialog.merge-flow .merge-headline')", 'the merge preview');
   await page.eval("(() => { const s = document.querySelector('dialog.merge-flow select'); s.value = 'take-2'; s.dispatchEvent(new Event('change')); })()");
