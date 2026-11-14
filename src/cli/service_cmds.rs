@@ -7,20 +7,12 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 
 pub(super) fn service_command(command: ServiceCommand, data_dir: Option<PathBuf>) -> CliResult {
-    use crate::service::{self, Kind, Launchctl, Manager};
+    use crate::service::{self, Kind, Manager};
     let home = service::home_dir()?;
     match command {
         ServiceCommand::Install(install) => install_service(install, data_dir, &home)?,
         ServiceCommand::Uninstall { kind } => {
-            let removed = match Manager::current() {
-                Manager::TaskScheduler => service::schtasks::uninstall(kind)?,
-                Manager::Launchd => service::uninstall(kind, &home, Launchctl::Run)?,
-                Manager::Systemd => service::systemd::uninstall(
-                    kind,
-                    &service::systemd::default_unit_dir(&home),
-                    false,
-                )?,
-            };
+            let removed = uninstall_kind(kind, &home)?;
             let outcome = if removed {
                 "stopped and removed"
             } else {
@@ -52,6 +44,21 @@ pub(super) fn service_command(command: ServiceCommand, data_dir: Option<PathBuf>
     Ok(())
 }
 
+/// Stops and removes one service. False when it was not installed.
+pub(super) fn uninstall_kind(
+    kind: crate::service::Kind,
+    home: &Path,
+) -> Result<bool, Box<dyn Error>> {
+    use crate::service::{self, Launchctl, Manager};
+    Ok(match Manager::current() {
+        Manager::TaskScheduler => service::schtasks::uninstall(kind)?,
+        Manager::Launchd => service::uninstall(kind, home, Launchctl::Run)?,
+        Manager::Systemd => {
+            service::systemd::uninstall(kind, &service::systemd::default_unit_dir(home), false)?
+        }
+    })
+}
+
 fn state_text(state: crate::service::State) -> String {
     use crate::service::State;
     match state {
@@ -63,14 +70,23 @@ fn state_text(state: crate::service::State) -> String {
 }
 
 fn install_service(install: ServiceInstall, data_dir: Option<PathBuf>, home: &Path) -> CliResult {
+    let exe = crate::platform::simplify(std::env::current_exe()?);
+    warn_if_build_binary(&exe.to_string_lossy());
+    install_service_of(&exe, install, data_dir, home)
+}
+
+/// Installs one service that runs `exe` (the running program, or the copy `stemma install` made).
+pub(super) fn install_service_of(
+    exe: &Path,
+    install: ServiceInstall,
+    data_dir: Option<PathBuf>,
+    home: &Path,
+) -> CliResult {
     use crate::service::{self, Kind, Manager, Spec};
     if install.kind == Kind::Tray && !cfg!(any(target_os = "macos", windows)) {
         return Err("the tray is only available on macOS and Windows for now".into());
     }
-    let exe = crate::platform::simplify(std::env::current_exe()?)
-        .to_string_lossy()
-        .into_owned();
-    warn_if_build_binary(&exe);
+    let exe = exe.to_string_lossy().into_owned();
     let args = service_args(&install, data_dir)?;
     let spec = Spec {
         kind: install.kind,
@@ -119,11 +135,17 @@ fn service_args(
             // The agent runs with no shell, so the data directory must be spelled out
             // and absolute. Refuse now (rather than fail at every login) if it is not a
             // store, or if the drive is unplugged.
-            let root = data_root(data_dir)?;
-            DataDir::open(&root)?;
-            let root = crate::platform::canonicalize(&root)?;
-            args.extend(["--data-dir".into(), root.to_string_lossy().into_owned()]);
-            args.extend(["serve".into(), "--bind".into(), install.bind.to_string()]);
+            if install.sync_only {
+                // No `--data-dir`: `serve` then serves this computer's folders, and serves a store
+                // instead once one is remembered in the user config (see `init --remember`).
+                args.extend(["serve".into(), "--bind".into(), install.bind.to_string()]);
+            } else {
+                let root = data_root(data_dir)?;
+                DataDir::open(&root)?;
+                let root = crate::platform::canonicalize(&root)?;
+                args.extend(["--data-dir".into(), root.to_string_lossy().into_owned()]);
+                args.extend(["serve".into(), "--bind".into(), install.bind.to_string()]);
+            }
             if !install.bind.ip().is_loopback() && !install.allow_remote {
                 return Err(format!(
                     "{} is not a loopback address; add --allow-remote to expose Stemma beyond this machine",
@@ -163,7 +185,7 @@ fn install_windows_task(spec: &crate::service::Spec, install: &ServiceInstall) -
     } else {
         println!("started. Log: {}", spec.log);
     }
-    if install.kind == Kind::Serve {
+    if install.kind == Kind::Serve && !install.sync_only {
         println!(
             "While it runs the PC will not go to sleep (pass --no-caffeinate to allow it).\n\
              It runs only while you are logged on; to serve after a restart, set Windows to sign in \
@@ -202,7 +224,7 @@ fn install_launch_agent(
             spec.log
         );
     }
-    if install.kind == Kind::Serve {
+    if install.kind == Kind::Serve && !install.sync_only {
         println!(
             "The Mac Mini should log in automatically after a restart (System Settings > Users & Groups).\n\
              If the drive is unplugged the server keeps retrying every 30 seconds until it is back."
@@ -232,7 +254,7 @@ fn install_systemd_unit(
     } else {
         println!("started; it starts again at every login. Log: {}", spec.log);
     }
-    if install.kind == Kind::Serve {
+    if install.kind == Kind::Serve && !install.sync_only {
         if done.lingering {
             println!("It also starts at boot, before anyone logs in.");
         } else if !install.no_load {
@@ -246,4 +268,44 @@ fn install_systemd_unit(
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::service::Kind;
+
+    fn install(kind: Kind, sync_only: bool) -> ServiceInstall {
+        ServiceInstall {
+            kind,
+            bind: "127.0.0.1:8080".parse().unwrap(),
+            allow_remote: false,
+            secure_cookies: false,
+            trust_proxy: false,
+            no_caffeinate: false,
+            sync_only,
+            target: None,
+            no_load: true,
+            print: true,
+        }
+    }
+
+    #[test]
+    fn a_sync_only_server_names_no_data_directory() {
+        let args = service_args(&install(Kind::Serve, true), None).unwrap();
+        assert_eq!(args, ["serve", "--bind", "127.0.0.1:8080"]);
+    }
+
+    #[test]
+    fn a_server_with_no_data_directory_is_refused_unless_it_is_sync_only() {
+        // Not at every login, but now: with nothing to name, `serve` would quietly be the sync-only page.
+        let dir = tempfile::tempdir().unwrap();
+        let err = service_args(
+            &install(Kind::Serve, false),
+            Some(dir.path().join("missing")),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("not an initialized Stemma store"), "{err}");
+    }
 }

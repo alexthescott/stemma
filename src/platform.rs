@@ -2,6 +2,7 @@
 //! config lives, how a real filesystem path is spelled and compared, and who the user is.
 //! Everything else stays portable and calls these.
 
+use std::io;
 use std::path::{Component, Path, PathBuf};
 
 /// The person's home folder (`$HOME`, or `%USERPROFILE%` on Windows), or the filesystem root if neither is set.
@@ -56,6 +57,46 @@ pub fn log_dir() -> Option<PathBuf> {
             .or_else(|| var("HOME").map(|h| h.join(".local/state")))
             .map(|d| d.join(crate::APP_NAME))
     }
+}
+
+/// Where `stemma install` puts the program: `%LOCALAPPDATA%\\Programs\\stemma` on Windows, else
+/// `~/.local/bin`. A folder of the person's own, so installing needs no administrator password.
+pub fn install_dir() -> Option<PathBuf> {
+    let var = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    if cfg!(windows) {
+        var("LOCALAPPDATA").map(|d| d.join("Programs").join(crate::APP_NAME))
+    } else {
+        var("HOME").map(|h| h.join(".local/bin"))
+    }
+}
+
+/// Opens a web address in the person's browser. Only `http` and `https`: the system's opener
+/// also runs files and other kinds of address, and what reaches here may come from a file.
+pub fn open_url(url: &str) -> io::Result<()> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "only web addresses can be opened",
+        ));
+    }
+    let mut cmd = if cfg!(target_os = "macos") {
+        let mut c = std::process::Command::new("open");
+        c.arg(url);
+        c
+    } else if cfg!(windows) {
+        let mut c = std::process::Command::new("rundll32");
+        c.args(["url.dll,FileProtocolHandler", url]);
+        c
+    } else {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(url);
+        c
+    };
+    cmd.spawn().map(drop)
 }
 
 /// Per-user folder for data that can always be fetched again: `%LOCALAPPDATA%\\stemma\\cache` on

@@ -32,6 +32,21 @@ pub(super) enum Command {
         #[arg(long)]
         remember: bool,
     },
+    /// Put Stemma where it belongs on this computer and start it at every login: the page for
+    /// this computer's folders (and, where there is one, the status icon). Safe to run again to
+    /// upgrade. Never touches a store or a folder.
+    Install {
+        /// Put the files in place but do not start anything now.
+        #[arg(long)]
+        no_load: bool,
+        /// Only print what would be set up; change nothing.
+        #[arg(long)]
+        print: bool,
+    },
+    /// Stop and remove what `install` set up. A store and every folder stay as they are.
+    Uninstall,
+    /// Open Stemma's page for this computer in the browser.
+    Open,
     /// Sign in to a Stemma server from this computer (stores a per-device token).
     Login {
         /// The server, e.g. https://files.example.com or http://stemma.local:8090
@@ -432,6 +447,10 @@ pub(super) struct ServiceInstall {
     /// serve: do not wrap the server in `caffeinate -s` (which keeps the Mac awake).
     #[arg(long)]
     pub(super) no_caffeinate: bool,
+    /// serve: no store on this computer; serve only the page for its linked folders. Without
+    /// this, a data directory is required (and checked now, not at every login).
+    #[arg(long)]
+    pub(super) sync_only: bool,
     /// watch: only this link (folder path or project name); all links if omitted.
     #[arg(long)]
     pub(super) target: Option<String>,

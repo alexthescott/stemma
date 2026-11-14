@@ -1,0 +1,144 @@
+name: Release
+
+# Started by hand: Actions > Release > Run workflow (or `gh workflow run release.yml -f version=0.2.0`).
+# Nothing here runs on a push or a tag. The whole CI battery (formatting, clippy, tests on Linux,
+# macOS and Windows, the exposure check) runs first; if any of it fails, nothing is built.
+# The result is a DRAFT release: nothing is public until the owner publishes it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, e.g. 0.2.0. Must match version in Cargo.toml."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          WANTED: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          wanted="${WANTED#v}"
+          [[ "$wanted" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "not a version: $WANTED"; exit 1; }
+          have="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          [[ "$wanted" == "$have" ]] || { echo "Cargo.toml says $have, not $wanted: bump it first"; exit 1; }
+          echo "version=$wanted" >> "$GITHUB_OUTPUT"
+
+  # The same workflow that runs on every push, as a gate.
+  tests:
+    needs: check-version
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: [check-version, tests]
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { name: macos-universal, os: macos-latest, kind: macos }
+          - { name: windows-x86_64, os: windows-latest, kind: windows, target: x86_64-pc-windows-msvc }
+          - { name: windows-aarch64, os: windows-latest, kind: windows, target: aarch64-pc-windows-msvc }
+          # glibc 2.17 builds run on every Raspberry Pi OS and on current desktops.
+          - { name: linux-x86_64, os: ubuntu-latest, kind: linux, target: x86_64-unknown-linux-gnu.2.17 }
+          - { name: linux-aarch64, os: ubuntu-latest, kind: linux, target: aarch64-unknown-linux-gnu.2.17 }
+    runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.check-version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.name }}
+
+      - name: Build (macOS, one binary for both chips)
+        if: matrix.kind == 'macos'
+        shell: bash
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          mkdir -p dist/stemma
+          lipo -create -output dist/stemma/stemma \
+            target/aarch64-apple-darwin/release/stemma target/x86_64-apple-darwin/release/stemma
+
+      - name: Build (Windows)
+        if: matrix.kind == 'windows'
+        shell: bash
+        run: |
+          rustup target add "${{ matrix.target }}"
+          cargo build --release --locked --target "${{ matrix.target }}"
+          mkdir -p dist/stemma
+          cp "target/${{ matrix.target }}/release/stemma.exe" dist/stemma/
+
+      - name: Build (Linux)
+        if: matrix.kind == 'linux'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          triple="${TARGET%.2.17}"          # the Rust target; the suffix is the glibc zig links against
+          pip install ziglang
+          cargo install --locked cargo-zigbuild
+          rustup target add "$triple"
+          cargo zigbuild --release --locked --target "$TARGET"
+          mkdir -p dist/stemma
+          cp "target/$triple/release/stemma" dist/stemma/
+
+      - name: Check the binary runs (where this machine can run it)
+        if: matrix.name != 'windows-aarch64' && matrix.name != 'linux-aarch64'
+        shell: bash
+        run: |
+          bin=dist/stemma/stemma; [[ -f "$bin.exe" ]] && bin="$bin.exe"
+          out="$("$bin" --version)"; echo "$out"; [[ "$out" == *"$VERSION"* ]]
+
+      - name: Package
+        shell: bash
+        run: |
+          cp README.md LICENSE* dist/stemma/ 2>/dev/null || cp README.md dist/stemma/
+          cd dist
+          if [[ "${{ matrix.kind }}" == "windows" ]]; then
+            7z a "../stemma-$VERSION-${{ matrix.name }}.zip" stemma
+          else
+            tar -czf "../stemma-$VERSION-${{ matrix.name }}.tar.gz" stemma
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stemma-${{ matrix.name }}
+          path: stemma-*.*
+          if-no-files-found: error
+
+  draft:
+    needs: [check-version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check-version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd out && sha256sum stemma-* > SHA256SUMS && cat SHA256SUMS
+          # The install scripts ride along, so `releases/latest/download/install.sh` works.
+          cp ../install.sh ../install.ps1 .
+      - name: Draft release
+        run: |
+          gh release create "v$VERSION" out/* --draft --title "Stemma $VERSION" \
+            --target "$GITHUB_SHA" --notes "Unsigned builds. See the README for the 'open anyway' step on macOS and Windows. Check each download against SHA256SUMS."

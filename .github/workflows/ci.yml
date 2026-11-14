@@ -3,6 +3,8 @@ name: CI
 on:
   push:
   pull_request:
+  # The release workflow runs this whole battery first and builds nothing if it fails.
+  workflow_call:
 
 jobs:
   frontend:

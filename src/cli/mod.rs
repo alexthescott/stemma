@@ -11,6 +11,7 @@ mod peer;
 
 mod args;
 mod client_cmds;
+mod install_cmds;
 mod service_cmds;
 mod store_cmds;
 mod users;
@@ -103,6 +104,9 @@ fn run_with(cli: Cli) -> CliResult {
         | Command::Watch { .. }
         | Command::Status { .. }
         | Command::Service { .. }
+        | Command::Install { .. }
+        | Command::Uninstall
+        | Command::Open
         | Command::Tray { .. }) => client_command(command, cli.data_dir),
         command => store_command(command, &data_root(cli.data_dir)?),
     }
