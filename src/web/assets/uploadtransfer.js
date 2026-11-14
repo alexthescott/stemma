@@ -1,13 +1,13 @@
 // Sends the queued files of an upload session: a few at a time, big ones in pieces that resume
 // after a dropped connection. Knows nothing about the dialog; it reports through callbacks.
 import { get, post, sendFile, uploadUrls, ApiError } from './api.js';
+import { sleep } from './util.js';
 const CONCURRENCY = 3;
 // Big files go up in pieces so a dropped connection resumes instead of starting over.
 const PIECE_SIZE = 8 * 1024 * 1024;
 const PIECE_THRESHOLD = 32 * 1024 * 1024;
 const MAX_RETRIES = 6;
 const MAX_BACKOFF_MS = 15000;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /**
  * Whether a failed request is worth repeating: the connection dropped (not an ApiError, or
  * status 0) or the server had a bad moment (5xx). `throttled` also counts "request timeout" and

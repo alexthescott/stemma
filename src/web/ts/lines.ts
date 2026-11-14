@@ -3,8 +3,8 @@
 import { h, clear, fmtDate } from './dom.js';
 import { get, post, lineUrls, ApiError } from './api.js';
 import type { DeletedLine, ProjectLine } from './model.js';
+import { errorText } from './util.js';
 
-const message = (err: unknown) => (err instanceof ApiError ? err.message : 'something went wrong');
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** "merged into main", "3 ahead": what a line is relative to the others, or '' if nothing to say.
@@ -39,7 +39,7 @@ export function showUndoToast(project: string, lines: string[]) {
         for (const l of lines) await post(lineUrls.restore(project), { line: l });
         toast.remove();
         window.dispatchEvent(new HashChangeEvent('hashchange')); // redraw the page behind with the line back
-      } catch (err) { msg.textContent = message(err); }
+      } catch (err) { msg.textContent = errorText(err); }
     } }, 'undo'),
     h('button', { type: 'button', class: 'button small', 'aria-label': 'dismiss', onclick: () => toast.remove() }, '\u00d7'));
   document.body.append(toast);
@@ -72,7 +72,7 @@ export function openTidyDialog({ project, lines, onDone }: TidyOptions) {
       if (gone.length) showUndoToast(project, gone);
       onDone(gone);
     } catch (err) {
-      error.textContent = message(err);
+      error.textContent = errorText(err);
       go.disabled = false;
       if (gone.length) onDone(gone);
     }
@@ -99,7 +99,7 @@ export function openDeleteLineDialog({ project, line, onDone }: DeleteLineOption
       dialog.close();
       showUndoToast(project, [line.name]);
       onDone(line.name);
-    } catch (err) { error.textContent = message(err); go.disabled = holds > 0 && typed.value !== line.name; }
+    } catch (err) { error.textContent = errorText(err); go.disabled = holds > 0 && typed.value !== line.name; }
   } },
     h('h2', null, `Delete line “${line.name}”?`),
     holds
@@ -144,7 +144,7 @@ export function openDeletedLinesDialog({ project, onDone }: { project: string; o
       if (url === lineUrls.restore(project) && err instanceof ApiError && err.status === 409) {
         const other = prompt(`A line called “${line}” exists again. Restore it as:`, `${line}-restored`);
         if (other) await act(url, line, other);
-      } else error.textContent = message(err);
+      } else error.textContent = errorText(err);
     }
   }
 
@@ -165,7 +165,7 @@ export function openDeletedLinesDialog({ project, onDone }: { project: string; o
       const { lines } = await get<{ lines: DeletedLine[] }>(lineUrls.deleted(project));
       clear(list);
       list.append(...(lines.length ? lines.map(row) : [h('p', null, 'no deleted lines.')]));
-    } catch (err) { clear(list); error.textContent = message(err); }
+    } catch (err) { clear(list); error.textContent = errorText(err); }
   }
   load();
 }

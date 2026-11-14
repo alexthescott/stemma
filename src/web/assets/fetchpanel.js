@@ -2,7 +2,8 @@
 // changes nothing; the download is a second, separate press. Used by the big Fetch button and
 // by each node's own section.
 import { h } from './dom.js';
-import { runJob, describeCheck, message, plural, fmtSize as fmtBytes } from './jobs.js';
+import { runJob, describeCheck, plural, fmtSize as fmtBytes } from './jobs.js';
+import { errorText } from './util.js';
 /**
  * @param {string} peer      the node's name here
  * @param {string|null} project  the node's name for one project, or null for everything it shares
@@ -33,7 +34,7 @@ export function fetchPanel(peer, project, onDone) {
             offer(job.result);
         }
         catch (err) {
-            fail(message(err));
+            fail(errorText(err));
         }
         busy = false;
         lookBtn.disabled = false;
@@ -89,7 +90,7 @@ export function fetchPanel(peer, project, onDone) {
             onDone?.();
         }
         catch (err) {
-            fail(message(err));
+            fail(errorText(err));
             btn.disabled = false;
         }
     }

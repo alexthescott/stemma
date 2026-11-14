@@ -5,6 +5,7 @@ import { closeMenu } from './contextmenu.js';
 import { describeOp } from './editmodel.js';
 import { KEYS, plural } from './deskutil.js';
 import type { PendingChanges } from './editmodel.js';
+import type { SavedEdit } from './model.js';
 
 export interface EditTarget { line: string; base: string; createFrom: string | null; saved(line?: string): void }
 
@@ -33,7 +34,7 @@ export function drawPendingBar(box: HTMLElement, { pending, project, edit }: { p
     err.textContent = '';
     saveBtn.disabled = true;
     try {
-      const r = await post(urls.edit(project), {
+      const r = await post<SavedEdit>(urls.edit(project), {
         line: edit!.line, base: edit!.base, create_from: edit!.createFrom,
         message: pending.message.trim() || undefined, ops: pending.ops,
       });

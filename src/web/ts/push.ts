@@ -3,8 +3,9 @@
 // comes first and sends nothing.
 import { h } from './dom.js';
 import { get } from './api.js';
-import { runJob, getNodes, nodeUrls, message, plural, enc, fmtSize as fmtBytes } from './jobs.js';
+import { runJob, getNodes, nodeUrls, plural, fmtSize as fmtBytes } from './jobs.js';
 import type { PeerRemote, Project, PushPreview, SignedIn } from './model.js';
+import { enc, errorText } from './util.js';
 
 export interface PushOptions { project: string; peer?: string | null; lines?: string[] | null; onDone?: () => void }
 
@@ -15,7 +16,7 @@ async function pushTargets(project: string) {
       const r = await get<PeerRemote>(nodeUrls.remote(p.name));
       const ok = r.reachable && (r.may_push || []).some((x) => x.name === project);
       return { name: p.name, ok, why: r.reachable ? '' : r.error };
-    } catch (err) { return { name: p.name, ok: false, why: message(err) }; }
+    } catch (err) { return { name: p.name, ok: false, why: errorText(err) }; }
   }));
   return checked;
 }
@@ -35,7 +36,7 @@ export function openPushDialog({ project, peer = null, lines = null, onDone }: P
     let detail: Project;
     try {
       [targets, detail] = await Promise.all([pushTargets(project), get<Project>(`/api/projects/${enc(project)}`)]);
-    } catch (err) { body.replaceChildren(h('p', { class: 'error' }, message(err)), close); return; }
+    } catch (err) { body.replaceChildren(h('p', { class: 'error' }, errorText(err)), close); return; }
     const own = detail.lines.filter((l) => !l.remote && l.head).map((l) => l.name);
     const open = targets.filter((t) => t.ok);
     if (!own.length) { body.replaceChildren(h('p', null, 'this project has no versions of your own to push yet.'), close); return; }
@@ -80,7 +81,7 @@ export function openPushDialog({ project, peer = null, lines = null, onDone }: P
         } else if (n > 0 || chosen.length) {
           sendBtn.disabled = false;
         }
-      } catch (err) { out.replaceChildren(); error.textContent = message(err); } finally { previewBtn.disabled = false; }
+      } catch (err) { out.replaceChildren(); error.textContent = errorText(err); } finally { previewBtn.disabled = false; }
     }
 
     async function send() {
@@ -94,7 +95,7 @@ export function openPushDialog({ project, peer = null, lines = null, onDone }: P
         const r = job.result.report;
         out.replaceChildren(h('p', null, `pushed ${plural(r.snapshots, 'version')} (${fmtBytes(r.bytes)}). on ${who.value}: ${r.lines.join(', ') || 'no new lines'}. the people there can now merge it.`));
         onDone?.();
-      } catch (err) { out.replaceChildren(); error.textContent = message(err); previewBtn.disabled = false; }
+      } catch (err) { out.replaceChildren(); error.textContent = errorText(err); previewBtn.disabled = false; }
     }
 
     body.replaceChildren(

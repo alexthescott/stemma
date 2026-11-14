@@ -4,7 +4,8 @@
 // reports only rough totals, so the figures here are estimates.
 
 import { h, windowBox } from './dom.js';
-import { message, plural, fmtSize as fmtBytes } from './jobs.js';
+import { plural, fmtSize as fmtBytes } from './jobs.js';
+import { errorText } from './util.js';
 
 const PREFIX = 'stemma-';
 
@@ -72,7 +73,7 @@ export async function deviceCacheWindow(refresh: () => void) {
     if (!confirm(question)) return;
     btn.disabled = true;
     err.textContent = '';
-    try { await clearGroup(group); refresh(); } catch (e) { btn.disabled = false; err.textContent = message(e); }
+    try { await clearGroup(group); refresh(); } catch (e) { btn.disabled = false; err.textContent = errorText(e); }
   };
   const files = GROUPS.reduce((n, [g]) => n + totals[g].files, 0);
   const bytes = GROUPS.reduce((n, [g]) => n + totals[g].bytes, 0);

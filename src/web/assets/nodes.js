@@ -4,10 +4,11 @@
 // lines never move. Merging a copy into your line is the existing merge dialog.
 import { h, clear, windowBox, fmtDate } from './dom.js';
 import { get, post } from './api.js';
-import { getNodes, unpair, nodeUrls, message, ago } from './jobs.js';
+import { getNodes, unpair, nodeUrls, ago } from './jobs.js';
 import { fetchPanel } from './fetchpanel.js';
 import { openPushDialog } from './push.js';
 import { hashFor } from './project.js';
+import { errorText } from './util.js';
 export async function nodesView(root) {
     const data = await getNodes();
     clear(root);
@@ -28,7 +29,7 @@ function thisNode(node, refresh) {
                 invite.replaceChildren(h('p', null, 'one-time code (valid ', Math.round(r.expires_in_secs / 60), ' minutes, works once):'), h('p', { class: 'code-box' }, r.code), h('p', { class: 'muted' }, `on the other node: nodes ▸ “link to a node”, enter this node’s address and the code. both screens show a fingerprint; they should match what each side shows for the other (this node: ${r.fingerprint}).`));
             }
             catch (err) {
-                invite.replaceChildren(h('p', { class: 'error' }, message(err)));
+                invite.replaceChildren(h('p', { class: 'error' }, errorText(err)));
             }
             inviteBtn.disabled = false;
         } }, 'create an invite code');
@@ -48,7 +49,7 @@ function thisNode(node, refresh) {
                 refresh();
             }
             catch (er) {
-                err.textContent = message(er);
+                err.textContent = errorText(er);
                 joinBtn.disabled = false;
             }
         } }, h('label', null, '> their address', url), h('label', null, '> their code', code), h('label', null, '> call it (optional)', name), h('label', null, '> your address (optional)', mine), h('p', { class: 'muted' }, 'give your address if the other node should also be able to fetch from and push to this one. leave it empty if only this node will start transfers (a laptop behind a router, say).'), h('label', { class: 'check' }, insecure, ' allow an unencrypted connection to a public address (the code could be read on the way; prefer https or a private network such as Tailscale)'), err, joinBtn);
@@ -89,7 +90,7 @@ function peerWindow(p, projects, refresh) {
     get(nodeUrls.remote(p.name)).then((r) => fillRemote(remote, state, p, r, refresh)).catch((err) => {
         state.textContent = 'unreachable';
         state.className = 'badge warn';
-        remote.replaceChildren(h('p', { class: 'error' }, message(err)));
+        remote.replaceChildren(h('p', { class: 'error' }, errorText(err)));
     });
     const grants = grantTable(p, projects, refresh);
     const history = p.activity.length
@@ -108,7 +109,7 @@ function peerWindow(p, projects, refresh) {
                     refresh();
                 }
                 catch (err) {
-                    alert(message(err));
+                    alert(errorText(err));
                 }
             } }, 'unlink this node'))
     ], 'peer-win');
@@ -124,7 +125,7 @@ function addressForm(p, refresh) {
                 refresh();
             }
             catch (er) {
-                err.textContent = message(er);
+                err.textContent = errorText(er);
             }
         } }, input, h('button', { class: 'button small', type: 'submit' }, 'save'), err), h('p', { class: 'muted' }, 'where this node is reached from here. change it if its name or IP moved. the link itself (the keys) is not affected.'));
 }
@@ -142,7 +143,7 @@ function grantTable(p, projects, refresh) {
             refresh();
         }
         catch (er) {
-            err.textContent = message(er);
+            err.textContent = errorText(er);
             e.target.disabled = false;
         }
     };

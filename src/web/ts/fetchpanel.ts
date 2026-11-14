@@ -2,8 +2,9 @@
 // changes nothing; the download is a second, separate press. Used by the big Fetch button and
 // by each node's own section.
 import { h } from './dom.js';
-import { runJob, describeCheck, message, plural, fmtSize as fmtBytes } from './jobs.js';
+import { runJob, describeCheck, plural, fmtSize as fmtBytes } from './jobs.js';
 import type { CheckResult, FetchedProject } from './model.js';
+import { errorText } from './util.js';
 
 export type FetchPanel = HTMLDivElement & { check(): Promise<void> };
 
@@ -33,7 +34,7 @@ export function fetchPanel(peer: string, project: string | null, onDone?: () => 
       const job = await runJob(peer, { action: 'check', ...(project ? { project } : {}) });
       if (job.state === 'failed') { fail(job.error!); return; }
       offer(job.result);
-    } catch (err) { fail(message(err)); }
+    } catch (err) { fail(errorText(err)); }
     busy = false;
     lookBtn.disabled = false;
   }
@@ -86,7 +87,7 @@ export function fetchPanel(peer: string, project: string | null, onDone?: () => 
       btn.remove();
       lookBtn.disabled = false;
       onDone?.();
-    } catch (err) { fail(message(err)); btn.disabled = false; }
+    } catch (err) { fail(errorText(err)); btn.disabled = false; }
   }
 
   root.check = check;

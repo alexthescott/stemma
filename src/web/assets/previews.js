@@ -1,3 +1,4 @@
+import { sleep } from './util.js';
 // Derived previews (thumbnails, waveforms, audio proxies) are generated lazily by
 // the server: 200 = ready, 202 = pending (poll), 424 = failed, 404 = unsupported.
 const MAX_CONCURRENT = 4;
@@ -17,7 +18,6 @@ function release() {
     else
         active--;
 }
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Resolves to {state: 'ready'|'failed'|'none'|'timeout', res?}. */
 export async function fetchPreview(url, { tries = 60, delay = 1500, signal } = {}) {
     await acquire();

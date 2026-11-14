@@ -1,14 +1,14 @@
 // Lines copied from other nodes ("main@bob"): how each compares with your line of the same
 // name, and the safe next step. Nothing here changes a line without a click.
 import { h } from './dom.js';
-import { get, post, urls, ApiError } from './api.js';
+import { get, post, urls } from './api.js';
 import { openMergeDialog } from './merge.js';
 import type { LineCopy, Project } from './model.js';
+import { errorText } from './util.js';
 
 export interface PeerBannerOptions { project: string; detail: Project; line: string; lineNames: string[]; me: string; onDone: (line?: string) => void }
 interface PeerSyncStatus { available?: boolean; running?: boolean; error?: string }
 
-const message = (err: unknown) => (err instanceof ApiError ? err.message : 'something went wrong');
 
 export const remoteOf = (detail: Project, line: string) => detail.lines.find((l) => l.name === line)?.remote || null;
 
@@ -48,7 +48,7 @@ export function peerBanner({ project, detail, line, lineNames, me, onDone }: Pee
         try {
           await post(urls.forkLine(project), { from: line, line: remote.line });
           onDone(remote.line);
-        } catch (err) { error.textContent = message(err); }
+        } catch (err) { error.textContent = errorText(err); }
       },
     }, `Make a line \u201c${remote.line}\u201d from this`));
   }
@@ -82,7 +82,7 @@ export async function syncNowButton(project: string, detail: Project, onDone: ()
       const s = await poll();
       if (s && s.error) { note.textContent = `sync failed: ${s.error}`; btn.disabled = false; return; }
       onDone();
-    } catch (err) { note.textContent = message(err); btn.disabled = false; }
+    } catch (err) { note.textContent = errorText(err); btn.disabled = false; }
   }
   if (status.running) { btn.disabled = true; note.textContent = 'Syncing\u2026'; poll().then(() => onDone()); }
   return h('span', { class: 'row' }, btn, note);

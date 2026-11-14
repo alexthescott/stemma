@@ -6,8 +6,8 @@ import { get } from './api.js';
 import { plural, basename, tag } from './folders.js';
 import { localFolders } from './instance.js';
 import type { FolderDetail, FolderSummary, LocalOverview, Snapshot } from './model.js';
+import { enc } from './util.js';
 
-const enc = encodeURIComponent;
 const LETTER: Record<string, string> = { added: 'A', modified: 'M', deleted: 'D' };
 const SHOWN = 8; // changed files listed before "and N more"
 

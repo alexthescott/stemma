@@ -4,8 +4,8 @@
 //   3. done: the result, an undo, and an offer to tidy up the line that was merged
 // Nothing changes until the person presses merge, and merge makes one new version.
 import { h, clear, fmtBytes, shortId } from './dom.js';
-import { get, post, mergeUrls, lineUrls, urls, ApiError } from './api.js';
-const message = (err) => (err instanceof ApiError ? err.message : 'something went wrong');
+import { get, post, mergeUrls, lineUrls, urls } from './api.js';
+import { errorText } from './util.js';
 const KIND = { added: 'new', modified: 'changed', deleted: 'deleted' };
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const ext = (p) => (p.split('.').pop() || '').toLowerCase();
@@ -110,7 +110,7 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
                     await post(lineUrls.remove(project), { line: src });
                 }
                 catch (e) {
-                    err2.textContent = message(e);
+                    err2.textContent = errorText(e);
                     return;
                 }
             }
@@ -123,7 +123,7 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
                 render();
             }
             catch (e) {
-                err2.textContent = message(e);
+                err2.textContent = errorText(e);
             }
         };
         if (undone) {
@@ -165,7 +165,7 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
         }
         catch (err) {
             clear(body);
-            error.textContent = message(err);
+            error.textContent = errorText(err);
             body.append(h('div', { class: 'row end' }, btn('close', close)));
         }
     }
@@ -181,7 +181,7 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
             render();
         }
         catch (err) {
-            error.textContent = message(err);
+            error.textContent = errorText(err);
         }
     }
     load();

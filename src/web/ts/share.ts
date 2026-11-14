@@ -1,15 +1,15 @@
 // Share dialog: who can see and change a project (owners only).
 import { h, clear } from './dom.js';
-import { get, post, del, shareUrls, ApiError } from './api.js';
+import { get, post, del, shareUrls } from './api.js';
 import type { Access, ProjectMember } from './model.js';
 import { avatar } from './avatar.js';
+import { errorText } from './util.js';
 
 const LEVELS = [
   ['viewer', 'Viewer', 'Can browse, download and fork into a project of their own.'],
   ['editor', 'Editor', 'Can also upload new versions and create lines.'],
   ['owner', 'Owner', 'Can also share the project with others.'],
 ];
-const message = (err: unknown) => (err instanceof ApiError ? err.message : 'something went wrong');
 
 const LEVEL_LABEL: Record<string, string> = { owner: 'Owner', editor: 'Editor', viewer: 'Viewer' };
 
@@ -39,7 +39,7 @@ export async function openAccessDialog(project: string, me: string, { canManage 
         h('span', null,
           m.creator && h('span', { class: 'badge' }, 'creator'),
           h('span', { class: m.access === 'owner' ? 'badge line' : 'badge' }, LEVEL_LABEL[m.access] || m.access))))));
-  } catch (err) { body.append(h('p', { class: 'error', role: 'alert' }, message(err))); }
+  } catch (err) { body.append(h('p', { class: 'error', role: 'alert' }, errorText(err))); }
 }
 
 export async function openShareDialog(project: string, me: string) {
@@ -62,7 +62,7 @@ export async function openShareDialog(project: string, me: string) {
     let members: ProjectMember[], people: string[];
     try {
       [{ members }, { people }] = await Promise.all([get<{ members: ProjectMember[] }>(shareUrls.members(project)), get<{ people: string[] }>(shareUrls.people)]);
-    } catch (err) { error.textContent = message(err); return; }
+    } catch (err) { error.textContent = errorText(err); return; }
     clear(body);
 
     const list = h('ul', { class: 'user-list' });
@@ -78,7 +78,7 @@ export async function openShareDialog(project: string, me: string) {
       const sel = levelSelect(m.access);
       sel.addEventListener('change', async () => {
         try { await post(shareUrls.members(project), { user: m.user, access: sel.value }); await render(); }
-        catch (err) { error.textContent = message(err); }
+        catch (err) { error.textContent = errorText(err); }
       });
       list.append(h('li', { class: 'user-row' },
         h('div', { class: 'user-who' }, avatar(m.user, 32), h('strong', null, m.user), m.pending && h('span', { class: 'badge' }, 'invited'),
@@ -86,7 +86,7 @@ export async function openShareDialog(project: string, me: string) {
         h('div', { class: 'row' }, sel,
           h('button', { class: 'button small danger', onclick: async () => {
             try { await del(shareUrls.member(project, m.user)); await render(); }
-            catch (err) { error.textContent = message(err); }
+            catch (err) { error.textContent = errorText(err); }
           } }, 'Remove'))));
     }
     body.append(list);
@@ -101,7 +101,7 @@ export async function openShareDialog(project: string, me: string) {
         h('div', { class: 'row' }, who, level,
           h('button', { class: 'button primary small', onclick: async () => {
             try { await post(shareUrls.members(project), { user: who.value, access: level.value }); await render(); }
-            catch (err) { error.textContent = message(err); }
+            catch (err) { error.textContent = errorText(err); }
           } }, 'Share')),
         h('p', { class: 'muted' }, LEVELS.map(([, label, hint]) => `${label}: ${hint}`).join(' '))));
     } else {

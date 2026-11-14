@@ -5,7 +5,7 @@ import { h, shortId } from './dom.js';
 import { get } from './api.js';
 import { plural, basename, tag } from './folders.js';
 import { localFolders } from './instance.js';
-const enc = encodeURIComponent;
+import { enc } from './util.js';
 const LETTER = { added: 'A', modified: 'M', deleted: 'D' };
 const SHOWN = 8; // changed files listed before "and N more"
 /** project name -> [{ dir, state, mine, behind }] from the last look. Never waits on a new look. */

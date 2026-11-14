@@ -5,7 +5,8 @@ import { h, clear, windowBox } from './dom.js';
 import { get, post, urls } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
 import { deviceCacheWindow } from './devicecache.js';
-import { asciiBar, ago, message, getNodes, plural, fmtSize as fmtBytes } from './jobs.js';
+import { asciiBar, ago, getNodes, plural, fmtSize as fmtBytes } from './jobs.js';
+import { errorText } from './util.js';
 const UNITS = [['MB', 1e6], ['GB', 1e9], ['TB', 1e12]];
 export async function storageView(root, role) {
     const admin = role === 'admin';
@@ -74,7 +75,7 @@ function limitForm(limit, refresh) {
             refresh();
         }
         catch (e) {
-            err.textContent = message(e);
+            err.textContent = errorText(e);
         }
     };
     return h('form', { class: 'limit-form', onsubmit: (e) => {
@@ -91,7 +92,7 @@ function limitForm(limit, refresh) {
             refresh();
         }
         catch (e) {
-            err.textContent = message(e);
+            err.textContent = errorText(e);
         } } }, 'measure again'), err);
 }
 // ---- the preview cache ----
@@ -116,7 +117,7 @@ async function previewCacheWindow(refresh) {
         }
         catch (e) {
             btn.disabled = false;
-            err.textContent = message(e);
+            err.textContent = errorText(e);
         }
     };
     // Saved at once; the page redraws from what the server now says.
@@ -130,7 +131,7 @@ async function previewCacheWindow(refresh) {
         catch (e) {
             box.checked = !box.checked;
             box.disabled = false;
-            err.textContent = message(e);
+            err.textContent = errorText(e);
         }
     };
     const master = h('input', { type: 'checkbox', id: 'cache-on', checked: cache.enabled,
@@ -210,7 +211,7 @@ function actions(p, i, refresh) {
                 }
                 catch (err) {
                     e.target.disabled = false;
-                    alert(message(err));
+                    alert(errorText(err));
                 }
             } }, 'archive…'));
         out.push(h('button', { class: 'button small danger', type: 'button', onclick: () => deleteDialog(p.name, null, refresh) }, 'delete…'));
@@ -228,7 +229,7 @@ function forkProjectDialog(project, refresh) {
                 refresh();
             }
             catch (er) {
-                err.textContent = message(er);
+                err.textContent = errorText(er);
             }
         } }, h('h2', null, `Fork “${project}”`), h('p', { class: 'muted' }, 'A new project that starts from the latest version of main. Nothing is copied: it shares all the data with the original, so it costs no space until you change something.'), h('label', null, 'New project name', name), err, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'fork'))));
     dialog.addEventListener('close', () => dialog.remove());

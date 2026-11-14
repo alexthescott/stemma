@@ -2,9 +2,8 @@
 // and small formatters. Nothing here runs by itself: every transfer starts from a button.
 import { get, post, del, ApiError } from './api.js';
 import type { CheckResult, NodeJob, NodesOverview } from './model.js';
+import { enc } from './util.js';
 
-export const enc = encodeURIComponent;
-export const message = (err: unknown) => (err instanceof ApiError ? err.message : 'something went wrong');
 
 export const nodeUrls = {
   list: '/api/nodes',
@@ -29,7 +28,7 @@ export const unpair = (name: string) => del(nodeUrls.peer(name));
 export interface JobRequest { action: string; project?: string; lines?: string[] }
 
 export async function runJob(peer: string, body: JobRequest, onTick?: (job: NodeJob) => void) {
-  const { id } = await post(nodeUrls.jobs(peer), body);
+  const { id } = await post<{ id: string }>(nodeUrls.jobs(peer), body);
   for (let i = 0; i < 7200; i++) {
     await new Promise((r) => setTimeout(r, i < 3 ? 400 : 1000));
     const job = await get<NodeJob>(nodeUrls.job(id));

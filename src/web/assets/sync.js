@@ -2,11 +2,12 @@
 // until you press an action, and every action reuses the existing dialog (fetch, push, merge).
 // Nothing here moves data by itself.
 import { h, clear, windowBox, fmtDate } from './dom.js';
-import { get, lastSeen, ApiError } from './api.js';
-import { getNodes, nodeUrls, ago, message, enc, plural } from './jobs.js';
+import { get, lastSeen } from './api.js';
+import { getNodes, nodeUrls, ago, plural } from './jobs.js';
 import { fetchPanel } from './fetchpanel.js';
 import { openPushDialog } from './push.js';
 import { openMergeDialog } from './merge.js';
+import { enc, errorText } from './util.js';
 // What each state means in words, and which action it offers.
 const STATES = {
     in_sync: { label: 'in sync', help: 'Same version on both sides. Nothing to move.', action: null },
@@ -76,7 +77,7 @@ function storeWindow(nodes) {
 }
 function projectWindow(p, heads, refresh) {
     if (p.error) {
-        return windowBox(p.name, [h('p', { class: 'error' }, message(p.error))]);
+        return windowBox(p.name, [h('p', { class: 'error' }, errorText(p.error))]);
     }
     const lines = p.detail.lines || [];
     const locals = lines.filter((l) => !l.remote);

@@ -234,7 +234,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
   async function ensureSession(): Promise<string> {
     if (sessionId) return sessionId;
     if (!project) project = await createProject(nameInput.value.trim());
-    const r = await post(uploadUrls.create(project), { line, create_from: createFrom });
+    const r = await post<{ id: string }>(uploadUrls.create(project), { line, create_from: createFrom });
     sessionId = r.id;
     return sessionId!;
   }

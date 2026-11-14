@@ -3,8 +3,7 @@
 // the person wants. The other choice, joining someone else's node, is the connect form in folders.ts.
 import { h, clear, windowBox, fmtBytes } from './dom.js';
 import { get, post, login, ApiError } from './api.js';
-const message = (err) => (err instanceof ApiError ? err.message : 'something went wrong');
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+import { errorText, sleep } from './util.js';
 export async function welcomeView(root, sub) {
     if (sub === 'host') {
         await hostView(root);
@@ -90,7 +89,7 @@ async function hostView(root) {
                     askInternal(true, e2.message);
                     return;
                 }
-                err.textContent = message(e2);
+                err.textContent = errorText(e2);
                 return;
             }
             status.textContent = 'creating your node…';
@@ -104,7 +103,7 @@ async function hostView(root) {
             catch (e3) {
                 go.disabled = false;
                 status.textContent = '';
-                err.textContent = message(e3);
+                err.textContent = errorText(e3);
             }
         } }, h('label', { for: 's-name' }, 'your name'), name, h('label', { for: 's-pass' }, 'password'), pass, h('label', { for: 's-again' }, 'again'), again, go);
     clear(root);

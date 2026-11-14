@@ -1,6 +1,8 @@
 // Sends the queued files of an upload session: a few at a time, big ones in pieces that resume
 // after a dropped connection. Knows nothing about the dialog; it reports through callbacks.
 import { get, post, sendFile, uploadUrls, ApiError } from './api.js';
+import { sleep } from './util.js';
+import type { UploadOffset, UploadPart } from './model.js';
 
 export interface QueuedFile { file: File; path: string }
 export interface UploadIo<Item extends QueuedFile> {
@@ -17,7 +19,6 @@ const PIECE_SIZE = 8 * 1024 * 1024;
 const PIECE_THRESHOLD = 32 * 1024 * 1024;
 const MAX_RETRIES = 6;
 const MAX_BACKOFF_MS = 15000;
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Whether a failed request is worth repeating: the connection dropped (not an ApiError, or
@@ -99,7 +100,7 @@ export async function uploadZip(id: string, file: File, report: (loaded: number)
 /** Appends the file piece by piece; after a failure asks the server how much it has and carries on. */
 async function uploadInPieces(id: string, item: QueuedFile, report: (loaded: number) => void, io: UploadIo<never>, zip = false) {
   const size = item.file.size;
-  const created = await withRetry(() => post(uploadUrls.parts(id), { path: item.path, size, ...(zip ? { zip: true } : {}) }), io);
+  const created = await withRetry(() => post<UploadPart>(uploadUrls.parts(id), { path: item.path, size, ...(zip ? { zip: true } : {}) }), io);
   if (created.skipped) return;
   const part = created.part;
   let offset = created.offset;
@@ -107,13 +108,13 @@ async function uploadInPieces(id: string, item: QueuedFile, report: (loaded: num
   while (offset < size && !io.isAborted()) {
     const end = Math.min(size, offset + PIECE_SIZE);
     try {
-      const r = await sendFile('PATCH', uploadUrls.part(id, part, offset), item.file.slice(offset, end), (loaded) => report(offset + loaded));
+      const r: UploadOffset = await sendFile('PATCH', uploadUrls.part(id, part, offset), item.file.slice(offset, end), (loaded) => report(offset + loaded));
       offset = r.offset;
       failures = 0;
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && typeof err.body?.offset === 'number') { offset = err.body.offset; continue; }
       await waitToRetry(err, ++failures, io, { throttled: true });
-      try { offset = (await get(uploadUrls.partStatus(id, part))).offset; } catch { /* the loop tries again */ }
+      try { offset = (await get<UploadOffset>(uploadUrls.partStatus(id, part))).offset; } catch { /* the loop tries again */ }
     }
   }
   if (!io.isAborted()) await finishPart(id, part, io);

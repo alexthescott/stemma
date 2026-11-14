@@ -13,10 +13,10 @@ import { foldersView, thisComputerWindows } from './folders.js';
 import { nodesView } from './nodes.js';
 import { instance, localFolders } from './instance.js';
 import type { LocalOverview, FolderSummary, Role } from './model.js';
+import { enc } from './util.js';
 
 export type HubTab = 'overview' | 'folders' | 'nodes';
 
-const enc = encodeURIComponent;
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const base = (p: string) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
 

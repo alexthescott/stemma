@@ -1,9 +1,9 @@
 // Lines copied from other nodes ("main@bob"): how each compares with your line of the same
 // name, and the safe next step. Nothing here changes a line without a click.
 import { h } from './dom.js';
-import { get, post, urls, ApiError } from './api.js';
+import { get, post, urls } from './api.js';
 import { openMergeDialog } from './merge.js';
-const message = (err) => (err instanceof ApiError ? err.message : 'something went wrong');
+import { errorText } from './util.js';
 export const remoteOf = (detail, line) => detail.lines.find((l) => l.name === line)?.remote || null;
 // What a person needs to know, in words, for each state.
 function describe(remote, line) {
@@ -44,7 +44,7 @@ export function peerBanner({ project, detail, line, lineNames, me, onDone }) {
                     onDone(remote.line);
                 }
                 catch (err) {
-                    error.textContent = message(err);
+                    error.textContent = errorText(err);
                 }
             },
         }, `Make a line \u201c${remote.line}\u201d from this`));
@@ -91,7 +91,7 @@ export async function syncNowButton(project, detail, onDone) {
             onDone();
         }
         catch (err) {
-            note.textContent = message(err);
+            note.textContent = errorText(err);
             btn.disabled = false;
         }
     }

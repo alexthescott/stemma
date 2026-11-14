@@ -2,7 +2,7 @@
 // file is removed, and a line that held versions nobody else has asks for its name first.
 import { h, clear, fmtDate } from './dom.js';
 import { get, post, lineUrls, ApiError } from './api.js';
-const message = (err) => (err instanceof ApiError ? err.message : 'something went wrong');
+import { errorText } from './util.js';
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 /** "merged into main", "3 ahead": what a line is relative to the others, or '' if nothing to say.
  *  main is what the others are measured against, so it gets no note: "main · 15 ahead" would only
@@ -41,7 +41,7 @@ export function showUndoToast(project, lines) {
                 window.dispatchEvent(new HashChangeEvent('hashchange')); // redraw the page behind with the line back
             }
             catch (err) {
-                msg.textContent = message(err);
+                msg.textContent = errorText(err);
             }
         } }, 'undo'), h('button', { type: 'button', class: 'button small', 'aria-label': 'dismiss', onclick: () => toast.remove() }, '\u00d7'));
     document.body.append(toast);
@@ -69,7 +69,7 @@ export function openTidyDialog({ project, lines, onDone }) {
             onDone(gone);
         }
         catch (err) {
-            error.textContent = message(err);
+            error.textContent = errorText(err);
             go.disabled = false;
             if (gone.length)
                 onDone(gone);
@@ -96,7 +96,7 @@ export function openDeleteLineDialog({ project, line, onDone }) {
                 onDone(line.name);
             }
             catch (err) {
-                error.textContent = message(err);
+                error.textContent = errorText(err);
                 go.disabled = holds > 0 && typed.value !== line.name;
             }
         } }, h('h2', null, `Delete line “${line.name}”?`), holds
@@ -133,7 +133,7 @@ export function openDeletedLinesDialog({ project, onDone }) {
                     await act(url, line, other);
             }
             else
-                error.textContent = message(err);
+                error.textContent = errorText(err);
         }
     }
     const row = (d) => h('div', { class: 'deleted-line' }, h('div', null, h('strong', null, d.name), ' ', d.merged_into ? h('span', { class: 'badge' }, `merged into ${d.merged_into}`) : null, d.only_here ? h('span', { class: 'badge warn' }, `${plural(d.only_here, 'version')} only here`) : null, h('div', { class: 'muted' }, `deleted ${fmtDate(d.deleted_at)} by ${d.deleted_by} · ${daysLeft(d.seconds_left)}`)), h('div', { class: 'row wrap' }, h('button', { type: 'button', class: 'button primary small', onclick: () => act(lineUrls.restore(project), d.name) }, 'restore'), h('button', { type: 'button', class: 'button small', onclick: () => {
@@ -148,7 +148,7 @@ export function openDeletedLinesDialog({ project, onDone }) {
         }
         catch (err) {
             clear(list);
-            error.textContent = message(err);
+            error.textContent = errorText(err);
         }
     }
     load();

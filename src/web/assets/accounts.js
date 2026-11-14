@@ -1,9 +1,9 @@
 // Invite page, admin Users page, change-password and change-name dialogs.
 import { h, clear, fmtDate } from './dom.js';
-import { get, post, del, acceptInvite, accountUrls, ApiError } from './api.js';
+import { get, post, del, acceptInvite, accountUrls } from './api.js';
 import { passkeysSupported, registerPasskey, PasskeyCancelled } from './webauthn.js';
 import { avatar } from './avatar.js';
-const message = (err) => (err instanceof ApiError ? err.message : 'something went wrong');
+import { errorText } from './util.js';
 /** Where a passkey can be added from the address this page is open at. */
 function passkeyAddressAdvice() {
     if (location.hostname === '127.0.0.1' || location.hostname === '[::1]') {
@@ -37,7 +37,7 @@ export async function inviteView(root, token, onDone) {
                 onDone(r);
             }
             catch (err) {
-                error.textContent = message(err);
+                error.textContent = errorText(err);
             }
         } }, h('label', null, 'Password (at least 8 characters)', pw), h('label', null, 'Repeat password', again), error, h('button', { class: 'button primary', type: 'submit' }, 'create account'))));
 }
@@ -92,7 +92,7 @@ export async function usersView(root, me, rerender) {
                     showInvite(await post(accountUrls.invite(u.name)));
                 }
                 catch (err) {
-                    alert(message(err));
+                    alert(errorText(err));
                 }
             } }, u.pending ? 'New invite link' : 'Reset password link'), !self && h('button', { class: 'button small', onclick: async () => {
                 try {
@@ -100,7 +100,7 @@ export async function usersView(root, me, rerender) {
                     rerender();
                 }
                 catch (err) {
-                    alert(message(err));
+                    alert(errorText(err));
                 }
             } }, u.role === 'admin' ? 'Make member' : 'Make admin'), !self && h('button', { class: 'button small danger', onclick: async () => {
                 if (!confirm(`remove ${u.name}? they are signed out immediately. their uploads stay in the history.`))
@@ -110,7 +110,7 @@ export async function usersView(root, me, rerender) {
                     rerender();
                 }
                 catch (err) {
-                    alert(message(err));
+                    alert(errorText(err));
                 }
             } }, 'Remove'))));
     }
@@ -129,7 +129,7 @@ function addDialog(rerender) {
                 rerender();
             }
             catch (err) {
-                error.textContent = message(err);
+                error.textContent = errorText(err);
             }
         } }, h('h2', null, 'invite someone'), h('label', null, 'Name (no spaces)', name), h('label', null, 'Role', role), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'create invite'))));
     dialog.addEventListener('close', () => dialog.remove());
@@ -154,7 +154,7 @@ export function passwordDialog() {
                 dialog.close();
             }
             catch (err) {
-                error.textContent = message(err);
+                error.textContent = errorText(err);
             }
         } }, h('h2', null, 'change password'), h('p', { class: 'muted' }, 'your other sessions are signed out.'), h('label', null, 'Current password', current), h('label', null, 'New password (at least 8 characters)', next), h('label', null, 'Repeat new password', again), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'change password'))));
     dialog.addEventListener('close', () => dialog.remove());
@@ -182,7 +182,7 @@ export function nameDialog(user) {
                 location.reload();
             }
             catch (err) {
-                error.textContent = message(err);
+                error.textContent = errorText(err);
             }
         } }, h('h2', null, 'change name'), h('p', { class: 'muted' }, 'you sign in with the new name from now on. you stay signed in everywhere, and earlier versions still show the old name as their author.'), h('label', null, 'New name (no spaces)', name), h('label', null, 'Current password', current), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'change name'))));
     dialog.addEventListener('close', () => dialog.remove());
@@ -231,7 +231,7 @@ export async function passkeysDialog() {
             passkeys = (await get('/api/webauthn/credentials')).passkeys;
         }
         catch (err) {
-            body.append(h('p', { class: 'error' }, message(err)));
+            body.append(h('p', { class: 'error' }, errorText(err)));
             return;
         }
         if (!passkeys.length) {
@@ -246,7 +246,7 @@ export async function passkeysDialog() {
                     await load();
                 }
                 catch (err) {
-                    error.textContent = message(err);
+                    error.textContent = errorText(err);
                 }
             } }, 'Remove')))));
     }
@@ -268,7 +268,7 @@ export async function passkeysDialog() {
             if (err instanceof PasskeyCancelled)
                 return;
             // The browser's own WebAuthn errors (e.g. SecurityError) explain more than a generic line.
-            error.textContent = err instanceof DOMException ? `passkey failed: ${err.message}` : message(err);
+            error.textContent = err instanceof DOMException ? `passkey failed: ${err.message}` : errorText(err);
         }
         finally {
             addBtn.disabled = false;
@@ -291,7 +291,7 @@ export async function devicesDialog() {
             tokens = (await get(accountUrls.tokens)).tokens;
         }
         catch (err) {
-            body.append(h('p', { class: 'error' }, message(err)));
+            body.append(h('p', { class: 'error' }, errorText(err)));
             return;
         }
         if (!tokens.length) {
@@ -309,7 +309,7 @@ export async function devicesDialog() {
                     await load();
                 }
                 catch (err) {
-                    body.append(h('p', { class: 'error' }, message(err)));
+                    body.append(h('p', { class: 'error' }, errorText(err)));
                 }
             } }, 'Revoke')))));
     }

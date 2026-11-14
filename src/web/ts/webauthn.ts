@@ -3,7 +3,7 @@
 // These helpers convert between the two. (Native PublicKeyCredential.parse*/toJSON exist but are
 // too new to rely on, so we do it by hand.)
 import { post, setCsrf } from './api.js';
-import type { SignedIn } from './model.js';
+import type { PasskeyStart, SignedIn } from './model.js';
 
 type ServerCredential = { id: string; type: PublicKeyCredentialType };
 type ServerCreationOptions = Omit<PublicKeyCredentialCreationOptions, 'challenge' | 'user' | 'excludeCredentials'> & {
@@ -96,7 +96,7 @@ function guardCeremony(err: any): never {
 /** Registers a new passkey for the signed-in user. `label` names the device; `password` re-confirms
  * who is asking, so a borrowed session can't plant a passkey that outlives it. */
 export async function registerPasskey(label: string | undefined, password: string) {
-  const start = await post('/api/webauthn/register/start', { password });
+  const start = await post<PasskeyStart>('/api/webauthn/register/start', { password });
   let cred;
   try {
     cred = await navigator.credentials.create({ publicKey: toCreateOptions(start.options.publicKey) });
@@ -111,7 +111,7 @@ export async function registerPasskey(label: string | undefined, password: strin
 /** Proves the admin at this computer is who they say before a change to its settings. Only a
  * passkey made at `http://localhost` works, so the page must be open at that address. */
 export async function confirmWithPasskey() {
-  const start = await post('/api/webauthn/confirm/start');
+  const start = await post<PasskeyStart>('/api/webauthn/confirm/start');
   let cred;
   try {
     cred = await navigator.credentials.get({ publicKey: toRequestOptions(start.options.publicKey) });
@@ -124,7 +124,7 @@ export async function confirmWithPasskey() {
 
 /** Usernameless login. Returns the same `{ user, role, csrf }` shape as a password login. */
 export async function loginWithPasskey() {
-  const start = await post('/api/webauthn/login/start');
+  const start = await post<PasskeyStart>('/api/webauthn/login/start');
   let cred;
   try {
     cred = await navigator.credentials.get({

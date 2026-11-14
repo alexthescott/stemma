@@ -1,8 +1,7 @@
 // Shared bits for settings ▸ storage and sync ▸ nodes: the explicit node actions (check, fetch, push)
 // and small formatters. Nothing here runs by itself: every transfer starts from a button.
 import { get, post, del, ApiError } from './api.js';
-export const enc = encodeURIComponent;
-export const message = (err) => (err instanceof ApiError ? err.message : 'something went wrong');
+import { enc } from './util.js';
 export const nodeUrls = {
     list: '/api/nodes',
     invite: '/api/nodes/invite',

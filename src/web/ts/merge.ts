@@ -4,8 +4,9 @@
 //   3. done: the result, an undo, and an offer to tidy up the line that was merged
 // Nothing changes until the person presses merge, and merge makes one new version.
 import { h, clear, fmtBytes, shortId } from './dom.js';
-import { get, post, mergeUrls, lineUrls, urls, ApiError } from './api.js';
+import { get, post, mergeUrls, lineUrls, urls } from './api.js';
 import type { MergeConflict, MergePreview, MergeResult, MergeSide } from './model.js';
+import { errorText } from './util.js';
 
 export interface MergeOptions {
   project: string;
@@ -19,7 +20,6 @@ export interface MergeOptions {
 
 type Step = 'preview' | 'decide' | 'done';
 
-const message = (err: unknown) => (err instanceof ApiError ? err.message : 'something went wrong');
 const KIND: Record<string, string> = { added: 'new', modified: 'changed', deleted: 'deleted' };
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const ext = (p: string) => (p.split('.').pop() || '').toLowerCase();
@@ -173,7 +173,7 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
     const finish = async () => {
       if (tidy.checked) {
         try { await post(lineUrls.remove(project), { line: src }); }
-        catch (e) { err2.textContent = message(e); return; }
+        catch (e) { err2.textContent = errorText(e); return; }
       }
       close();
     };
@@ -182,7 +182,7 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
         const out = await post<{ saved_as: string }>(lineUrls.undoMerge(project), { line: into, to: r.previous });
         undone = out.saved_as;
         render();
-      } catch (e) { err2.textContent = message(e); }
+      } catch (e) { err2.textContent = errorText(e); }
     };
     if (undone) {
       body.append(
@@ -224,7 +224,7 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
     render();
     if (!from.value) { clear(body); body.append(h('p', null, 'there are no other lines to merge from.'), h('div', { class: 'row end' }, btn('close', close))); return; }
     try { preview = await get<MergePreview>(mergeUrls.preview(project, from.value, into)); render(); }
-    catch (err) { clear(body); error.textContent = message(err); body.append(h('div', { class: 'row end' }, btn('close', close))); }
+    catch (err) { clear(body); error.textContent = errorText(err); body.append(h('div', { class: 'row end' }, btn('close', close))); }
   }
 
   async function submit() {
@@ -238,7 +238,7 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
       step = 'done';
       render();
     } catch (err) {
-      error.textContent = message(err);
+      error.textContent = errorText(err);
     }
   }
 

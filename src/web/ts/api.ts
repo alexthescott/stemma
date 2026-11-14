@@ -1,3 +1,4 @@
+import type { SignedIn } from './model.js';
 // Thin fetch wrapper: JSON in/out, CSRF header on writes, 401 -> login.
 
 let csrf = '';
@@ -28,7 +29,7 @@ function changeHeaders(): Record<string, string> {
 // A wrong passkey or password answers 401 as well; that is a failed sign-in, not an expired session.
 const isSignInAttempt = (url: string) => url.endsWith('/api/login') || url.includes('/api/webauthn/login/');
 
-async function request<T = any>(method: string, url: string, body?: unknown, retried = false): Promise<T> {
+async function request<T = unknown>(method: string, url: string, body?: unknown, retried = false): Promise<T> {
   const opts: RequestInit & { headers: Record<string, string> } = { method, headers: {}, credentials: 'same-origin' };
   if (body !== undefined) {
     opts.headers['content-type'] = 'application/json';
@@ -65,24 +66,24 @@ async function request<T = any>(method: string, url: string, body?: unknown, ret
 // answer is on its way; sign-out forgets it (see app.ts).
 const seen = new Map<string, unknown>();
 /** The last answer for `url` from this page, if there was one. */
-export const lastSeen = <T = any>(url: string): T | undefined => seen.get(url) as T | undefined;
+export const lastSeen = <T = unknown>(url: string): T | undefined => seen.get(url) as T | undefined;
 export function forgetSeen() { seen.clear(); }
 
-export const get = async <T = any>(url: string): Promise<T> => {
+export const get = async <T = unknown>(url: string): Promise<T> => {
   const body = await request<T>('GET', url);
   seen.set(url, body);
   return body;
 };
-export const post = <T = any>(url: string, body?: unknown) => request<T>('POST', url, body ?? {});
+export const post = <T = unknown>(url: string, body?: unknown) => request<T>('POST', url, body ?? {});
 
 export async function login(name: string, password: string) {
-  const r = await post('/api/login', { name, password });
+  const r = await post<SignedIn>('/api/login', { name, password });
   setCsrf(r.csrf);
   return r;
 }
 
 export async function restoreSession() {
-  const r = await get('/api/me');
+  const r = await get<SignedIn>('/api/me');
   setCsrf(r.csrf);
   return r;
 }
@@ -166,7 +167,7 @@ export const accountUrls = {
 
 /** Accept an invite: sets the password and starts a session. */
 export async function acceptInvite(token: string, password: string) {
-  const r = await post(accountUrls.invitePublic(token), { password });
+  const r = await post<SignedIn>(accountUrls.invitePublic(token), { password });
   setCsrf(r.csrf);
   return r;
 }

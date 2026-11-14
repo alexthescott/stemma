@@ -4,9 +4,8 @@
 import { h, clear, windowBox, fmtBytes } from './dom.js';
 import { get, post, login, ApiError } from './api.js';
 import type { Instance, SetupPlace } from './model.js';
+import { errorText, sleep } from './util.js';
 
-const message = (err: unknown) => (err instanceof ApiError ? err.message : 'something went wrong');
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function welcomeView(root: HTMLElement, sub: string) {
   if (sub === 'host') { await hostView(root); return; }
@@ -85,7 +84,7 @@ async function hostView(root: HTMLElement) {
     } catch (e2) {
       go.disabled = false;
       if (e2 instanceof ApiError && e2.needs === 'internal-ok') { askInternal(true, e2.message); return; }
-      err.textContent = message(e2);
+      err.textContent = errorText(e2);
       return;
     }
     status.textContent = 'creating your node…';
@@ -98,7 +97,7 @@ async function hostView(root: HTMLElement) {
     } catch (e3) {
       go.disabled = false;
       status.textContent = '';
-      err.textContent = message(e3);
+      err.textContent = errorText(e3);
     }
   } },
   h('label', { for: 's-name' }, 'your name'), name,

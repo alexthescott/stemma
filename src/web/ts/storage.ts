@@ -5,8 +5,9 @@ import { h, clear, windowBox } from './dom.js';
 import { get, post, urls } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
 import { deviceCacheWindow } from './devicecache.js';
-import { asciiBar, ago, message, getNodes, plural, fmtSize as fmtBytes } from './jobs.js';
+import { asciiBar, ago, getNodes, plural, fmtSize as fmtBytes } from './jobs.js';
 import type { NodesOverview, PreviewCache, Project, ProjectStorage, Role, StorageReport, StoreStatus } from './model.js';
+import { errorText } from './util.js';
 
 type Refresh = () => void;
 type Nodes = NodesOverview | null;
@@ -79,7 +80,7 @@ function limitForm(limit: number | null | undefined, refresh: Refresh) {
   const amount = h('input', { type: 'text', inputmode: 'decimal', 'aria-label': 'Limit', value: String(Math.round(initial[0] * 100) / 100) });
   const apply = async (bytes: number | null) => {
     err.textContent = '';
-    try { await post('/api/storage/limit', { limit_bytes: bytes }); refresh(); } catch (e) { err.textContent = message(e); }
+    try { await post('/api/storage/limit', { limit_bytes: bytes }); refresh(); } catch (e) { err.textContent = errorText(e); }
   };
   return h('form', { class: 'limit-form', onsubmit: (e) => {
     e.preventDefault();
@@ -91,7 +92,7 @@ function limitForm(limit: number | null | undefined, refresh: Refresh) {
     h('label', null, '> limit', h('span', { class: 'row' }, amount, unit)),
     h('button', { class: 'button primary', type: 'submit' }, 'set limit'),
     h('button', { class: 'button', type: 'button', onclick: () => apply(null) }, 'no limit'),
-    h('button', { class: 'button', type: 'button', onclick: async () => { try { await get('/api/storage?refresh=true'); refresh(); } catch (e) { err.textContent = message(e); } } }, 'measure again'),
+    h('button', { class: 'button', type: 'button', onclick: async () => { try { await get('/api/storage?refresh=true'); refresh(); } catch (e) { err.textContent = errorText(e); } } }, 'measure again'),
     err);
 }
 
@@ -111,13 +112,13 @@ async function previewCacheWindow(refresh: Refresh) {
     if (!confirm(question)) return;
     btn.disabled = true;
     err.textContent = '';
-    try { await post('/api/storage/previews/clear', kind ? { kind } : {}); refresh(); } catch (e) { btn.disabled = false; err.textContent = message(e); }
+    try { await post('/api/storage/previews/clear', kind ? { kind } : {}); refresh(); } catch (e) { btn.disabled = false; err.textContent = errorText(e); }
   };
   // Saved at once; the page redraws from what the server now says.
   const saving = async (box: HTMLInputElement, body: object) => {
     box.disabled = true;
     err.textContent = '';
-    try { await post('/api/storage/previews/settings', body); refresh(); } catch (e) { box.checked = !box.checked; box.disabled = false; err.textContent = message(e); }
+    try { await post('/api/storage/previews/settings', body); refresh(); } catch (e) { box.checked = !box.checked; box.disabled = false; err.textContent = errorText(e); }
   };
   const master: HTMLInputElement = h('input', { type: 'checkbox', id: 'cache-on', checked: cache.enabled,
     onchange: () => saving(master, { enabled: master.checked }) });
@@ -214,7 +215,7 @@ function actions(p: ProjectStorage, i: Project | undefined, refresh: Refresh) {
     out.push(h('button', { class: 'button small', type: 'button', onclick: async (e) => {
       if (!confirm(`archive “${p.name}”? it disappears from the list; its history and files are kept and it can be restored.`)) return;
       e.target.disabled = true;
-      try { await post(urls.archive(p.name)); refresh(); } catch (err) { e.target.disabled = false; alert(message(err)); }
+      try { await post(urls.archive(p.name)); refresh(); } catch (err) { e.target.disabled = false; alert(errorText(err)); }
     } }, 'archive…'));
     out.push(h('button', { class: 'button small danger', type: 'button', onclick: () => deleteDialog(p.name, null, refresh) }, 'delete…'));
   }
@@ -230,7 +231,7 @@ function forkProjectDialog(project: string, refresh: Refresh) {
       await post(urls.forkProject(project), { from: 'main', name: name.value.trim() });
       dialog.close();
       refresh();
-    } catch (er) { err.textContent = message(er); }
+    } catch (er) { err.textContent = errorText(er); }
   } },
     h('h2', null, `Fork “${project}”`),
     h('p', { class: 'muted' }, 'A new project that starts from the latest version of main. Nothing is copied: it shares all the data with the original, so it costs no space until you change something.'),

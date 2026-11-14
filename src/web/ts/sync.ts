@@ -2,13 +2,14 @@
 // until you press an action, and every action reuses the existing dialog (fetch, push, merge).
 // Nothing here moves data by itself.
 import { h, clear, windowBox, fmtDate } from './dom.js';
-import { get, lastSeen, ApiError } from './api.js';
-import { getNodes, nodeUrls, ago, message, enc, plural } from './jobs.js';
+import { get, lastSeen } from './api.js';
+import { getNodes, nodeUrls, ago, plural } from './jobs.js';
 import { fetchPanel } from './fetchpanel.js';
 import { openPushDialog } from './push.js';
 import { openMergeDialog } from './merge.js';
 import type { Kid } from './dom.js';
 import type { LineCopy, NodesOverview, Project, ProjectLog, Role, Snapshot } from './model.js';
+import { enc, errorText } from './util.js';
 
 type Refresh = () => void;
 interface StateInfo { label: string; help: string; action: 'pull' | 'push' | 'merge' | null }
@@ -99,7 +100,7 @@ function storeWindow(nodes: NodesOverview) {
 
 function projectWindow(p: ProjectDetails, heads: Heads, refresh: Refresh) {
   if (p.error) {
-    return windowBox(p.name, [h('p', { class: 'error' }, message(p.error))]);
+    return windowBox(p.name, [h('p', { class: 'error' }, errorText(p.error))]);
   }
   const lines = p.detail!.lines || [];
   const locals = lines.filter((l) => !l.remote);

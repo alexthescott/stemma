@@ -21,6 +21,15 @@ export interface Instance { kind: 'host' | 'client' | 'remote'; store: boolean; 
 export interface ServerStatus { version: string; ffmpeg: boolean; ffprobe: boolean }
 export interface SignedIn { user: string; role: Role; csrf?: string; id?: number | string | null }
 
+/** A passkey ceremony the server has started: echo `state_id` back with the browser's answer. */
+export interface PasskeyStart { state_id: string; options: { publicKey: any } }
+/** A one-time code for linking another node. */
+export interface NodeInviteCode { code: string; expires_in_secs: number; fingerprint: string }
+/** The answer to starting a file in an upload session; a piece to send, or nothing to send. */
+export interface UploadPart { skipped?: boolean; part: number; offset: number }
+export interface UploadOffset { offset: number }
+export interface SavedEdit { line: string }
+
 export interface LineCopy { peer?: string | null; line?: string; local?: string; state: string }
 export interface ProjectLine {
   name: string;

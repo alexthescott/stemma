@@ -4,11 +4,12 @@
 // lines never move. Merging a copy into your line is the existing merge dialog.
 import { h, clear, windowBox, fmtDate } from './dom.js';
 import { get, post } from './api.js';
-import { getNodes, unpair, nodeUrls, message, ago } from './jobs.js';
+import { getNodes, unpair, nodeUrls, ago } from './jobs.js';
 import { fetchPanel } from './fetchpanel.js';
 import { openPushDialog } from './push.js';
 import { hashFor } from './project.js';
-import type { NodesOverview, Peer, PeerRemote, ThisNode } from './model.js';
+import type { NodeInviteCode, NodesOverview, Peer, PeerRemote, ThisNode } from './model.js';
+import { errorText } from './util.js';
 
 type Refresh = () => void;
 
@@ -34,12 +35,12 @@ function thisNode(node: ThisNode, refresh: Refresh) {
   const inviteBtn = h('button', { class: 'button', type: 'button', onclick: async () => {
     inviteBtn.disabled = true;
     try {
-      const r = await post(nodeUrls.invite);
+      const r = await post<NodeInviteCode>(nodeUrls.invite);
       invite.replaceChildren(
         h('p', null, 'one-time code (valid ', Math.round(r.expires_in_secs / 60), ' minutes, works once):'),
         h('p', { class: 'code-box' }, r.code),
         h('p', { class: 'muted' }, `on the other node: nodes ▸ “link to a node”, enter this node’s address and the code. both screens show a fingerprint; they should match what each side shows for the other (this node: ${r.fingerprint}).`));
-    } catch (err) { invite.replaceChildren(h('p', { class: 'error' }, message(err))); }
+    } catch (err) { invite.replaceChildren(h('p', { class: 'error' }, errorText(err))); }
     inviteBtn.disabled = false;
   } }, 'create an invite code');
 
@@ -57,7 +58,7 @@ function thisNode(node: ThisNode, refresh: Refresh) {
     try {
       await post(nodeUrls.join, { url: url.value.trim(), code: code.value.trim(), name: name.value.trim() || undefined, my_url: mine.value.trim() || undefined, insecure: insecure.checked });
       refresh();
-    } catch (er) { err.textContent = message(er); joinBtn.disabled = false; }
+    } catch (er) { err.textContent = errorText(er); joinBtn.disabled = false; }
   } },
     h('label', null, '> their address', url),
     h('label', null, '> their code', code),
@@ -107,7 +108,7 @@ function peerWindow(p: Peer, projects: string[], refresh: Refresh) {
   get<PeerRemote>(nodeUrls.remote(p.name)).then((r) => fillRemote(remote, state, p, r, refresh)).catch((err) => {
     state.textContent = 'unreachable';
     state.className = 'badge warn';
-    remote.replaceChildren(h('p', { class: 'error' }, message(err)));
+    remote.replaceChildren(h('p', { class: 'error' }, errorText(err)));
   });
 
   const grants = grantTable(p, projects, refresh);
@@ -129,7 +130,7 @@ function peerWindow(p: Peer, projects: string[], refresh: Refresh) {
     addressForm(p, refresh),
     h('div', { class: 'row end' }, h('button', { class: 'button danger small', type: 'button', onclick: async () => {
       if (!confirm(`unlink ${p.name}? copies already received stay; they just can’t exchange more until you link again.`)) return;
-      try { await unpair(p.name); refresh(); } catch (err) { alert(message(err)); }
+      try { await unpair(p.name); refresh(); } catch (err) { alert(errorText(err)); }
     } }, 'unlink this node'))], 'peer-win');
 }
 
@@ -141,7 +142,7 @@ function addressForm(p: Peer, refresh: Refresh) {
     h('form', { class: 'row wrap', onsubmit: async (e) => {
       e.preventDefault();
       err.textContent = '';
-      try { await post(nodeUrls.address(p.name), { url: input.value.trim() || null }); refresh(); } catch (er) { err.textContent = message(er); }
+      try { await post(nodeUrls.address(p.name), { url: input.value.trim() || null }); refresh(); } catch (er) { err.textContent = errorText(er); }
     } }, input, h('button', { class: 'button small', type: 'submit' }, 'save'), err),
     h('p', { class: 'muted' }, 'where this node is reached from here. change it if its name or IP moved. the link itself (the keys) is not affected.'));
 }
@@ -154,7 +155,7 @@ function grantTable(p: Peer, projects: string[], refresh: Refresh) {
   const toggle = (project: string, field: string, on: boolean) => async (e: Event) => {
     (e.target as HTMLButtonElement).disabled = true;
     err.textContent = '';
-    try { await post(nodeUrls.grants(p.name), { project, [field]: on }); refresh(); } catch (er) { err.textContent = message(er); (e.target as HTMLButtonElement).disabled = false; }
+    try { await post(nodeUrls.grants(p.name), { project, [field]: on }); refresh(); } catch (er) { err.textContent = errorText(er); (e.target as HTMLButtonElement).disabled = false; }
   };
   const rows = projects.map((name) => {
     const read = has(p.may_read, name);

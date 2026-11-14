@@ -1,3 +1,4 @@
+import { sleep } from './util.js';
 // Derived previews (thumbnails, waveforms, audio proxies) are generated lazily by
 // the server: 200 = ready, 202 = pending (poll), 424 = failed, 404 = unsupported.
 
@@ -20,7 +21,6 @@ function release() {
   if (next) next(); else active--;
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Resolves to {state: 'ready'|'failed'|'none'|'timeout', res?}. */
 export async function fetchPreview(url: string, { tries = 60, delay = 1500, signal }: PreviewOptions = {}): Promise<PreviewResult> {

@@ -7,7 +7,7 @@
 import { h, clear, windowBox, fmtBytes, fmtDate, fmtDuration } from './dom.js';
 import { get, post } from './api.js';
 import { instance } from './instance.js';
-const enc = encodeURIComponent;
+import { enc } from './util.js';
 let render = () => { };
 // ---- small helpers --------------------------------------------------------------------------
 const STATE = {

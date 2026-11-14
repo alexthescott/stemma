@@ -3,7 +3,8 @@
 // comes first and sends nothing.
 import { h } from './dom.js';
 import { get } from './api.js';
-import { runJob, getNodes, nodeUrls, message, plural, enc, fmtSize as fmtBytes } from './jobs.js';
+import { runJob, getNodes, nodeUrls, plural, fmtSize as fmtBytes } from './jobs.js';
+import { enc, errorText } from './util.js';
 async function pushTargets(project) {
     const { peers } = await getNodes();
     const checked = await Promise.all(peers.map(async (p) => {
@@ -13,7 +14,7 @@ async function pushTargets(project) {
             return { name: p.name, ok, why: r.reachable ? '' : r.error };
         }
         catch (err) {
-            return { name: p.name, ok: false, why: message(err) };
+            return { name: p.name, ok: false, why: errorText(err) };
         }
     }));
     return checked;
@@ -34,7 +35,7 @@ export function openPushDialog({ project, peer = null, lines = null, onDone }) {
             [targets, detail] = await Promise.all([pushTargets(project), get(`/api/projects/${enc(project)}`)]);
         }
         catch (err) {
-            body.replaceChildren(h('p', { class: 'error' }, message(err)), close);
+            body.replaceChildren(h('p', { class: 'error' }, errorText(err)), close);
             return;
         }
         const own = detail.lines.filter((l) => !l.remote && l.head).map((l) => l.name);
@@ -88,7 +89,7 @@ export function openPushDialog({ project, peer = null, lines = null, onDone }) {
             }
             catch (err) {
                 out.replaceChildren();
-                error.textContent = message(err);
+                error.textContent = errorText(err);
             }
             finally {
                 previewBtn.disabled = false;
@@ -113,7 +114,7 @@ export function openPushDialog({ project, peer = null, lines = null, onDone }) {
             }
             catch (err) {
                 out.replaceChildren();
-                error.textContent = message(err);
+                error.textContent = errorText(err);
                 previewBtn.disabled = false;
             }
         }

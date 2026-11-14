@@ -29,7 +29,7 @@ export function loginView(root: HTMLElement, onLoggedIn: (session: SignedIn) => 
   const passkeyRow = h('div', { class: 'passkey-row', hidden: true },
     h('span', { class: 'or-line', 'aria-hidden': 'true' }, 'or'), passkey);
   if (passkeysSupported()) {
-    get('/api/webauthn/available').then((r) => {
+    get<{ enabled: boolean }>('/api/webauthn/available').then((r) => {
       if (r.enabled) { passkey.hidden = false; passkeyRow.hidden = false; }
     }).catch(() => {});
   }

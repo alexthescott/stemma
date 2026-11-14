@@ -13,6 +13,7 @@ import type {
   ApplyDone, ApplyPlan, CompareFile, FolderBrowse, FolderDetail, FolderSummary, Interrupted, LocalActivity, LocalJob, LocalNode,
   LocalOverview, PlanConflict, PlanItem, TransferProgress,
 } from './model.js';
+import { enc } from './util.js';
 
 type Side = 'mine' | 'theirs';
 type Choices = Record<string, string>;
@@ -23,7 +24,6 @@ interface FileRow { path: string; side: Side | 'both'; letter: string; kind?: st
 type ComparePanel = ReturnType<typeof comparePanel>;
 interface PushResult { branched?: boolean; line?: string }
 
-const enc = encodeURIComponent;
 let render: () => unknown = () => {};
 
 // ---- small helpers --------------------------------------------------------------------------

@@ -12,7 +12,7 @@ import { syncView } from './sync.js';
 import { foldersView, thisComputerWindows } from './folders.js';
 import { nodesView } from './nodes.js';
 import { instance, localFolders } from './instance.js';
-const enc = encodeURIComponent;
+import { enc } from './util.js';
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const base = (p) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
 /** What each waiting folder needs, as a sentence and the one button that starts it. */
