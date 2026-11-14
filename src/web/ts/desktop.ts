@@ -10,24 +10,18 @@ import { trackKey } from './queue.js';
 import { watchAudioRows } from './waveprefetch.js';
 import { fileMarks } from './filemeta.js';
 import { openMenu } from './contextmenu.js';
-import { openTextEditor } from './texteditor.js';
-import {
-  applyAll, uniqueName, nameProblem, parentOf, baseName, join, within, splitName,
-} from './editmodel.js';
+import { applyAll, parentOf, join, within } from './editmodel.js';
 import { kindLabel, plural, lazyThumbnail } from './deskutil.js';
 import { uiPref, saveUiPref } from './prefs.js';
-import {
-  buildListing, planPaste, planDuplicate, planMove, rangeBetween, navIndex, typedSoFar,
-} from './deskplan.js';
+import { buildListing, rangeBetween, navIndex, typedSoFar } from './deskplan.js';
 import { drawPendingBar } from './pendingbar.js';
-import { pickFolder } from './movepicker.js';
-import { openInfo as showInfo } from './fileinfo.js';
 import { fileMenuItems } from './deskmenu.js';
 import { attachLongPress, attachRubberBand } from './deskgestures.js';
 import { clipboard } from './deskstate.js';
-import type { DeskState } from './deskstate.js';
-import type { ChangePlan, Clipboard, DeskItem, DeskView, DrawnItem, SortKey } from './deskplan.js';
-import type { EditOp, PendingChanges, StagedFile, Tree } from './editmodel.js';
+import type { Desk } from './deskstate.js';
+import { makeCommands } from './deskcommands.js';
+import type { Clipboard, DeskItem, DeskView, DrawnItem, SortKey } from './deskplan.js';
+import type { EditOp, PendingChanges, Tree } from './editmodel.js';
 import type { FileMeta } from './filemeta.js';
 import type { EditTarget } from './pendingbar.js';
 
@@ -71,7 +65,7 @@ type MoveOp = Extract<EditOp, { to: string }>;
 export function fileDesktop(ctx: FileDesktopContext) {
   const { project, line, base, baseDirs, pending } = ctx;
   const canEdit = !!ctx.edit;
-  const desk: DeskState = {
+  const desk = {
     staged: base,
     view: uiPref<DeskView>('fileView', 'icons', ['icons', 'list']),
     sort: uiPref<SortKey>('fileSort', 'name', ['name', 'size', 'kind']),
@@ -85,7 +79,7 @@ export function fileDesktop(ctx: FileDesktopContext) {
     lastPointer: 'mouse',
     typed: '',
     typedAt: 0,
-  };
+  } as unknown as Desk; // the services are added below, before anything uses them
   const selected = desk.selected;
 
   // ---- parts of the page ----
@@ -296,163 +290,17 @@ export function fileDesktop(ctx: FileDesktopContext) {
     }
   }
 
+  // What the parts built from here on share with this one.
+  Object.assign(desk, {
+    ctx, project, line, canEdit, base, pending, surface, el, flash, fail, commit, stage, refuse,
+    itemOf, selectedItems, targets, select, paintSelection, render,
+  });
+
   // ---- commands ----
-  function open(it: DeskItem | undefined) {
-    if (!it) return;
-    ctx.go(it.path);
-  }
-
-  function newFolder(inDir = ctx.dir) {
-    if (!canEdit) return refuse();
-    const name = uniqueName(desk.staged, inDir, 'untitled folder');
-    const path = join(inDir, name);
-    if (stage({ op: 'mkdir', path })) { select([path]); startRename(path); }
-  }
-
-  function newTextFile(inDir = ctx.dir) {
-    if (!canEdit) return refuse();
-    const name = uniqueName(desk.staged, inDir, 'untitled.txt');
-    const path = join(inDir, name);
-    if (stage({ op: 'write', path, content: '' })) { select([path]); startRename(path); }
-  }
-
-  function removeSelected() {
-    if (!canEdit) return refuse();
-    const paths = targets();
-    if (!paths.length) return;
-    const ok = stage(...paths.map((path) => ({ op: 'delete' as const, path })));
-    if (ok) {
-      selected.clear();
-      flash(`${plural(paths.length, 'item')} deleted. It’s only removed from the next version; older versions keep it.`);
-    }
-  }
-
-  function copyToClip(mode: Clipboard['mode']) {
-    const paths = targets();
-    if (!paths.length) return;
-    if (mode === 'cut' && !canEdit) return refuse();
-    clipboard.value = { project, line, mode, paths };
-    paintSelection();
-    flash(`${plural(paths.length, 'item')} ${mode === 'cut' ? 'cut' : 'copied'}. Open a folder and paste.`);
-  }
-
-  /** Stages `plan` (from deskplan.js) and selects what it made; says why when it can't. */
-  function stagePlan<Op extends EditOp>(plan: ChangePlan, { emptyText, after }: { emptyText?: string; after: (ops: Op[]) => void }) {
-    if (plan.error) return flash(plan.error, true);
-    if (!plan.ops!.length) return emptyText ? flash(emptyText) : undefined;
-    if (stage(...plan.ops!)) after(plan.ops as Op[]);
-  }
-
-  function pasteInto(dir = ctx.dir) {
-    if (!canEdit) return refuse();
-    if (!clipboard.value || clipboard.value.project !== project || clipboard.value.line !== line) {
-      return flash('nothing to paste here. cut or copy something in this project first.', true);
-    }
-    const cut = clipboard.value.mode === 'cut';
-    stagePlan(planPaste(desk.staged, clipboard.value, dir), {
-      emptyText: 'nothing to paste.',
-      after: (ops: MoveOp[]) => {
-        if (cut) clipboard.value = null;
-        select(ops.map((o) => o.to).filter((p) => parentOf(p) === ctx.dir), { focus: false });
-      },
-    });
-  }
-
-  function duplicate() {
-    if (!canEdit) return refuse();
-    stagePlan(planDuplicate(desk.staged, targets()), {
-      after: (ops: MoveOp[]) => select(ops.map((o) => o.to), { focus: false }),
-    });
-  }
-
-  function moveTo(paths: string[], dir: string) {
-    stagePlan(planMove(desk.staged, paths, dir), {
-      after: () => { selected.clear(); paintSelection(); },
-    });
-  }
-
-  function copyTo(paths: string[], dir: string) {
-    const ops = paths.map((from) => ({ op: 'copy' as const, from, to: join(dir, baseName(from)) }));
-    stage(...ops);
-  }
-
-  function movePicker() {
-    if (!canEdit) return refuse();
-    const paths = targets();
-    if (!paths.length) return;
-    pickFolder(desk.staged, paths, (dir) => moveTo(paths, dir));
-  }
-
-  // ---- rename, in place ----
-  function startRename(path: string) {
-    if (!canEdit) return refuse();
-    const it = itemOf(path);
-    if (!it) return;
-    if (desk.renaming) return;
-    const input = h('input', { type: 'text', class: 'rename-input', value: it.name, 'aria-label': `New name for ${it.name}`, spellcheck: 'false', autocomplete: 'off' });
-    desk.renaming = { path };
-    it.textEl.replaceWith(input);
-    it.el.draggable = false;
-    it.el.scrollIntoView({ block: 'nearest' });
-    input.focus();
-    const { stem } = it.isDir ? { stem: it.name } : splitName(it.name);
-    input.setSelectionRange(0, stem.length);
-    let finished = false;
-    const done = (apply: boolean) => {
-      if (finished) return;
-      finished = true;
-      const next = input.value.trim();
-      desk.renaming = null;
-      const restore = () => { it.el.draggable = canEdit; input.replaceWith(it.textEl); surface.focus({ preventScroll: true }); };
-      if (!apply || next === it.name) return restore();
-      const problem = nameProblem(next);
-      if (problem) { flash(problem, true); desk.renaming = { path }; finished = false; input.focus(); return; }
-      const to = join(parentOf(path), next);
-      const clash = desk.items.find((o) => o.path !== path && o.name.toLowerCase() === next.toLowerCase());
-      if (clash) { flash(`“${clash.name}” is already here.`, true); desk.renaming = { path }; finished = false; input.focus(); return; }
-      if (commit(pending.withRenamed(path, to))) { select([to], { focus: false }); desk.current = to; surface.focus({ preventScroll: true }); if (ctx.viewed === path) ctx.go(ctx.dir); } else restore();
-    };
-    input.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      if (e.key === 'Enter') { e.preventDefault(); done(true); }
-      else if (e.key === 'Escape') { e.preventDefault(); done(false); }
-    });
-    input.addEventListener('blur', () => done(true));
-    input.addEventListener('pointerdown', (e) => e.stopPropagation());
-    input.addEventListener('dblclick', (e) => e.stopPropagation());
-  }
-
-  // ---- text editing ----
-  const canEditText = (entry: StagedFile | undefined) => canEdit && entry && entry.kind === 'text';
-  function editText(path: string) {
-    const f = desk.staged.files.get(path);
-    if (!f) return;
-    if (!canEdit) return refuse();
-    openTextEditor({
-      path, size: f.size,
-      load: async () => {
-        if (f.content != null) return f.content;
-        const res = await fetch(urls.file(project, ctx.ref, f.origin!), { credentials: 'same-origin' });
-        if (!res.ok) throw new Error(String(res.status));
-        return res.text();
-      },
-      onKeep: (text: string) => { if (stage({ op: 'write', path, content: text })) flash('edit kept. it’s saved with the other changes.'); },
-    });
-  }
-
-  // ---- info ----
-  const openInfo = (paths: string[]) => showInfo({ staged: desk.staged, ref: ctx.ref, meta: ctx.meta, itemOf }, paths);
-
-  function download(path: string) {
-    const f = desk.staged.files.get(path);
-    // A folder downloads as a zip of what the saved version holds under that name.
-    const href = f ? (f.origin ? urls.file(project, ctx.ref, f.origin, true) : '') : (desk.staged.isDir(path) ? urls.zip(project, ctx.ref, path) : '');
-    if (!href) return;
-    const a = h('a', { href, download: f ? baseName(path) : `${baseName(path)}.zip` });
-    document.body.append(a);
-    a.click();
-    a.remove();
-  }
+  const {
+    open, newFolder, newTextFile, removeSelected, copyToClip, pasteInto, duplicate, moveTo, copyTo,
+    movePicker, startRename, canEditText, editText, openInfo, download,
+  } = makeCommands(desk);
 
   // ---- menus ----
   const menuActions = {
