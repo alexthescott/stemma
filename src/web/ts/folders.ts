@@ -13,7 +13,7 @@ import type {
   ApplyDone, ApplyPlan, CompareFile, FolderBrowse, FolderDetail, FolderSummary, Interrupted, LocalActivity, LocalJob, LocalNode,
   LocalOverview, PlanConflict, PlanItem, TransferProgress,
 } from './model.js';
-import { enc } from './util.js';
+import { enc, poll } from './util.js';
 
 type Side = 'mine' | 'theirs';
 type Choices = Record<string, string>;
@@ -830,15 +830,17 @@ function transferView(p: TransferProgress, bps: number) {
 // job's own error if it failed.
 async function watchJob(id: string, note: HTMLElement, onTick: (progress: TransferProgress) => void = () => {}) {
   const speed = speedMeter();
-  for (;;) {
+  const finished = await poll(async () => {
     const j = await get<LocalJob>(`/api/local/job?id=${id}`);
     if (j.status === 'failed') throw Object.assign(new Error(j.error), { resumeDir: j.resume_dir });
     clear(note);
-    if (j.status === 'done') return j;
-    note.append(transferView(j.progress, speed(j.progress.bytes_done - j.progress.bytes_resumed)));
-    onTick(j.progress);
-    await new Promise((resolve) => setTimeout(resolve, 400));
-  }
+    if (j.status !== 'done') {
+      note.append(transferView(j.progress, speed(j.progress.bytes_done - j.progress.bytes_resumed)));
+      onTick(j.progress);
+    }
+    return j;
+  }, (j) => j.status === 'done', { every: 400, immediate: true });
+  return finished!;
 }
 
 // "Syncing now": every transfer this server is running, with its progress, and every folder a sync
@@ -872,15 +874,13 @@ function activityBand(onActivity: (activity: LocalActivity) => void = () => {}, 
     onActivity(a);
     return rows.length;
   };
-  const tick = async () => {
+  let busy = false;
+  void poll(async () => {
     if (!box.isConnected) return; // the page has moved on
-    let busy = false;
     try {
       busy = draw(await get<LocalActivity>('/api/local/activity')) > 0;
     } catch { /* the server is busy or away; try again shortly */ }
-    setTimeout(tick, busy ? 1000 : 4000);
-  };
-  setTimeout(tick, 0);
+  }, () => !box.isConnected, { every: (i) => (i === 0 ? 0 : busy ? 1000 : 4000) });
   return box;
 }
 

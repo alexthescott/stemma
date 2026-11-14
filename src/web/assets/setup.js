@@ -3,7 +3,7 @@
 // the person wants. The other choice, joining someone else's node, is the connect form in folders.ts.
 import { h, clear, windowBox, fmtBytes } from './dom.js';
 import { get, post, login, ApiError } from './api.js';
-import { errorText, sleep } from './util.js';
+import { errorText, poll } from './util.js';
 export async function welcomeView(root, sub) {
     if (sub === 'host') {
         await hostView(root);
@@ -56,15 +56,17 @@ async function hostView(root) {
     });
     async function waitForNode() {
         // The sync-only server stops and the real one starts on the same address, within a few seconds.
-        for (let i = 0; i < 120; i++) {
-            await sleep(500);
+        const up = await poll(async () => {
             try {
                 const r = await fetch('/api/instance', { cache: 'no-store' });
-                if (r.ok && (await r.json()).kind === 'host')
-                    return;
+                return r.ok && (await r.json()).kind === 'host';
             }
-            catch { /* the address is between servers */ }
-        }
+            catch {
+                return false; /* the address is between servers */
+            }
+        }, Boolean, { every: 500, tries: 120 });
+        if (up)
+            return;
         throw new ApiError(0, 'the node did not start in time. open stemma again from the menu bar icon.');
     }
     const form = h('form', { class: 'ls-form', onsubmit: async (e) => {

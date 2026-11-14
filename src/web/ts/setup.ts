@@ -4,7 +4,7 @@
 import { h, clear, windowBox, fmtBytes } from './dom.js';
 import { get, post, login, ApiError } from './api.js';
 import type { Instance, SetupPlace } from './model.js';
-import { errorText, sleep } from './util.js';
+import { errorText, poll } from './util.js';
 
 
 export async function welcomeView(root: HTMLElement, sub: string) {
@@ -62,13 +62,13 @@ async function hostView(root: HTMLElement) {
 
   async function waitForNode(): Promise<void> {
     // The sync-only server stops and the real one starts on the same address, within a few seconds.
-    for (let i = 0; i < 120; i++) {
-      await sleep(500);
+    const up = await poll(async () => {
       try {
         const r = await fetch('/api/instance', { cache: 'no-store' });
-        if (r.ok && (await r.json() as Instance).kind === 'host') return;
-      } catch { /* the address is between servers */ }
-    }
+        return r.ok && (await r.json() as Instance).kind === 'host';
+      } catch { return false; /* the address is between servers */ }
+    }, Boolean, { every: 500, tries: 120 });
+    if (up) return;
     throw new ApiError(0, 'the node did not start in time. open stemma again from the menu bar icon.');
   }
 

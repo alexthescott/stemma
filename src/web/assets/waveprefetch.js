@@ -4,22 +4,16 @@
 // of a thousand samples never loads more than a screenful or two, and what you scroll past is
 // dropped. Results are kept in a small cache that the audio viewer reads before going to the network.
 import { WindowLoader } from './windowqueue.js';
+import { poll } from './util.js';
 const BUFFER_PX = 900; // about fifteen rows above and below the screen
-const sleep = (ms, signal) => new Promise((resolve, reject) => {
-    const t = setTimeout(resolve, ms);
-    signal.addEventListener('abort', () => { clearTimeout(t); reject(new DOMException('aborted', 'AbortError')); }, { once: true });
-});
 // 200 = ready, 202 = still being made (ask again), anything else = give up on this one.
 async function pollWaveform(url, signal) {
-    for (let i = 0; i < 40; i++) {
-        const res = await fetch(url, { credentials: 'same-origin', signal });
-        if (res.status === 200)
-            return res;
-        if (res.status !== 202)
-            throw new Error(`no waveform (${res.status})`);
-        await sleep(1200, signal);
-    }
-    throw new Error('waveform took too long');
+    const res = await poll(() => fetch(url, { credentials: 'same-origin', signal }), (r) => r.status !== 202, { every: 1200, tries: 40, immediate: true, signal });
+    if (!res)
+        throw new Error('waveform took too long');
+    if (res.status !== 200)
+        throw new Error(`no waveform (${res.status})`);
+    return res;
 }
 // Waveform only. The playback copy is deliberately not touched: asking for it makes the server
 // transcode, which is only worth doing for a file you open.

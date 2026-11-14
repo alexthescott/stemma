@@ -777,6 +777,21 @@ async function main() {
     const upload = await page.eval(`import('/api.js').then((m) => m.sendFile('PUT', '/api/projects/nothing-here/files/x', new Blob(['x'])).then(() => 0, (e) => e.status))`);
     check(upload !== 403, `a file sent from this computer's page passes its own server's gate (answered ${upload})`);
 
+    // The shared poll helper: waits first, stops when satisfied, gives up after `tries`, aborts on a signal.
+    const polled = await page.eval(`import('/util.js').then(async ({ poll }) => {
+      let n = 0;
+      const t0 = Date.now();
+      const hit = await poll(async () => ++n, (v) => v >= 3, { every: 20 });
+      const waited = Date.now() - t0;
+      const first = await poll(async () => 'now', () => true, { every: 5000, immediate: true });
+      const none = await poll(async () => 0, () => false, { every: 1, tries: 4 });
+      const ac = new AbortController();
+      const stopped = poll(async () => 0, () => false, { every: 30, signal: ac.signal }).then(() => 'finished', (e) => e.name);
+      setTimeout(() => ac.abort(), 60);
+      return { hit, waited, first, none: none === undefined, stopped: await stopped };
+    })`);
+    check(polled.hit === 3 && polled.waited >= 40 && polled.first === 'now' && polled.none && polled.stopped === 'AbortError', `poll waits, stops when satisfied, gives up after its tries and aborts (${JSON.stringify(polled)})`);
+
     // Bring one project in to a new folder, from its own page.
     await page.go('#/folders');
     await page.waitFor("document.querySelector('.ls-nf')", 'the projects not followed yet');

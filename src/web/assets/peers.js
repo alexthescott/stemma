@@ -3,7 +3,7 @@
 import { h } from './dom.js';
 import { get, post, urls } from './api.js';
 import { openMergeDialog } from './merge.js';
-import { errorText } from './util.js';
+import { errorText, poll } from './util.js';
 export const remoteOf = (detail, line) => detail.lines.find((l) => l.name === line)?.remote || null;
 // What a person needs to know, in words, for each state.
 function describe(remote, line) {
@@ -68,21 +68,13 @@ export async function syncNowButton(project, detail, onDone) {
         return null;
     const note = h('span', { class: 'muted', role: 'status' });
     const btn = h('button', { class: 'button', onclick: start }, 'sync now');
-    async function poll() {
-        for (let i = 0; i < 600; i++) {
-            await new Promise((r) => setTimeout(r, 1500));
-            const s = await get(urls.peerSync(project));
-            if (!s.running)
-                return s;
-        }
-        return null;
-    }
+    const untilIdle = async () => (await poll(() => get(urls.peerSync(project)), (s) => !s.running, { every: 1500, tries: 600 })) ?? null;
     async function start() {
         btn.disabled = true;
         note.textContent = 'Syncing\u2026';
         try {
             await post(urls.peerSync(project), {});
-            const s = await poll();
+            const s = await untilIdle();
             if (s && s.error) {
                 note.textContent = `sync failed: ${s.error}`;
                 btn.disabled = false;
@@ -98,7 +90,7 @@ export async function syncNowButton(project, detail, onDone) {
     if (status.running) {
         btn.disabled = true;
         note.textContent = 'Syncing\u2026';
-        poll().then(() => onDone());
+        untilIdle().then(() => onDone());
     }
     return h('span', { class: 'row' }, btn, note);
 }

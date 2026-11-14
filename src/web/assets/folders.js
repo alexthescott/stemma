@@ -7,7 +7,7 @@
 import { h, clear, windowBox, fmtBytes, fmtDate, fmtDuration } from './dom.js';
 import { get, post } from './api.js';
 import { instance } from './instance.js';
-import { enc } from './util.js';
+import { enc, poll } from './util.js';
 let render = () => { };
 // ---- small helpers --------------------------------------------------------------------------
 const STATE = {
@@ -784,17 +784,18 @@ function transferView(p, bps) {
 // job's own error if it failed.
 async function watchJob(id, note, onTick = () => { }) {
     const speed = speedMeter();
-    for (;;) {
+    const finished = await poll(async () => {
         const j = await get(`/api/local/job?id=${id}`);
         if (j.status === 'failed')
             throw Object.assign(new Error(j.error), { resumeDir: j.resume_dir });
         clear(note);
-        if (j.status === 'done')
-            return j;
-        note.append(transferView(j.progress, speed(j.progress.bytes_done - j.progress.bytes_resumed)));
-        onTick(j.progress);
-        await new Promise((resolve) => setTimeout(resolve, 400));
-    }
+        if (j.status !== 'done') {
+            note.append(transferView(j.progress, speed(j.progress.bytes_done - j.progress.bytes_resumed)));
+            onTick(j.progress);
+        }
+        return j;
+    }, (j) => j.status === 'done', { every: 400, immediate: true });
+    return finished;
 }
 // "Syncing now": every transfer this server is running, with its progress, and every folder a sync
 // is moving files for in another process (the background watch, the CLI). It polls, so a second
@@ -827,17 +828,15 @@ function activityBand(onActivity = () => { }, onProgress = () => { }) {
         onActivity(a);
         return rows.length;
     };
-    const tick = async () => {
+    let busy = false;
+    void poll(async () => {
         if (!box.isConnected)
             return; // the page has moved on
-        let busy = false;
         try {
             busy = draw(await get('/api/local/activity')) > 0;
         }
         catch { /* the server is busy or away; try again shortly */ }
-        setTimeout(tick, busy ? 1000 : 4000);
-    };
-    setTimeout(tick, 0);
+    }, () => !box.isConnected, { every: (i) => (i === 0 ? 0 : busy ? 1000 : 4000) });
     return box;
 }
 // Compares a folder that is not followed yet with the node's line, and lets the person choose what

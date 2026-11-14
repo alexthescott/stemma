@@ -1,7 +1,7 @@
 // Shared bits for settings ▸ storage and sync ▸ nodes: the explicit node actions (check, fetch, push)
 // and small formatters. Nothing here runs by itself: every transfer starts from a button.
 import { get, post, del, ApiError } from './api.js';
-import { enc } from './util.js';
+import { enc, poll } from './util.js';
 export const nodeUrls = {
     list: '/api/nodes',
     invite: '/api/nodes/invite',
@@ -17,14 +17,14 @@ export const getNodes = () => get(nodeUrls.list);
 export const unpair = (name) => del(nodeUrls.peer(name));
 export async function runJob(peer, body, onTick) {
     const { id } = await post(nodeUrls.jobs(peer), body);
-    for (let i = 0; i < 7200; i++) {
-        await new Promise((r) => setTimeout(r, i < 3 ? 400 : 1000));
-        const job = await get(nodeUrls.job(id));
-        onTick?.(job);
-        if (job.state !== 'running')
-            return job;
-    }
-    throw new ApiError(0, 'the transfer is taking very long. check sync ▸ nodes later.');
+    const job = await poll(async () => {
+        const j = await get(nodeUrls.job(id));
+        onTick?.(j);
+        return j;
+    }, (j) => j.state !== 'running', { every: (i) => (i < 3 ? 400 : 1000), tries: 7200 });
+    if (!job)
+        throw new ApiError(0, 'the transfer is taking very long. check sync ▸ nodes later.');
+    return job;
 }
 // Sizes the way drives are sold (1 GB = 1,000,000,000 bytes), matching the limit the server enforces.
 export function fmtSize(n) {

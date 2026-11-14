@@ -4,7 +4,7 @@ import { h } from './dom.js';
 import { get, post, urls } from './api.js';
 import { openMergeDialog } from './merge.js';
 import type { LineCopy, Project } from './model.js';
-import { errorText } from './util.js';
+import { errorText, poll } from './util.js';
 
 export interface PeerBannerOptions { project: string; detail: Project; line: string; lineNames: string[]; me: string; onDone: (line?: string) => void }
 interface PeerSyncStatus { available?: boolean; running?: boolean; error?: string }
@@ -66,24 +66,17 @@ export async function syncNowButton(project: string, detail: Project, onDone: ()
   if (!status.available) return null;
   const note = h('span', { class: 'muted', role: 'status' });
   const btn = h('button', { class: 'button', onclick: start }, 'sync now');
-  async function poll() {
-    for (let i = 0; i < 600; i++) {
-      await new Promise((r) => setTimeout(r, 1500));
-      const s = await get<PeerSyncStatus>(urls.peerSync(project));
-      if (!s.running) return s;
-    }
-    return null;
-  }
+  const untilIdle = async () => (await poll(() => get<PeerSyncStatus>(urls.peerSync(project)), (s) => !s.running, { every: 1500, tries: 600 })) ?? null;
   async function start() {
     btn.disabled = true;
     note.textContent = 'Syncing\u2026';
     try {
       await post(urls.peerSync(project), {});
-      const s = await poll();
+      const s = await untilIdle();
       if (s && s.error) { note.textContent = `sync failed: ${s.error}`; btn.disabled = false; return; }
       onDone();
     } catch (err) { note.textContent = errorText(err); btn.disabled = false; }
   }
-  if (status.running) { btn.disabled = true; note.textContent = 'Syncing\u2026'; poll().then(() => onDone()); }
+  if (status.running) { btn.disabled = true; note.textContent = 'Syncing\u2026'; untilIdle().then(() => onDone()); }
   return h('span', { class: 'row' }, btn, note);
 }
