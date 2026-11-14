@@ -28,15 +28,7 @@ pub(super) fn service_command(command: ServiceCommand, data_dir: Option<PathBuf>
         } => service::schtasks::run(kind, keep_awake, &log, &args)?,
         ServiceCommand::Status => {
             for kind in Kind::ALL {
-                let state = match Manager::current() {
-                    Manager::TaskScheduler => {
-                        service::schtasks::state(kind, &service::log_path(&home, kind))
-                    }
-                    Manager::Launchd => service::state(kind, &home),
-                    Manager::Systemd => {
-                        service::systemd::state(kind, &service::systemd::default_unit_dir(&home))
-                    }
-                };
+                let state = Manager::current().implementation().state(kind, &home);
                 println!("{:<18} {}", kind.label(), state_text(state));
             }
         }
@@ -49,14 +41,8 @@ pub(super) fn uninstall_kind(
     kind: crate::service::Kind,
     home: &Path,
 ) -> Result<bool, Box<dyn Error>> {
-    use crate::service::{self, Launchctl, Manager};
-    Ok(match Manager::current() {
-        Manager::TaskScheduler => service::schtasks::uninstall(kind)?,
-        Manager::Launchd => service::uninstall(kind, home, Launchctl::Run)?,
-        Manager::Systemd => {
-            service::systemd::uninstall(kind, &service::systemd::default_unit_dir(home), false)?
-        }
-    })
+    use crate::service::Manager;
+    Manager::current().implementation().uninstall(kind, home)
 }
 
 fn state_text(state: crate::service::State) -> String {
@@ -93,13 +79,18 @@ pub(super) fn install_service_of(
         exe,
         args,
         caffeinate: install.kind == Kind::Serve && !install.no_caffeinate,
+        hosts_store: install.kind == Kind::Serve && !install.sync_only,
         log: service::log_path(home, install.kind).display().to_string(),
     };
-    match Manager::current() {
-        Manager::TaskScheduler => install_windows_task(&spec, &install),
-        Manager::Launchd => install_launch_agent(&spec, &install, home),
-        Manager::Systemd => install_systemd_unit(&spec, &install, home),
+    let manager = Manager::current().implementation();
+    if install.print {
+        print!("{}", manager.render(&spec)?);
+        return Ok(());
     }
+    for line in manager.install(&spec, home, install.no_load)? {
+        println!("{line}");
+    }
+    Ok(())
 }
 
 /// A binary inside `target/` disappears on `cargo clean`; say so before an agent depends on it.
@@ -170,104 +161,6 @@ fn service_args(
         Kind::Tray => args.push("tray".into()),
     }
     Ok(args)
-}
-
-fn install_windows_task(spec: &crate::service::Spec, install: &ServiceInstall) -> CliResult {
-    use crate::service::{schtasks, Kind};
-    if install.print {
-        print!("{}", schtasks::task_xml(spec, &schtasks::current_user()?));
-        return Ok(());
-    }
-    let name = schtasks::install(spec, !install.no_load)?;
-    println!("registered Task Scheduler task {name} (runs at every log on)");
-    if install.no_load {
-        println!("not started; it starts at next log on (or: schtasks /Run /TN {name})");
-    } else {
-        println!("started. Log: {}", spec.log);
-    }
-    if install.kind == Kind::Serve && !install.sync_only {
-        println!(
-            "While it runs the PC will not go to sleep (pass --no-caffeinate to allow it).\n\
-             It runs only while you are logged on; to serve after a restart, set Windows to sign in \
-             automatically or stay signed in.\n\
-             If the drive is unplugged the server keeps retrying every 30 seconds until it is back."
-        );
-    }
-    Ok(())
-}
-
-fn install_launch_agent(
-    spec: &crate::service::Spec,
-    install: &ServiceInstall,
-    home: &Path,
-) -> CliResult {
-    use crate::service::{self, Kind, Launchctl};
-    if install.print {
-        print!("{}", service::plist(spec));
-        return Ok(());
-    }
-    let launchctl = if install.no_load {
-        Launchctl::Skip
-    } else {
-        Launchctl::Run
-    };
-    let path = service::install(spec, home, launchctl)?;
-    println!("wrote {}", path.display());
-    if install.no_load {
-        println!(
-            "not started; it will start at next login (or: launchctl bootstrap gui/$(id -u) {})",
-            path.display()
-        );
-    } else {
-        println!(
-            "started; it will start again at every login. Log: {}",
-            spec.log
-        );
-    }
-    if install.kind == Kind::Serve && !install.sync_only {
-        println!(
-            "The Mac Mini should log in automatically after a restart (System Settings > Users & Groups).\n\
-             If the drive is unplugged the server keeps retrying every 30 seconds until it is back."
-        );
-    }
-    Ok(())
-}
-
-fn install_systemd_unit(
-    spec: &crate::service::Spec,
-    install: &ServiceInstall,
-    home: &Path,
-) -> CliResult {
-    use crate::service::{systemd, Kind};
-    if install.print {
-        print!("{}", systemd::unit(spec));
-        return Ok(());
-    }
-    let units = systemd::default_unit_dir(home);
-    let done = systemd::install(spec, &units, install.no_load)?;
-    println!("wrote {}", done.path.display());
-    if install.no_load {
-        println!(
-            "not started; it starts at next login (or: systemctl --user enable --now {})",
-            systemd::unit_name(spec.kind)
-        );
-    } else {
-        println!("started; it starts again at every login. Log: {}", spec.log);
-    }
-    if install.kind == Kind::Serve && !install.sync_only {
-        if done.lingering {
-            println!("It also starts at boot, before anyone logs in.");
-        } else if !install.no_load {
-            println!(
-                "To start at boot with nobody logged in, run: sudo loginctl enable-linger $USER"
-            );
-        }
-        println!(
-            "If the drive is not mounted yet the server keeps retrying every 30 seconds until it is.\n\
-             Mount it by a fixed name (an /etc/fstab line with nofail), not by whichever /dev/sdX it got."
-        );
-    }
-    Ok(())
 }
 
 #[cfg(test)]

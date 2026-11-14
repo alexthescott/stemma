@@ -7,6 +7,7 @@ use super::session::Session;
 use super::AppState;
 use crate::model::Hash;
 use crate::repo::{apply_edits, describe_edits, Access, EditOp, StoredFile, MAX_EDIT_OPS};
+use crate::server::error::blocking;
 use crate::store::ingest_reader;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -91,11 +92,10 @@ pub async fn edit(
                     ));
                 }
                 let st = state.clone();
-                let rec = tokio::task::spawn_blocking(move || {
+                let rec = blocking(move || {
                     ingest_reader(st.blobs(), content.as_bytes())
                 })
-                .await
-                .map_err(ApiError::internal)??;
+        .await??;
                 EditOp::Write {
                     path,
                     file: StoredFile {

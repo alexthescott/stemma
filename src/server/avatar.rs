@@ -5,6 +5,7 @@ use super::error::{ApiError, ApiResult};
 use super::files;
 use super::session::Session;
 use super::AppState;
+use crate::server::error::blocking;
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -23,9 +24,8 @@ pub async fn put_mine(
     let bytes = axum::body::to_bytes(body, MAX_BYTES)
         .await
         .map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "that picture is over 25 MB"))?;
-    let png = tokio::task::spawn_blocking(move || crate::preview::avatar::avatar_png(&bytes))
-        .await
-        .map_err(ApiError::internal)?
+    let png = blocking(move || crate::preview::avatar::avatar_png(&bytes))
+        .await?
         .map_err(ApiError::bad_request)?;
     let version = state
         .with_repo(move |r| r.set_avatar(sess.user_id, &png))

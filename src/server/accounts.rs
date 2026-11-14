@@ -5,6 +5,7 @@ use super::session::{self, ClientIp, Session};
 use super::{auth, issue_session, AppState};
 use crate::net::reach;
 use crate::repo::Role;
+use crate::server::error::blocking;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -182,9 +183,7 @@ async fn verify_current_password(state: &AppState, s: &Session, current: String)
     let Some((_, phc)) = stored else {
         return Err(ApiError::unauthorized());
     };
-    let ok = tokio::task::spawn_blocking(move || auth::verify_password(&current, &phc))
-        .await
-        .map_err(ApiError::internal)?;
+    let ok = blocking(move || auth::verify_password(&current, &phc)).await?;
     if !ok {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
@@ -205,9 +204,8 @@ pub async fn change_password(
     verify_current_password(&state, &s, body.current).await?;
 
     let new = body.new;
-    let hash = tokio::task::spawn_blocking(move || auth::hash_password(&new))
-        .await
-        .map_err(ApiError::internal)?
+    let hash = blocking(move || auth::hash_password(&new))
+        .await?
         .map_err(ApiError::internal)?;
     let keep = session::cookie_token(&headers).map(|t| session::token_hash(&t));
     let name = s.name.clone();
@@ -301,9 +299,8 @@ pub async fn accept_invite(
         ));
     }
     let password = body.password;
-    let hash = tokio::task::spawn_blocking(move || auth::hash_password(&password))
-        .await
-        .map_err(ApiError::internal)?
+    let hash = blocking(move || auth::hash_password(&password))
+        .await?
         .map_err(ApiError::internal)?;
     let (user_id, name) = state
         .with_repo(move |r| r.consume_invite(&token_hash, &hash))

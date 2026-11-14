@@ -24,6 +24,45 @@ pub const FOLDER: &str = "Stemma";
 /// ThrottleInterval in the macOS agent).
 pub const RESTART_PAUSE: Duration = Duration::from_secs(30);
 
+/// Windows 11: per-user Task Scheduler tasks.
+pub struct TaskScheduler;
+
+impl super::ServiceManager for TaskScheduler {
+    fn render(&self, spec: &Spec) -> Res<String> {
+        Ok(task_xml(spec, &current_user()?))
+    }
+
+    fn install(&self, spec: &Spec, _home: &Path, no_load: bool) -> Res<Vec<String>> {
+        let name = install(spec, !no_load)?;
+        let mut told = vec![format!(
+            "registered Task Scheduler task {name} (runs at every log on)"
+        )];
+        told.push(if no_load {
+            format!("not started; it starts at next log on (or: schtasks /Run /TN {name})")
+        } else {
+            format!("started. Log: {}", spec.log)
+        });
+        if spec.hosts_store {
+            told.push(
+                "While it runs the PC will not go to sleep (pass --no-caffeinate to allow it).\n\
+                 It runs only while you are logged on; to serve after a restart, set Windows to sign in \
+                 automatically or stay signed in.\n\
+                 If the drive is unplugged the server keeps retrying every 30 seconds until it is back."
+                    .into(),
+            );
+        }
+        Ok(told)
+    }
+
+    fn uninstall(&self, kind: Kind, _home: &Path) -> Res<bool> {
+        uninstall(kind)
+    }
+
+    fn state(&self, kind: Kind, home: &Path) -> State {
+        state(kind, &super::log_path(home, kind))
+    }
+}
+
 pub fn task_name(kind: Kind) -> String {
     format!(r"\{FOLDER}\{}", kind.name())
 }
@@ -558,6 +597,7 @@ mod tests {
                 "serve".into(),
             ],
             caffeinate: true,
+            hosts_store: true,
             log: r"C:\Users\a\AppData\Local\stemma\logs\stemma-serve.log".into(),
         }
     }
@@ -640,6 +680,7 @@ mod tests {
             exe: std::env::current_exe().unwrap().display().to_string(),
             args: vec!["--help".into()],
             caffeinate: false,
+            hosts_store: true,
             log: log.display().to_string(),
         };
         install(&s, false).unwrap();

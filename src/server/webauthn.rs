@@ -7,6 +7,7 @@ use super::locality::Here;
 use super::session::{self, ClientIp, Session};
 use super::{issue_session, AppState};
 use crate::model::to_hex as hex;
+use crate::server::error::blocking;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -307,9 +308,7 @@ pub(super) async fn register_start(
         return Err(ApiError::unauthorized());
     };
     let password = body.password;
-    let ok = tokio::task::spawn_blocking(move || super::auth::verify_password(&password, &phc))
-        .await
-        .map_err(ApiError::internal)?;
+    let ok = blocking(move || super::auth::verify_password(&password, &phc)).await?;
     if !ok {
         state
             .limiter()

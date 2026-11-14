@@ -6,6 +6,7 @@ use super::super::session::Session;
 use super::super::AppState;
 use super::{hex, DEFAULT_REF};
 use crate::model::Manifest;
+use crate::server::error::blocking;
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue};
@@ -414,14 +415,13 @@ pub async fn preview(
             let previews = state.previews().clone();
             let cached = rel.clone();
             // Off the async threads: this is a disk that may be a slow USB drive.
-            let found = tokio::task::spawn_blocking(move || {
+            let found = blocking(move || {
                 previews
                     .resolve(&cached)
                     .map(|path| std::fs::metadata(&path).map(|m| (path, m.len())))
                     .transpose()
             })
-            .await
-            .map_err(ApiError::internal)?
+            .await?
             .map_err(ApiError::internal)?;
             if let Some((path, size)) = found {
                 let meta = FileMeta {

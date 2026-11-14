@@ -54,6 +54,16 @@ impl ApiError {
     }
 }
 
+/// Runs blocking work (disk, hashing, SQLite) off the async threads. A task that panicked or was
+/// cancelled is an internal error; what `work` returns is passed through for the caller to judge.
+pub async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(ApiError::internal)
+}
+
 /// Server-side detail goes to the log only; clients get a generic message.
 fn tracing_log(msg: &str) {
     log_error!("api", "internal error: {msg}");

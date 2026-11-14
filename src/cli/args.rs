@@ -380,7 +380,7 @@ pub(super) struct MergeArgs {
 
 #[derive(Args, Clone)]
 pub(super) struct ServeArgs {
-    #[arg(long, default_value = "127.0.0.1:8080")]
+    #[arg(long, default_value = crate::DEFAULT_BIND)]
     pub(super) bind: std::net::SocketAddr,
     /// Required to bind a non-loopback address (the app speaks plain HTTP; put
     /// Tailscale or a TLS-terminating proxy in front).
@@ -433,7 +433,7 @@ pub(super) enum PreviewsCommand {
 pub(super) struct ServiceInstall {
     pub(super) kind: crate::service::Kind,
     /// serve: address to listen on.
-    #[arg(long, default_value = "127.0.0.1:8080")]
+    #[arg(long, default_value = crate::DEFAULT_BIND)]
     pub(super) bind: std::net::SocketAddr,
     /// serve: allow a non-loopback address (see `stemma serve --help`).
     #[arg(long)]

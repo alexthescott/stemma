@@ -11,6 +11,7 @@ use super::session::Session;
 use super::AppState;
 use crate::repo::storage::{self, Capacity, StorageReport};
 use crate::repo::{DataDir, Role};
+use crate::server::error::blocking;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
@@ -63,9 +64,8 @@ impl AppState {
         let root = self.0.data_root.clone();
         if stale {
             let blobs = self.0.blobs.clone();
-            let used = tokio::task::spawn_blocking(move || storage::used_bytes(blobs.as_ref()))
-                .await
-                .map_err(ApiError::internal)?
+            let used = blocking(move || storage::used_bytes(blobs.as_ref()))
+                .await?
                 .map_err(ApiError::from)?;
             let mut m = self.0.storage.lock();
             m.used = Some((Instant::now(), used));
@@ -73,16 +73,12 @@ impl AppState {
         }
         if limit_stale {
             let r = root.clone();
-            let limit = tokio::task::spawn_blocking(move || read_limit(&r))
-                .await
-                .map_err(ApiError::internal)?;
+            let limit = blocking(move || read_limit(&r)).await?;
             let mut m = self.0.storage.lock();
             m.limit = Some(limit);
             m.limit_read = Some(Instant::now());
         }
-        let free = tokio::task::spawn_blocking(move || crate::platform::disk_space(&root))
-            .await
-            .map_err(ApiError::internal)?;
+        let free = blocking(move || crate::platform::disk_space(&root)).await?;
         let m = self.0.storage.lock();
         Ok(Capacity {
             used: m.used.map_or(0, |(_, u)| u).saturating_add(m.added),
@@ -119,9 +115,8 @@ impl AppState {
         }
         let inputs = self.with_read(|r| r.storage_inputs()).await?;
         let blobs = self.0.blobs.clone();
-        let report = tokio::task::spawn_blocking(move || storage::compute(&inputs, blobs.as_ref()))
-            .await
-            .map_err(ApiError::internal)?
+        let report = blocking(move || storage::compute(&inputs, blobs.as_ref()))
+            .await?
             .map_err(ApiError::from)?;
         let report = Arc::new(report);
         let mut m = self.0.storage.lock();
@@ -195,9 +190,7 @@ pub async fn previews(
 ) -> ApiResult<Json<Value>> {
     super::accounts::require_admin(&sess)?;
     let dir = state.0.previews_dir.clone();
-    let kinds = tokio::task::spawn_blocking(move || crate::preview::prune::summarize(&dir))
-        .await
-        .map_err(ApiError::internal)?;
+    let kinds = blocking(move || crate::preview::prune::summarize(&dir)).await?;
     let files: usize = kinds.iter().map(|k| k.files).sum();
     let bytes: u64 = kinds.iter().map(|k| k.bytes).sum();
     // Every kind, so one that is off (or empty) can be switched back on; biggest first.
@@ -250,7 +243,7 @@ pub async fn set_preview_settings(
         return Err(ApiError::bad_request("unknown kind of preview"));
     }
     let root = state.0.data_root.clone();
-    let (enabled, off) = tokio::task::spawn_blocking(move || {
+    let (enabled, off) = blocking(move || {
         let mut dd = DataDir::open(&root).map_err(|e| e.to_string())?;
         let enabled = body.enabled.unwrap_or(dd.config.previews_enabled);
         let mut off: std::collections::BTreeSet<String> =
@@ -267,8 +260,7 @@ pub async fn set_preview_settings(
             .map_err(|e| e.to_string())?;
         Ok::<_, String>((enabled, off))
     })
-    .await
-    .map_err(ApiError::internal)?
+    .await?
     .map_err(ApiError::internal)?;
     state.previews().set_policy(enabled, &off);
     Ok(Json(json!({ "enabled": enabled, "off": off })))
@@ -296,12 +288,10 @@ pub async fn clear_previews(
     let dir = state.0.previews_dir.clone();
     let kind = body.kind.clone();
     // Files first, without the writer lock; then the records.
-    let (files, bytes) = tokio::task::spawn_blocking(move || {
-        crate::preview::prune::clear_files(&dir, kind.as_deref())
-    })
-    .await
-    .map_err(ApiError::internal)?
-    .map_err(ApiError::internal)?;
+    let (files, bytes) =
+        blocking(move || crate::preview::prune::clear_files(&dir, kind.as_deref()))
+            .await?
+            .map_err(ApiError::internal)?;
     let kind = body.kind;
     state
         .with_repo(move |r| r.previews_clear(kind.as_deref()))
@@ -331,12 +321,11 @@ pub async fn set_limit(
     }
     let root = state.0.data_root.clone();
     let limit = body.limit_bytes;
-    tokio::task::spawn_blocking(move || {
+    blocking(move || {
         let mut dd = DataDir::open(&root).map_err(|e| e.to_string())?;
         dd.set_storage_limit(limit).map_err(|e| e.to_string())
     })
-    .await
-    .map_err(ApiError::internal)?
+    .await?
     .map_err(ApiError::internal)?;
     // Take effect now, not at the next refresh.
     {

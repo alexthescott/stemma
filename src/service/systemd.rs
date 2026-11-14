@@ -50,6 +50,52 @@ fn word(s: &str) -> String {
     format!("\"{escaped}\"")
 }
 
+/// Linux: systemd user units.
+pub struct Systemd;
+
+impl super::ServiceManager for Systemd {
+    fn render(&self, spec: &Spec) -> Res<String> {
+        Ok(unit(spec))
+    }
+
+    fn install(&self, spec: &Spec, home: &Path, no_load: bool) -> Res<Vec<String>> {
+        let done = install(spec, &default_unit_dir(home), no_load)?;
+        let mut told = vec![format!("wrote {}", done.path.display())];
+        told.push(if no_load {
+            format!(
+                "not started; it starts at next login (or: systemctl --user enable --now {})",
+                unit_name(spec.kind)
+            )
+        } else {
+            format!("started; it starts again at every login. Log: {}", spec.log)
+        });
+        if spec.hosts_store {
+            if done.lingering {
+                told.push("It also starts at boot, before anyone logs in.".into());
+            } else if !no_load {
+                told.push(
+                    "To start at boot with nobody logged in, run: sudo loginctl enable-linger $USER"
+                        .into(),
+                );
+            }
+            told.push(
+                "If the drive is not mounted yet the server keeps retrying every 30 seconds until it is.\n\
+                 Mount it by a fixed name (an /etc/fstab line with nofail), not by whichever /dev/sdX it got."
+                    .into(),
+            );
+        }
+        Ok(told)
+    }
+
+    fn uninstall(&self, kind: Kind, home: &Path) -> Res<bool> {
+        uninstall(kind, &default_unit_dir(home), false)
+    }
+
+    fn state(&self, kind: Kind, home: &Path) -> State {
+        state(kind, &default_unit_dir(home))
+    }
+}
+
 /// The systemd unit for `spec`.
 pub fn unit(spec: &Spec) -> String {
     let exec: Vec<String> = std::iter::once(spec.exe.as_str())
@@ -210,6 +256,7 @@ mod tests {
                 "serve".into(),
             ],
             caffeinate: false,
+            hosts_store: true,
             log: "/home/pi/.local/state/stemma/stemma-serve.log".into(),
         }
     }

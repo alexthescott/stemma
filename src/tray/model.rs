@@ -382,7 +382,7 @@ pub fn web_url(s: &Status) -> String {
     }
     s.folders
         .first()
-        .map_or_else(|| "http://localhost:8080".to_owned(), |f| f.server.clone())
+        .map_or_else(|| crate::DEFAULT_WEB_URL.to_owned(), |f| f.server.clone())
 }
 
 /// The web UI this computer's person should see. The client's own screens (`stemma serve` in
@@ -636,7 +636,7 @@ mod tests {
         assert_eq!(web_url(&s), "http://nas:8090");
         assert_eq!(
             web_url(&status(HostState::Serving, &[])),
-            "http://localhost:8080"
+            crate::DEFAULT_WEB_URL
         );
         assert_eq!(host_line(&s).as_deref(), Some("Server: not running"));
     }

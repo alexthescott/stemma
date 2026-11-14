@@ -7,6 +7,7 @@ use super::{classify, snapshot_of, with_upload, Staged, Verdict, MAX_FILES_PER_U
 use crate::ingest::IgnoreRules;
 use crate::model::{Hash, Manifest, ManifestEntry};
 use crate::repo::{Access, Repo, RepoError};
+use crate::server::error::blocking;
 use crate::store::BlobStore;
 use axum::extract::{Path, State};
 use axum::{Extension, Json};
@@ -152,12 +153,11 @@ pub async fn declare(
         .await?;
     // Reading file lists and checking thousands of chunks must not hold up the database.
     let store = state.0.blobs.clone();
-    let d = tokio::task::spawn_blocking(move || {
+    let d = blocking(move || {
         let known = known_files(&*store, &manifests)?;
         sort_declared(&*store, &rules, files, &known)
     })
-    .await
-    .map_err(ApiError::internal)?
+    .await?
     .map_err(ApiError::from)?;
 
     let (have, have_bytes) = (

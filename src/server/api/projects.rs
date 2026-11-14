@@ -7,6 +7,7 @@ use super::super::AppState;
 use super::{hex, DEFAULT_REF};
 use crate::model::Hash;
 use crate::repo::{Access, ProjectId, ProjectInfo, Repo, RepoError, SigStatus, SnapshotInfo};
+use crate::server::error::blocking;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue};
@@ -301,9 +302,8 @@ pub async fn put_cover(
                 "that picture is over 25 MB",
             )
         })?;
-    let plate = tokio::task::spawn_blocking(move || dither::plate_png(&bytes))
-        .await
-        .map_err(ApiError::internal)?
+    let plate = blocking(move || dither::plate_png(&bytes))
+        .await?
         .map_err(ApiError::bad_request)?;
     let version = state
         .with_repo(move |r| {

@@ -9,6 +9,7 @@ use super::{
     MAX_UNPACKED_BYTES, RATIO_CHECK_FLOOR,
 };
 use crate::ingest::IgnoreRules;
+use crate::server::error::blocking;
 use crate::store::{ingest_reader, StoreError};
 use axum::extract::{Path, Request, State};
 use axum::{Extension, Json};
@@ -205,7 +206,7 @@ pub(super) async fn unpack_into(
     let runtime = tokio::runtime::Handle::current();
     let reserved = Arc::new(AtomicU64::new(0));
     let counted = reserved.clone();
-    let result = tokio::task::spawn_blocking(move || {
+    let result = blocking(move || {
         let reserve = |n: u64| {
             runtime.block_on(st.reserve_room(n))?;
             counted.fetch_add(n, Ordering::Relaxed);
@@ -215,8 +216,7 @@ pub(super) async fn unpack_into(
         let _ = std::fs::remove_file(&unpack_path);
         r
     })
-    .await
-    .map_err(ApiError::internal)?;
+    .await?;
     // The archive file is gone now; what it unpacked to is what counts.
     state.release_room(compressed);
     let unpacked = result.map_err(|e| {

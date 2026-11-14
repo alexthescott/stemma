@@ -12,6 +12,7 @@
 use super::error::ApiError;
 use crate::platform::volumes::{self, Volume};
 use crate::repo::{DataDir, Repo, DATA_DIR_ENV};
+use crate::server::error::blocking;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -76,9 +77,7 @@ fn place_json(v: &Volume) -> serde_json::Value {
 }
 
 async fn places() -> Result<Json<serde_json::Value>, ApiError> {
-    let found = tokio::task::spawn_blocking(volumes::candidates)
-        .await
-        .map_err(ApiError::internal)?;
+    let found = blocking(volumes::candidates).await?;
     Ok(Json(
         json!({ "places": found.iter().map(place_json).collect::<Vec<_>>() }),
     ))

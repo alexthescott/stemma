@@ -282,7 +282,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let client_url = client_mode_url();
                     let url = match &last {
                         Some(Ok(s)) => model::ui_url(s, client_url.as_deref()),
-                        _ => client_url.unwrap_or_else(|| "http://localhost:8080".to_owned()),
+                        _ => client_url.unwrap_or_else(|| crate::DEFAULT_WEB_URL.to_owned()),
                     };
                     // Only ever a web address: `open` and the Windows shell take file paths too.
                     if model::is_web_address(&url) {
@@ -329,12 +329,12 @@ mod os {
     /// process). Run by hand: start a fresh tray and call `exit` so this one quits.
     pub fn restart(exit: impl FnOnce() + Send + 'static) {
         let installed = crate::service::home_dir()
-            .map(|h| crate::service::plist_path(&h, crate::service::Kind::Tray).is_file())
+            .map(|h| crate::service::launchd::plist_path(&h, crate::service::Kind::Tray).is_file())
             .unwrap_or(false);
         if installed {
             std::thread::spawn(|| {
                 if let Ok(home) = crate::service::home_dir() {
-                    if let Err(e) = crate::service::restart_all(&home) {
+                    if let Err(e) = crate::service::launchd::restart_all(&home) {
                         notify(&format!("Restart failed: {e}"));
                     }
                 }

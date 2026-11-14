@@ -38,12 +38,8 @@ fn print_invite(dd: &DataDir, name: &str, token: &str, base_url: Option<&str>) {
                 .map(|a| (a.url, Some(a.reach)))
         }
     };
-    let (url, reach) = chosen.unwrap_or_else(|| {
-        (
-            "http://localhost:8080".to_owned(),
-            Some(Reach::ThisComputer),
-        )
-    });
+    let (url, reach) =
+        chosen.unwrap_or_else(|| (crate::DEFAULT_WEB_URL.to_owned(), Some(Reach::ThisComputer)));
     println!("Send {name} this link (single use, valid 7 days):");
     println!("  {url}/#/invite/{token}");
     println!("They choose their own password; you never see it.");

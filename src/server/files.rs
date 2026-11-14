@@ -4,6 +4,7 @@
 use super::error::{ApiError, ApiResult};
 use super::AppState;
 use crate::model::Hash;
+use crate::server::error::blocking;
 use axum::body::{Body, Bytes};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -174,7 +175,7 @@ pub struct FileMeta {
 pub async fn chunk_source(state: &AppState, chunks: &[Hash], expected: u64) -> ApiResult<Source> {
     let state = state.clone();
     let chunks = chunks.to_vec();
-    tokio::task::spawn_blocking(move || {
+    blocking(move || {
         let mut out = Vec::with_capacity(chunks.len());
         let mut total = 0u64;
         for id in chunks {
@@ -196,8 +197,7 @@ pub async fn chunk_source(state: &AppState, chunks: &[Hash], expected: u64) -> A
         }
         Ok(Source::Chunks(out))
     })
-    .await
-    .map_err(ApiError::internal)?
+    .await?
 }
 
 /// True when `If-None-Match` (a list, possibly weak, or `*`) already names `etag`

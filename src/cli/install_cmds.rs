@@ -12,9 +12,6 @@ use super::CliResult;
 use crate::service::{self, Kind};
 use std::path::{Path, PathBuf};
 
-/// The address `serve` listens on when nobody chose one. The tray and `open` expect it.
-const DEFAULT_BIND: &str = "127.0.0.1:8080";
-
 fn exe_name() -> &'static str {
     if cfg!(windows) {
         "stemma.exe"
@@ -35,7 +32,7 @@ fn kinds() -> Vec<Kind> {
 fn request(kind: Kind, no_load: bool, print: bool) -> ServiceInstall {
     ServiceInstall {
         kind,
-        bind: DEFAULT_BIND.parse().expect("a valid address"),
+        bind: crate::DEFAULT_BIND.parse().expect("a valid address"),
         allow_remote: false,
         secure_cookies: false,
         trust_proxy: false,
@@ -127,8 +124,7 @@ pub(super) fn open() -> CliResult {
         .and_then(|dir| std::fs::read_to_string(dir.join(crate::client::URL_FILE)).ok())
         .map(|u| u.trim().to_owned())
         .filter(|u| !u.is_empty());
-    let url = from_file
-        .unwrap_or_else(|| format!("http://{}", DEFAULT_BIND.replace("127.0.0.1", "localhost")));
+    let url = from_file.unwrap_or_else(|| crate::DEFAULT_WEB_URL.to_owned());
     println!("opening {}", url.split("/?").next().unwrap_or(&url));
     crate::platform::open_url(&url)?;
     Ok(())

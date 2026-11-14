@@ -7,6 +7,7 @@ use super::transfer::{pump, ChannelReader};
 use super::{
     classify, with_upload, PartFile, PartGuard, Staged, Verdict, MAX_FILES_PER_UPLOAD, MAX_PROBLEMS,
 };
+use crate::server::error::blocking;
 use crate::store::ingest_reader;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, Request, State};
@@ -270,12 +271,11 @@ pub async fn part_finish(
     }
     let st = state.clone();
     let part_file = p.clone();
-    let rec = tokio::task::spawn_blocking(move || {
+    let rec = blocking(move || {
         let f = File::open(&part_file.file).map_err(ApiError::internal)?;
         ingest_reader(st.blobs(), BufReader::new(f)).map_err(ApiError::from)
     })
-    .await
-    .map_err(ApiError::internal)?
+    .await?
     .map_err(|e: ApiError| e)?;
     let staged = Staged {
         size: rec.size,

@@ -20,6 +20,7 @@ use crate::peer::pairing::pairing_mac;
 use crate::peer::push;
 use crate::repo::Peer;
 use crate::repo::{ProjectId, RepoError};
+use crate::server::error::blocking;
 use axum::body::Body;
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -422,7 +423,7 @@ async fn chunk_set(state: &AppState, snapshot: Hash) -> ApiResult<Arc<HashSet<Ha
         .await?;
     // A file list can be hundreds of megabytes; reading it must not hold up the database.
     let store = state.0.blobs.clone();
-    let set: Arc<HashSet<Hash>> = tokio::task::spawn_blocking(move || -> ApiResult<_> {
+    let set: Arc<HashSet<Hash>> = blocking(move || -> ApiResult<_> {
         let bytes = store
             .get(&manifest_id)
             .map_err(|e| ApiError::from(RepoError::from(e)))?;
@@ -435,8 +436,7 @@ async fn chunk_set(state: &AppState, snapshot: Hash) -> ApiResult<Arc<HashSet<Ha
                 .collect(),
         ))
     })
-    .await
-    .map_err(ApiError::internal)??;
+    .await??;
     state
         .0
         .peer_chunks
@@ -471,9 +471,8 @@ async fn object(
         return Err(ApiError::not_found("no such object"));
     }
     let store = state.0.blobs.clone();
-    let bytes = tokio::task::spawn_blocking(move || store.get(&hash))
-        .await
-        .map_err(ApiError::internal)?
+    let bytes = blocking(move || store.get(&hash))
+        .await?
         .map_err(|e| match e {
             crate::store::StoreError::Missing(_) => ApiError::not_found("object not held here"),
             other => ApiError::internal(other),
@@ -584,11 +583,7 @@ impl AppState {
             return Ok((snapshots, objects));
         }
         let store = self.0.blobs.clone();
-        let objects = Arc::new(
-            tokio::task::spawn_blocking(move || push::objects_of(&*store, &manifests))
-                .await
-                .map_err(ApiError::internal)?,
-        );
+        let objects = Arc::new(blocking(move || push::objects_of(&*store, &manifests)).await?);
         lock().insert(fingerprint, Arc::clone(&objects));
         Ok((snapshots, objects))
     }
@@ -606,15 +601,14 @@ async fn push_have(
     let received = state.received_by(peer.id, pid);
     let store = state.0.blobs.clone();
     let missing_snapshots = push::snapshots_missing(&known, &snapshots);
-    let chunks = tokio::task::spawn_blocking(move || {
+    let chunks = blocking(move || {
         let holdings = push::Holdings {
             objects: &objects,
             received: &received,
         };
         push::chunks_missing(&*store, &holdings, &chunks)
     })
-    .await
-    .map_err(ApiError::internal)?
+    .await?
     .map_err(ApiError::internal)?;
     let room = state.capacity().await?.room();
     Ok(Json(json!({
@@ -645,9 +639,7 @@ async fn push_object(
     let store = state.0.blobs.clone();
     let exists = {
         let store = store.clone();
-        tokio::task::spawn_blocking(move || store.has(&id))
-            .await
-            .map_err(ApiError::internal)??
+        blocking(move || store.has(&id)).await??
     };
     // Either way the sender has just shown it holds these bytes.
     if exists {
@@ -685,7 +677,7 @@ async fn push_finish(
     let new = push::snapshots_to_record(&known, &body).map_err(ApiError::bad_request)?;
     let store = state.0.blobs.clone();
     // The checks that read every object run with the database free for everyone else.
-    let (known, uploaded) = tokio::task::spawn_blocking(move || {
+    let (known, uploaded) = blocking(move || {
         let holdings = push::Holdings {
             objects: &objects,
             received: &received,
@@ -693,8 +685,7 @@ async fn push_finish(
         let uploaded = push::load_uploaded(&*store, &holdings, &new)?;
         Ok::<_, String>((known, uploaded))
     })
-    .await
-    .map_err(ApiError::internal)?
+    .await?
     .map_err(|e| ApiError::from(RepoError::Invalid(e)))?;
     let peer_id = peer.id;
     let reply = state

@@ -17,6 +17,7 @@ use super::AppState;
 use crate::client::now_secs as now;
 use crate::identity::fingerprint;
 use crate::repo::Peer;
+use crate::server::error::blocking;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
@@ -155,11 +156,10 @@ pub async fn join(
     let (url, code, insecure) = (body.url, body.code, body.insecure);
     let my_url = body.my_url.filter(|u| !u.trim().is_empty());
     // The call to the other node is slow and must not hold the database.
-    let joined = tokio::task::spawn_blocking(move || {
+    let joined = blocking(move || {
         crate::peer::pairing::join(st.node(), &url, &code, &me, my_url.as_deref(), insecure)
     })
-    .await
-    .map_err(ApiError::internal)?
+    .await?
     .map_err(ApiError::bad_request)?;
     let local = body
         .name
@@ -267,7 +267,7 @@ pub async fn remote(
     };
     let st = state.clone();
     let to = p.pubkey.clone();
-    let reply = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+    let reply = blocking(move || -> Result<Value, String> {
         let server = crate::net::host::parse_server_url(&url).map_err(|e| e.to_string())?;
         crate::net::host::check_transport(&server, false).map_err(|e| e.to_string())?;
         let http = crate::net::http::Http::new(&server, None);
@@ -288,8 +288,7 @@ pub async fn remote(
         }
         Ok(r.body)
     })
-    .await
-    .map_err(ApiError::internal)?;
+    .await?;
     Ok(Json(match reply {
         Ok(b) => json!({
             "reachable": true,

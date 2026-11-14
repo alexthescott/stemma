@@ -7,6 +7,7 @@ use super::{auth, nodes, peer, session, storage, upload, webauthn};
 use crate::model::{Hash, Manifest};
 use crate::preview::{ffmpeg::MediaTools, PreviewService};
 use crate::repo::{Access, DataDir, Repo, RepoError};
+use crate::server::error::blocking;
 use crate::store::{BlobStore, LooseFileStore};
 use axum::http::{header, HeaderMap};
 use std::sync::{Arc, Condvar, Mutex};
@@ -278,12 +279,11 @@ impl AppState {
         F: FnOnce(&mut Repo) -> Result<T, RepoError> + Send + 'static,
     {
         let inner = self.0.clone();
-        tokio::task::spawn_blocking(move || {
+        blocking(move || {
             let mut repo = inner.repo.lock().unwrap_or_else(|e| e.into_inner());
             f(&mut repo)
         })
-        .await
-        .map_err(ApiError::internal)?
+        .await?
         .map_err(ApiError::from)
     }
 
@@ -294,9 +294,8 @@ impl AppState {
         F: FnOnce(&Repo) -> Result<T, RepoError> + Send + 'static,
     {
         let inner = self.0.clone();
-        tokio::task::spawn_blocking(move || inner.readers.with(f))
-            .await
-            .map_err(ApiError::internal)?
+        blocking(move || inner.readers.with(f))
+            .await?
             .map_err(ApiError::from)
     }
 
@@ -332,7 +331,7 @@ impl AppState {
             Err(cached) => return Ok((snap, cached)),
             Ok(id) => id,
         };
-        tokio::task::spawn_blocking(move || {
+        blocking(move || {
             let bytes = inner
                 .blobs
                 .get(&manifest_id)
@@ -346,8 +345,7 @@ impl AppState {
                 .insert(snap, manifest.clone());
             Ok((snap, manifest))
         })
-        .await
-        .map_err(ApiError::internal)?
+        .await?
     }
 
     pub fn blobs(&self) -> &dyn BlobStore {

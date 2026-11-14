@@ -5,6 +5,7 @@ use super::session::{ClientIp, Session};
 use super::state::AppState;
 use super::{auth, session};
 use crate::repo::Role;
+use crate::server::error::blocking;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -53,11 +54,8 @@ pub(crate) async fn check_credentials(
         None => (None, state.0.dummy_hash.clone()),
     };
     let dummy = state.0.dummy_hash.clone();
-    let verified = tokio::task::spawn_blocking(move || {
-        auth::verify_password_or_dummy(&password, &phc, &dummy)
-    })
-    .await
-    .map_err(ApiError::internal)?;
+    let verified =
+        blocking(move || auth::verify_password_or_dummy(&password, &phc, &dummy)).await?;
 
     let Some(user_id) = user_id.filter(|_| verified) else {
         return Err(ApiError::new(
