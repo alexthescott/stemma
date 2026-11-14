@@ -67,6 +67,19 @@ export const get = async (url) => {
     seen.set(url, body);
     return body;
 };
+// ---- reads that are not JSON ----
+/** A read of something that is not an API answer (a file, a preview, a HEAD probe): same origin,
+ * and the caller looks at the status itself. */
+export const raw = (url, init = {}) => fetch(url, { credentials: 'same-origin', ...init });
+/** The text of a file. Rejects with the node's status when it says no. */
+export async function getText(url, init) {
+    const res = await raw(url, init);
+    if (!res.ok)
+        throw new ApiError(res.status, res.statusText);
+    return res.text();
+}
+/** Whether a HEAD of `url` answers 200 (asking is what makes the node build a preview). */
+export const answers = (url) => raw(url, { method: 'HEAD' }).then((r) => r.status === 200, () => false);
 export const post = (url, body) => request('POST', url, body ?? {});
 export async function login(name, password) {
     const r = await post('/api/login', { name, password });

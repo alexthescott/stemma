@@ -1,6 +1,6 @@
 // File viewer: image, audio (waveform), video, PDF, text/markdown, or a download card.
 import { h, clear, fmtBytes, shortId } from './dom.js';
-import { urls } from './api.js';
+import { answers, getText, urls } from './api.js';
 import { fetchPreview } from './previews.js';
 import { renderMarkdown } from './markdown.js';
 import { waveformPlayer } from './waveform.js';
@@ -124,8 +124,7 @@ async function playbackSource(project: string, ref: string, path: string) {
   const fileUrl = urls.file(project, ref, path);
   if (BROWSER_AUDIO.has(ext(path))) return fileUrl;
   const proxy = urls.preview(project, ref, path, 'audio');
-  const r = await fetch(proxy, { credentials: 'same-origin', method: 'HEAD' }).catch(() => null);
-  return r && r.status === 200 ? proxy : fileUrl;
+  return (await answers(proxy)) ? proxy : fileUrl;
 }
 
 /** Tells the player which files come before and after this one. `siblings`: [{ path, origin, file_hash, href }]. */
@@ -184,9 +183,10 @@ async function showAudio(body: HTMLElement, project: string, ref: string, entry:
   const wavePromise = warm ? null : fetchPreview(urls.preview(project, ref, entry.path, 'waveform'));
   let src = fileUrl;
   if (!BROWSER_AUDIO.has(ext(entry.path))) {
-    const proxy = await fetch(urls.preview(project, ref, entry.path, 'audio'), { credentials: 'same-origin', method: 'HEAD' }).catch(() => null);
+    const proxy = urls.preview(project, ref, entry.path, 'audio');
+    const built = await answers(proxy);
     if (!current()) return;
-    if (proxy && proxy.status === 200) src = urls.preview(project, ref, entry.path, 'audio');
+    if (built) src = proxy;
   }
   loadTrack({ key, title, src, href: location.hash, peaks: warm?.peaks });
   if (warm) {
@@ -217,9 +217,7 @@ async function showText(body: HTMLElement, entry: ViewedEntry, fileUrl: string, 
   const pre = h('pre', { class: 'text-preview' }, 'Loading…');
   body.append(pre);
   try {
-    const res = await fetch(fileUrl, { credentials: 'same-origin', headers: { range: `bytes=0-${TEXT_PREVIEW_LIMIT - 1}` } });
-    if (!res.ok) throw new Error(String(res.status));
-    const text = await res.text();
+    const text = await getText(fileUrl, { headers: { range: `bytes=0-${TEXT_PREVIEW_LIMIT - 1}` } });
     const truncated = entry.size > TEXT_PREVIEW_LIMIT;
     const view: HTMLElement = (e === 'md' || e === 'markdown') ? renderMarkdown(text) : (pre.textContent = text, pre);
     if (view !== pre) pre.replaceWith(view);

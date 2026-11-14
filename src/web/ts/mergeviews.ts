@@ -1,7 +1,7 @@
 // What each step of the merge dialog looks like. Each view is a function of its data; the dialog
 // (merge.ts) owns the state and says what the buttons do.
 import { h, fmtBytes, shortId } from './dom.js';
-import { post, lineUrls, urls } from './api.js';
+import { getText, post, lineUrls, urls } from './api.js';
 import type { MergeConflict, MergePreview, MergeResult, MergeSide } from './model.js';
 import { errorText } from './util.js';
 
@@ -85,7 +85,7 @@ function sidePreview(project: string, ref: string, path: string, s: MergeSide | 
   if (AUDIO.has(e)) return h('div', null, h('audio', { controls: true, preload: 'none', src: url }), meta);
   if (TEXT.has(e) && s.size <= TEXT_LIMIT) {
     const pre = h('pre', { class: 'merge-text' }, 'loading…');
-    fetch(url, { credentials: 'same-origin' }).then((r) => r.text()).then((t) => { pre.textContent = t; }).catch(() => { pre.textContent = '(cannot show this file)'; });
+    getText(url).then((t) => { pre.textContent = t; }).catch(() => { pre.textContent = '(cannot show this file)'; });
     return h('div', null, pre, meta);
   }
   return meta;

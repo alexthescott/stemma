@@ -1,3 +1,4 @@
+import { raw } from './api.js';
 import { sleep } from './util.js';
 // Derived previews (thumbnails, waveforms, audio proxies) are generated lazily by
 // the server: 200 = ready, 202 = pending (poll), 424 = failed, 404 = unsupported.
@@ -27,7 +28,7 @@ export async function fetchPreview(url, { tries = 60, delay = 1500, signal } = {
                 return { state: 'none' };
             let res;
             try {
-                res = await fetch(url, { credentials: 'same-origin', signal });
+                res = await raw(url, { signal });
             }
             catch {
                 return { state: 'failed' };

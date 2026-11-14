@@ -847,6 +847,15 @@ async function main() {
     })`);
     check(polled.hit === 3 && polled.waited >= 40 && polled.first === 'now' && polled.none && polled.stopped === 'AbortError', `poll waits, stops when satisfied, gives up after its tries and aborts (${JSON.stringify(polled)})`);
 
+    // Reads that are not JSON: a file's text, and a HEAD probe for whether a preview exists.
+    const rawReads = await page.eval(`import('/api.js').then(async (m) => ({
+      text: typeof (await m.getText('/api/instance')) === 'string',
+      refused: await m.getText('/api/nothing-here').then(() => 0, (e) => e.status),
+      yes: await m.answers('/api/instance'),
+      no: await m.answers('/api/nothing-here'),
+    }))`);
+    check(rawReads.text && rawReads.refused > 0 && rawReads.yes === true && rawReads.no === false, `getText and answers read plain files and say no plainly (${JSON.stringify(rawReads)})`);
+
     // Bring one project in to a new folder, from its own page.
     await page.go('#/folders');
     await page.waitFor("document.querySelector('.ls-nf')", 'the projects not followed yet');

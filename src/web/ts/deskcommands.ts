@@ -2,7 +2,7 @@
 // duplicate, move, rename in place, edit text, see info, download. Each one stages a change (nothing
 // reaches the store until "save version"), so they all go through `d.stage`.
 import { h } from './dom.js';
-import { urls } from './api.js';
+import { getText, urls } from './api.js';
 import { clipboard } from './deskstate.js';
 import { openTextEditor } from './texteditor.js';
 import { uniqueName, nameProblem, parentOf, baseName, join, splitName } from './editmodel.js';
@@ -154,9 +154,7 @@ export function makeCommands(d: Desk) {
       path, size: f.size,
       load: async () => {
         if (f.content != null) return f.content;
-        const res = await fetch(urls.file(project, ctx.ref, f.origin!), { credentials: 'same-origin' });
-        if (!res.ok) throw new Error(String(res.status));
-        return res.text();
+        return getText(urls.file(project, ctx.ref, f.origin!));
       },
       onKeep: (text: string) => { if (stage({ op: 'write', path, content: text })) flash('edit kept. it’s saved with the other changes.'); },
     });

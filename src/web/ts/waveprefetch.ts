@@ -6,6 +6,7 @@
 import { WindowLoader } from './windowqueue.js';
 import type { Waveform } from './model.js';
 import { poll } from './util.js';
+import { raw } from './api.js';
 
 export interface AudioRow { el: HTMLElement; key: string; url: string }
 
@@ -13,7 +14,7 @@ const BUFFER_PX = 900; // about fifteen rows above and below the screen
 
 // 200 = ready, 202 = still being made (ask again), anything else = give up on this one.
 async function pollWaveform(url: string, signal: AbortSignal) {
-  const res = await poll(() => fetch(url, { credentials: 'same-origin', signal }), (r) => r.status !== 202, { every: 1200, tries: 40, immediate: true, signal });
+  const res = await poll(() => raw(url, { signal }), (r) => r.status !== 202, { every: 1200, tries: 40, immediate: true, signal });
   if (!res) throw new Error('waveform took too long');
   if (res.status !== 200) throw new Error(`no waveform (${res.status})`);
   return res;
