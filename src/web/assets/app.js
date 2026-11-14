@@ -11,6 +11,7 @@ import { mountDock, refreshDock, clearTrack } from './player.js';
 import { settingsView } from './settings.js';
 import { syncHubView } from './synchub.js';
 import { foldersView } from './folders.js';
+import { welcomeView } from './setup.js';
 import { loadPrefs, toggleTheme, isDark, resetPrefs, refreshPrefsOnReturn } from './prefs.js';
 import { loadInstance, localFolders } from './instance.js';
 import { avatar } from './avatar.js';
@@ -46,6 +47,9 @@ function parseHash() {
     const settings = /^\/settings(?:\/(storage))?$/.exec(path);
     if (settings)
         return { view: 'settings', sub: settings[1] || '' };
+    const welcome = /^\/welcome(?:\/(host))?$/.exec(path);
+    if (welcome)
+        return { view: 'welcome', sub: welcome[1] || '' };
     if (path === '/login')
         return { view: 'login' };
     return { view: 'projects' };
@@ -190,10 +194,10 @@ async function render() {
         if (stale())
             return;
     }
-    if (clientMode && route.view !== 'folders') {
+    if (clientMode && route.view !== 'folders' && route.view !== 'welcome') {
         location.hash = '#/folders';
         return;
-    } // the only thing to show
+    } // the only things to show
     // Opened from another device: that device's folders are not this server's to see or change.
     if (route.view === 'folders' && !localFolders()) {
         location.replace('#/sync');
@@ -217,6 +221,8 @@ async function render() {
             await syncHubView(main, (route.sub || 'overview'), { role, user }, render);
         else if (route.view === 'folders')
             await foldersView(main, route.sub, route.params, render);
+        else if (route.view === 'welcome')
+            await welcomeView(main, route.sub);
         else if (route.view === 'project')
             await projectView(main, route.name, route.params, user);
         else

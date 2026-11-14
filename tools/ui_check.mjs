@@ -21,7 +21,7 @@ const args = process.argv.slice(2);
 const shotsDir = args.includes('--shots') ? resolve(args[args.indexOf('--shots') + 1]) : null;
 const keep = args.includes('--keep');
 const PASSWORD = 'correct horse battery';
-const A_PORT = 18480, B_PORT = 18481, LOCAL_PORT = 18482, CDP_PORT = 19333;
+const A_PORT = 18480, B_PORT = 18481, LOCAL_PORT = 18482, SETUP_PORT = 18483, CDP_PORT = 19333;
 
 const BROWSERS = [
   process.env.BROWSER,
@@ -124,7 +124,7 @@ function portFree(port) {
 }
 
 async function main() {
-  for (const port of [A_PORT, B_PORT, LOCAL_PORT, CDP_PORT]) await portFree(port);
+  for (const port of [A_PORT, B_PORT, LOCAL_PORT, SETUP_PORT, CDP_PORT]) await portFree(port);
   console.log('Setting up two throwaway nodes\u2026');
   const A = join(tmp, 'mini'), B = join(tmp, 'laptop');
   mkdirSync(join(tmp, 'client'), { recursive: true });
@@ -661,6 +661,11 @@ async function main() {
 
     // Opening the address with the token lands on the page; first run goes to set up.
     await page.send('Page.navigate', { url: `http://127.0.0.1:${LOCAL_PORT}/?t=${token}` });
+    // A computer with no store and no node is new: it is asked what it is for before anything else.
+    await page.waitFor("location.hash === '#/welcome' && document.querySelector('a[href=\"#/folders/setup\"]')", 'the welcome page');
+    t = await page.text();
+    check(/keep my music here/.test(t) && /join someone else/.test(t), 'first run asks what this computer is for: keep the music here, or join a node');
+    await page.click('a[href="#/folders/setup"]');
     await page.waitFor("location.pathname === '/' && location.hash.startsWith('#/folders') && document.querySelector('.ls-form')", 'first-run connect form');
     check(await page.eval("[...document.querySelectorAll('.topbar nav a')].map((a) => a.textContent).join(',')") === 'folders,set up', 'with no store the main app shows a short nav: folders and set up');
     check(!/log out/.test(await page.text('.topbar')), 'with no store there is nothing to sign in to');
@@ -817,6 +822,43 @@ async function main() {
   // Back to the node's own pages (still signed in there) for the rest of the run.
   await page.send('Page.navigate', { url: `${aUrl}/#/nodes` });
   await page.waitFor("document.querySelector('.topbar')", 'the node page again');
+
+  // ---------- first run: this computer becomes a node ----------
+  console.log('First-run setup (host)');
+  {
+    const clientDir = join(tmp, 'client3'), home = join(tmp, 'home3'), drive = join(tmp, 'music-drive');
+    mkdirSync(home, { recursive: true }); mkdirSync(drive, { recursive: true });
+    const env = { ...process.env, STEMMA_CLIENT_DIR: clientDir, HOME: home, XDG_CONFIG_HOME: join(home, 'config') };
+    delete env.STEMMA_DATA_DIR; delete env.APPDATA;
+    procs.push(spawn(BIN, ['serve', '--bind', `127.0.0.1:${SETUP_PORT}`, '--no-prebuild'], { stdio: 'ignore', env }));
+    await waitHttp(`http://127.0.0.1:${SETUP_PORT}/healthz`);
+    for (let i = 0; i < 50 && !existsSync(join(clientDir, 'local-url')); i++) await sleep(100);
+    const setupToken = readFileSync(join(clientDir, 'local-url'), 'utf8').trim().split('?t=')[1];
+    await page.send('Page.navigate', { url: `http://127.0.0.1:${SETUP_PORT}/?t=${setupToken}` });
+    await page.waitFor("location.hash === '#/welcome'", 'the welcome page of a new computer');
+    await page.click('a', 'set up a node here');
+    await page.waitFor("document.querySelector('#s-path') && document.querySelector('#s-pass')", 'the node setup form');
+    check(/where will the music live/.test(await page.text()) && /who are you/.test(await page.text()), 'setting up a node asks where the music lives and who the admin is');
+    const fill = (id, v) => `(() => { const i = document.getElementById(${JSON.stringify(id)}); i.value = ${JSON.stringify(v)}; })()`;
+    await page.eval(fill('s-path', drive)); await page.eval(fill('s-name', 'sam'));
+    await page.eval(fill('s-pass', 'a long enough passphrase')); await page.eval(fill('s-again', 'something else entirely'));
+    await page.eval("document.querySelector('.ls-form').requestSubmit()");
+    await page.waitFor("/not the same/.test(document.querySelector('[role=alert]')?.textContent || '')", 'the mismatch message');
+    check(!existsSync(join(drive, 'stemma')), 'two different passwords create nothing');
+    await page.eval(fill('s-again', 'a long enough passphrase'));
+    await page.eval("document.querySelector('.ls-form').requestSubmit()");
+    // The drive here is this computer's own disk, so it asks once more before creating anything.
+    await page.waitFor("document.getElementById('s-internal') && !document.getElementById('s-internal').closest('label').hidden", 'the question about the computer\'s own disk');
+    check(!existsSync(join(drive, 'stemma')), 'the computer\'s own disk is not used until the person says yes');
+    await page.eval("document.getElementById('s-internal').click(); document.querySelector('.ls-form').requestSubmit()");
+    await page.waitFor("location.pathname === '/' && document.querySelector('.topbar .logout-btn')", 'the new node, signed in', 60000);
+    check(existsSync(join(drive, 'stemma', 'config.toml')), 'the store was created in a folder called stemma on the chosen drive');
+    check(/sam/.test(await page.text('.topbar')), 'the page lands signed in as the admin who was just created');
+    check((await (await fetch(`http://127.0.0.1:${SETUP_PORT}/api/instance`, { headers: { host: `localhost:${SETUP_PORT}` } })).json()).kind === 'host', 'the same address now serves the node');
+    check(readFileSync(join(home, 'config', 'stemma', 'config.toml'), 'utf8').includes('music-drive'), 'the new store is remembered for the next start');
+    await page.send('Page.navigate', { url: `${aUrl}/#/` });
+    await page.waitFor("document.querySelector('.topbar')", 'the first node again');
+  }
 
   // ---------- both themes, phone width, errors ----------
   console.log('Themes and phone width');

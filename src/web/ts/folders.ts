@@ -6,6 +6,7 @@
 // first. app.js routes `#/folders...` here; this module owns no page chrome and no router.
 import { h, clear, windowBox, fmtBytes, fmtDate, fmtDuration } from './dom.js';
 import { get, post } from './api.js';
+import { instance } from './instance.js';
 import type { ApiError } from './api.js';
 import type { Kid } from './dom.js';
 import type {
@@ -215,7 +216,8 @@ async function overviewView(root: HTMLElement) {
       root.append(windowBox('folders on this computer', h('p', { class: 'muted' }, 'no node is connected to this computer yet. ', h('a', { href: '#/folders/setup' }, 'set up a folder'), ' to keep a project beside your files.')));
       return;
     }
-    location.hash = '#/folders/setup';
+    // A computer with no store and no node is new here: ask what it is for before asking for an address.
+    location.hash = instance().kind === 'client' ? '#/welcome' : '#/folders/setup';
     return;
   }
   const refresh = () => render();

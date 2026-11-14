@@ -1,0 +1,119 @@
+// First run on a computer with no store (served by `stemma serve` in client mode, see
+// src/server/client_setup.rs): say what this computer is for, and make it a node if that is what
+// the person wants. The other choice, joining someone else's node, is the connect form in folders.ts.
+import { h, clear, windowBox, fmtBytes } from './dom.js';
+import { get, post, login, ApiError } from './api.js';
+import type { Instance, SetupPlace } from './model.js';
+
+const message = (err: unknown) => (err instanceof ApiError ? err.message : 'something went wrong');
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function welcomeView(root: HTMLElement, sub: string) {
+  if (sub === 'host') { await hostView(root); return; }
+  root.append(
+    h('div', { class: 'page-head' }, h('h1', null, 'welcome to stemma'),
+      h('span', { class: 'muted' }, 'what is this computer for?')),
+    windowBox('keep my music here', [
+      h('p', null, 'this computer keeps every version of your projects, and other people can join it. pick this if the music lives here, on a drive plugged into this computer.'),
+      h('a', { class: 'button primary', href: '#/welcome/host' }, 'set up a node here')]),
+    windowBox('join someone else’s node', [
+      h('p', null, 'someone else keeps the music. this computer only syncs folders with theirs. pick this if a friend or your own other computer already runs stemma.'),
+      h('a', { class: 'button', href: '#/folders/setup' }, 'connect to a node')]));
+}
+
+/** What the person sees of a place: its name, how much room it has, and anything wrong with it. */
+function placeLabel(p: SetupPlace) {
+  const notes = [`${fmtBytes(p.free_bytes)} free`, p.fs, p.internal ? 'this computer’s own disk' : null].filter(Boolean).join(' · ');
+  return [h('strong', null, p.name), h('br'), h('span', { class: 'muted' }, notes),
+    p.problem ? h('p', { class: 'error' }, p.problem) : null];
+}
+
+async function hostView(root: HTMLElement) {
+  const { places } = await get<{ places: SetupPlace[] }>('/api/local/setup/places');
+  const err = h('p', { class: 'error', role: 'alert' });
+  const status = h('p', { class: 'muted', role: 'status' });
+  const internalNote = h('p', { class: 'error', hidden: true });
+  const internalOk = h('input', { type: 'checkbox', id: 's-internal' });
+  const internalRow = h('label', { class: 'ls-row', hidden: true, for: 's-internal' }, internalOk,
+    'i understand: use this computer’s own disk anyway');
+  const typed = h('input', { type: 'text', id: 's-path', placeholder: 'or type a folder, e.g. /Volumes/MyDrive', autocomplete: 'off' });
+  const name = h('input', { type: 'text', id: 's-name', autocomplete: 'username', placeholder: 'your name' });
+  const pass = h('input', { type: 'password', id: 's-pass', autocomplete: 'new-password' });
+  const again = h('input', { type: 'password', id: 's-again', autocomplete: 'new-password' });
+  const go = h('button', { class: 'button primary', type: 'submit' }, 'set up this node');
+
+  let chosen = places.find((p) => !p.problem && !p.internal)?.path ?? '';
+  const askInternal = (shown: boolean, text = '') => {
+    internalRow.hidden = !shown;
+    internalNote.hidden = !shown;
+    internalNote.textContent = text;
+  };
+  const cards = places.length
+    ? places.map((p) => {
+      const radio = h('input', {
+        type: 'radio', name: 'place', value: p.path, disabled: p.problem ? true : null, checked: p.path === chosen ? true : null,
+        onchange: () => { chosen = p.path; typed.value = ''; askInternal(p.internal, p.internal ? 'this is the computer’s own disk. the music shares it with everything else, and goes with the computer if it breaks. a separate drive is safer.' : ''); },
+      });
+      return h('label', { class: `ls-card${p.path === chosen ? ' sel' : ''}` }, radio, h('span', null, placeLabel(p)));
+    })
+    : [h('p', { class: 'muted' }, 'no drives were found. plug one in and reload, or type a folder below.')];
+  root.addEventListener('change', () => {
+    for (const card of root.querySelectorAll('.ls-card')) card.classList.toggle('sel', !!card.querySelector('input:checked'));
+  });
+
+  async function waitForNode(): Promise<void> {
+    // The sync-only server stops and the real one starts on the same address, within a few seconds.
+    for (let i = 0; i < 120; i++) {
+      await sleep(500);
+      try {
+        const r = await fetch('/api/instance', { cache: 'no-store' });
+        if (r.ok && (await r.json() as Instance).kind === 'host') return;
+      } catch { /* the address is between servers */ }
+    }
+    throw new ApiError(0, 'the node did not start in time. open stemma again from the menu bar icon.');
+  }
+
+  const form = h('form', { class: 'ls-form', onsubmit: async (e: Event) => {
+    e.preventDefault();
+    err.textContent = '';
+    const folder = typed.value.trim() || chosen;
+    if (!folder) { err.textContent = 'choose where the music will live.'; return; }
+    if (pass.value !== again.value) { err.textContent = 'the two passwords are not the same.'; return; }
+    go.disabled = true;
+    try {
+      await post('/api/local/setup/host', { folder, admin_name: name.value.trim(), password: pass.value, internal_ok: internalOk.checked });
+    } catch (e2) {
+      go.disabled = false;
+      if (e2 instanceof ApiError && e2.needs === 'internal-ok') { askInternal(true, e2.message); return; }
+      err.textContent = message(e2);
+      return;
+    }
+    status.textContent = 'creating your node…';
+    try {
+      await waitForNode();
+      status.textContent = 'signing you in…';
+      await login(name.value.trim(), pass.value);
+      // A whole new page load: this address now belongs to the node, with none of the old state.
+      location.assign('/');
+    } catch (e3) {
+      go.disabled = false;
+      status.textContent = '';
+      err.textContent = message(e3);
+    }
+  } },
+  h('label', { for: 's-name' }, 'your name'), name,
+  h('label', { for: 's-pass' }, 'password'), pass,
+  h('label', { for: 's-again' }, 'again'), again,
+  go);
+
+  clear(root);
+  root.append(
+    h('div', { class: 'page-head' }, h('h1', null, 'set up a node'),
+      h('a', { class: 'muted', href: '#/welcome' }, '← back')),
+    windowBox('1 · where will the music live?', [
+      h('p', { class: 'muted' }, 'a drive that stays plugged in is best. stemma puts a folder called “stemma” there.'),
+      h('div', { class: 'ls-cards' }, cards), typed]),
+    windowBox('2 · who are you?', [
+      h('p', { class: 'muted' }, 'this makes the first account, the admin. you can add friends later.'), form]),
+    internalNote, internalRow, err, status);
+}

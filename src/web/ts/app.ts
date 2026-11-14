@@ -12,6 +12,7 @@ import { settingsView } from './settings.js';
 import { syncHubView } from './synchub.js';
 import type { HubTab } from './synchub.js';
 import { foldersView } from './folders.js';
+import { welcomeView } from './setup.js';
 import { loadPrefs, toggleTheme, isDark, resetPrefs, refreshPrefsOnReturn } from './prefs.js';
 import { loadInstance, localFolders } from './instance.js';
 import type { LocalNode, Role, ServerStatus, SignedIn } from './model.js';
@@ -45,6 +46,8 @@ function parseHash(): { view: string; name?: string; token?: string; sub?: strin
   if (folders) return { view: 'folders', sub: folders[1] || '', params };
   const settings = /^\/settings(?:\/(storage))?$/.exec(path);
   if (settings) return { view: 'settings', sub: settings[1] || '' };
+  const welcome = /^\/welcome(?:\/(host))?$/.exec(path);
+  if (welcome) return { view: 'welcome', sub: welcome[1] || '' };
   if (path === '/login') return { view: 'login' };
   return { view: 'projects' };
 }
@@ -176,7 +179,7 @@ async function render() {
     }
     if (stale()) return;
   }
-  if (clientMode && route.view !== 'folders') { location.hash = '#/folders'; return; } // the only thing to show
+  if (clientMode && route.view !== 'folders' && route.view !== 'welcome') { location.hash = '#/folders'; return; } // the only things to show
   // Opened from another device: that device's folders are not this server's to see or change.
   if (route.view === 'folders' && !localFolders()) { location.replace('#/sync'); return; }
   // On a node the folders list is a section of the sync page (the drill-down screens keep their routes).
@@ -190,6 +193,7 @@ async function render() {
     else if (route.view === 'settings') await settingsView(main, user!, role, route.sub);
     else if (route.view === 'sync') await syncHubView(main, (route.sub || 'overview') as HubTab, { role, user }, render);
     else if (route.view === 'folders') await foldersView(main, route.sub!, route.params!, render);
+    else if (route.view === 'welcome') await welcomeView(main, route.sub!);
     else if (route.view === 'project') await projectView(main, route.name!, route.params!, user!);
     else await projectsView(main);
   } catch (err) {

@@ -2,6 +2,8 @@
 //! config lives, how a real filesystem path is spelled and compared, and who the user is.
 //! Everything else stays portable and calls these.
 
+pub mod volumes;
+
 use std::io;
 use std::path::{Component, Path, PathBuf};
 

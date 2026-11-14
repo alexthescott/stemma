@@ -4,6 +4,18 @@ export type Access = 'owner' | 'editor' | 'viewer';
 export type Role = 'admin' | 'member';
 
 /** `GET /api/instance`: which kind of page this is (src/server/locality.rs). */
+/** A place a store could go, from `GET /api/local/setup/places`. */
+export interface SetupPlace {
+  name: string;
+  path: string;
+  total_bytes: number;
+  free_bytes: number;
+  fs: string | null;
+  internal: boolean;
+  /** Why this place cannot hold a store, when it cannot. */
+  problem: string | null;
+}
+
 export interface Instance { kind: 'host' | 'client' | 'remote'; store: boolean; local_folders: boolean }
 /** `GET /api/status`. */
 export interface ServerStatus { version: string; ffmpeg: boolean; ffprobe: boolean }

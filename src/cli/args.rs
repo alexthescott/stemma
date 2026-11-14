@@ -378,7 +378,7 @@ pub(super) struct MergeArgs {
     pub(super) author: Option<String>,
 }
 
-#[derive(Args)]
+#[derive(Args, Clone)]
 pub(super) struct ServeArgs {
     #[arg(long, default_value = "127.0.0.1:8080")]
     pub(super) bind: std::net::SocketAddr,

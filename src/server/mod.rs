@@ -7,6 +7,7 @@ pub mod auth;
 mod avatar;
 mod cache;
 pub mod client_mode;
+pub mod client_setup;
 mod edit;
 mod error;
 pub mod exposure;

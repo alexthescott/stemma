@@ -50,7 +50,9 @@ async function request(method, url, body, retried = false) {
             await confirmPasskey();
             return request(method, url, body, true);
         }
-        throw new ApiError(res.status, msg);
+        const failure = new ApiError(res.status, msg);
+        failure.needs = needs;
+        throw failure;
     }
     return res.json();
 }

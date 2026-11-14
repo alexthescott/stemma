@@ -5,6 +5,7 @@
 //! only with a token that stays on this computer. Nothing here opens or creates a store; a
 //! computer that has a store configured never comes this way (a missing drive stays an error).
 
+use super::client_setup::{self, Setup};
 use super::{assets, files, local, locality, node_proxy, session};
 use crate::client::creds;
 use crate::client::URL_FILE;
@@ -149,7 +150,13 @@ async fn instance() -> Response {
     ([(header::CACHE_CONTROL, "no-store")], axum::Json(body)).into_response()
 }
 
-pub fn router(cfg: PathBuf, cache: Option<PathBuf>, token: String, port: u16) -> Router {
+pub fn router(
+    cfg: PathBuf,
+    cache: Option<PathBuf>,
+    token: String,
+    port: u16,
+    setup: Setup,
+) -> Router {
     let nodes = Arc::new(node_proxy::Nodes::new(cfg.clone(), cache));
     let state = local::LocalState::new(cfg);
     state.start_looking();
@@ -160,6 +167,7 @@ pub fn router(cfg: PathBuf, cache: Option<PathBuf>, token: String, port: u16) ->
     Router::new()
         .merge(local::routes(state))
         .merge(node_proxy::local_routes(nodes.clone()))
+        .merge(client_setup::routes(setup))
         .merge(node_proxy::proxy_routes(nodes))
         .route("/api/instance", axum::routing::get(instance))
         .route("/theme.js", axum::routing::get(no_theme))
@@ -176,8 +184,13 @@ fn open_message(addr: &SocketAddr) -> String {
     format!("Open: http://{addr}/ (the tray opens it with the access token)")
 }
 
-/// Binds on loopback and serves until Ctrl-C.
-pub async fn serve(cfg: PathBuf, bind: SocketAddr) -> Result<(), Box<dyn std::error::Error>> {
+/// Binds on loopback and serves until Ctrl-C, or until first-run setup has made a store (the
+/// caller then starts the real server; see `Setup::created`).
+pub async fn serve(
+    cfg: PathBuf,
+    bind: SocketAddr,
+    setup: Setup,
+) -> Result<(), Box<dyn std::error::Error>> {
     let token = new_token();
     let listener = tokio::net::TcpListener::bind(bind).await?;
     let addr = listener.local_addr()?;
@@ -193,10 +206,18 @@ pub async fn serve(cfg: PathBuf, bind: SocketAddr) -> Result<(), Box<dyn std::er
     log_info!("serve", "{}", open_message(&addr));
     // The tray opens this address; it is only good while this runs.
     creds::write_private(&cfg, URL_FILE, &url)?;
-    let app = router(cfg.clone(), creds::cache_dir(), token, addr.port());
+    let app = router(
+        cfg.clone(),
+        creds::cache_dir(),
+        token,
+        addr.port(),
+        setup.clone(),
+    );
     super::serve_on(listener, app, super::HEADER_READ_TIMEOUT, async {
-        crate::platform::shutdown_signal().await;
-        log_info!("serve", "shutting down");
+        tokio::select! {
+            () = crate::platform::shutdown_signal() => log_info!("serve", "shutting down"),
+            () = setup.store_created() => log_info!("serve", "a store was created here; starting it"),
+        }
     })
     .await;
     let _ = std::fs::remove_file(cfg.join(URL_FILE));
@@ -213,7 +234,13 @@ mod tests {
         let cfg = tempfile::tempdir().unwrap();
         let token = new_token();
         (
-            router(cfg.path().to_path_buf(), None, token.clone(), 9),
+            router(
+                cfg.path().to_path_buf(),
+                None,
+                token.clone(),
+                9,
+                Setup::new(cfg.path().join("config.toml")),
+            ),
             token,
             cfg,
         )

@@ -58,7 +58,8 @@ fn no_store_configured(flag: &Option<PathBuf>) -> bool {
     )
 }
 
-/// `stemma serve` with no store: the sync screens and local API for this computer's folders.
+/// `stemma serve` with no store: the sync screens and local API for this computer's folders, and
+/// first-run setup. If setup makes a store, this process goes on to serve it, on the same address.
 fn serve_client_mode(args: ServeArgs) -> CliResult {
     if !args.bind.ip().is_loopback() {
         return Err(format!(
@@ -69,10 +70,23 @@ fn serve_client_mode(args: ServeArgs) -> CliResult {
         .into());
     }
     let cfg = crate::client::creds::config_dir()?;
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
-    rt.block_on(crate::server::client_mode::serve(cfg, args.bind))
+    let user_config = user_config_path().ok_or("no config folder: HOME is not set")?;
+    let setup = crate::server::client_setup::Setup::new(user_config);
+    {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?;
+        rt.block_on(crate::server::client_mode::serve(
+            cfg,
+            args.bind,
+            setup.clone(),
+        ))?;
+    }
+    if !setup.created() {
+        return Ok(());
+    }
+    // Setup remembered the new store in the user config, so it resolves like any other.
+    store_command(Command::Serve(args), &data_root(None)?)
 }
 
 fn run_with(cli: Cli) -> CliResult {

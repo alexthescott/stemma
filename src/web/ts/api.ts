@@ -6,6 +6,8 @@ let onUnauthorized: () => void = () => {};
 export class ApiError extends Error {
   declare status: number;
   declare body: any;
+  /** What the server says would let this go through (e.g. `passkey`, `internal-ok`). */
+  declare needs: string;
   constructor(status: number, message: string) { super(message); this.status = status; }
 }
 
@@ -52,7 +54,9 @@ async function request<T = any>(method: string, url: string, body?: unknown, ret
       await confirmPasskey();
       return request<T>(method, url, body, true);
     }
-    throw new ApiError(res.status, msg);
+    const failure = new ApiError(res.status, msg);
+    failure.needs = needs;
+    throw failure;
   }
   return res.json();
 }
