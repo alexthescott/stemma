@@ -466,7 +466,9 @@ async function main() {
   await page.click('dialog.merge-flow button', 'review the 1 file');
   await page.waitFor("document.querySelector('dialog.merge-flow .merge-pair')", 'the side-by-side step');
   check(await page.eval("document.querySelector('dialog.merge-flow .merge-text')?.textContent !== undefined && [...document.querySelectorAll('dialog.merge-flow button')].find((b) => /^merge/.test(b.textContent)).disabled"), 'merge stays off until every file has a choice');
+  check(await page.eval("!!document.querySelector('dialog.merge-flow input[value=both]') && /0 of 1 decided/.test(document.querySelector('dialog.merge-flow .badge')?.textContent || '') && document.querySelectorAll('dialog.merge-flow .merge-nav-item').length === 1"), 'a file changed on both sides offers keep ours, take theirs and keep both, and counts what is decided');
   await page.eval("document.querySelector('dialog.merge-flow input[value=theirs]').click()");
+  await page.waitFor("/1 of 1 decided/.test(document.querySelector('dialog.merge-flow .badge')?.textContent || '')", 'the decision counted');
   await page.waitFor("![...document.querySelectorAll('dialog.merge-flow button')].find((b) => /^merge/.test(b.textContent)).disabled", 'merge enabled after choosing');
   await page.click('dialog.merge-flow button', 'merge \u2192');
   await page.waitFor("document.querySelector('dialog.merge-flow .merge-headline.done')", 'the done step');
