@@ -6,7 +6,8 @@ import { renderMarkdown } from './markdown.js';
 import { waveformPlayer } from './waveform.js';
 import { peekWave, rememberWave } from './waveprefetch.js';
 import { trackKey } from './queue.js';
-import { loadTrack, refreshDock, setTrackInfo, setQueue } from './player.js';
+import { loadTrack, setTrackInfo, setQueue } from './player.js';
+import { refreshDock } from './dock.js';
 import type { AudioProbe, TreeEntry } from './model.js';
 
 export interface ViewedEntry extends TreeEntry { displayName?: string }

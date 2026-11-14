@@ -6,7 +6,8 @@ import { renderMarkdown } from './markdown.js';
 import { waveformPlayer } from './waveform.js';
 import { peekWave, rememberWave } from './waveprefetch.js';
 import { trackKey } from './queue.js';
-import { loadTrack, refreshDock, setTrackInfo, setQueue } from './player.js';
+import { loadTrack, setTrackInfo, setQueue } from './player.js';
+import { refreshDock } from './dock.js';
 let viewSeq = 0; // a newer viewer makes slower, older ones give up
 const TEXT_PREVIEW_LIMIT = 1024 * 1024;
 const BROWSER_IMAGES = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif']);

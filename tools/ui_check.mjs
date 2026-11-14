@@ -267,6 +267,36 @@ async function main() {
   check(art.blank, 'the next track does not keep the previous track\'s cover');
   check(art.late, 'cover art that arrives after the track starts appears in the dock straight away');
 
+  // The mini player opens a "now playing" sheet with the queue; Escape closes it, stop ends playback.
+  const sheet = await page.eval(`${mod('player.js')}.then(async (p) => {
+    const tick = () => new Promise((r) => setTimeout(r, 60));
+    const q = (sel) => document.querySelector(sel);
+    const item = (n) => ({ key: 'ui-q' + n, path: n + '.mp3', title: n + '.mp3', load: async () => ({ src: '' }) });
+    p.setQueue('ui-queue', [item(1), item(2), item(3)]);
+    p.loadTrack({ key: 'ui-q1', title: '1.mp3', src: '' });
+    await tick();
+    const out = { dock: !q('.dock').hidden && q('.dock-title').textContent === '1.mp3', hasDockClass: document.body.classList.contains('has-dock') };
+    q('.dock-open').click(); await tick();
+    out.sheet = !!q('.sheet') && q('.sheet').getAttribute('role') === 'dialog' && document.body.classList.contains('sheet-open');
+    out.title = q('.sheet-title')?.textContent;
+    out.queue = [...document.querySelectorAll('.queue-list li')].map((li) => li.className);
+    q('.queue-list li:nth-child(2) button').click(); await tick();
+    out.moved = p.getTrack()?.key;
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); await tick();
+    out.closed = !q('.sheet') && !document.body.classList.contains('sheet-open');
+    q('.dock-open').click(); await tick();
+    const stop = [...document.querySelectorAll('.sheet button')].find((b) => b.textContent === 'stop');
+    stop.click(); await tick();
+    out.stopped = !q('.sheet') && p.getTrack() === null && q('.dock').hidden;
+    return out;
+  })`);
+  check(sheet.dock && sheet.hasDockClass, 'a loaded track shows in the mini player');
+  check(sheet.sheet && sheet.title === '1.mp3', 'the mini player opens the now-playing sheet');
+  check(JSON.stringify(sheet.queue) === JSON.stringify(['current', '', '']), `the sheet lists the queue with the current track marked (${JSON.stringify(sheet.queue)})`);
+  check(sheet.moved === 'ui-q2', `choosing a queue entry plays it (${sheet.moved})`);
+  check(sheet.closed, 'Escape closes the sheet');
+  check(sheet.stopped, 'stop on the sheet ends playback and hides the mini player');
+
   await page.go('#/');
   await page.waitFor("document.querySelector('.project-list')", 'the project list');
   await sleep(500);
