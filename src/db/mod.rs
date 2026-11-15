@@ -421,7 +421,9 @@ pub fn open_reader(path: &Path) -> Result<Connection, DbError> {
 }
 
 fn migrate(conn: &mut Connection) -> Result<(), DbError> {
-    let current: usize = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    // SQLite keeps the version as a 32-bit integer; rusqlite no longer converts to `usize`.
+    let current: u32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let current = current as usize;
     if current > MIGRATIONS.len() {
         return Err(DbError::TooNew {
             found: current,
@@ -431,7 +433,7 @@ fn migrate(conn: &mut Connection) -> Result<(), DbError> {
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(current) {
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
-        tx.pragma_update(None, "user_version", i + 1)?;
+        tx.pragma_update(None, "user_version", (i + 1) as u32)?;
         tx.commit()?;
     }
     Ok(())
@@ -441,16 +443,28 @@ fn migrate(conn: &mut Connection) -> Result<(), DbError> {
 mod tests {
     use super::*;
 
+    /// RUSTSEC-2026-0459: SQLite before 3.54.0 can return uninitialized memory when a database is
+    /// opened beside a write-ahead log with a different page size. `cargo audit` finds the same
+    /// thing from the lockfile; this fails offline if the bundled copy is ever rolled back.
+    #[test]
+    fn the_bundled_sqlite_has_the_wal_page_size_fix() {
+        assert!(
+            rusqlite::version_number() >= 3_054_000,
+            "bundled SQLite is {}, need 3.54.0 or later",
+            rusqlite::version()
+        );
+    }
+
     #[test]
     fn migrates_fresh_db_and_is_reopenable() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("meta.db");
         drop(open(&path).unwrap());
         let conn = open(&path).unwrap();
-        let v: usize = conn
+        let v: u32 = conn
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(v, MIGRATIONS.len());
+        assert_eq!(v as usize, MIGRATIONS.len());
         let mode: String = conn
             .pragma_query_value(None, "journal_mode", |r| r.get(0))
             .unwrap();
