@@ -1,0 +1,20 @@
+# Read by `cargo audit` (the "advisories" stage of tools/regress.sh). Every exception names why it
+# is safe and what ends it. An exception nobody can explain is a vulnerability.
+
+[advisories]
+ignore = [
+  # Marvin Attack: timing side channel in RSA *private-key* operations (decrypt, PKCS#1 v1.5
+  # sign). The only RSA here is webauthn-rs checking passkey signatures against public keys, so
+  # no private key is ever used. Not fixable from our side: webauthn-rs -> crypto-glue 0.2.2 asks
+  # for an `rsa` feature that stable rsa 0.10.0 removed, so it cannot move off 0.10.0-rc.19.
+  # Remove when webauthn-rs ships a crypto-glue that builds with rsa >= 0.10.0.
+  "RUSTSEC-2023-0071",
+
+  # glib 0.18 (unsound iterator impl) and proc-macro-error (unmaintained) arrive only through
+  # tray-icon's Linux GTK backend. Cargo.toml depends on tray-icon for macOS and Windows alone, so
+  # these appear in Cargo.lock (which covers every target) and are never compiled by any build we
+  # make: `cargo tree` on this host shows neither. Remove both if a Linux tray is ever added; the
+  # fix then is a newer tray-icon on gtk 0.20+.
+  "RUSTSEC-2024-0429",
+  "RUSTSEC-2024-0370",
+]

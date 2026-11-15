@@ -3,8 +3,10 @@
 # it never touches the live store or port 9000.
 #
 #   tools/regress.sh           quick: fmt, clippy, unit+integration tests, TypeScript, JS syntax
-#   tools/regress.sh --full    quick + headless-browser UI check (tools/ui_check.mjs) and the
-#                              exposure probe (tools/exposure_check.py, throwaway nodes only)
+#   tools/regress.sh --full    quick + headless-browser UI check (tools/ui_check.mjs), the
+#                              exposure probe (tools/exposure_check.py, throwaway nodes only),
+#                              the dependency advisory scan (cargo audit) and the performance
+#                              budget (tools/perf_check.py against tools/perf_budget.json)
 #   tools/regress.sh --slow    full + the #[ignore]d slow tests (e.g. >4 GiB files)
 #
 # Prints one PASS/FAIL line per stage and a summary; exits non-zero if any stage failed.
@@ -36,6 +38,15 @@ ts_build() {
   return $rc
 }
 
+# Known advisories in Cargo.lock (.cargo/audit.toml lists the reasoned exceptions). Needs cargo-audit
+# (`cargo install cargo-audit --locked`) and fetches the advisory list, so it is skipped, loudly,
+# on a machine without the tool; an offline run is told apart from a real finding by its message.
+advisories() {
+  command -v cargo-audit >/dev/null || { echo "SKIPPED: cargo-audit is not installed"; return 0; }
+  cargo audit --deny warnings --deny unsound --deny yanked 2>&1 && return 0
+  return 1
+}
+
 js_syntax() { local rc=0 f; for f in src/web/assets/*.js tools/*.mjs; do node --check "$f" || rc=1; done; return $rc; }
 
 stage "fmt"            cargo fmt --check
@@ -47,6 +58,8 @@ if [[ "$mode" == "--full" || "$mode" == "--slow" ]]; then
   stage "build (debug)" cargo build
   stage "ui e2e"        node tools/ui_check.mjs
   stage "exposure"      python3 tools/exposure_check.py
+  stage "advisories"    advisories
+  stage "perf budget"   python3 tools/perf_check.py
 fi
 [[ "$mode" == "--slow" ]] && stage "slow tests" cargo test --all-targets -- --ignored
 

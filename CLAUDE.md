@@ -97,6 +97,8 @@ A computer that only syncs folders keeps no store; the node is the source of tru
 
 **Measuring**: `python3 tools/perf_baseline.py OUT.json [--builds]` times the store commands, API, page load and (with `--builds`) compile and test runs on throwaway data. Measure before optimising; machine drift can move a number by 40% between sessions, so compare two binaries in the same session (`--stemma PATH`).
 
+**Security and performance checks (programmatic)**: `tests/it/hygiene.rs` pins, per file, every `unsafe`, `Command::new`, `format!`-built SQL, `unwrap`/`expect` in request-handling modules, and URL literal; adding one fails the test until you review it and update the table (and say why in the commit). `cargo audit` (stage "advisories" of `/regress --full`; config and the reasoned exceptions in `.cargo/audit.toml`) scans `Cargo.lock`; install once with `cargo install cargo-audit --locked`. `tools/perf_check.py` measures a throwaway store and fails past the ceilings in `tools/perf_budget.json` (about 5x the measured numbers: it catches a quadratic loop or a lost cache, not 10%). Tighten a budget when a deliberate speed-up lands; raise one only with the measurement that justifies it.
+
 **Regression rule**: every bug fix lands with a test that fails without it (Rust test for logic/server, a `check()` in `tools/ui_check.mjs` for UI). Run `/regress` (quick) before every commit and `/regress --full` when `src/web/` or `src/server/` changed.
 
 **Skills (in `.claude/skills/`)**: `/regress` (tools/regress.sh battery), `/redeploy` (build release, install, kickstart services), `/check-logs` (scan the service logs), `/screenshots` (UI check + README images). Use them instead of improvising the commands.

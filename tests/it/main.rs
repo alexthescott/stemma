@@ -5,6 +5,7 @@ mod client_login;
 mod client_sync;
 mod common;
 mod files_only;
+mod hygiene;
 mod layers;
 mod local_api;
 mod peer_pairing;
