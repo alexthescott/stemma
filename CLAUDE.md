@@ -76,10 +76,10 @@ Layers run in that order, lowest first (`tests/it/layers.rs`).
 - Format the USB drive **APFS** (or Mac OS Extended). Avoid exFAT/FAT for the store: poor crash behavior and no reliable fsync/rename atomicity guarantees. Initialize with `stemma init --data-dir /Volumes/<DriveName>/stemma`.
 - Prevent sleep while serving: `caffeinate -s stemma serve` (or set Energy settings to never sleep the computer).
 - Install ffmpeg: `brew install ffmpeg`.
-- To start at login later, use a `launchd` plist. Not needed in Phase 1.
-- A single USB drive is a single point of failure. Until Phase 2 gives us a second node, keep a periodic second copy of `<data_dir>` on another drive or offsite (rsync, or Backblaze B2 at roughly $7/TB/month). `stemma verify` should be run before backing up.
+- To start at login, use launchd (see §13b for the live instance's services and the `/redeploy` skill).
+- A single USB drive is a single point of failure. Unless a second node pulls from this one (`stemma peer pull` / `peer push`), keep a periodic second copy of `<data_dir>` on another drive or offsite (rsync, or Backblaze B2 at roughly $7/TB/month). `stemma verify` should be run before backing up.
 
-## 13a. Status tray (owner-approved, Phase 1.5)
+## 13a. Status tray (owner-approved)
 
 A small menu-bar app (macOS first; Windows and Linux deferred) that shows backup and sync state, like Google Drive's tray icon, for both the hosting node and a syncing client. It is a thin view over `stemma status --json`; no sync logic lives in the tray, and it never changes a folder (it opens the web UI's sync screens). Built in `docs/archive/BUILD_PLAN.md` Part E. Local IPC only, no telemetry.
 

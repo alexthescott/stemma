@@ -1,4 +1,4 @@
-# Ideas (post-Phase 1)
+# Ideas
 
 * Resumable uploads and skipping unchanged files client-side (needs a hash exchange before sending bytes).
 * Upload progress that survives a page reload; per-file retry in the upload dialog.
