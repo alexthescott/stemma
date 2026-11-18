@@ -7,17 +7,7 @@ const OK: StatusCode = StatusCode::OK;
 const NO: StatusCode = StatusCode::NOT_FOUND;
 const DENIED: StatusCode = StatusCode::FORBIDDEN;
 
-fn enc(s: &str) -> String {
-    s.bytes()
-        .map(|b| {
-            if b.is_ascii_alphanumeric() || b == b'.' || b == b'-' {
-                (b as char).to_string()
-            } else {
-                format!("%{b:02X}")
-            }
-        })
-        .collect()
-}
+use crate::net::http::enc;
 
 /// Uploads `files` as `name` to `line` (creating it from `create_from`), merge-mode. Returns the commit reply.
 async fn upload(

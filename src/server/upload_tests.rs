@@ -5,17 +5,7 @@ use axum::http::StatusCode;
 use serde_json::{json, Value};
 use std::io::Write;
 
-fn enc(s: &str) -> String {
-    s.bytes()
-        .map(|b| {
-            if b.is_ascii_alphanumeric() || b == b'.' || b == b'-' {
-                (b as char).to_string()
-            } else {
-                format!("%{b:02X}")
-            }
-        })
-        .collect()
-}
+use crate::net::http::enc;
 
 struct Ctx {
     e: Env,
