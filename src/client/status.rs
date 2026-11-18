@@ -436,7 +436,7 @@ pub fn run(
     let now_ms = now * 1000;
     for (f, l) in status.folders.iter_mut().zip(&links.links) {
         let id = link_id(&l.dir);
-        f.syncing = super::sync::is_busy(config, &id);
+        f.syncing = super::lock::is_busy(config, &id);
         if f.syncing {
             let path = super::progress::mirror_path(config, &id);
             f.transfer = super::progress::read_live(&path, now_ms);

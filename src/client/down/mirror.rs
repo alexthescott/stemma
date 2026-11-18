@@ -2,8 +2,9 @@
 
 use super::super::error::{ClientError, ClientResult};
 use super::super::links::{link_id, Link};
+use super::super::lock::lock_link;
 use super::super::scan;
-use super::super::sync::{connect, human_bytes, lock_link};
+use super::super::sync::{connect, human_bytes};
 use super::applying::{in_use_or_failed, install_new, journal_name};
 use super::localfiles::{
     clear_stale_parts, current_hash, parts_for, prune_empty_parents, safe_join, sync_dir,

@@ -6,6 +6,7 @@ pub mod device;
 pub mod down;
 pub mod flow;
 pub mod links;
+pub mod lock;
 pub mod mergeapply;
 pub mod overview;
 pub mod progress;
@@ -439,7 +440,7 @@ pub fn unlink(target: &str, dir: &Path) -> CliResult {
     // A sync of this folder (usually `stemma watch`) holds its lock; unlinking under it would
     // leave the lock and cache files behind (Windows refuses to delete a locked file).
     let id = links::link_id(&all.links[hits[0]].dir);
-    let lock = sync::lock_link(dir, &id, "unlinking").map_err(|e| match e {
+    let lock = lock::lock_link(dir, &id, "unlinking").map_err(|e| match e {
         error::ClientError::Refused(_) => {
             "this folder is being synced right now (is `stemma watch` running?); stop it, then unlink"
                 .to_owned()

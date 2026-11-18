@@ -3,10 +3,11 @@
 use super::super::creds;
 use super::super::error::{ClientError, ClientResult};
 use super::super::links::{link_id, Link};
+use super::super::lock::lock_link;
 use super::super::progress::Progress;
 use super::super::resume;
 use super::super::scan;
-use super::super::sync::{connect, human_bytes, lock_link};
+use super::super::sync::{connect, human_bytes};
 use super::applying::{apply, journal_name, read_journal, Journal, Transition};
 use super::transfer::{fetch_manifest, HttpSource};
 use super::{Applied, ApplyOptions};

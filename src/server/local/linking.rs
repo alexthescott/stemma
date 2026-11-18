@@ -3,10 +3,10 @@
 use super::super::error::ApiError;
 use super::reconciling::{parse_choices, DirBody};
 use super::{blocking, find_link, LocalState};
+use crate::client::device;
 use crate::client::flow;
 use crate::client::links::{self};
 use crate::client::scope::{self, Scope};
-use crate::client::{device, sync};
 use crate::platform::home_dir;
 use axum::extract::{Extension, Query};
 use axum::Json;
@@ -155,7 +155,9 @@ pub(super) async fn get_activity(
         let busy: Vec<Value> = all
             .links
             .iter()
-            .filter(|l| sync::is_busy(st.cfg(), &crate::client::links::link_id(&l.dir)))
+            .filter(|l| {
+                crate::client::lock::is_busy(st.cfg(), &crate::client::links::link_id(&l.dir))
+            })
             .map(|l| json!({ "folder": l.dir, "project": l.project }))
             .collect();
         Ok(json!({ "jobs": jobs, "busy": busy }))
