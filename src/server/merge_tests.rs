@@ -1,13 +1,12 @@
 use super::access_tests::{status, who, world, World};
 use super::tests::*;
+use crate::net::http::enc;
 use axum::http::{Method, StatusCode};
 use serde_json::{json, Value};
 
 const OK: StatusCode = StatusCode::OK;
 const NO: StatusCode = StatusCode::NOT_FOUND;
 const DENIED: StatusCode = StatusCode::FORBIDDEN;
-
-use crate::net::http::enc;
 
 /// Uploads `files` as `name` to `line` (creating it from `create_from`), merge-mode. Returns the commit reply.
 async fn upload(

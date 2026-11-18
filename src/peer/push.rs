@@ -538,12 +538,7 @@ fn par_try<T: Sync>(
     f: impl Fn(&T) -> Result<u64, String> + Sync,
 ) -> Result<u64, String> {
     let mut total = 0;
-    let results = crate::parallel::run(
-        items,
-        PUSH_THREADS,
-        |r: &Result<u64, String>| r.is_err(),
-        |_, item| f(item),
-    );
+    let results = crate::parallel::try_map(items, PUSH_THREADS, f);
     for r in results.into_iter().flatten() {
         total += r?;
     }

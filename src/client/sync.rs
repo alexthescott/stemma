@@ -20,7 +20,8 @@ use super::host::{check_transport, parse_server_url};
 use super::http::{enc, Http};
 use super::links::{link_id, Link};
 use super::lock::lock_link;
-use super::progress::Progress;
+use super::progress::{human_bytes, Progress};
+use super::reply::{field_strings, field_u64};
 use super::resume;
 use super::scan::{self, Hashed};
 use super::upload::upload_all;
@@ -65,21 +66,6 @@ pub struct Report {
     pub removed_paths: Vec<String>,
     pub unchanged: u64,
     pub warnings: Vec<String>,
-}
-
-pub(super) fn field_u64(v: &Value, k: &str) -> u64 {
-    v.get(k).and_then(Value::as_u64).unwrap_or(0)
-}
-
-fn strings(v: &Value, k: &str) -> Vec<String> {
-    v.get(k)
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(|s| s.as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// Aborts the server-side upload when dropped, unless it was committed or is being kept so the
@@ -279,7 +265,7 @@ fn send_files(push: &Push, link: &Link, session_id: &str, report: &mut Report) -
             "Uploading {} file{} ({}) ...",
             to_send.len(),
             if to_send.len() == 1 { "" } else { "s" },
-            human(send_bytes)
+            human_bytes(send_bytes)
         ));
     }
     progress.resume_files(declared.staged, declared.staged_bytes);
@@ -497,7 +483,7 @@ fn declare_all(
         if !r.ok() {
             return Err(r.error());
         }
-        let rejected = strings(&r.body, "rejected");
+        let rejected = field_strings(&r.body, "rejected");
         if !rejected.is_empty() {
             return Err(ClientError::Invalid(format!(
                 "the server refused some names:\n  {}",
@@ -505,7 +491,7 @@ fn declare_all(
             )));
         }
         report.reused_bytes += field_u64(&r.body, "have_bytes");
-        declared.need.extend(strings(&r.body, "need"));
+        declared.need.extend(field_strings(&r.body, "need"));
         declared.staged += field_u64(&r.body, "staged");
         declared.staged_bytes += field_u64(&r.body, "staged_bytes");
     }
@@ -519,7 +505,7 @@ fn summarize_upload(http: &Http, sid: &str, report: &mut Report) -> ClientResult
     if !sum.ok() {
         return Err(sum.error());
     }
-    let problems = strings(&sum.body, "problems");
+    let problems = field_strings(&sum.body, "problems");
     if !problems.is_empty() {
         return Err(ClientError::Invalid(format!(
             "this folder can't be saved yet:\n  {}",
@@ -529,7 +515,7 @@ fn summarize_upload(http: &Http, sid: &str, report: &mut Report) -> ClientResult
     report.added = field_u64(&sum.body, "added");
     report.modified = field_u64(&sum.body, "modified");
     report.removed = field_u64(&sum.body, "removed");
-    report.removed_paths = strings(&sum.body, "removed_paths");
+    report.removed_paths = field_strings(&sum.body, "removed_paths");
     report.unchanged = field_u64(&sum.body, "unchanged");
     Ok(sum.body["can_commit"] == json!(true))
 }
@@ -615,25 +601,6 @@ fn line_moved(link: &Link, head: Option<&str>) -> bool {
         .is_some_and(|synced| head.is_some_and(|h| h != synced))
 }
 
-pub(super) fn human(bytes: u64) -> String {
-    let mut v = bytes as f64;
-    for unit in ["B", "KB", "MB", "GB", "TB"] {
-        if v < 1024.0 || unit == "TB" {
-            return if unit == "B" {
-                format!("{bytes} B")
-            } else {
-                format!("{v:.1} {unit}")
-            };
-        }
-        v /= 1024.0;
-    }
-    unreachable!()
-}
-
-pub fn human_bytes(bytes: u64) -> String {
-    human(bytes)
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -696,14 +663,5 @@ mod tests {
         assert_eq!(count_lost(&base, &same), 0);
         // An emptied folder loses everything.
         assert_eq!(count_lost(&base, &[]), 3);
-    }
-
-    #[test]
-    fn sizes_read_naturally() {
-        assert_eq!(human(0), "0 B");
-        assert_eq!(human(1023), "1023 B");
-        assert_eq!(human(1024), "1.0 KB");
-        assert_eq!(human(5 * 1024 * 1024 + 512 * 1024), "5.5 MB");
-        assert_eq!(human(3 * 1024 * 1024 * 1024), "3.0 GB");
     }
 }

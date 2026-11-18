@@ -4,11 +4,10 @@
 use super::access_tests::world;
 use super::tests::*;
 use crate::model::Hash;
+use crate::net::http::enc;
 use axum::http::{Method, StatusCode};
 use axum::Router;
 use serde_json::{json, Value};
-
-use crate::net::http::enc;
 
 fn hash_of(data: &[u8]) -> String {
     Hash::of(data).to_hex()

@@ -153,18 +153,13 @@ pub fn ingest_dir(
         .map_or(2, std::num::NonZero::get)
         .clamp(2, 6)
         .min(found.len().max(1));
-    let slots = crate::parallel::run(
-        &found,
-        workers,
-        |r: &Result<crate::store::FileRecord, IngestError>| r.is_err(),
-        |_, f| {
-            File::open(&f.abs)
-                .map_err(IngestError::from)
-                .and_then(|file| {
-                    crate::store::ingest_reader_unsynced(blobs, file).map_err(IngestError::from)
-                })
-        },
-    );
+    let slots = crate::parallel::try_map(&found, workers, |f| {
+        File::open(&f.abs)
+            .map_err(IngestError::from)
+            .and_then(|file| {
+                crate::store::ingest_reader_unsynced(blobs, file).map_err(IngestError::from)
+            })
+    });
     // One flush for the whole folder, before any manifest can name these chunks.
     blobs.sync_barrier()?;
     let mut entries = Vec::with_capacity(found.len());

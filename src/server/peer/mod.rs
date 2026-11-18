@@ -17,7 +17,6 @@ use crate::identity::{
 };
 use crate::model::{Hash, Manifest};
 use crate::peer::pairing::pairing_mac;
-use crate::peer::push;
 use crate::repo::Peer;
 use crate::repo::{ProjectId, RepoError};
 use crate::server::error::blocking;
@@ -31,9 +30,9 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Instant;
 
 /// Peer control messages are small; anything bigger is refused before it is read.
 const MAX_BODY: usize = 1024 * 1024;

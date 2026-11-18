@@ -4,7 +4,7 @@
 mod chunk;
 mod loose;
 
-pub use chunk::{ingest_reader, ingest_reader_unsynced, write_file, FileRecord, MAX_CHUNK};
+pub use chunk::{ingest_reader, ingest_reader_unsynced, write_file, MAX_CHUNK};
 pub use loose::LooseFileStore;
 
 use crate::model::Hash;

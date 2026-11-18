@@ -1,4 +1,4 @@
-use super::chunk::{AVG_CHUNK, MIN_CHUNK};
+use super::chunk::{FileRecord, AVG_CHUNK, MIN_CHUNK};
 use super::*;
 use crate::model::Hash;
 use std::io::Read;

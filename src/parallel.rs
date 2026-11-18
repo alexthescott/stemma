@@ -1,50 +1,57 @@
 //! One work queue for the places that run independent jobs on a few threads (ingesting files,
 //! fetching and sending objects, uploading a folder). Jobs are claimed in order, results come
-//! back in item order whatever the timing, and a job can ask for no new ones to start.
+//! back in item order whatever the timing, and a failure stops new ones from starting.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-/// Runs `job(index, item)` over `items` on up to `threads` threads and returns one slot per item,
-/// in item order. Once `stop(&result)` is true for any result, no further item is started; jobs
-/// already running finish, and an item that was never started has `None`. Without a stop
-/// condition (`|_| false`) every slot is `Some`.
-pub fn run<T: Sync, R: Send>(
+/// Runs `job` over every item on up to `threads` threads; results come back in item order.
+pub fn map<T: Sync, R: Send>(items: &[T], threads: usize, job: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    claim_in_order(items, threads, |_| false, job)
+        .into_iter()
+        .map(|r| r.expect("nothing asks to stop, so every item ran"))
+        .collect()
+}
+
+/// Like [`map`] for jobs that can fail: once one returns `Err`, no further item is started. Jobs
+/// already running finish; an item that was never started has `None`.
+pub fn try_map<T: Sync, R: Send, E: Send>(
+    items: &[T],
+    threads: usize,
+    job: impl Fn(&T) -> Result<R, E> + Sync,
+) -> Vec<Option<Result<R, E>>> {
+    claim_in_order(items, threads, Result::is_err, job)
+}
+
+/// The queue itself: workers claim the next unclaimed item until none are left or a result
+/// satisfies `stop`.
+fn claim_in_order<T: Sync, R: Send>(
     items: &[T],
     threads: usize,
     stop: impl Fn(&R) -> bool + Sync,
-    job: impl Fn(usize, &T) -> R + Sync,
+    job: impl Fn(&T) -> R + Sync,
 ) -> Vec<Option<R>> {
     let next = AtomicUsize::new(0);
     let stopped = AtomicBool::new(false);
     let slots: Vec<Mutex<Option<R>>> = items.iter().map(|_| Mutex::new(None)).collect();
     std::thread::scope(|scope| {
         for _ in 0..threads.clamp(1, items.len().max(1)) {
-            scope.spawn(|| loop {
-                if stopped.load(Ordering::SeqCst) {
-                    return;
+            scope.spawn(|| {
+                while !stopped.load(Ordering::SeqCst) {
+                    let i = next.fetch_add(1, Ordering::SeqCst);
+                    let Some(item) = items.get(i) else { return };
+                    let result = job(item);
+                    if stop(&result) {
+                        stopped.store(true, Ordering::SeqCst);
+                    }
+                    *slots[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
                 }
-                let i = next.fetch_add(1, Ordering::SeqCst);
-                let Some(item) = items.get(i) else { return };
-                let result = job(i, item);
-                if stop(&result) {
-                    stopped.store(true, Ordering::SeqCst);
-                }
-                *slots[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
             });
         }
     });
     slots
         .into_iter()
         .map(|s| s.into_inner().unwrap_or_else(|e| e.into_inner()))
-        .collect()
-}
-
-/// [`run`] for jobs that must all run: results in item order, nothing skipped.
-pub fn map<T: Sync, R: Send>(items: &[T], threads: usize, job: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    run(items, threads, |_| false, |_, item| job(item))
-        .into_iter()
-        .map(|r| r.expect("no stop condition, so every item ran"))
         .collect()
 }
 
@@ -70,22 +77,17 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_leaves_later_items_unstarted() {
+    fn an_error_leaves_later_items_unstarted() {
         let items: Vec<u32> = (0..50).collect();
         let started = AtomicUsize::new(0);
-        let out = run(
-            &items,
-            1,
-            |r: &Result<u32, String>| r.is_err(),
-            |_, n| {
-                started.fetch_add(1, Ordering::SeqCst);
-                if *n == 3 {
-                    Err("boom".to_string())
-                } else {
-                    Ok(*n)
-                }
-            },
-        );
+        let out = try_map(&items, 1, |n| {
+            started.fetch_add(1, Ordering::SeqCst);
+            if *n == 3 {
+                Err("boom".to_string())
+            } else {
+                Ok(*n)
+            }
+        });
         assert_eq!(started.load(Ordering::SeqCst), 4);
         assert_eq!(out[3], Some(Err("boom".to_string())));
         assert!(out[4..].iter().all(Option::is_none));
@@ -93,10 +95,9 @@ mod tests {
     }
 
     #[test]
-    fn the_index_matches_the_item() {
-        let items = ["a", "b", "c"];
-        let out = run(&items, 3, |_: &String| false, |i, s| format!("{i}{s}"));
-        let got: Vec<_> = out.into_iter().map(Option::unwrap).collect();
-        assert_eq!(got, ["0a", "1b", "2c"]);
+    fn without_errors_every_item_runs() {
+        let out = try_map(&[1, 2, 3], 3, |n| Ok::<_, ()>(n * 10));
+        let got: Vec<_> = out.into_iter().map(|r| r.unwrap().unwrap()).collect();
+        assert_eq!(got, [10, 20, 30]);
     }
 }

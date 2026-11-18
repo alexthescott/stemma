@@ -11,6 +11,7 @@ pub mod mergeapply;
 pub mod overview;
 pub mod progress;
 pub mod reconcile;
+mod reply;
 pub mod resume;
 pub mod scan;
 pub mod scope;
@@ -491,8 +492,8 @@ fn print_report(link: &links::Link, r: &sync::Report) {
             r.removed,
             r.uploaded_files,
             if r.uploaded_files == 1 { "" } else { "s" },
-            sync::human_bytes(r.uploaded_bytes),
-            sync::human_bytes(r.reused_bytes),
+            progress::human_bytes(r.uploaded_bytes),
+            progress::human_bytes(r.reused_bytes),
         );
     }
     if r.branched {

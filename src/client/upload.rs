@@ -3,9 +3,9 @@
 
 use super::error::{ClientError, ClientResult};
 use super::http::{enc, Http};
-use super::progress::Progress;
+use super::progress::{human_bytes, Progress};
+use super::reply::field_u64;
 use super::scan::{self, Hashed};
-use super::sync::{field_u64, human};
 use serde_json::json;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
@@ -41,27 +41,18 @@ pub(super) fn upload_all(
     );
     let done = AtomicUsize::new(0);
     let sent = AtomicU64::new(0);
-    let results = crate::parallel::run(
-        files,
-        UPLOAD_THREADS,
-        |r: &ClientResult<()>| r.is_err(),
-        |_, &f| {
-            progress.start_file(&f.rel);
-            upload_one(http, sid, f)?;
-            progress.add_bytes(f.size);
-            progress.finish_file(&f.rel);
-            sent.fetch_add(f.size, Ordering::Relaxed);
-            let n = done.fetch_add(1, Ordering::SeqCst) + 1;
-            if !quiet && (n.is_multiple_of(25) || f.size >= PIECE_THRESHOLD || n == files.len()) {
-                eprintln!(
-                    "  {n} of {} files sent ({})",
-                    files.len(),
-                    human(sent.load(Ordering::Relaxed))
-                );
-            }
-            Ok(())
-        },
-    );
+    let results = crate::parallel::try_map(files, UPLOAD_THREADS, |&f| {
+        progress.start_file(&f.rel);
+        upload_one(http, sid, f)?;
+        progress.add_bytes(f.size);
+        progress.finish_file(&f.rel);
+        let sent_so_far = sent.fetch_add(f.size, Ordering::Relaxed) + f.size;
+        let n = done.fetch_add(1, Ordering::SeqCst) + 1;
+        if !quiet {
+            say_progress(n, files.len(), f.size, sent_so_far);
+        }
+        Ok(())
+    });
     let mut errs: Vec<ClientError> = results
         .into_iter()
         .flatten()
@@ -73,6 +64,13 @@ pub(super) fn upload_all(
     // One error, of the first one's kind, listing them all.
     let all: Vec<String> = errs.iter().map(ToString::to_string).collect();
     Err(errs.swap_remove(0).map_message(|_| all.join("\n")))
+}
+
+/// Prints "N of M files sent" every 25 files, after any big file, and at the end.
+fn say_progress(n: usize, total: usize, last_file_size: u64, sent_bytes: u64) {
+    if n.is_multiple_of(25) || last_file_size >= PIECE_THRESHOLD || n == total {
+        eprintln!("  {n} of {total} files sent ({})", human_bytes(sent_bytes));
+    }
 }
 
 enum Sent {

@@ -227,9 +227,34 @@ fn write_atomic(path: &Path, snap: &Snapshot) {
     }
 }
 
+/// A size as people read it: binary steps, one decimal ("5.5 MB").
+pub fn human_bytes(bytes: u64) -> String {
+    let mut v = bytes as f64;
+    for unit in ["B", "KB", "MB", "GB", "TB"] {
+        if v < 1024.0 || unit == "TB" {
+            return if unit == "B" {
+                format!("{bytes} B")
+            } else {
+                format!("{v:.1} {unit}")
+            };
+        }
+        v /= 1024.0;
+    }
+    unreachable!()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sizes_read_naturally() {
+        assert_eq!(human_bytes(0), "0 B");
+        assert_eq!(human_bytes(1023), "1023 B");
+        assert_eq!(human_bytes(1024), "1.0 KB");
+        assert_eq!(human_bytes(5 * 1024 * 1024 + 512 * 1024), "5.5 MB");
+        assert_eq!(human_bytes(3 * 1024 * 1024 * 1024), "3.0 GB");
+    }
 
     #[test]
     fn counts_files_and_bytes_and_forgets_a_failed_attempt() {

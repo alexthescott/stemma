@@ -1,6 +1,13 @@
 //! "Sync now" from the web UI: pull a project from the peers it mirrors, in the background.
 
-use super::*;
+use crate::client::now_secs as now;
+use crate::repo::ProjectId;
+use crate::server::error::{ApiError, ApiResult};
+use crate::server::AppState;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::{Extension, Json};
+use serde_json::{json, Value};
 
 /// The latest background pull for a project.
 #[derive(Clone, Default)]
