@@ -30,7 +30,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 const DECLARE_BATCH: usize = 2_000;
@@ -821,45 +821,34 @@ fn upload_all(
         files.len() as u64 + already.0,
         files.iter().map(|f| f.size).sum::<u64>() + already.1,
     );
-    let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);
     let sent = AtomicU64::new(0);
-    let errors: Mutex<Vec<ClientError>> = Mutex::new(Vec::new());
-    let failed =
-        |errs: &Mutex<Vec<ClientError>>| !errs.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
-    std::thread::scope(|s| {
-        for _ in 0..UPLOAD_THREADS.min(files.len()) {
-            s.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::SeqCst);
-                if i >= files.len() || failed(&errors) {
-                    break;
-                }
-                let f = files[i];
-                progress.start_file(&f.rel);
-                match upload_one(http, sid, f) {
-                    Ok(()) => {
-                        progress.add_bytes(f.size);
-                        progress.finish_file(&f.rel);
-                        sent.fetch_add(f.size, Ordering::Relaxed);
-                        let n = done.fetch_add(1, Ordering::SeqCst) + 1;
-                        if !quiet
-                            && (n.is_multiple_of(25)
-                                || f.size >= PIECE_THRESHOLD
-                                || n == files.len())
-                        {
-                            eprintln!(
-                                "  {n} of {} files sent ({})",
-                                files.len(),
-                                human(sent.load(Ordering::Relaxed))
-                            );
-                        }
-                    }
-                    Err(e) => errors.lock().unwrap_or_else(|e| e.into_inner()).push(e),
-                }
-            });
-        }
-    });
-    let mut errs = errors.into_inner().unwrap_or_else(|e| e.into_inner());
+    let results = crate::parallel::run(
+        files,
+        UPLOAD_THREADS,
+        |r: &ClientResult<()>| r.is_err(),
+        |_, &f| {
+            progress.start_file(&f.rel);
+            upload_one(http, sid, f)?;
+            progress.add_bytes(f.size);
+            progress.finish_file(&f.rel);
+            sent.fetch_add(f.size, Ordering::Relaxed);
+            let n = done.fetch_add(1, Ordering::SeqCst) + 1;
+            if !quiet && (n.is_multiple_of(25) || f.size >= PIECE_THRESHOLD || n == files.len()) {
+                eprintln!(
+                    "  {n} of {} files sent ({})",
+                    files.len(),
+                    human(sent.load(Ordering::Relaxed))
+                );
+            }
+            Ok(())
+        },
+    );
+    let mut errs: Vec<ClientError> = results
+        .into_iter()
+        .flatten()
+        .filter_map(Result::err)
+        .collect();
     if errs.is_empty() {
         return Ok(());
     }

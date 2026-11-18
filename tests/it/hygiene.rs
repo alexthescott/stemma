@@ -46,7 +46,6 @@ const PANICS: &[(&str, usize)] = &[
     ("identity/mod.rs", 2),
     ("identity/userkey.rs", 2),
     ("model/mod.rs", 1),
-    ("peer/pull.rs", 1),
     ("server/session.rs", 1),
     ("server/state.rs", 2),
     ("server/upload/committing.rs", 1),

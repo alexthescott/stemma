@@ -10,6 +10,7 @@ mod identity;
 mod ingest;
 mod model;
 mod net;
+mod parallel;
 mod peer;
 mod platform;
 mod preview;

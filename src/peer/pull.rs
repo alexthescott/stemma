@@ -11,8 +11,6 @@ use crate::model::{Hash, Manifest, Snapshot};
 use crate::repo::{MetaMerge, MetaSet, Repo};
 use crate::store::{BlobStore, MAX_CHUNK};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
 
 const FETCH_THREADS: usize = 4;
 const ATTEMPTS: u32 = 3;
@@ -59,23 +57,7 @@ pub struct ProjectPull {
 
 /// Runs `f` over `items` on a few threads; results come back in order.
 fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let next = AtomicUsize::new(0);
-    let out: Mutex<Vec<Option<R>>> = Mutex::new((0..items.len()).map(|_| None).collect());
-    std::thread::scope(|s| {
-        for _ in 0..FETCH_THREADS.min(items.len().max(1)) {
-            s.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::SeqCst);
-                let Some(item) = items.get(i) else { return };
-                let r = f(item);
-                out.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(r);
-            });
-        }
-    });
-    out.into_inner()
-        .unwrap_or_else(|e| e.into_inner())
-        .into_iter()
-        .map(|r| r.expect("every item was processed"))
-        .collect()
+    crate::parallel::map(items, FETCH_THREADS, f)
 }
 
 /// Fetches one object and proves it is the one asked for. Retries transient failures; an
@@ -602,6 +584,8 @@ mod tests {
     use crate::repo::{DataDir, ProjectId};
     use crate::store::ingest_reader;
     use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
     use tempfile::TempDir;
 
     const KEY: &str = "pk-of-a";

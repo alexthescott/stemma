@@ -531,42 +531,23 @@ fn put_retrying(
     Err(last)
 }
 
-/// Runs `f` over `items` on a few threads and returns the first error.
+/// Runs `f` over `items` on a few threads, stopping at the first error; returns the sum of what
+/// the jobs report, or that error (the earliest item's, when several fail together).
 fn par_try<T: Sync>(
     items: &[T],
     f: impl Fn(&T) -> Result<u64, String> + Sync,
 ) -> Result<u64, String> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    let next = AtomicUsize::new(0);
-    let total = std::sync::atomic::AtomicU64::new(0);
-    let failed: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-    std::thread::scope(|s| {
-        for _ in 0..PUSH_THREADS.min(items.len().max(1)) {
-            s.spawn(|| loop {
-                if failed.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
-                    return;
-                }
-                let i = next.fetch_add(1, Ordering::SeqCst);
-                let Some(item) = items.get(i) else { return };
-                match f(item) {
-                    Ok(n) => {
-                        total.fetch_add(n, Ordering::SeqCst);
-                    }
-                    Err(e) => {
-                        failed
-                            .lock()
-                            .unwrap_or_else(|x| x.into_inner())
-                            .get_or_insert(e);
-                        return;
-                    }
-                }
-            });
-        }
-    });
-    match failed.into_inner().unwrap_or_else(|e| e.into_inner()) {
-        Some(e) => Err(e),
-        None => Ok(total.load(Ordering::SeqCst)),
+    let mut total = 0;
+    let results = crate::parallel::run(
+        items,
+        PUSH_THREADS,
+        |r: &Result<u64, String>| r.is_err(),
+        |_, item| f(item),
+    );
+    for r in results.into_iter().flatten() {
+        total += r?;
     }
+    Ok(total)
 }
 
 /// Sends what the plan says is missing, then asks the receiver to record it. The receiver
