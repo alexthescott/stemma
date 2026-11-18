@@ -80,3 +80,10 @@ export function tabStrip(label: string, tabs: { href: string; label: string; cur
 export function ditherBand(density = 25, cls = '') {
   return h('div', { class: `dz d${density} dither-band ${cls}`.trim(), 'aria-hidden': 'true' });
 }
+
+// A stable look per name (FNV-1a), so cards are recognisable at a glance.
+export function nameHash(name: string) {
+  let n = 0x811c9dc5;
+  for (const ch of name) n = Math.imul(n ^ ch.codePointAt(0)!, 0x01000193) >>> 0;
+  return n;
+}

@@ -278,6 +278,10 @@ stemma serve --bind 127.0.0.1:9000   # no data dir configured: sync-only. Prints
 |---|---|
 | ![Connecting and choosing what to follow](docs/screenshots/local-setup.png) | ![A plan of every file operation](docs/screenshots/local-plan.png) |
 
+| Bringing a project into a folder |
+|---|
+| ![Choosing a folder and seeing what will happen before bringing a project in](docs/screenshots/local-bring.png) |
+
 The folders page shows which folders are followed and where each stands (in sync, changed here, node is ahead, diverged, node not reachable,
 folder not found), the projects the node shares that you are not following (nothing downloads until you bring one in), and a
 reconcile screen for a diverged folder: what changed here, what the node has, the files that differ with this folder's and the

@@ -5,6 +5,7 @@ import { h } from './dom.js';
 import { uiPref, saveUiPref } from './prefs.js';
 import { orderQueue, neighbour } from './queue.js';
 import type { AudioTags } from './model.js';
+import { waveformPlateUrl } from './trackart.js';
 
 /** What the file's tags and artwork add to a track, once they arrive. */
 export interface TrackInfo { tagTitle?: string; artist?: string; album?: string; artwork?: MediaImage[] }
@@ -223,7 +224,8 @@ function syncMediaSession() {
     title: track.tagTitle || track.title,
     artist: track.artist || '',
     album: track.album || '',
-    artwork: track.artwork || [],
+    // No cover in the file: the lock screen gets the dithered picture of the sound (once peaks are known).
+    artwork: track.artwork?.length ? track.artwork : track.peaks?.length ? [{ src: waveformPlateUrl(track.key, track.peaks), sizes: '256x256', type: 'image/png' }] : [],
   });
 }
 

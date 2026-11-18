@@ -4,6 +4,7 @@ import { h, fmtDuration } from './dom.js';
 import { visibleBars } from './wavemath.js';
 import { audio, autoNextButton, clearTrack, getQueue, getTrack, onChange, playKey, resume, stepButton } from './player.js';
 import type { Track } from './player.js';
+import { clearPlate, paintPlate, waveformPlate } from './trackart.js';
 
 const PLAY = '▶︎'; // ︎: the text glyph, not iOS's colour emoji
 let dockRefresh = () => {};
@@ -80,12 +81,23 @@ const trackTitle = (t: Track) => t.tagTitle || t.title || '';
 const artSrc = (t: Track | null) => t?.artwork?.[0]?.src || '';
 const byline = (t: Track) => [t.artist, t.album].filter(Boolean).join(' · ');
 
+// The cover when the file has one; otherwise a picture made here (see trackart.ts): the track's
+// sound as dither once its peaks are known, a seeded plate until then. Never a blank square.
 const setArt = (el: HTMLElement, t: Track) => {
   const src = artSrc(t);
-  if (el.dataset.src === src) return;
-  el.dataset.src = src;
-  el.replaceChildren(...(src ? [h('img', { src, alt: '', draggable: 'false' })] : []));
-  el.classList.toggle('empty', !src);
+  const id = src || `plate:${t.key}:${t.peaks ? t.peaks.length : 0}:${themeEpoch}`;
+  if (el.dataset.src === id) return;
+  el.dataset.src = id;
+  clearPlate(el);
+  if (src) { el.replaceChildren(h('img', { src, alt: '', draggable: 'false' })); return; }
+  if (t.peaks?.length) {
+    const canvas = waveformPlate(t.peaks);
+    canvas.classList.add('plate-wave');
+    el.replaceChildren(canvas);
+  } else {
+    el.replaceChildren();
+    paintPlate(el, t.key);
+  }
 };
 
 const setWidth = (fill: HTMLElement, frac: number, duration: number) => { fill.style.width = duration ? `${frac * 100}%` : '0'; };

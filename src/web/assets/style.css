@@ -274,12 +274,13 @@ button.access-chip:hover, button.access-chip:focus-visible { background: var(--i
 .file-item.selected .muted { color: var(--paper); }
 .file-item .thumb { position: relative; width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; font-size: 1.2rem;
   background: var(--paper); color: var(--ink); border: 1px solid var(--ink); overflow: hidden; }
-.thumb.pending::before { content: ""; position: absolute; inset: 0; background-color: var(--ink);
-  -webkit-mask: url(/dither/d12.png) repeat 0 0 / 16px 16px; mask: url(/dither/d12.png) repeat 0 0 / 16px 16px;
-  animation: pulse 1.4s steps(2, end) infinite; }
 .thumb.failed { opacity: .5; }
 .thumb-img { width: 100%; height: 100%; object-fit: cover; }
-@keyframes pulse { 50% { opacity: .35; } }
+/* shown by app.ts when a page is slow to arrive: a stepped (1-bit) bar sweeping the top edge */
+#nav-busy { position: fixed; top: 0; left: 0; right: 0; height: 4px; z-index: 1000; pointer-events: none; overflow: hidden; }
+#nav-busy::before { content: ""; position: absolute; top: 0; bottom: 0; width: 30%; background: var(--sig); animation: nav-busy 1.1s steps(12, end) infinite; }
+@keyframes nav-busy { from { left: -30%; } to { left: 100%; } }
+body[aria-busy="true"], body[aria-busy="true"] a { cursor: progress; }
 .fname { overflow-wrap: anywhere; font-weight: 700; }
 .file-item .muted { white-space: nowrap; }
 
@@ -537,7 +538,7 @@ dialog.push-dialog { width: min(560px, 94vw); }
   .toplink { padding: .7rem .3rem; }
   .linklike { min-height: 44px; }
 }
-@media (prefers-reduced-motion: reduce) { .button { transition: none; } .button:active { transform: none; } .thumb.pending::before { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .button { transition: none; } .button:active { transform: none; } #nav-busy::before { animation: none; left: 35%; } }
 
 /* Mini player: docked whenever a track is loaded (on wide screens, when the page isn't showing it).
    Tap the title to open the full sheet. */
@@ -559,6 +560,17 @@ dialog.push-dialog { width: min(560px, 94vw); }
 .dock-bar:focus-visible, .sheet-bar:focus-visible, .dock-open:focus-visible { outline: 2px solid var(--sig); outline-offset: 2px; }
 .dock-art, .sheet-art { flex: none; background: var(--soft); border: 1px solid var(--ink); overflow: hidden; }
 .dock-art { width: 48px; height: 48px; }
+.dock-art, .sheet-art { position: relative; }
+.plate-wave { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+/* a track with no cover: one of the project-card plates, picked by the track's key */
+.plate::before { content: ""; position: absolute; inset: 0; background-color: var(--ink);
+  -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; -webkit-mask-size: cover; mask-size: cover; -webkit-mask-position: center; mask-position: center; }
+.plate[data-art="0"]::before { -webkit-mask-image: url(/dither/art0.png); mask-image: url(/dither/art0.png); }
+.plate[data-art="1"]::before { -webkit-mask-image: url(/dither/art1.png); mask-image: url(/dither/art1.png); }
+.plate[data-art="2"]::before { -webkit-mask-image: url(/dither/art2.png); mask-image: url(/dither/art2.png); }
+.plate[data-art="3"]::before { -webkit-mask-image: url(/dither/art3.png); mask-image: url(/dither/art3.png); }
+.plate[data-flip="1"]::before { transform: scaleX(-1); }
+.plate[data-tint="1"]::before { background-color: var(--sig); }
 .dock-art img, .sheet-art img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .dock-text { min-width: 0; }
 .dock-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 700; }
@@ -578,7 +590,6 @@ body.sheet-open { overflow: hidden; }
 .sheet-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 1rem var(--gutter) 2rem; display: flex; flex-direction: column; gap: 1rem;
   max-width: 40rem; width: 100%; margin: 0 auto; box-sizing: border-box; }
 .sheet-art { width: min(70vw, 42vh, 22rem); aspect-ratio: 1; align-self: center; }
-.sheet-art.empty { display: none; }
 .sheet-title { margin: 0; font-size: 1.25rem; line-height: 1.25; overflow-wrap: anywhere; }
 .sheet-link { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
 .sheet-link:hover, .sheet-link:focus-visible { color: var(--sig-text); }

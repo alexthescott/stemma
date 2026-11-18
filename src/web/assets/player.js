@@ -4,6 +4,7 @@
 import { h } from './dom.js';
 import { uiPref, saveUiPref } from './prefs.js';
 import { orderQueue, neighbour } from './queue.js';
+import { waveformPlateUrl } from './trackart.js';
 export const audio = h('audio', { preload: 'metadata' });
 let track = null; // { key, title, src, href }
 const listeners = new Set();
@@ -247,7 +248,8 @@ function syncMediaSession() {
         title: track.tagTitle || track.title,
         artist: track.artist || '',
         album: track.album || '',
-        artwork: track.artwork || [],
+        // No cover in the file: the lock screen gets the dithered picture of the sound (once peaks are known).
+        artwork: track.artwork?.length ? track.artwork : track.peaks?.length ? [{ src: waveformPlateUrl(track.key, track.peaks), sizes: '256x256', type: 'image/png' }] : [],
     });
 }
 if ('mediaSession' in navigator) {

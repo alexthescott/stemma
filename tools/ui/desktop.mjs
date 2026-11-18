@@ -20,6 +20,15 @@ export async function desktop(ctx) {
 
     let n = await names();
     check(['song.wav', 'notes.txt', 'stems', 'cover'].every((x) => n.includes(x)), `the desktop lists the version's files and folders (${n.join(', ')})`);
+    // A slow page shows the loading bar (the old page stays up); it goes away once the page lands.
+    await page.eval("(() => { const f = window.fetch; window.__f = f; window.fetch = (...a) => new Promise((r) => setTimeout(r, 700)).then(() => f(...a)); })()");
+    await page.go('#/');
+    await page.waitFor("document.getElementById('nav-busy')", 'the loading bar on a slow navigation');
+    check(await page.eval("document.body.getAttribute('aria-busy') === 'true'"), 'the page is marked busy while it loads');
+    await page.eval('window.fetch = window.__f');
+    await page.waitFor("!document.getElementById('nav-busy') && !document.body.hasAttribute('aria-busy')", 'the loading bar to clear');
+    await page.go('#/p/Night%20Drive');
+    await page.waitFor("document.querySelector('.desktop .item')", 'the file desktop again');
     await key('Escape'); await sleep(50);
     check((await selected()).length === 0, 'nothing is selected at first');
     await key('ArrowRight'); await sleep(50);

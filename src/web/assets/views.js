@@ -1,5 +1,5 @@
 // Login and project list views.
-import { h, clear, logoMark, windowBox, ditherBand, fmtDate } from './dom.js';
+import { h, clear, logoMark, windowBox, ditherBand, fmtDate, nameHash } from './dom.js';
 import { get, post, login, urls, ApiError } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
 import { openUploadDialog, setUploadContext, collectPicked } from './upload.js';
@@ -51,13 +51,6 @@ export function loginView(root, onLoggedIn) {
                 }
             } }, h('label', null, '> name', name), h('label', null, '> password', password), error, submit, passkeyRow)
     ], 'login-card'), ditherBand(25), h('p', { class: 'login-foot muted' }, 'self-hosted \u00b7 your files stay on your own machine \u00b7 no telemetry, ever')));
-}
-// A stable look per project name (FNV-1a), so cards are recognisable at a glance.
-function nameHash(name) {
-    let n = 0x811c9dc5;
-    for (const ch of name)
-        n = Math.imul(n ^ ch.codePointAt(0), 0x01000193) >>> 0;
-    return n;
 }
 function card(p, follows) {
     const main = p.lines.find((l) => l.name === 'main');

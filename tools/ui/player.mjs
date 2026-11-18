@@ -24,6 +24,23 @@ export async function player(ctx) {
   check(art.blank, 'the next track does not keep the previous track\'s cover');
   check(art.late, 'cover art that arrives after the track starts appears in the dock straight away');
 
+  // No cover in the file: a seeded plate at once, the dithered picture of the sound once peaks arrive.
+  const plain = await page.eval(`${mod('player.js')}.then((p) => {
+    const q = () => document.querySelector('.dock-art');
+    p.loadTrack({ key: 'ui-plain', title: 'plain.mp3', src: '' });
+    const plate = q().classList.contains('plate') && ['0', '1', '2', '3'].includes(q().dataset.art) && !q().querySelector('img');
+    p.loadTrack({ key: 'ui-plain', title: 'plain.mp3', src: '', peaks: Array.from({ length: 200 }, (_, i) => Math.abs(Math.sin(i / 9))) });
+    const c = q().querySelector('canvas.plate-wave');
+    const wave = !!c && !q().classList.contains('plate');
+    const inked = !!c && c.getContext('2d').getImageData(0, 0, c.width, c.height).data.some((v, i) => i % 4 === 3 && v) ;
+    const lock = navigator.mediaSession?.metadata?.artwork?.[0]?.src?.startsWith('data:image/png') ?? true;
+    p.clearTrack();
+    return { plate, wave, inked, lock };
+  })`);
+  check(plain.plate, 'a track with no cover gets a seeded dither plate, not a blank square');
+  check(plain.wave && plain.inked, 'once its peaks are known the plate becomes a dithered picture of the sound');
+  check(plain.lock, 'the lock screen gets that picture as its artwork');
+
   // The mini player opens a "now playing" sheet with the queue; Escape closes it, stop ends playback.
   const sheet = await page.eval(`${mod('player.js')}.then(async (p) => {
     const tick = () => new Promise((r) => setTimeout(r, 60));

@@ -141,7 +141,26 @@ function buildTopbar() {
   return bar;
 }
 
+// A page that takes a moment to arrive shows a bar across the top (the old page stays up meanwhile),
+// so a click never looks like it did nothing. Quick pages never show it.
+let busyTimer: number | undefined;
+function setBusy(on: boolean) {
+  clearTimeout(busyTimer);
+  const bar = document.getElementById('nav-busy');
+  if (!on) { document.body.removeAttribute('aria-busy'); bar?.remove(); return; }
+  document.body.setAttribute('aria-busy', 'true');
+  busyTimer = window.setTimeout(() => {
+    if (!document.getElementById('nav-busy')) document.body.append(h('div', { id: 'nav-busy', role: 'progressbar', 'aria-label': 'Loading' }));
+  }, 150);
+}
+
 async function render() {
+  const seq = renderSeq + 1;
+  setBusy(true);
+  try { await renderPage(); } finally { if (seq === renderSeq) setBusy(false); }
+}
+
+async function renderPage() {
   const seq = ++renderSeq;
   const stale = () => seq !== renderSeq;
   const route = parseHash();
