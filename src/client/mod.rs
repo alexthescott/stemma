@@ -17,6 +17,7 @@ pub mod scope;
 pub mod stash;
 pub mod status;
 pub mod sync;
+mod upload;
 pub mod watch;
 pub mod webcache;
 

@@ -23,24 +23,15 @@ use super::lock::lock_link;
 use super::progress::Progress;
 use super::resume;
 use super::scan::{self, Hashed};
+use super::upload::upload_all;
 use crate::ingest::IgnoreRules;
 use serde_json::{json, Value};
 use std::collections::HashSet;
-use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 const DECLARE_BATCH: usize = 2_000;
-/// Files at least this big go up in pieces so a dropped connection resumes instead of restarting.
-const PIECE_THRESHOLD: u64 = 32 * 1024 * 1024;
-const PIECE_SIZE: u64 = 8 * 1024 * 1024;
-// No request may carry more than a proxy lets through: Cloudflare refuses bodies over 100 MB.
-const _: () = assert!(PIECE_THRESHOLD <= 64 * 1024 * 1024 && PIECE_SIZE <= 64 * 1024 * 1024);
-const MAX_RETRIES: u32 = 6;
-const UPLOAD_THREADS: usize = 3;
 /// Removing at least this many files, and more than half of them, looks like a mistake.
 const BIG_REMOVAL: u64 = 20;
 
@@ -76,7 +67,7 @@ pub struct Report {
     pub warnings: Vec<String>,
 }
 
-fn field_u64(v: &Value, k: &str) -> u64 {
+pub(super) fn field_u64(v: &Value, k: &str) -> u64 {
     v.get(k).and_then(Value::as_u64).unwrap_or(0)
 }
 
@@ -624,7 +615,7 @@ fn line_moved(link: &Link, head: Option<&str>) -> bool {
         .is_some_and(|synced| head.is_some_and(|h| h != synced))
 }
 
-fn human(bytes: u64) -> String {
+pub(super) fn human(bytes: u64) -> String {
     let mut v = bytes as f64;
     for unit in ["B", "KB", "MB", "GB", "TB"] {
         if v < 1024.0 || unit == "TB" {
@@ -641,230 +632,6 @@ fn human(bytes: u64) -> String {
 
 pub fn human_bytes(bytes: u64) -> String {
     human(bytes)
-}
-
-fn backoff(attempt: u32) -> Duration {
-    Duration::from_millis((500u64 << attempt.min(5)).min(15_000))
-}
-
-fn upload_all(
-    http: &Http,
-    sid: &str,
-    files: &[&Hashed],
-    already: (u64, u64),
-    quiet: bool,
-    progress: &Progress,
-) -> ClientResult<()> {
-    if files.is_empty() {
-        return Ok(());
-    }
-    progress.set_total(
-        files.len() as u64 + already.0,
-        files.iter().map(|f| f.size).sum::<u64>() + already.1,
-    );
-    let done = AtomicUsize::new(0);
-    let sent = AtomicU64::new(0);
-    let results = crate::parallel::run(
-        files,
-        UPLOAD_THREADS,
-        |r: &ClientResult<()>| r.is_err(),
-        |_, &f| {
-            progress.start_file(&f.rel);
-            upload_one(http, sid, f)?;
-            progress.add_bytes(f.size);
-            progress.finish_file(&f.rel);
-            sent.fetch_add(f.size, Ordering::Relaxed);
-            let n = done.fetch_add(1, Ordering::SeqCst) + 1;
-            if !quiet && (n.is_multiple_of(25) || f.size >= PIECE_THRESHOLD || n == files.len()) {
-                eprintln!(
-                    "  {n} of {} files sent ({})",
-                    files.len(),
-                    human(sent.load(Ordering::Relaxed))
-                );
-            }
-            Ok(())
-        },
-    );
-    let mut errs: Vec<ClientError> = results
-        .into_iter()
-        .flatten()
-        .filter_map(Result::err)
-        .collect();
-    if errs.is_empty() {
-        return Ok(());
-    }
-    // One error, of the first one's kind, listing them all.
-    let all: Vec<String> = errs.iter().map(ToString::to_string).collect();
-    Err(errs.swap_remove(0).map_message(|_| all.join("\n")))
-}
-
-enum Sent {
-    /// The server's project rules ignore this file.
-    Skipped,
-    /// The hash the server computed, if the reply that carried it arrived.
-    Hash(Option<String>),
-}
-
-fn changed(rel: &str) -> ClientError {
-    ClientError::Local(format!(
-        "{rel} changed while it was being synced; it will be picked up next time (nothing was saved)"
-    ))
-}
-
-fn cannot_read(f: &Hashed, e: std::io::Error) -> ClientError {
-    ClientError::local(
-        format!("cannot read {}", f.rel),
-        crate::platform::io_text(&e),
-    )
-}
-
-fn unchanged_since_hashing(f: &Hashed) -> ClientResult<()> {
-    let meta = fs::metadata(&f.abs).map_err(|e| cannot_read(f, e))?;
-    if meta.len() != f.size || scan::mtime_ns(&meta) != f.mtime_ns {
-        return Err(changed(&f.rel));
-    }
-    Ok(())
-}
-
-fn upload_one(http: &Http, sid: &str, f: &Hashed) -> ClientResult<()> {
-    unchanged_since_hashing(f)?;
-    let sent = if f.size >= PIECE_THRESHOLD {
-        upload_in_pieces(http, sid, f)?
-    } else {
-        upload_whole(http, sid, f)?
-    };
-    // Neither the bytes the server counted nor the file on disk may differ from what we hashed.
-    match sent {
-        Sent::Skipped => return Ok(()),
-        Sent::Hash(Some(h)) if h != f.hash => return Err(changed(&f.rel)),
-        Sent::Hash(_) => {}
-    }
-    unchanged_since_hashing(f)
-}
-
-fn retryable(status: u16) -> bool {
-    status >= 500 || status == 408 || status == 429
-}
-
-fn upload_whole(http: &Http, sid: &str, f: &Hashed) -> ClientResult<Sent> {
-    let url = format!("/api/uploads/{sid}/file?path={}", enc(&f.rel));
-    let mut failures = 0;
-    loop {
-        let file = File::open(&f.abs).map_err(|e| cannot_read(f, e))?;
-        let outcome = http.put_file(&url, &file);
-        match outcome {
-            Ok(r) if r.ok() => {
-                if r.body["skipped"] == json!(true) {
-                    return Ok(Sent::Skipped);
-                }
-                return Ok(Sent::Hash(r.body["file_hash"].as_str().map(str::to_owned)));
-            }
-            Ok(r) if !retryable(r.status) => return Err(r.error().about(&f.rel)),
-            Ok(r) => {
-                failures += 1;
-                if failures > MAX_RETRIES {
-                    return Err(r.error().about(&f.rel));
-                }
-            }
-            Err(e) => {
-                failures += 1;
-                if failures > MAX_RETRIES {
-                    return Err(e.about(&f.rel));
-                }
-            }
-        }
-        std::thread::sleep(backoff(failures));
-    }
-}
-
-/// Appends the file piece by piece; after a failure asks the server how much it has and carries on.
-fn upload_in_pieces(http: &Http, sid: &str, f: &Hashed) -> ClientResult<Sent> {
-    let r = http.post_json(
-        &format!("/api/uploads/{sid}/parts"),
-        &json!({ "path": f.rel, "size": f.size, "file_hash": f.hash }),
-    )?;
-    if !r.ok() {
-        return Err(r.error().about(&f.rel));
-    }
-    if r.body["skipped"] == json!(true) {
-        return Ok(Sent::Skipped);
-    }
-    let part = r.body["part"]
-        .as_str()
-        .ok_or_else(|| ClientError::Server {
-            status: r.status,
-            message: "the server gave no part id".into(),
-        })?
-        .to_owned();
-    let mut offset = field_u64(&r.body, "offset");
-    let mut file = File::open(&f.abs).map_err(|e| cannot_read(f, e))?;
-    let mut failures = 0;
-    while offset < f.size {
-        let end = (offset + PIECE_SIZE).min(f.size);
-        let mut buf = vec![
-            0u8;
-            usize::try_from(end - offset)
-                .map_err(|e| ClientError::Local(e.to_string()))?
-        ];
-        file.seek(SeekFrom::Start(offset))
-            .and_then(|_| file.read_exact(&mut buf))
-            .map_err(|e| cannot_read(f, e))?;
-        let url = format!("/api/uploads/{sid}/parts/{part}?offset={offset}");
-        match http.patch_bytes(&url, &buf) {
-            Ok(r) if r.ok() => {
-                offset = r.body["offset"].as_u64().unwrap_or(end);
-                failures = 0;
-                continue;
-            }
-            // The server knows better where we are (a retry after a lost reply).
-            Ok(r) if r.status == 409 && r.body["offset"].is_u64() => {
-                offset = field_u64(&r.body, "offset");
-                continue;
-            }
-            Ok(r) if !retryable(r.status) => return Err(r.error().about(&f.rel)),
-            _ => {}
-        }
-        failures += 1;
-        if failures > MAX_RETRIES {
-            return Err(ClientError::Unreachable(format!(
-                "{}: the connection keeps failing",
-                f.rel
-            )));
-        }
-        std::thread::sleep(backoff(failures));
-        if let Ok(s) = http.get(&format!("/api/uploads/{sid}/parts/{part}")) {
-            if s.ok() {
-                offset = field_u64(&s.body, "offset");
-            }
-        }
-    }
-    finish_part(http, sid, &part, &f.rel)
-}
-
-/// Safe to repeat: if an earlier attempt succeeded and only its reply was lost, the part is gone
-/// (404), which means it is done.
-fn finish_part(http: &Http, sid: &str, part: &str, rel: &str) -> ClientResult<Sent> {
-    let mut failures = 0;
-    loop {
-        match http.post_json(
-            &format!("/api/uploads/{sid}/parts/{part}/finish"),
-            &json!({}),
-        ) {
-            Ok(r) if r.ok() => {
-                return Ok(Sent::Hash(r.body["file_hash"].as_str().map(str::to_owned)))
-            }
-            Ok(r) if r.status == 404 && failures > 0 => return Ok(Sent::Hash(None)),
-            Ok(r) if !retryable(r.status) => return Err(r.error().about(rel)),
-            _ => {}
-        }
-        failures += 1;
-        if failures > MAX_RETRIES {
-            return Err(ClientError::Unreachable(format!(
-                "{rel}: could not finish the upload"
-            )));
-        }
-        std::thread::sleep(backoff(failures));
-    }
 }
 
 #[cfg(test)]
@@ -938,14 +705,5 @@ mod tests {
         assert_eq!(human(1024), "1.0 KB");
         assert_eq!(human(5 * 1024 * 1024 + 512 * 1024), "5.5 MB");
         assert_eq!(human(3 * 1024 * 1024 * 1024), "3.0 GB");
-    }
-
-    #[test]
-    fn retries_back_off_but_never_wait_long() {
-        let waits: Vec<_> = (1..10).map(|n| backoff(n).as_millis()).collect();
-        assert!(waits.windows(2).all(|w| w[0] <= w[1]));
-        assert_eq!(*waits.last().unwrap(), 15_000);
-        assert!(retryable(500) && retryable(503) && retryable(429) && retryable(408));
-        assert!(!retryable(400) && !retryable(404) && !retryable(409) && !retryable(422));
     }
 }
