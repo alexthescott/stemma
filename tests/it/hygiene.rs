@@ -29,7 +29,7 @@ const COMMANDS: &[(&str, usize)] = &[
     ("preview/audio.rs", 2),
     ("preview/ffmpeg.rs", 2),
     ("server/nodes.rs", 1),
-    ("server/peer.rs", 1),
+    ("server/peer/sync_now.rs", 1),
     ("service/launchd.rs", 2),
     ("service/schtasks.rs", 2),
     ("service/systemd.rs", 2),
