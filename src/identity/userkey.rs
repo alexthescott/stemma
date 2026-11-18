@@ -6,7 +6,6 @@
 //! **attestation** over each user's public key, so peers can check a user key came from a node
 //! they paired with, without pairing with every user. A snapshot a user makes carries that
 //! user's detached signature, which proves *who* made it, not whether they may do anything.
-#![allow(dead_code)] // the server and CLI calls for these land in the next step
 
 use super::{snapshot_signing_string, verify, IdentityError, NodeKey};
 use crate::model::to_hex as hex;
@@ -71,7 +70,7 @@ impl UserKey {
         let aead = ChaCha20Poly1305::new(&derive(password, &salt)?);
         let ct = aead
             .encrypt(
-                Nonce::from_slice(&nonce),
+                &Nonce::from(nonce),
                 Payload {
                     msg: &self.key.to_bytes(),
                     aad: public.as_bytes(),
@@ -102,7 +101,7 @@ impl UserKey {
         let aead = ChaCha20Poly1305::new(&derive(password, &salt)?);
         let seed = aead
             .decrypt(
-                Nonce::from_slice(&nonce),
+                &Nonce::from(nonce),
                 Payload {
                     msg: &ct,
                     aad: public_hex.as_bytes(),
@@ -156,19 +155,6 @@ pub fn verify_attestation(
     )
 }
 
-/// Checks a user's detached signature on a snapshot id.
-pub fn verify_user_snapshot(
-    user_pubkey: &str,
-    snapshot_hex: &str,
-    sig: &str,
-) -> Result<(), IdentityError> {
-    verify(
-        user_pubkey,
-        snapshot_signing_string(snapshot_hex).as_bytes(),
-        sig,
-    )
-}
-
 fn random_bytes<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
     getrandom::fill(&mut b).expect("OS randomness unavailable");
@@ -192,6 +178,7 @@ fn unhex_vec(s: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::identity::verify_snapshot;
 
     #[test]
     fn seal_then_open_with_right_password() {
@@ -265,9 +252,9 @@ mod tests {
         let k = UserKey::generate();
         let id = "11".repeat(32);
         let sig = k.sign_snapshot(&id);
-        assert!(verify_user_snapshot(&k.public_hex(), &id, &sig).is_ok());
-        assert!(verify_user_snapshot(&k.public_hex(), &"22".repeat(32), &sig).is_err());
+        assert!(verify_snapshot(&k.public_hex(), &id, &sig).is_ok());
+        assert!(verify_snapshot(&k.public_hex(), &"22".repeat(32), &sig).is_err());
         let other = UserKey::generate().public_hex();
-        assert!(verify_user_snapshot(&other, &id, &sig).is_err());
+        assert!(verify_snapshot(&other, &id, &sig).is_err());
     }
 }
