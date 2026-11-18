@@ -281,7 +281,7 @@ export function fileDesktop(ctx: FileDesktopContext) {
       h('label', { class: 'picker' }, 'sort ',
         h('select', { 'aria-label': 'Sort by', onchange: (e) => setSort(e.target.value) },
           (['name', 'size', 'kind'] as SortKey[]).map((k) => h('option', { value: k, selected: k === desk.sort }, k)))),
-      h('span', { class: 'spacer' }), count);
+      h('span', { class: 'spacer' }));
     if (canEdit) {
       toolbarEl.append(
         h('button', { type: 'button', class: 'button small', onclick: () => newFolder() }, 'new folder'),
@@ -328,7 +328,7 @@ export function fileDesktop(ctx: FileDesktopContext) {
 
   toolbar();
   render();
-  el.append(crumbs, toolbarEl, flashEl, barBox, surface);
+  el.append(h('div', { class: 'desk-path' }, crumbs, count), toolbarEl, flashEl, barBox, surface);
   if (!canEdit && ctx.readOnlyWhy) el.append(h('p', { class: 'muted ro-note' }, ctx.readOnlyWhy));
 
   const guard = (e: BeforeUnloadEvent) => {

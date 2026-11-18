@@ -42,6 +42,18 @@ export async function desktop(ctx) {
     await page.eval('document.querySelector(".desktop .item[data-path=\\"notes.txt\\"]").dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }))');
     await clickItem('notes.txt'); await sleep(50);
     check(JSON.stringify(await selected()) === JSON.stringify(['notes.txt']), 'clicking an item selects just it');
+    // Selecting must not move the list: the count's text changes, the toolbar's height must not.
+    const surfaceTop = () => page.eval("document.querySelector('.desktop .surface').getBoundingClientRect().top");
+    for (const [w, h] of [[700, 1000], [1280, 800]]) {
+      await page.size(w, h);
+      await sleep(150);
+      await page.eval("document.querySelector('.desktop .surface').focus()");
+      await key('Escape'); await sleep(50);
+      const before = await surfaceTop();
+      await clickItem('notes.txt'); await sleep(50);
+      check(await surfaceTop() === before, `selecting an item does not move the list (${w}x${h})`);
+    }
+    await page.size(1280, 800);
 
     // Rename in place (F2): a clash is refused, a free name is staged and shows as moved.
     await key('F2'); await sleep(100);

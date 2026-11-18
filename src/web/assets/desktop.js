@@ -267,7 +267,7 @@ export function fileDesktop(ctx) {
     const toolbarEl = h('div', { class: 'desk-toolbar' });
     function toolbar() {
         clear(toolbarEl);
-        toolbarEl.append(h('div', { class: 'view-toggle', role: 'group', 'aria-label': 'Layout' }, seg('icons', 'icons', 'view', () => desk.view, setView), seg('list', 'list', 'view', () => desk.view, setView)), h('label', { class: 'picker' }, 'sort ', h('select', { 'aria-label': 'Sort by', onchange: (e) => setSort(e.target.value) }, ['name', 'size', 'kind'].map((k) => h('option', { value: k, selected: k === desk.sort }, k)))), h('span', { class: 'spacer' }), count);
+        toolbarEl.append(h('div', { class: 'view-toggle', role: 'group', 'aria-label': 'Layout' }, seg('icons', 'icons', 'view', () => desk.view, setView), seg('list', 'list', 'view', () => desk.view, setView)), h('label', { class: 'picker' }, 'sort ', h('select', { 'aria-label': 'Sort by', onchange: (e) => setSort(e.target.value) }, ['name', 'size', 'kind'].map((k) => h('option', { value: k, selected: k === desk.sort }, k)))), h('span', { class: 'spacer' }));
         if (canEdit) {
             toolbarEl.append(h('button', { type: 'button', class: 'button small', onclick: () => newFolder() }, 'new folder'), h('button', { type: 'button', class: 'button small', onclick: () => newTextFile() }, 'new text file'), ctx.upload && h('button', { type: 'button', class: 'button small', onclick: () => ctx.upload(ctx.dir) }, 'upload here'));
         }
@@ -305,7 +305,7 @@ export function fileDesktop(ctx) {
     });
     toolbar();
     render();
-    el.append(crumbs, toolbarEl, flashEl, barBox, surface);
+    el.append(h('div', { class: 'desk-path' }, crumbs, count), toolbarEl, flashEl, barBox, surface);
     if (!canEdit && ctx.readOnlyWhy)
         el.append(h('p', { class: 'muted ro-note' }, ctx.readOnlyWhy));
     const guard = (e) => {

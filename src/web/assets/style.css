@@ -658,7 +658,11 @@ body.sheet-open { overflow: hidden; }
 .desk-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0 0 .75rem; }
 .desk-toolbar .view-toggle { padding: 0; }
 .desk-toolbar select { min-height: 36px; padding: 0 .4rem; }
-.desk-toolbar .count { white-space: nowrap; }
+/* The count sits beside the breadcrumbs, not in the wrapping toolbar: its text changes with the
+   selection, and in the toolbar that made buttons wrap and the list jump. */
+.desk-path { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; margin-bottom: .75rem; }
+.desk-path .crumbs { margin-bottom: 0; min-width: 0; flex: 1; }
+.desk-path .count { white-space: nowrap; flex: none; }
 .crumbs a.drop-target, .item.drop-target { outline: 2px dashed var(--sig); outline-offset: 1px; background: var(--soft); }
 .surface { position: relative; min-height: 220px; padding: 10px; border: 1px dashed var(--rule); outline: none; user-select: none; -webkit-user-select: none; }
 .surface:focus-visible { outline: 2px solid var(--sig); outline-offset: 3px; }
