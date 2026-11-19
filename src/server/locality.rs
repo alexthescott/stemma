@@ -135,6 +135,10 @@ pub struct Instance {
     pub store: bool,
     /// This computer's linked folders can be managed from this page.
     pub local_folders: bool,
+    /// The node's public key, when this server is a node. A computer that knows a node by
+    /// several addresses checks it before sending its token to one of the others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
 }
 
 #[cfg(test)]

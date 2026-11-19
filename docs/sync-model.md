@@ -116,9 +116,24 @@ interrupted apply is finished by planning again from the folder as it is. After 
 node's head, so what still differs is exactly what was kept of the folder's own work, ready to push as a normal fast-forward.
 A node host's own folders follow the same rules, through the same screens.
 
+#### One node, several addresses
+
+A node can be reached at several addresses (a tailnet name, a public name, a LAN address), and sign-ins are kept per
+address. So that two of them are never two nodes, `/api/token-login` and `GET /api/node` name the node's key and the
+addresses other computers can use (never its own loopback). The client keeps both with the sign-in (`credentials.toml`,
+`node` and `addresses`) and:
+
+- signing in to a node already known at another address keeps one sign-in, at the new address: the old token is revoked,
+  the old address is kept as another way to the node, and links that named it follow (`src/client/nodes.rs`);
+- when the signed-in address does not answer, the node's other addresses are tried, each asked `GET /api/instance` which
+  node it is, and the token goes only to one that names the same key; the choice is reused for a minute;
+- a sign-in made before nodes said who they are learns the key the next time the node is reached;
+- the node order (`node-order.toml`) only offers addresses that are signed in.
+
 #### Which page am I? (`GET /api/instance`)
 
-The page asks once at start and gets `{ kind, store, local_folders }`:
+The page asks once at start and gets `{ kind, store, local_folders }`, plus `node` (the node's public key) when the
+server is a node:
 
 | kind | served by | browser | folder sync |
 |---|---|---|---|

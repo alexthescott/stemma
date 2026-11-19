@@ -2,8 +2,8 @@
 //! that this computer is not following, and how this computer is set up. Read-only; this is
 //! what the web UI shows and what the hourly check refreshes.
 
+use super::creds::Entry;
 use super::flow;
-use super::http::Http;
 use super::links::{self, Link, Links};
 use super::{creds, device, parse_server_url, scope};
 use serde_json::{json, Value};
@@ -62,11 +62,11 @@ pub fn suggest_dir(home: &Path, project: &str) -> PathBuf {
 }
 
 /// Projects the node shares that no folder here follows. `Err` carries why the node could not be asked.
-fn not_following(server: &str, token: &str, links: &Links) -> Result<Vec<Value>, String> {
+fn not_following(server: &str, entry: &Entry, links: &Links) -> Result<Vec<Value>, String> {
     let home = crate::platform::home_dir();
     let url = parse_server_url(server).map_err(|e| e.to_string())?;
-    let reply = Http::new(&url, Some(token.to_owned()))
-        .get("/api/projects")
+    let reply = super::nodes::http_for(server, entry)
+        .and_then(|h| h.get("/api/projects"))
         .map_err(|e| e.to_string())?;
     if !reply.ok() {
         return Err(reply.error_message());
@@ -111,7 +111,7 @@ pub fn build(cfg: &Path, now: u64) -> Value {
             "scope": scope::load(cfg, server),
             "error": Value::Null,
         });
-        match not_following(server, &entry.token, &all) {
+        match not_following(server, entry, &all) {
             Ok(list) => shared.extend(list),
             Err(e) => remote["error"] = json!(e),
         }

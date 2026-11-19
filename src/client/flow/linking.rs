@@ -1,5 +1,6 @@
 //! Linking, following and moving folders.
 
+use super::super::creds;
 use super::super::down::{self, ApplyOptions, Entry, HttpSource, TRASH_DIR};
 use super::super::error::{ClientError, ClientResult};
 use super::super::http::enc;
@@ -155,6 +156,7 @@ pub fn compare_new(
     dir: &Path,
     line: &str,
 ) -> ClientResult<NewComparison> {
+    let server = &super::super::nodes::signed_in_as(&creds::load(cfg)?, server);
     let server_url = super::super::parse_server_url(server)?;
     let link = Link {
         dir: dir.to_string_lossy().into_owned(),
@@ -259,6 +261,7 @@ pub fn follow(
     progress: Option<std::sync::Arc<Progress>>,
 ) -> ClientResult<Link> {
     use super::super::links;
+    let server = &super::super::nodes::signed_in_as(&creds::load(cfg)?, server);
     let server_url = super::super::parse_server_url(server)?;
     let folder = if dir.exists() {
         crate::platform::canonicalize(dir)

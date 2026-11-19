@@ -3,7 +3,6 @@
 use super::error::{ApiError, ApiResult};
 use super::session::{self, ClientIp, Session};
 use super::{auth, issue_session, AppState};
-use crate::net::reach;
 use crate::repo::Role;
 use crate::server::error::blocking;
 use axum::extract::{Path, State};
@@ -74,14 +73,7 @@ pub async fn list_users(
 /// Where an invite link can point, widest reach first: the page offers the first and lists the
 /// rest. Read when the invite is made, so it follows the address `stemma serve` is bound to now.
 fn invite_addresses(state: &AppState) -> Vec<Value> {
-    let bind = crate::repo::DataDir::serving_addr(&state.0.data_root).or_else(|| {
-        let port = state.0.opts.passkey_localhost_port.unwrap_or(8080);
-        Some(std::net::SocketAddr::from(([127, 0, 0, 1], port)))
-    });
-    let lan = bind
-        .filter(|b| b.ip().is_unspecified())
-        .and_then(|_| reach::lan_ip());
-    reach::addresses(&state.0.public_urls, bind, lan)
+    super::node_info::addresses(state)
         .into_iter()
         .map(|a| json!({ "url": a.url, "reach": a.reach.as_str() }))
         .collect()

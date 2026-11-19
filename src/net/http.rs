@@ -275,6 +275,29 @@ impl Http {
     }
 }
 
+/// How long a quick look at whether an address answers may take.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Asks `server` which node it is, quickly and without a token. `None` when it does not answer;
+/// `Some(None)` when it answers but names no node (an older node, or not a node at all).
+pub fn probe_node(server: &ServerUrl) -> Option<Option<String>> {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    let agent = AGENT.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(PROBE_TIMEOUT))
+            .user_agent(format!("stemma/{}", env!("CARGO_PKG_VERSION")))
+            .build()
+            .into()
+    });
+    let mut resp = agent
+        .get(format!("{}/api/instance", server.base))
+        .call()
+        .ok()?;
+    let body = resp.body_mut().read_json::<Value>().unwrap_or(Value::Null);
+    Some(body.get("node").and_then(Value::as_str).map(str::to_owned))
+}
+
 fn with_signature<B>(req: ureq::RequestBuilder<B>, h: &SignedHeaders) -> ureq::RequestBuilder<B> {
     req.header(HDR_NODE, &h.node)
         .header(HDR_TS, h.ts.to_string())

@@ -15,6 +15,7 @@ mod filemeta;
 mod files;
 pub mod local;
 mod locality;
+mod node_info;
 pub mod node_proxy;
 mod nodes;
 pub(crate) mod peer;

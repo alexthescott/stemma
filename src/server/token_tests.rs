@@ -90,6 +90,29 @@ async fn minting_returns_a_secret_once_and_stores_only_its_hash() {
     assert_ne!(token_for(&e.app, USER, PASSWORD).await, token);
 }
 
+/// A device learns which node it signed in to, so two addresses of one node are one node to it.
+/// This computer's own loopback address is never offered: on the device it means something else.
+#[tokio::test]
+async fn token_login_names_the_node_and_where_else_it_answers() {
+    let e = env();
+    let j = mint(&e.app, USER, PASSWORD, "pc").await.json();
+    let node = j["node"].as_str().unwrap();
+    assert_eq!(node.len(), 64, "{node}");
+    let addresses = j["addresses"].as_array().unwrap();
+    assert!(addresses
+        .iter()
+        .all(|a| !a.as_str().unwrap().contains("localhost")));
+
+    // The same answer, later, for a device that signed in before nodes said who they are.
+    let token = j["token"].as_str().unwrap();
+    let again = with_token(&e.app, Method::GET, "/api/node", token, None).await;
+    assert_eq!(again.status, StatusCode::OK);
+    assert_eq!(again.json()["node"], node);
+    // And the key is public, so a device can check an address before sending its token there.
+    let inst = send(&e.app, Method::GET, "/api/instance", Req::default()).await;
+    assert_eq!(inst.json()["node"], node);
+}
+
 #[tokio::test]
 async fn token_login_is_as_strict_as_the_browser_login() {
     let e = env();

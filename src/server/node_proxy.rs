@@ -48,12 +48,18 @@ struct OrderFile {
 }
 
 /// The preferred order of nodes, as the person set it. Servers not listed follow, in sign-in order.
+/// Addresses no longer signed in to (signed out, or folded into another address of the same node)
+/// are left out, so an old address never comes back as a choice.
 pub fn load_order(cfg: &Path) -> Vec<String> {
+    let signed_in = creds::load(cfg).unwrap_or_default();
     std::fs::read_to_string(cfg.join(ORDER_FILE))
         .ok()
         .and_then(|s| toml::from_str::<OrderFile>(&s).ok())
         .map(|f| f.order)
         .unwrap_or_default()
+        .into_iter()
+        .filter(|s| signed_in.servers.contains_key(s))
+        .collect()
 }
 
 pub fn save_order(cfg: &Path, order: &[String]) -> std::io::Result<()> {
@@ -112,6 +118,11 @@ fn answers(server: &str) -> bool {
     )
 }
 
+/// The signed-in address doesn't answer, but another address of the same node does.
+fn answers_elsewhere(server: &str, e: &Entry) -> bool {
+    crate::client::nodes::reachable(server, e).is_ok_and(|u| u.base != server)
+}
+
 /// Which node to use right now. The answer is remembered for [`PROBE_TTL`]; once it is older, the
 /// answer already known is still used and a fresh round runs on a background thread, so no request
 /// waits on a probe after the first.
@@ -135,7 +146,10 @@ fn probe(all: &[(String, Entry)]) -> Probe {
     Probe {
         at: Instant::now(),
         asked: all.iter().map(|(s, _)| s.clone()).collect(),
-        found: all.iter().find(|(s, _)| answers(s)).map(|(s, _)| s.clone()),
+        found: all
+            .iter()
+            .find(|(s, e)| answers(s) || answers_elsewhere(s, e))
+            .map(|(s, _)| s.clone()),
     }
 }
 
@@ -215,7 +229,7 @@ impl Nodes {
         let reachable: Vec<bool> = std::thread::scope(|scope| {
             let probes: Vec<_> = all
                 .iter()
-                .map(|(s, _)| scope.spawn(move || answers(s)))
+                .map(|(s, e)| scope.spawn(move || answers(s) || answers_elsewhere(s, e)))
                 .collect();
             probes
                 .into_iter()
@@ -344,7 +358,11 @@ struct Head {
 
 /// One request to a node, as the browser made it.
 struct Upstream {
+    /// The signed-in address: what kept answers are filed under.
     server: String,
+    /// Where the call goes: the signed-in address, or another address of the same node when
+    /// that one doesn't answer (see [`crate::client::nodes::reachable`]).
+    via: String,
     token: String,
     method: Method,
     path_and_query: String,
@@ -512,7 +530,7 @@ fn call_node(up: Upstream, body_rx: mpsc::Receiver<std::io::Result<Bytes>>, answ
         chunks: chunk_tx,
         cache: plan,
     } = answer;
-    let url = format!("{}{}", up.server, up.path_and_query);
+    let url = format!("{}{}", up.via, up.path_and_query);
     // With a validated address the question to the node is about our copy, not the browser's:
     // with no copy the node must send a body we can keep, even if the browser has one.
     let validated = plan.as_ref().filter(|p| p.class == Class::Validated);
@@ -625,8 +643,12 @@ async fn forward(State(nodes): State<Arc<Nodes>>, req: Request) -> Response {
     let server_for_call = server.clone();
     let headers = parts.headers.clone();
     tokio::task::spawn_blocking(move || {
+        let via = crate::client::nodes::reachable(&server_for_call, &entry)
+            .map(|u| u.base)
+            .unwrap_or_else(|_| server_for_call.clone());
         call_node(
             Upstream {
+                via,
                 server: server_for_call,
                 token,
                 method,
@@ -721,8 +743,32 @@ mod tests {
             "https://b.example".to_owned(),
             "https://a.example".to_owned(),
         ];
+        let mut signed_in = creds::Credentials::default();
+        sign_in(d.path(), &mut signed_in, "https://a.example");
+        sign_in(d.path(), &mut signed_in, "https://b.example");
         save_order(d.path(), &order).unwrap();
         assert_eq!(load_order(d.path()), order);
+    }
+
+    /// An address left in the order after signing out of it (or after it was folded into another
+    /// address of the same node) is not offered again.
+    #[test]
+    fn an_address_no_longer_signed_in_drops_out_of_the_order() {
+        let d = tempfile::tempdir().unwrap();
+        let mut signed_in = creds::Credentials::default();
+        sign_in(d.path(), &mut signed_in, "https://node.example");
+        save_order(
+            d.path(),
+            &[
+                "https://node.example".to_owned(),
+                "https://mini.tail0.ts.net".to_owned(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            load_order(d.path()),
+            vec!["https://node.example".to_owned()]
+        );
     }
 
     /// A node answering 500 to everything, and how many connections it has had.
@@ -753,6 +799,7 @@ mod tests {
                 token: "t".into(),
                 device: "d".into(),
                 expires_at: u64::MAX,
+                ..Default::default()
             },
         );
         creds::save(cfg, creds_so_far).unwrap();
@@ -822,6 +869,7 @@ mod tests {
                 token: "t".into(),
                 device: "d".into(),
                 expires_at: u64::MAX,
+                ..Default::default()
             },
         );
         creds::save(cfg, &c).unwrap();
@@ -932,6 +980,7 @@ mod stale_probe_tests {
                 token: "t".into(),
                 device: "d".into(),
                 expires_at: u64::MAX,
+                ..Default::default()
             },
         );
         creds::save(cfg.path(), &signed_in).unwrap();

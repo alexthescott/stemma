@@ -6,7 +6,7 @@
 use super::down::Entry;
 use super::error::{ClientError, ClientResult};
 use super::links::{link_id, Link, Links};
-use super::{creds, host, http::enc, http::Http, scan};
+use super::{creds, http::enc, scan};
 use crate::ingest::IgnoreRules;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -306,9 +306,7 @@ fn compare_with_server(link: &Link, last: &str, cfg: &Path) -> ClientResult<Remo
     let entry = creds.servers.get(&link.server).ok_or_else(|| {
         ClientError::SignIn(format!("not signed in; run: stemma login {}", link.server))
     })?;
-    let server = host::parse_server_url(&link.server)?;
-    host::check_transport(&server, false)?;
-    let http = Http::new(&server, Some(entry.token.clone()));
+    let http = super::nodes::http_for(&link.server, entry)?;
     let detail = http.get(&format!("/api/projects/{}", enc(&link.project)))?;
     match detail.status {
         401 => {
@@ -718,6 +716,7 @@ mod tests {
                 token: "t".into(),
                 device: "d".into(),
                 expires_at: u64::MAX,
+                ..Default::default()
             },
         );
         creds::save(cfg.path(), &creds).unwrap();

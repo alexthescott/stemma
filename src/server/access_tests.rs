@@ -801,7 +801,7 @@ async fn the_hosts_folders_are_closed_to_its_admin_from_another_computer() {
         let i = send(&app, Method::GET, "/api/instance", req(None)).await;
         assert_eq!(i.status, OK, "{who}");
         assert_eq!(
-            i.json(),
+            without_node(i.json()),
             json!({"kind": "remote", "store": true, "local_folders": false}),
             "{who}"
         );
@@ -817,7 +817,7 @@ async fn the_hosts_folders_are_closed_to_its_admin_from_another_computer() {
     )
     .await;
     assert_eq!(
-        here.json(),
+        without_node(here.json()),
         json!({"kind": "host", "store": true, "local_folders": true})
     );
     assert_eq!(here.header("cache-control"), "no-store");
@@ -829,7 +829,7 @@ async fn a_node_without_local_routes_offers_no_folders() {
     let w = world().await;
     let i = send(&w.e.app, Method::GET, "/api/instance", Req::default()).await;
     assert_eq!(
-        i.json(),
+        without_node(i.json()),
         json!({"kind": "host", "store": true, "local_folders": false})
     );
 }
@@ -1553,4 +1553,15 @@ async fn removing_a_path_needs_editor_access_and_keeps_old_versions() {
         .unwrap()
         .iter()
         .any(|e| e["path"].as_str().unwrap().starts_with("dir/")));
+}
+
+/// `/api/instance` without the node's key, after checking a node names one (it changes per node).
+fn without_node(mut v: Value) -> Value {
+    let key = v.as_object_mut().and_then(|o| o.remove("node"));
+    let key = key.as_ref().and_then(Value::as_str).unwrap_or_default();
+    assert!(
+        key.len() == 64 && key.chars().all(|c| c.is_ascii_hexdigit()),
+        "a node names its key: {key:?}"
+    );
+    v
 }

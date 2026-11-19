@@ -16,7 +16,6 @@
 use super::creds;
 use super::down::Entry;
 use super::error::{ClientError, ClientResult};
-use super::host::{check_transport, parse_server_url};
 use super::http::{enc, Http};
 use super::links::{link_id, Link};
 use super::lock::lock_link;
@@ -94,9 +93,7 @@ pub(super) fn connect(link: &Link, cfg: &Path) -> ClientResult<(Http, Value, Str
             link.server, link.server
         ))
     })?;
-    let server = parse_server_url(&link.server)?;
-    check_transport(&server, false)?;
-    let http = Http::new(&server, Some(entry.token.clone()));
+    let http = super::nodes::http_for(&link.server, entry)?;
     let project_url = format!("/api/projects/{}", enc(&link.project));
 
     // The project must exist and be visible to us.
@@ -119,6 +116,9 @@ pub(super) fn connect(link: &Link, cfg: &Path) -> ClientResult<(Http, Value, Str
         }
         _ if !detail.ok() => return Err(detail.error()),
         _ => {}
+    }
+    if entry.node.is_none() {
+        super::nodes::fill_in(cfg, &link.server, &http);
     }
     Ok((http, detail.body, entry.device.clone()))
 }
