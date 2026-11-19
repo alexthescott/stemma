@@ -22,7 +22,7 @@ pub(super) fn addresses(state: &AppState) -> Vec<reach::Address> {
     let lan = bind
         .filter(|b| b.ip().is_unspecified())
         .and_then(|_| reach::lan_ip());
-    reach::addresses(&state.0.public_urls, bind, lan)
+    reach::addresses(&state.public_urls(), bind, lan)
 }
 
 /// The addresses another computer could use: everything but this computer's own loopback, which
@@ -42,6 +42,42 @@ pub(super) fn describe(state: &AppState) -> Value {
         "node_name": state.node_name(),
         "addresses": advertised(state),
     })
+}
+
+/// Tells every paired node with an address on record where this node answers now, on its own
+/// thread. Quiet about peers that don't answer; they hear it at the next start or change.
+pub(super) fn announce_to_peers(state: &AppState) {
+    let addresses = advertised(state);
+    if addresses.is_empty() {
+        return;
+    }
+    let st = state.clone();
+    tokio::spawn(async move {
+        let peers = match st.with_read(|r| r.list_peers()).await {
+            Ok(p) => p,
+            Err(e) => {
+                log_warn!("peer", "cannot list peers to tell them our address: {e:?}");
+                return;
+            }
+        };
+        let _ = tokio::task::spawn_blocking(move || {
+            for p in peers {
+                let Some(url) = p.url.as_deref() else {
+                    continue;
+                };
+                match crate::peer::announce::announce(st.node(), url, &p.pubkey, &addresses) {
+                    Ok(()) => log_info!(
+                        "peer",
+                        "told {} we answer at {}",
+                        p.name,
+                        addresses.join(", ")
+                    ),
+                    Err(e) => log_debug!("peer", "could not tell {} our address: {e}", p.name),
+                }
+            }
+        })
+        .await;
+    });
 }
 
 /// `GET /api/node`: for a signed-in computer to learn (again) which node this is and where else

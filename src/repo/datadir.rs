@@ -241,6 +241,65 @@ impl DataDir {
         })
     }
 
+    /// Adds a public address (`https://host`, no path) to `public_urls` unless it is there already.
+    /// Takes effect at the next start of `stemma serve`.
+    pub fn add_public_url(&mut self, url: &str) -> Result<bool, DataDirError> {
+        let url = url.trim().trim_end_matches('/').to_owned();
+        let host = url.strip_prefix("https://").unwrap_or("");
+        if host.is_empty()
+            || !host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".-:".contains(&b))
+        {
+            return Err(DataDirError::BadConfig(format!(
+                "{url:?} must be https:// and a host name, with no path"
+            )));
+        }
+        if self
+            .config
+            .public_urls
+            .iter()
+            .any(|u| u.trim_end_matches('/').eq_ignore_ascii_case(&url))
+        {
+            return Ok(false);
+        }
+        self.update_config(|c| c.public_urls.push(url))?;
+        Ok(true)
+    }
+
+    /// Removes a public address from `public_urls`.
+    pub fn remove_public_url(&mut self, url: &str) -> Result<bool, DataDirError> {
+        let url = url.trim().trim_end_matches('/');
+        let before = self.config.public_urls.len();
+        let kept: Vec<String> = self
+            .config
+            .public_urls
+            .iter()
+            .filter(|u| !u.trim_end_matches('/').eq_ignore_ascii_case(url))
+            .cloned()
+            .collect();
+        if kept.len() == before {
+            return Ok(false);
+        }
+        self.update_config(|c| c.public_urls = kept)?;
+        Ok(true)
+    }
+
+    /// Sets the header the proxy in front writes each visitor's address into (`None` clears it).
+    pub fn set_client_ip_header(&mut self, header: Option<String>) -> Result<(), DataDirError> {
+        let header = header
+            .map(|h| h.trim().to_ascii_lowercase())
+            .filter(|h| !h.is_empty());
+        if let Some(h) = &header {
+            if !h.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+                return Err(DataDirError::BadConfig(format!(
+                    "{h:?} is not a header name"
+                )));
+            }
+        }
+        self.update_config(|c| c.client_ip_header = header)
+    }
+
     /// Rewrites `config.toml` through a temporary file so a yanked drive never leaves a
     /// half-written config.
     fn update_config(&mut self, change: impl FnOnce(&mut StoreConfig)) -> Result<(), DataDirError> {

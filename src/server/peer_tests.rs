@@ -1111,3 +1111,64 @@ async fn nobody_can_make_this_node_read_a_body_before_proving_who_they_are() {
         StatusCode::FORBIDDEN
     );
 }
+
+/// The node that joined without giving its address (the Windows PC joining the Mac Mini) tells
+/// it later, so the Mac Mini can start a transfer too. Loopback never replaces a real address.
+#[tokio::test]
+async fn a_paired_node_tells_us_where_it_can_be_reached() {
+    let w = world();
+    let bob = paired(&w).await;
+    let url_of_bob = || {
+        Repo::open(&w.env.dd)
+            .unwrap()
+            .peer_by_name("bob")
+            .unwrap()
+            .url
+    };
+    assert_eq!(url_of_bob(), None, "joined without an address");
+
+    async fn say(w: &World, bob: &NodeKey, addresses: Value) -> Reply {
+        call(
+            &w.env,
+            bob,
+            "POST",
+            "/api/peer/addresses",
+            Some(json!({ "addresses": addresses })),
+        )
+        .await
+    }
+    let r = say(
+        &w,
+        &bob,
+        json!(["http://localhost:8080", "https://scotty.tail1234.ts.net"]),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+    assert_eq!(
+        url_of_bob().as_deref(),
+        Some("https://scotty.tail1234.ts.net")
+    );
+
+    // Only loopback: nothing changes.
+    say(&w, &bob, json!(["http://127.0.0.1:9000"])).await;
+    assert_eq!(
+        url_of_bob().as_deref(),
+        Some("https://scotty.tail1234.ts.net")
+    );
+
+    // A stranger can't move anyone's address.
+    let eve = NodeKey::generate();
+    let r = call(
+        &w.env,
+        &eve,
+        "POST",
+        "/api/peer/addresses",
+        Some(json!({ "addresses": ["https://evil.example.com"] })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        url_of_bob().as_deref(),
+        Some("https://scotty.tail1234.ts.net")
+    );
+}

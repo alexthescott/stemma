@@ -646,6 +646,7 @@ fn serve_command(root: &Path, args: ServeArgs) -> CliResult {
             passkey_localhost_port: None,
             prebuild_previews: !args.no_prebuild,
             local_sync_config: crate::client::creds::config_dir().ok(),
+            user_config: super::user_config_path(),
         },
     ))
 }

@@ -31,6 +31,9 @@ pub struct ServeOptions {
     /// The client config directory of the person hosting this node, for the local sync routes
     /// (`/api/local/*`). `None` leaves those routes out.
     pub local_sync_config: Option<std::path::PathBuf>,
+    /// The user config file (`config.toml` beside the client config) where this computer's role
+    /// and reach are remembered. `None`: reach can't be changed from the page.
+    pub user_config: Option<std::path::PathBuf>,
 }
 
 #[derive(Clone)]
@@ -66,7 +69,7 @@ pub(super) struct Inner {
     pub(super) node_name: String,
     pub(super) data_root: std::path::PathBuf,
     /// The configured public addresses, for links handed to other people (invites).
-    pub(super) public_urls: Vec<String>,
+    pub(super) public_urls: std::sync::RwLock<Vec<String>>,
     /// Background "sync now" runs by project name (see `peer_sync`).
     pub(super) peer_sync: Mutex<std::collections::HashMap<String, peer::SyncRun>>,
     /// Chunk ids of the few snapshots peers are currently pulling (see `peer::object`).
@@ -85,7 +88,7 @@ pub(super) struct Inner {
     /// Browser sessions (by their CSRF value) that confirmed with a localhost passkey, and when.
     pub(super) confirmed: Mutex<std::collections::HashMap<String, std::time::Instant>>,
     /// Which addresses this node answers at (see `exposure`).
-    pub(super) exposure: super::exposure::Exposure,
+    pub(super) exposure: std::sync::RwLock<Arc<super::exposure::Exposure>>,
 }
 
 /// How long a passkey confirmation lets an admin change this computer's settings.
@@ -236,7 +239,7 @@ impl AppState {
                 .map_err(|e| RepoError::Invalid(e.to_string()))?,
             node_name: crate::client::default_device_name(),
             data_root: dd.root().to_owned(),
-            public_urls: dd.config.public_urls.clone(),
+            public_urls: std::sync::RwLock::new(dd.config.public_urls.clone()),
             peer_sync: Mutex::new(std::collections::HashMap::new()),
             peer_chunks: Mutex::new(BoundedCache::new(super::peer::PEER_CHUNKS_CACHED)),
             push_received: peer::ReceivedSets::default(),
@@ -245,12 +248,39 @@ impl AppState {
             ceremonies: Mutex::new(webauthn::Ceremonies::default()),
             local_webauthn: Arc::new(local_webauthn),
             confirmed: Mutex::default(),
-            exposure,
+            exposure: std::sync::RwLock::new(Arc::new(exposure)),
         })))
     }
 
-    pub(super) fn exposure(&self) -> &super::exposure::Exposure {
-        &self.0.exposure
+    pub(super) fn exposure(&self) -> Arc<super::exposure::Exposure> {
+        Arc::clone(&self.0.exposure.read().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// The configured public addresses, as they are now.
+    pub(super) fn public_urls(&self) -> Vec<String> {
+        self.0
+            .public_urls
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Reads the store's public addresses and proxy header again, after they were changed from
+    /// the page, so they apply without restarting the server.
+    pub(super) fn reload_exposure(&self) -> Result<(), String> {
+        let dd = crate::repo::DataDir::open(&self.0.data_root).map_err(|e| e.to_string())?;
+        let exposure = super::exposure::Exposure::from_config(
+            &dd.config.public_urls,
+            &dd.config.passkey_origins,
+            dd.config.client_ip_header.as_deref(),
+        )?;
+        *self
+            .0
+            .public_urls
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = dd.config.public_urls.clone();
+        *self.0.exposure.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(exposure);
+        Ok(())
     }
 
     /// Records that this browser session just confirmed with a localhost passkey.

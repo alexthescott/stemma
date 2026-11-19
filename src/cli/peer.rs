@@ -141,7 +141,9 @@ pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliR
     match command {
         PeerCommand::Invite { address } => {
             let key = node_key(dd)?;
-            let address = address.or_else(|| dd.config.passkey_origins.first().cloned());
+            let address = address
+                .or_else(|| dd.config.public_urls.first().cloned())
+                .or_else(|| dd.config.passkey_origins.first().cloned());
             let code = repo.create_peer_invite()?;
             println!("Pairing code: {code}");
             println!(
@@ -168,6 +170,8 @@ pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliR
         } => {
             let key = node_key(dd)?;
             let me = as_name.unwrap_or_else(crate::client::default_device_name);
+            // The other node can only start a transfer if it knows where we are.
+            let my_url = my_url.or_else(|| dd.config.public_urls.first().cloned());
             let joined =
                 crate::peer::pairing::join(&key, &url, &code, &me, my_url.as_deref(), insecure)?;
             let local = name.as_deref().unwrap_or(&joined.name).to_owned();

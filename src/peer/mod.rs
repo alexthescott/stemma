@@ -6,6 +6,7 @@
 //! can't be altered, redirected to another path, or replayed later. Pairing (exchanging keys) is
 //! done once with a one-time code; see `docs/sync.md`.
 
+pub mod announce;
 pub mod pairing;
 pub mod pull;
 pub mod push;

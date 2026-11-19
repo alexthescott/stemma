@@ -13,7 +13,22 @@ pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> Cli
     // These never read the sign-in folder.
     match command {
         Command::Service { command } => return service_command(command, data_dir),
-        Command::Install { no_load, print } => return super::install_cmds::install(no_load, print),
+        Command::Install {
+            no_load,
+            print,
+            role,
+            reach,
+            port,
+            public_url,
+        } => {
+            let choice = super::install_cmds::Choice {
+                role,
+                reach,
+                port,
+                public_url,
+            };
+            return super::install_cmds::install(no_load, print, choice);
+        }
         Command::Uninstall => return super::install_cmds::uninstall(),
         Command::Open => return super::install_cmds::open(),
         Command::Tray {

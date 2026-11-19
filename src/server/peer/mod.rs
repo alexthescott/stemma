@@ -64,6 +64,7 @@ pub struct PeerIdentity(pub Peer);
 pub fn routes(state: AppState) -> Router<AppState> {
     let known = Router::new()
         .route("/api/peer/hello", get(hello))
+        .route("/api/peer/addresses", post(addresses))
         .route("/api/peer/projects/{uid}/refs", get(refs))
         .route("/api/peer/projects/{uid}/since", post(since))
         .route("/api/peer/projects/{uid}/signatures", post(signatures))
@@ -290,6 +291,33 @@ async fn hello(
         // Projects this node accepts pushes to from the caller (they land as `line@you`).
         "push": listing(push),
     })))
+}
+
+#[derive(Deserialize)]
+struct AddressesBody {
+    addresses: Vec<String>,
+}
+
+/// `POST /api/peer/addresses`: a paired node says where it can be reached now. Its address on
+/// record changes only when the one we have is no longer among them; loopback is never taken.
+async fn addresses(
+    State(state): State<AppState>,
+    Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
+    Json(body): Json<AddressesBody>,
+) -> ApiResult<Json<Value>> {
+    let keep = crate::peer::announce::address_to_keep(peer.url.as_deref(), &body.addresses);
+    let url = match keep {
+        Some(new) => {
+            let (name, new2) = (peer.name.clone(), new.clone());
+            state
+                .with_repo(move |r| r.set_peer_url(&name, Some(&new2)))
+                .await?;
+            log_info!("peer", "{} is now reached at {new}", peer.name);
+            Some(new)
+        }
+        None => peer.url.clone(),
+    };
+    Ok(Json(json!({ "url": url })))
 }
 
 /// The project, if this peer may read it. A project that exists but isn't shared looks exactly
