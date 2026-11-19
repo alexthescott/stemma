@@ -90,6 +90,9 @@ export function fileDesktop(ctx) {
     // ---- the shown list ----
     const listing = () => buildListing(desk.staged, ctx.dir, baseDirs, desk.sort);
     const STATE_MARK = { new: ['+', 'New, not saved yet'], edited: ['~', 'Edited, not saved yet'], moved: ['→', 'Moved or renamed, not saved yet'] };
+    // Rows whose staged state changed since the last paint flash once (the first paint never does).
+    const lastState = new Map();
+    let painted = false;
     function itemEl(it) {
         const thumb = h('span', { class: 'thumb', 'aria-hidden': 'true' }, icon(it.isDir ? 'dir' : it.kind));
         if (!it.isDir && it.kind === 'image' && it.origin && !it.content)
@@ -103,7 +106,7 @@ export function fileDesktop(ctx) {
         const more = h('button', { type: 'button', class: 'more', tabindex: '-1', 'aria-label': `Actions for ${it.name}`, title: 'Actions' }, '⋯');
         const sizeText = it.isDir ? (desk.view === 'list' ? `${plural(it.count, 'file')} · ${fmtBytes(it.size)}` : plural(it.count, 'file')) : fmtBytes(it.size);
         const node = h('div', {
-            class: `item ${it.isDir ? 'dir' : 'file'}${it.state ? ` is-${it.state}` : ''}${ctx.viewed === it.path ? ' viewing' : ''}`,
+            class: `item ${it.isDir ? 'dir' : 'file'}${it.state ? ` is-${it.state}` : ''}${ctx.viewed === it.path ? ' viewing' : ''}${painted && it.state && lastState.get(it.path) !== it.state ? ' changed' : ''}`,
             role: 'option', 'aria-selected': 'false', tabindex: '-1', 'data-path': it.path,
             draggable: canEdit ? 'true' : 'false',
         }, thumb, name, h('span', { class: 'kind muted' }, kindLabel(it)), h('span', { class: 'size muted' }, sizeText), more);
@@ -158,6 +161,11 @@ export function fileDesktop(ctx) {
             }
         }
         watchAudioRows(audio);
+        lastState.clear();
+        for (const it of desk.items)
+            if (it.state)
+                lastState.set(it.path, it.state);
+        painted = true;
         if (!desk.items.length) {
             surface.append(h('p', { class: 'empty-folder muted' }, canEdit ? 'This folder is empty. Right-click for new folder or new text file, or drop files here.' : 'This folder is empty.'));
         }
