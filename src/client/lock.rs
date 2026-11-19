@@ -17,6 +17,12 @@ fn busy_path(cfg: &Path, id: &str) -> PathBuf {
     cfg.join(format!("link-{id}.busy"))
 }
 
+/// Who holds the lock, in a file of its own: Windows locks are mandatory, so nobody else could
+/// read a note kept inside the locked file itself.
+pub(super) fn holder_path(cfg: &Path, id: &str) -> PathBuf {
+    cfg.join(format!("link-{id}.holder"))
+}
+
 /// How long a sync waits for another one of the same folder to finish before giving up. Long
 /// enough to cover the tail of a sync that has just written its result (a plan page opened as a
 /// bring-in finishes, say), short enough that nobody waits on a real long-running one.
@@ -46,7 +52,8 @@ pub(super) fn lock_link_waiting(
             .map_err(|e| ClientError::local(format!("cannot open the {what}"), e))
     };
     let lock_path = cfg.join(format!("link-{id}.lock"));
-    let mut f = open(lock_path.clone(), "sync lock")?;
+    let note_path = holder_path(cfg, id);
+    let f = open(lock_path, "sync lock")?;
     let deadline = std::time::Instant::now() + wait;
     let mut waited = false;
     loop {
@@ -54,7 +61,7 @@ pub(super) fn lock_link_waiting(
             Ok(()) => break,
             Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
                 if !waited {
-                    log_info!("sync", "{what} is waiting for {}", holder_text(&lock_path));
+                    log_info!("sync", "{what} is waiting for {}", holder_text(&note_path));
                     waited = true;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(200));
@@ -62,7 +69,7 @@ pub(super) fn lock_link_waiting(
             Err(fs::TryLockError::WouldBlock) => {
                 let msg = format!(
                     "another sync of this folder is already running ({})",
-                    holder_text(&lock_path)
+                    holder_text(&note_path)
                 );
                 log_warn!("sync", "{what} refused: {msg}");
                 return Err(ClientError::Refused(msg));
@@ -79,13 +86,8 @@ pub(super) fn lock_link_waiting(
         pid: std::process::id(),
         started: crate::platform::now_secs(),
     };
-    {
-        use std::io::{Seek, Write};
-        let _ = f
-            .set_len(0)
-            .and_then(|()| f.seek(std::io::SeekFrom::Start(0)))
-            .and_then(|_| f.write_all(note.to_line().as_bytes()));
-    }
+    // Best effort: a note that cannot be written only makes a refusal less specific.
+    let _ = fs::write(&note_path, note.to_line());
     // Blocking, not try: a status check may hold a shared lock for a moment, and that must not
     // refuse a sync that is starting.
     let busy = open(busy_path(cfg, id), "busy mark")?;
@@ -97,7 +99,7 @@ pub(super) fn lock_link_waiting(
     })
 }
 
-/// Who holds a folder's sync lock, as written into the lock file by the holder.
+/// Who holds a folder's sync lock, as written into its holder file by the holder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Holder {
     what: String,
@@ -131,8 +133,8 @@ impl Holder {
 
 /// "bringing in the node's version, started 19:44:58 by `stemma serve`, process 57784", or a
 /// plain note when the holder (an older stemma) left nothing to read.
-fn holder_text(lock_path: &Path) -> String {
-    match fs::read_to_string(lock_path)
+fn holder_text(note_path: &Path) -> String {
+    match fs::read_to_string(note_path)
         .ok()
         .as_deref()
         .and_then(Holder::parse)
@@ -231,7 +233,7 @@ mod tests {
         assert_eq!(Holder::parse(&h.to_line()), Some(h));
         assert_eq!(Holder::parse(""), None);
         let d = tempfile::tempdir().unwrap();
-        let empty = d.path().join("link-x.lock");
+        let empty = holder_path(d.path(), "x");
         std::fs::write(&empty, "").unwrap();
         assert_eq!(holder_text(&empty), "started by another stemma process");
     }

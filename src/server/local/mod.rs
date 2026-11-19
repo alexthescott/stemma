@@ -443,7 +443,8 @@ fn find_link(cfg: &Path, dir: &str) -> Result<Link, ClientError> {
     links::load(cfg)?
         .links
         .into_iter()
-        .find(|l| l.dir == dir)
+        // The same folder however it is written: `\\?\C:\...` or another case on Windows.
+        .find(|l| l.dir == dir || crate::platform::same_path(Path::new(&l.dir), Path::new(dir)))
         .ok_or_else(|| ClientError::Invalid(format!("{dir} is not a linked folder")))
 }
 

@@ -18,7 +18,7 @@ pub(super) fn service_command(command: ServiceCommand, data_dir: Option<PathBuf>
             } else {
                 "was not installed"
             };
-            println!("{} {outcome}", kind.label());
+            println!("{} {outcome}", kind.shown());
         }
         ServiceCommand::Run {
             kind,
@@ -29,7 +29,7 @@ pub(super) fn service_command(command: ServiceCommand, data_dir: Option<PathBuf>
         ServiceCommand::Status => {
             for kind in Kind::ALL {
                 let state = Manager::current().implementation().state(kind, &home);
-                println!("{:<18} {}", kind.label(), state_text(state));
+                println!("{:<18} {}", kind.shown(), state_text(state));
             }
         }
     }
