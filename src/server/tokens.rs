@@ -64,13 +64,20 @@ pub async fn token_login(
             Ok((id, info.name, info.role, expires_at))
         })
         .await?;
-    Ok(Json(json!({
+    let mut reply = json!({
         "token": token,
         "id": id,
         "user": user,
         "role": role.as_str(),
         "expires_at": expires_at,
-    })))
+    });
+    // Which node this is and where else it answers, so the device knows it by its key.
+    if let (Some(o), Value::Object(node)) =
+        (reply.as_object_mut(), super::node_info::describe(&state))
+    {
+        o.extend(node);
+    }
+    Ok(Json(reply))
 }
 
 pub async fn list(

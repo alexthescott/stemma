@@ -16,7 +16,7 @@ export interface SetupPlace {
   problem: string | null;
 }
 
-export interface Instance { kind: 'host' | 'client' | 'remote'; store: boolean; local_folders: boolean }
+export interface Instance { kind: 'host' | 'client' | 'remote'; store: boolean; local_folders: boolean; node?: string }
 /** `GET /api/status`. */
 export interface ServerStatus { version: string; ffmpeg: boolean; ffprobe: boolean }
 export interface SignedIn { user: string; role: Role; csrf?: string; id?: number | string | null }

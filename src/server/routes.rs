@@ -3,8 +3,8 @@
 use super::signin::{login, logout, me, status};
 use super::state::AppState;
 use super::{
-    accounts, api, assets, avatar, edit, filemeta, local, locality, node_proxy, nodes, peer, prefs,
-    session, storage, tokens, upload, webauthn,
+    accounts, api, assets, avatar, edit, filemeta, local, locality, node_info, node_proxy, nodes,
+    peer, prefs, session, storage, tokens, upload, webauthn,
 };
 use axum::extract::DefaultBodyLimit;
 use axum::extract::State;
@@ -97,6 +97,7 @@ async fn instance(State(state): State<AppState>, parts: axum::http::request::Par
         },
         store: true,
         local_folders: here && state.0.opts.local_sync_config.is_some(),
+        node: Some(state.node().public_hex()),
     };
     (
         [(axum::http::header::CACHE_CONTROL, "no-store")],
@@ -149,6 +150,7 @@ pub fn router(state: AppState) -> Router {
             post(upload::part_finish),
         )
         .route("/api/me", get(me))
+        .route("/api/node", get(node_info::get))
         .merge(local)
         .route("/api/me/prefs", get(prefs::get).post(prefs::set))
         .route(

@@ -146,6 +146,7 @@ async fn instance() -> Response {
         kind: locality::Kind::Client,
         store: false,
         local_folders: true,
+        node: None,
     };
     ([(header::CACHE_CONTROL, "no-store")], axum::Json(body)).into_response()
 }
@@ -386,6 +387,7 @@ mod tests {
                 token: "t".into(),
                 device: "d".into(),
                 expires_at: u64::MAX,
+                ..Default::default()
             },
         );
         creds::save(cfg.path(), &signed_in).unwrap();

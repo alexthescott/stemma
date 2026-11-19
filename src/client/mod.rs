@@ -8,6 +8,7 @@ pub mod flow;
 pub mod links;
 pub mod lock;
 pub mod mergeapply;
+pub mod nodes;
 pub mod overview;
 pub mod progress;
 pub mod reconcile;
@@ -161,20 +162,27 @@ pub fn login_with(
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
 
-    creds.servers.insert(
-        server.base.clone(),
-        creds::Entry {
-            user: who.clone(),
-            token,
-            device: device.clone(),
-            expires_at,
-        },
-    );
+    let mut entry = creds::Entry {
+        user: who.clone(),
+        token,
+        device: device.clone(),
+        expires_at,
+        ..Default::default()
+    };
+    nodes::learn_from(&mut entry, &reply.body);
+    creds.servers.insert(server.base.clone(), entry);
+    // Signed in to a node already known at another address: keep one sign-in, at this address.
+    let folded = nodes::fold_duplicates(&mut creds, &server.base);
     creds::save(dir, &creds)?;
+    let old: Vec<String> = folded.iter().map(|(s, _)| s.clone()).collect();
+    nodes::repoint(dir, &old, &server.base)?;
 
     // Signing in again replaces this device's token; don't leave the old one lingering on the server.
     if let Some(old) = previous {
         let _ = Http::new(&server, Some(old.token)).delete("/api/tokens/current");
+    }
+    for (s, e) in folded {
+        nodes::revoke(&s, e);
     }
     Ok(SignedIn {
         server: server.base,
@@ -249,7 +257,7 @@ pub fn logout(url: Option<&str>, dir: &Path) -> CliResult {
 pub fn whoami(url: Option<&str>, dir: &Path) -> CliResult {
     let creds = creds::load(dir)?;
     let (server, entry) = pick_server(&creds, url)?;
-    let reply = Http::new(&server, Some(entry.token)).get("/api/me")?;
+    let reply = nodes::http_for(&server.base, &entry)?.get("/api/me")?;
     if reply.status == 401 {
         return Err(format!(
             "the token for {} is no longer valid (expired or revoked); run: stemma login {}",
@@ -278,7 +286,7 @@ pub fn whoami(url: Option<&str>, dir: &Path) -> CliResult {
 pub fn list_projects(url: Option<&str>, dir: &Path) -> CliResult {
     let creds = creds::load(dir)?;
     let (server, entry) = pick_server(&creds, url)?;
-    let reply = Http::new(&server, Some(entry.token)).get("/api/projects")?;
+    let reply = nodes::http_for(&server.base, &entry)?.get("/api/projects")?;
     if reply.status == 401 {
         return Err(not_signed_in_hint(&server).into());
     }
@@ -349,7 +357,7 @@ pub fn link(req: LinkRequest, dir: &Path) -> CliResult {
         return Err("the line name must be non-empty with no control characters".into());
     }
 
-    let http = Http::new(&server, Some(entry.token.clone()));
+    let http = nodes::http_for(&server.base, &entry)?;
     let url = format!("/api/projects/{}", enc(&req.project));
     let mut detail = http.get(&url)?;
     if detail.status == 401 {
@@ -609,7 +617,7 @@ pub fn purge_history(
 ) -> CliResult {
     let creds = creds::load(dir)?;
     let (server, entry) = pick_server(&creds, url)?;
-    let http = Http::new(&server, Some(entry.token));
+    let http = nodes::http_for(&server.base, &entry)?;
     run_purge(&http, project, paths, yes)
 }
 

@@ -12,12 +12,20 @@ use std::path::{Path, PathBuf};
 pub const CLIENT_DIR_ENV: &str = "STEMMA_CLIENT_DIR";
 const FILE: &str = "credentials.toml";
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Default)]
 pub struct Entry {
     pub user: String,
     pub token: String,
     pub device: String,
     pub expires_at: u64,
+    /// The node's public key, as it gave it at sign-in. One node can be reached at several
+    /// addresses; this is what says two of them are the same node. Absent in sign-ins made
+    /// before nodes said who they are, until the node is next reached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<String>,
+    /// Other addresses the node said it answers on, tried when the signed-in one does not.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub addresses: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Default, Debug, PartialEq, Eq)]
@@ -275,6 +283,7 @@ mod tests {
             token: token.into(),
             device: "laptop".into(),
             expires_at: 1_800_000_000,
+            ..Default::default()
         }
     }
 
