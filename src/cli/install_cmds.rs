@@ -60,14 +60,15 @@ fn copy_program_from(me: &Path, dest: &Path) -> CliResult {
     std::fs::create_dir_all(parent)?;
     let staged = parent.join(format!("{}.new", exe_name()));
     std::fs::copy(me, &staged)?;
+    #[cfg(windows)]
+    sweep_set_aside(parent);
     if let Err(e) = std::fs::rename(&staged, dest) {
-        // Windows will not replace a program that is running (the page or the tray), but it will
-        // rename one: set the running copy aside, then put the new one in its place. The old
-        // copy goes when the next install finds it no longer running.
+        // Windows will not replace a program that is running (the page, the tray, a long
+        // `sync --down`), but it will rename one: set the running copy aside under a name no
+        // other running copy holds, then put the new one in its place. Set-aside copies go at
+        // a later install, once nothing runs them.
         #[cfg(windows)]
-        {
-            let aside = parent.join("stemma.old.exe");
-            let _ = std::fs::remove_file(&aside);
+        if let Some(aside) = free_aside_name(parent) {
             if std::fs::rename(dest, &aside).is_ok() {
                 if std::fs::rename(&staged, dest).is_ok() {
                     return Ok(());
@@ -82,9 +83,28 @@ fn copy_program_from(me: &Path, dest: &Path) -> CliResult {
         )
         .into());
     }
-    #[cfg(windows)]
-    let _ = std::fs::remove_file(parent.join("stemma.old.exe"));
     Ok(())
+}
+
+/// Copies an earlier install set aside: `stemma.old.exe`, `stemma.old-1.exe`, ...
+#[cfg(windows)]
+fn set_aside_names(parent: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    std::iter::once(parent.join("stemma.old.exe"))
+        .chain((1..100).map(move |n| parent.join(format!("stemma.old-{n}.exe"))))
+}
+
+/// Removes the set-aside copies nothing runs any more; one still running stays (Windows
+/// refuses to delete it) and goes at a later install.
+#[cfg(windows)]
+fn sweep_set_aside(parent: &Path) {
+    for p in set_aside_names(parent) {
+        let _ = std::fs::remove_file(p);
+    }
+}
+
+#[cfg(windows)]
+fn free_aside_name(parent: &Path) -> Option<PathBuf> {
+    set_aside_names(parent).find(|p| !p.exists())
 }
 
 fn destination() -> Result<PathBuf, Box<dyn std::error::Error>> {
@@ -166,26 +186,39 @@ mod tests {
         let dest = d.path().join("stemma.exe");
         std::fs::copy(&me, &dest).unwrap();
         // The copied test binary, kept busy by the ignored sleeper below.
-        let mut running = std::process::Command::new(&dest)
-            .args([
-                "--ignored",
-                "--exact",
-                "cli::install_cmds::tests::sleeper",
-                "--quiet",
-            ])
-            .stdout(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        let result = copy_program_from(&me, &dest);
-        let _ = running.kill();
-        let _ = running.wait();
-        result.unwrap();
+        let run = || {
+            let child = std::process::Command::new(&dest)
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "cli::install_cmds::tests::sleeper",
+                    "--quiet",
+                ])
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            child
+        };
+        let mut first = run();
+        let one = copy_program_from(&me, &dest);
+        // A second upgrade while the first set-aside copy still runs (a long `sync --down`
+        // started before the last install) needs another name for the copy it sets aside.
+        let mut second = if one.is_ok() { Some(run()) } else { None };
+        let two = copy_program_from(&me, &dest);
+        for c in std::iter::once(&mut first).chain(second.as_mut()) {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        one.unwrap();
+        two.unwrap();
         assert!(dest.exists());
         assert!(!d.path().join("stemma.exe.new").exists());
-        // The next install clears the copy that was set aside, now that nothing runs it.
+        assert!(d.path().join("stemma.old-1.exe").exists());
+        // The next install clears the copies set aside, now that nothing runs them.
         copy_program_from(&me, &dest).unwrap();
         assert!(!d.path().join("stemma.old.exe").exists());
+        assert!(!d.path().join("stemma.old-1.exe").exists());
     }
 
     #[cfg(windows)]
