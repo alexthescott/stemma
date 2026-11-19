@@ -4,7 +4,7 @@ use super::signin::{login, logout, me, status};
 use super::state::AppState;
 use super::{
     accounts, api, assets, avatar, edit, filemeta, local, locality, node_info, node_proxy, nodes,
-    peer, prefs, session, storage, tokens, upload, webauthn,
+    peer, prefs, reach, session, storage, tokens, upload, webauthn,
 };
 use axum::extract::DefaultBodyLimit;
 use axum::extract::State;
@@ -72,6 +72,7 @@ fn machine_routes(state: &AppState) -> Router<AppState> {
         .route("/api/nodes/{peer}/address", post(nodes::set_address))
         .route("/api/nodes/{peer}/remote", get(nodes::remote))
         .route("/api/nodes/{peer}/jobs", post(nodes::start_job))
+        .route("/api/reach", get(reach::get).post(reach::set))
         .route("/api/storage", get(storage::get))
         .route("/api/storage/limit", post(storage::set_limit))
         .route("/api/storage/previews", get(storage::previews))

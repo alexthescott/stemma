@@ -17,6 +17,15 @@ export interface SetupPlace {
 }
 
 export interface Instance { kind: 'host' | 'client' | 'remote'; store: boolean; local_folders: boolean; node?: string }
+/** Who can reach a node (GET/POST /api/reach; src/server/reach.rs). */
+export type ReachMode = 'local' | 'tailnet' | 'public';
+export interface ReachState {
+  role: 'client' | 'host'; mode: ReachMode; chosen: boolean; port: number; public_url: string | null;
+  tailscale: { installed: boolean; running: boolean; url: string | null; serving: boolean };
+  public_urls: string[]; addresses: string[];
+  /** After a change: whether the new address leads back to this node (null: none to check). */
+  reaches?: boolean | null;
+}
 /** `GET /api/status`. */
 export interface ServerStatus { version: string; ffmpeg: boolean; ffprobe: boolean }
 export interface SignedIn { user: string; role: Role; csrf?: string; id?: number | string | null }

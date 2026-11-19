@@ -25,7 +25,12 @@ pub fn run() -> CliResult {
     run_with(Cli::parse())
 }
 
+/// `config.toml` in the client config folder: `$STEMMA_CLIENT_DIR` when set (a test node or a
+/// second setup on one computer, kept apart from the person's own), else the platform's.
 fn user_config_path() -> Option<PathBuf> {
+    if let Ok(dir) = crate::client::creds::config_dir() {
+        return Some(dir.join("config.toml"));
+    }
     Some(
         crate::platform::config_base()?
             .join(APP_NAME)

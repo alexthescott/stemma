@@ -16,6 +16,33 @@ from whatever is in front of it (Cloudflare, Caddy or Tailscale). Whichever way 
 **its own settings are only ever changed at the node's computer** (see "Changing this computer's
 settings" below).
 
+## Role and reach, chosen once
+
+`stemma install` asks two things, remembers them in the user config beside `data_dir`, and keeps them
+on every later install (an upgrade no longer resets how the node is reached):
+
+```sh
+stemma install --role client                                # sync folders with a node; nothing to reach
+stemma install --role host --reach local                    # this computer only
+stemma install --role host --reach tailnet                  # devices on your tailnet
+stemma install --role host --reach public --public-url https://node.example.com
+stemma install --role host --reach tailnet --port 9000      # any of them on another port
+```
+
+Stemma itself always listens on `127.0.0.1`; the reach is something else on this computer in front of it:
+
+| reach | what Stemma does | what you do |
+|---|---|---|
+| `local` | nothing | nothing |
+| `tailnet` | runs `tailscale serve --bg <port>` and adds the `https://<computer>.<tailnet>.ts.net` address to the store's `public_urls` | install Tailscale and sign in (section 2, steps 1–3) |
+| `public` | adds the address to `public_urls`, then checks it leads to this node (it asks both for the node's key) | run the tunnel or proxy (section 2b) |
+
+The same choice is on the page (`GET`/`POST /api/reach`, a change to this computer, so it needs the
+localhost passkey), and it applies without a restart. Whenever the addresses change, and at every start,
+the node tells its paired nodes where it answers (`POST /api/peer/addresses`, signed), so either side of a
+pairing can start a transfer. Pairing also sends this node's address by itself now; `--my-url` is only
+needed to name a different one.
+
 ## 1. At home (Mac Mini)
 
 ```sh

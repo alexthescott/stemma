@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:net';
 
 export const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-export const BIN = process.env.STEMMA_BIN || join(root, 'target/debug/stemma');
+export const BIN = process.env.STEMMA_BIN || join(root, process.platform === 'win32' ? 'target/debug/stemma.exe' : 'target/debug/stemma');
 export const args = process.argv.slice(2);
 export const shotsDir = args.includes('--shots') ? resolve(args[args.indexOf('--shots') + 1]) : null;
 export const keep = args.includes('--keep');

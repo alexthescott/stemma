@@ -586,3 +586,102 @@ async fn an_invite_points_at_the_address_that_reaches_the_most_people() {
         assert_eq!(last["reach"], "this-computer", "{uri}");
     }
 }
+
+// ---- choosing who can reach this node, from the page ----
+
+/// A store whose server remembers its reach in a user config of its own.
+fn reach_env() -> (Env, tempfile::TempDir) {
+    let cfg = tempfile::tempdir().unwrap();
+    let e = env().with_options(super::ServeOptions {
+        user_config: Some(cfg.path().join("config.toml")),
+        ..Default::default()
+    });
+    (e, cfg)
+}
+
+#[tokio::test]
+async fn a_public_address_chosen_on_the_page_applies_without_a_restart() {
+    let (e, cfg) = reach_env();
+    let (cookie, csrf) = e.admin().await;
+    let r = get(&e.app, "/api/reach", &cookie).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.json()["mode"], "local");
+    // A node is a host even when its config was never written (started with --data-dir).
+    assert_eq!(r.json()["role"], "host");
+    // Any host name is answered while no public address is set.
+    async fn elsewhere(e: &Env) -> super::tests::Reply {
+        send(
+            &e.app,
+            Method::GET,
+            "/healthz",
+            Req {
+                host: Some("someone-elses.example.org"),
+                ..Default::default()
+            },
+        )
+        .await
+    }
+    assert_eq!(elsewhere(&e).await.status, StatusCode::OK);
+
+    let r = post(
+        &e.app,
+        "/api/reach",
+        &cookie,
+        &csrf,
+        json!({ "mode": "public", "public_url": "https://node.example.com/", "client_ip_header": "CF-Connecting-IP" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+    let j = r.json();
+    assert_eq!(j["mode"], "public");
+    assert_eq!(j["public_urls"], json!(["https://node.example.com"]));
+    assert!(j["addresses"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("https://node.example.com")));
+    // Now only its own names are answered, at once.
+    assert_eq!(elsewhere(&e).await.status, StatusCode::MISDIRECTED_REQUEST);
+    // Remembered for the next install and start, beside the store.
+    let saved = std::fs::read_to_string(cfg.path().join("config.toml")).unwrap();
+    assert!(saved.contains("mode = \"public\""), "{saved}");
+    let store = std::fs::read_to_string(e.dd.root().join("config.toml")).unwrap();
+    assert!(store.contains("cf-connecting-ip"), "{store}");
+
+    // Back to this computer only: the address it added goes.
+    let r = post(
+        &e.app,
+        "/api/reach",
+        &cookie,
+        &csrf,
+        json!({ "mode": "local" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+    assert_eq!(r.json()["public_urls"], json!([]));
+    assert_eq!(elsewhere(&e).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn choosing_reach_needs_a_passkey_and_a_real_address() {
+    let (e, _cfg) = reach_env();
+    let (cookie, csrf) = login(&e.app).await;
+    let r = post(
+        &e.app,
+        "/api/reach",
+        &cookie,
+        &csrf,
+        json!({ "mode": "local" }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let (cookie, csrf) = e.admin().await;
+    for body in [
+        json!({ "mode": "public" }),
+        json!({ "mode": "public", "public_url": "http://node.example.com" }),
+        json!({ "mode": "public", "public_url": "https://node.example.com/a/path" }),
+        json!({ "mode": "everywhere" }),
+    ] {
+        let r = post(&e.app, "/api/reach", &cookie, &csrf, body.clone()).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{body}");
+    }
+}

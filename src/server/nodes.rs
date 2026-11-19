@@ -115,6 +115,8 @@ pub async fn invite(
         "code": code,
         "expires_in_secs": crate::repo::INVITE_TTL_SECS,
         "fingerprint": fingerprint(&state.node().public_hex()),
+        // Where the other node can reach this one, widest first; empty when only this computer can.
+        "addresses": super::node_info::advertised(&state),
     })))
 }
 
@@ -154,7 +156,12 @@ pub async fn join(
         .unwrap_or_else(|| state.node_name().to_owned());
     let st = state.clone();
     let (url, code, insecure) = (body.url, body.code, body.insecure);
-    let my_url = body.my_url.filter(|u| !u.trim().is_empty());
+    // Without an address of ours the other node could never start a transfer; offer the widest
+    // one this node answers at unless the page named one.
+    let my_url = body
+        .my_url
+        .filter(|u| !u.trim().is_empty())
+        .or_else(|| super::node_info::advertised(&state).into_iter().next());
     // The call to the other node is slow and must not hold the database.
     let joined = blocking(move || {
         crate::peer::pairing::join(st.node(), &url, &code, &me, my_url.as_deref(), insecure)

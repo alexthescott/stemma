@@ -20,6 +20,7 @@ pub mod node_proxy;
 mod nodes;
 pub(crate) mod peer;
 mod prefs;
+mod reach;
 pub(crate) mod session;
 mod storage;
 mod tokens;
@@ -62,6 +63,8 @@ pub async fn serve(
         crate::client::status::local_web_url(listener.local_addr()?),
         listener.local_addr()?
     );
+    // Paired nodes learn where this one answers now, so either side can start a transfer.
+    node_info::announce_to_peers(&state);
     serve_on(listener, router(state), HEADER_READ_TIMEOUT, async {
         crate::platform::shutdown_signal().await;
         log_info!("serve", "shutting down");

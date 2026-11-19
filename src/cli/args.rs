@@ -42,6 +42,21 @@ pub(super) enum Command {
         /// Only print what would be set up; change nothing.
         #[arg(long)]
         print: bool,
+        /// What this computer does: `client` (sync folders with a node) or `host` (keep a store
+        /// other computers sync with). Remembered; later installs keep it.
+        #[arg(long, value_parser = ["client", "host"])]
+        role: Option<String>,
+        /// Who can reach this node: `local` (this computer only), `tailnet` (devices on your
+        /// Tailscale network, through `tailscale serve`) or `public` (a tunnel or proxy you run,
+        /// at --public-url). Remembered; later installs keep it.
+        #[arg(long, value_parser = ["local", "tailnet", "public"])]
+        reach: Option<String>,
+        /// The port Stemma listens on, on this computer only (default 8080). Remembered.
+        #[arg(long)]
+        port: Option<u16>,
+        /// For `--reach public`: the HTTPS address your tunnel or proxy serves this node at.
+        #[arg(long)]
+        public_url: Option<String>,
     },
     /// Stop and remove what `install` set up. A store and every folder stay as they are.
     Uninstall,

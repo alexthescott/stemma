@@ -27,6 +27,7 @@ const COMMANDS: &[(&str, usize)] = &[
     ("platform.rs", 4),
     ("platform/volumes.rs", 1),
     ("preview/audio.rs", 2),
+    ("net/tailscale.rs", 1),
     ("preview/ffmpeg.rs", 2),
     ("server/nodes.rs", 1),
     ("server/peer/sync_now.rs", 1),
@@ -59,16 +60,20 @@ const PANIC_SCOPE: &[&str] = &["server", "peer", "net", "identity", "store", "mo
 /// `http://` and `https://` literals in production code. This app never calls home, so each of
 /// these is an address the person typed, a documented local one, or a link in the UI text.
 const URLS: &[(&str, usize)] = &[
+    ("cli/install_cmds.rs", 3),
     ("client/status.rs", 1),
     ("client/watch.rs", 1),
     ("main.rs", 1),
     ("net/host.rs", 9),
     ("net/reach.rs", 4),
+    ("net/tailscale.rs", 3),
     ("platform.rs", 2),
+    ("repo/datadir.rs", 2),
     ("repo/peers.rs", 2),
     ("server/client_mode.rs", 2),
     ("server/exposure.rs", 5),
     ("server/locality.rs", 2),
+    ("server/reach.rs", 1),
     ("server/webauthn.rs", 2),
     ("service/launchd.rs", 1),
     ("service/schtasks.rs", 1),
