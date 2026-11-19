@@ -276,21 +276,31 @@ impl DataDir {
         }
     }
 
-    /// The address a running server bound to, as it wrote it into LOCK after taking the lock.
-    /// `None` when nothing is recorded (no server, or one from before this was written).
+    /// The address the last server bound to, as it recorded it after taking the lock. `None`
+    /// when nothing is recorded (no server yet, or one from before this was written). Read from
+    /// `LOCK.addr` first: Windows locks are mandatory, so `LOCK` itself cannot be read while a
+    /// server holds it (and the tray then opened a remote node instead of this computer's).
     pub fn serving_addr(root: &Path) -> Option<std::net::SocketAddr> {
-        let text = fs::read_to_string(root.join("LOCK")).ok()?;
-        text.trim().parse().ok()
+        ["LOCK.addr", "LOCK"]
+            .iter()
+            .filter_map(|f| fs::read_to_string(root.join(f)).ok())
+            .find_map(|text| text.trim().parse().ok())
     }
 
-    /// Records the bind address in the lock file so `stemma status` can tell clients where the
-    /// local web UI is. Call only while holding the lock from [`Self::lock_exclusive`].
-    pub fn record_serving(lock: &File, addr: std::net::SocketAddr) -> io::Result<()> {
+    /// Records the bind address so `stemma status` can tell clients where the local web UI is:
+    /// in the lock file (as older readers expect) and in `LOCK.addr` beside it, which nothing
+    /// locks. Call only while holding the lock from [`Self::lock_exclusive`].
+    pub fn record_serving(root: &Path, lock: &File, addr: std::net::SocketAddr) -> io::Result<()> {
+        let line = format!("{addr}\n");
         let mut f = lock;
         lock.set_len(0)?;
         io::Seek::seek(&mut f, io::SeekFrom::Start(0))?;
-        io::Write::write_all(&mut f, format!("{addr}\n").as_bytes())?;
-        lock.sync_all()
+        io::Write::write_all(&mut f, line.as_bytes())?;
+        lock.sync_all()?;
+        // Written beside and renamed into place, so a reader never sees half an address.
+        let staged = root.join("LOCK.addr.tmp");
+        fs::write(&staged, line)?;
+        fs::rename(staged, root.join("LOCK.addr"))
     }
 
     /// Exclusive advisory lock; keep the returned file alive while serving.
@@ -488,6 +498,25 @@ mod tests {
         assert!(matches!(dd.lock_exclusive(), Err(DataDirError::Locked(_))));
         drop(first);
         dd.lock_exclusive().unwrap();
+    }
+
+    /// `stemma status` and the tray read where the web UI is while the server holds the lock;
+    /// on Windows the locked file itself cannot be read then.
+    #[test]
+    fn the_serving_address_is_readable_while_the_lock_is_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("s");
+        let dd = DataDir::init(&root).unwrap();
+        assert_eq!(DataDir::serving_addr(&root), None);
+        let lock = dd.lock_exclusive().unwrap();
+        let addr: std::net::SocketAddr = "127.0.0.1:8080".parse().unwrap();
+        DataDir::record_serving(&root, &lock, addr).unwrap();
+        assert_eq!(DataDir::serving_addr(&root), Some(addr));
+        assert!(!root.join("LOCK.addr.tmp").exists());
+        // A later server on another port replaces it.
+        let other: std::net::SocketAddr = "127.0.0.1:9000".parse().unwrap();
+        DataDir::record_serving(&root, &lock, other).unwrap();
+        assert_eq!(DataDir::serving_addr(&root), Some(other));
     }
 
     #[test]

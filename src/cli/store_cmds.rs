@@ -633,7 +633,7 @@ fn serve_command(root: &Path, args: ServeArgs) -> CliResult {
     }
     let dd = DataDir::open(root)?;
     let _lock = dd.lock_exclusive()?;
-    DataDir::record_serving(&_lock, bind)?;
+    DataDir::record_serving(dd.root(), &_lock, bind)?;
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
