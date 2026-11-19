@@ -22,6 +22,7 @@ export function lazyThumbnail(thumb, url, { quiet = false } = {}) {
         loadThumbnail(img, url, (state) => {
             if (state === 'ready') {
                 clear(thumb);
+                img.classList.add('arrive');
                 thumb.append(img);
             }
             else if (state === 'pending')

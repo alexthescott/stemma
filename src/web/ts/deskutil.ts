@@ -22,7 +22,7 @@ export function lazyThumbnail(thumb: HTMLElement, url: string, { quiet = false }
     observer.disconnect();
     const img = h('img', { alt: '', class: 'thumb-img', draggable: 'false' });
     loadThumbnail(img, url, (state) => {
-      if (state === 'ready') { clear(thumb); thumb.append(img); }
+      if (state === 'ready') { clear(thumb); img.classList.add('arrive'); thumb.append(img); }
       else if (state === 'pending') thumb.classList.add('pending');
       else { thumb.classList.remove('pending'); if (state === 'failed' && !quiet) thumb.classList.add('failed'); }
     });

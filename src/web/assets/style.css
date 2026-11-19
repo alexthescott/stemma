@@ -276,6 +276,19 @@ button.access-chip:hover, button.access-chip:focus-visible { background: var(--i
   background: var(--paper); color: var(--ink); border: 1px solid var(--ink); overflow: hidden; }
 .thumb.failed { opacity: .5; }
 .thumb-img { width: 100%; height: 100%; object-fit: cover; }
+/* motion (all short, opacity/transform only, stepped to match the 1-bit look; off under reduced motion) */
+.thumb.pending::before { content: ""; position: absolute; inset: 0; background: var(--ink); -webkit-mask: url(/dither/d12.png) repeat 0 0 / 16px 16px; mask: url(/dither/d12.png) repeat 0 0 / 16px 16px; }
+.thumb-img.arrive { animation: arrive 150ms steps(4, end); }
+@keyframes arrive { from { opacity: 0; } }
+.item.changed { animation: changed 900ms steps(5) 1; }
+@keyframes changed {
+  0% { background: var(--sig); color: var(--on-sig); }
+  50% { background: color-mix(in srgb, var(--sig) 40%, transparent); }
+  100% { background: transparent; }
+}
+dialog[open] { animation: pop 120ms ease-out; }
+@keyframes pop { from { opacity: 0; transform: translateY(6px); } }
+progress::-webkit-progress-value { transition: width 200ms steps(6, end); }
 /* shown by app.ts when a page is slow to arrive: a stepped (1-bit) bar sweeping the top edge */
 #nav-busy { position: fixed; top: 0; left: 0; right: 0; height: 4px; z-index: 1000; pointer-events: none; overflow: hidden; }
 #nav-busy::before { content: ""; position: absolute; top: 0; bottom: 0; width: 30%; background: var(--sig); animation: nav-busy 1.1s steps(12, end) infinite; }
@@ -538,7 +551,8 @@ dialog.push-dialog { width: min(560px, 94vw); }
   .toplink { padding: .7rem .3rem; }
   .linklike { min-height: 44px; }
 }
-@media (prefers-reduced-motion: reduce) { .button { transition: none; } .button:active { transform: none; } #nav-busy::before { animation: none; left: 35%; } }
+@media (prefers-reduced-motion: reduce) { .button { transition: none; } .button:active { transform: none; } #nav-busy::before { animation: none; left: 35%; }
+  .thumb-img.arrive, .item.changed, dialog[open] { animation: none; } progress::-webkit-progress-value { transition: none; } }
 
 /* Mini player: docked whenever a track is loaded (on wide screens, when the page isn't showing it).
    Tap the title to open the full sheet. */

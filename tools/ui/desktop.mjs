@@ -65,6 +65,9 @@ export async function desktop(ctx) {
     n = await names();
     check(n.includes('liner-notes.txt') && !n.includes('notes.txt'), 'a rename shows the new name at once');
     check(await page.eval("document.querySelector('.desktop .item[data-path=\"liner-notes.txt\"]')?.classList.contains('is-moved')"), 'a renamed item is marked as not saved yet');
+    // Motion: the row that just changed flashes once; rows that did not change, and the first paint, do not.
+    check(await page.eval("document.querySelector('.desktop .item[data-path=\"liner-notes.txt\"]')?.classList.contains('changed')"), 'a row that just changed flashes');
+    check(await page.eval("!document.querySelector('.desktop .item:not(.is-moved):not(.is-new):not(.is-edited).changed')"), 'rows that did not change do not flash');
     check(/1 change|1 pending|change/i.test(await pendingText()), `the pending changes bar says something changed (${(await pendingText()).slice(0, 40).replace(/\n/g, ' ')})`);
     await key('z', { ctrlKey: true }); await sleep(150);
     n = await names();
