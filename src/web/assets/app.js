@@ -39,7 +39,7 @@ function parseHash() {
         return { view: 'settings', sub: 'storage' };
     if (path === '/nodes')
         return { view: 'sync', sub: 'nodes' };
-    const sync = /^\/sync(?:\/(folders|nodes)?)?$/.exec(path);
+    const sync = /^\/sync(?:\/(folders|nodes|reach)?)?$/.exec(path);
     if (sync)
         return { view: 'sync', sub: sync[1] || '' };
     const folders = /^\/folders(?:\/([a-z]+))?$/.exec(path);

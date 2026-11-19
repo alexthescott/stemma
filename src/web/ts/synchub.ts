@@ -12,11 +12,12 @@ import { syncView } from './sync.js';
 import { foldersView } from './folders.js';
 import { thisComputerWindows } from './foldersetup.js';
 import { nodesView } from './nodes.js';
+import { reachWindow } from './reach.js';
 import { instance, localFolders } from './instance.js';
 import type { LocalOverview, FolderSummary, Role } from './model.js';
 import { enc } from './util.js';
 
-export type HubTab = 'overview' | 'folders' | 'nodes';
+export type HubTab = 'overview' | 'folders' | 'nodes' | 'reach';
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const base = (p: string) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
@@ -62,6 +63,9 @@ export async function syncHubView(root: HTMLElement, tab: HubTab, me: { role: Ro
   const needs = h('div', { class: 'hub-needs-slot' });
   const folders = section('folders');
   const projects = section('projects');
+  // Who can reach this node: its admin, at the node's own computer (a change there needs the passkey).
+  const hosting = admin && instance().kind === 'host' && instance().store;
+  const reach = section('reach');
   const nodes = h('details', { class: 'hub-section hub-nodes', id: 'hub-nodes', open: tab === 'nodes' });
   const nodesBody = h('div', { class: 'hub-section' });
   nodes.append(h('summary', { class: 'button' }, admin
@@ -82,10 +86,12 @@ export async function syncHubView(root: HTMLElement, tab: HubTab, me: { role: Ro
     h('div', { class: 'page-head' }, h('h1', null, 'sync'),
       h('span', { class: 'muted' }, 'what is out of step, and what moves when · nothing syncs by itself')),
     h('nav', { class: 'tabs', 'aria-label': 'Jump to' },
-      ...(mine ? [jump('folders', 'folders')] : []), jump('projects', 'projects'), ...(admin || mine ? [jump('nodes', 'nodes')] : [])),
-    needs, ...(mine ? [folders] : []), projects, ...(admin || mine ? [nodes] : []));
+      ...(mine ? [jump('folders', 'folders')] : []), jump('projects', 'projects'), ...(hosting ? [jump('reach', 'reach')] : []),
+      ...(admin || mine ? [jump('nodes', 'nodes')] : [])),
+    needs, ...(mine ? [folders] : []), projects, ...(hosting ? [reach] : []), ...(admin || mine ? [nodes] : []));
 
   const jobs: Promise<unknown>[] = [syncView(projects, me)];
+  if (hosting) jobs.push(reachWindow().then((w) => reach.append(w), (e) => reach.append(h('p', { class: 'error' }, String(e)))));
   if (mine) {
     jobs.push(foldersView(folders, '', {}, again));
     jobs.push(get<LocalOverview>('/api/local/overview').then((ov) => {
@@ -117,5 +123,5 @@ export async function syncHubView(root: HTMLElement, tab: HubTab, me: { role: Ro
     loadNodes();
   }
   await Promise.all(jobs);
-  if (tab === 'folders' || tab === 'nodes') document.getElementById(`hub-${tab}`)?.scrollIntoView({ block: 'start' });
+  if (tab === 'folders' || tab === 'nodes' || tab === 'reach') document.getElementById(`hub-${tab}`)?.scrollIntoView({ block: 'start' });
 }

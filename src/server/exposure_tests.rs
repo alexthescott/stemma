@@ -606,6 +606,8 @@ async fn a_public_address_chosen_on_the_page_applies_without_a_restart() {
     let r = get(&e.app, "/api/reach", &cookie).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.json()["mode"], "local");
+    // A node is a host even when its config was never written (started with --data-dir).
+    assert_eq!(r.json()["role"], "host");
     // Any host name is answered while no public address is set.
     async fn elsewhere(e: &Env) -> super::tests::Reply {
         send(

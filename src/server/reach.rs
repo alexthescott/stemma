@@ -32,16 +32,16 @@ fn serving_port(state: &AppState) -> u16 {
 }
 
 fn saved(state: &AppState) -> Hosting {
-    state
+    let mut h = state
         .0
         .opts
         .user_config
         .as_deref()
         .and_then(|c| hosting::load(c).ok())
-        .unwrap_or(Hosting {
-            has_store: true,
-            ..Default::default()
-        })
+        .unwrap_or_default();
+    // This server has a store, whether or not the user config names it (`--data-dir`).
+    h.has_store = true;
+    h
 }
 
 /// The widest reach the node has now, from its public addresses and `tailscale serve`, for a node

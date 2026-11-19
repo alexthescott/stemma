@@ -93,7 +93,8 @@ async function hostView(root: HTMLElement) {
       status.textContent = 'signing you in…';
       await login(name.value.trim(), pass.value);
       // A whole new page load: this address now belongs to the node, with none of the old state.
-      location.assign('/');
+      // Then the last question: who can reach it.
+      location.assign('/#/sync/reach');
     } catch (e3) {
       go.disabled = false;
       status.textContent = '';
