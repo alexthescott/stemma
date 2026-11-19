@@ -116,6 +116,11 @@ pub struct Store {
     writes: AtomicU32,
     tmp_seq: AtomicU64,
     budget: u64,
+    /// When each address was last forgotten, by its entry file: a write that began before then
+    /// is not kept (see [`Writer::publish`]). Held while an entry is saved or removed.
+    forgotten: std::sync::Mutex<std::collections::HashMap<PathBuf, u64>>,
+    /// Orders writes and forgets.
+    clock: AtomicU64,
 }
 
 impl Store {
@@ -131,6 +136,8 @@ impl Store {
             writes: AtomicU32::new(0),
             tmp_seq: AtomicU64::new(0),
             budget,
+            forgotten: std::sync::Mutex::default(),
+            clock: AtomicU64::new(0),
         }
     }
 
@@ -167,7 +174,14 @@ impl Store {
     /// Drops an address the node no longer gives this person. Its bytes go at the next sweep, or
     /// stay if another address still uses them.
     pub fn forget(&self, server: &str, user: &str, url: &str) {
-        let _ = fs::remove_file(Self::entry_path(&self.account(server, user), url));
+        let path = Self::entry_path(&self.account(server, user), url);
+        let mut forgotten = self.forgotten.lock().unwrap_or_else(|e| e.into_inner());
+        // A refusal is rare; a long-running page still shouldn't grow this without end.
+        if forgotten.len() > 1000 {
+            forgotten.clear();
+        }
+        forgotten.insert(path.clone(), self.clock.fetch_add(1, Ordering::SeqCst));
+        let _ = fs::remove_file(path);
     }
 
     /// Starts keeping an answer. `None` when the cache cannot be written, which only means this
@@ -190,6 +204,7 @@ impl Store {
             tmp,
             file,
             written: 0,
+            began: self.clock.fetch_add(1, Ordering::SeqCst),
             entry: Entry {
                 etag: meta.etag,
                 content_type: meta.content_type,
@@ -307,6 +322,8 @@ pub struct Writer<'a> {
     file: File,
     written: u64,
     entry: Entry,
+    /// When the write began (on the store's clock).
+    began: u64,
 }
 
 impl Writer<'_> {
@@ -329,6 +346,17 @@ impl Writer<'_> {
         let path = Store::body_path(&self.account, &self.entry.body)?;
         creds::create_private_dir(path.parent()?).ok()?;
         fs::rename(&self.tmp, &path).ok()?;
+        // The node refused this address while the answer was still arriving (a project deleted,
+        // access taken away): what arrived before that must not come back as a kept answer.
+        let forgotten = self
+            .store
+            .forgotten
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let entry = Store::entry_path(&self.account, &self.url);
+        if forgotten.get(&entry).is_some_and(|&at| at > self.began) {
+            return None;
+        }
         self.store.save_entry(&self.account, &self.url, &self.entry)
     }
 }
@@ -377,6 +405,26 @@ mod tests {
 
     fn got(s: &Store, k: Key<'_>) -> Option<Vec<u8>> {
         read_all(&mut s.lookup(k.server, k.user, k.url)?)
+    }
+
+    /// An answer still arriving when the node refused the address (the project was deleted) is
+    /// not kept: offline, the page would otherwise show what the node no longer gives.
+    #[test]
+    fn a_refusal_wins_over_an_answer_still_being_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let s = Store::new(d.path());
+        let url = "/api/projects/gone/log?line=main";
+        let mut w = s.writer(key("ann", url), meta(None)).unwrap();
+        assert!(w.write(b"{\"snapshots\":[]}"));
+        s.forget(SRV, "ann", url);
+        w.finish(None);
+        assert_eq!(got(&s, key("ann", url)), None);
+        // A new answer after the refusal is kept as usual.
+        put(&s, key("ann", url), None, b"{\"snapshots\":[1]}");
+        assert_eq!(
+            got(&s, key("ann", url)).as_deref(),
+            Some(&b"{\"snapshots\":[1]}"[..])
+        );
     }
 
     #[test]
