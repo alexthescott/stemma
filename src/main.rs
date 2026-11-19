@@ -29,10 +29,35 @@ pub const DEFAULT_BIND: &str = "127.0.0.1:8080";
 /// `localhost`, not `127.0.0.1`).
 pub const DEFAULT_WEB_URL: &str = "http://localhost:8080";
 
+/// The stack the command line runs on. Windows gives the main thread 1 MB, which a debug build
+/// (large, unoptimized frames in argument parsing and the server's setup) runs past before doing
+/// anything; Linux and macOS give 8 MB, so this matches them.
+#[cfg(windows)]
+const MAIN_STACK: usize = 8 * 1024 * 1024;
+
+fn run_cli() -> i32 {
+    match cli::run() {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("error: {e}");
+            1
+        }
+    }
+}
+
 fn main() {
-    if let Err(e) = cli::run() {
-        eprintln!("error: {e}");
-        std::process::exit(1);
+    // On Windows the work moves to a thread with a full-size stack. Not on macOS, where the
+    // status icon must run on the main thread.
+    #[cfg(windows)]
+    let code = std::thread::Builder::new()
+        .name("main".into())
+        .stack_size(MAIN_STACK)
+        .spawn(run_cli)
+        .map_or(1, |t| t.join().unwrap_or(101));
+    #[cfg(not(windows))]
+    let code = run_cli();
+    if code != 0 {
+        std::process::exit(code);
     }
 }
 
