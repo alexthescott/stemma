@@ -35,6 +35,16 @@ impl Kind {
         }
     }
 
+    /// What a person sees this agent called on this system: the launchd label on the Mac, the
+    /// Task Scheduler task (`\Stemma\serve`) on Windows.
+    pub fn shown(self) -> String {
+        if cfg!(windows) {
+            schtasks::task_name(self)
+        } else {
+            self.label().to_owned()
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Kind::Serve => "serve",

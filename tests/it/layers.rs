@@ -43,9 +43,7 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// The file without its test module, which may reach across layers to set things up.
 fn production_code(text: &str) -> &str {
-    text.find("#[cfg(test)]\nmod ")
-        .or_else(|| text.find("#[cfg(test)]\npub mod "))
-        .map_or(text, |at| &text[..at])
+    super::hygiene::production_code(text)
 }
 
 /// Every module named by a `crate::<name>` path, skipping comments.
@@ -85,7 +83,8 @@ fn violations(src: &Path) -> Vec<String> {
             let allowed =
                 used == module || theirs < mine || SAME_LAYER.contains(&(module, used.as_str()));
             if !allowed {
-                problems.push(format!("{} imports {used}", relative.display()));
+                let shown = relative.display().to_string().replace('\\', "/");
+                problems.push(format!("{shown} imports {used}"));
             }
         }
     }

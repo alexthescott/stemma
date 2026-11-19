@@ -328,16 +328,18 @@ fn open_log(log: &Path) -> std::io::Result<std::fs::File> {
         .open(log)
 }
 
-fn stamp() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+/// One supervisor line in the same shape as every other log line (local time, level,
+/// `[service]`), so `/check-logs` reads the supervisor and the agent alike.
+fn line(level: crate::logging::Level, msg: std::fmt::Arguments) -> String {
+    let ts = crate::logging::timestamp(crate::platform::now_secs());
+    crate::logging::format_line(&ts, level, "service", msg)
 }
 
 /// `stemma service run`: the supervisor the task starts. Runs `stemma <args>` and starts it
 /// again (after [`RESTART_PAUSE`]) whenever it stops, e.g. because the data drive is not
 /// plugged in yet. Never returns unless it cannot start at all.
 pub fn run(kind: Kind, keep_awake: bool, log: &Path, args: &[String]) -> Res<()> {
+    use crate::logging::Level;
     use std::io::Write;
     let exe = std::env::current_exe()?;
     let mut out = open_log(log)?;
@@ -353,9 +355,11 @@ pub fn run(kind: Kind, keep_awake: bool, log: &Path, args: &[String]) -> Res<()>
     loop {
         writeln!(
             out,
-            "[{}] supervisor: starting stemma {}",
-            stamp(),
-            args.join(" ")
+            "{}",
+            line(
+                Level::Info,
+                format_args!("starting stemma {}", args.join(" "))
+            )
         )?;
         let mut cmd = Command::new(&exe);
         cmd.args(args)
@@ -371,20 +375,27 @@ pub fn run(kind: Kind, keep_awake: bool, log: &Path, args: &[String]) -> Res<()>
                 let status = child.wait()?;
                 match after_exit(kind, status.code()) {
                     Next::Stop => {
-                        writeln!(out, "[{}] supervisor: tray quit; stopping", stamp())?;
+                        let msg = line(Level::Info, format_args!("tray quit; stopping"));
+                        writeln!(out, "{msg}")?;
                         return Ok(());
                     }
                     Next::Now => pause = Duration::ZERO,
                     Next::Later => {}
                 }
-                writeln!(
-                    out,
-                    "[{}] supervisor: stemma stopped ({status}); starting again in {}s",
-                    stamp(),
-                    pause.as_secs()
-                )?;
+                let msg = line(
+                    Level::Warn,
+                    format_args!(
+                        "stemma stopped ({status}); starting again in {}s",
+                        pause.as_secs()
+                    ),
+                );
+                writeln!(out, "{msg}")?;
             }
-            Err(e) => writeln!(out, "[{}] supervisor: cannot start stemma: {e}", stamp())?,
+            Err(e) => writeln!(
+                out,
+                "{}",
+                line(Level::Error, format_args!("cannot start stemma: {e}"))
+            )?,
         }
         std::thread::sleep(pause);
     }
@@ -658,6 +669,14 @@ mod tests {
             after_exit(Kind::Watch, Some(crate::tray::RESTART_EXIT_CODE)),
             Next::Later
         );
+    }
+
+    #[test]
+    fn supervisor_lines_look_like_every_other_log_line() {
+        let l = line(crate::logging::Level::Warn, format_args!("stemma stopped"));
+        let (ts, rest) = l.split_once(' ').unwrap();
+        assert!(ts.starts_with("20") && ts.contains('T'), "{l}");
+        assert_eq!(rest, "WARN [service] stemma stopped");
     }
 
     #[test]

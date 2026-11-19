@@ -194,7 +194,9 @@ fn disk_space_impl(path: &Path) -> Option<DiskSpace> {
 }
 
 /// Reads the last line of `df -Pk` output. The filesystem and mount names can contain spaces,
-/// so the numbers are found by working back from the `NN%` column.
+/// so the numbers are found by working back from the `NN%` column. Windows asks the OS directly,
+/// but the parser's tests still run there.
+#[cfg(any(unix, test))]
 pub fn parse_df(text: &str) -> Option<DiskSpace> {
     let line = text.lines().rfind(|l| !l.trim().is_empty())?;
     let toks: Vec<&str> = line.split_whitespace().collect();

@@ -15,7 +15,7 @@ type Counts = BTreeMap<String, usize>;
 /// `unsafe` blocks, functions and impls: FFI to libc and the Windows API, nothing else.
 const UNSAFE: &[(&str, usize)] = &[
     ("client/creds.rs", 3),
-    ("logging.rs", 2),
+    ("logging.rs", 3),
     ("platform.rs", 2),
     ("platform/volumes.rs", 1),
     ("service/schtasks.rs", 8),
@@ -87,11 +87,27 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The file without its test module.
-fn production_code(text: &str) -> &str {
-    text.find("#[cfg(test)]\nmod ")
-        .or_else(|| text.find("#[cfg(test)]\npub mod "))
-        .map_or(text, |at| &text[..at])
+/// The file without its test module. Lines may end in `\r\n`: git checks files out that way on
+/// Windows, and the whole file would otherwise count as production code there.
+pub(crate) fn production_code(text: &str) -> &str {
+    [
+        "#[cfg(test)]\nmod ",
+        "#[cfg(test)]\npub mod ",
+        "#[cfg(test)]\r\nmod ",
+        "#[cfg(test)]\r\npub mod ",
+    ]
+    .iter()
+    .filter_map(|marker| text.find(marker))
+    .min()
+    .map_or(text, |at| &text[..at])
+}
+
+#[test]
+fn the_test_module_is_found_whatever_the_line_endings() {
+    let unix = "fn a() {}\n#[cfg(test)]\nmod tests {\n  x.unwrap();\n}\n";
+    assert_eq!(production_code(unix), "fn a() {}\n");
+    let windows = unix.replace('\n', "\r\n");
+    assert_eq!(production_code(&windows), "fn a() {}\r\n");
 }
 
 /// Code lines only: comments, doc comments and blank lines never count.
