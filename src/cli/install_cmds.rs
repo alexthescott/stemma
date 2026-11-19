@@ -48,21 +48,42 @@ fn request(kind: Kind, no_load: bool, print: bool) -> ServiceInstall {
 /// Copies the running program to `dest`, beside it first and then renamed, so a program that is
 /// already running from there is never half replaced. Does nothing when it already is `dest`.
 fn copy_program(dest: &Path) -> CliResult {
-    let me = std::env::current_exe()?;
+    copy_program_from(&std::env::current_exe()?, dest)
+}
+
+fn copy_program_from(me: &Path, dest: &Path) -> CliResult {
     let same = |a: &Path, b: &Path| matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b);
-    if same(&me, dest) {
+    if same(me, dest) {
         return Ok(());
     }
     let parent = dest.parent().ok_or("no folder to install into")?;
     std::fs::create_dir_all(parent)?;
     let staged = parent.join(format!("{}.new", exe_name()));
-    std::fs::copy(&me, &staged)?;
-    std::fs::rename(&staged, dest).map_err(|e| {
-        format!(
+    std::fs::copy(me, &staged)?;
+    if let Err(e) = std::fs::rename(&staged, dest) {
+        // Windows will not replace a program that is running (the page or the tray), but it will
+        // rename one: set the running copy aside, then put the new one in its place. The old
+        // copy goes when the next install finds it no longer running.
+        #[cfg(windows)]
+        {
+            let aside = parent.join("stemma.old.exe");
+            let _ = std::fs::remove_file(&aside);
+            if std::fs::rename(dest, &aside).is_ok() {
+                if std::fs::rename(&staged, dest).is_ok() {
+                    return Ok(());
+                }
+                let _ = std::fs::rename(&aside, dest);
+            }
+        }
+        let _ = std::fs::remove_file(&staged);
+        return Err(format!(
             "could not replace {} ({e}); if Stemma is running, run `stemma uninstall` first and try again",
             dest.display()
         )
-    })?;
+        .into());
+    }
+    #[cfg(windows)]
+    let _ = std::fs::remove_file(parent.join("stemma.old.exe"));
     Ok(())
 }
 
@@ -107,7 +128,7 @@ pub(super) fn uninstall() -> CliResult {
         } else {
             "was not installed"
         };
-        println!("{} {outcome}", kind.label());
+        println!("{} {outcome}", kind.shown());
     }
     println!(
         "The program file {} and your stores and folders were left alone; delete the file if you like.",
@@ -128,4 +149,49 @@ pub(super) fn open() -> CliResult {
     println!("opening {}", url.split("/?").next().unwrap_or(&url));
     crate::platform::open_url(&url)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(windows)]
+    use super::*;
+
+    /// Upgrading while the installed copy runs (the page and the tray start at log on) must
+    /// work: Windows refuses to overwrite a running program, so it is set aside instead.
+    #[cfg(windows)]
+    #[test]
+    fn install_replaces_a_running_copy() {
+        let me = std::env::current_exe().unwrap();
+        let d = tempfile::tempdir().unwrap();
+        let dest = d.path().join("stemma.exe");
+        std::fs::copy(&me, &dest).unwrap();
+        // The copied test binary, kept busy by the ignored sleeper below.
+        let mut running = std::process::Command::new(&dest)
+            .args([
+                "--ignored",
+                "--exact",
+                "cli::install_cmds::tests::sleeper",
+                "--quiet",
+            ])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let result = copy_program_from(&me, &dest);
+        let _ = running.kill();
+        let _ = running.wait();
+        result.unwrap();
+        assert!(dest.exists());
+        assert!(!d.path().join("stemma.exe.new").exists());
+        // The next install clears the copy that was set aside, now that nothing runs it.
+        copy_program_from(&me, &dest).unwrap();
+        assert!(!d.path().join("stemma.old.exe").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "helper process for install_replaces_a_running_copy"]
+    fn sleeper() {
+        std::thread::sleep(std::time::Duration::from_secs(10));
+    }
 }

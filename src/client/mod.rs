@@ -457,6 +457,7 @@ pub fn unlink(target: &str, dir: &Path) -> CliResult {
     let _ = std::fs::remove_file(dir.join(format!("cache-{id}.json")));
     drop(lock);
     let _ = std::fs::remove_file(dir.join(format!("link-{id}.lock")));
+    let _ = std::fs::remove_file(lock::holder_path(dir, &id));
     println!(
         "Unlinked {}. Nothing was deleted: the folder and everything already on the server stay as they are.",
         gone.dir

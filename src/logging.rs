@@ -112,7 +112,7 @@ pub fn write(level: Level, component: &str, args: fmt::Arguments) {
     eprintln!("{line}");
 }
 
-fn format_line(ts: &str, level: Level, component: &str, args: fmt::Arguments) -> String {
+pub fn format_line(ts: &str, level: Level, component: &str, args: fmt::Arguments) -> String {
     // One event per line, whatever the message holds, so the log can be read line by line.
     let msg = args.to_string().replace(['\r', '\n'], " ⏎ ");
     format!("{ts} {} [{component}] {msg}", level.name())
@@ -229,7 +229,58 @@ fn local_parts(secs: u64) -> Option<Parts> {
     ))
 }
 
-#[cfg(not(unix))]
+/// Windows: the time zone's rules for that date (so daylight saving is right for old lines too),
+/// and the offset is how far the local wall clock is from UTC.
+#[cfg(windows)]
+fn local_parts(secs: u64) -> Option<Parts> {
+    use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
+    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+    // FILETIME counts 100 ns ticks from 1601-01-01; 11 644 473 600 s separate it from 1970.
+    let ticks = secs.checked_add(11_644_473_600)?.checked_mul(10_000_000)?;
+    let ft = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    // SAFETY: SYSTEMTIME is plain data; each call only reads its input and writes the struct it
+    // is given. A null zone means the zone this computer is set to.
+    let local = unsafe {
+        let mut utc: SYSTEMTIME = std::mem::zeroed();
+        let mut local: SYSTEMTIME = std::mem::zeroed();
+        if FileTimeToSystemTime(&ft, &mut utc) == 0
+            || SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc, &mut local) == 0
+        {
+            return None;
+        }
+        local
+    };
+    let (y, mo, d) = (
+        i64::from(local.wYear),
+        u32::from(local.wMonth),
+        u32::from(local.wDay),
+    );
+    let (h, mi, s) = (
+        u32::from(local.wHour),
+        u32::from(local.wMinute),
+        u32::from(local.wSecond),
+    );
+    let wall = days_from_civil(y, mo, d) * 86_400 + i64::from(h * 3600 + mi * 60 + s);
+    let offset = wall - i64::try_from(secs).ok()?;
+    Some((y, mo, d, h, mi, s, offset))
+}
+
+/// Days since 1970-01-01 of a calendar date (the inverse of [`utc_parts`]'s date).
+#[cfg(any(windows, test))]
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m = i64::from(m);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(d) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+#[cfg(not(any(unix, windows)))]
 fn local_parts(_secs: u64) -> Option<Parts> {
     None
 }
@@ -352,6 +403,29 @@ mod tests {
             "{t}"
         );
         assert_eq!(t.len(), if t.ends_with('Z') { 20 } else { 25 }, "{t}");
+    }
+
+    #[test]
+    fn days_from_civil_undoes_utc_parts() {
+        for secs in [0, 951_782_400, 1_794_455_099, 1_798_761_599, 4_102_444_800] {
+            let (y, mo, d, h, mi, s) = utc_parts(secs);
+            let back = days_from_civil(y, mo, d) * 86_400 + i64::from(h * 3600 + mi * 60 + s);
+            assert_eq!(back, secs as i64);
+        }
+    }
+
+    /// Lines are in local time on every platform the services run on (Windows used to fall back
+    /// to UTC), and the offset they carry is exactly the distance from UTC.
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn local_time_is_known_and_its_offset_is_right() {
+        for secs in [1_794_455_099u64, 1_783_000_000] {
+            let (y, mo, d, h, mi, s, off) = local_parts(secs).expect("the local zone is readable");
+            assert!(off.abs() <= 14 * 3600, "{off}");
+            let wall = days_from_civil(y, mo, d) * 86_400 + i64::from(h * 3600 + mi * 60 + s);
+            assert_eq!(wall - off, secs as i64);
+            assert!(!timestamp(secs).ends_with('Z') || off == 0);
+        }
     }
 
     #[test]

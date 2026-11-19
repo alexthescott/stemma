@@ -290,6 +290,8 @@ mod tests {
         assert!(!unit(&spec(Kind::Watch)).contains("network-online"));
     }
 
+    // Unix paths: on Windows `/data/cfg` has no drive, so it is not absolute (and systemd is Linux).
+    #[cfg(unix)]
     #[test]
     fn units_live_where_systemd_looks_for_a_persons_own() {
         let home = Path::new("/home/pi");

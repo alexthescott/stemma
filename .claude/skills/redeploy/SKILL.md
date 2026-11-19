@@ -1,9 +1,11 @@
 ---
 name: redeploy
-description: Rebuild the release binary, install it to ~/.local/bin, and restart whichever Stemma launchd services exist on this Mac. Works on a machine with a store (full node) or without one (sync-only client). Use for "rebuild and re-serve", "re-serve our instance", "migrate and re-serve" (e.g. after a git pull).
+description: Rebuild the release binary, install it, and restart whichever Stemma services exist on this computer (launchd on the Mac, Task Scheduler on Windows). Works on a machine with a store (full node) or without one (sync-only client). Use for "rebuild and re-serve", "re-serve our instance", "migrate and re-serve" (e.g. after a git pull).
 ---
 
 # Redeploy the local Stemma instance
+
+**On Windows, skip to "Windows" at the end.** Everything before it is the Mac.
 
 Stemma on this Mac runs under launchd. Which services exist depends on the machine, so detect first, never assume.
 
@@ -72,3 +74,25 @@ Give: mode (store or client), build result, which services were restarted or ski
 
 - Schema migrations run automatically on start (store mode), so "migrate and re-serve" needs nothing extra.
 - Client mode does not auto-switch if a drive is plugged in later. The serve plist has no data dir, so it stays sync-only until the plist or `STEMMA_DATA_DIR` / config `data_dir` is changed.
+
+## Windows
+
+Stemma on Windows runs as per-user Task Scheduler tasks in the `\Stemma\` folder (`serve`, `watch`, `tray`), each a
+`stemma service run` supervisor. `stemma install` set them up; the binary is `%LOCALAPPDATA%\Programs\stemma\stemma.exe`.
+The mode comes from the user config, not the task: `serve` has no data dir on its command line and serves the store
+remembered by `stemma init --remember` (`data_dir` in `%APPDATA%\stemma\config.toml`), or sync-only when there is none.
+
+1. **Detect:** `schtasks /Query /FO LIST /TN \Stemma\serve` (and `watch`, `tray`); `stemma status` shows the mode
+   and store. A remembered store whose folder is missing is the "drive vanished" case below.
+2. **Build:** `cargo build --release` (cargo is on PATH). If Smart App Control blocks a build script or binary
+   ("An Application Control policy has blocked this file", os error 4551), say so and stop; turning it off is the
+   owner's decision.
+3. **Install and restart in one step:** `target\release\stemma.exe install`. It copies itself to the install folder
+   (setting a running copy aside as `stemma.old.exe`, which Windows allows where replacing it is refused),
+   re-registers `serve` and `tray`, and restarts them. If `watch` was installed, re-run
+   `stemma service install watch` from the installed binary so it restarts on the new one.
+4. **Verify (wait ~4s):** `curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:8080/` (the port is in
+   `stemma service status`; healthy is 200/302/401), `stemma service status` (each installed task running), and
+   the logs `%LOCALAPPDATA%\stemma\logs\stemma-{serve,tray,watch}.log` for ERROR/panic and the
+   "listening on" / "sync only" line.
+5. **Report** as for the Mac. Never run a second `stemma serve` against the store by hand.

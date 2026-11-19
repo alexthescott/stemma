@@ -33,3 +33,10 @@ Logs live in `~/Library/Logs/stemma-{serve,watch,tray}.log` (launchd sends stdou
 7. If everything is clean, say so in one line with the time range checked.
 
 The sandbox may block `lsof` and connections to localhost; ask the owner to run `! curl ...` or `! lsof ...` rather than guessing.
+
+## Windows
+
+Logs are `%LOCALAPPDATA%\stemma\logs\stemma-{serve,watch,tray}.log` (moved to `.old` past 10 MB by the
+`stemma service run` supervisor, which also adds its own `[service]` lines when it restarts an agent). Service
+state: `stemma service status` and `schtasks /Query /FO LIST /TN \Stemma\serve`. Line format and the steps are the
+same as above.
