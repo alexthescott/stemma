@@ -62,10 +62,19 @@ pub async fn list_users(
     Extension(s): Extension<Session>,
 ) -> ApiResult<Json<Value>> {
     require_admin(&s)?;
-    let users = state.with_read(|r| r.list_users()).await?;
+    let users = state
+        .with_read(|r| {
+            r.list_users()?
+                .into_iter()
+                .map(|u| Ok((r.home_of(u.id)?, u)))
+                .collect::<Result<Vec<_>, crate::repo::RepoError>>()
+        })
+        .await?;
     Ok(Json(json!({
-        "users": users.iter().map(|u| json!({
+        "users": users.iter().map(|(home, u)| json!({
             "name": u.name, "role": u.role.as_str(), "pending": u.pending, "created_at": u.created_at,
+            // The node that signs this person in, for an account vouched for by another node.
+            "home": home,
         })).collect::<Vec<_>>()
     })))
 }

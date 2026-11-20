@@ -87,6 +87,8 @@ pub(super) struct Inner {
     pub(super) local_webauthn: Arc<::webauthn_rs::Webauthn>,
     /// Browser sessions (by their CSRF value) that confirmed with a localhost passkey, and when.
     pub(super) confirmed: Mutex<std::collections::HashMap<String, std::time::Instant>>,
+    /// Sign-ins started here "with another node": nonce to (home node key, expiry).
+    pub(super) signins_pending: Mutex<std::collections::HashMap<String, (String, u64)>>,
     /// Which addresses this node answers at (see `exposure`).
     pub(super) exposure: std::sync::RwLock<Arc<super::exposure::Exposure>>,
 }
@@ -248,6 +250,7 @@ impl AppState {
             ceremonies: Mutex::new(webauthn::Ceremonies::default()),
             local_webauthn: Arc::new(local_webauthn),
             confirmed: Mutex::default(),
+            signins_pending: Mutex::default(),
             exposure: std::sync::RwLock::new(Arc::new(exposure)),
         })))
     }

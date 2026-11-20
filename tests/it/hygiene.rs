@@ -74,6 +74,7 @@ const URLS: &[(&str, usize)] = &[
     ("server/exposure.rs", 5),
     ("server/locality.rs", 2),
     ("server/reach.rs", 1),
+    ("server/vouch.rs", 2),
     ("server/webauthn.rs", 2),
     ("service/launchd.rs", 1),
     ("service/schtasks.rs", 1),

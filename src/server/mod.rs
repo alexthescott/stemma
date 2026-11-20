@@ -25,6 +25,7 @@ pub(crate) mod session;
 mod storage;
 mod tokens;
 mod upload;
+mod vouch;
 mod webauthn;
 
 use crate::repo::DataDir;
@@ -175,6 +176,8 @@ mod tests;
 
 #[cfg(test)]
 mod token_tests;
+#[cfg(test)]
+mod vouch_tests;
 
 #[cfg(test)]
 mod upload_tests;

@@ -4,7 +4,7 @@ use super::signin::{login, logout, me, status};
 use super::state::AppState;
 use super::{
     accounts, api, assets, avatar, edit, filemeta, local, locality, node_info, node_proxy, nodes,
-    peer, prefs, reach, session, storage, tokens, upload, webauthn,
+    peer, prefs, reach, session, storage, tokens, upload, vouch, webauthn,
 };
 use axum::extract::DefaultBodyLimit;
 use axum::extract::State;
@@ -70,6 +70,7 @@ fn machine_routes(state: &AppState) -> Router<AppState> {
         .route("/api/nodes/{peer}", axum::routing::delete(nodes::remove))
         .route("/api/nodes/{peer}/grants", post(nodes::set_grants))
         .route("/api/nodes/{peer}/address", post(nodes::set_address))
+        .route("/api/nodes/{peer}/signin", post(nodes::set_signin))
         .route("/api/nodes/{peer}/remote", get(nodes::remote))
         .route("/api/nodes/{peer}/jobs", post(nodes::start_job))
         .route("/api/reach", get(reach::get).post(reach::set))
@@ -119,6 +120,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/webauthn/available", get(webauthn::available))
         .route("/api/webauthn/login/start", post(webauthn::login_start))
         .route("/api/webauthn/login/finish", post(webauthn::login_finish))
+        .route("/api/signin/homes", get(vouch::homes))
+        .route("/api/signin/elsewhere", post(vouch::start))
+        .route("/api/signin/from", post(vouch::finish))
         .route(
             "/api/invites/{token}",
             get(accounts::invite_info).post(accounts::accept_invite),
@@ -181,6 +185,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/tokens", get(tokens::list))
         .route("/api/tokens/{id}", axum::routing::delete(tokens::revoke))
         .route("/api/logout", post(logout))
+        .route("/api/signin/vouch", post(vouch::vouch))
         .route("/api/me/password", post(accounts::change_password))
         .route("/api/me/name", post(accounts::change_name))
         .merge(machine)
