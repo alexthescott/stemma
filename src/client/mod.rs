@@ -19,6 +19,8 @@ pub mod scope;
 pub mod stash;
 pub mod status;
 pub mod sync;
+#[cfg(test)]
+mod testkit;
 mod upload;
 pub mod watch;
 pub mod webcache;

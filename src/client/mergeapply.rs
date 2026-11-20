@@ -267,81 +267,10 @@ pub fn apply_plan(target: &Target, items: &[PlanItem]) -> Result<PlanApplied, Do
 #[cfg(test)]
 mod tests {
     use super::super::reconcile::{plan, resolve, Choice};
-    use super::super::scan;
-    use super::*;
-    use crate::ingest::IgnoreRules;
-    use std::collections::HashMap;
-    use std::io::{Cursor, Read};
 
-    struct Fake {
-        blobs: HashMap<String, Vec<u8>>,
-        corrupt: Vec<String>,
-    }
-    impl Source for Fake {
-        fn open(&self, _s: &str, e: &Entry) -> Result<Box<dyn Read + Send>, String> {
-            let mut data = self.blobs.get(&e.hash).cloned().ok_or("not found")?;
-            if self.corrupt.contains(&e.hash) {
-                data[0] ^= 0xff;
-            }
-            Ok(Box::new(Cursor::new(data)))
-        }
-    }
-    fn hash(b: &[u8]) -> String {
-        blake3::hash(b).to_hex().to_string()
-    }
-    fn entry(path: &str, data: &[u8]) -> Entry {
-        Entry {
-            path: path.into(),
-            size: data.len() as u64,
-            hash: hash(data),
-            executable: false,
-        }
-    }
-    fn fake(files: &[&[u8]]) -> Fake {
-        Fake {
-            blobs: files.iter().map(|d| (hash(d), d.to_vec())).collect(),
-            corrupt: vec![],
-        }
-    }
-    fn write(root: &Path, rel: &str, data: &[u8]) {
-        let p = root.join(rel);
-        fs::create_dir_all(p.parent().unwrap()).unwrap();
-        fs::write(p, data).unwrap();
-    }
-    fn local_of(root: &Path) -> BTreeMap<String, String> {
-        let sc = scan::scan(root, &IgnoreRules::default()).unwrap();
-        sc.files
-            .iter()
-            .map(|f| (f.rel.clone(), scan::hash_file(&f.abs).unwrap()))
-            .collect()
-    }
-    fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
-        local_of(root)
-            .keys()
-            .map(|k| (k.clone(), fs::read(root.join(k)).unwrap()))
-            .collect()
-    }
-    fn kept(root: &Path) -> BTreeMap<String, Vec<u8>> {
-        fn walk(d: &Path, prefix: &str, out: &mut BTreeMap<String, Vec<u8>>) {
-            for e in fs::read_dir(d).into_iter().flatten().flatten() {
-                let name = format!("{prefix}{}", e.file_name().to_string_lossy());
-                if e.path().is_dir() {
-                    walk(&e.path(), &format!("{name}/"), out);
-                } else {
-                    out.insert(name, fs::read(e.path()).unwrap());
-                }
-            }
-        }
-        let mut out = BTreeMap::new();
-        for stamp in fs::read_dir(root.join(super::super::down::TRASH_DIR))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            walk(&stamp.path(), "", &mut out);
-        }
-        out
-    }
+    use super::super::testkit::*;
+    use super::*;
+
     fn s(v: &[(&str, &[u8])]) -> BTreeMap<String, Vec<u8>> {
         v.iter().map(|(k, d)| ((*k).into(), d.to_vec())).collect()
     }
@@ -429,7 +358,7 @@ mod tests {
         assert_eq!((done.added, done.replaced, done.deleted), (1, 1, 1));
         // Everything replaced or removed matched the base, so there was nothing to keep.
         assert_eq!(done.kept, 0);
-        assert!(kept(c.dir.path()).is_empty());
+        assert!(trashed(c.dir.path()).is_empty());
     }
 
     #[test]
@@ -446,7 +375,7 @@ mod tests {
             b"both-theirs"
         );
         assert_eq!(done.kept, 1);
-        assert_eq!(kept(c.dir.path()), s(&[("both.wav", b"both-mine")]));
+        assert_eq!(trashed(c.dir.path()), s(&[("both.wav", b"both-mine")]));
     }
 
     #[test]
@@ -456,7 +385,7 @@ mod tests {
         let t = tree(c.dir.path());
         assert_eq!(t["both.wav"], b"both-mine");
         assert_eq!(t["both (sam).wav"], b"both-theirs");
-        assert!(kept(c.dir.path()).is_empty());
+        assert!(trashed(c.dir.path()).is_empty());
     }
 
     #[test]
@@ -486,7 +415,7 @@ mod tests {
         .unwrap();
         assert_eq!((done.deleted, done.kept), (1, 1));
         assert!(!r.join("x.txt").exists());
-        assert_eq!(kept(r), s(&[("x.txt", b"my edit")]));
+        assert_eq!(trashed(r), s(&[("x.txt", b"my edit")]));
     }
 
     #[test]
@@ -501,7 +430,7 @@ mod tests {
         );
         assert!(matches!(r, Err(DownError::Failed(_))));
         assert_eq!(tree(c.dir.path()), before);
-        assert!(kept(c.dir.path()).is_empty());
+        assert!(trashed(c.dir.path()).is_empty());
     }
 
     #[test]
@@ -598,7 +527,7 @@ mod tests {
             );
             // My version of the conflicting file is still recoverable.
             assert_eq!(
-                kept(c.dir.path()).get("both.wav").map(Vec::as_slice),
+                trashed(c.dir.path()).get("both.wav").map(Vec::as_slice),
                 Some(&b"both-mine"[..]),
                 "stop {stop}"
             );

@@ -632,10 +632,11 @@ pub(crate) fn check_peer_manifest(m: &Manifest) -> Result<(), Failure> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::testkit::{manifest, node, noise};
     use super::*;
     use crate::model::ManifestEntry;
-    use crate::repo::{DataDir, ProjectId};
-    use crate::store::ingest_reader;
+    use crate::repo::ProjectId;
+
     use std::sync::atomic::AtomicBool;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
@@ -669,42 +670,6 @@ mod tests {
             );
         }
         assert!(check_peer_manifest(&manifest_of(&["Kick.wav", "kick.wav"])).is_err());
-    }
-
-    fn node(name: &str) -> (TempDir, Repo) {
-        let dir = TempDir::new().unwrap();
-        let dd = DataDir::init(&dir.path().join(name)).unwrap();
-        let repo = Repo::open(&dd).unwrap().with_clock(|| 1_700_000_000);
-        (dir, repo)
-    }
-
-    fn manifest(repo: &Repo, files: &[(&str, Vec<u8>)]) -> Manifest {
-        let entries = files
-            .iter()
-            .map(|(path, data)| {
-                let rec = ingest_reader(repo.blobs(), &data[..]).unwrap();
-                ManifestEntry {
-                    path: (*path).into(),
-                    size: rec.size,
-                    executable: false,
-                    file_hash: rec.file_hash,
-                    chunks: rec.chunks,
-                }
-            })
-            .collect();
-        Manifest::new(entries).unwrap()
-    }
-
-    fn noise(len: usize, seed: u64) -> Vec<u8> {
-        let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-        (0..len)
-            .map(|_| {
-                x ^= x << 13;
-                x ^= x >> 7;
-                x ^= x << 17;
-                (x >> 24) as u8
-            })
-            .collect()
     }
 
     /// Serves another in-process repo, with switches to break things.

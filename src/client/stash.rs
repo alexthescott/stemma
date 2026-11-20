@@ -155,27 +155,12 @@ impl Source for StashSource {
 mod tests {
     use super::super::mergeapply::{apply_plan, Target};
     use super::super::reconcile::{resolve, Choice};
+    use super::super::testkit::{entry, tree, write};
     use super::super::{down::ApplyOptions, scan};
     use super::*;
     use crate::ingest::IgnoreRules;
 
-    fn hash(b: &[u8]) -> String {
-        blake3::hash(b).to_hex().to_string()
-    }
-    fn entry(path: &str, data: &[u8]) -> Entry {
-        Entry {
-            path: path.into(),
-            size: data.len() as u64,
-            hash: hash(data),
-            executable: false,
-        }
-    }
-    fn write(root: &Path, rel: &str, data: &[u8]) {
-        let p = root.join(rel);
-        fs::create_dir_all(p.parent().unwrap()).unwrap();
-        fs::write(p, data).unwrap();
-    }
-    fn local_of(root: &Path) -> LocalFiles {
+    fn local_files(root: &Path) -> LocalFiles {
         let sc = scan::scan(root, &IgnoreRules::default()).unwrap();
         let hashes = sc
             .files
@@ -195,13 +180,6 @@ mod tests {
             .collect();
         LocalFiles { hashes, meta }
     }
-    fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
-        local_of(root)
-            .hashes
-            .keys()
-            .map(|k| (k.clone(), fs::read(root.join(k)).unwrap()))
-            .collect()
-    }
 
     #[test]
     fn take_copies_changes_and_records_removals() {
@@ -216,7 +194,7 @@ mod tests {
             entry("edit.txt", b"orig"),
             entry("gone.txt", b"g"),
         ];
-        let files = local_of(r);
+        let files = local_files(r);
         let rec = take(r, cfg.path(), "id1", "base1", &base, &files, "t1").unwrap();
         let mut got: Vec<&str> = rec.files.iter().map(|e| e.path.as_str()).collect();
         got.sort();
@@ -228,7 +206,10 @@ mod tests {
         );
         assert_eq!(load(cfg.path(), "id1"), Some(rec));
         // The stash is not part of a scan of the folder.
-        assert!(local_of(r).hashes.keys().all(|k| !k.starts_with(TRASH_DIR)));
+        assert!(local_files(r)
+            .hashes
+            .keys()
+            .all(|k| !k.starts_with(TRASH_DIR)));
     }
 
     #[test]
@@ -238,14 +219,14 @@ mod tests {
         let r = d.path();
         write(r, "a.txt", b"mine");
         let base = vec![entry("a.txt", b"orig")];
-        let files = local_of(r);
+        let files = local_files(r);
         take(r, cfg.path(), "id", "b", &base, &files, "t1").unwrap();
         let again = take(r, cfg.path(), "id", "b", &base, &files, "t2");
         assert!(matches!(again, Err(ClientError::Refused(_))));
 
         let clean = tempfile::tempdir().unwrap();
         write(clean.path(), "a.txt", b"orig");
-        let unchanged = local_of(clean.path());
+        let unchanged = local_files(clean.path());
         let none = take(
             clean.path(),
             cfg.path(),
@@ -275,7 +256,7 @@ mod tests {
         write(r, "edit.txt", b"mine-edit");
         write(r, "both.txt", b"mine-both");
         write(r, "mine.txt", b"mine-new");
-        let files = local_of(r);
+        let files = local_files(r);
         let rec = take(r, cfg.path(), "id", "b", &base, &files, "t1").unwrap();
 
         // Simulate the update to the node's version.
@@ -286,7 +267,7 @@ mod tests {
         write(r, "gone.txt", b"orig");
         write(r, "theirs.txt", b"theirs-new");
 
-        let now = local_of(r).hashes;
+        let now = local_files(r).hashes;
         let p = plan(&rec, &base, &now);
         // Only `both.txt` changed on both sides. `gone.txt` is removed by me, untouched there.
         assert_eq!(p.conflicts.len(), 1);

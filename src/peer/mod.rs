@@ -11,6 +11,8 @@ pub mod pairing;
 pub mod pull;
 pub mod push;
 pub mod signout;
+#[cfg(test)]
+mod testkit;
 
 /// The other node in a pull or push: the name it is known by here and the key it signs with.
 #[derive(Clone, Copy, Debug)]

@@ -143,13 +143,10 @@ pub struct Applied {
 
 #[cfg(test)]
 mod tests {
+    use super::super::testkit::*;
     use super::*;
 
     use super::super::progress::Progress;
-
-    use super::super::scan;
-
-    use crate::ingest::IgnoreRules;
 
     use std::collections::BTreeMap;
 
@@ -157,42 +154,8 @@ mod tests {
     use std::io::Read;
     use std::path::{Path, PathBuf};
 
-    use std::collections::HashMap;
     use std::io::Cursor;
 
-    struct Fake {
-        /// hash -> content
-        blobs: HashMap<String, Vec<u8>>,
-        /// Serve wrong bytes for these hashes.
-        corrupt: Vec<String>,
-    }
-    impl Source for Fake {
-        fn open(&self, _s: &str, e: &Entry) -> Result<Box<dyn Read + Send>, String> {
-            let mut data = self.blobs.get(&e.hash).cloned().ok_or("not found")?;
-            if self.corrupt.contains(&e.hash) {
-                data[0] ^= 0xff;
-            }
-            Ok(Box::new(Cursor::new(data)))
-        }
-    }
-
-    fn hash(b: &[u8]) -> String {
-        blake3::hash(b).to_hex().to_string()
-    }
-    fn entry(path: &str, data: &[u8]) -> Entry {
-        Entry {
-            path: path.into(),
-            size: data.len() as u64,
-            hash: hash(data),
-            executable: false,
-        }
-    }
-    fn fake(files: &[&[u8]]) -> Fake {
-        Fake {
-            blobs: files.iter().map(|d| (hash(d), d.to_vec())).collect(),
-            corrupt: vec![],
-        }
-    }
     #[cfg(unix)]
     #[test]
     fn nothing_is_written_through_a_symlinked_folder() {
@@ -211,34 +174,6 @@ mod tests {
         assert!(write_path(root.path(), "loop.wav").is_ok());
     }
 
-    fn write(root: &Path, rel: &str, data: &[u8]) {
-        let p = root.join(rel);
-        fs::create_dir_all(p.parent().unwrap()).unwrap();
-        fs::write(p, data).unwrap();
-    }
-    fn local_of(root: &Path) -> BTreeMap<String, String> {
-        let sc = scan::scan(root, &IgnoreRules::default()).unwrap();
-        sc.files
-            .iter()
-            .map(|f| (f.rel.clone(), scan::hash_file(&f.abs).unwrap()))
-            .collect()
-    }
-    fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
-        fn walk(d: &Path, prefix: &str, out: &mut BTreeMap<String, Vec<u8>>) {
-            for e in fs::read_dir(d).unwrap() {
-                let e = e.unwrap();
-                let name = format!("{prefix}{}", e.file_name().to_string_lossy());
-                if e.path().is_dir() {
-                    walk(&e.path(), &format!("{name}/"), out);
-                } else {
-                    out.insert(name, fs::read(e.path()).unwrap());
-                }
-            }
-        }
-        let mut out = BTreeMap::new();
-        walk(root, "", &mut out);
-        out
-    }
     fn run(
         root: &Path,
         base: &[Entry],
@@ -484,10 +419,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!((r.written, r.removed), (3, 2));
-        assert_eq!(tree(d.path()), expected_new());
+        assert_eq!(every_file(d.path()), expected_new());
         assert!(!d.path().join("sub").exists(), "emptied folder is removed");
         // No temporary files are left behind.
-        assert!(tree(d.path()).keys().all(|k| !k.contains("stemma-part")));
+        assert!(every_file(d.path())
+            .keys()
+            .all(|k| !k.contains("stemma-part")));
     }
 
     #[test]
@@ -530,7 +467,7 @@ mod tests {
                 "add" => write(d.path(), "mine.wav", b"unsynced take"),
                 _ => fs::remove_file(d.path().join("a.txt")).unwrap(),
             }
-            let before = tree(d.path());
+            let before = every_file(d.path());
             let e = run(
                 d.path(),
                 &base,
@@ -542,7 +479,7 @@ mod tests {
             .unwrap_err();
             assert!(matches!(e, DownError::Refused(_)), "{change}: {e}");
             assert!(e.to_string().contains("stemma sync"), "{e}");
-            assert_eq!(tree(d.path()), before, "{change}: folder untouched");
+            assert_eq!(every_file(d.path()), before, "{change}: folder untouched");
         }
     }
 
@@ -574,7 +511,7 @@ mod tests {
     fn a_corrupt_download_changes_nothing() {
         let (d, base, target, mut src) = scenario();
         src.corrupt.push(hash(b"d-new"));
-        let before = tree(d.path());
+        let before = every_file(d.path());
         let e = run(
             d.path(),
             &base,
@@ -591,9 +528,9 @@ mod tests {
                 .filter(|(k, _)| !k.ends_with(PART_SUFFIX))
                 .collect()
         };
-        assert_eq!(real(tree(d.path())), before, "no real file changed");
+        assert_eq!(real(every_file(d.path())), before, "no real file changed");
         // Bad bytes are not kept to carry on from. (A finished, checked file before it may be.)
-        for (name, bytes) in tree(d.path()) {
+        for (name, bytes) in every_file(d.path()) {
             if name.ends_with(PART_SUFFIX) {
                 assert!(
                     target.iter().any(|e| e.hash == hash(&bytes)),
@@ -620,7 +557,7 @@ mod tests {
             );
             assert!(matches!(r, Err(DownError::Interrupted)), "stop {stop}");
             // Whatever state it died in, every file is old or new, never torn.
-            for (p, data) in tree(d.path()) {
+            for (p, data) in every_file(d.path()) {
                 if p.contains("stemma-part") {
                     continue;
                 }
@@ -657,7 +594,7 @@ mod tests {
             )
             .unwrap();
             assert!(r.written + r.removed <= 5);
-            assert_eq!(tree(d.path()), expected_new(), "stop {stop}");
+            assert_eq!(every_file(d.path()), expected_new(), "stop {stop}");
         }
     }
 
@@ -790,91 +727,14 @@ mod tests {
 
 #[cfg(test)]
 mod mirror_tests {
+    use super::super::testkit::*;
     use super::*;
-
-    use super::super::scan;
-
-    use crate::ingest::IgnoreRules;
 
     use std::collections::BTreeMap;
 
     use std::fs::{self};
-    use std::io::Read;
+
     use std::path::Path;
-
-    use std::collections::HashMap;
-    use std::io::Cursor;
-
-    struct Fake {
-        blobs: HashMap<String, Vec<u8>>,
-        corrupt: Vec<String>,
-    }
-    impl Source for Fake {
-        fn open(&self, _s: &str, e: &Entry) -> Result<Box<dyn Read + Send>, String> {
-            let mut data = self.blobs.get(&e.hash).cloned().ok_or("not found")?;
-            if self.corrupt.contains(&e.hash) {
-                data[0] ^= 0xff;
-            }
-            Ok(Box::new(Cursor::new(data)))
-        }
-    }
-    fn hash(b: &[u8]) -> String {
-        blake3::hash(b).to_hex().to_string()
-    }
-    fn entry(path: &str, data: &[u8]) -> Entry {
-        Entry {
-            path: path.into(),
-            size: data.len() as u64,
-            hash: hash(data),
-            executable: false,
-        }
-    }
-    fn fake(files: &[&[u8]]) -> Fake {
-        Fake {
-            blobs: files.iter().map(|d| (hash(d), d.to_vec())).collect(),
-            corrupt: vec![],
-        }
-    }
-    fn write(root: &Path, rel: &str, data: &[u8]) {
-        let p = root.join(rel);
-        fs::create_dir_all(p.parent().unwrap()).unwrap();
-        fs::write(p, data).unwrap();
-    }
-    fn local_of(root: &Path) -> BTreeMap<String, String> {
-        let sc = scan::scan(root, &IgnoreRules::default()).unwrap();
-        sc.files
-            .iter()
-            .map(|f| (f.rel.clone(), scan::hash_file(&f.abs).unwrap()))
-            .collect()
-    }
-    fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
-        local_of(root)
-            .keys()
-            .map(|k| (k.clone(), fs::read(root.join(k)).unwrap()))
-            .collect()
-    }
-    fn trash_files(root: &Path) -> BTreeMap<String, Vec<u8>> {
-        fn walk(d: &Path, prefix: &str, out: &mut BTreeMap<String, Vec<u8>>) {
-            for e in fs::read_dir(d).into_iter().flatten().flatten() {
-                let name = format!("{prefix}{}", e.file_name().to_string_lossy());
-                if e.path().is_dir() {
-                    walk(&e.path(), &format!("{name}/"), out);
-                } else {
-                    out.insert(name, fs::read(e.path()).unwrap());
-                }
-            }
-        }
-        let mut out = BTreeMap::new();
-        // Skip the timestamp folder level so tests can ask for plain relative paths.
-        for stamp in fs::read_dir(root.join(TRASH_DIR))
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            walk(&stamp.path(), "", &mut out);
-        }
-        out
-    }
 
     /// The server's version: a.txt, dir/b.txt, c.txt.
     fn target() -> Vec<Entry> {
@@ -942,7 +802,7 @@ mod mirror_tests {
             "the folder now matches the version exactly"
         );
         // Nothing was deleted: every replaced or removed file is in the trash, byte for byte.
-        let trash = trash_files(root);
+        let trash = trashed(root);
         assert_eq!(trash["c.txt"], b"C-edited locally");
         assert_eq!(trash["extra/new.wav"], b"never synced");
         assert_eq!(trash["old.txt"], b"was synced once");
@@ -1029,7 +889,7 @@ mod mirror_tests {
         let t = tree(root);
         assert_eq!(t.len(), 3);
         assert_eq!(t["c.txt"], b"C");
-        let trash = trash_files(root);
+        let trash = trashed(root);
         assert_eq!(trash["c.txt"], b"mine");
         assert_eq!(trash["extra.txt"], b"extra");
     }
