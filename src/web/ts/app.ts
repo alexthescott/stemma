@@ -11,6 +11,7 @@ import { clearTrack } from './player.js';
 import { mountDock, refreshDock } from './dock.js';
 import { settingsView } from './settings.js';
 import { syncHubView } from './synchub.js';
+import { isSetupAddress, syncSetupView } from './syncsetup.js';
 import type { HubTab } from './synchub.js';
 import { foldersView } from './folders.js';
 import { welcomeView } from './setup.js';
@@ -42,7 +43,7 @@ function parseHash(): { view: string; name?: string; token?: string; sub?: strin
   // Storage lives in settings, and nodes and folders on the sync page; the old addresses still land there.
   if (path === '/storage') return { view: 'settings', sub: 'storage' };
   if (path === '/nodes') return { view: 'sync', sub: 'nodes' };
-  const sync = /^\/sync(?:\/(folders|computer|nodes|reach|accounts)?)?$/.exec(path);
+  const sync = /^\/sync(?:\/(folders|projects|setup|computer|nodes|reach|accounts)?)?$/.exec(path);
   if (sync) return { view: 'sync', sub: sync[1] || '' };
   const folders = /^\/folders(?:\/([a-z]+))?$/.exec(path);
   if (folders) return { view: 'folders', sub: folders[1] || '', params };
@@ -231,6 +232,7 @@ async function renderPage() {
   try {
     if (route.view === 'users') await usersView(main, user!, render);
     else if (route.view === 'settings') await settingsView(main, user!, role, route.sub);
+    else if (route.view === 'sync' && isSetupAddress(route.sub || '')) await syncSetupView(main, route.sub || '', { role, user }, render);
     else if (route.view === 'sync') await syncHubView(main, (route.sub || 'overview') as HubTab, { role, user }, render);
     else if (route.view === 'folders') await foldersView(main, route.sub!, route.params!, render);
     else if (route.view === 'welcome') await welcomeView(main, route.sub!);

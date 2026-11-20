@@ -8,7 +8,7 @@ import { act, ago, plural, pushDir, render, sameDir, tag } from './folderkit.js'
 import type { Redraw } from './folderkit.js';
 import { activityBand, interruptedTag, interruptedText, resumeButton } from './foldertransfer.js';
 
-function stateNote(f: FolderSummary) {
+export function stateNote(f: FolderSummary) {
   const merged = f.merged_into && f.state !== 'line_gone' ? ` · merged into ${f.merged_into}` : '';
   return stateNoteBase(f) + merged;
 }
@@ -34,7 +34,7 @@ let stopOverviewWatch = () => {};
 
 let lastOverviewReturn = 0;
 
-function watchOverview(root: HTMLElement, checkedAt: number, label: HTMLElement, redraw: () => unknown) {
+export function watchOverview(root: HTMLElement, checkedAt: number, label: HTMLElement, redraw: () => unknown) {
   stopOverviewWatch();
   const timer = setInterval(() => {
     if (!root.isConnected) { stopOverviewWatch(); return; }
@@ -109,24 +109,27 @@ export async function overviewView(root: HTMLElement) {
   ].filter(Boolean) as Node[]);
 }
 
+/** The one button a folder's row offers: the move its state calls for. */
+export function folderAction(f: FolderSummary, err: HTMLElement, refresh: Redraw): HTMLElement {
+  if (f.interrupted) return resumeButton(f.dir, err, refresh);
+  if (f.state === 'pending') {
+    const b: HTMLButtonElement = h('button', { class: 'button small', type: 'button', onclick: () => act(b, err, async () => { if (await pushDir(f.dir, err, refresh)) refresh(); }) }, `push ${plural(f.mine, 'file')}`);
+    return b;
+  }
+  if (f.state === 'behind') return h('a', { class: 'button small', href: `#/folders/plan?dir=${enc(f.dir)}` }, `bring in ${f.behind}`);
+  if (f.state === 'diverged') return h('a', { class: 'button small primary', href: `#/folders/folder?dir=${enc(f.dir)}` }, 'reconcile');
+  if (f.state === 'folder_missing') return h('a', { class: 'button small primary', href: `#/folders/folder?dir=${enc(f.dir)}` }, 'locate or remove');
+  if (f.state === 'line_gone') return h('a', { class: 'button small primary', href: `#/folders/folder?dir=${enc(f.dir)}` }, 'choose a line');
+  if (f.merged_into) return h('a', { class: 'button small', href: `#/folders/folder?dir=${enc(f.dir)}` }, `follow ${f.merged_into}…`);
+  return h('a', { class: 'button small', href: `#/folders/folder?dir=${enc(f.dir)}` }, 'open');
+}
+
 function foldersWindow(ov: LocalOverview, err: HTMLElement, refresh: Redraw) {
   if (!ov.folders.length) {
     return windowBox('synced folders', h('p', { class: 'muted' }, 'no folders yet. bring a project in below.'));
   }
   const rows = ov.folders.map((f) => {
-    const action = (() => {
-      if (f.interrupted) return resumeButton(f.dir, err, refresh);
-      if (f.state === 'pending') {
-        const b: HTMLButtonElement = h('button', { class: 'button small', type: 'button', onclick: () => act(b, err, async () => { if (await pushDir(f.dir, err, refresh)) refresh(); }) }, `push ${plural(f.mine, 'file')}`);
-        return b;
-      }
-      if (f.state === 'behind') return h('a', { class: 'button small', href: `#/folders/plan?dir=${enc(f.dir)}` }, `bring in ${f.behind}`);
-      if (f.state === 'diverged') return h('a', { class: 'button small primary', href: `#/folders/folder?dir=${enc(f.dir)}` }, 'reconcile');
-      if (f.state === 'folder_missing') return h('a', { class: 'button small primary', href: `#/folders/folder?dir=${enc(f.dir)}` }, 'locate or remove');
-      if (f.state === 'line_gone') return h('a', { class: 'button small primary', href: `#/folders/folder?dir=${enc(f.dir)}` }, 'choose a line');
-      if (f.merged_into) return h('a', { class: 'button small', href: `#/folders/folder?dir=${enc(f.dir)}` }, `follow ${f.merged_into}…`);
-      return h('a', { class: 'button small', href: `#/folders/folder?dir=${enc(f.dir)}` }, 'open');
-    })();
+    const action = folderAction(f, err, refresh);
     // The row names its project and state so the live "syncing now" band can mark it while it moves.
     return h('tr', { class: f.state === 'diverged' ? 'ls-hot' : null, 'data-project': f.project, 'data-dir': f.dir, 'data-state': f.state },
       h('td', null, h('strong', null, f.project), ' ', h('span', { class: 'sync-state' }, f.line), h('br'), h('span', { class: 'muted ls-path' }, f.dir)),

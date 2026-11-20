@@ -30,11 +30,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+mod batch;
 mod bringing_in;
 mod linking;
 mod local_files;
 mod reconciling;
 mod view;
+use batch::*;
 use bringing_in::*;
 use linking::*;
 use local_files::*;
@@ -488,6 +490,8 @@ where
     Router::new()
         .route("/api/local/overview", get(get_overview))
         .route("/api/local/check", post(check_now))
+        .route("/api/local/batch/plan", post(post_batch_plan))
+        .route("/api/local/batch/run", post(post_batch_run))
         .route("/api/local/folder", get(get_folder))
         .route("/api/local/compare", get(get_compare))
         .route("/api/local/adopt", post(post_adopt))

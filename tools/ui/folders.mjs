@@ -53,7 +53,7 @@ export async function folders(ctx) {
     check(await page.eval("location.hash") === '#/sync/folders', 'on a node the folders list is the folders section of the sync page');
     check(await page.eval("[...document.querySelectorAll('.topbar nav a')].some((a) => a.textContent === 'projects') && location.pathname === '/'"), 'on a node, folders sits inside the same app and top bar as projects');
     check(/Night Drive/.test(await page.text('.sync-table')), 'the node\'s own folders page lists the followed project');
-    check(await page.eval("(() => { const c = document.querySelector('.live-count'); return !!c && c.hidden === true; })()"), 'the at-a-glance strip hides "syncing now" while nothing moves');
+    check(await page.eval("!document.querySelector('.ls-syncing')"), 'no folder row says "syncing" while nothing moves');
     // A first upload another process runs (`stemma sync` from the command line): the band says so,
     // with its progress. The band is placed after it is made, as the sync page does; it used to stop
     // asking at once and stay empty.

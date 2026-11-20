@@ -251,6 +251,10 @@ export interface LocalOverview {
   mode: string;
   checked_at?: number | null;
 }
+/** One thing the safe-moves batch would do (`POST /api/local/batch/plan`), and what it did. */
+export interface BatchMove { dir: string; project: string; kind: 'push' | 'bring_in'; count: number }
+export interface BatchPlan { moves: BatchMove[]; skipped: { dir: string; project: string; reason: string }[] }
+export interface BatchRun { results: { dir: string; project: string; kind: string; ok: boolean; error?: string }[] }
 export interface TransferProgress {
   files_total: number;
   files_done: number;

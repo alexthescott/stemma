@@ -960,6 +960,70 @@ dialog.merge-flow { width: min(960px, 96vw); }
 .hub-need { display: flex; justify-content: space-between; align-items: center; gap: .75rem; flex-wrap: wrap; padding: .7rem 0; border-bottom: 1px solid var(--rule); }
 .hub-need.hot { background-image: repeating-linear-gradient(135deg, transparent 0 6px, var(--soft) 6px 8px); padding-left: .5rem; padding-right: .5rem; }
 
+/* The map: this computer, the node, the nodes linked to it, and what waits on each link. */
+.hub-map { display: flex; flex-wrap: wrap; align-items: stretch; margin: 0 0 1.25rem; }
+.hub-map-box { flex: 1 1 220px; display: flex; flex-direction: column; gap: 2px; padding: .9rem 1rem; border: 1px solid var(--ink); min-width: 0; overflow-wrap: anywhere; }
+.hub-map-box.dashed { border-style: dashed; }
+.hub-map-box strong { font-size: 1.1rem; }
+.hub-map-link { flex: 0 0 140px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 0 .6rem; text-align: center; font-size: .85rem; }
+.hub-map-link .rule { width: 100%; border-top: 2px solid var(--ink); }
+.hub-map-link.dashed .rule { border-top-style: dashed; }
+.hub-map-link.hot strong { color: var(--danger); }
+@media (max-width: 720px) {
+  .hub-map-link { flex: 1 1 100%; flex-direction: row; justify-content: flex-start; padding: .4rem 0; }
+  .hub-map-link .rule { width: 2rem; }
+}
+
+/* Safe moves: the plan, reviewed before anything runs. */
+.hub-safe { margin: 0 0 1.25rem; }
+.hub-safe-win .ls-row { justify-content: space-between; }
+
+/* The projects table: a word and a glyph for every state, so colour is never the only signal. */
+.hub-table td { vertical-align: top; }
+.hub-table .sync-state { border-color: transparent; padding-left: 0; }
+.hub-table .sync-state::before { content: "□ "; }
+.hub-table .sync-none::before, .hub-table .ls-never_synced::before, .hub-table .ls-offline::before { content: "▨ "; }
+.hub-table .sync-fast_forward::before, .hub-table .sync-new::before, .hub-table .sync-ahead::before,
+.hub-table .ls-pending::before, .hub-table .ls-behind::before { content: "▣ "; }
+.hub-table .sync-diverged::before, .hub-table .ls-diverged::before, .hub-table .ls-error::before,
+.hub-table .ls-folder_missing::before, .hub-table .ls-line_gone::before { content: "■ "; }
+.hub-table .sync-none, .hub-table .ls-never_synced, .hub-table .ls-offline { color: var(--mute); }
+.hub-table .cell-btn { background: none; border: 1px solid var(--ink); padding: .1rem .5rem; font: inherit; color: inherit; cursor: pointer; min-height: 32px; }
+.hub-table .cell-btn:hover { background: var(--ink); color: var(--paper); }
+.hub-table .hub-detail > td { padding: 0; }
+.hub-table .hub-detail[hidden] { display: none; }
+.hub-glyphs { margin: .25rem 0 0; font-size: .85rem; }
+@media (max-width: 700px) {
+  .hub-table thead { display: none; }
+  .hub-table, .hub-table tbody, .hub-table tr, .hub-table td { display: block; }
+  .hub-table tr[data-project] { border: 1px solid var(--ink); margin: 0 0 .75rem; padding: .5rem .6rem; }
+  .hub-table td { border: 0; padding: .2rem 0; }
+  .hub-table td:empty { display: none; }
+  .hub-table td[data-label]:not([data-label=""])::before { content: attr(data-label) " · "; color: var(--mute); }
+  .hub-table td:first-child::before, .hub-table td:last-child::before { content: none; }
+}
+
+/* The setup summary: each setting at a glance, a link to its section of the setup screen. */
+.hub-setup { margin: 1.25rem 0; }
+.hub-setup-head { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: baseline; justify-content: space-between; }
+.hub-setup-head h2 { margin: 0; font-size: 1.2rem; }
+.hub-setup-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: .75rem; margin-top: .6rem; }
+.hub-setup-card { display: flex; flex-direction: column; gap: 2px; padding: .9rem 1rem; min-height: 44px; border: 1px solid var(--ink); text-decoration: none; color: var(--ink); }
+.hub-setup-card:hover { background: var(--ink); color: var(--paper); }
+.hub-setup-card:hover .muted { color: inherit; }
+
+/* The setup screen: a rail of sections, each with what it is set to now, beside the sections. */
+.setup-layout { display: flex; flex-wrap: wrap; gap: 1.5rem; align-items: flex-start; }
+.setup-rail { flex: 0 0 220px; display: flex; flex-direction: column; border: 1px solid var(--ink); position: sticky; top: .5rem; }
+.setup-rail-link { display: flex; flex-direction: column; padding: .6rem .9rem; min-height: 44px; text-decoration: none; border-bottom: 1px solid var(--rule); }
+.setup-rail-link:last-child { border-bottom: 0; }
+.setup-rail-link:hover { background: var(--ink); color: var(--paper); }
+.setup-rail-link:hover .muted { color: inherit; }
+.setup-rail-value { font-size: .85rem; }
+.setup-body { flex: 999 1 520px; min-width: 0; }
+.setup-back { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
+@media (max-width: 720px) { .setup-rail { position: static; flex: 1 1 100%; } }
+
 /* ---- project header: identity, this line, and where the copies stand ---- */
 .head-win .win-body { padding: 18px 0 0; }
 .ph-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 22px; }

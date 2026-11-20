@@ -276,7 +276,7 @@ A folder follows a line on a node. When the folder has changed **and** the node 
 keeps no versions of its own (files-only mode), so what you changed is simply the folder as it is now; the node is the source of
 truth, and a folder only shows up in the node's history when you push it.
 
-The screens are the **folders** section of the sync page in the main web app (`#/sync/folders`, with `#/folders` still working): on a node they sit in the same app, top bar and theme as
+The screens are the **projects table** of the sync page in the main web app (`#/sync`; `#/sync/folders` and `#/folders` still land there): on a node they sit in the same app, top bar and theme as
 projects. On a computer with no store, `stemma serve` serves the same app with a short nav (folders and set up) and no sign-in; it
 needs no data directory (one that is configured but missing is still an error):
 
@@ -494,14 +494,28 @@ transfer is a button press that moves whole versions (snapshots), so you always 
 |---|---|---|
 | ![Fetching from a linked node](docs/screenshots/nodes-fetch.png) | ![The push dialog](docs/screenshots/push-dialog.png) | ![The Nodes page at phone width](docs/screenshots/nodes-phone.png) |
 
-### Settings on the sync page
+### The sync page
 
-Below what is out of step, the sync page holds every setting about computers and nodes, one plain section each:
-**this computer** (hosting a node or syncing folders only, and which node its folders use), **reach** (who can reach
-this node: only this computer, your tailnet, or a public address), **nodes** (the nodes you exchange versions with) and
-**accounts** (who this computer is signed in as, which projects it lists, and which nodes may sign people in here).
+The sync page itself is ordered by urgency: a **map** (this computer, the node, the nodes linked to it, and what waits on each
+link), **needs you** (folders and lines that wait for a decision), **safe moves**, then one **projects table** with each
+project's folder here and where it stands on every linked node (more than four linked nodes fold into one column). Every state
+is a word and a glyph, so colour is never the only signal.
 
-![The settings sections of the sync page](docs/screenshots/sync-settings.png)
+**Safe moves** is the batch: the pushes and bring-ins that lose nothing, shown as one plan and run only as planned. A diverged
+folder is never in it, and neither is a bring-in that would delete files or ask a question; those are listed as left out, with
+why. If a folder changed since the plan was shown, running it is refused and the new plan is shown instead.
+
+![Safe moves: the plan, before anything runs](docs/screenshots/sync-safe-moves.png)
+
+### Setup
+
+Every setting about computers and nodes is on its own screen, **setup** (`#/sync/setup`), a rail of plain sections that each show
+what they are set to now: **this computer** (hosting a node or syncing folders only, and which node its folders use), **reach**
+(who can reach this node: only this computer, your tailnet, or a public address), **nodes** (the nodes you exchange versions
+with) and **accounts** (who this computer is signed in as, which projects it lists, and which nodes may sign people in here).
+The old addresses (`#/sync/nodes`, `#/sync/reach`, ...) open it at that section.
+
+![The setup screen](docs/screenshots/sync-settings.png)
 
 ## Running the server
 

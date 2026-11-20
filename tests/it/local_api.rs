@@ -1534,3 +1534,88 @@ fn the_scope_chosen_on_the_page_is_kept_and_shown() {
     let ov = ui.get("/api/local/overview").json();
     assert_eq!(ov["remotes"][0]["scope"], "node", "{ov}");
 }
+
+#[test]
+fn safe_moves_are_planned_together_and_run_only_as_planned() {
+    let w = world();
+    let ui = &w.ui;
+    let ok = ui.post(
+        "/api/local/connect",
+        json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
+    );
+    assert_eq!(ok.status, 200, "{}", ok.body);
+    let laptop = w.tmp.path().join("SCOTTY_MUSIC");
+    fs::create_dir_all(&laptop).unwrap();
+    fs::write(laptop.join("mine.txt"), b"already here").unwrap();
+    let r = ui.post(
+        "/api/local/follow",
+        json!({"server": w.node_url(), "project": "scotty", "dir": laptop.to_str().unwrap()}),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let dir = r.json()["dir"].as_str().unwrap().to_owned();
+
+    // The folder has a file of its own: pushing it is a safe move, and nothing is skipped.
+    let plan = ui.post("/api/local/batch/plan", json!({})).json();
+    assert_eq!(plan["skipped"], json!([]), "{plan}");
+    assert_eq!(plan["moves"].as_array().unwrap().len(), 1, "{plan}");
+    assert_eq!(plan["moves"][0]["kind"], "push");
+    assert_eq!(plan["moves"][0]["dir"], json!(dir.clone()));
+
+    // A plan is for the folder as it was: after another change it is refused, and nothing moves.
+    fs::write(laptop.join("extra.txt"), b"added since").unwrap();
+    let stale = ui.post("/api/local/batch/run", json!({"moves": plan["moves"]}));
+    assert_eq!(stale.status, 409, "{}", stale.body);
+    assert_eq!(
+        ui.post("/api/local/check", json!({})).json()["folders"][0]["state"],
+        "pending"
+    );
+
+    let plan = ui.post("/api/local/batch/plan", json!({})).json();
+    let run = ui.post("/api/local/batch/run", json!({"moves": plan["moves"]}));
+    assert_eq!(run.status, 200, "{}", run.body);
+    assert_eq!(run.json()["results"][0]["ok"], true, "{}", run.body);
+    assert_eq!(
+        ui.get("/api/local/overview").json()["folders"][0]["state"],
+        "synced"
+    );
+    let nothing = ui.post("/api/local/batch/plan", json!({})).json();
+    assert_eq!(nothing["moves"], json!([]));
+    assert_eq!(
+        ui.post("/api/local/batch/run", json!({"moves": []})).status,
+        400
+    );
+
+    // The node moves on and no longer has the folder's own files: bringing that in would delete
+    // them, so it is not a safe move. It is listed as skipped, with why, and nothing is deleted.
+    w.node_save(&[("song.als", b"v1"), ("drums.wav", b"drums")], "second");
+    let plan = ui.post("/api/local/batch/plan", json!({})).json();
+    assert_eq!(plan["moves"], json!([]), "{plan}");
+    assert!(
+        plan["skipped"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("delete"),
+        "{plan}"
+    );
+    assert!(laptop.join("mine.txt").exists());
+
+    // A version that only adds is safe: it is brought in.
+    w.node_save(
+        &[
+            ("song.als", b"v1"),
+            ("drums.wav", b"drums"),
+            ("mine.txt", b"already here"),
+            ("extra.txt", b"added since"),
+            ("notes.md", b"# notes\n"),
+            ("kick.wav", b"kick-v1"),
+            ("bass.wav", b"bass"),
+        ],
+        "third",
+    );
+    let plan = ui.post("/api/local/batch/plan", json!({})).json();
+    assert_eq!(plan["moves"][0]["kind"], "bring_in", "{plan}");
+    let run = ui.post("/api/local/batch/run", json!({"moves": plan["moves"]}));
+    assert_eq!(run.status, 200, "{}", run.body);
+    assert_eq!(run.json()["results"][0]["ok"], true, "{}", run.body);
+    assert_eq!(fs::read(laptop.join("bass.wav")).unwrap(), b"bass");
+}

@@ -25,7 +25,11 @@ Each project on each node has one policy. A policy changes what the UI offers, n
 - `sync`: push and pull offered each time, one click each.
 - `origin`: this node accepts pushes into the project.
 
-The sync page lists **pending ops** per project. Each row is a button that runs exactly one op.
+The sync page lists **pending ops** per project, one row each, as a table with the project's folder here and its state on every
+linked node. Each cell with a move is a button that runs exactly one op. On top of the table, **safe moves** offers the pushes and
+bring-ins that lose nothing as one batch: `POST /api/local/batch/plan` lists them (a diverged folder, a bring-in that would delete
+files or ask a question, and a cut-off transfer are left out, with why) and `POST /api/local/batch/run` runs exactly that plan,
+refusing with 409 if any folder changed since it was made. Settings (this computer, reach, nodes, accounts) are on `#/sync/setup`.
 
 ## Delete
 

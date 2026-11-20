@@ -11,6 +11,7 @@ import { clearTrack } from './player.js';
 import { mountDock, refreshDock } from './dock.js';
 import { settingsView } from './settings.js';
 import { syncHubView } from './synchub.js';
+import { isSetupAddress, syncSetupView } from './syncsetup.js';
 import { foldersView } from './folders.js';
 import { welcomeView } from './setup.js';
 import { rememberAfterSignin, signinFromView, takeAfterSignin, vouchView } from './vouch.js';
@@ -40,7 +41,7 @@ function parseHash() {
         return { view: 'settings', sub: 'storage' };
     if (path === '/nodes')
         return { view: 'sync', sub: 'nodes' };
-    const sync = /^\/sync(?:\/(folders|computer|nodes|reach|accounts)?)?$/.exec(path);
+    const sync = /^\/sync(?:\/(folders|projects|setup|computer|nodes|reach|accounts)?)?$/.exec(path);
     if (sync)
         return { view: 'sync', sub: sync[1] || '' };
     const folders = /^\/folders(?:\/([a-z]+))?$/.exec(path);
@@ -271,6 +272,8 @@ async function renderPage() {
             await usersView(main, user, render);
         else if (route.view === 'settings')
             await settingsView(main, user, role, route.sub);
+        else if (route.view === 'sync' && isSetupAddress(route.sub || ''))
+            await syncSetupView(main, route.sub || '', { role, user }, render);
         else if (route.view === 'sync')
             await syncHubView(main, (route.sub || 'overview'), { role, user }, render);
         else if (route.view === 'folders')
