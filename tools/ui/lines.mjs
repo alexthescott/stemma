@@ -31,6 +31,7 @@ export async function lines(ctx) {
   check(await msgs() === 'main edit|base', `"every version" shows the whole line again (${await msgs()})`);
   // A filtered list hides the parent of "take edit", but it is still on the line: not "forked here".
   await page.go('#/p/Lines%20Test?line=take-2&path=new.txt');
+  await page.settled(); // the history of kick.txt is on screen until this page is ready
   await page.waitFor("document.querySelector('.history-scope') && document.querySelector('.history-list .snap-msg')", 'the history of new.txt on take-2');
   check(await msgs() === 'take edit', `new.txt's history is the version that added it (${await msgs()})`);
   check(!/forked here/.test(await page.text('.history-list')), 'a version whose parent is filtered out of the list is not called "forked here"');

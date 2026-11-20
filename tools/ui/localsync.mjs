@@ -175,6 +175,8 @@ export async function localsync(ctx) {
     const movedDir = join(dirname(frReal), 'SCOTTY_MUSIC_moved');
     renameSync(frReal, movedDir);
     await page.go('#/folders');
+    // The sync page swaps in once all of its sections have loaded.
+    await page.waitFor("[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'refresh')", 'the refresh button', 30000);
     await page.click('button', 'refresh');
     await page.waitFor("document.body.innerText.includes('folder not found')", 'the missing folder in the overview', 30000);
     await page.click('a', 'locate or remove');
@@ -190,6 +192,8 @@ export async function localsync(ctx) {
     check(true, 'pointing the link at the moved folder brings it back in sync, remembered state and all');
     rmSync(movedDir, { recursive: true, force: true });
     await page.go('#/folders');
+    // The sync page swaps in once all of its sections have loaded.
+    await page.waitFor("[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'refresh')", 'the refresh button', 30000);
     await page.click('button', 'refresh');
     await page.waitFor("document.body.innerText.includes('folder not found')", 'the deleted folder reported missing', 30000);
     await page.click('a', 'locate or remove');

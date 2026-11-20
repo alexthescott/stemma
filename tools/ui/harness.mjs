@@ -5,7 +5,7 @@
 // to choose one.
 
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, rmSync, realpathSync, readdirSync, renameSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, rmSync, realpathSync, readdirSync, renameSync, openSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +32,8 @@ if (!browserPath) { console.error('No Chromium-family browser found; set BROWSER
 if (!existsSync(BIN)) { console.error(`Build first: cargo build (${BIN} not found)`); process.exit(2); }
 
 export const tmp = mkdtempSync(join(tmpdir(), 'stemma-ui-'));
+// No test node may see this computer's real Tailscale (its name would end up in the screenshots).
+process.env.STEMMA_TAILSCALE = join(tmp, 'no-tailscale');
 export const procs = [];
 export let passed = 0;
 export const failures = [];
@@ -62,7 +64,9 @@ export function folder(name, files) {
 
 export function serve(store, port) {
   // A node reads the client config directory for its own folder links; keep it to this run's, never the real one.
-  const p = spawn(BIN, ['--data-dir', store, 'serve', '--bind', `127.0.0.1:${port}`, '--no-prebuild'], { stdio: 'ignore', env: { ...process.env, STEMMA_CLIENT_DIR: join(tmp, 'client') } });
+  // Its log goes beside the run's data (kept with --keep), for when a check needs to know why.
+  const log = openSync(join(tmp, `serve-${port}.log`), 'a');
+  const p = spawn(BIN, ['--data-dir', store, 'serve', '--bind', `127.0.0.1:${port}`, '--no-prebuild'], { stdio: ['ignore', log, log], env: { ...process.env, STEMMA_CLIENT_DIR: join(tmp, 'client'), STEMMA_LOG: 'debug' } });
   procs.push(p);
   return p;
 }
@@ -87,6 +91,8 @@ export class Page {
     throw new Error(`timed out waiting for: ${what}\nthe page said: ${seen}`);
   }
   async go(hash) { await this.eval(`location.hash = ${JSON.stringify(hash)}`); await sleep(150); }
+  /** Waits until the page being built is swapped in: until then the old one is still on screen. */
+  async settled() { await this.waitFor("!document.body.hasAttribute('aria-busy')", 'the page to finish loading', 30000); }
   async click(selector, text) {
     const ok = await this.eval(`(() => { const els = [...document.querySelectorAll(${JSON.stringify(selector)})]; const el = ${text ? `els.find((e) => e.textContent.trim().includes(${JSON.stringify(text)}))` : 'els[0]'}; if (!el) return false; el.click(); return true; })()`);
     if (!ok) throw new Error(`nothing to click: ${selector} ${text || ''}`);
