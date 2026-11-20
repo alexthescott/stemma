@@ -207,6 +207,20 @@ stemma logout                                         # forget the token and rev
   cleartext). LAN names, `*.local`, loopback and Tailscale addresses are fine; `--insecure` overrides.
 * To sync a folder, see the next section.
 
+### Signing in with your account from another node
+
+If you have an account on one node (say the Mac Mini) and want to use another node (say a friend's PC, or your own
+Windows machine), you don't need a second password. The other node's admin turns on **sign in with this node** for
+your node (sync page, under **accounts** or the node itself). Its sign-in page then offers **sign in with mac-mini**:
+you sign in at your own node as usual, it asks you to confirm, and you come back signed in.
+
+* The other node keeps no password of yours. You get an account there of your own (named after you, or `you@mac-mini` if
+  the name is taken), with no projects until its admin shares some.
+* A session made this way lasts a day. Changing your password at home, being removed there, or the other node turning the
+  option off or unlinking your node signs you out there at once.
+
+![Your home node asks before signing you in elsewhere](docs/screenshots/signin-vouch.png)
+
 ## Syncing a folder from your computer
 
 Point a folder (the whole thing, or just one subfolder) at a project and send it up without the web UI:
@@ -479,6 +493,15 @@ transfer is a button press that moves whole versions (snapshots), so you always 
 | Fetching from a node | Pushing a project | On a phone |
 |---|---|---|
 | ![Fetching from a linked node](docs/screenshots/nodes-fetch.png) | ![The push dialog](docs/screenshots/push-dialog.png) | ![The Nodes page at phone width](docs/screenshots/nodes-phone.png) |
+
+### Settings on the sync page
+
+Below what is out of step, the sync page holds every setting about computers and nodes, one plain section each:
+**this computer** (hosting a node or syncing folders only, and which node its folders use), **reach** (who can reach
+this node: only this computer, your tailnet, or a public address), **nodes** (the nodes you exchange versions with) and
+**accounts** (who this computer is signed in as, which projects it lists, and which nodes may sign people in here).
+
+![The settings sections of the sync page](docs/screenshots/sync-settings.png)
 
 ## Running the server
 
