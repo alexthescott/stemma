@@ -1565,3 +1565,42 @@ fn without_node(mut v: Value) -> Value {
     );
     v
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_hosts_admin_can_choose_which_projects_its_folders_list() {
+    let e = env();
+    let cfg = tempfile::tempdir().unwrap();
+    let state = AppState::new(
+        &e.dd,
+        ServeOptions {
+            local_sync_config: Some(cfg.path().to_path_buf()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let app = router(state.clone());
+    let (cookie, csrf) = login(&app).await;
+    state.mark_confirmed(&csrf);
+    let r = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        post(
+            &app,
+            "/api/local/scope",
+            &cookie,
+            &csrf,
+            json!({"server": "http://x", "scope": "node"}),
+        ),
+    )
+    .await
+    .expect("the change is answered at once, not after looking at every folder");
+    assert_eq!(
+        r.status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+    assert_eq!(
+        crate::client::scope::load(cfg.path(), "http://x"),
+        crate::client::scope::Scope::Node
+    );
+}
