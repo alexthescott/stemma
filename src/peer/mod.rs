@@ -10,3 +10,4 @@ pub mod announce;
 pub mod pairing;
 pub mod pull;
 pub mod push;
+pub mod signout;

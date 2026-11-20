@@ -1172,3 +1172,58 @@ async fn a_paired_node_tells_us_where_it_can_be_reached() {
         Some("https://scotty.tail1234.ts.net")
     );
 }
+
+#[tokio::test]
+async fn a_paired_node_signs_out_only_the_people_it_vouched_for() {
+    let w = world();
+    let bob = paired(&w).await;
+    let other = NodeKey::generate();
+    let (mine, theirs) = {
+        let mut r = Repo::open(&w.env.dd).unwrap();
+        let (mine, _) = r.linked_user(&bob.public_hex(), 7, "alex", "bob").unwrap();
+        // Another node's account with the same id there is someone else.
+        let (theirs, _) = r
+            .linked_user(&other.public_hex(), 7, "alex", "carol")
+            .unwrap();
+        r.create_session(mine, "s-mine", u64::MAX / 2).unwrap();
+        r.create_session(theirs, "s-theirs", u64::MAX / 2).unwrap();
+        (mine, theirs)
+    };
+    let r = call(
+        &w.env,
+        &bob,
+        "POST",
+        "/api/peer/signout",
+        Some(json!({ "user": 7 })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+    assert_eq!(r.json()["ended"], 1);
+    let repo = Repo::open(&w.env.dd).unwrap();
+    assert!(
+        repo.session_user("s-mine").unwrap().is_none(),
+        "bob's alex must sign in again"
+    );
+    let still = repo.session_user("s-theirs").unwrap();
+    assert_eq!(
+        still.map(|s| s.0),
+        Some(theirs),
+        "carol's alex is untouched"
+    );
+    assert!(
+        repo.user_by_id(mine).unwrap().is_some(),
+        "the account stays"
+    );
+
+    // A node that is not paired cannot sign anyone out.
+    let r = call(
+        &w.env,
+        &other,
+        "POST",
+        "/api/peer/signout",
+        Some(json!({ "user": 7 })),
+    )
+    .await;
+    assert!(r.status.is_client_error());
+    assert!(repo.session_user("s-theirs").unwrap().is_some());
+}

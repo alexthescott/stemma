@@ -81,6 +81,16 @@ impl Repo {
         Err(RepoError::AlreadyExists(format!("user {name:?}")))
     }
 
+    /// Signs out the account here for `home_user` of `home_node` (its password changed there, or
+    /// the account is gone). Returns how many sessions ended.
+    pub fn end_linked_sessions(&mut self, home_node: &str, home_user: i64) -> Result<usize> {
+        Ok(self.conn.execute(
+            "DELETE FROM sessions WHERE user_id IN
+               (SELECT id FROM users WHERE home_node = ?1 AND home_user = ?2)",
+            params![home_node, home_user],
+        )?)
+    }
+
     /// The paired node whose key is `pubkey`, if it may vouch for people signing in here.
     pub fn signin_peer(&self, pubkey: &str) -> Result<Option<super::Peer>> {
         Ok(self.peer_by_key(pubkey)?.filter(|p| p.signin_allowed))

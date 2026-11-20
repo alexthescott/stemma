@@ -239,3 +239,33 @@ pub(super) async fn finish(
     }
     Ok(resp)
 }
+
+/// Tells every paired node that this node's account `user` must sign in again (its password
+/// changed, or it was removed), so sessions this node vouched for end there now rather than
+/// within the day. In the background: the change itself never waits on another node.
+pub(super) fn sign_out_elsewhere(state: &AppState, user: i64) {
+    let st = state.clone();
+    tokio::spawn(async move {
+        let peers = match st.with_read(|r| r.list_peers()).await {
+            Ok(p) => p,
+            Err(e) => {
+                log_warn!(
+                    "signin",
+                    "cannot list nodes to sign someone out there: {e:?}"
+                );
+                return;
+            }
+        };
+        let _ = tokio::task::spawn_blocking(move || {
+            for (name, r) in crate::peer::signout::tell_peers(st.node(), &peers, user) {
+                match r {
+                    Ok(()) => log_info!("signin", "told {name} to sign out an account of ours"),
+                    Err(e) => {
+                        log_debug!("signin", "could not tell {name} to sign someone out: {e}")
+                    }
+                }
+            }
+        })
+        .await;
+    });
+}

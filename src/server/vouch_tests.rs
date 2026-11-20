@@ -269,3 +269,69 @@ async fn a_node_vouches_only_for_requests_from_nodes_it_is_paired_with() {
         "A never paired with this node"
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_password_at_home_signs_the_person_out_here_too() {
+    let (a, b) = pair(true).await;
+    // B listens for real, so A's notice travels over HTTP like it would between two computers.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let b_url = format!("http://{}", listener.local_addr().unwrap());
+    let app = b.app.clone();
+    tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap()
+    });
+    let url = b_url.clone();
+    a.state
+        .with_repo(move |r| r.set_peer_url("pc", Some(&url)))
+        .await
+        .unwrap();
+
+    let ka = a.state.node().public_hex();
+    let s = start(&b, &ka).await;
+    let cookie = state_cookie(&s);
+    let go = s.json()["go"].as_str().unwrap().to_owned();
+    let back = vouch(&a, after(&go, "/#/vouch/")).await.json()["go"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let done = finish(&b, after(&back, "/#/signin-from/"), Some(&cookie)).await;
+    let session = session_of(&done);
+    assert_eq!(
+        get(&b.app, "/api/me", &session).await.status,
+        StatusCode::OK
+    );
+
+    let (cookie_a, csrf_a) = login(&a.app).await;
+    let r = post(
+        &a.app,
+        "/api/me/password",
+        &cookie_a,
+        &csrf_a,
+        json!({ "current": PASSWORD, "new": "a whole new passphrase" }),
+    )
+    .await;
+    assert_eq!(
+        r.status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+    // The notice goes in the background; it arrives within moments.
+    let mut out = false;
+    for _ in 0..100 {
+        if get(&b.app, "/api/me", &session).await.status == StatusCode::UNAUTHORIZED {
+            out = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(
+        out,
+        "the session A vouched for ended when the password changed at A"
+    );
+}

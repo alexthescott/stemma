@@ -147,7 +147,16 @@ pub async fn remove_user(
             "you can't remove your own account here",
         ));
     }
-    state.with_repo(move |r| r.remove_user(&name)).await?;
+    let gone = state
+        .with_repo(move |r| {
+            let id = r.user_by_name(&name)?.map(|u| u.id);
+            r.remove_user(&name)?;
+            Ok(id)
+        })
+        .await?;
+    if let Some(id) = gone {
+        super::vouch::sign_out_elsewhere(&state, id);
+    }
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -213,6 +222,7 @@ pub async fn change_password(
     state
         .with_repo(move |r| r.set_password(&name, &hash, keep.as_deref()))
         .await?;
+    super::vouch::sign_out_elsewhere(&state, s.user_id);
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -307,5 +317,7 @@ pub async fn accept_invite(
         .with_repo(move |r| r.consume_invite(&token_hash, &hash))
         .await?;
     state.limiter().reset(&key);
+    // A reset link is a password change too.
+    super::vouch::sign_out_elsewhere(&state, user_id);
     issue_session(&state, user_id, &name, &headers).await
 }
