@@ -20,6 +20,7 @@ import { player } from './ui/player.mjs';
 import { settings } from './ui/settings.mjs';
 import { lines } from './ui/lines.mjs';
 import { nodes } from './ui/nodes.mjs';
+import { signin } from './ui/signin.mjs';
 import { folders } from './ui/folders.mjs';
 import { desktop } from './ui/desktop.mjs';
 import { localsync } from './ui/localsync.mjs';
@@ -99,6 +100,7 @@ async function main() {
   await settings(ctx);
   await lines(ctx);
   await nodes(ctx);
+  await signin(ctx);
   await folders(ctx);
   await desktop(ctx);
   await localsync(ctx);

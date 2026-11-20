@@ -127,11 +127,33 @@ function peerWindow(p: Peer, projects: string[], refresh: Refresh) {
       h('section', null, h('h2', null, `what ${p.name} may do here`), grants),
       h('section', null, h('h2', null, `what you may do on ${p.name}`), remote)),
     h('h2', null, 'history'), history,
+    signinRow(p, refresh),
     addressForm(p, refresh),
     h('div', { class: 'row end' }, h('button', { class: 'button danger small', type: 'button', onclick: async () => {
       if (!confirm(`unlink ${p.name}? copies already received stay; they just can’t exchange more until you link again.`)) return;
       try { await unpair(p.name); refresh(); } catch (err) { alert(errorText(err)); }
     } }, 'unlink this node'))], 'peer-win');
+}
+
+// Whether people with an account on that node may sign in here with it. Off until chosen; turning
+// it off signs out everyone it signed in.
+function signinRow(p: Peer, refresh: Refresh) {
+  const err = h('p', { class: 'error', role: 'alert' });
+  const on = !!p.signin_allowed;
+  const btn: HTMLButtonElement = h('button', { class: `button small${on ? '' : ' primary'}`, type: 'button', onclick: async () => {
+    if (on && !confirm(`stop ${p.name} signing people in here? everyone it signed in is signed out now.`)) return;
+    btn.disabled = true;
+    err.textContent = '';
+    try { await post(nodeUrls.signin(p.name), { allowed: !on }); refresh(); } catch (er) { err.textContent = errorText(er); btn.disabled = false; }
+  } }, on ? 'stop' : 'allow');
+  return h('section', { class: 'signin-allow' },
+    h('h2', null, 'sign in with this node'),
+    h('div', { class: 'row wrap center' },
+      h('span', null, on
+        ? `people with an account on ${p.name} can sign in here with it. they see only the projects you share with them.`
+        : `people with an account on ${p.name} can’t sign in here with it.`),
+      btn),
+    err);
 }
 
 function addressForm(p: Peer, refresh: Refresh) {

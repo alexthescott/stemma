@@ -5,6 +5,7 @@ import { hashFor, deleteDialog } from './project.js';
 import { openUploadDialog, setUploadContext, collectPicked } from './upload.js';
 import { localFollows, followLine } from './localfolders.js';
 import { passkeysSupported, loginWithPasskey, PasskeyCancelled } from './webauthn.js';
+import { homeButtons } from './vouch.js';
 export function loginView(root, onLoggedIn) {
     const error = h('p', { class: 'error', role: 'alert' });
     const name = h('input', { type: 'text', name: 'name', autocomplete: 'username', required: true, autofocus: true });
@@ -49,7 +50,7 @@ export function loginView(root, onLoggedIn) {
                     error.textContent = err instanceof ApiError ? err.message : 'could not reach the server';
                     submit.disabled = false;
                 }
-            } }, h('label', null, '> name', name), h('label', null, '> password', password), error, submit, passkeyRow)
+            } }, h('label', null, '> name', name), h('label', null, '> password', password), error, submit, passkeyRow, homeButtons(error))
     ], 'login-card'), ditherBand(25), h('p', { class: 'login-foot muted' }, 'self-hosted \u00b7 your files stay on your own machine \u00b7 no telemetry, ever')));
 }
 function card(p, follows) {

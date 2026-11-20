@@ -1,0 +1,40 @@
+// Signing in on the mini with an account of the laptop: the mini's admin allows it, the person
+// signs in at the laptop, confirms, and lands back on the mini as an account of their own.
+import { check, PASSWORD } from './harness.mjs';
+
+export async function signin(ctx) {
+  const { page, aUrl, bUrl } = ctx;
+  console.log('Sign in with another node');
+  await page.go('#/sync/nodes');
+  await page.waitFor("document.querySelector('.peer-win .signin-allow button')", 'the sign-in choice for the laptop');
+  check(/can’t sign in here with it/.test(await page.text('.peer-win .signin-allow')), 'signing in with a linked node is off until the admin allows it');
+  await page.click('.peer-win .signin-allow button');
+  await page.waitFor("/can sign in here with it/.test(document.querySelector('.peer-win .signin-allow')?.innerText || '')", 'allowed');
+  check(true, 'the admin allows the laptop to sign its people in here');
+
+  // Out, and back in through the laptop.
+  await page.eval("document.querySelector('.logout-btn').click()");
+  await page.waitFor("document.querySelector('.signin-homes:not([hidden]) button')", 'a "sign in with laptop" button');
+  check(/sign in with laptop/.test(await page.text('.signin-homes')), 'the sign-in page offers the laptop');
+  await page.click('.signin-homes button');
+  // The laptop asks who this is first, then comes back to what it was asked.
+  await page.waitFor(`location.origin === ${JSON.stringify(bUrl)} && !!document.querySelector('input[name=name]')`, 'the laptop’s sign-in page', 15000);
+  await page.eval(`(() => { document.querySelector('input[name=name]').value = 'admin'; document.querySelector('input[name=password]').value = ${JSON.stringify(PASSWORD)}; document.querySelector('form').requestSubmit(); })()`);
+  await page.waitFor("location.hash.startsWith('#/vouch/') && /asks who you are/.test(document.body.innerText)", 'the laptop’s question', 15000);
+  check(/wants to sign you in as admin/.test(await page.text('main')), 'the laptop says which node asks and as whom');
+  await page.shot('signin-vouch.png');
+  await page.eval("[...document.querySelectorAll('main button')].find((b) => /^sign in at /.test(b.textContent)).click()");
+  await page.waitFor(`location.origin === ${JSON.stringify(aUrl)} && !!document.querySelector('.topbar')`, 'back on the mini, signed in', 15000);
+  const who = await page.eval("document.querySelector('.user-name')?.textContent");
+  check(who === 'admin@laptop', `the laptop's admin is an account of their own here, not the mini's admin (${who})`);
+  check(!/signin-from/.test(await page.eval('location.href')), 'the spent answer is gone from the address bar');
+
+  // The admin sees where that account signs in from, and can stop it.
+  await page.eval("document.querySelector('.logout-btn').click()");
+  await page.waitFor("document.querySelector('input[name=name]')", 'sign-in page');
+  await page.eval(`(() => { document.querySelector('input[name=name]').value = 'admin'; document.querySelector('input[name=password]').value = ${JSON.stringify(PASSWORD)}; document.querySelector('form').requestSubmit(); })()`);
+  await page.waitFor("document.querySelector('.topbar')", 'the mini’s admin again');
+  await page.go('#/users');
+  await page.waitFor("document.querySelector('.user-list')", 'accounts');
+  check(/admin@laptop[\s\S]*via laptop/.test(await page.text('.user-list')), 'the account list says the account signs in via the laptop');
+}

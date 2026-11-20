@@ -12,6 +12,7 @@ export const nodeUrls = {
   peer: (name: string) => `/api/nodes/${enc(name)}`,
   grants: (name: string) => `/api/nodes/${enc(name)}/grants`,
   address: (name: string) => `/api/nodes/${enc(name)}/address`,
+  signin: (name: string) => `/api/nodes/${enc(name)}/signin`,
   remote: (name: string) => `/api/nodes/${enc(name)}/remote`,
   jobs: (name: string) => `/api/nodes/${enc(name)}/jobs`,
   job: (id: string) => `/api/nodes/jobs/${enc(id)}`,
