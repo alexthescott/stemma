@@ -368,7 +368,7 @@ pub fn render_text(s: &Status) -> String {
     out.push_str(&host_line);
     out.push('\n');
     if let Some(u) = &s.host.storage {
-        let hb = crate::repo::storage::human_bytes;
+        let hb = crate::human::bytes;
         out.push_str(&match (u.limit_bytes, u.percent_of_limit()) {
             (Some(l), Some(pct)) => format!(
                 "Store: {} of {} limit ({pct}% used)\n",
@@ -430,7 +430,7 @@ pub fn run(
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let mut status = build(host, &links, now, |p| p.is_dir());
+    let mut status = build(host, &links, now, std::path::Path::is_dir);
     let now_ms = now * 1000;
     for (f, l) in status.folders.iter_mut().zip(&links.links) {
         let id = link_id(&l.dir);

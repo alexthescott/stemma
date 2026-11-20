@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 
 /// Lowest first. A module may use anything in an earlier layer.
 const LAYERS: &[&[&str]] = &[
+    &["locks", "human"],
     &["model", "platform", "parallel"],
-    &["logging"],
+    &["logging", "failure"],
     &["store", "db", "ingest"],
     &["identity", "net"],
     &["repo"],

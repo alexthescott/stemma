@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { asciiBar, ago, describeCheck, fmtSize, plural } from '../../src/web/assets/jobs.js';
+import { asciiBar, ago, describeCheck, plural } from '../../src/web/assets/jobs.js';
+import { fmtBytes } from '../../src/web/assets/dom.js';
 
 test('sizes read the way drives are sold, so a 500 GB limit says 500 GB', () => {
-  assert.equal(fmtSize(500e9), '500 GB');
-  assert.equal(fmtSize(1.5e6), '1.5 MB');
-  assert.equal(fmtSize(999), '999 B');
-  assert.equal(fmtSize(0), '0 B');
+  assert.equal(fmtBytes(500e9), '500 GB');
+  assert.equal(fmtBytes(1.5e6), '1.5 MB');
+  assert.equal(fmtBytes(999), '999 B');
+  assert.equal(fmtBytes(0), '0 B');
 });
 
 test('the bar is a fixed width and clamps nonsense', () => {
@@ -32,7 +33,7 @@ test('a check result becomes one sentence per project, and "nothing new" is reco
     { project: 'Sketches', new_project: true, snapshots: 2, chunks: 5, est_bytes: 3.1e6, lines: [{ line: 'main', change: 'new' }] },
     { project: 'Album', new_project: false, snapshots: 0, chunks: 0, est_bytes: 0, lines: [{ line: 'main', change: 'same' }] },
     { project: 'Demo', new_project: false, snapshots: 1, chunks: 1, est_bytes: 1000, lines: [{ line: 'main', change: 'updated' }, { line: 'alt', change: 'same' }] },
-  ] }, fmtSize);
+  ] }, fmtBytes);
   assert.match(rows[0].text, /new to you/);
   assert.match(rows[0].text, /2 versions/);
   assert.match(rows[0].text, /about 3\.1 MB/);

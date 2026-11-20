@@ -4,18 +4,15 @@
 //! use it as a CSS mask over the theme ink (or highlight) and it works in both themes. Only this
 //! small mask is kept; the original photo is never stored.
 
+use crate::failure::Failure;
 use image::imageops::FilterType;
-use image::{DynamicImage, GrayImage, ImageDecoder, ImageReader, LumaA};
+use image::{DynamicImage, GrayImage, LumaA};
 use std::io::Cursor;
 
 /// Plate size in dither cells; the card is 4:3. Each cell is drawn 2x2 px, like the UI tiles.
 const CELLS_W: u32 = 320;
 const CELLS_H: u32 = 240;
 const CELL_PX: u32 = 2;
-
-/// Largest photo we accept, and the largest edge we will decode (a guard against decompression bombs).
-pub const MAX_BYTES: usize = 25 * 1024 * 1024;
-const MAX_DIMENSION: u32 = 16_000;
 
 fn bayer8(x: u32, y: u32) -> u32 {
     const B4: [[u32; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
@@ -24,25 +21,8 @@ fn bayer8(x: u32, y: u32) -> u32 {
 }
 
 /// Decodes `bytes` (JPEG, PNG, GIF, WebP or BMP) and returns the dithered plate as PNG bytes.
-pub fn plate_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|e| e.to_string())?;
-    let mut decoder = reader.into_decoder().map_err(|_| {
-        "that file is not a picture I can read (try JPEG, PNG, WebP or GIF)".to_owned()
-    })?;
-    let (w, h) = decoder.dimensions();
-    if w == 0
-        || h == 0
-        || w > MAX_DIMENSION
-        || h > MAX_DIMENSION
-        || u64::from(w) * u64::from(h) > 100_000_000
-    {
-        return Err("that picture is too large".into());
-    }
-    let orientation = decoder.orientation().map_err(|e| e.to_string())?;
-    let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
-    img.apply_orientation(orientation);
+pub fn plate_png(bytes: &[u8]) -> Result<Vec<u8>, Failure> {
+    let img = super::photo::decode_upright(bytes)?;
     Ok(encode(&plate(&img)))
 }
 

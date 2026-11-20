@@ -1,6 +1,7 @@
 //! Audio previews: waveform peaks (decode to mono PCM, downsample) and an AAC proxy.
 
 use super::ffmpeg;
+use crate::failure::Failure;
 use serde_json::json;
 use std::ffi::OsStr;
 use std::io::Read;
@@ -56,7 +57,7 @@ fn reduce(windows: &[f32], target: usize) -> Vec<f32> {
 
 /// Decodes `src` with ffmpeg and returns the waveform JSON text.
 /// Peaks are scaled so the loudest is 1.0, which keeps quiet material readable.
-pub fn waveform_json(ffmpeg_bin: &Path, src: &Path) -> Result<String, String> {
+pub fn waveform_json(ffmpeg_bin: &Path, src: &Path) -> Result<String, Failure> {
     let child = Command::new(ffmpeg_bin)
         .args(["-nostdin", "-v", "error"])
         .args(ffmpeg::SAFE_INPUT)
@@ -88,17 +89,26 @@ pub fn waveform_json(ffmpeg_bin: &Path, src: &Path) -> Result<String, String> {
         .take()
         .ok_or("no ffmpeg stdout")?;
 
-    // Peaks are collected at the finest grain (one sample) and coarsened by merging neighbours
-    // whenever the buffer fills, so memory stays bounded however long the file is.
-    let mut windows: Vec<f32> = Vec::new();
-    let mut window_len = 1usize; // samples per entry in `windows`
-    let (mut in_window, mut peak, mut total) = (0usize, 0f32, 0u64);
+    let mut peaks = Peaks::new();
+    read_samples(&mut stdout, &mut peaks)?;
+    let status = child.lock().map_err(|_| "ffmpeg handle poisoned")?.wait();
+    done.store(true, Ordering::Release);
+    let status = status?;
+    let (windows, total) = peaks.finish();
+    if !status.success() || total == 0 {
+        return Err("ffmpeg could not decode any audio".into());
+    }
+    Ok(waveform_text(&windows, total))
+}
+
+/// Feeds the little-endian 16-bit samples read from `pcm` to `peaks`.
+fn read_samples(pcm: &mut impl Read, peaks: &mut Peaks) -> std::io::Result<()> {
     let mut buf = vec![0u8; 64 * 1024];
     let mut carry: Option<u8> = None;
     loop {
-        let n = stdout.read(&mut buf).map_err(|e| e.to_string())?;
+        let n = pcm.read(&mut buf)?;
         if n == 0 {
-            break;
+            return Ok(());
         }
         let mut bytes: Vec<u8> = Vec::with_capacity(n + 1);
         bytes.extend(carry.take());
@@ -107,39 +117,66 @@ pub fn waveform_json(ffmpeg_bin: &Path, src: &Path) -> Result<String, String> {
             carry = bytes.pop();
         }
         for pair in bytes.as_chunks::<2>().0 {
-            let s = i16::from_le_bytes(*pair);
-            peak = peak.max((f32::from(s) / 32768.0).abs());
-            total += 1;
-            in_window += 1;
-            if in_window == window_len {
-                windows.push(peak);
-                in_window = 0;
-                peak = 0.0;
-                if windows.len() >= 2 * MAX_PEAKS {
-                    windows = windows
-                        .chunks(2)
-                        .map(|c| c.iter().copied().fold(0.0, f32::max))
-                        .collect();
-                    window_len *= 2;
-                }
+            peaks.add(i16::from_le_bytes(*pair));
+        }
+    }
+}
+
+/// The loudest sample in each window of a stream. Peaks are collected at the finest grain (one
+/// sample) and coarsened by merging neighbours whenever the buffer fills, so memory stays
+/// bounded however long the file is.
+struct Peaks {
+    windows: Vec<f32>,
+    /// Samples per entry in `windows`.
+    window_len: usize,
+    in_window: usize,
+    peak: f32,
+    total: u64,
+}
+
+impl Peaks {
+    fn new() -> Self {
+        Peaks {
+            windows: Vec::new(),
+            window_len: 1,
+            in_window: 0,
+            peak: 0.0,
+            total: 0,
+        }
+    }
+
+    fn add(&mut self, sample: i16) {
+        self.peak = self.peak.max((f32::from(sample) / 32768.0).abs());
+        self.total += 1;
+        self.in_window += 1;
+        if self.in_window == self.window_len {
+            self.windows.push(self.peak);
+            self.in_window = 0;
+            self.peak = 0.0;
+            if self.windows.len() >= 2 * MAX_PEAKS {
+                self.windows = self
+                    .windows
+                    .chunks(2)
+                    .map(|c| c.iter().copied().fold(0.0, f32::max))
+                    .collect();
+                self.window_len *= 2;
             }
         }
     }
-    if in_window > 0 {
-        windows.push(peak);
-    }
-    let status = child
-        .lock()
-        .map_err(|_| "ffmpeg handle poisoned")?
-        .wait()
-        .map_err(|e| e.to_string());
-    done.store(true, Ordering::Release);
-    let status = status?;
-    if !status.success() || total == 0 {
-        return Err("ffmpeg could not decode any audio".into());
-    }
 
-    let mut peaks = reduce(&windows, MAX_PEAKS);
+    /// The windows (a partial last one included) and how many samples there were.
+    fn finish(mut self) -> (Vec<f32>, u64) {
+        if self.in_window > 0 {
+            self.windows.push(self.peak);
+        }
+        (self.windows, self.total)
+    }
+}
+
+/// The waveform JSON for `windows` of `total` samples: at most [`MAX_PEAKS`] peaks, rounded,
+/// scaled so the loudest is 1.0.
+fn waveform_text(windows: &[f32], total: u64) -> String {
+    let mut peaks = reduce(windows, MAX_PEAKS);
     let max = peaks.iter().copied().fold(0.0, f32::max);
     if max > 0.0 {
         for p in &mut peaks {
@@ -150,20 +187,20 @@ pub fn waveform_json(ffmpeg_bin: &Path, src: &Path) -> Result<String, String> {
         .iter()
         .map(|p| (f64::from(*p) * 1000.0).round() / 1000.0)
         .collect();
-    Ok(json!({
+    json!({
         "version": 2,
         "duration": total as f64 / f64::from(SAMPLE_RATE),
         "peaks": rounded,
     })
-    .to_string())
+    .to_string()
 }
 
 /// Longest tag value we keep (tags are untrusted text from inside the file).
 const MAX_TAG_LEN: usize = 200;
 
 /// Pulls the interesting fields out of `ffprobe -print_format json` output.
-pub fn summarize_probe(raw: &[u8]) -> Result<String, String> {
-    let v: serde_json::Value = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
+pub fn summarize_probe(raw: &[u8]) -> Result<String, Failure> {
+    let v: serde_json::Value = serde_json::from_slice(raw)?;
     let streams = v["streams"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let a = streams
         .iter()
@@ -205,7 +242,7 @@ pub fn summarize_probe(raw: &[u8]) -> Result<String, String> {
 }
 
 /// Runs ffprobe on `src` and returns the metadata JSON text.
-pub fn probe_json(ffprobe_bin: &Path, src: &Path) -> Result<String, String> {
+pub fn probe_json(ffprobe_bin: &Path, src: &Path) -> Result<String, Failure> {
     let child = Command::new(ffprobe_bin)
         .args(["-v", "error"])
         .args(ffmpeg::SAFE_INPUT)
@@ -229,7 +266,7 @@ pub fn probe_json(ffprobe_bin: &Path, src: &Path) -> Result<String, String> {
     let read = stdout.take(4 << 20).read_to_end(&mut raw);
     let status = child.lock().map_err(|_| "ffprobe handle poisoned")?.wait();
     done.store(true, Ordering::Release);
-    read.map_err(|e| e.to_string())?;
+    read?;
     if !status.is_ok_and(|s| s.success()) {
         return Err("ffprobe could not read this file".into());
     }
@@ -237,7 +274,7 @@ pub fn probe_json(ffprobe_bin: &Path, src: &Path) -> Result<String, String> {
 }
 
 /// AAC in an MP4 container with the index up front, so playback starts immediately and seeks work.
-pub fn make_proxy(ffmpeg_bin: &Path, src: &Path, dest: &Path) -> Result<(), String> {
+pub fn make_proxy(ffmpeg_bin: &Path, src: &Path, dest: &Path) -> Result<(), Failure> {
     ffmpeg::run(
         ffmpeg_bin,
         &[
@@ -263,6 +300,42 @@ pub fn make_proxy(ffmpeg_bin: &Path, src: &Path, dest: &Path) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn peaks_keep_the_loudest_sample_of_each_window_and_stay_bounded() {
+        let mut p = Peaks::new();
+        let n = 5 * MAX_PEAKS as i64 + 3;
+        for i in 0..n {
+            p.add(if i == 1 { i16::MIN } else { 100 });
+        }
+        let (windows, total) = p.finish();
+        assert_eq!(total, n as u64);
+        assert!(windows.len() < 2 * MAX_PEAKS, "{}", windows.len());
+        assert_eq!(
+            windows[0], 1.0,
+            "the full-scale sample survives the merging"
+        );
+    }
+
+    #[test]
+    fn samples_split_across_reads_are_put_back_together() {
+        // 0x7fff as two bytes, delivered one byte per read.
+        struct OneByte(Vec<u8>);
+        impl Read for OneByte {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.0.is_empty() {
+                    return Ok(0);
+                }
+                buf[0] = self.0.remove(0);
+                Ok(1)
+            }
+        }
+        let mut p = Peaks::new();
+        read_samples(&mut OneByte(vec![0xff, 0x7f]), &mut p).unwrap();
+        let (windows, total) = p.finish();
+        assert_eq!(total, 1);
+        assert!((windows[0] - 32767.0 / 32768.0).abs() < 1e-6);
+    }
 
     #[test]
     fn reduce_keeps_peaks() {

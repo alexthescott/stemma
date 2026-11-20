@@ -5,7 +5,8 @@ use super::super::session::Session;
 use super::super::AppState;
 use super::transfer::{pump, ChannelReader};
 use super::{
-    classify, with_upload, PartFile, PartGuard, Staged, Verdict, MAX_FILES_PER_UPLOAD, MAX_PROBLEMS,
+    classify, refuse_bad_name, skip_ignored, with_upload, PartFile, PartGuard, Staged, Verdict,
+    MAX_FILES_PER_UPLOAD,
 };
 use crate::server::error::blocking;
 use crate::store::ingest_reader;
@@ -51,23 +52,8 @@ pub async fn part_create(
         classify(&rules, &body.path)
     };
     match verdict {
-        Verdict::Ignored => {
-            with_upload(&state, &id, sess.user_id, |u| {
-                u.skipped += 1;
-                Ok(())
-            })?;
-            Ok(Json(json!({ "skipped": true })))
-        }
-        Verdict::Bad(msg) => {
-            let m = msg.clone();
-            with_upload(&state, &id, sess.user_id, move |u| {
-                if u.problems.len() < MAX_PROBLEMS {
-                    u.problems.push(m);
-                }
-                Ok(())
-            })?;
-            Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, msg))
-        }
+        Verdict::Ignored => skip_ignored(&state, &id, sess.user_id),
+        Verdict::Bad(msg) => refuse_bad_name(&state, &id, sess.user_id, msg),
         Verdict::Keep(path) => {
             let (wanted, size, hash) = (path.clone(), body.size, body.file_hash.clone());
             let earlier = with_upload(&state, &id, sess.user_id, move |u| {

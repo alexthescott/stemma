@@ -1,6 +1,17 @@
 //! End to end: a real `stemma serve` process and the real `stemma login/whoami/logout` client.
 
 use crate::common::*;
+use std::path::Path;
+use std::process::Output;
+
+/// `stemma login <url> --user <user>`, the password on stdin, optionally naming the device.
+fn login(url: &str, user: &str, password: &str, device: Option<&str>, client_dir: &Path) -> Output {
+    let mut args = vec!["login", url, "--user", user, "--password-stdin"];
+    if let Some(d) = device {
+        args.extend(["--device", d]);
+    }
+    run(&args, client_dir, Some(&format!("{password}\n")))
+}
 
 #[test]
 fn login_whoami_logout_against_a_real_server() {
@@ -13,11 +24,7 @@ fn login_whoami_logout_against_a_real_server() {
     assert!(text(&out).contains("not signed in"), "{}", text(&out));
 
     // A wrong password stores nothing.
-    let out = run(
-        &["login", &url, "--user", "admin", "--password-stdin"],
-        &client_dir,
-        Some("not the password\n"),
-    );
+    let out = login(&url, "admin", "not the password", None, &client_dir);
     assert!(!out.status.success());
     assert!(
         text(&out).contains("invalid name or password"),
@@ -27,19 +34,7 @@ fn login_whoami_logout_against_a_real_server() {
     assert!(!client_dir.join("credentials.toml").exists());
 
     // The right one signs in and says so.
-    let out = run(
-        &[
-            "login",
-            &url,
-            "--user",
-            "admin",
-            "--password-stdin",
-            "--device",
-            "test laptop",
-        ],
-        &client_dir,
-        Some(&format!("{PASSWORD}\n")),
-    );
+    let out = login(&url, "admin", PASSWORD, Some("test laptop"), &client_dir);
     assert!(out.status.success(), "{}", text(&out));
     assert!(
         text(&out).contains("Signed in") && text(&out).contains("test laptop"),
@@ -72,19 +67,7 @@ fn login_whoami_logout_against_a_real_server() {
     );
 
     // Signing in again replaces this device's token instead of piling them up.
-    let out = run(
-        &[
-            "login",
-            &url,
-            "--user",
-            "admin",
-            "--password-stdin",
-            "--device",
-            "test laptop",
-        ],
-        &client_dir,
-        Some(&format!("{PASSWORD}\n")),
-    );
+    let out = login(&url, "admin", PASSWORD, Some("test laptop"), &client_dir);
     assert!(out.status.success(), "{}", text(&out));
     let new_token = stored_token(&client_dir);
     assert_ne!(new_token, token);
@@ -116,11 +99,7 @@ fn login_whoami_logout_against_a_real_server() {
     );
 
     // Logout forgets the sign-in and revokes the token.
-    let out = run(
-        &["login", &url, "--user", "admin", "--password-stdin"],
-        &client_dir,
-        Some(&format!("{PASSWORD}\n")),
-    );
+    let out = login(&url, "admin", PASSWORD, None, &client_dir);
     assert!(out.status.success(), "{}", text(&out));
     let live = stored_token(&client_dir);
     let out = run(&["logout"], &client_dir, None);
@@ -139,17 +118,7 @@ fn the_client_refuses_cleartext_to_the_public_internet_and_reports_unreachable_s
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("client");
     // No network is needed: this is refused before anything is sent.
-    let out = run(
-        &[
-            "login",
-            "http://files.example.com",
-            "--user",
-            "x",
-            "--password-stdin",
-        ],
-        &dir,
-        Some("pw\n"),
-    );
+    let out = login("http://files.example.com", "x", "pw", None, &dir);
     assert!(!out.status.success());
     assert!(
         text(&out).contains("--insecure") && text(&out).contains("files.example.com"),
@@ -164,26 +133,12 @@ fn the_client_refuses_cleartext_to_the_public_internet_and_reports_unreachable_s
         "https://host/with/path",
         "https://user:pw@host",
     ] {
-        let out = run(
-            &["login", bad, "--user", "x", "--password-stdin"],
-            &dir,
-            Some("pw\n"),
-        );
+        let out = login(bad, "x", "pw", None, &dir);
         assert!(!out.status.success(), "{bad}");
     }
 
     // A private address that nothing listens on is a clear error, not a hang or a panic.
-    let out = run(
-        &[
-            "login",
-            "http://127.0.0.1:1",
-            "--user",
-            "x",
-            "--password-stdin",
-        ],
-        &dir,
-        Some("pw\n"),
-    );
+    let out = login("http://127.0.0.1:1", "x", "pw", None, &dir);
     assert!(!out.status.success());
     assert!(text(&out).contains("cannot reach"), "{}", text(&out));
 }

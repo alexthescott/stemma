@@ -3,7 +3,7 @@
 
 use super::error::{ClientError, ClientResult};
 use super::http::{enc, Http};
-use super::progress::{human_bytes, Progress};
+use super::progress::Progress;
 use super::reply::field_u64;
 use super::scan::{self, Hashed};
 use serde_json::json;
@@ -69,7 +69,10 @@ pub(super) fn upload_all(
 /// Prints "N of M files sent" every 25 files, after any big file, and at the end.
 fn say_progress(n: usize, total: usize, last_file_size: u64, sent_bytes: u64) {
     if n.is_multiple_of(25) || last_file_size >= PIECE_THRESHOLD || n == total {
-        eprintln!("  {n} of {total} files sent ({})", human_bytes(sent_bytes));
+        eprintln!(
+            "  {n} of {total} files sent ({})",
+            crate::human::bytes(sent_bytes)
+        );
     }
 }
 

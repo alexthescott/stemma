@@ -1,11 +1,11 @@
 // Storage and library: what is on this node's drive, how big each project is, how it relates
 // to forks and other nodes. Read-only except the limit (admin), which only decides what new data
 // is accepted; nothing already stored is ever removed from here.
-import { h, clear, windowBox, whenClosed } from './dom.js';
+import { h, clear, windowBox, whenClosed, fmtBytes } from './dom.js';
 import { get, post, urls } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
 import { deviceCacheWindow } from './devicecache.js';
-import { asciiBar, ago, getNodes, plural, fmtSize as fmtBytes } from './jobs.js';
+import { asciiBar, ago, getNodes, plural } from './jobs.js';
 import { errorText } from './util.js';
 const UNITS = [['MB', 1e6], ['GB', 1e9], ['TB', 1e12]];
 export async function storageView(root, role) {

@@ -215,7 +215,7 @@ fn outcome_response(outcome: Outcome) -> ApiResult<Response> {
             StatusCode::CONFLICT,
             Json(json!({
                 "error": "the line has changed since this upload started; nothing was saved",
-                "head": head.map(|h| h.to_hex()),
+                "head": head.map(crate::model::Hash::to_hex),
             })),
         )
             .into_response()),

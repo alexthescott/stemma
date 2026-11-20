@@ -103,7 +103,13 @@ pub(crate) fn production_code(text: &str) -> &str {
         "#[cfg(test)]\r\npub mod ",
     ]
     .iter()
-    .filter_map(|marker| text.find(marker))
+    .flat_map(|marker| text.match_indices(marker).map(|(at, _)| at))
+    // An inline module (`mod tests {`), not a declaration of a test-only file (`mod testkit;`),
+    // which production code may follow.
+    .filter(|&at| {
+        let line = text[at..].lines().nth(1).unwrap_or("");
+        line.trim_end().ends_with('{')
+    })
     .min()
     .map_or(text, |at| &text[..at])
 }
@@ -114,6 +120,12 @@ fn the_test_module_is_found_whatever_the_line_endings() {
     assert_eq!(production_code(unix), "fn a() {}\n");
     let windows = unix.replace('\n', "\r\n");
     assert_eq!(production_code(&windows), "fn a() {}\r\n");
+    // A test-only file declared near the top hides nothing after it.
+    let declared = "mod a;\n#[cfg(test)]\nmod testkit;\nfn b() {}\n#[cfg(test)]\nmod tests {\n}\n";
+    assert_eq!(
+        production_code(declared),
+        "mod a;\n#[cfg(test)]\nmod testkit;\nfn b() {}\n"
+    );
 }
 
 /// Code lines only: comments, doc comments and blank lines never count.

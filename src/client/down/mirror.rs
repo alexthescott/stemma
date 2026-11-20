@@ -3,21 +3,15 @@
 use super::super::error::{ClientError, ClientResult};
 use super::super::links::{link_id, Link};
 use super::super::lock::lock_link;
-use super::super::progress::human_bytes;
 use super::super::scan;
 use super::super::sync::connect;
 use super::applying::{in_use_or_failed, install_new, journal_name};
-use super::localfiles::{
-    clear_stale_parts, current_hash, parts_for, prune_empty_parents, safe_join, sync_dir,
-    temp_path, write_path,
-};
-use super::transfer::{announce, fetch_manifest, fetch_one, HttpSource};
-use super::{failed, ApplyOptions, DownError, Entry, Source};
-use crate::ingest::IgnoreRules;
+use super::localfiles::{current_hash, prune_empty_parents, safe_join, sync_dir, write_path};
+use super::transfer::{fetch_manifest, stage_all, HttpSource};
+use super::{failed, ApplyOptions, Changes, DownError, Entry, Source};
 use std::collections::BTreeMap;
 use std::fs::{self};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 // ---------------------------------------------------------------------------------------------
 // Hard pull: make the folder match the server exactly
@@ -133,30 +127,8 @@ pub fn mirror_apply(
 ) -> Result<Mirrored, DownError> {
     // 1. Fetch and verify every needed file. Nothing real is touched yet.
     let progress = opts.progress.as_deref();
-    announce(progress, plan.new_files.iter().chain(&plan.overwrites));
-    clear_stale_parts(
-        root,
-        &parts_for(root, plan.new_files.iter().chain(&plan.overwrites)),
-    );
-    let mut temps: Vec<(&Entry, PathBuf, PathBuf)> = Vec::new();
-    let mut fetched = Ok(());
-    for e in plan.new_files.iter().chain(&plan.overwrites) {
-        let dest = write_path(root, &e.path)?;
-        let tmp = temp_path(&dest, e);
-        if let Some(parent) = dest.parent() {
-            if let Err(x) = fs::create_dir_all(parent) {
-                fetched = Err(failed(&format!("cannot create {}", parent.display()), x));
-                break;
-            }
-        }
-        if let Err(x) = fetch_one(src, target_snapshot, e, &tmp, progress) {
-            fetched = Err(x);
-            break;
-        }
-        temps.push((e, dest, tmp));
-    }
-    // What was fetched stays for the next run; nothing real has been touched.
-    fetched?;
+    let wanted: Vec<&Entry> = plan.new_files.iter().chain(&plan.overwrites).collect();
+    let temps = stage_all(root, &wanted, src, target_snapshot, progress)?;
 
     let changed_meanwhile = |p: &str| {
         DownError::Refused(format!(
@@ -165,14 +137,7 @@ pub fn mirror_apply(
         ))
     };
     let mut done = Mirrored::default();
-    let mut ops = 0usize;
-    let step = |ops: &mut usize| -> Result<(), DownError> {
-        *ops += 1;
-        if opts.stop_after == Some(*ops) {
-            return Err(DownError::Interrupted);
-        }
-        Ok(())
-    };
+    let mut changes = Changes::new(opts);
     // 2. Put the version's files in place; a differing local copy goes to the trash first.
     for (e, dest, tmp) in &temps {
         let cur = current_hash(dest)?;
@@ -193,7 +158,7 @@ pub fn mirror_apply(
         }
         done.written += 1;
         done.bytes += e.size;
-        step(&mut ops)?;
+        changes.count()?;
     }
     // 3. Move what the version does not have out of the way.
     for p in &plan.extras {
@@ -206,7 +171,7 @@ pub fn mirror_apply(
         move_to_trash(trash, p, &dest)?;
         prune_empty_parents(root, &dest);
         done.trashed += 1;
-        step(&mut ops)?;
+        changes.count()?;
     }
     Ok(done)
 }
@@ -283,19 +248,10 @@ pub fn mirror_once(
         None => BTreeMap::new(),
     };
 
-    // The project's own ignore rules decide what counts as "not part of the project".
-    let rules = match detail["ignore"].as_array() {
-        Some(a) => IgnoreRules::new(a.iter().filter_map(|v| v.as_str().map(str::to_owned))),
-        None => IgnoreRules::default(),
-    };
+    let rules = scan::project_rules(detail.get("ignore"));
     let root = Path::new(&link.dir);
     say(format!("Checking {} ...", link.dir));
-    let started = SystemTime::now();
-    let sc = scan::scan(root, &rules)?;
-    let mut cache = scan::load_cache(cfg, &id);
-    let hashed = scan::hash_files(&sc.files, &mut cache, started, |_, _| {})?;
-    let _ = scan::save_cache(cfg, &id, &cache);
-    let local: BTreeMap<String, String> = hashed.into_iter().map(|h| (h.rel, h.hash)).collect();
+    let (_, local) = scan::scan_and_hash(root, &rules, cfg, &id)?;
 
     let plan = plan_mirror(&local, &synced, &target_entries);
     let mut report = MirrorReport {
@@ -379,7 +335,7 @@ pub fn print_mirror_report(link: &Link, r: &MirrorReport) {
             format!(
                 "download {} file(s) the server has ({})",
                 p.new_files.len(),
-                human_bytes(p.new_files.iter().map(|e| e.size).sum())
+                crate::human::bytes(p.new_files.iter().map(|e| e.size).sum())
             ),
             p.new_files.iter().map(|e| e.path.as_str()).collect(),
         );

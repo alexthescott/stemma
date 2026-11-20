@@ -120,65 +120,16 @@ pub(super) async fn set(
     })?;
     let mode = ReachMode::parse(&body.mode)
         .ok_or_else(|| ApiError::bad_request("mode must be local, tailnet or public"))?;
-    let public_url = match (mode, body.public_url.filter(|u| !u.trim().is_empty())) {
-        (ReachMode::Public, None) => {
-            return Err(ApiError::bad_request(
-                "enter the https address your tunnel or proxy serves this node at",
-            ))
-        }
-        (ReachMode::Public, Some(u)) => {
-            let url = parse_server_url(&u).map_err(|e| ApiError::bad_request(e.to_string()))?;
-            if !url.https {
-                return Err(ApiError::bad_request("the public address must be https://"));
-            }
-            Some(url.base)
-        }
-        _ => None,
+    let change = ReachChange {
+        mode,
+        public_url: requested_public_url(mode, body.public_url)?,
+        client_ip_header: body.client_ip_header,
+        port: serving_port(&state),
     };
-    let st = state.clone();
-    let port = serving_port(&state);
-    let client_ip_header = body.client_ip_header;
-    let url = blocking(move || -> Result<Option<String>, String> {
-        let mut h = hosting::load(&config).map_err(|e| e.to_string())?;
-        let before = h.reach.clone();
-        let mut dd = crate::repo::DataDir::open(&st.0.data_root).map_err(|e| e.to_string())?;
-        let url = match mode {
-            ReachMode::Local => None,
-            ReachMode::Tailnet => Some(tailscale::serve(port)?),
-            ReachMode::Public => public_url.clone(),
-        };
-        // What the last choice put in place and this one doesn't keep.
-        if before.mode == ReachMode::Tailnet && mode != ReachMode::Tailnet {
-            if let Some(old) = tailscale::status().ok().and_then(|s| s.url()) {
-                let _ = dd.remove_public_url(&old);
-            }
-            if let Err(e) = tailscale::unserve() {
-                log_warn!("reach", "could not stop tailscale serve: {e}");
-            }
-        }
-        if let Some(old) = before.public_url.as_deref() {
-            if before.mode == ReachMode::Public && public_url.as_deref() != Some(old) {
-                let _ = dd.remove_public_url(old);
-            }
-        }
-        if let Some(header) = client_ip_header {
-            dd.set_client_ip_header(Some(header).filter(|h| !h.trim().is_empty()))
-                .map_err(|e| e.to_string())?;
-        }
-        if let Some(u) = &url {
-            dd.add_public_url(u).map_err(|e| e.to_string())?;
-        }
-        h.role = Some(Role::Host);
-        h.reach = hosting::Reach {
-            mode,
-            port: Some(port),
-            public_url: public_url.or(before.public_url),
-        };
-        hosting::save(&config, h.role, &h.reach).map_err(|e| e.to_string())?;
-        Ok(url)
-    })
-    .await?
-    .map_err(ApiError::bad_request)?;
+    let data_root = state.0.data_root.clone();
+    let url = blocking(move || switch_reach(&config, &data_root, change))
+        .await?
+        .map_err(ApiError::bad_request)?;
     state.reload_exposure().map_err(ApiError::bad_request)?;
     log_info!(
         "reach",
@@ -186,21 +137,110 @@ pub(super) async fn set(
         url.as_deref().unwrap_or("from this computer only")
     );
     node_info::announce_to_peers(&state);
-    // Does the address lead back here? Says so; a tunnel started later is fine.
-    let me = state.node().public_hex();
-    let reaches = match &url {
-        Some(u) => {
-            let u = parse_server_url(u).map_err(|e| ApiError::bad_request(e.to_string()))?;
-            blocking(move || probe_node(&u))
-                .await?
-                .map(|k| k.as_deref() == Some(me.as_str()))
-        }
-        None => None,
-    };
+    let reaches = reaches_here(&state, url.as_deref()).await?;
     let st = state.clone();
     let mut out = blocking(move || describe(&st)).await?;
     out["reaches"] = json!(reaches);
     Ok(Json(out))
+}
+
+/// How this node should be reached from now on.
+struct ReachChange {
+    mode: ReachMode,
+    /// The https address a tunnel or proxy serves the node at (public mode only).
+    public_url: Option<String>,
+    client_ip_header: Option<String>,
+    port: u16,
+}
+
+/// The public address asked for, checked: required, and https, in public mode; ignored otherwise.
+fn requested_public_url(mode: ReachMode, asked: Option<String>) -> ApiResult<Option<String>> {
+    match (mode, asked.filter(|u| !u.trim().is_empty())) {
+        (ReachMode::Public, None) => Err(ApiError::bad_request(
+            "enter the https address your tunnel or proxy serves this node at",
+        )),
+        (ReachMode::Public, Some(u)) => {
+            let url = parse_server_url(&u).map_err(|e| ApiError::bad_request(e.to_string()))?;
+            if !url.https {
+                return Err(ApiError::bad_request("the public address must be https://"));
+            }
+            Ok(Some(url.base))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Puts `change` in place (starting `tailscale serve` for tailnet mode), undoes what the previous
+/// choice set up and this one doesn't keep, and saves it. Returns the node's new address, if any.
+fn switch_reach(
+    config: &std::path::Path,
+    data_root: &std::path::Path,
+    change: ReachChange,
+) -> Result<Option<String>, String> {
+    let ReachChange {
+        mode,
+        public_url,
+        client_ip_header,
+        port,
+    } = change;
+    let mut h = hosting::load(config).map_err(|e| e.to_string())?;
+    let before = h.reach.clone();
+    let mut dd = crate::repo::DataDir::open(data_root).map_err(|e| e.to_string())?;
+    let url = match mode {
+        ReachMode::Local => None,
+        ReachMode::Tailnet => Some(tailscale::serve(port)?),
+        ReachMode::Public => public_url.clone(),
+    };
+    retire_old_reach(&mut dd, &before, mode, public_url.as_deref());
+    if let Some(header) = client_ip_header {
+        dd.set_client_ip_header(Some(header).filter(|h| !h.trim().is_empty()))
+            .map_err(|e| e.to_string())?;
+    }
+    if let Some(u) = &url {
+        dd.add_public_url(u).map_err(|e| e.to_string())?;
+    }
+    h.role = Some(Role::Host);
+    h.reach = hosting::Reach {
+        mode,
+        port: Some(port),
+        public_url: public_url.or(before.public_url),
+    };
+    hosting::save(config, h.role, &h.reach).map_err(|e| e.to_string())?;
+    Ok(url)
+}
+
+/// Removes what the `before` choice put in place and the new one doesn't keep: a tailnet address
+/// and `tailscale serve`, or a public address that changed.
+fn retire_old_reach(
+    dd: &mut crate::repo::DataDir,
+    before: &hosting::Reach,
+    mode: ReachMode,
+    public_url: Option<&str>,
+) {
+    if before.mode == ReachMode::Tailnet && mode != ReachMode::Tailnet {
+        if let Some(old) = tailscale::status().ok().and_then(|s| s.url()) {
+            let _ = dd.remove_public_url(&old);
+        }
+        if let Err(e) = tailscale::unserve() {
+            log_warn!("reach", "could not stop tailscale serve: {e}");
+        }
+    }
+    if let Some(old) = before.public_url.as_deref() {
+        if before.mode == ReachMode::Public && public_url != Some(old) {
+            let _ = dd.remove_public_url(old);
+        }
+    }
+}
+
+/// Whether `url` leads back to this node (`None` without an address, or when nothing answers
+/// there yet: a tunnel started later is fine).
+async fn reaches_here(state: &AppState, url: Option<&str>) -> ApiResult<Option<bool>> {
+    let Some(u) = url else { return Ok(None) };
+    let u = parse_server_url(u).map_err(|e| ApiError::bad_request(e.to_string()))?;
+    let me = state.node().public_hex();
+    Ok(blocking(move || probe_node(&u))
+        .await?
+        .map(|k| k.as_deref() == Some(me.as_str())))
 }
 
 #[cfg(test)]

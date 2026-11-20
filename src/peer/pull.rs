@@ -6,6 +6,8 @@
 //! never changed. A pull cut short leaves extra objects at worst, and running it again skips
 //! whatever is already stored.
 
+use super::PeerRef;
+use crate::failure::Failure;
 use crate::ingest::{normalize_relative, validate_paths};
 use crate::model::{Hash, Manifest, Snapshot};
 use crate::repo::{MetaMerge, MetaSet, Repo};
@@ -34,6 +36,13 @@ pub trait Source: Sync {
     fn file_meta(&self, _uid: &str) -> Result<Option<MetaSet>, String> {
         Ok(None)
     }
+}
+
+/// A project on the other node, as it names it there.
+#[derive(Clone, Copy, Debug)]
+pub struct RemoteProject<'a> {
+    pub name: &'a str,
+    pub uid: &'a str,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -68,7 +77,7 @@ fn fetch_verified(
     id: &Hash,
     snapshot: &Hash,
     max: u64,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, Failure> {
     let mut last = String::new();
     for attempt in 0..ATTEMPTS {
         match src.object(uid, id, snapshot, max) {
@@ -76,7 +85,7 @@ fn fetch_verified(
                 if Hash::of(&bytes) != *id {
                     return Err(format!(
                         "the peer sent object {id} with the wrong contents; nothing from it was stored"
-                    ));
+                    ).into());
                 }
                 return Ok(bytes);
             }
@@ -88,54 +97,90 @@ fn fetch_verified(
             }
         }
     }
-    Err(last)
+    Err(last.into())
 }
 
-#[cfg(test)]
+/// Pulls `project`'s history from `peer` into a mirror here (see the module notes). With `room`,
+/// refuses before downloading when the new data would need more than that many bytes.
 pub fn pull_project(
     repo: &mut Repo,
     src: &dyn Source,
-    peer_name: &str,
-    peer_pubkey: &str,
-    remote_name: &str,
-    uid: &str,
-) -> Result<ProjectPull, String> {
-    pull_project_within(repo, src, peer_name, peer_pubkey, remote_name, uid, None)
-}
-
-/// Like [`pull_project`], but refuses before downloading when the new data would need more than
-/// `room` bytes.
-pub fn pull_project_within(
-    repo: &mut Repo,
-    src: &dyn Source,
-    peer_name: &str,
-    peer_pubkey: &str,
-    remote_name: &str,
-    uid: &str,
+    peer: PeerRef,
+    project: RemoteProject,
     room: Option<u64>,
-) -> Result<ProjectPull, String> {
-    let e = |x: crate::repo::RepoError| x.to_string();
-    let mut report = ProjectPull {
-        name: remote_name.to_owned(),
-        ..Default::default()
-    };
+) -> Result<ProjectPull, Failure> {
+    let uid = project.uid;
     // Reads first: nothing is created until we know the peer answers.
     let refs = src.refs(uid)?;
-    let existing = repo.project_by_uid(uid).map_err(e)?;
-    let have = match &existing {
-        Some((pid, _)) => repo.mirror_heads(*pid, peer_pubkey).map_err(e)?,
+    let existing = repo.project_by_uid(uid)?.map(|(pid, _)| pid);
+    let have = match existing {
+        Some(pid) => repo.mirror_heads(pid, peer.pubkey)?,
         None => Vec::new(),
     };
     let wanted = src.since(uid, &have)?;
     // Labels and notes are a convenience: failing to read them never stops a pull of history.
     let meta = src.file_meta(uid);
 
-    // Snapshots, parents included: whatever is still unknown after following parents.
-    let snaps = fetch_snapshots(repo, src, uid, wanted, true)?;
-    // Signatures come with the versions. A missing one is only noted; one that doesn't verify
-    // means the peer is sending something forged or damaged, so the whole pull stops here.
-    let mut sigs: Vec<(Hash, String, String)> = Vec::new();
+    // Objects first, each checked against its hash: snapshots (parents included), their
+    // signatures, manifests, then every chunk we don't hold.
+    let snaps = fetch_snapshots(repo, src, uid, wanted, Fetch::Store)?;
     let ids: Vec<Hash> = snaps.iter().map(|(h, _)| *h).collect();
+    let sigs = fetch_signatures(src, uid, &ids)?;
+    let (chunk_via, estimate) = missing_chunks(repo.blobs(), src, uid, &snaps, Fetch::Store)?;
+    if let Some(room) = room {
+        check_room(&chunk_via, &estimate, room)?;
+    }
+    let todo: Vec<(Hash, Hash)> = chunk_via.into_iter().collect();
+    let bytes = fetch_chunks(repo.blobs(), src, uid, &todo)?;
+
+    // Everything is stored and verified: now, and only now, the database learns about it.
+    let (pid, name) = match existing {
+        Some(pid) => (pid, project.name.to_owned()),
+        None => create_mirrored_project(repo, peer, project)?,
+    };
+    repo.import_snapshots(pid, &snaps)?;
+    repo.import_signatures(&sigs)?;
+    let (unsigned, unknown_signer) = count_unverified(repo, &ids)?;
+    let known: HashSet<Hash> = ids.into_iter().collect();
+    let lines = record_mirror_lines(repo, pid, peer, refs, &known)?;
+    let mut report = ProjectPull {
+        name,
+        created: existing.is_none(),
+        snapshots: snaps.len(),
+        chunks: todo.len(),
+        bytes,
+        unsigned,
+        unknown_signer,
+        lines,
+        ..Default::default()
+    };
+    // Labels and notes are the one thing a pull merges into local state rather than mirroring:
+    // the later label wins and notes are only ever added or deleted (docs/ideas.md), so there is
+    // nothing to lose and nothing for a person to decide.
+    match meta {
+        Ok(Some(set)) => report.meta = repo.file_meta_merge(pid, &set)?,
+        Ok(None) => {}
+        Err(why) => report.meta_skipped = Some(why),
+    }
+    Ok(report)
+}
+
+/// Whether fetched objects are written to the store (a pull) or only read (a preview, which
+/// must leave no trace).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fetch {
+    Store,
+    ReadOnly,
+}
+
+/// The peer's signatures on `ids`. A missing one is only noted later; one that doesn't verify
+/// means the peer is sending something forged or damaged, so the whole pull stops here.
+fn fetch_signatures(
+    src: &dyn Source,
+    uid: &str,
+    ids: &[Hash],
+) -> Result<Vec<(Hash, String, String)>, Failure> {
+    let mut sigs = Vec::new();
     for batch in ids.chunks(500) {
         for (id, signer, sig) in src.signatures(uid, batch)? {
             if !batch.contains(&id) {
@@ -147,130 +192,136 @@ pub fn pull_project_within(
             sigs.push((id, signer, sig));
         }
     }
-    // Manifests, then every chunk we don't hold.
-    let blobs: &dyn BlobStore = repo.blobs();
-    let (chunk_via, estimate) = missing_chunks(blobs, src, uid, &snaps, true)?;
-    // Refuse before downloading a byte when the new data can't fit (the storage limit or the
-    // drive). The estimate uses file sizes, so it can overstate but never understate by much.
-    if let Some(room) = room {
-        let needed: u64 = chunk_via
-            .keys()
-            .map(|c| estimate.get(c).copied().unwrap_or(0))
-            .sum();
-        if needed > room {
-            return Err(format!(
-                "not enough room: this pull needs about {} and only {} is available under the storage limit; no file data was downloaded",
-                crate::repo::storage::human_bytes(needed),
-                crate::repo::storage::human_bytes(room)
-            ));
-        }
-    }
-    let todo: Vec<(Hash, Hash)> = chunk_via.into_iter().collect();
-    let results = par_map(&todo, |(chunk, via)| {
-        let bytes = fetch_verified(src, uid, chunk, via, MAX_CHUNK_BYTES)?;
-        blobs.put(&bytes).map_err(|x| x.to_string())?;
-        Ok::<u64, String>(bytes.len() as u64)
-    });
-    for r in results {
-        report.bytes += r?;
-    }
-    report.chunks = todo.len();
-    report.snapshots = snaps.len();
+    Ok(sigs)
+}
 
-    // Everything is stored and verified: now, and only now, the database learns about it.
-    let pid = match existing {
-        Some((pid, _)) => pid,
-        None => {
-            let name = if repo.project_id(remote_name).is_ok() {
-                format!("{remote_name}@{peer_name}")
-            } else {
-                remote_name.to_owned()
-            };
-            report.created = true;
-            report.name = name.clone();
-            let pid = repo.create_project_with_uid(&name, uid).map_err(e)?;
-            // Pulling is an admin's act; without an owner the project would be invisible.
-            repo.grant_admins_owner(pid).map_err(e)?;
-            pid
-        }
+/// Refuses before downloading a byte when the new data can't fit (the storage limit or the
+/// drive). The estimate uses file sizes, so it can overstate but never understate by much.
+fn check_room(
+    chunk_via: &HashMap<Hash, Hash>,
+    estimate: &HashMap<Hash, u64>,
+    room: u64,
+) -> Result<(), Failure> {
+    let needed: u64 = chunk_via
+        .keys()
+        .map(|c| estimate.get(c).copied().unwrap_or(0))
+        .sum();
+    if needed > room {
+        return Err(format!(
+            "not enough room: this pull needs about {} and only {} is available under the storage limit; no file data was downloaded",
+            crate::human::bytes(needed),
+            crate::human::bytes(room)
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// Fetches and stores each `(chunk, via snapshot)`, verified; returns the bytes downloaded.
+fn fetch_chunks(
+    blobs: &dyn BlobStore,
+    src: &dyn Source,
+    uid: &str,
+    todo: &[(Hash, Hash)],
+) -> Result<u64, Failure> {
+    let results = par_map(todo, |(chunk, via)| {
+        let bytes = fetch_verified(src, uid, chunk, via, MAX_CHUNK_BYTES)?;
+        blobs.put(&bytes)?;
+        Ok::<u64, Failure>(bytes.len() as u64)
+    });
+    results.into_iter().sum()
+}
+
+/// A new project for a pulled one, named as the peer names it unless that name is taken here.
+fn create_mirrored_project(
+    repo: &mut Repo,
+    peer: PeerRef,
+    project: RemoteProject,
+) -> Result<(crate::repo::ProjectId, String), Failure> {
+    let name = if repo.project_id(project.name).is_ok() {
+        format!("{}@{}", project.name, peer.name)
+    } else {
+        project.name.to_owned()
     };
-    repo.import_snapshots(pid, &snaps).map_err(e)?;
-    repo.import_signatures(&sigs).map_err(e)?;
-    for status in repo.signature_status(&ids).map_err(e)?.into_values() {
+    let pid = repo.create_project_with_uid(&name, project.uid)?;
+    // Pulling is an admin's act; without an owner the project would be invisible.
+    repo.grant_admins_owner(pid)?;
+    Ok((pid, name))
+}
+
+/// How many of `ids` nobody signed, and how many only keys this node has not paired with signed.
+fn count_unverified(repo: &Repo, ids: &[Hash]) -> Result<(usize, usize), Failure> {
+    let (mut unsigned, mut unknown_signer) = (0, 0);
+    for status in repo.signature_status(ids)?.into_values() {
         match status {
-            crate::repo::SigStatus::Unsigned => report.unsigned += 1,
-            crate::repo::SigStatus::UnknownKey(_) => report.unknown_signer += 1,
+            crate::repo::SigStatus::Unsigned => unsigned += 1,
+            crate::repo::SigStatus::UnknownKey(_) => unknown_signer += 1,
             _ => {}
         }
     }
-    let known: HashSet<Hash> = snaps.iter().map(|(h, _)| *h).collect();
+    Ok((unsigned, unknown_signer))
+}
+
+/// Points a `<line>@<peer>` mirror at each of the peer's line heads, all of which must be in
+/// `known` (just pulled) or already here.
+fn record_mirror_lines(
+    repo: &mut Repo,
+    pid: crate::repo::ProjectId,
+    peer: PeerRef,
+    refs: Vec<(String, Option<Hash>)>,
+    known: &HashSet<Hash>,
+) -> Result<Vec<(String, Hash)>, Failure> {
+    let mut lines = Vec::new();
     for (line, head) in refs {
         let Some(head) = head else { continue };
         // Line names come from the peer and end up in the database and on terminals.
         if line.is_empty() || line.len() > 200 || line.chars().any(char::is_control) {
             return Err("the peer sent a line with an unusable name; nothing was recorded".into());
         }
-        if !known.contains(&head) && !repo.has_snapshot(&head).map_err(e)? {
-            return Err(format!(
-                "the peer's line {line:?} points at a version it did not send"
-            ));
+        if !known.contains(&head) && !repo.has_snapshot(&head)? {
+            return Err(
+                format!("the peer's line {line:?} points at a version it did not send").into(),
+            );
         }
-        let mirror = format!("{line}@{peer_name}");
-        repo.set_mirror_line(pid, &mirror, &line, peer_pubkey, &head)
-            .map_err(e)?;
-        report.lines.push((mirror, head));
+        let mirror = format!("{line}@{}", peer.name);
+        repo.set_mirror_line(pid, &mirror, &line, peer.pubkey, &head)?;
+        lines.push((mirror, head));
     }
-    // Labels and notes are the one thing a pull merges into local state rather than mirroring:
-    // the later label wins and notes are only ever added or deleted (docs/ideas.md), so there is
-    // nothing to lose and nothing for a person to decide.
-    match meta {
-        Ok(Some(set)) => report.meta = repo.file_meta_merge(pid, &set).map_err(e)?,
-        Ok(None) => {}
-        Err(why) => report.meta_skipped = Some(why),
-    }
-    Ok(report)
+    Ok(lines)
 }
 
 /// Fetches the snapshots in `wanted` and every ancestor we don't hold, each checked against its
-/// hash. With `store`, the snapshot objects are also written to the blob store (a pull); without,
-/// they are only read (a preview, which must leave no trace).
+/// hash, written to the store or only read as `fetch` says.
 fn fetch_snapshots(
     repo: &Repo,
     src: &dyn Source,
     uid: &str,
     wanted: Vec<Hash>,
-    store: bool,
-) -> Result<Vec<(Hash, Snapshot)>, String> {
-    let e = |x: crate::repo::RepoError| x.to_string();
+    fetch: Fetch,
+) -> Result<Vec<(Hash, Snapshot)>, Failure> {
     let mut fetched: HashMap<Hash, Snapshot> = HashMap::new();
     let mut queue: Vec<Hash> = wanted;
     while !queue.is_empty() {
         let mut todo = Vec::new();
         let mut queued: HashSet<Hash> = HashSet::new();
         for id in queue.drain(..) {
-            if !fetched.contains_key(&id)
-                && queued.insert(id)
-                && !repo.has_snapshot(&id).map_err(e)?
-            {
+            if !fetched.contains_key(&id) && queued.insert(id) && !repo.has_snapshot(&id)? {
                 todo.push(id);
             }
         }
         let results = par_map(&todo, |id| {
-            fetch_verified(src, uid, id, id, MAX_SNAPSHOT_BYTES).and_then(|b| {
-                Snapshot::decode(&b)
-                    .map(|s| (b, s))
-                    .map_err(|x| x.to_string())
-            })
+            fetch_verified(src, uid, id, id, MAX_SNAPSHOT_BYTES)
+                .and_then(|b| Snapshot::decode(&b).map(|s| (b, s)).map_err(Failure::from))
         });
         if fetched.len() + todo.len() > MAX_PULL_SNAPSHOTS {
             return Err(format!(
                 "the peer's history is longer than {MAX_PULL_SNAPSHOTS} versions; nothing was recorded"
-            ));
+            ).into());
         }
         for (id, r) in todo.iter().zip(results) {
             let (bytes, snap) = r?;
-            if store {
-                repo.blobs().put(&bytes).map_err(|x| x.to_string())?;
+            if fetch == Fetch::Store {
+                repo.blobs().put(&bytes)?;
             }
             queue.extend(snap.parents.iter().copied());
             fetched.insert(*id, snap);
@@ -281,23 +332,23 @@ fn fetch_snapshots(
 
 /// Reads each snapshot's manifest (checking it) and returns the chunks we lack, each with one
 /// snapshot that makes it readable, plus a size estimate per chunk (its file's size divided by
-/// the file's chunk count: exact for single-chunk files). With `store`, manifests are also stored.
+/// the file's chunk count: exact for single-chunk files). Manifests are stored when `fetch` says so.
 #[allow(clippy::type_complexity)]
 fn missing_chunks(
     blobs: &dyn BlobStore,
     src: &dyn Source,
     uid: &str,
     snaps: &[(Hash, Snapshot)],
-    store: bool,
-) -> Result<(HashMap<Hash, Hash>, HashMap<Hash, u64>), String> {
+    fetch: Fetch,
+) -> Result<(HashMap<Hash, Hash>, HashMap<Hash, u64>), Failure> {
     let manifests = par_map(snaps, |(id, s)| {
         fetch_verified(src, uid, &s.manifest_id, id, MAX_MANIFEST_BYTES).and_then(|b| {
-            let m = Manifest::decode(&b).map_err(|x| x.to_string())?;
+            let m = Manifest::decode(&b)?;
             check_peer_manifest(&m)?;
-            if store {
-                blobs.put(&b).map_err(|x| x.to_string())?;
+            if fetch == Fetch::Store {
+                blobs.put(&b)?;
             }
-            Ok::<Manifest, String>(m)
+            Ok::<Manifest, Failure>(m)
         })
     });
     let mut chunk_via: HashMap<Hash, Hash> = HashMap::new();
@@ -308,7 +359,7 @@ fn missing_chunks(
         for entry in m?.entries() {
             let per_chunk = entry.size / (entry.chunks.len().max(1) as u64);
             for c in &entry.chunks {
-                if checked.insert(*c) && !blobs.has(c).map_err(|x| x.to_string())? {
+                if checked.insert(*c) && !blobs.has(c)? {
                     chunk_via.entry(*c).or_insert(*id);
                     estimate.insert(*c, per_chunk);
                 }
@@ -346,27 +397,28 @@ pub fn preview_pull(
     repo: &Repo,
     src: &dyn Source,
     peer_pubkey: &str,
-    remote_name: &str,
-    uid: &str,
-) -> Result<PullPreview, String> {
-    let e = |x: crate::repo::RepoError| x.to_string();
+    project: RemoteProject,
+) -> Result<PullPreview, Failure> {
+    let RemoteProject {
+        name: remote_name,
+        uid,
+    } = project;
     let refs = src.refs(uid)?;
-    let existing = repo.project_by_uid(uid).map_err(e)?;
+    let existing = repo.project_by_uid(uid)?;
     let have = match &existing {
-        Some((pid, _)) => repo.mirror_heads(*pid, peer_pubkey).map_err(e)?,
+        Some((pid, _)) => repo.mirror_heads(*pid, peer_pubkey)?,
         None => Vec::new(),
     };
     let held: HashMap<String, Hash> = match &existing {
         Some((pid, _)) => repo
-            .mirror_line_heads(*pid, peer_pubkey)
-            .map_err(e)?
+            .mirror_line_heads(*pid, peer_pubkey)?
             .into_iter()
             .collect(),
         None => HashMap::new(),
     };
     let wanted = src.since(uid, &have)?;
-    let snaps = fetch_snapshots(repo, src, uid, wanted, false)?;
-    let (chunk_via, estimate) = missing_chunks(repo.blobs(), src, uid, &snaps, false)?;
+    let snaps = fetch_snapshots(repo, src, uid, wanted, Fetch::ReadOnly)?;
+    let (chunk_via, estimate) = missing_chunks(repo.blobs(), src, uid, &snaps, Fetch::ReadOnly)?;
     let lines = refs
         .into_iter()
         .filter_map(|(line, head)| {
@@ -545,7 +597,7 @@ const MAX_PULL_SNAPSHOTS: usize = 200_000;
 /// Ingest and upload enforce the cross-platform path rules (docs/spec.md §8); a peer that skips them
 /// could otherwise plant `../x`, absolute or drive-qualified names, or paths that collide on
 /// macOS and Windows. Reject the whole pull rather than store such a manifest.
-pub(crate) fn check_peer_manifest(m: &Manifest) -> Result<(), String> {
+pub(crate) fn check_peer_manifest(m: &Manifest) -> Result<(), Failure> {
     let mut paths: Vec<String> = Vec::with_capacity(m.entries().len() + m.dirs().len());
     for e in m.entries() {
         paths.push(e.path.clone());
@@ -555,7 +607,7 @@ pub(crate) fn check_peer_manifest(m: &Manifest) -> Result<(), String> {
             return Err(format!(
                 "the peer sent a manifest whose file {:?} has an impossible size; nothing was recorded",
                 e.path
-            ));
+            ).into());
         }
     }
     paths.extend(m.dirs().iter().cloned());
@@ -565,24 +617,26 @@ pub(crate) fn check_peer_manifest(m: &Manifest) -> Result<(), String> {
             _ => {
                 return Err(format!(
                     "the peer sent a manifest with an unsafe path {p:?}; nothing was recorded"
-                ))
+                )
+                .into())
             }
         }
     }
     if let Some(problem) = validate_paths(&paths).into_iter().next() {
         return Err(format!(
             "the peer sent a manifest that cannot be checked out on every platform ({problem}); nothing was recorded"
-        ));
+        ).into());
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::testkit::{manifest, node, noise};
     use super::*;
     use crate::model::ManifestEntry;
-    use crate::repo::{DataDir, ProjectId};
-    use crate::store::ingest_reader;
+    use crate::repo::ProjectId;
+
     use std::sync::atomic::AtomicBool;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
@@ -616,42 +670,6 @@ mod tests {
             );
         }
         assert!(check_peer_manifest(&manifest_of(&["Kick.wav", "kick.wav"])).is_err());
-    }
-
-    fn node(name: &str) -> (TempDir, Repo) {
-        let dir = TempDir::new().unwrap();
-        let dd = DataDir::init(&dir.path().join(name)).unwrap();
-        let repo = Repo::open(&dd).unwrap().with_clock(|| 1_700_000_000);
-        (dir, repo)
-    }
-
-    fn manifest(repo: &Repo, files: &[(&str, Vec<u8>)]) -> Manifest {
-        let entries = files
-            .iter()
-            .map(|(path, data)| {
-                let rec = ingest_reader(repo.blobs(), &data[..]).unwrap();
-                ManifestEntry {
-                    path: (*path).into(),
-                    size: rec.size,
-                    executable: false,
-                    file_hash: rec.file_hash,
-                    chunks: rec.chunks,
-                }
-            })
-            .collect();
-        Manifest::new(entries).unwrap()
-    }
-
-    fn noise(len: usize, seed: u64) -> Vec<u8> {
-        let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-        (0..len)
-            .map(|_| {
-                x ^= x << 13;
-                x ^= x >> 7;
-                x ^= x << 17;
-                (x >> 24) as u8
-            })
-            .collect()
     }
 
     /// Serves another in-process repo, with switches to break things.
@@ -753,8 +771,20 @@ mod tests {
         }
     }
 
-    fn pull(local: &mut Repo, src: &Fake) -> Result<ProjectPull, String> {
-        pull_project(local, src, "alice", KEY, "album", &src.uid)
+    const ALICE: PeerRef = PeerRef {
+        name: "alice",
+        pubkey: KEY,
+    };
+
+    fn album(src: &Fake) -> RemoteProject<'_> {
+        RemoteProject {
+            name: "album",
+            uid: &src.uid,
+        }
+    }
+
+    fn pull(local: &mut Repo, src: &Fake) -> Result<ProjectPull, Failure> {
+        pull_project(local, src, ALICE, album(src), None)
     }
 
     /// Alice has `album` with two versions on main and one more line.
@@ -820,7 +850,7 @@ mod tests {
         let (_a, src, _head) = alice();
         let (_b, mut bob) = node("bob");
         let before = object_count(&bob);
-        let p = preview_pull(&bob, &src, KEY, "album", &src.uid).unwrap();
+        let p = preview_pull(&bob, &src, KEY, album(&src)).unwrap();
         assert!(p.new_project);
         assert_eq!(p.snapshots, 2);
         let lines: Vec<_> = p
@@ -851,7 +881,7 @@ mod tests {
         );
 
         // After the pull nothing is new; once the peer adds a version only that shows up.
-        let again = preview_pull(&bob, &src, KEY, "album", &src.uid).unwrap();
+        let again = preview_pull(&bob, &src, KEY, album(&src)).unwrap();
         assert_eq!(
             (again.new_project, again.snapshots, again.chunks),
             (false, 0, 0)
@@ -869,7 +899,7 @@ mod tests {
             );
             a.commit(pid, "main", &m, "alice", "third").unwrap();
         }
-        let next = preview_pull(&bob, &src, KEY, "album", &src.uid).unwrap();
+        let next = preview_pull(&bob, &src, KEY, album(&src)).unwrap();
         assert_eq!(next.snapshots, 1);
         let changed: Vec<_> = next
             .lines
@@ -884,22 +914,12 @@ mod tests {
     fn a_pull_that_does_not_fit_is_refused_before_any_chunk_downloads() {
         let (_a, src, _head) = alice();
         let (_b, mut bob) = node("bob");
-        let err = pull_project_within(&mut bob, &src, "alice", KEY, "album", &src.uid, Some(1000))
-            .unwrap_err();
+        let err = pull_project(&mut bob, &src, ALICE, album(&src), Some(1000)).unwrap_err();
         assert!(err.contains("not enough room"), "{err}");
         assert_eq!(src.chunk_requests.load(Ordering::SeqCst), 0);
         assert!(bob_has_nothing_of(&bob, &src.uid), "nothing was recorded");
         // With enough room the same pull works, including exactly-enough.
-        let r = pull_project_within(
-            &mut bob,
-            &src,
-            "alice",
-            KEY,
-            "album",
-            &src.uid,
-            Some(10_000_000),
-        )
-        .unwrap();
+        let r = pull_project(&mut bob, &src, ALICE, album(&src), Some(10_000_000)).unwrap();
         assert_eq!(r.snapshots, 2);
     }
 

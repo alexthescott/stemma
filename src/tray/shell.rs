@@ -7,7 +7,7 @@ use crate::client::status::Status;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tao::event::{Event, StartCause};
-use tao::event_loop::{ControlFlow, EventLoopBuilder};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
@@ -173,60 +173,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         let _ = p.send_event(Msg::Menu(e.id));
     }));
 
-    // The look (`stemma status --remote`) runs at start, hourly, on "Check now" and when a transfer
-    // ends; what is moving right now is read from the local server every second or few.
     let (nudge, wake) = std::sync::mpsc::channel::<()>();
     let p = proxy.clone();
-    std::thread::spawn(move || {
-        let mut base: Result<Status, String> = Err("checking...".into());
-        let mut next_look = Instant::now();
-        let mut forced = false;
-        let mut was_moving = false;
-        let mut prev: (Vec<(String, u64)>, Instant) = (Vec::new(), Instant::now());
-        loop {
-            let local = local_endpoint();
-            if forced || Instant::now() >= next_look {
-                if forced {
-                    if let Some(l) = &local {
-                        l.check(); // so the page's look is as fresh as the tray's
-                    }
-                }
-                base = fetch_status();
-                next_look = Instant::now() + POLL;
-                forced = false;
-            }
-            let act = local.as_ref().and_then(Local::activity);
-            let moving = act.as_ref().is_some_and(|a| !a.is_idle());
-            let shown = match (&base, &act) {
-                (Ok(s), Some(a)) => {
-                    let ms = prev.1.elapsed().as_millis() as u64;
-                    let now_ms = SystemTime::now()
-                        .duration_since(UNIX_EPOCH)
-                        .map_or(0, |d| d.as_millis() as u64);
-                    Ok(model::with_activity(s.clone(), a, &prev.0, ms, now_ms))
-                }
-                (b, _) => b.clone(),
-            };
-            prev = (
-                act.as_ref().map(model::Activity::moved).unwrap_or_default(),
-                Instant::now(),
-            );
-            // A transfer that just ended: look again at once so the dot settles on the truth.
-            if was_moving && !moving {
-                forced = true;
-            }
-            was_moving = moving;
-            if p.send_event(Msg::Status(Box::new(shown))).is_err() {
-                return; // the event loop is gone
-            }
-            let wait = if moving { ACTIVE_POLL } else { IDLE_POLL };
-            match wake.recv_timeout(wait) {
-                Ok(()) => forced = true,
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
-            }
-        }
-    });
+    std::thread::spawn(move || poll_status(&p, &wake));
 
     let mut tray: Option<TrayIcon> = None;
     let mut last: Option<Result<Status, String>> = None;
@@ -278,22 +227,79 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                         let _ = p.send_event(Msg::Restarted);
                     });
                 }
-                OPEN => {
-                    let client_url = client_mode_url();
-                    let url = match &last {
-                        Some(Ok(s)) => model::ui_url(s, client_url.as_deref()),
-                        _ => client_url.unwrap_or_else(|| crate::DEFAULT_WEB_URL.to_owned()),
-                    };
-                    // Only ever a web address: `open` and the Windows shell take file paths too.
-                    if model::is_web_address(&url) {
-                        os::open_url(&url);
-                    }
-                }
+                OPEN => open_web_ui(last.as_ref()),
                 _ => {}
             },
             _ => {}
         }
     })
+}
+
+/// Sends the status to the event loop: the full look (`stemma status --remote`) at start, hourly,
+/// on "Check now" (a message on `wake`) and when a transfer ends; what is moving right now is read
+/// from the local server every second or few. Returns when the event loop is gone.
+fn poll_status(p: &EventLoopProxy<Msg>, wake: &std::sync::mpsc::Receiver<()>) {
+    let mut base: Result<Status, String> = Err("checking...".into());
+    let mut next_look = Instant::now();
+    let mut forced = false;
+    let mut was_moving = false;
+    let mut prev: (Vec<(String, u64)>, Instant) = (Vec::new(), Instant::now());
+    loop {
+        let local = local_endpoint();
+        if forced || Instant::now() >= next_look {
+            if forced {
+                if let Some(l) = &local {
+                    l.check(); // so the page's look is as fresh as the tray's
+                }
+            }
+            base = fetch_status();
+            next_look = Instant::now() + POLL;
+            forced = false;
+        }
+        let act = local.as_ref().and_then(Local::activity);
+        let moving = act.as_ref().is_some_and(|a| !a.is_idle());
+        let shown = match (&base, &act) {
+            (Ok(s), Some(a)) => {
+                let ms = prev.1.elapsed().as_millis() as u64;
+                let now_ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as u64);
+                Ok(model::with_activity(s.clone(), a, &prev.0, ms, now_ms))
+            }
+            (b, _) => b.clone(),
+        };
+        prev = (
+            act.as_ref().map(model::Activity::moved).unwrap_or_default(),
+            Instant::now(),
+        );
+        // A transfer that just ended: look again at once so the dot settles on the truth.
+        if was_moving && !moving {
+            forced = true;
+        }
+        was_moving = moving;
+        if p.send_event(Msg::Status(Box::new(shown))).is_err() {
+            return; // the event loop is gone
+        }
+        let wait = if moving { ACTIVE_POLL } else { IDLE_POLL };
+        match wake.recv_timeout(wait) {
+            Ok(()) => forced = true,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+        }
+    }
+}
+
+/// Opens the page that fits the last status: this node's, or the sync-only client's.
+fn open_web_ui(last: Option<&Result<Status, String>>) {
+    let client_url = client_mode_url();
+    let url = match last {
+        Some(Ok(s)) => model::ui_url(s, client_url.as_deref()),
+        _ => client_url.unwrap_or_else(|| crate::DEFAULT_WEB_URL.to_owned()),
+    };
+    // Only ever a web address: `open` and the Windows shell take file paths too.
+    if model::is_web_address(&url) {
+        os::open_url(&url);
+    }
 }
 
 #[cfg(target_os = "macos")]

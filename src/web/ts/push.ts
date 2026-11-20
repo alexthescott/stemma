@@ -1,9 +1,9 @@
 // "Push": send lines of your own to a node that has allowed pushes for the project. They arrive
 // there as copies named line@you; nothing of theirs moves, and the people there merge. A preview
 // comes first and sends nothing.
-import { h, whenClosed } from './dom.js';
+import { h, whenClosed, fmtBytes } from './dom.js';
 import { get } from './api.js';
-import { runJob, getNodes, nodeUrls, plural, fmtSize as fmtBytes } from './jobs.js';
+import { runJob, getNodes, nodeUrls, plural } from './jobs.js';
 import type { PeerRemote, Project, PushPreview, SignedIn } from './model.js';
 import { enc, errorText } from './util.js';
 

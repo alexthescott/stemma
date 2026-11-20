@@ -198,6 +198,32 @@ pub fn hash_file(path: &Path) -> std::io::Result<String> {
     Ok(h.finalize().to_hex().to_string())
 }
 
+/// Scans `root` and hashes every file, reusing and refreshing the folder's saved hash cache (`id`
+/// names it under `cfg`). Gives the scan too, for callers that need sizes or full paths.
+pub fn scan_and_hash(
+    root: &Path,
+    rules: &IgnoreRules,
+    cfg: &Path,
+    id: &str,
+) -> ClientResult<(Scan, BTreeMap<String, String>)> {
+    let started = SystemTime::now();
+    let sc = scan(root, rules)?;
+    let mut cache = load_cache(cfg, id);
+    let hashed = hash_files(&sc.files, &mut cache, started, |_, _| {})?;
+    let _ = save_cache(cfg, id, &cache);
+    let hashes = hashed.into_iter().map(|h| (h.rel, h.hash)).collect();
+    Ok((sc, hashes))
+}
+
+/// The project's own ignore rules, from its `ignore` list on the node: they decide what counts as
+/// "not part of the project".
+pub fn project_rules(ignore: Option<&serde_json::Value>) -> IgnoreRules {
+    match ignore.and_then(serde_json::Value::as_array) {
+        Some(a) => IgnoreRules::new(a.iter().filter_map(|v| v.as_str().map(str::to_owned))),
+        None => IgnoreRules::default(),
+    }
+}
+
 /// Hashes every file, reusing cached hashes for files whose size and mtime are unchanged.
 /// A file that changes while being read is retried, and if it never settles the whole round
 /// is abandoned: leaving it out would make the version look like it was deleted.

@@ -12,6 +12,7 @@
 use super::creds::{self, Credentials, Entry};
 use super::error::ClientResult;
 use super::links;
+use crate::locks::LockOrRecover;
 use crate::net::host::{check_transport, parse_server_url, ServerUrl};
 use crate::net::http::{probe_node, Http};
 use serde_json::Value;
@@ -118,11 +119,7 @@ pub fn reachable(server: &str, entry: &Entry) -> ClientResult<ServerUrl> {
     let (Some(key), false) = (entry.node.as_deref(), entry.addresses.is_empty()) else {
         return Ok(home);
     };
-    if let Some((url, at)) = picked()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(server)
-    {
+    if let Some((url, at)) = picked().lock_or_recover().get(server) {
         if at.elapsed() < PICK_TTL {
             return Ok(url.clone());
         }
@@ -149,8 +146,7 @@ pub fn reachable(server: &str, entry: &Entry) -> ClientResult<ServerUrl> {
         );
     }
     picked()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .lock_or_recover()
         .insert(server.to_owned(), (chosen.clone(), Instant::now()));
     Ok(chosen)
 }
@@ -340,7 +336,7 @@ mod tests {
 
         // Another node at that address is never used, so the token is never sent to it.
         let mut wrong = signed(Some("bb"));
-        wrong.addresses = vec![alive.clone()];
+        wrong.addresses = vec![alive];
         let dead2 = "http://127.0.0.1:7";
         assert_eq!(reachable(dead2, &wrong).unwrap().base, dead2);
     }

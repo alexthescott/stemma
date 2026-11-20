@@ -385,15 +385,15 @@ pub fn resolve_data_dir(
     env: Option<String>,
     user_config: Option<&Path>,
 ) -> Result<PathBuf, DataDirError> {
+    #[derive(Deserialize)]
+    struct UserConfig {
+        data_dir: Option<PathBuf>,
+    }
     if let Some(p) = flag {
         return Ok(p);
     }
     if let Some(p) = env.filter(|s| !s.is_empty()) {
         return Ok(PathBuf::from(p));
-    }
-    #[derive(Deserialize)]
-    struct UserConfig {
-        data_dir: Option<PathBuf>,
     }
     if let Some(path) = user_config.filter(|p| p.is_file()) {
         let cfg: UserConfig = toml::from_str(&fs::read_to_string(path)?)
@@ -431,12 +431,8 @@ pub fn remember_data_dir(config: &Path, data_dir: &Path) -> Result<(), DataDirEr
         None => {}
     }
     table.insert("data_dir".into(), toml::Value::String(wanted));
-    if let Some(parent) = config.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let staged = config.with_extension("toml.new");
-    fs::write(&staged, toml::to_string_pretty(&table).unwrap_or_default())?;
-    fs::rename(&staged, config)?;
+    let text = toml::to_string_pretty(&table).unwrap_or_default();
+    crate::platform::replace_file(config, text.as_bytes())?;
     Ok(())
 }
 

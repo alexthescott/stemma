@@ -283,7 +283,7 @@ async fn a_new_password_at_home_signs_the_person_out_here_too() {
             app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
         )
         .await
-        .unwrap()
+        .unwrap();
     });
     let url = b_url.clone();
     a.state

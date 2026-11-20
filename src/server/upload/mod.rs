@@ -9,6 +9,7 @@ use super::error::{ApiError, ApiResult};
 use super::session::Session;
 use super::AppState;
 use crate::ingest::{normalize_relative, windows_problem, IgnoreRules};
+use crate::locks::LockOrRecover;
 use crate::model::Hash;
 use crate::repo::{Access, RepoError};
 use axum::extract::{Path, State};
@@ -123,7 +124,7 @@ pub struct Uploads(Mutex<HashMap<String, Upload>>);
 
 impl Uploads {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Upload>> {
-        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self.0.lock_or_recover();
         map.retain(|_, u| u.created.elapsed() < UPLOAD_TTL);
         map
     }
@@ -146,6 +147,27 @@ fn not_found() -> ApiError {
 }
 
 /// Runs `f` on the caller's own upload session.
+/// Counts a file the ignore rules leave out, and says so to the uploader.
+fn skip_ignored(state: &AppState, id: &str, user: i64) -> ApiResult<Json<Value>> {
+    with_upload(state, id, user, |u| {
+        u.skipped += 1;
+        Ok(())
+    })?;
+    Ok(Json(json!({ "skipped": true })))
+}
+
+/// Notes a file that can't be stored under its name (shown in the upload's summary), and refuses it.
+fn refuse_bad_name(state: &AppState, id: &str, user: i64, msg: String) -> ApiResult<Json<Value>> {
+    let noted = msg.clone();
+    with_upload(state, id, user, move |u| {
+        if u.problems.len() < MAX_PROBLEMS {
+            u.problems.push(noted);
+        }
+        Ok(())
+    })?;
+    Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, msg))
+}
+
 fn with_upload<T>(
     state: &AppState,
     id: &str,
@@ -264,7 +286,7 @@ pub async fn create(
         "id": id,
         "line": line,
         "has_versions": head.is_some(),
-        "head": head.map(|h| h.to_hex()),
+        "head": head.map(crate::model::Hash::to_hex),
     })))
 }
 

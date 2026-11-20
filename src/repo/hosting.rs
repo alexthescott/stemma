@@ -174,12 +174,8 @@ pub fn save(config: &Path, role: Option<Role>, reach: &Reach) -> Result<(), Data
     let reach_table =
         toml::Value::try_from(reach).map_err(|e| DataDirError::BadConfig(format!("reach: {e}")))?;
     table.insert("reach".into(), reach_table);
-    if let Some(parent) = config.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let staged = config.with_extension("toml.new");
-    fs::write(&staged, toml::to_string_pretty(&table).unwrap_or_default())?;
-    fs::rename(&staged, config)?;
+    let text = toml::to_string_pretty(&table).unwrap_or_default();
+    crate::platform::replace_file(config, text.as_bytes())?;
     Ok(())
 }
 

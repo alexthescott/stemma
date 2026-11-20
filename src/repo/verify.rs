@@ -1,7 +1,7 @@
 //! Integrity check: rehash everything reachable and report, never repair.
 
 use super::{ProjectId, Repo, RepoError};
-use crate::model::{Hash, Hasher, Manifest, Snapshot};
+use crate::model::{Hash, Hasher, Manifest, ManifestEntry, Snapshot};
 use crate::store::StoreError;
 use std::collections::HashSet;
 use std::fmt;
@@ -104,104 +104,133 @@ pub fn verify(repo: &Repo, project: Option<ProjectId>) -> Result<VerifyReport, R
         Some(p) => repo.project_snapshot_ids(p)?,
         None => repo.all_snapshot_ids()?,
     };
-    let blobs = repo.blobs();
-    let mut report = VerifyReport {
-        snapshots: ids.len(),
-        ..Default::default()
+    let mut v = Verifier {
+        repo,
+        report: VerifyReport {
+            snapshots: ids.len(),
+            ..Default::default()
+        },
+        manifests_done: HashSet::new(),
+        files_done: HashSet::new(),
+        bad_chunks: HashSet::new(),
     };
     for (snapshot, signer) in repo.bad_signatures(&ids)? {
-        report.issues.push(Issue::BadSignature { snapshot, signer });
+        v.report
+            .issues
+            .push(Issue::BadSignature { snapshot, signer });
     }
-    let mut manifests_done = HashSet::new();
-    let mut files_done = HashSet::new();
-    let mut bad_chunks = HashSet::new();
-
     for sid in ids {
-        match blobs.get(&sid) {
-            Err(StoreError::Missing(_)) => report.issues.push(Issue::MissingSnapshotObject(sid)),
-            Err(e) => return Err(e.into()),
-            Ok(bytes) => {
-                let ok = Hash::of(&bytes) == sid;
-                match (ok, Snapshot::decode(&bytes)) {
-                    (true, Ok(on_disk)) => {
-                        if on_disk != repo.snapshot(&sid)?.snapshot {
-                            report.issues.push(Issue::IndexMismatch(sid));
-                        }
-                    }
-                    _ => report.issues.push(Issue::CorruptSnapshotObject(sid)),
-                }
-            }
-        }
-
+        v.check_snapshot(&sid)?;
         let mid = repo.snapshot(&sid)?.snapshot.manifest_id;
-        if !manifests_done.insert(mid) {
+        if !v.manifests_done.insert(mid) {
             continue;
         }
-        let manifest = match blobs.get(&mid) {
+        let Some(manifest) = v.manifest(sid, mid)? else {
+            continue;
+        };
+        for entry in manifest.entries() {
+            if v.files_done.insert(entry.file_hash) {
+                v.check_file(sid, entry)?;
+            }
+        }
+    }
+    Ok(v.report)
+}
+
+/// Walks the history once: each manifest and each file is checked the first time it is reached,
+/// and each bad chunk is reported once.
+struct Verifier<'r> {
+    repo: &'r Repo,
+    report: VerifyReport,
+    manifests_done: HashSet<Hash>,
+    files_done: HashSet<Hash>,
+    bad_chunks: HashSet<Hash>,
+}
+
+impl Verifier<'_> {
+    /// The snapshot object is there, hashes to its id, and says what the index says.
+    fn check_snapshot(&mut self, sid: &Hash) -> Result<(), RepoError> {
+        match self.repo.blobs().get(sid) {
             Err(StoreError::Missing(_)) => {
-                report.issues.push(Issue::MissingManifest {
+                self.report.issues.push(Issue::MissingSnapshotObject(*sid));
+            }
+            Err(e) => return Err(e.into()),
+            Ok(bytes) => match (Hash::of(&bytes) == *sid, Snapshot::decode(&bytes)) {
+                (true, Ok(on_disk)) => {
+                    if on_disk != self.repo.snapshot(sid)?.snapshot {
+                        self.report.issues.push(Issue::IndexMismatch(*sid));
+                    }
+                }
+                _ => self.report.issues.push(Issue::CorruptSnapshotObject(*sid)),
+            },
+        }
+        Ok(())
+    }
+
+    /// The manifest `mid` of snapshot `sid`, or `None` (with the issue noted) when it is missing
+    /// or damaged.
+    fn manifest(&mut self, sid: Hash, mid: Hash) -> Result<Option<Manifest>, RepoError> {
+        let bytes = match self.repo.blobs().get(&mid) {
+            Err(StoreError::Missing(_)) => {
+                self.report.issues.push(Issue::MissingManifest {
                     snapshot: sid,
                     manifest: mid,
                 });
-                continue;
+                return Ok(None);
             }
             Err(e) => return Err(e.into()),
-            Ok(bytes) => match (Hash::of(&bytes) == mid, Manifest::decode(&bytes)) {
-                (true, Ok(m)) => m,
-                _ => {
-                    report.issues.push(Issue::CorruptManifest {
-                        snapshot: sid,
-                        manifest: mid,
-                    });
-                    continue;
-                }
-            },
+            Ok(bytes) => bytes,
         };
-
-        for entry in manifest.entries() {
-            if !files_done.insert(entry.file_hash) {
-                continue;
-            }
-            let mut hasher = Hasher::new();
-            let mut size = 0u64;
-            let mut intact = true;
-            for chunk in &entry.chunks {
-                report.chunks_checked += 1;
-                match blobs.get(chunk) {
-                    Err(StoreError::Missing(_)) => {
-                        intact = false;
-                        if bad_chunks.insert(*chunk) {
-                            report.issues.push(Issue::MissingChunk {
-                                snapshot: sid,
-                                path: entry.path.clone(),
-                                chunk: *chunk,
-                            });
-                        }
-                    }
-                    Err(e) => return Err(e.into()),
-                    Ok(bytes) if Hash::of(&bytes) != *chunk => {
-                        intact = false;
-                        if bad_chunks.insert(*chunk) {
-                            report.issues.push(Issue::CorruptChunk {
-                                snapshot: sid,
-                                path: entry.path.clone(),
-                                chunk: *chunk,
-                            });
-                        }
-                    }
-                    Ok(bytes) => {
-                        hasher.update(&bytes);
-                        size += bytes.len() as u64;
-                    }
-                }
-            }
-            if intact && (hasher.finalize() != entry.file_hash || size != entry.size) {
-                report.issues.push(Issue::FileMismatch {
+        match (Hash::of(&bytes) == mid, Manifest::decode(&bytes)) {
+            (true, Ok(m)) => Ok(Some(m)),
+            _ => {
+                self.report.issues.push(Issue::CorruptManifest {
                     snapshot: sid,
-                    path: entry.path.clone(),
+                    manifest: mid,
                 });
+                Ok(None)
             }
         }
     }
-    Ok(report)
+
+    /// Every chunk of the file is there and intact, and together they make the recorded file.
+    fn check_file(&mut self, sid: Hash, entry: &ManifestEntry) -> Result<(), RepoError> {
+        let mut hasher = Hasher::new();
+        let mut size = 0u64;
+        let mut intact = true;
+        for chunk in &entry.chunks {
+            self.report.chunks_checked += 1;
+            let problem = match self.repo.blobs().get(chunk) {
+                Err(StoreError::Missing(_)) => Some(Issue::MissingChunk {
+                    snapshot: sid,
+                    path: entry.path.clone(),
+                    chunk: *chunk,
+                }),
+                Err(e) => return Err(e.into()),
+                Ok(bytes) if Hash::of(&bytes) != *chunk => Some(Issue::CorruptChunk {
+                    snapshot: sid,
+                    path: entry.path.clone(),
+                    chunk: *chunk,
+                }),
+                Ok(bytes) => {
+                    hasher.update(&bytes);
+                    size += bytes.len() as u64;
+                    None
+                }
+            };
+            if let Some(issue) = problem {
+                intact = false;
+                if self.bad_chunks.insert(*chunk) {
+                    self.report.issues.push(issue);
+                }
+            }
+        }
+        if intact && (hasher.finalize() != entry.file_hash || size != entry.size) {
+            self.report.issues.push(Issue::FileMismatch {
+                snapshot: sid,
+                path: entry.path.clone(),
+            });
+        }
+        Ok(())
+    }
 }

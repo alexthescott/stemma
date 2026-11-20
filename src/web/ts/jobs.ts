@@ -39,15 +39,6 @@ export async function runJob(peer: string, body: JobRequest, onTick?: (job: Node
   return job;
 }
 
-// Sizes the way drives are sold (1 GB = 1,000,000,000 bytes), matching the limit the server enforces.
-export function fmtSize(n: number) {
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let v = n, i = 0;
-  while (v >= 1000 && i < units.length - 1) { v /= 1000; i++; }
-  if (i === 0) return `${n} B`;
-  return `${v >= 100 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`;
-}
-
 // "██████░░░░░░" in a fixed width. Partial cells are not drawn: the numbers beside it are exact.
 export function asciiBar(fraction: number, width = 28) {
   const f = Math.max(0, Math.min(1, Number.isFinite(fraction) ? fraction : 0));

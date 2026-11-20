@@ -4,6 +4,7 @@ use super::cache::BoundedCache;
 use super::error::{ApiError, ApiResult};
 use super::session::RateLimiter;
 use super::{auth, nodes, peer, session, storage, upload, webauthn};
+use crate::locks::{LockOrRecover, RwLockOrRecover};
 use crate::model::{Hash, Manifest};
 use crate::preview::{ffmpeg::MediaTools, PreviewService};
 use crate::repo::{Access, DataDir, Repo, RepoError};
@@ -120,11 +121,16 @@ impl ReadPool {
     }
 
     fn with<T>(&self, f: impl FnOnce(&Repo) -> T) -> T {
-        let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+        let mut idle = self.idle.lock_or_recover();
         let repo = loop {
             match idle.pop() {
                 Some(repo) => break repo,
-                None => idle = self.returned.wait(idle).unwrap_or_else(|e| e.into_inner()),
+                None => {
+                    idle = self
+                        .returned
+                        .wait(idle)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                }
             }
         };
         drop(idle);
@@ -145,7 +151,7 @@ struct Lent<'a> {
 impl Drop for Lent<'_> {
     fn drop(&mut self) {
         if let Some(repo) = self.repo.take() {
-            let mut idle = self.pool.idle.lock().unwrap_or_else(|e| e.into_inner());
+            let mut idle = self.pool.idle.lock_or_recover();
             idle.push(repo);
             self.pool.returned.notify_one();
         }
@@ -172,14 +178,14 @@ impl AppState {
     }
 
     pub(crate) fn recent_chunk_size(&self, id: &Hash) -> Option<u64> {
-        let c = self.0.chunk_sizes.lock().unwrap_or_else(|e| e.into_inner());
+        let c = self.0.chunk_sizes.lock_or_recover();
         c.get(id)
             .filter(|(_, at)| at.elapsed() < CHUNK_SIZE_TTL)
             .map(|(s, _)| *s)
     }
 
     pub(crate) fn remember_chunk_size(&self, id: Hash, size: u64) {
-        let mut c = self.0.chunk_sizes.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = self.0.chunk_sizes.lock_or_recover();
         if c.len() >= CHUNK_SIZE_MAX {
             c.retain(|_, (_, at)| at.elapsed() < CHUNK_SIZE_TTL);
             if c.len() >= CHUNK_SIZE_MAX {
@@ -256,16 +262,12 @@ impl AppState {
     }
 
     pub(super) fn exposure(&self) -> Arc<super::exposure::Exposure> {
-        Arc::clone(&self.0.exposure.read().unwrap_or_else(|e| e.into_inner()))
+        Arc::clone(&self.0.exposure.read_or_recover())
     }
 
     /// The configured public addresses, as they are now.
     pub(super) fn public_urls(&self) -> Vec<String> {
-        self.0
-            .public_urls
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        self.0.public_urls.read_or_recover().clone()
     }
 
     /// Reads the store's public addresses and proxy header again, after they were changed from
@@ -277,18 +279,14 @@ impl AppState {
             &dd.config.passkey_origins,
             dd.config.client_ip_header.as_deref(),
         )?;
-        *self
-            .0
-            .public_urls
-            .write()
-            .unwrap_or_else(|e| e.into_inner()) = dd.config.public_urls.clone();
-        *self.0.exposure.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(exposure);
+        *self.0.public_urls.write_or_recover() = dd.config.public_urls;
+        *self.0.exposure.write_or_recover() = Arc::new(exposure);
         Ok(())
     }
 
     /// Records that this browser session just confirmed with a localhost passkey.
     pub(super) fn mark_confirmed(&self, session_csrf: &str) {
-        let mut c = self.0.confirmed.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = self.0.confirmed.lock_or_recover();
         c.retain(|_, at| at.elapsed() < CONFIRMATION_TTL);
         c.insert(session_csrf.to_owned(), std::time::Instant::now());
     }
@@ -299,8 +297,7 @@ impl AppState {
             && self
                 .0
                 .confirmed
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
+                .lock_or_recover()
                 .get(session_csrf)
                 .is_some_and(|at| at.elapsed() < CONFIRMATION_TTL)
     }
@@ -313,7 +310,7 @@ impl AppState {
     {
         let inner = self.0.clone();
         blocking(move || {
-            let mut repo = inner.repo.lock().unwrap_or_else(|e| e.into_inner());
+            let mut repo = inner.repo.lock_or_recover();
             f(&mut repo)
         })
         .await?
@@ -348,11 +345,7 @@ impl AppState {
                 move |r| {
                     let pid = r.require(&project, who.user_id, who.role, Access::Viewer)?;
                     let snap = r.resolve_in(pid, &reference)?;
-                    let cached = inner
-                        .manifests
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .get(&snap);
+                    let cached = inner.manifests.lock_or_recover().get(&snap);
                     if let Some(m) = cached {
                         return Ok((snap, Err(m)));
                     }
@@ -373,8 +366,7 @@ impl AppState {
                 Arc::new(Manifest::decode(&bytes).map_err(|e| ApiError::from(RepoError::from(e)))?);
             inner
                 .manifests
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
+                .lock_or_recover()
                 .insert(snap, manifest.clone());
             Ok((snap, manifest))
         })
@@ -402,7 +394,7 @@ impl AppState {
     }
 
     pub(crate) fn limiter(&self) -> std::sync::MutexGuard<'_, RateLimiter> {
-        self.0.limiter.lock().unwrap_or_else(|e| e.into_inner())
+        self.0.limiter.lock_or_recover()
     }
 
     /// The relying party for a browser here or elsewhere: a browser on this computer always uses
@@ -420,7 +412,7 @@ impl AppState {
     }
 
     pub(crate) fn ceremonies(&self) -> std::sync::MutexGuard<'_, webauthn::Ceremonies> {
-        self.0.ceremonies.lock().unwrap_or_else(|e| e.into_inner())
+        self.0.ceremonies.lock_or_recover()
     }
 
     /// Whether a browser on this request's host can use passkeys (its host is one the relying

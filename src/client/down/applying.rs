@@ -1,15 +1,12 @@
 //! Changing the folder to match a version, safely and resumably.
 
-use super::localfiles::{
-    clear_stale_parts, current_hash, parts_for, prune_empty_parents, safe_join, sync_dir,
-    temp_path, write_path,
-};
-use super::transfer::{announce, fetch_one};
-use super::{failed, Applied, ApplyOptions, DownError, Entry, Source};
+use super::localfiles::{current_hash, prune_empty_parents, safe_join, sync_dir, write_path};
+use super::transfer::stage_all;
+use super::{failed, Applied, ApplyOptions, Changes, DownError, Entry, Source};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 fn describe(paths: &[String]) -> String {
     let shown: Vec<&str> = paths.iter().take(4).map(String::as_str).collect();
@@ -181,40 +178,13 @@ pub fn apply(
 
     // 1. Fetch and verify everything. Nothing real is touched yet.
     let progress = opts.progress.as_deref();
-    announce(progress, writes.iter().copied());
-    clear_stale_parts(root, &parts_for(root, writes.iter().copied()));
-    let mut temps: Vec<(&Entry, PathBuf, PathBuf)> = Vec::new();
-    let mut fetched = Ok(());
-    for e in &writes {
-        let dest = write_path(root, &e.path)?;
-        let tmp = temp_path(&dest, e);
-        if let Some(parent) = dest.parent() {
-            if let Err(x) = fs::create_dir_all(parent) {
-                fetched = Err(failed(&format!("cannot create {}", parent.display()), x));
-                break;
-            }
-        }
-        if let Err(x) = fetch_one(src, target_snapshot, e, &tmp, progress) {
-            fetched = Err(x);
-            break;
-        }
-        temps.push((e, dest, tmp));
-    }
-    // What was fetched stays for the next run; nothing real has been touched.
-    fetched?;
+    let temps = stage_all(root, &writes, src, target_snapshot, progress)?;
 
     before_commit().map_err(DownError::Failed)?;
 
     // 2. Commit, one file at a time, re-checking each file right before changing it.
     let mut done = Applied::default();
-    let mut ops = 0usize;
-    let after_op = |done_ops: &mut usize| -> Result<(), DownError> {
-        *done_ops += 1;
-        if opts.stop_after == Some(*done_ops) {
-            return Err(DownError::Interrupted);
-        }
-        Ok(())
-    };
+    let mut changes = Changes::new(opts);
     for (e, dest, tmp) in &temps {
         let cur = current_hash(dest)?;
         if cur.as_deref() == Some(e.hash.as_str()) {
@@ -241,7 +211,7 @@ pub fn apply(
         }
         done.written += 1;
         done.bytes += e.size;
-        after_op(&mut ops)?;
+        changes.count()?;
     }
     for e in &deletes {
         let dest = write_path(root, &e.path)?;
@@ -263,7 +233,7 @@ pub fn apply(
         }
         prune_empty_parents(root, &dest);
         done.removed += 1;
-        after_op(&mut ops)?;
+        changes.count()?;
     }
     Ok(done)
 }

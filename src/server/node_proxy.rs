@@ -16,6 +16,7 @@
 use super::files::client_has;
 use crate::client::creds::{self, Entry};
 use crate::client::webcache::{self, Class, Entry as KeptEntry, Key, Meta, Store, Writer};
+use crate::locks::LockOrRecover;
 use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
@@ -174,7 +175,7 @@ impl Nodes {
 
     /// Forgets the last answer, after the preference changes.
     pub fn forget(&self) {
-        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.last.lock_or_recover() = None;
     }
 
     /// Starts a background probe unless one is already running.
@@ -187,7 +188,7 @@ impl Nodes {
         let refreshing = Arc::clone(&self.refreshing);
         std::thread::spawn(move || {
             let fresh = probe(&candidates(&cfg));
-            *last.lock().unwrap_or_else(|e| e.into_inner()) = Some(fresh);
+            *last.lock_or_recover() = Some(fresh);
             refreshing.store(false, Ordering::Release);
         });
     }
@@ -198,8 +199,7 @@ impl Nodes {
         let asked: Vec<String> = all.iter().map(|(s, _)| s.clone()).collect();
         let known = self
             .last
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .lock_or_recover()
             .as_ref()
             .filter(|p| p.asked == asked)
             .map(|p| (p.found.clone(), p.at.elapsed()));
@@ -214,7 +214,7 @@ impl Nodes {
                 // Nothing known yet for these nodes: this one round has to be waited for.
                 let fresh = probe(&all);
                 let found = fresh.found.clone();
-                *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(fresh);
+                *self.last.lock_or_recover() = Some(fresh);
                 found?
             }
         };
@@ -578,39 +578,21 @@ fn call_node(up: Upstream, body_rx: mpsc::Receiver<std::io::Result<Bytes>>, answ
     pump(&mut reader, &chunk_tx, copy, announced);
 }
 
-/// Forwards one request to the first reachable node.
-async fn forward(State(nodes): State<Arc<Nodes>>, req: Request) -> Response {
-    let path = req.uri().path().to_owned();
-    if path == "/api/local" || path.starts_with("/api/local/") {
-        return StatusCode::NOT_FOUND.into_response();
+/// Whether (and how) an answer to `req` may be kept in the web cache.
+fn cache_class(nodes: &Nodes, req: &Request) -> Class {
+    if nodes.cache.is_none() {
+        return Class::Never;
     }
-    let path_and_query = req
-        .uri()
-        .path_and_query()
-        .map_or_else(|| path.clone(), |pq| pq.as_str().to_owned());
-    let method = req.method().clone();
-    let class = if nodes.cache.is_some() {
-        webcache::classify(
-            method == Method::GET,
-            req.headers().contains_key(header::RANGE),
-            &path,
-            req.uri().query(),
-        )
-    } else {
-        Class::Never
-    };
-    let picked = {
-        let n = nodes.clone();
-        tokio::task::spawn_blocking(move || n.pick())
-            .await
-            .ok()
-            .flatten()
-    };
-    let Some((server, entry)) = picked else {
-        return offline_answer(nodes, path_and_query, class).await;
-    };
+    webcache::classify(
+        req.method() == Method::GET,
+        req.headers().contains_key(header::RANGE),
+        req.uri().path(),
+        req.uri().query(),
+    )
+}
 
-    let (parts, body) = req.into_parts();
+/// Streams a request body to the blocking call that forwards it, stopping at the first error.
+fn relay_body(body: Body) -> mpsc::Receiver<std::io::Result<Bytes>> {
     let (body_tx, body_rx) = mpsc::channel::<std::io::Result<Bytes>>(8);
     let mut data = body.into_data_stream();
     tokio::spawn(async move {
@@ -626,6 +608,34 @@ async fn forward(State(nodes): State<Arc<Nodes>>, req: Request) -> Response {
             }
         }
     });
+    body_rx
+}
+
+/// Forwards one request to the first reachable node.
+async fn forward(State(nodes): State<Arc<Nodes>>, req: Request) -> Response {
+    let path = req.uri().path().to_owned();
+    if path == "/api/local" || path.starts_with("/api/local/") {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let path_and_query = req
+        .uri()
+        .path_and_query()
+        .map_or_else(|| path.clone(), |pq| pq.as_str().to_owned());
+    let method = req.method().clone();
+    let class = cache_class(&nodes, &req);
+    let picked = {
+        let n = nodes.clone();
+        tokio::task::spawn_blocking(move || n.pick())
+            .await
+            .ok()
+            .flatten()
+    };
+    let Some((server, entry)) = picked else {
+        return offline_answer(nodes, path_and_query, class).await;
+    };
+
+    let (parts, body) = req.into_parts();
+    let body_rx = relay_body(body);
     let (head_tx, head_rx) = tokio::sync::oneshot::channel();
     let (chunk_tx, chunk_rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(8);
     let plan = nodes
@@ -993,7 +1003,7 @@ mod stale_probe_tests {
             let mut last = nodes.last.lock().unwrap();
             last.as_mut().unwrap().at = Instant::now() - PROBE_TTL - Duration::from_secs(1);
         }
-        assert_eq!(nodes.pick().map(|(s, _)| s), Some(server.clone()));
+        assert_eq!(nodes.pick().map(|(s, _)| s), Some(server));
 
         // And a fresh round runs in the background.
         let deadline = Instant::now() + Duration::from_secs(5);

@@ -1,6 +1,7 @@
 //! Thumbnails: the `image` crate for common formats, ffmpeg for the rest.
 
 use super::ffmpeg;
+use crate::failure::Failure;
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageDecoder, ImageReader};
 use std::ffi::OsStr;
@@ -22,18 +23,15 @@ pub fn decodable_natively(ext: &str) -> bool {
 }
 
 /// Writes a thumbnail with long side <= `max`, never upscaling. Returns the file extension used.
-pub fn thumbnail_native(src: &Path, dest_stem: &Path, max: u32) -> Result<&'static str, String> {
-    let reader = ImageReader::open(src)
-        .map_err(|e| e.to_string())?
-        .with_guessed_format()
-        .map_err(|e| e.to_string())?;
-    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
+pub fn thumbnail_native(src: &Path, dest_stem: &Path, max: u32) -> Result<&'static str, Failure> {
+    let reader = ImageReader::open(src)?.with_guessed_format()?;
+    let mut decoder = reader.into_decoder()?;
     let (w, h) = decoder.dimensions();
     if u64::from(w) * u64::from(h) > MAX_PIXELS {
-        return Err(format!("image is too large to preview ({w}x{h})"));
+        return Err(format!("image is too large to preview ({w}x{h})").into());
     }
-    let orientation = decoder.orientation().map_err(|e| e.to_string())?;
-    let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+    let orientation = decoder.orientation()?;
+    let mut img = DynamicImage::from_decoder(decoder)?;
     img.apply_orientation(orientation);
 
     let thumb = if img.width() <= max && img.height() <= max {
@@ -44,17 +42,12 @@ pub fn thumbnail_native(src: &Path, dest_stem: &Path, max: u32) -> Result<&'stat
     let has_alpha = thumb.color().has_alpha();
     let ext = if has_alpha { "png" } else { "jpg" };
     let dest = dest_stem.with_extension(ext);
-    let mut out = BufWriter::new(File::create(&dest).map_err(|e| e.to_string())?);
+    let mut out = BufWriter::new(File::create(&dest)?);
     if has_alpha {
-        thumb
-            .write_to(&mut out, image::ImageFormat::Png)
-            .map_err(|e| e.to_string())?;
+        thumb.write_to(&mut out, image::ImageFormat::Png)?;
     } else {
         let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85);
-        thumb
-            .to_rgb8()
-            .write_with_encoder(enc)
-            .map_err(|e| e.to_string())?;
+        thumb.to_rgb8().write_with_encoder(enc)?;
     }
     Ok(ext)
 }
@@ -65,7 +58,7 @@ pub fn thumbnail_ffmpeg(
     src: &Path,
     dest_stem: &Path,
     max: u32,
-) -> Result<&'static str, String> {
+) -> Result<&'static str, Failure> {
     let dest = dest_stem.with_extension("jpg");
     // Shrink the long side to `max`, keep aspect ratio, never enlarge.
     let filter = format!("scale='if(gt(a,1),min({max},iw),-2)':'if(gt(a,1),-2,min({max},ih))'");

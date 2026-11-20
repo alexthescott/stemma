@@ -1,6 +1,7 @@
 //! One file per object at `objects/ab/cdef…`, written atomically.
 
 use super::{BlobStore, ObjectStat, Put, StoreError};
+use crate::locks::LockOrRecover;
 use crate::model::Hash;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
@@ -82,9 +83,9 @@ impl LooseFileStore {
     /// into place, then fsync each shard folder once. An object that fails stays queued so the
     /// next barrier retries it, and the first error is returned.
     fn flush(&self) -> Result<(), StoreError> {
-        let _flushing = self.flushing.lock().unwrap_or_else(|e| e.into_inner());
+        let _flushing = self.flushing.lock_or_recover();
         let batch: Vec<(Hash, Pending)> = {
-            let mut d = self.deferred.lock().unwrap_or_else(|e| e.into_inner());
+            let mut d = self.deferred.lock_or_recover();
             d.bytes = 0;
             d.items.drain().collect()
         };
@@ -147,7 +148,7 @@ impl LooseFileStore {
             sync_dir(shard);
         }
         if !retry.is_empty() {
-            let mut d = self.deferred.lock().unwrap_or_else(|e| e.into_inner());
+            let mut d = self.deferred.lock_or_recover();
             for (id, p) in retry {
                 d.items.insert(id, p);
             }
@@ -249,7 +250,7 @@ impl BlobStore for LooseFileStore {
             return Ok(Put { id, created: false });
         }
         {
-            let d = self.deferred.lock().unwrap_or_else(|e| e.into_inner());
+            let d = self.deferred.lock_or_recover();
             if d.items.contains_key(&id) {
                 return Ok(Put { id, created: false });
             }
@@ -267,7 +268,7 @@ impl BlobStore for LooseFileStore {
             return Err(e.into());
         }
         let full = {
-            let mut d = self.deferred.lock().unwrap_or_else(|e| e.into_inner());
+            let mut d = self.deferred.lock_or_recover();
             match d.items.entry(id) {
                 std::collections::hash_map::Entry::Occupied(_) => {
                     // A concurrent caller queued the same bytes first.

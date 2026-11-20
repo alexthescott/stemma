@@ -9,6 +9,7 @@
 //! retried automatically (docs/spec.md §6).
 
 use super::{class_of_ext, kinds_for, Job, PreviewService};
+use crate::locks::LockOrRecover;
 use crate::model::Hash;
 use crate::repo::Repo;
 use crate::store::BlobStore;
@@ -36,7 +37,7 @@ pub fn discover(
     svc: &PreviewService,
     seen: &mut Seen,
 ) -> Vec<Job> {
-    let lock = || repo.lock().unwrap_or_else(|e| e.into_inner());
+    let lock = || repo.lock_or_recover();
     let Ok(ids) = lock().all_snapshot_ids() else {
         return Vec::new();
     };
@@ -219,7 +220,7 @@ mod tests {
             &[
                 ("a.png", a.clone()),
                 ("copy of a.png", a.clone()),
-                ("same.png", a.clone()),
+                ("same.png", a),
                 ("notes.txt", b"hello".to_vec()),
                 ("data.bin", vec![1, 2, 3]),
             ],

@@ -90,7 +90,9 @@ fn http(
 ) -> Reply {
     let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
-    let payload = body.map(|b| b.to_string()).unwrap_or_default();
+    let payload = body
+        .map(std::string::ToString::to_string)
+        .unwrap_or_default();
     let host = headers
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("host"))
@@ -291,14 +293,23 @@ fn the_ui_server_is_closed_to_anyone_without_the_token() {
 #[test]
 fn set_up_follow_diverge_reconcile_and_push_through_the_web_api() {
     let w = world();
-    let ui = &w.ui;
-
     // Nothing here yet.
-    let ov = ui.get("/api/local/overview").json();
+    let ov = w.ui.get("/api/local/overview").json();
     assert_eq!(ov["folders"], json!([]));
     assert_eq!(ov["remotes"], json!([]));
+    sign_in(&w);
+    shared_projects_wait_to_be_brought_in(&w);
+    let laptop = w.tmp.path().join("SCOTTY_MUSIC");
+    let dir = bring_in_a_folder_with_files_of_its_own(&w, &laptop);
+    diverge(&w, &laptop, &dir);
+    both_sides_can_be_previewed(&w, &dir);
+    reconcile_keeping_both(&w, &laptop, &dir);
+    push_then_unfollow(&w, &laptop, &dir);
+}
 
-    // Sign in to the node.
+/// Signs in to the node (a wrong password first).
+fn sign_in(w: &World) {
+    let ui = &w.ui;
     let bad = ui.post(
         "/api/local/connect",
         json!({"url": w.node_url(), "user": "admin", "password": "wrong"}),
@@ -309,8 +320,11 @@ fn set_up_follow_diverge_reconcile_and_push_through_the_web_api() {
         json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
     );
     assert_eq!(ok.status, 200, "{}", ok.body);
+}
 
-    // Shared projects show as not following, until brought in.
+/// Shared projects show as not following until brought in, each with a suggested folder.
+fn shared_projects_wait_to_be_brought_in(w: &World) {
+    let ui = &w.ui;
     let ov = ui.post("/api/local/check", json!({})).json();
     assert_eq!(ov["remotes"][0]["scope"], "projects");
     let names: Vec<&str> = ov["not_following"]
@@ -340,11 +354,14 @@ fn set_up_follow_diverge_reconcile_and_push_through_the_web_api() {
         ui.get("/api/local/overview").json()["remotes"][0]["scope"],
         "node"
     );
+}
 
+/// Brings `scotty` into `laptop`, which already has a file of its own; returns the folder as the API names it.
+fn bring_in_a_folder_with_files_of_its_own(w: &World, laptop: &Path) -> String {
+    let ui = &w.ui;
     // Bring scotty in: a folder with files of its own is compared and reconciled first. Its own
     // file (not on the node) stays where it is, ready to push.
-    let laptop = w.tmp.path().join("SCOTTY_MUSIC");
-    fs::create_dir_all(&laptop).unwrap();
+    fs::create_dir_all(laptop).unwrap();
     fs::write(laptop.join("mine.txt"), b"already here").unwrap();
     let r = ui.post(
         "/api/local/follow",
@@ -360,7 +377,7 @@ fn set_up_follow_diverge_reconcile_and_push_through_the_web_api() {
     let p = ui.get("/api/local/project?name=scotty").json();
     assert_eq!(p["folders"].as_array().unwrap().len(), 1, "{p}");
     assert_eq!(p["folders"][0]["state"], "pending");
-    assert_eq!(p["folders"][0]["dir"], json!(dir.clone()));
+    assert_eq!(p["folders"][0]["dir"], json!(dir));
     assert_eq!(p["folders"][0]["line"], "main");
     assert_eq!(
         ui.get("/api/local/project?name=other-project").json()["folders"],
@@ -378,7 +395,12 @@ fn set_up_follow_diverge_reconcile_and_push_through_the_web_api() {
         .unwrap()
         .iter()
         .all(|p| p["project"] != "scotty"));
+    dir
+}
 
+/// The node and the laptop both change things, `kick.wav` on both sides.
+fn diverge(w: &World, laptop: &Path, dir: &str) {
+    let ui = &w.ui;
     // Diverge: the node saves new work; the laptop edits a different file and the same one.
     w.node_save(
         &[
@@ -393,29 +415,36 @@ fn set_up_follow_diverge_reconcile_and_push_through_the_web_api() {
     fs::write(laptop.join("kick.wav"), b"kick-laptop").unwrap();
 
     let f = ui
-        .get(&format!("/api/local/folder?dir={}", enc(&dir)))
+        .get(&format!("/api/local/folder?dir={}", enc(dir)))
         .json();
     assert_eq!(f["state"], "diverged");
     assert_eq!(f["plan"]["conflicts"][0]["path"], "kick.wav");
     assert_eq!(f["theirs"][0]["message"], "second");
+}
 
-    // Both sides of a file can be previewed.
+/// Both sides of a file can be read, and nothing outside the folder.
+fn both_sides_can_be_previewed(w: &World, dir: &str) {
+    let ui = &w.ui;
     let mine = ui.get(&format!(
         "/api/local/file?dir={}&path=kick.wav&side=mine",
-        enc(&dir)
+        enc(dir)
     ));
     assert_eq!((mine.status, mine.body.as_str()), (200, "kick-laptop"));
     let theirs = ui.get(&format!(
         "/api/local/file?dir={}&path=kick.wav&side=theirs",
-        enc(&dir)
+        enc(dir)
     ));
     assert_eq!((theirs.status, theirs.body.as_str()), (200, "kick-node"));
     let outside = ui.get(&format!(
         "/api/local/file?dir={}&path=../../etc/passwd&side=mine",
-        enc(&dir)
+        enc(dir)
     ));
     assert_eq!(outside.status, 400);
+}
 
+/// A conflict needs a choice; keeping both puts the node's copy beside mine.
+fn reconcile_keeping_both(w: &World, laptop: &Path, dir: &str) {
+    let ui = &w.ui;
     // A conflict needs a choice. The preview changes nothing.
     let r = ui.post("/api/local/apply", json!({"dir": dir, "yes": true}));
     assert_eq!(r.status, 400, "{}", r.body);
@@ -442,10 +471,14 @@ fn set_up_follow_diverge_reconcile_and_push_through_the_web_api() {
     assert_eq!(fs::read(laptop.join("song.als")).unwrap(), b"v2 laptop");
 
     let f = ui
-        .get(&format!("/api/local/folder?dir={}", enc(&dir)))
+        .get(&format!("/api/local/folder?dir={}", enc(dir)))
         .json();
     assert_eq!(f["state"], "pending");
+}
 
+/// Pushing is a fast-forward; unfollowing forgets the link and keeps the files.
+fn push_then_unfollow(w: &World, laptop: &Path, dir: &str) {
+    let ui = &w.ui;
     // Push is a plain fast-forward.
     let r = ui.post("/api/local/push", json!({"dir": dir}));
     assert_eq!(r.status, 200, "{}", r.body);
@@ -1559,7 +1592,7 @@ fn safe_moves_are_planned_together_and_run_only_as_planned() {
     assert_eq!(plan["skipped"], json!([]), "{plan}");
     assert_eq!(plan["moves"].as_array().unwrap().len(), 1, "{plan}");
     assert_eq!(plan["moves"][0]["kind"], "push");
-    assert_eq!(plan["moves"][0]["dir"], json!(dir.clone()));
+    assert_eq!(plan["moves"][0]["dir"], json!(dir));
 
     // A plan is for the folder as it was: after another change it is refused, and nothing moves.
     fs::write(laptop.join("extra.txt"), b"added since").unwrap();

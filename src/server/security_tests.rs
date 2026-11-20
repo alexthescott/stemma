@@ -371,10 +371,7 @@ fn the_page_works_under_its_own_content_security_policy() {
             if banned == " on" {
                 // only flag real event-handler attributes like ` onclick=`
                 let rest = &lower[i + 1..];
-                let attr: String = rest
-                    .chars()
-                    .take_while(|c| c.is_ascii_alphabetic())
-                    .collect();
+                let attr: String = rest.chars().take_while(char::is_ascii_alphabetic).collect();
                 if rest[attr.len()..].starts_with('=') && attr.starts_with("on") {
                     panic!("inline event handler `{attr}` in index.html");
                 }

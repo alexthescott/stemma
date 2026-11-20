@@ -214,10 +214,10 @@ mod vault {
 
 /// Writes `dir/name` atomically (temp file, fsync, rename) with owner-only permissions.
 pub fn write_private(dir: &Path, name: &str, text: &str) -> ClientResult<()> {
-    let io = |what: &str, e: std::io::Error| ClientError::local(what, e);
-    create_private_dir(dir).map_err(|e| io("cannot create the config directory", e))?;
     // The server, the tray and the command line all write here, so the temp name is their own.
     static NEXT_TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let io = |what: &str, e: std::io::Error| ClientError::local(what, e);
+    create_private_dir(dir).map_err(|e| io("cannot create the config directory", e))?;
     let n = NEXT_TMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let tmp = dir.join(format!("{name}.{}-{n}.tmp", std::process::id()));
     let written = private_file(&tmp)

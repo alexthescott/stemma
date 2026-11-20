@@ -1,5 +1,6 @@
 //! Pushing, stashing and taking theirs: the explicit ways to settle a folder.
 
+use super::super::down::line_head;
 use super::super::down::{self, ApplyOptions, Entry, HttpSource, TRASH_DIR};
 use super::super::error::{ClientError, ClientResult};
 use super::super::http::enc;
@@ -11,7 +12,7 @@ use super::super::reconcile::{self, Choice, Conflict, Plan, PlanItem};
 use super::super::resume;
 use super::super::stash::{self, StashRecord, StashSource};
 use super::super::sync::connect;
-use super::inspecting::{base_entries, inspect, line_head, save_base_cache, scan_local};
+use super::inspecting::{base_entries, inspect, save_base_cache, scan_local};
 use super::report::{conflicts_json, items_json};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -128,7 +129,7 @@ pub fn apply_with(
     let local = scan_local(link, cfg, Some(&detail["ignore"]))?.hashes;
     let p = reconcile::plan(&base, &theirs, &local);
     let (items, open) = settle(&p, choices, label, &local, &theirs, yes)?;
-    let mut report = ApplyReport::preview(items.clone(), p.conflicts.clone(), open, false);
+    let mut report = ApplyReport::preview(items.clone(), p.conflicts, open, false);
     if !yes {
         return Ok(report);
     }
@@ -242,7 +243,7 @@ pub fn reapply(
         choices.iter().map(|(k, v)| (k.clone(), flip(*v))).collect();
     let incoming = stash::incoming(&rec, &base);
     let (items, open) = settle(&p, &flipped, "mine", &local, &incoming, yes)?;
-    let mut report = ApplyReport::preview(items.clone(), p.conflicts.clone(), open, true);
+    let mut report = ApplyReport::preview(items.clone(), p.conflicts, open, true);
     if !yes {
         return Ok(report);
     }
@@ -291,7 +292,7 @@ pub fn take_theirs(
         let before = inspect(link, cfg)?;
         if !before.mine.is_empty() {
             let original_line = link.line.clone();
-            let head = before.head.clone();
+            let head = before.head;
             let r =
                 super::super::sync::sync_once(link, cfg, &super::super::sync::Options::default())?;
             if r.branched {

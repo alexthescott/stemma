@@ -1,8 +1,8 @@
 // "Fetch": look at what a node has that you don't, then download it if you choose. Looking
 // changes nothing; the download is a second, separate press. Used by the big Fetch button and
 // by each node's own section.
-import { h } from './dom.js';
-import { runJob, describeCheck, plural, fmtSize as fmtBytes } from './jobs.js';
+import { h, fmtBytes } from './dom.js';
+import { runJob, describeCheck, plural } from './jobs.js';
 import { errorText } from './util.js';
 /**
  * @param {string} peer      the node's name here

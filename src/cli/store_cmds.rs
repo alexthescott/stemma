@@ -5,7 +5,7 @@ use super::args::{
 };
 use super::peer;
 use super::users::{init, user_command};
-use super::{human_bytes, open_repo, short, CliResult};
+use super::{open_repo, short, CliResult};
 use crate::ingest::{ingest_dir, IgnoreRules};
 use crate::repo::{checkout, gc_execute, gc_plan, verify, DataDir, Repo, MAIN_LINE};
 use std::error::Error;
@@ -306,8 +306,8 @@ fn snapshot_command(root: &Path, args: SnapshotArgs) -> CliResult {
             if used > limit {
                 eprintln!(
                     "warning: the store now holds {} and its limit is {}. Raise it with `stemma storage --limit`, or free space.",
-                    crate::repo::storage::human_bytes(used),
-                    crate::repo::storage::human_bytes(limit)
+                    crate::human::bytes(used),
+                    crate::human::bytes(limit)
                 );
             }
         }
@@ -316,7 +316,8 @@ fn snapshot_command(root: &Path, args: SnapshotArgs) -> CliResult {
 }
 
 fn storage_command(root: &Path, limit: Option<&str>, json: bool) -> CliResult {
-    use crate::repo::storage::{self, human_bytes as hb};
+    use crate::human::bytes as hb;
+    use crate::repo::storage;
     let (mut dd, repo) = open_repo(root)?;
     if let Some(text) = limit {
         let new = if text.eq_ignore_ascii_case("none") {
@@ -564,13 +565,13 @@ fn backup_command(root: &Path, args: BackupArgs) -> CliResult {
             "  {}/{} objects checked, {} copied so far",
             p.done,
             p.total,
-            human_bytes(p.copied_bytes)
-        )
+            crate::human::bytes(p.copied_bytes)
+        );
     })?;
     println!(
         "copied {} objects ({}), {} already in the backup{}",
         report.copied,
-        human_bytes(report.copied_bytes),
+        crate::human::bytes(report.copied_bytes),
         report.already_there,
         if args.mirror {
             format!(", {} removed", report.removed)

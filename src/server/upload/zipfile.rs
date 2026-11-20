@@ -65,8 +65,6 @@ fn unpack_zip(
     if archive.len() > MAX_FILES_PER_UPLOAD {
         return Err("zip contains too many entries".into());
     }
-    let compressed = file_len;
-
     let mut out = Unpacked {
         files: Vec::new(),
         problems: Vec::new(),
@@ -74,71 +72,13 @@ fn unpack_zip(
         skipped: 0,
         stripped_root: None,
     };
-    let mut items: Vec<(usize, String)> = Vec::new();
-    let mut declared_total = 0u64;
-    for i in 0..archive.len() {
-        let entry = archive
-            .by_index(i)
-            .map_err(|e| format!("damaged zip entry: {e}"))?;
-        if entry.is_dir() {
-            continue;
-        }
-        declared_total = declared_total.saturating_add(entry.size());
-        if declared_total > MAX_UNPACKED_BYTES
-            || (declared_total > RATIO_CHECK_FLOOR
-                && declared_total / MAX_EXPANSION_RATIO > compressed)
-        {
-            return Err(
-                "this zip expands to far more than its size (or is simply too large); \
-                 upload the folder's files directly instead"
-                    .into(),
-            );
-        }
-        let raw = entry.name().map_or_else(
-            |_| "<name is not valid text>".to_owned(),
-            |n| n.into_owned(),
-        );
-        if entry.encrypted() {
-            out.problems
-                .push(format!("{raw}: encrypted entries are not supported"));
-            continue;
-        }
-        if entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
-            out.warnings.push(format!("skipped symlink in zip: {raw}"));
-            continue;
-        }
-        let Some(safe) = entry.enclosed_name() else {
-            out.problems.push(format!("unsafe path in zip: {raw:?}"));
-            continue;
-        };
-        let parts: Option<Vec<&str>> = safe.components().map(|c| c.as_os_str().to_str()).collect();
-        match parts {
-            Some(p) if !p.is_empty() => items.push((i, p.join("/"))),
-            _ => out
-                .problems
-                .push(format!("{raw:?}: name is not valid UTF-8")),
-        }
-    }
+    let (items, declared_total) = list_entries(&mut archive, file_len, &mut out)?;
 
     // The archive is charged for what it unpacks to, before a byte of it is hashed or written:
     // its own length (reserved on arrival) says little about a compressed archive.
     reserve(declared_total).map_err(UnpackError::NoRoom)?;
 
-    // Like `stemma snapshot <folder>`, the folder a zip was made from is not part of the paths.
-    let is_junk =
-        |name: &str| name.split('/').any(|c| c == "__MACOSX") || rules.is_path_ignored(name);
-    let roots: std::collections::BTreeSet<&str> = items
-        .iter()
-        .filter(|(_, n)| !is_junk(n))
-        .map(|(_, n)| n.split('/').next().unwrap_or(""))
-        .collect();
-    let strip = roots.len() == 1
-        && items
-            .iter()
-            .filter(|(_, n)| !is_junk(n))
-            .all(|(_, n)| n.contains('/'));
-    let root = strip.then(|| roots.iter().next().unwrap().to_string());
-
+    let root = common_root(&items, rules);
     for (i, name) in items {
         let rel = match &root {
             Some(r) => name
@@ -167,6 +107,80 @@ fn unpack_zip(
     }
     out.stripped_root = root;
     Ok(out)
+}
+
+/// The files in the archive as `(index, path)`, and the total size they declare. Entries that
+/// can't be stored are noted in `out` and left out; an archive that would unpack to far more
+/// than its `compressed` size is refused before anything is read.
+fn list_entries<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    compressed: u64,
+    out: &mut Unpacked,
+) -> Result<(Vec<(usize, String)>, u64), UnpackError> {
+    let mut items: Vec<(usize, String)> = Vec::new();
+    let mut declared_total = 0u64;
+    for i in 0..archive.len() {
+        let entry = archive
+            .by_index(i)
+            .map_err(|e| format!("damaged zip entry: {e}"))?;
+        if entry.is_dir() {
+            continue;
+        }
+        declared_total = declared_total.saturating_add(entry.size());
+        if declared_total > MAX_UNPACKED_BYTES
+            || (declared_total > RATIO_CHECK_FLOOR
+                && declared_total / MAX_EXPANSION_RATIO > compressed)
+        {
+            return Err(
+                "this zip expands to far more than its size (or is simply too large); \
+                 upload the folder's files directly instead"
+                    .into(),
+            );
+        }
+        let raw = entry.name().map_or_else(
+            |_| "<name is not valid text>".to_owned(),
+            std::borrow::Cow::into_owned,
+        );
+        if entry.encrypted() {
+            out.problems
+                .push(format!("{raw}: encrypted entries are not supported"));
+            continue;
+        }
+        if entry.unix_mode().is_some_and(|m| m & 0o170000 == 0o120000) {
+            out.warnings.push(format!("skipped symlink in zip: {raw}"));
+            continue;
+        }
+        let Some(safe) = entry.enclosed_name() else {
+            out.problems.push(format!("unsafe path in zip: {raw:?}"));
+            continue;
+        };
+        let parts: Option<Vec<&str>> = safe.components().map(|c| c.as_os_str().to_str()).collect();
+        match parts {
+            Some(p) if !p.is_empty() => items.push((i, p.join("/"))),
+            _ => out
+                .problems
+                .push(format!("{raw:?}: name is not valid UTF-8")),
+        }
+    }
+    Ok((items, declared_total))
+}
+
+/// The one folder every kept entry is inside, if there is one: like `stemma snapshot <folder>`,
+/// the folder a zip was made from is not part of the paths.
+fn common_root(items: &[(usize, String)], rules: &IgnoreRules) -> Option<String> {
+    let is_junk =
+        |name: &str| name.split('/').any(|c| c == "__MACOSX") || rules.is_path_ignored(name);
+    let roots: std::collections::BTreeSet<&str> = items
+        .iter()
+        .filter(|(_, n)| !is_junk(n))
+        .map(|(_, n)| n.split('/').next().unwrap_or(""))
+        .collect();
+    let strip = roots.len() == 1
+        && items
+            .iter()
+            .filter(|(_, n)| !is_junk(n))
+            .all(|(_, n)| n.contains('/'));
+    strip.then(|| roots.iter().next().unwrap().to_string())
 }
 
 pub async fn zip(

@@ -197,7 +197,7 @@ fn walk(
     problems: &mut Vec<Problem>,
 ) -> Result<(), IngestError> {
     let mut children: Vec<_> = fs::read_dir(dir)?.collect::<io::Result<_>>()?;
-    children.sort_by_key(|e| e.file_name());
+    children.sort_by_key(std::fs::DirEntry::file_name);
 
     for entry in children {
         let name = match path::component_to_nfc(&entry.file_name()) {

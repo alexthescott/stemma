@@ -3,11 +3,12 @@
 use super::super::error::{ApiError, ApiResult};
 use super::super::session::Session;
 use super::super::AppState;
-use super::{classify, with_upload, Staged, Verdict, MAX_FILES_PER_UPLOAD, MAX_PROBLEMS};
+use super::{
+    classify, refuse_bad_name, skip_ignored, with_upload, Staged, Verdict, MAX_FILES_PER_UPLOAD,
+};
 use crate::store::ingest_reader;
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, Request, State};
-use axum::http::StatusCode;
 use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -152,22 +153,11 @@ pub async fn put_file(
     match classify(&rules, &q.path) {
         Verdict::Ignored => {
             drain(body).await;
-            with_upload(&state, &id, sess.user_id, |u| {
-                u.skipped += 1;
-                Ok(())
-            })?;
-            Ok(Json(json!({ "skipped": true })))
+            skip_ignored(&state, &id, sess.user_id)
         }
         Verdict::Bad(msg) => {
             drain(body).await;
-            let m = msg.clone();
-            with_upload(&state, &id, sess.user_id, move |u| {
-                if u.problems.len() < MAX_PROBLEMS {
-                    u.problems.push(m);
-                }
-                Ok(())
-            })?;
-            Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, msg))
+            refuse_bad_name(&state, &id, sess.user_id, msg)
         }
         Verdict::Keep(path) => {
             // Refuse before a byte is stored when the file can't fit under the storage limit.

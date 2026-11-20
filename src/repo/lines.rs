@@ -73,7 +73,7 @@ impl Repo {
                         .map(|(_, (n, ..))| n.as_str())
                         .collect();
                     hits.sort_by_key(|n| (*n != MAIN_LINE, n.to_string()));
-                    hits.first().map(|n| n.to_string())
+                    hits.first().map(std::string::ToString::to_string)
                 }
                 _ => None,
             };
@@ -276,7 +276,7 @@ impl Repo {
                         .map(|l| l.name.as_str())
                         .collect();
                     into.sort_by_key(|n| (*n != MAIN_LINE, n.to_string()));
-                    (only, into.first().map(|n| n.to_string()))
+                    (only, into.first().map(std::string::ToString::to_string))
                 }
                 None => (0, None),
             };

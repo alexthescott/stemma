@@ -16,6 +16,7 @@ use super::session::Session;
 use super::AppState;
 use crate::client::now_secs as now;
 use crate::identity::fingerprint;
+use crate::locks::LockOrRecover;
 use crate::repo::Peer;
 use crate::server::error::blocking;
 use axum::extract::{Path, State};
@@ -111,7 +112,9 @@ pub async fn invite(
     Extension(s): Extension<Session>,
 ) -> ApiResult<Json<Value>> {
     require_admin_browser(&s)?;
-    let code = state.with_repo(|r| r.create_peer_invite()).await?;
+    let code = state
+        .with_repo(crate::repo::Repo::create_peer_invite)
+        .await?;
     Ok(Json(json!({
         "code": code,
         "expires_in_secs": crate::repo::INVITE_TTL_SECS,
@@ -397,7 +400,7 @@ fn job_args(
 /// transfer with a node at a time.
 fn register_job(state: &AppState, peer: &str, action: &str) -> ApiResult<String> {
     let id = super::session::generate_token()[..16].to_owned();
-    let mut jobs = state.0.jobs.lock().unwrap_or_else(|e| e.into_inner());
+    let mut jobs = state.0.jobs.lock_or_recover();
     if jobs
         .values()
         .any(|j| j.peer == peer && j.state == "running")
@@ -467,7 +470,7 @@ fn run_job_process(root: &std::path::Path, args: &[String]) -> (Option<Value>, O
 }
 
 fn finish_job(state: &AppState, id: &str, result: Option<Value>, error: Option<String>) {
-    let mut jobs = state.0.jobs.lock().unwrap_or_else(|e| e.into_inner());
+    let mut jobs = state.0.jobs.lock_or_recover();
     if let Some(j) = jobs.get_mut(id) {
         j.state = if error.is_some() { "failed" } else { "done" };
         j.result = result;
@@ -525,7 +528,7 @@ pub async fn job(
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
     require_admin(&s)?;
-    let jobs = state.0.jobs.lock().unwrap_or_else(|e| e.into_inner());
+    let jobs = state.0.jobs.lock_or_recover();
     let j = jobs
         .get(&id)
         .ok_or_else(|| ApiError::not_found("no such job"))?;
@@ -565,7 +568,7 @@ mod job_args_tests {
     use super::{job_args, last_json_line};
 
     fn args(action: &str, project: Option<&str>, lines: &[&str]) -> Result<Vec<String>, String> {
-        let lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+        let lines: Vec<String> = lines.iter().map(std::string::ToString::to_string).collect();
         job_args(action, "mini", project, &lines).map_err(|e| e.message)
     }
 

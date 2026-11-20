@@ -19,6 +19,8 @@ pub mod scope;
 pub mod stash;
 pub mod status;
 pub mod sync;
+#[cfg(test)]
+mod testkit;
 mod upload;
 pub mod watch;
 pub mod webcache;
@@ -159,7 +161,7 @@ pub fn login_with(
     let expires_at = reply
         .body
         .get("expires_at")
-        .and_then(|v| v.as_u64())
+        .and_then(serde_json::Value::as_u64)
         .unwrap_or(0);
 
     let mut entry = creds::Entry {
@@ -501,8 +503,8 @@ fn print_report(link: &links::Link, r: &sync::Report) {
             r.removed,
             r.uploaded_files,
             if r.uploaded_files == 1 { "" } else { "s" },
-            progress::human_bytes(r.uploaded_bytes),
-            progress::human_bytes(r.reused_bytes),
+            crate::human::bytes(r.uploaded_bytes),
+            crate::human::bytes(r.reused_bytes),
         );
     }
     if r.branched {
@@ -514,15 +516,35 @@ fn print_report(link: &links::Link, r: &sync::Report) {
     }
 }
 
-/// Syncs the named link (folder or project), or every link if none is named.
-pub fn sync_links(
-    target: Option<&str>,
-    force: bool,
-    down: bool,
-    hard: bool,
-    yes: bool,
-    dir: &Path,
-) -> CliResult {
+/// What `stemma sync` does to each folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncMode {
+    /// Send the folder's changes up. `force` allows a version that removes most of the files;
+    /// `erase_removed` also erases what the sync left out from the server's older versions.
+    Up { force: bool, erase_removed: bool },
+    /// Bring newer work on the folder's line down, onto a folder with no unsynced changes.
+    Down,
+    /// Make the folder identical to the server's version, moving what differs into the trash.
+    Mirror,
+}
+
+impl SyncMode {
+    /// The mode the command line's `--down`, `--hard` and `--force` ask for.
+    pub fn from_flags(down: bool, hard: bool, force: bool) -> Self {
+        match (down, hard) {
+            (true, true) => SyncMode::Mirror,
+            (true, false) => SyncMode::Down,
+            (false, erase_removed) => SyncMode::Up {
+                force,
+                erase_removed,
+            },
+        }
+    }
+}
+
+/// Syncs the named link (folder or project), or every link if none is named. The destructive
+/// modes only show what they would do unless `yes` is given.
+pub fn sync_links(target: Option<&str>, mode: SyncMode, yes: bool, dir: &Path) -> CliResult {
     let mut all = links::load(dir)?;
     let picked: Vec<usize> = match target {
         Some(t) => {
@@ -542,66 +564,51 @@ pub fn sync_links(
     }
     let mut failed = 0;
     for &i in &picked {
-        if down && hard {
-            match down::mirror_once(&mut all.links[i], dir, yes, false) {
-                Ok(report) => {
-                    down::print_mirror_report(&all.links[i], &report);
-                    links::store_one(dir, &all.links[i])?;
-                }
-                Err(e) => {
-                    failed += 1;
-                    eprintln!("error: {}: {e}", all.links[i].dir);
-                }
-            }
-            continue;
-        }
-        if down {
-            match down::pull_once(&mut all.links[i], dir, false) {
-                Ok(report) => {
-                    down::print_report(&all.links[i], &report);
-                    links::store_one(dir, &all.links[i])?;
-                }
-                Err(e) => {
-                    failed += 1;
-                    eprintln!("error: {}: {e}", all.links[i].dir);
-                }
-            }
-            continue;
-        }
-        let opts = sync::Options {
-            force,
-            quiet: false,
-            progress: None,
-        };
-        match sync::sync_once(&mut all.links[i], dir, &opts) {
-            Ok(report) => {
-                print_report(&all.links[i], &report);
-                links::store_one(dir, &all.links[i])?;
-                if hard && !report.removed_paths.is_empty() {
-                    println!(
-                        "\nThe {} file(s) that sync just left out are still in older versions on the server.",
-                        report.removed
-                    );
-                    let link = &all.links[i];
-                    let outcome = sync::connect(link, dir)
-                        .map_err(Box::<dyn Error>::from)
-                        .and_then(|(http, _, _)| {
-                            run_purge(&http, &link.project, &report.removed_paths, yes)
-                        });
-                    if let Err(e) = outcome {
-                        failed += 1;
-                        eprintln!("error: {}: {e}", link.dir);
-                    }
-                }
-            }
-            Err(e) => {
-                failed += 1;
-                eprintln!("error: {}: {e}", all.links[i].dir);
-            }
+        if let Err(e) = sync_one(&mut all.links[i], mode, yes, dir) {
+            failed += 1;
+            eprintln!("error: {}: {e}", all.links[i].dir);
         }
     }
     if failed > 0 {
         return Err(format!("{failed} of {} syncs failed", picked.len()).into());
+    }
+    Ok(())
+}
+
+/// Syncs one link in `mode`, prints what happened, and saves the link's new state.
+fn sync_one(link: &mut links::Link, mode: SyncMode, yes: bool, dir: &Path) -> CliResult {
+    match mode {
+        SyncMode::Mirror => {
+            let report = down::mirror_once(link, dir, yes, false)?;
+            down::print_mirror_report(link, &report);
+            links::store_one(dir, link)?;
+        }
+        SyncMode::Down => {
+            let report = down::pull_once(link, dir, false)?;
+            down::print_report(link, &report);
+            links::store_one(dir, link)?;
+        }
+        SyncMode::Up {
+            force,
+            erase_removed,
+        } => {
+            let opts = sync::Options {
+                force,
+                quiet: false,
+                progress: None,
+            };
+            let report = sync::sync_once(link, dir, &opts)?;
+            print_report(link, &report);
+            links::store_one(dir, link)?;
+            if erase_removed && !report.removed_paths.is_empty() {
+                println!(
+                    "\nThe {} file(s) that sync just left out are still in older versions on the server.",
+                    report.removed
+                );
+                let (http, _, _) = sync::connect(link, dir)?;
+                run_purge(&http, &link.project, &report.removed_paths, yes)?;
+            }
+        }
     }
     Ok(())
 }
@@ -641,14 +648,14 @@ fn run_purge(http: &Http, project: &str, paths: &[String], yes: bool) -> CliResu
     println!(
         "  {} file(s), {} in {} version(s); {} version(s) get new ids; {} line(s) move",
         n("files_matched"),
-        human_bytes(n("bytes_matched")),
+        crate::human::bytes(n("bytes_matched")),
         n("versions_containing"),
         n("versions_rewritten"),
         n("lines_updated"),
     );
     println!(
         "  frees about {} on the server",
-        human_bytes(n("bytes_freed"))
+        crate::human::bytes(n("bytes_freed"))
     );
     let names = |k: &str| -> Vec<String> {
         plan[k]
@@ -699,23 +706,33 @@ fn run_purge(http: &Http, project: &str, paths: &[String], yes: bool) -> CliResu
     }
     println!(
         "\nErased. Freed {} ({} object(s)).",
-        human_bytes(done.body["bytes_freed"].as_u64().unwrap_or(0)),
+        crate::human::bytes(done.body["bytes_freed"].as_u64().unwrap_or(0)),
         done.body["objects_removed"].as_u64().unwrap_or(0)
     );
     Ok(())
 }
 
-fn human_bytes(bytes: u64) -> String {
-    let mut v = bytes as f64;
-    for unit in ["B", "KB", "MB", "GB", "TB"] {
-        if v < 1024.0 || unit == "TB" {
-            return if unit == "B" {
-                format!("{bytes} B")
-            } else {
-                format!("{v:.1} {unit}")
-            };
-        }
-        v /= 1024.0;
+#[cfg(test)]
+mod tests {
+    use super::SyncMode;
+
+    #[test]
+    fn sync_flags_pick_one_mode() {
+        assert_eq!(
+            SyncMode::from_flags(false, false, false),
+            SyncMode::Up {
+                force: false,
+                erase_removed: false
+            }
+        );
+        assert_eq!(
+            SyncMode::from_flags(false, true, true),
+            SyncMode::Up {
+                force: true,
+                erase_removed: true
+            }
+        );
+        assert_eq!(SyncMode::from_flags(true, false, false), SyncMode::Down);
+        assert_eq!(SyncMode::from_flags(true, true, false), SyncMode::Mirror);
     }
-    unreachable!()
 }

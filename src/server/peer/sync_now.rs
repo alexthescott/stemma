@@ -1,6 +1,7 @@
 //! "Sync now" from the web UI: pull a project from the peers it mirrors, in the background.
 
 use crate::client::now_secs as now;
+use crate::locks::LockOrRecover;
 use crate::repo::ProjectId;
 use crate::server::error::{ApiError, ApiResult};
 use crate::server::AppState;
@@ -53,8 +54,7 @@ pub async fn sync_status(
     let run = state
         .0
         .peer_sync
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .lock_or_recover()
         .get(&name)
         .cloned()
         .unwrap_or_default();
@@ -91,7 +91,7 @@ pub async fn sync_now(
         ));
     }
     {
-        let mut runs = state.0.peer_sync.lock().unwrap_or_else(|e| e.into_inner());
+        let mut runs = state.0.peer_sync.lock_or_recover();
         if runs.get(&name).is_some_and(|r| r.running) {
             return Err(ApiError::new(
                 StatusCode::CONFLICT,
@@ -139,17 +139,14 @@ pub async fn sync_now(
                 Err(e) => error = Some(format!("{peer}: {e}")),
             }
         }
-        st.0.peer_sync
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(
-                name,
-                SyncRun {
-                    running: false,
-                    finished_at: Some(now()),
-                    error,
-                },
-            );
+        st.0.peer_sync.lock_or_recover().insert(
+            name,
+            SyncRun {
+                running: false,
+                finished_at: Some(now()),
+                error,
+            },
+        );
     });
     Ok((StatusCode::ACCEPTED, Json(json!({ "started": true }))))
 }

@@ -3,12 +3,12 @@
 use super::super::error::{ClientError, ClientResult};
 use super::super::http::{enc, Http};
 use super::super::progress::Progress;
-use super::localfiles::current_hash;
+use super::localfiles::{clear_stale_parts, current_hash, parts_for, temp_path, write_path};
 use super::{failed, DownError, Entry, Source};
 use serde_json::Value;
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const DOWNLOAD_ATTEMPTS: u32 = 3;
@@ -162,6 +162,34 @@ pub(in crate::client) fn fetch_one(
     Ok(())
 }
 
+/// A fetched and verified file, waiting in `tmp` beside `dest` (the real file, under the folder).
+pub(in crate::client) type Staged<'a> = (&'a Entry, PathBuf, PathBuf);
+
+/// Fetches and verifies every entry of `snapshot` into a temporary file beside where it goes in
+/// `root`. Nothing real is touched; whatever was fetched before a failure stays for the next run.
+pub(in crate::client) fn stage_all<'a>(
+    root: &Path,
+    entries: &[&'a Entry],
+    src: &dyn Source,
+    snapshot: &str,
+    progress: Option<&Progress>,
+) -> Result<Vec<Staged<'a>>, DownError> {
+    announce(progress, entries.iter().copied());
+    clear_stale_parts(root, &parts_for(root, entries.iter().copied()));
+    let mut staged = Vec::with_capacity(entries.len());
+    for &e in entries {
+        let dest = write_path(root, &e.path)?;
+        let tmp = temp_path(&dest, e);
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|x| failed(&format!("cannot create {}", parent.display()), x))?;
+        }
+        fetch_one(src, snapshot, e, &tmp, progress)?;
+        staged.push((e, dest, tmp));
+    }
+    Ok(staged)
+}
+
 /// Tells `progress`, if there is one, what a transfer of `entries` will move.
 pub(in crate::client) fn announce<'a>(
     progress: Option<&Progress>,
@@ -171,6 +199,15 @@ pub(in crate::client) fn announce<'a>(
         let (files, bytes) = entries.fold((0u64, 0u64), |(f, b), e| (f + 1, b + e.size));
         p.set_total(files, bytes);
     }
+}
+
+/// The newest version of `line`, from a project's detail as the node sends it.
+pub(in crate::client) fn line_head(detail: &Value, line: &str) -> Option<String> {
+    detail["lines"].as_array().and_then(|a| {
+        a.iter()
+            .find(|l| l["name"].as_str() == Some(line))
+            .and_then(|l| l["head"].as_str().map(str::to_owned))
+    })
 }
 
 pub(in crate::client) struct HttpSource<'a> {

@@ -194,7 +194,12 @@ mod tests {
     }
 
     fn v(paths: &[&str]) -> Vec<Problem> {
-        validate_paths(&paths.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+        validate_paths(
+            &paths
+                .iter()
+                .map(std::string::ToString::to_string)
+                .collect::<Vec<_>>(),
+        )
     }
 
     #[test]

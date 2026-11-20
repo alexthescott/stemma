@@ -11,3 +11,21 @@ pub mod pairing;
 pub mod pull;
 pub mod push;
 pub mod signout;
+#[cfg(test)]
+mod testkit;
+
+/// The other node in a pull or push: the name it is known by here and the key it signs with.
+#[derive(Clone, Copy, Debug)]
+pub struct PeerRef<'a> {
+    pub name: &'a str,
+    pub pubkey: &'a str,
+}
+
+impl<'a> PeerRef<'a> {
+    pub fn of(peer: &'a crate::repo::Peer) -> Self {
+        PeerRef {
+            name: &peer.name,
+            pubkey: &peer.pubkey,
+        }
+    }
+}

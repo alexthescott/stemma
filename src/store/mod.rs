@@ -34,6 +34,12 @@ impl fmt::Display for StoreError {
 
 impl std::error::Error for StoreError {}
 
+impl From<StoreError> for crate::failure::Failure {
+    fn from(e: StoreError) -> Self {
+        Self::new(e.to_string())
+    }
+}
+
 impl From<io::Error> for StoreError {
     fn from(e: io::Error) -> Self {
         Self::Io(e)

@@ -53,7 +53,7 @@ pub(super) fn announce_to_peers(state: &AppState) {
     }
     let st = state.clone();
     tokio::spawn(async move {
-        let peers = match st.with_read(|r| r.list_peers()).await {
+        let peers = match st.with_read(crate::repo::Repo::list_peers).await {
             Ok(p) => p,
             Err(e) => {
                 log_warn!("peer", "cannot list peers to tell them our address: {e:?}");

@@ -19,25 +19,6 @@ use std::sync::Arc;
 /// the operating system itself can't be starved by a transfer.
 pub const FREE_FLOOR_BYTES: u64 = 1 << 30;
 
-/// Sizes the way drives are sold and Finder shows them (1 GB = 1,000,000,000 bytes), so a
-/// 500 GB limit reads "500 GB" everywhere instead of "466 GB".
-pub fn human_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let mut v = bytes as f64;
-    let mut i = 0;
-    while v >= 1000.0 && i < UNITS.len() - 1 {
-        v /= 1000.0;
-        i += 1;
-    }
-    if i == 0 {
-        format!("{bytes} B")
-    } else if v >= 100.0 {
-        format!("{v:.0} {}", UNITS[i])
-    } else {
-        format!("{v:.1} {}", UNITS[i])
-    }
-}
-
 /// What one project needs to be measured: its versions and the manifests they point at.
 pub struct ProjectInputs {
     pub id: ProjectId,
@@ -195,9 +176,9 @@ impl Capacity {
                     "Not enough room: this needs {}, the store holds {} of its {} limit. Free space by \
                      deleting a project you no longer need (then `stemma gc --delete`), or raise the \
                      limit with `stemma storage --limit`.",
-                    human_bytes(incoming),
-                    human_bytes(self.used),
-                    human_bytes(limit),
+                    crate::human::bytes(incoming),
+                    crate::human::bytes(self.used),
+                    crate::human::bytes(limit),
                 ));
             }
         }
@@ -205,9 +186,9 @@ impl Capacity {
             if incoming.saturating_add(FREE_FLOOR_BYTES) > free {
                 return Err(format!(
                     "Not enough room on the drive: this needs {} and only {} is free (Stemma keeps {} back).",
-                    human_bytes(incoming),
-                    human_bytes(free),
-                    human_bytes(FREE_FLOOR_BYTES),
+                    crate::human::bytes(incoming),
+                    crate::human::bytes(free),
+                    crate::human::bytes(FREE_FLOOR_BYTES),
                 ));
             }
         }
@@ -291,15 +272,6 @@ pub fn parse_size(text: &str) -> std::result::Result<u64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sizes_print_the_way_drives_are_sold() {
-        assert_eq!(human_bytes(500_000_000_000), "500 GB");
-        assert_eq!(human_bytes(1_500_000), "1.5 MB");
-        assert_eq!(human_bytes(999), "999 B");
-        assert_eq!(human_bytes(0), "0 B");
-        assert_eq!(human_bytes(1_000_000_000_000), "1.0 TB");
-    }
 
     #[test]
     fn sizes_are_read_in_the_units_people_type() {

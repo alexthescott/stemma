@@ -4,6 +4,7 @@
 //! transfer depends on it. Counters are plain atomics, so the page can read them at any moment
 //! without stopping the transfer.
 
+use crate::locks::LockOrRecover;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -46,7 +47,7 @@ impl Progress {
     }
 
     pub fn start_file(&self, path: &str) {
-        *self.current.lock().unwrap_or_else(|e| e.into_inner()) = path.to_owned();
+        *self.current.lock_or_recover() = path.to_owned();
     }
 
     pub fn add_bytes(&self, n: u64) {
@@ -74,10 +75,7 @@ impl Progress {
 
     pub fn finish_file(&self, path: &str) {
         self.files_done.fetch_add(1, Relaxed);
-        self.finished
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(path.to_owned());
+        self.finished.lock_or_recover().push(path.to_owned());
     }
 
     pub fn view(&self) -> View {
@@ -87,16 +85,8 @@ impl Progress {
             bytes_total: self.bytes_total.load(Relaxed),
             bytes_done: self.bytes_done.load(Relaxed),
             bytes_resumed: self.bytes_resumed.load(Relaxed),
-            current: self
-                .current
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone(),
-            finished: self
-                .finished
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone(),
+            current: self.current.lock_or_recover().clone(),
+            finished: self.finished.lock_or_recover().clone(),
         }
     }
 }
@@ -214,7 +204,8 @@ impl Drop for Mirror {
     }
 }
 
-/// Writes through a temporary file and a rename, so a reader never sees half a snapshot.
+/// Writes through a temporary file and a rename, so a reader never sees half a snapshot. No
+/// fsync: this runs twice a second during a transfer, and a lost snapshot is replaced by the next.
 fn write_atomic(path: &Path, snap: &Snapshot) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -227,34 +218,9 @@ fn write_atomic(path: &Path, snap: &Snapshot) {
     }
 }
 
-/// A size as people read it: binary steps, one decimal ("5.5 MB").
-pub fn human_bytes(bytes: u64) -> String {
-    let mut v = bytes as f64;
-    for unit in ["B", "KB", "MB", "GB", "TB"] {
-        if v < 1024.0 || unit == "TB" {
-            return if unit == "B" {
-                format!("{bytes} B")
-            } else {
-                format!("{v:.1} {unit}")
-            };
-        }
-        v /= 1024.0;
-    }
-    unreachable!()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sizes_read_naturally() {
-        assert_eq!(human_bytes(0), "0 B");
-        assert_eq!(human_bytes(1023), "1023 B");
-        assert_eq!(human_bytes(1024), "1.0 KB");
-        assert_eq!(human_bytes(5 * 1024 * 1024 + 512 * 1024), "5.5 MB");
-        assert_eq!(human_bytes(3 * 1024 * 1024 * 1024), "3.0 GB");
-    }
 
     #[test]
     fn counts_files_and_bytes_and_forgets_a_failed_attempt() {

@@ -2,8 +2,9 @@
 //! record it. Nothing is recorded until every object has arrived and checked out.
 
 use super::{parse_hash, PeerIdentity};
+use crate::locks::LockOrRecover;
 use crate::model::Hash;
-use crate::peer::push;
+use crate::peer::{push, PeerRef};
 use crate::repo::{Peer, ProjectId, RepoError};
 use crate::server::error::{blocking, ApiError, ApiResult};
 use crate::server::AppState;
@@ -36,10 +37,7 @@ pub(in crate::server) const PUSH_KNOWN_CACHED: usize = 2;
 
 impl AppState {
     fn received_sets(&self) -> std::sync::MutexGuard<'_, ReceivedByPeer> {
-        self.0
-            .push_received
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        self.0.push_received.lock_or_recover()
     }
 
     fn note_received(&self, peer: i64, pid: ProjectId, id: Hash) {
@@ -74,7 +72,7 @@ impl AppState {
             fingerprint.update(m.to_hex().as_bytes());
         }
         let fingerprint = fingerprint.finalize();
-        let lock = || self.0.push_known.lock().unwrap_or_else(|e| e.into_inner());
+        let lock = || self.0.push_known.lock_or_recover();
         let cached = lock().get(&fingerprint);
         if let Some(objects) = cached {
             return Ok((snapshots, objects));
@@ -187,9 +185,8 @@ pub(super) async fn push_finish(
     let peer_id = peer.id;
     let reply = state
         .with_repo(move |r| {
-            let reply =
-                push::record_finish(r, pid, &peer.name, &peer.pubkey, &body, &known, uploaded)
-                    .map_err(RepoError::Invalid)?;
+            let reply = push::record_finish(r, pid, PeerRef::of(&peer), &body, &known, uploaded)
+                .map_err(|e| RepoError::Invalid(e.into()))?;
             r.note_peer_activity(peer.id, pid, "received")?;
             Ok(reply)
         })

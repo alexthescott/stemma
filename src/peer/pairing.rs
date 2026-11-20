@@ -82,6 +82,6 @@ pub fn join(
     Ok(Joined {
         pubkey: pubkey.to_owned(),
         name: name.to_owned(),
-        url: server.base.clone(),
+        url: server.base,
     })
 }

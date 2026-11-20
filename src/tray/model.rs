@@ -86,22 +86,6 @@ fn folder_name(f: &FolderStatus) -> String {
         .map_or_else(|| f.dir.clone(), |n| n.to_string_lossy().into_owned())
 }
 
-/// One line for a folder, e.g. `Album: 2 unsynced changes`.
-/// A size in the units people read off a download manager, e.g. `2.2 GB`.
-fn size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    let mut v = bytes as f64 / 1024.0;
-    let mut i = 0;
-    while v >= 1024.0 && i < UNITS.len() - 1 {
-        v /= 1024.0;
-        i += 1;
-    }
-    format!("{v:.1} {}", UNITS[i])
-}
-
 /// Time left as `3:05`, or `1h 02m` past an hour.
 fn clock(secs: u64) -> String {
     if secs >= 3600 {
@@ -120,10 +104,14 @@ pub fn transfer_line(t: &Snapshot) -> String {
     };
     let mut parts = vec![
         format!("{verb} {} of {} files", t.files_done, t.files_total),
-        format!("{} of {}", size(t.bytes_done), size(t.bytes_total)),
+        format!(
+            "{} of {}",
+            crate::human::bytes(t.bytes_done),
+            crate::human::bytes(t.bytes_total)
+        ),
     ];
     if t.speed_bps > 0 {
-        parts.push(format!("{}/s", size(t.speed_bps)));
+        parts.push(format!("{}/s", crate::human::bytes(t.speed_bps)));
     }
     if let Some(e) = t.eta_secs {
         parts.push(format!("{} left", clock(e)));
@@ -131,6 +119,7 @@ pub fn transfer_line(t: &Snapshot) -> String {
     parts.join(" · ")
 }
 
+/// One line for a folder, e.g. `Album: 2 unsynced changes`.
 pub fn folder_line(f: &FolderStatus) -> String {
     let n = f.changes.unwrap_or(0);
     if let Some(t) = &f.transfer {
@@ -511,10 +500,10 @@ mod tests {
             direction: "down".into(),
             files_done: 121,
             files_total: 278,
-            bytes_done: 1_288_490_189,
-            bytes_total: 2_362_232_012,
+            bytes_done: 1_200_000_000,
+            bytes_total: 2_200_000_000,
             current: "x.wav".into(),
-            speed_bps: 4_404_019,
+            speed_bps: 4_200_000,
             eta_secs: Some(185),
             updated_at_ms: 0,
         };
@@ -534,7 +523,7 @@ mod tests {
         );
         let mut s = status(HostState::NotConfigured, &[FolderState::Pending]);
         s.folders[0].syncing = true;
-        s.folders[0].transfer = Some(t.clone());
+        s.folders[0].transfer = Some(t);
         assert!(folder_line(&s.folders[0]).starts_with("Album: downloading 121 of 278 files"));
         assert!(tooltip(&s).starts_with("Stemma: downloading"));
         assert_eq!(clock(3725), "1h 02m");

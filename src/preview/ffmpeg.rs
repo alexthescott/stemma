@@ -1,6 +1,7 @@
 //! Locating and running ffmpeg. All arguments are built by us from fixed
 //! strings and our own temp file names; nothing user-supplied reaches a command line.
 
+use crate::failure::Failure;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -116,7 +117,7 @@ impl MediaTools {
 }
 
 /// Runs ffmpeg with `args`, killing it after `timeout`. Returns stderr text on failure.
-pub fn run(ffmpeg: &Path, args: &[&std::ffi::OsStr], timeout: Duration) -> Result<(), String> {
+pub fn run(ffmpeg: &Path, args: &[&std::ffi::OsStr], timeout: Duration) -> Result<(), Failure> {
     let mut child = Command::new(ffmpeg)
         .args(["-nostdin", "-y", "-v", "error"])
         .args(args)
@@ -145,7 +146,7 @@ pub fn run(ffmpeg: &Path, args: &[&std::ffi::OsStr], timeout: Duration) -> Resul
                     return Ok(());
                 }
                 let err = stderr.and_then(|h| h.join().ok()).unwrap_or_default();
-                return Err(format!("ffmpeg failed ({status}): {}", err.trim()));
+                return Err(format!("ffmpeg failed ({status}): {}", err.trim()).into());
             }
             Ok(None) if start.elapsed() > timeout => {
                 let _ = child.kill();
@@ -153,7 +154,7 @@ pub fn run(ffmpeg: &Path, args: &[&std::ffi::OsStr], timeout: Duration) -> Resul
                 return Err("ffmpeg timed out".into());
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(e.into()),
         }
     }
 }

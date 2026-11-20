@@ -148,10 +148,7 @@ pub fn install(spec: &Spec, home: &Path, launchctl_now: Launchctl) -> Res<PathBu
     let path = plist_path(home, spec.kind);
     std::fs::create_dir_all(path.parent().expect("has a parent"))?;
     std::fs::create_dir_all(Path::new(&spec.log).parent().unwrap_or(Path::new("/")))?;
-    // Write beside the target, then rename, so launchd never reads half a file.
-    let staged = path.with_extension("plist.new");
-    std::fs::write(&staged, plist(spec))?;
-    std::fs::rename(&staged, &path)?;
+    crate::platform::replace_file(&path, plist(spec).as_bytes())?;
     if launchctl_now == Launchctl::Run {
         let domain = format!("gui/{}", uid()?);
         // Replacing a loaded agent: unload the old one first. "Not loaded" is not an error.
