@@ -354,6 +354,16 @@ CREATE TABLE deleted_lines (
     PRIMARY KEY (project_id, name)
 );
 "#,
+    // v25: accounts another node vouches for. A person signs in at their home node, which signs
+    // an assertion for this node; the account here is found by the home node's public key and the
+    // account's id there, never by name. `password_hash` of such an account is a marker no
+    // password matches. `peers.signin_allowed` is this node's admin letting that peer vouch.
+    r#"
+ALTER TABLE users ADD COLUMN home_node TEXT;
+ALTER TABLE users ADD COLUMN home_user INTEGER;
+CREATE UNIQUE INDEX users_home ON users(home_node, home_user) WHERE home_node IS NOT NULL;
+ALTER TABLE peers ADD COLUMN signin_allowed INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 #[derive(Debug)]

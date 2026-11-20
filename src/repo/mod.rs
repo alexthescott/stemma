@@ -15,6 +15,7 @@ mod filemeta;
 mod gc;
 pub mod hosting;
 mod lines;
+pub mod linked;
 pub(crate) mod merge;
 mod peers;
 pub mod prefs;

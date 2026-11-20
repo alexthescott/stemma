@@ -1,5 +1,6 @@
 //! The node key and the request-signing scheme (pure: no clock, no network, no database).
 
+pub mod signin;
 pub mod userkey;
 
 use crate::model::to_hex as hex;
