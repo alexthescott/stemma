@@ -4,6 +4,7 @@
 //! use it as a CSS mask over the theme ink (or highlight) and it works in both themes. Only this
 //! small mask is kept; the original photo is never stored.
 
+use crate::failure::Failure;
 use image::imageops::FilterType;
 use image::{DynamicImage, GrayImage, LumaA};
 use std::io::Cursor;
@@ -20,7 +21,7 @@ fn bayer8(x: u32, y: u32) -> u32 {
 }
 
 /// Decodes `bytes` (JPEG, PNG, GIF, WebP or BMP) and returns the dithered plate as PNG bytes.
-pub fn plate_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
+pub fn plate_png(bytes: &[u8]) -> Result<Vec<u8>, Failure> {
     let img = super::photo::decode_upright(bytes)?;
     Ok(encode(&plate(&img)))
 }

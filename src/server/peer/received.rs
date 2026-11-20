@@ -186,7 +186,7 @@ pub(super) async fn push_finish(
     let reply = state
         .with_repo(move |r| {
             let reply = push::record_finish(r, pid, PeerRef::of(&peer), &body, &known, uploaded)
-                .map_err(RepoError::Invalid)?;
+                .map_err(|e| RepoError::Invalid(e.into()))?;
             r.note_peer_activity(peer.id, pid, "received")?;
             Ok(reply)
         })

@@ -7,6 +7,7 @@
 //! whatever is already stored.
 
 use super::PeerRef;
+use crate::failure::Failure;
 use crate::ingest::{normalize_relative, validate_paths};
 use crate::model::{Hash, Manifest, Snapshot};
 use crate::repo::{MetaMerge, MetaSet, Repo};
@@ -76,7 +77,7 @@ fn fetch_verified(
     id: &Hash,
     snapshot: &Hash,
     max: u64,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, Failure> {
     let mut last = String::new();
     for attempt in 0..ATTEMPTS {
         match src.object(uid, id, snapshot, max) {
@@ -84,7 +85,7 @@ fn fetch_verified(
                 if Hash::of(&bytes) != *id {
                     return Err(format!(
                         "the peer sent object {id} with the wrong contents; nothing from it was stored"
-                    ));
+                    ).into());
                 }
                 return Ok(bytes);
             }
@@ -96,7 +97,7 @@ fn fetch_verified(
             }
         }
     }
-    Err(last)
+    Err(last.into())
 }
 
 /// Pulls `project`'s history from `peer` into a mirror here (see the module notes). With `room`,
@@ -107,7 +108,7 @@ pub fn pull_project(
     peer: PeerRef,
     project: RemoteProject,
     room: Option<u64>,
-) -> Result<ProjectPull, String> {
+) -> Result<ProjectPull, Failure> {
     let PeerRef {
         name: peer_name,
         pubkey: peer_pubkey,
@@ -116,16 +117,15 @@ pub fn pull_project(
         name: remote_name,
         uid,
     } = project;
-    let e = |x: crate::repo::RepoError| x.to_string();
     let mut report = ProjectPull {
         name: remote_name.to_owned(),
         ..Default::default()
     };
     // Reads first: nothing is created until we know the peer answers.
     let refs = src.refs(uid)?;
-    let existing = repo.project_by_uid(uid).map_err(e)?;
+    let existing = repo.project_by_uid(uid)?;
     let have = match &existing {
-        Some((pid, _)) => repo.mirror_heads(*pid, peer_pubkey).map_err(e)?,
+        Some((pid, _)) => repo.mirror_heads(*pid, peer_pubkey)?,
         None => Vec::new(),
     };
     let wanted = src.since(uid, &have)?;
@@ -164,14 +164,14 @@ pub fn pull_project(
                 "not enough room: this pull needs about {} and only {} is available under the storage limit; no file data was downloaded",
                 crate::human::bytes(needed),
                 crate::human::bytes(room)
-            ));
+            ).into());
         }
     }
     let todo: Vec<(Hash, Hash)> = chunk_via.into_iter().collect();
     let results = par_map(&todo, |(chunk, via)| {
         let bytes = fetch_verified(src, uid, chunk, via, MAX_CHUNK_BYTES)?;
-        blobs.put(&bytes).map_err(|x| x.to_string())?;
-        Ok::<u64, String>(bytes.len() as u64)
+        blobs.put(&bytes)?;
+        Ok::<u64, Failure>(bytes.len() as u64)
     });
     for r in results {
         report.bytes += r?;
@@ -190,15 +190,15 @@ pub fn pull_project(
             };
             report.created = true;
             report.name = name.clone();
-            let pid = repo.create_project_with_uid(&name, uid).map_err(e)?;
+            let pid = repo.create_project_with_uid(&name, uid)?;
             // Pulling is an admin's act; without an owner the project would be invisible.
-            repo.grant_admins_owner(pid).map_err(e)?;
+            repo.grant_admins_owner(pid)?;
             pid
         }
     };
-    repo.import_snapshots(pid, &snaps).map_err(e)?;
-    repo.import_signatures(&sigs).map_err(e)?;
-    for status in repo.signature_status(&ids).map_err(e)?.into_values() {
+    repo.import_snapshots(pid, &snaps)?;
+    repo.import_signatures(&sigs)?;
+    for status in repo.signature_status(&ids)?.into_values() {
         match status {
             crate::repo::SigStatus::Unsigned => report.unsigned += 1,
             crate::repo::SigStatus::UnknownKey(_) => report.unknown_signer += 1,
@@ -212,21 +212,20 @@ pub fn pull_project(
         if line.is_empty() || line.len() > 200 || line.chars().any(char::is_control) {
             return Err("the peer sent a line with an unusable name; nothing was recorded".into());
         }
-        if !known.contains(&head) && !repo.has_snapshot(&head).map_err(e)? {
-            return Err(format!(
-                "the peer's line {line:?} points at a version it did not send"
-            ));
+        if !known.contains(&head) && !repo.has_snapshot(&head)? {
+            return Err(
+                format!("the peer's line {line:?} points at a version it did not send").into(),
+            );
         }
         let mirror = format!("{line}@{peer_name}");
-        repo.set_mirror_line(pid, &mirror, &line, peer_pubkey, &head)
-            .map_err(e)?;
+        repo.set_mirror_line(pid, &mirror, &line, peer_pubkey, &head)?;
         report.lines.push((mirror, head));
     }
     // Labels and notes are the one thing a pull merges into local state rather than mirroring:
     // the later label wins and notes are only ever added or deleted (docs/ideas.md), so there is
     // nothing to lose and nothing for a person to decide.
     match meta {
-        Ok(Some(set)) => report.meta = repo.file_meta_merge(pid, &set).map_err(e)?,
+        Ok(Some(set)) => report.meta = repo.file_meta_merge(pid, &set)?,
         Ok(None) => {}
         Err(why) => report.meta_skipped = Some(why),
     }
@@ -242,37 +241,30 @@ fn fetch_snapshots(
     uid: &str,
     wanted: Vec<Hash>,
     store: bool,
-) -> Result<Vec<(Hash, Snapshot)>, String> {
-    let e = |x: crate::repo::RepoError| x.to_string();
+) -> Result<Vec<(Hash, Snapshot)>, Failure> {
     let mut fetched: HashMap<Hash, Snapshot> = HashMap::new();
     let mut queue: Vec<Hash> = wanted;
     while !queue.is_empty() {
         let mut todo = Vec::new();
         let mut queued: HashSet<Hash> = HashSet::new();
         for id in queue.drain(..) {
-            if !fetched.contains_key(&id)
-                && queued.insert(id)
-                && !repo.has_snapshot(&id).map_err(e)?
-            {
+            if !fetched.contains_key(&id) && queued.insert(id) && !repo.has_snapshot(&id)? {
                 todo.push(id);
             }
         }
         let results = par_map(&todo, |id| {
-            fetch_verified(src, uid, id, id, MAX_SNAPSHOT_BYTES).and_then(|b| {
-                Snapshot::decode(&b)
-                    .map(|s| (b, s))
-                    .map_err(|x| x.to_string())
-            })
+            fetch_verified(src, uid, id, id, MAX_SNAPSHOT_BYTES)
+                .and_then(|b| Snapshot::decode(&b).map(|s| (b, s)).map_err(Failure::from))
         });
         if fetched.len() + todo.len() > MAX_PULL_SNAPSHOTS {
             return Err(format!(
                 "the peer's history is longer than {MAX_PULL_SNAPSHOTS} versions; nothing was recorded"
-            ));
+            ).into());
         }
         for (id, r) in todo.iter().zip(results) {
             let (bytes, snap) = r?;
             if store {
-                repo.blobs().put(&bytes).map_err(|x| x.to_string())?;
+                repo.blobs().put(&bytes)?;
             }
             queue.extend(snap.parents.iter().copied());
             fetched.insert(*id, snap);
@@ -291,15 +283,15 @@ fn missing_chunks(
     uid: &str,
     snaps: &[(Hash, Snapshot)],
     store: bool,
-) -> Result<(HashMap<Hash, Hash>, HashMap<Hash, u64>), String> {
+) -> Result<(HashMap<Hash, Hash>, HashMap<Hash, u64>), Failure> {
     let manifests = par_map(snaps, |(id, s)| {
         fetch_verified(src, uid, &s.manifest_id, id, MAX_MANIFEST_BYTES).and_then(|b| {
-            let m = Manifest::decode(&b).map_err(|x| x.to_string())?;
+            let m = Manifest::decode(&b)?;
             check_peer_manifest(&m)?;
             if store {
-                blobs.put(&b).map_err(|x| x.to_string())?;
+                blobs.put(&b)?;
             }
-            Ok::<Manifest, String>(m)
+            Ok::<Manifest, Failure>(m)
         })
     });
     let mut chunk_via: HashMap<Hash, Hash> = HashMap::new();
@@ -310,7 +302,7 @@ fn missing_chunks(
         for entry in m?.entries() {
             let per_chunk = entry.size / (entry.chunks.len().max(1) as u64);
             for c in &entry.chunks {
-                if checked.insert(*c) && !blobs.has(c).map_err(|x| x.to_string())? {
+                if checked.insert(*c) && !blobs.has(c)? {
                     chunk_via.entry(*c).or_insert(*id);
                     estimate.insert(*c, per_chunk);
                 }
@@ -349,22 +341,20 @@ pub fn preview_pull(
     src: &dyn Source,
     peer_pubkey: &str,
     project: RemoteProject,
-) -> Result<PullPreview, String> {
+) -> Result<PullPreview, Failure> {
     let RemoteProject {
         name: remote_name,
         uid,
     } = project;
-    let e = |x: crate::repo::RepoError| x.to_string();
     let refs = src.refs(uid)?;
-    let existing = repo.project_by_uid(uid).map_err(e)?;
+    let existing = repo.project_by_uid(uid)?;
     let have = match &existing {
-        Some((pid, _)) => repo.mirror_heads(*pid, peer_pubkey).map_err(e)?,
+        Some((pid, _)) => repo.mirror_heads(*pid, peer_pubkey)?,
         None => Vec::new(),
     };
     let held: HashMap<String, Hash> = match &existing {
         Some((pid, _)) => repo
-            .mirror_line_heads(*pid, peer_pubkey)
-            .map_err(e)?
+            .mirror_line_heads(*pid, peer_pubkey)?
             .into_iter()
             .collect(),
         None => HashMap::new(),
@@ -550,7 +540,7 @@ const MAX_PULL_SNAPSHOTS: usize = 200_000;
 /// Ingest and upload enforce the cross-platform path rules (docs/spec.md §8); a peer that skips them
 /// could otherwise plant `../x`, absolute or drive-qualified names, or paths that collide on
 /// macOS and Windows. Reject the whole pull rather than store such a manifest.
-pub(crate) fn check_peer_manifest(m: &Manifest) -> Result<(), String> {
+pub(crate) fn check_peer_manifest(m: &Manifest) -> Result<(), Failure> {
     let mut paths: Vec<String> = Vec::with_capacity(m.entries().len() + m.dirs().len());
     for e in m.entries() {
         paths.push(e.path.clone());
@@ -560,7 +550,7 @@ pub(crate) fn check_peer_manifest(m: &Manifest) -> Result<(), String> {
             return Err(format!(
                 "the peer sent a manifest whose file {:?} has an impossible size; nothing was recorded",
                 e.path
-            ));
+            ).into());
         }
     }
     paths.extend(m.dirs().iter().cloned());
@@ -570,14 +560,15 @@ pub(crate) fn check_peer_manifest(m: &Manifest) -> Result<(), String> {
             _ => {
                 return Err(format!(
                     "the peer sent a manifest with an unsafe path {p:?}; nothing was recorded"
-                ))
+                )
+                .into())
             }
         }
     }
     if let Some(problem) = validate_paths(&paths).into_iter().next() {
         return Err(format!(
             "the peer sent a manifest that cannot be checked out on every platform ({problem}); nothing was recorded"
-        ));
+        ).into());
     }
     Ok(())
 }
@@ -770,7 +761,7 @@ mod tests {
         }
     }
 
-    fn pull(local: &mut Repo, src: &Fake) -> Result<ProjectPull, String> {
+    fn pull(local: &mut Repo, src: &Fake) -> Result<ProjectPull, Failure> {
         pull_project(local, src, ALICE, album(src), None)
     }
 

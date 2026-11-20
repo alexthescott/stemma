@@ -16,6 +16,7 @@
 
 use super::pull::{check_peer_manifest, MAX_CHUNK_BYTES, MAX_MANIFEST_BYTES, MAX_SNAPSHOT_BYTES};
 use super::PeerRef;
+use crate::failure::Failure;
 use crate::model::{Hash, Manifest, Snapshot};
 use crate::repo::{ProjectId, Repo};
 use crate::store::BlobStore;
@@ -111,14 +112,15 @@ pub struct FinishReply {
     pub lines: Vec<String>,
 }
 
-fn parse_hash(s: &str) -> Result<Hash, String> {
-    s.parse().map_err(|_| format!("{s:?} is not an object id"))
+fn parse_hash(s: &str) -> Result<Hash, Failure> {
+    s.parse()
+        .map_err(|_| Failure::new(format!("{s:?} is not an object id")))
 }
 
 // ---- receiver ----
 
 /// The ids in a `have` request: `(snapshots, chunks)`.
-pub fn parse_have(req: &HaveRequest) -> Result<(Vec<Hash>, Vec<Hash>), String> {
+pub fn parse_have(req: &HaveRequest) -> Result<(Vec<Hash>, Vec<Hash>), Failure> {
     if req.snapshots.len() > HAVE_BATCH || req.chunks.len() > HAVE_BATCH {
         return Err("too many ids in one request".into());
     }
@@ -181,10 +183,10 @@ pub fn chunks_missing(
     blobs: &dyn BlobStore,
     holdings: &Holdings<'_>,
     ids: &[Hash],
-) -> Result<Vec<Hash>, String> {
+) -> Result<Vec<Hash>, Failure> {
     let mut missing = Vec::new();
     for id in ids {
-        if !holdings.may_use(id) || !blobs.has(id).map_err(|e| e.to_string())? {
+        if !holdings.may_use(id) || !blobs.has(id)? {
             missing.push(*id);
         }
     }
@@ -192,9 +194,9 @@ pub fn chunks_missing(
 }
 
 /// Checks an uploaded object against its id and its kind. Nothing is stored here.
-pub fn check_object(kind: ObjectKind, id: &Hash, bytes: &[u8]) -> Result<(), String> {
+pub fn check_object(kind: ObjectKind, id: &Hash, bytes: &[u8]) -> Result<(), Failure> {
     if bytes.len() as u64 > kind.max_bytes() {
-        return Err(format!("that {} is larger than allowed", kind.as_str()));
+        return Err(format!("that {} is larger than allowed", kind.as_str()).into());
     }
     if Hash::of(bytes) != *id {
         return Err("the object's contents do not match its id; it was not stored".into());
@@ -213,7 +215,7 @@ pub fn check_object(kind: ObjectKind, id: &Hash, bytes: &[u8]) -> Result<(), Str
 }
 
 /// The versions in a finished push that this project does not have yet.
-pub fn snapshots_to_record(known: &HashSet<Hash>, body: &FinishBody) -> Result<Vec<Hash>, String> {
+pub fn snapshots_to_record(known: &HashSet<Hash>, body: &FinishBody) -> Result<Vec<Hash>, Failure> {
     if body.snapshots.len() > MAX_FINISH_SNAPSHOTS || body.lines.len() > MAX_FINISH_LINES {
         return Err("that push is larger than this node accepts at once".into());
     }
@@ -232,19 +234,19 @@ pub fn load_uploaded(
     blobs: &dyn BlobStore,
     holdings: &Holdings<'_>,
     new: &[Hash],
-) -> Result<HashMap<Hash, Snapshot>, String> {
+) -> Result<HashMap<Hash, Snapshot>, Failure> {
     let mut snaps = HashMap::with_capacity(new.len());
     for id in new {
         if !holdings.received.contains(id) {
-            return Err(format!("version {id} was not uploaded"));
+            return Err(format!("version {id} was not uploaded").into());
         }
         let bytes = blobs
             .get(id)
             .map_err(|_| format!("version {id} was not uploaded"))?;
         if Hash::of(&bytes) != *id {
-            return Err(format!("version {id} is damaged"));
+            return Err(format!("version {id} is damaged").into());
         }
-        snaps.insert(*id, Snapshot::decode(&bytes).map_err(|x| x.to_string())?);
+        snaps.insert(*id, Snapshot::decode(&bytes)?);
     }
     let mut manifests_ok: HashSet<Hash> = HashSet::new();
     for (id, snap) in &snaps {
@@ -252,23 +254,24 @@ pub fn load_uploaded(
             continue;
         }
         if !holdings.may_use(&snap.manifest_id) {
-            return Err(format!("the file list of version {id} was not uploaded"));
+            return Err(format!("the file list of version {id} was not uploaded").into());
         }
         let bytes = blobs
             .get(&snap.manifest_id)
             .map_err(|_| format!("the file list of version {id} was not uploaded"))?;
         if Hash::of(&bytes) != snap.manifest_id {
-            return Err(format!("the file list of version {id} is damaged"));
+            return Err(format!("the file list of version {id} is damaged").into());
         }
-        let m = Manifest::decode(&bytes).map_err(|x| x.to_string())?;
+        let m = Manifest::decode(&bytes)?;
         check_peer_manifest(&m)?;
         for entry in m.entries() {
             for c in &entry.chunks {
-                if !holdings.may_use(c) || !blobs.has(c).map_err(|x| x.to_string())? {
+                if !holdings.may_use(c) || !blobs.has(c)? {
                     return Err(format!(
                         "a piece of {:?} (version {id}) was not uploaded; push again",
                         entry.path
-                    ));
+                    )
+                    .into());
                 }
             }
         }
@@ -285,15 +288,15 @@ pub fn record_finish(
     body: &FinishBody,
     known: &HashSet<Hash>,
     snaps: HashMap<Hash, Snapshot>,
-) -> Result<FinishReply, String> {
-    let e = |x: crate::repo::RepoError| x.to_string();
+) -> Result<FinishReply, Failure> {
     let belongs = |id: &Hash| snaps.contains_key(id) || known.contains(id);
     for (id, snap) in &snaps {
         for parent in &snap.parents {
             if !belongs(parent) {
                 return Err(format!(
                     "version {id} comes after a version ({parent}) that was not sent"
-                ));
+                )
+                .into());
             }
         }
     }
@@ -316,24 +319,20 @@ pub fn record_finish(
         }
         let head = parse_hash(&l.head)?;
         if !belongs(&head) {
-            return Err(format!(
-                "line {:?} points at a version that was not sent",
-                l.name
-            ));
+            return Err(format!("line {:?} points at a version that was not sent", l.name).into());
         }
         lines.push((format!("{}@{}", l.name, peer.name), l.name.clone(), head));
     }
     // Every check passed. Only now does the database learn about any of it.
     let items: Vec<(Hash, Snapshot)> = snaps.into_iter().collect();
-    repo.import_snapshots(pid, &items).map_err(e)?;
-    repo.import_signatures(&sigs).map_err(e)?;
+    repo.import_snapshots(pid, &items)?;
+    repo.import_signatures(&sigs)?;
     let mut reply = FinishReply {
         snapshots: items.len(),
         lines: Vec::new(),
     };
     for (mirror, remote, head) in lines {
-        repo.set_mirror_line(pid, &mirror, &remote, peer.pubkey, &head)
-            .map_err(e)?;
+        repo.set_mirror_line(pid, &mirror, &remote, peer.pubkey, &head)?;
         reply.lines.push(mirror);
     }
     Ok(reply)
@@ -382,8 +381,8 @@ fn pick_lines(
     repo: &Repo,
     pid: ProjectId,
     wanted: &[String],
-) -> Result<Vec<(String, Hash)>, String> {
-    let own = repo.local_refs(pid).map_err(|e| e.to_string())?;
+) -> Result<Vec<(String, Hash)>, Failure> {
+    let own = repo.local_refs(pid)?;
     if wanted.is_empty() {
         let all: Vec<_> = own.into_iter().filter_map(|(n, h)| Some((n, h?))).collect();
         if all.is_empty() {
@@ -395,16 +394,17 @@ fn pick_lines(
         .iter()
         .map(|w| match own.iter().find(|(n, _)| n == w) {
             Some((n, Some(h))) => Ok((n.clone(), *h)),
-            Some((_, None)) => Err(format!("line {w:?} has no versions yet")),
+            Some((_, None)) => Err(format!("line {w:?} has no versions yet").into()),
             None => Err(format!(
                 "no line named {w:?} of your own (copies from other nodes can't be pushed on)"
-            )),
+            )
+            .into()),
         })
         .collect()
 }
 
 /// Every version reachable from `heads`.
-fn ancestry(repo: &Repo, heads: &[Hash]) -> Result<Vec<Hash>, String> {
+fn ancestry(repo: &Repo, heads: &[Hash]) -> Result<Vec<Hash>, Failure> {
     let mut seen: HashSet<Hash> = HashSet::new();
     let mut stack: Vec<Hash> = heads.to_vec();
     let mut out = Vec::new();
@@ -412,12 +412,7 @@ fn ancestry(repo: &Repo, heads: &[Hash]) -> Result<Vec<Hash>, String> {
         if !seen.insert(id) {
             continue;
         }
-        stack.extend(
-            repo.snapshot(&id)
-                .map_err(|e| e.to_string())?
-                .snapshot
-                .parents,
-        );
+        stack.extend(repo.snapshot(&id)?.snapshot.parents);
         out.push(id);
     }
     out.sort();
@@ -431,7 +426,7 @@ pub fn plan_push(
     uid: &str,
     pid: ProjectId,
     wanted_lines: &[String],
-) -> Result<PushPlan, String> {
+) -> Result<PushPlan, Failure> {
     let picked = pick_lines(repo, pid, wanted_lines)?;
     let heads: Vec<Hash> = picked.iter().map(|(_, h)| *h).collect();
     let all = ancestry(repo, &heads)?;
@@ -455,11 +450,11 @@ pub fn plan_push(
     let mut manifests: HashSet<Hash> = HashSet::new();
     let mut estimate: HashMap<Hash, u64> = HashMap::new();
     for id in &missing {
-        let info = repo.snapshot(id).map_err(|e| e.to_string())?;
+        let info = repo.snapshot(id)?;
         if !manifests.insert(info.snapshot.manifest_id) {
             continue;
         }
-        let m = repo.manifest_of(id).map_err(|e| e.to_string())?;
+        let m = repo.manifest_of(id)?;
         for entry in m.entries() {
             let per_chunk = entry.size / (entry.chunks.len().max(1) as u64);
             for c in &entry.chunks {
@@ -511,7 +506,7 @@ fn put_retrying(
     kind: ObjectKind,
     id: &Hash,
     bytes: &[u8],
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     let mut last = String::new();
     for attempt in 0..ATTEMPTS {
         match sink.put(uid, kind, id, bytes) {
@@ -519,7 +514,7 @@ fn put_retrying(
             Err(e) => {
                 // A refusal (no room, not allowed) won't change by asking again.
                 if e.starts_with("refused: ") {
-                    return Err(e);
+                    return Err(e.into());
                 }
                 last = e;
                 std::thread::sleep(std::time::Duration::from_millis(
@@ -528,15 +523,15 @@ fn put_retrying(
             }
         }
     }
-    Err(last)
+    Err(last.into())
 }
 
 /// Runs `f` over `items` on a few threads, stopping at the first error; returns the sum of what
 /// the jobs report, or that error (the earliest item's, when several fail together).
 fn par_try<T: Sync>(
     items: &[T],
-    f: impl Fn(&T) -> Result<u64, String> + Sync,
-) -> Result<u64, String> {
+    f: impl Fn(&T) -> Result<u64, Failure> + Sync,
+) -> Result<u64, Failure> {
     let mut total = 0;
     let results = crate::parallel::try_map(items, PUSH_THREADS, f);
     for r in results.into_iter().flatten() {
@@ -552,39 +547,35 @@ pub fn push_with_plan(
     sink: &dyn Sink,
     uid: &str,
     plan: &PushPlan,
-) -> Result<PushReport, String> {
+) -> Result<PushReport, Failure> {
     if let Some(room) = plan.room {
         if plan.est_bytes > room {
             return Err(format!(
                 "not enough room on the other node: this push needs about {} and it can take {}; nothing was sent",
                 crate::human::bytes(plan.est_bytes),
                 crate::human::bytes(room)
-            ));
+            ).into());
         }
     }
     let blobs = repo.blobs();
     let mut manifest_ids: HashSet<Hash> = HashSet::new();
     for id in &plan.missing_snapshots {
-        let bytes = blobs.get(id).map_err(|e| e.to_string())?;
+        let bytes = blobs.get(id)?;
         put_retrying(sink, uid, ObjectKind::Snapshot, id, &bytes)?;
-        let manifest = repo
-            .snapshot(id)
-            .map_err(|e| e.to_string())?
-            .snapshot
-            .manifest_id;
+        let manifest = repo.snapshot(id)?.snapshot.manifest_id;
         if manifest_ids.insert(manifest) {
-            let bytes = blobs.get(&manifest).map_err(|e| e.to_string())?;
+            let bytes = blobs.get(&manifest)?;
             put_retrying(sink, uid, ObjectKind::Manifest, &manifest, &bytes)?;
         }
     }
     let bytes = par_try(&plan.missing_chunks, |c| {
-        let data = blobs.get(c).map_err(|e| e.to_string())?;
+        let data = blobs.get(c)?;
         put_retrying(sink, uid, ObjectKind::Chunk, c, &data)?;
         Ok(data.len() as u64)
     })?;
     let mut signatures = Vec::new();
     for id in &plan.missing_snapshots {
-        for (signer, sig) in repo.signatures_of(id).map_err(|e| e.to_string())? {
+        for (signer, sig) in repo.signatures_of(id)? {
             signatures.push(FinishSig {
                 snapshot: id.to_hex(),
                 signer,
@@ -623,7 +614,7 @@ pub fn push_project(
     uid: &str,
     pid: ProjectId,
     lines: &[String],
-) -> Result<PushReport, String> {
+) -> Result<PushReport, Failure> {
     let plan = plan_push(repo, sink, uid, pid, lines)?;
     push_with_plan(repo, sink, uid, &plan)
 }
@@ -819,6 +810,7 @@ mod tests {
                 &known,
                 uploaded,
             )
+            .map_err(String::from)
         }
     }
 

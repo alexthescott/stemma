@@ -6,6 +6,7 @@ mod logging;
 mod cli;
 mod client;
 mod db;
+mod failure;
 mod human;
 mod identity;
 mod ingest;

@@ -5,6 +5,7 @@
 //! bounded pool of worker threads does the work; failures are recorded and
 //! never retried automatically.
 
+use crate::failure::Failure;
 use crate::locks::{LockOrRecover, RwLockOrRecover};
 pub mod audio;
 pub mod avatar;
@@ -285,7 +286,7 @@ fn kinds_for(class: Class, ext: &str) -> Vec<&'static str> {
     }
 }
 
-fn record(shared: &Shared, content: &Hash, kind: &str, result: Result<String, String>) {
+fn record(shared: &Shared, content: &Hash, kind: &str, result: Result<String, Failure>) {
     // Most audio has no embedded art; that is an answer, not something to log.
     if let (Err(msg), true) = (&result, kind != "cover") {
         log_warn!("preview", "{kind} for {content} failed: {msg}");
@@ -323,10 +324,10 @@ fn publish(
     kind: &str,
     produced: &Path,
     ext: &str,
-) -> Result<String, String> {
+) -> Result<String, Failure> {
     let (rel, full) = final_path(shared, content, kind, ext);
-    fs::create_dir_all(full.parent().expect("shard dir")).map_err(|e| e.to_string())?;
-    fs::rename(produced, &full).map_err(|e| e.to_string())?;
+    fs::create_dir_all(full.parent().expect("shard dir"))?;
+    fs::rename(produced, &full)?;
     Ok(rel)
 }
 
@@ -335,9 +336,9 @@ fn process(shared: &Shared, job: &Job) {
     let stem = format!("pv-{}-{n}", &job.content.to_hex()[..16]);
     let input = shared.tmp.join(format!("{stem}.{}", safe_ext(&job.ext)));
 
-    let materialize = || -> Result<(), String> {
-        let file = File::create(&input).map_err(|e| e.to_string())?;
-        write_file(&*shared.blobs, &job.chunks, BufWriter::new(file)).map_err(|e| e.to_string())?;
+    let materialize = || -> Result<(), Failure> {
+        let file = File::create(&input)?;
+        write_file(&*shared.blobs, &job.chunks, BufWriter::new(file))?;
         Ok(())
     };
     if let Err(msg) = materialize() {
@@ -352,7 +353,7 @@ fn process(shared: &Shared, job: &Job) {
         Class::Cover if !shared.allows("cover") => {}
         Class::Cover => {
             let result = match shared.tools.ffmpeg.as_deref() {
-                None => Err("ffmpeg is not installed".to_owned()),
+                None => Err("ffmpeg is not installed".into()),
                 Some(bin) => {
                     let stem = shared.tmp.join(format!("{stem}-cover"));
                     thumbs::thumbnail_ffmpeg(bin, &input, &stem, COVER_SIZE).and_then(|ext| {
@@ -391,7 +392,7 @@ fn process(shared: &Shared, job: &Job) {
             {
                 let meta = audio::probe_json(probe, &input).and_then(|json| {
                     let produced = shared.tmp.join(format!("{stem}-meta.json"));
-                    fs::write(&produced, json).map_err(|e| e.to_string())?;
+                    fs::write(&produced, json)?;
                     publish(shared, &job.content, "meta", &produced, "json")
                 });
                 record(shared, &job.content, "meta", meta);
@@ -414,7 +415,7 @@ fn process(shared: &Shared, job: &Job) {
             if shared.allows("waveform") {
                 let wave = audio::waveform_json(&bin, &input).and_then(|json| {
                     let produced = shared.tmp.join(format!("{stem}-wave.json"));
-                    fs::write(&produced, json).map_err(|e| e.to_string())?;
+                    fs::write(&produced, json)?;
                     publish(shared, &job.content, "waveform", &produced, "json")
                 });
                 record(shared, &job.content, "waveform", wave);
@@ -440,12 +441,12 @@ fn make_thumb(
     input: &Path,
     stem: &Path,
     size: u32,
-) -> Result<(PathBuf, &'static str), String> {
+) -> Result<(PathBuf, &'static str), Failure> {
     let native = thumbs::decodable_natively(&job.ext);
     let ext = if native {
-        let len = fs::metadata(input).map_err(|e| e.to_string())?.len();
+        let len = fs::metadata(input)?.len();
         if len > MAX_NATIVE_IMAGE_BYTES {
-            return Err(format!("image is too large to thumbnail ({len} bytes)"));
+            return Err(format!("image is too large to thumbnail ({len} bytes)").into());
         }
         thumbs::thumbnail_native(input, stem, size)?
     } else {

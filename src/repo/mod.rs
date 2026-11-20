@@ -94,6 +94,12 @@ impl fmt::Display for RepoError {
 
 impl std::error::Error for RepoError {}
 
+impl From<RepoError> for crate::failure::Failure {
+    fn from(e: RepoError) -> Self {
+        Self::new(e.to_string())
+    }
+}
+
 impl From<rusqlite::Error> for RepoError {
     fn from(e: rusqlite::Error) -> Self {
         Self::Db(e.into())

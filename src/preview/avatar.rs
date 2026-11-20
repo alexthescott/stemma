@@ -1,5 +1,6 @@
 //! Profile pictures: any photo in, a small square PNG out. The original is never kept.
 
+use crate::failure::Failure;
 use image::imageops::FilterType;
 use image::DynamicImage;
 use std::io::Cursor;
@@ -10,7 +11,7 @@ pub const SIDE: u32 = 256;
 
 /// Decodes `bytes` upright, centre-crops to a square, scales to [`SIDE`] and
 /// encodes PNG.
-pub fn avatar_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
+pub fn avatar_png(bytes: &[u8]) -> Result<Vec<u8>, Failure> {
     let img = super::photo::decode_upright(bytes)?;
     let (w, h) = (img.width(), img.height());
     let side = w.min(h);
@@ -18,7 +19,6 @@ pub fn avatar_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let small = image::imageops::resize(&square.to_rgba8(), SIDE, SIDE, FilterType::Lanczos3);
     let mut out = Vec::new();
     DynamicImage::ImageRgba8(small)
-        .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
-        .map_err(|e| e.to_string())?;
+        .write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)?;
     Ok(out)
 }

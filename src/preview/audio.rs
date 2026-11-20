@@ -1,6 +1,7 @@
 //! Audio previews: waveform peaks (decode to mono PCM, downsample) and an AAC proxy.
 
 use super::ffmpeg;
+use crate::failure::Failure;
 use serde_json::json;
 use std::ffi::OsStr;
 use std::io::Read;
@@ -56,7 +57,7 @@ fn reduce(windows: &[f32], target: usize) -> Vec<f32> {
 
 /// Decodes `src` with ffmpeg and returns the waveform JSON text.
 /// Peaks are scaled so the loudest is 1.0, which keeps quiet material readable.
-pub fn waveform_json(ffmpeg_bin: &Path, src: &Path) -> Result<String, String> {
+pub fn waveform_json(ffmpeg_bin: &Path, src: &Path) -> Result<String, Failure> {
     let child = Command::new(ffmpeg_bin)
         .args(["-nostdin", "-v", "error"])
         .args(ffmpeg::SAFE_INPUT)
@@ -96,7 +97,7 @@ pub fn waveform_json(ffmpeg_bin: &Path, src: &Path) -> Result<String, String> {
     let mut buf = vec![0u8; 64 * 1024];
     let mut carry: Option<u8> = None;
     loop {
-        let n = stdout.read(&mut buf).map_err(|e| e.to_string())?;
+        let n = stdout.read(&mut buf)?;
         if n == 0 {
             break;
         }
@@ -128,11 +129,7 @@ pub fn waveform_json(ffmpeg_bin: &Path, src: &Path) -> Result<String, String> {
     if in_window > 0 {
         windows.push(peak);
     }
-    let status = child
-        .lock()
-        .map_err(|_| "ffmpeg handle poisoned")?
-        .wait()
-        .map_err(|e| e.to_string());
+    let status = child.lock().map_err(|_| "ffmpeg handle poisoned")?.wait();
     done.store(true, Ordering::Release);
     let status = status?;
     if !status.success() || total == 0 {
@@ -162,8 +159,8 @@ pub fn waveform_json(ffmpeg_bin: &Path, src: &Path) -> Result<String, String> {
 const MAX_TAG_LEN: usize = 200;
 
 /// Pulls the interesting fields out of `ffprobe -print_format json` output.
-pub fn summarize_probe(raw: &[u8]) -> Result<String, String> {
-    let v: serde_json::Value = serde_json::from_slice(raw).map_err(|e| e.to_string())?;
+pub fn summarize_probe(raw: &[u8]) -> Result<String, Failure> {
+    let v: serde_json::Value = serde_json::from_slice(raw)?;
     let streams = v["streams"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let a = streams
         .iter()
@@ -205,7 +202,7 @@ pub fn summarize_probe(raw: &[u8]) -> Result<String, String> {
 }
 
 /// Runs ffprobe on `src` and returns the metadata JSON text.
-pub fn probe_json(ffprobe_bin: &Path, src: &Path) -> Result<String, String> {
+pub fn probe_json(ffprobe_bin: &Path, src: &Path) -> Result<String, Failure> {
     let child = Command::new(ffprobe_bin)
         .args(["-v", "error"])
         .args(ffmpeg::SAFE_INPUT)
@@ -229,7 +226,7 @@ pub fn probe_json(ffprobe_bin: &Path, src: &Path) -> Result<String, String> {
     let read = stdout.take(4 << 20).read_to_end(&mut raw);
     let status = child.lock().map_err(|_| "ffprobe handle poisoned")?.wait();
     done.store(true, Ordering::Release);
-    read.map_err(|e| e.to_string())?;
+    read?;
     if !status.is_ok_and(|s| s.success()) {
         return Err("ffprobe could not read this file".into());
     }
@@ -237,7 +234,7 @@ pub fn probe_json(ffprobe_bin: &Path, src: &Path) -> Result<String, String> {
 }
 
 /// AAC in an MP4 container with the index up front, so playback starts immediately and seeks work.
-pub fn make_proxy(ffmpeg_bin: &Path, src: &Path, dest: &Path) -> Result<(), String> {
+pub fn make_proxy(ffmpeg_bin: &Path, src: &Path, dest: &Path) -> Result<(), Failure> {
     ffmpeg::run(
         ffmpeg_bin,
         &[
