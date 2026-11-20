@@ -1,6 +1,6 @@
 // Edit a text or markdown file in the browser. "Keep changes" doesn't save a version by itself:
 // it adds the edit to the pending changes, which are saved together with a message.
-import { h, fmtBytes } from './dom.js';
+import { h, fmtBytes, whenClosed } from './dom.js';
 import { renderMarkdown } from './markdown.js';
 
 /** Largest file the browser will open for editing (the server takes up to 8 MiB of text per save). */
@@ -76,7 +76,7 @@ export async function openTextEditor({ path, size, load, onKeep }: TextEditorOpt
   dialog.addEventListener('cancel', (e) => {
     if (dirty() && !confirm('close without keeping your changes?')) e.preventDefault();
   });
-  dialog.addEventListener('close', () => dialog.remove());
+  whenClosed(dialog);
   document.body.append(dialog);
   dialog.showModal();
 

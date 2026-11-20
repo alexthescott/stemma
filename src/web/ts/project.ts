@@ -1,5 +1,5 @@
 // Project page: file browser / viewer for one version, line picker, history, forks.
-import { h, clear, fmtBytes, fmtDate, shortId, windowBox } from './dom.js';
+import { h, clear, fmtBytes, fmtDate, shortId, windowBox, whenClosed } from './dom.js';
 import { get, post, del, sendFile, urls, deleteProjectUrl, ApiError } from './api.js';
 import { renderViewer } from './viewer.js';
 import { openUploadDialog, setUploadContext, collectDropped } from './upload.js';
@@ -518,7 +518,7 @@ function archiveDialog(name: string) {
       h('div', { class: 'row end' },
         h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
         confirmBtn)));
-  dialog.addEventListener('close', () => dialog.remove());
+  whenClosed(dialog);
   document.body.append(dialog);
   dialog.showModal();
 }
@@ -553,7 +553,7 @@ export function deleteDialog(name: string, detail: Project | null, onDone: () =>
       h('div', { class: 'row end' },
         h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
         confirmBtn)));
-  dialog.addEventListener('close', () => dialog.remove());
+  whenClosed(dialog);
   document.body.append(dialog);
   dialog.showModal();
   input.focus();
@@ -594,7 +594,7 @@ function forkDialog(project: string, snapshotId: string, currentLine: string | n
       h('div', { class: 'row end' },
         h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
         h('button', { type: 'submit', class: 'button primary' }, 'fork'))));
-  dialog.addEventListener('close', () => dialog.remove());
+  whenClosed(dialog);
   document.body.append(dialog);
   dialog.showModal();
   nameInput.focus();

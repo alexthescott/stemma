@@ -56,6 +56,33 @@ export function fmtDuration(sec) {
 export const shortId = (id) => id.slice(0, 8);
 // A "window": a ruled box with its title set into the top border, ┤ like this ├.
 // The box-drawing ticks are decoration, hidden from screen readers.
+/**
+ * Takes a dialog out of the page once it closes, however it was closed (a button, Escape, a form),
+ * then runs `then` once. Watches the `open` attribute rather than waiting for the "close" event:
+ * Chrome 156 does not fire it for `dialog.close()`, which left closed dialogs in the page and
+ * skipped what was meant to run then (aborting an unfinished upload, refreshing after a merge).
+ */
+export function whenClosed(dialog, then = () => { }) {
+    let done = false;
+    const finish = () => {
+        if (done)
+            return;
+        done = true;
+        watch.disconnect();
+        dialog.remove();
+        void then();
+    };
+    // Only once it has been open: a dialog is made closed, then shown.
+    let opened = dialog.open;
+    const watch = new MutationObserver(() => {
+        if (dialog.open)
+            opened = true;
+        else if (opened)
+            finish();
+    });
+    watch.observe(dialog, { attributes: true, attributeFilter: ['open'] });
+    dialog.addEventListener('close', finish);
+}
 export function windowBox(title, body, cls = '') {
     return h('section', { class: `win ${cls}`.trim() }, h('div', { class: 'titlebar' }, h('span', { class: 'title' }, h('span', { class: 'tick', 'aria-hidden': 'true' }, '┤ '), title, h('span', { class: 'tick', 'aria-hidden': 'true' }, ' ├'))), h('div', { class: 'win-body' }, body));
 }

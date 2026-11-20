@@ -1,6 +1,6 @@
 // Deleting a line and bringing it back. A deleted line is only hidden for 14 days: no version or
 // file is removed, and a line that held versions nobody else has asks for its name first.
-import { h, clear, fmtDate } from './dom.js';
+import { h, clear, fmtDate, whenClosed } from './dom.js';
 import { get, post, lineUrls, ApiError } from './api.js';
 import type { DeletedLine, ProjectLine } from './model.js';
 import { errorText } from './util.js';
@@ -77,7 +77,7 @@ export function openTidyDialog({ project, lines, onDone }: TidyOptions) {
       if (gone.length) onDone(gone);
     }
   });
-  dialog.addEventListener('close', () => dialog.remove());
+  whenClosed(dialog);
   document.body.append(dialog);
   dialog.showModal();
 }
@@ -112,7 +112,7 @@ export function openDeleteLineDialog({ project, line, onDone }: DeleteLineOption
     holds ? h('label', null, 'Type the line name to confirm', typed) : null,
     error,
     h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), go)));
-  dialog.addEventListener('close', () => dialog.remove());
+  whenClosed(dialog);
   document.body.append(dialog);
   dialog.showModal();
 }
@@ -130,7 +130,7 @@ export function openDeletedLinesDialog({ project, onDone }: { project: string; o
     h('p', { class: 'muted' }, 'kept for 14 days, then removed. deleting a line never deletes versions or files.'),
     list, error,
     h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'close'))));
-  dialog.addEventListener('close', () => dialog.remove());
+  whenClosed(dialog);
   document.body.append(dialog);
   dialog.showModal();
 

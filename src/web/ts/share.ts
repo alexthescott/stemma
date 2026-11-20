@@ -1,5 +1,5 @@
 // Share dialog: who can see and change a project (owners only).
-import { h, clear } from './dom.js';
+import { h, clear, whenClosed } from './dom.js';
 import { get, post, del, shareUrls } from './api.js';
 import type { Access, ProjectMember } from './model.js';
 import { avatar } from './avatar.js';
@@ -23,7 +23,7 @@ export async function openAccessDialog(project: string, me: string, { canManage 
     h('div', { class: 'row end' },
       canManage && h('button', { class: 'button', onclick: () => { dialog.close(); openShareDialog(project, me); } }, 'manage sharing…'),
       h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
-  dialog.addEventListener('close', () => dialog.remove());
+  whenClosed(dialog);
   document.body.append(dialog);
   dialog.showModal();
   try {
@@ -50,7 +50,7 @@ export async function openShareDialog(project: string, me: string) {
     h('p', { class: 'muted' }, 'this project is private: only the people listed here can see it, admins included. a project always keeps at least one owner, and its creator stays an owner.'),
     body, error,
     h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
-  dialog.addEventListener('close', () => dialog.remove());
+  whenClosed(dialog);
   document.body.append(dialog);
   dialog.showModal();
 

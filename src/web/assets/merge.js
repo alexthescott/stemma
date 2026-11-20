@@ -4,7 +4,7 @@
 //   3. done: the result, an undo, and an offer to tidy up the line that was merged
 // Nothing changes until the person presses merge, and merge makes one new version.
 // This file holds the dialog's state; mergeviews.ts draws each step.
-import { h, clear } from './dom.js';
+import { h, clear, whenClosed } from './dom.js';
 import { get, post, mergeUrls } from './api.js';
 import { errorText } from './util.js';
 import { btn, decideView, doneView, previewView } from './mergeviews.js';
@@ -21,8 +21,7 @@ export function openMergeDialog({ project, into, lines, from: preselect, deletab
     const error = h('p', { class: 'error', role: 'alert' });
     const note = h('input', { type: 'text', 'aria-label': 'Message', placeholder: '' });
     const dialog = h('dialog', { class: 'wide merge-flow' }, h('div', { class: 'stack' }, body, error));
-    dialog.addEventListener('close', () => {
-        dialog.remove();
+    whenClosed(dialog, () => {
         if (result)
             onDone?.(into); // the page behind shows the merged line, however the dialog was left
     });

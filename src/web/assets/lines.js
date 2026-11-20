@@ -1,6 +1,6 @@
 // Deleting a line and bringing it back. A deleted line is only hidden for 14 days: no version or
 // file is removed, and a line that held versions nobody else has asks for its name first.
-import { h, clear, fmtDate } from './dom.js';
+import { h, clear, fmtDate, whenClosed } from './dom.js';
 import { get, post, lineUrls, ApiError } from './api.js';
 import { errorText } from './util.js';
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -75,7 +75,7 @@ export function openTidyDialog({ project, lines, onDone }) {
                 onDone(gone);
         }
     });
-    dialog.addEventListener('close', () => dialog.remove());
+    whenClosed(dialog);
     document.body.append(dialog);
     dialog.showModal();
 }
@@ -104,7 +104,7 @@ export function openDeleteLineDialog({ project, line, onDone }) {
         : h('p', null, line.merged_into
             ? `Every version is in ${line.merged_into}. Nothing is lost.`
             : 'No version is lost. You can restore the line for 14 days.'), h('p', { class: 'muted' }, 'folders that follow this line keep all their files. they will show “line gone”.'), holds ? h('label', null, 'Type the line name to confirm', typed) : null, error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), go)));
-    dialog.addEventListener('close', () => dialog.remove());
+    whenClosed(dialog);
     document.body.append(dialog);
     dialog.showModal();
 }
@@ -116,7 +116,7 @@ export function openDeletedLinesDialog({ project, onDone }) {
     const list = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'loading…'));
     const error = h('p', { class: 'error', role: 'alert' });
     const dialog = h('dialog', { class: 'wide line-dialog' }, h('div', { class: 'stack' }, h('h2', null, 'Deleted lines'), h('p', { class: 'muted' }, 'kept for 14 days, then removed. deleting a line never deletes versions or files.'), list, error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'close'))));
-    dialog.addEventListener('close', () => dialog.remove());
+    whenClosed(dialog);
     document.body.append(dialog);
     dialog.showModal();
     async function act(url, line, as) {

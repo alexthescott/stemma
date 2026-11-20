@@ -1,5 +1,5 @@
 // The "Get info" dialog for one or more files and folders of the shown version.
-import { h, fmtBytes } from './dom.js';
+import { h, fmtBytes, whenClosed } from './dom.js';
 import { fileMetaPanel } from './filemeta.js';
 import { parentOf, baseName, within } from './editmodel.js';
 import { kindLabel, plural } from './deskutil.js';
@@ -70,7 +70,7 @@ export function openInfo({ staged, ref, meta, itemOf }, paths) {
     }
     const title = paths.length === 1 ? baseName(paths[0]) : `${paths.length} items`;
     const dialog = h('dialog', { class: 'wide info-dialog', 'aria-label': `Info: ${title}` }, h('div', { class: 'stack' }, h('h2', null, title), h('dl', { class: 'info-grid' }, rows), extra, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button primary', onclick: () => dialog.close() }, 'done'))));
-    dialog.addEventListener('close', () => dialog.remove());
+    whenClosed(dialog);
     document.body.append(dialog);
     dialog.showModal();
 }

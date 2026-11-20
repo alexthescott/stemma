@@ -1,6 +1,6 @@
 // "Remove from this version": a new version without a file or folder, with an optional
 // permanent erase from every earlier version.
-import { h, clear, fmtBytes } from './dom.js';
+import { h, clear, fmtBytes, whenClosed } from './dom.js';
 import { post, urls, ApiError } from './api.js';
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export function openRemoveDialog({ project, line, path, isDir, canErase, onDone }) {
@@ -75,7 +75,7 @@ export function openRemoveDialog({ project, line, path, isDir, canErase, onDone 
                 refresh();
             }
         } }, h('h2', null, `Remove \u201C${path}\u201D?`), h('p', null, `this saves a new version of \u201C${line}\u201D without this ${what}. earlier versions keep it, so you can still go back.`), canErase && h('label', { class: 'radio', for: 'erase-box' }, eraseBox, h('span', null, h('strong', null, 'Also erase it from every earlier version, permanently'), h('br'), h('span', { class: 'muted' }, 'rewrites this project\u2019s history so the files are gone from the node.'))), preview, nameRow, error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), submit)));
-    dialog.addEventListener('close', () => dialog.remove());
+    whenClosed(dialog);
     document.body.append(dialog);
     dialog.showModal();
 }
