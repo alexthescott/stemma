@@ -14,6 +14,7 @@ import { syncHubView } from './synchub.js';
 import type { HubTab } from './synchub.js';
 import { foldersView } from './folders.js';
 import { welcomeView } from './setup.js';
+import { rememberAfterSignin, signinFromView, takeAfterSignin, vouchView } from './vouch.js';
 import { loadPrefs, toggleTheme, isDark, resetPrefs, refreshPrefsOnReturn } from './prefs.js';
 import { loadInstance, localFolders } from './instance.js';
 import type { LocalNode, Role, ServerStatus, SignedIn } from './model.js';
@@ -50,6 +51,11 @@ function parseHash(): { view: string; name?: string; token?: string; sub?: strin
   const welcome = /^\/welcome(?:\/(host))?$/.exec(path);
   if (welcome) return { view: 'welcome', sub: welcome[1] || '' };
   if (path === '/login') return { view: 'login' };
+  // Signing in with another node: here as the home node (a node asks), or back here with its answer.
+  const vouch = /^\/vouch\/([0-9a-f]+)$/.exec(path);
+  if (vouch) return { view: 'vouch', token: vouch[1] };
+  const from = /^\/signin-from\/([0-9a-f]+)$/.exec(path);
+  if (from) return { view: 'signin-from', token: from[1] };
   return { view: 'projects' };
 }
 
@@ -166,11 +172,19 @@ async function renderPage() {
   const route = parseHash();
   setUploadContext(null); // only project pages accept drops (the project view sets it again)
   stopWatching(); // a project page starts its own prefetching again; anything else needs none
-  if (route.view === 'invite' || route.view === 'login') {
+  if (route.view === 'invite' || route.view === 'login' || route.view === 'signin-from') {
     const page = h('div');
     // Signing in doesn't reload the page, so apply this user's theme and highlight now.
-    const done = async (r: SignedIn) => { user = r.user; role = r.role; await loadPrefs(); location.hash = '#/'; };
+    const done = async (r: SignedIn) => {
+      user = r.user; role = r.role; await loadPrefs();
+      // A page first loaded at a sign-in address has not asked what this node is yet.
+      await loadInstance();
+      // A spent sign-in answer is replaced, so it stays out of the address bar and history.
+      if (route.view === 'signin-from') location.replace(takeAfterSignin());
+      else location.hash = takeAfterSignin();
+    };
     if (route.view === 'invite') inviteView(page, route.token!, done);
+    else if (route.view === 'signin-from') void signinFromView(page, route.token!, done);
     else loginView(page, done);
     frame = null;
     app.replaceChildren(page);
@@ -195,7 +209,13 @@ async function renderPage() {
         }
         user = 'this computer';
       }
-      else { if (!stale()) location.hash = '#/login'; return; }
+      else {
+        // A node asking this one to vouch waits until the person has signed in here.
+        // (From the route: by now the sign-out handler may already have moved the address to #/login.)
+        if (route.view === 'vouch') rememberAfterSignin(`#/vouch/${route.token}`);
+        if (!stale()) location.hash = '#/login';
+        return;
+      }
     }
     if (stale()) return;
   }
@@ -214,6 +234,7 @@ async function renderPage() {
     else if (route.view === 'sync') await syncHubView(main, (route.sub || 'overview') as HubTab, { role, user }, render);
     else if (route.view === 'folders') await foldersView(main, route.sub!, route.params!, render);
     else if (route.view === 'welcome') await welcomeView(main, route.sub!);
+    else if (route.view === 'vouch') await vouchView(main, route.token!, user!);
     else if (route.view === 'project') await projectView(main, route.name!, route.params!, user!);
     else await projectsView(main);
   } catch (err) {

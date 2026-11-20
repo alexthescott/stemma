@@ -65,6 +65,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
     let known = Router::new()
         .route("/api/peer/hello", get(hello))
         .route("/api/peer/addresses", post(addresses))
+        .route("/api/peer/signout", post(signout))
         .route("/api/peer/projects/{uid}/refs", get(refs))
         .route("/api/peer/projects/{uid}/since", post(since))
         .route("/api/peer/projects/{uid}/signatures", post(signatures))
@@ -296,6 +297,34 @@ async fn hello(
 #[derive(Deserialize)]
 struct AddressesBody {
     addresses: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct SignoutBody {
+    /// The account's id on the calling node.
+    user: i64,
+}
+
+/// `POST /api/peer/signout`: a paired node's account must sign in again (its password changed, or
+/// it is gone). Ends that account's sessions here; a node can only sign out the people it vouched
+/// for, since the account is found by the caller's own key.
+async fn signout(
+    State(state): State<AppState>,
+    Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
+    Json(body): Json<SignoutBody>,
+) -> ApiResult<Json<Value>> {
+    let key = peer.pubkey.clone();
+    let ended = state
+        .with_repo(move |r| r.end_linked_sessions(&key, body.user))
+        .await?;
+    if ended > 0 {
+        log_info!(
+            "signin",
+            "{} signed out one of its people here ({ended} sessions)",
+            peer.name
+        );
+    }
+    Ok(Json(json!({ "ended": ended })))
 }
 
 /// `POST /api/peer/addresses`: a paired node says where it can be reached now. Its address on

@@ -10,7 +10,7 @@ use crate::store::ingest_reader;
 use std::sync::Arc;
 use tempfile::TempDir;
 
-fn repo() -> (TempDir, Repo) {
+pub(super) fn repo() -> (TempDir, Repo) {
     let dir = TempDir::new().unwrap();
     let dd = DataDir::init(&dir.path().join("store")).unwrap();
     let repo = Repo::open(&dd).unwrap().with_clock(|| 1_700_000_000);

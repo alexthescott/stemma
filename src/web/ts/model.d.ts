@@ -29,6 +29,8 @@ export interface ReachState {
 /** `GET /api/status`. */
 export interface ServerStatus { version: string; ffmpeg: boolean; ffprobe: boolean }
 export interface SignedIn { user: string; role: Role; csrf?: string; id?: number | string | null }
+/** A paired node that may sign people in here (`GET /api/signin/homes`). */
+export interface SigninHome { name: string; node: string }
 
 /** A passkey ceremony the server has started: echo `state_id` back with the browser's answer. */
 export interface PasskeyStart { state_id: string; options: { publicKey: any } }
@@ -129,6 +131,8 @@ export interface Peer {
   fingerprint: string;
   url?: string | null;
   last_seen?: number | null;
+  /** This node's admin lets the node sign its people in here. */
+  signin_allowed?: boolean;
   activity: PeerActivity[];
   may_read: ProjectRef[];
   may_push: ProjectRef[];
@@ -187,7 +191,8 @@ export interface PreviewKindTotal { kind: string; files: number; bytes: number; 
 export interface PreviewCache { files: number; bytes: number; kinds: PreviewKindTotal[]; building: number; prebuild: boolean; enabled: boolean }
 export interface StorageReport { projects: ProjectStorage[]; store?: StoreStatus | null }
 
-export interface AccountRow { name: string; role: Role; pending?: boolean; created_at: number }
+/** `home`: the node that signs this person in, for an account another node vouches for. */
+export interface AccountRow { name: string; role: Role; pending?: boolean; created_at: number; home?: string | null }
 export interface PasskeyRow { id: string; name: string; created_at: number; last_used?: number | null }
 export interface DeviceToken { id: string; name: string; current?: boolean; last_used?: number | null; expires_at: number }
 

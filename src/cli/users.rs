@@ -51,6 +51,25 @@ fn print_invite(dd: &DataDir, name: &str, token: &str, base_url: Option<&str>) {
     }
 }
 
+/// Asks every paired node to end the sessions it holds for account `id` (see `peer::signout`).
+/// A node that cannot be reached is named; its session still ends within a day.
+fn sign_out_elsewhere(dd: &DataDir, repo: &Repo, id: Option<i64>) {
+    let (Some(id), Ok(peers)) = (id, repo.list_peers()) else {
+        return;
+    };
+    if peers.iter().all(|p| p.url.is_none()) {
+        return;
+    }
+    let Ok(key) = super::peer::node_key(dd) else {
+        return;
+    };
+    for (name, r) in crate::peer::signout::tell_peers(&key, &peers, id) {
+        if let Err(e) = r {
+            eprintln!("could not tell {name} (sessions it holds end within a day): {e}");
+        }
+    }
+}
+
 pub(super) fn user_command(dd: &DataDir, repo: &mut Repo, command: UserCommand) -> CliResult {
     use crate::repo::Role;
     use crate::server::accounts::{new_invite, INVITE_TTL_SECS};
@@ -87,12 +106,16 @@ pub(super) fn user_command(dd: &DataDir, repo: &mut Repo, command: UserCommand) 
             password_stdin,
         } => {
             let password = read_new_password(password_stdin, &name)?;
+            let id = repo.user_by_name(&name)?.map(|u| u.id);
             repo.set_password(&name, &crate::server::auth::hash_password(&password)?, None)?;
             println!("password updated; {name} was signed out everywhere");
+            sign_out_elsewhere(dd, repo, id);
         }
         UserCommand::Remove { name } => {
+            let id = repo.user_by_name(&name)?.map(|u| u.id);
             repo.remove_user(&name)?;
             println!("removed {name}");
+            sign_out_elsewhere(dd, repo, id);
         }
         UserCommand::Role { name, role } => {
             repo.set_role(&name, Role::try_parse(&role)?)?;

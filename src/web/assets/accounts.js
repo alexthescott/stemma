@@ -87,7 +87,9 @@ export async function usersView(root, me, rerender) {
     const rows = h('ul', { class: 'user-list' });
     for (const u of users) {
         const self = u.name === me;
-        rows.append(h('li', { class: 'user-row' }, h('div', { class: 'user-who' }, avatar(u.name, 40), h('div', null, h('strong', null, u.name), ' ', h('span', { class: `badge${u.role === 'admin' ? ' line' : ''}` }, u.role), u.pending && h('span', { class: 'badge' }, 'invited'), self && h('span', { class: 'muted' }, ' (you)'), h('div', { class: 'muted' }, `added ${fmtDate(u.created_at)}`))), h('div', { class: 'row' }, h('button', { class: 'button small', onclick: async () => {
+        rows.append(h('li', { class: 'user-row' }, h('div', { class: 'user-who' }, avatar(u.name, 40), h('div', null, h('strong', null, u.name), ' ', h('span', { class: `badge${u.role === 'admin' ? ' line' : ''}` }, u.role), u.pending && h('span', { class: 'badge' }, 'invited'), u.home && h('span', { class: 'badge', title: `signs in with ${u.home}` }, `via ${u.home}`), self && h('span', { class: 'muted' }, ' (you)'), h('div', { class: 'muted' }, `added ${fmtDate(u.created_at)}`))), h('div', { class: 'row' }, 
+        // Its home node checks its password; there is none here to reset.
+        !u.home && h('button', { class: 'button small', onclick: async () => {
                 try {
                     showInvite(await post(accountUrls.invite(u.name)));
                 }

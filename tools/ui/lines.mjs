@@ -57,7 +57,9 @@ export async function lines(ctx) {
   await page.go('#/p/Lines%20Test');
   await page.waitFor("document.querySelector('.proj-head select')", 'the Lines Test page again');
   check(await page.eval("document.querySelectorAll('.proj-head .ph-row').length === 2 && !!document.querySelector('.proj-head .ph-line .ph-actions')"), 'the project header is one block: identity, then the line and its actions');
-  check(await page.eval("[...document.querySelectorAll('.ph-actions button')].some((b) => /^merge/.test(b.textContent))"), 'merge is a visible button beside upload and fork, not buried in a menu');
+  // Waits: the hash did not change, so the page shown may still be the one from before the restore
+  // (one line, nothing to merge) until the restore's redraw lands.
+  check(await page.waitFor("[...document.querySelectorAll('.ph-actions button')].some((b) => /^merge/.test(b.textContent))", 'the merge button', 5000).catch(() => false), 'merge is a visible button beside upload and fork, not buried in a menu');
   await page.click('.ph-actions button', 'upload');
   await page.waitFor("document.querySelector('dialog.wide .dropzone')", 'the upload dialog');
   check(await page.eval("[...document.querySelectorAll('dialog.wide label')].every((l) => !/Project name/.test(l.textContent) || l.offsetParent === null)"), 'the upload dialog for an existing project has no visible "Project name" field');

@@ -5,6 +5,7 @@ import { hashFor, deleteDialog } from './project.js';
 import { openUploadDialog, setUploadContext, collectPicked } from './upload.js';
 import { localFollows, followLine } from './localfolders.js';
 import { passkeysSupported, loginWithPasskey, PasskeyCancelled } from './webauthn.js';
+import { homeButtons } from './vouch.js';
 import type { ArchivedProject, Project, SignedIn } from './model.js';
 import type { UploadItem } from './upload.js';
 
@@ -54,7 +55,8 @@ export function loginView(root: HTMLElement, onLoggedIn: (session: SignedIn) => 
         h('label', null, '> password', password),
         error,
         submit,
-        passkeyRow)], 'login-card'),
+        passkeyRow,
+        homeButtons(error))], 'login-card'),
     ditherBand(25),
     h('p', { class: 'login-foot muted' }, 'self-hosted \u00b7 your files stay on your own machine \u00b7 no telemetry, ever')));
 }

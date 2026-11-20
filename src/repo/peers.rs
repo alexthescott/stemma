@@ -18,6 +18,8 @@ pub struct Peer {
     pub url: Option<String>,
     pub created_at: u64,
     pub last_seen: Option<u64>,
+    /// This node's admin lets the peer vouch for people signing in here.
+    pub signin_allowed: bool,
 }
 
 fn code_hash(code: &str) -> String {
@@ -53,6 +55,7 @@ fn peer_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Peer> {
         url: r.get(3)?,
         created_at: r.get::<_, i64>(4)? as u64,
         last_seen: r.get::<_, Option<i64>>(5)?.map(|t| t as u64),
+        signin_allowed: r.get(6)?,
     })
 }
 
@@ -96,10 +99,11 @@ fn insert_peer(
         url: url.map(str::to_owned),
         created_at: now as u64,
         last_seen: None,
+        signin_allowed: false,
     })
 }
 
-const PEER_COLS: &str = "id, name, pubkey, url, created_at, last_seen";
+const PEER_COLS: &str = "id, name, pubkey, url, created_at, last_seen, signin_allowed";
 
 impl Repo {
     /// The project's cross-node identity.
@@ -218,12 +222,13 @@ impl Repo {
 
     /// Unpairs a peer. Its grants and nonces go with it; nothing it already pulled is touched.
     pub fn remove_peer(&mut self, name: &str) -> Result<()> {
-        let n = self
-            .conn
-            .execute("DELETE FROM peers WHERE name = ?1", params![name])?;
-        if n == 0 {
-            return Err(RepoError::NotFound(format!("peer {name:?}")));
-        }
+        let key = self.peer_by_name(name)?.pubkey;
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM peers WHERE name = ?1", params![name])?;
+        // People it vouched for are signed out: the trust their sessions rest on is gone. Their
+        // accounts stay, with their project access, in case the node is paired again.
+        super::linked::end_sessions_from(&tx, &key)?;
+        tx.commit()?;
         Ok(())
     }
 

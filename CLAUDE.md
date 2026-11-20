@@ -10,7 +10,7 @@ The full design is in **`docs/spec.md`**. Read the relevant section before chang
 
 ## Current scope
 
-Built: the single-node store and web UI, multiple accounts with per-project access, passkeys and API tokens, signed snapshots, explicit node-to-node pull and push, files-only folder sync with reconciliation, and the status tray.
+Built: the single-node store and web UI, multiple accounts with per-project access, passkeys and API tokens, signing in on one node with an account of another (the home node vouches), signed snapshots, explicit node-to-node pull and push, files-only folder sync with reconciliation, and the status tray.
 
 Still out of scope:
 

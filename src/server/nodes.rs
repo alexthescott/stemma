@@ -62,6 +62,7 @@ fn list_peer(r: &crate::repo::Repo, p: &Peer) -> Result<Value, crate::repo::Repo
         "fingerprint": fingerprint(&p.pubkey),
         "url": p.url,
         "last_seen": p.last_seen,
+        "signin_allowed": p.signin_allowed,
         "may_read": listing(r.peer_projects(p.id)?),
         "may_push": listing(r.peer_push_projects(p.id)?),
         "activity": r.peer_activity(p.id)?.into_iter()
@@ -212,6 +213,30 @@ pub async fn set_address(
     let out = state
         .with_repo(move |r| {
             r.set_peer_url(&peer, url.as_deref().map(str::trim))?;
+            let p = r.peer_by_name(&peer)?;
+            list_peer(r, &p)
+        })
+        .await?;
+    Ok(Json(json!({ "peer": out })))
+}
+
+#[derive(Deserialize)]
+pub struct SigninBody {
+    allowed: bool,
+}
+
+/// `POST /api/nodes/{peer}/signin`: let the node sign its people in here, or stop it (which signs
+/// out everyone it signed in).
+pub async fn set_signin(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+    Path(peer): Path<String>,
+    Json(body): Json<SigninBody>,
+) -> ApiResult<Json<Value>> {
+    require_admin_browser(&s)?;
+    let out = state
+        .with_repo(move |r| {
+            r.set_peer_signin(&peer, body.allowed)?;
             let p = r.peer_by_name(&peer)?;
             list_peer(r, &p)
         })

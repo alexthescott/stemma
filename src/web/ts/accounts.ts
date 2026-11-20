@@ -100,10 +100,12 @@ export async function usersView(root: HTMLElement, me: string, rerender: () => v
         h('strong', null, u.name), ' ',
         h('span', { class: `badge${u.role === 'admin' ? ' line' : ''}` }, u.role),
         u.pending && h('span', { class: 'badge' }, 'invited'),
+        u.home && h('span', { class: 'badge', title: `signs in with ${u.home}` }, `via ${u.home}`),
         self && h('span', { class: 'muted' }, ' (you)'),
         h('div', { class: 'muted' }, `added ${fmtDate(u.created_at)}`))),
       h('div', { class: 'row' },
-        h('button', { class: 'button small', onclick: async () => {
+        // Its home node checks its password; there is none here to reset.
+        !u.home && h('button', { class: 'button small', onclick: async () => {
           try { showInvite(await post<Invite>(accountUrls.invite(u.name))); }
           catch (err) { alert(errorText(err)); }
         } }, u.pending ? 'New invite link' : 'Reset password link'),

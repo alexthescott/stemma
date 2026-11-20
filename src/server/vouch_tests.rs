@@ -1,0 +1,337 @@
+//! Signing in on one node (B) with an account of another (A), end to end through both servers.
+
+use super::tests::*;
+use axum::http::{Method, StatusCode};
+use serde_json::json;
+
+/// A and B, paired both ways; B lets A sign people in unless `allow` is false.
+async fn pair(allow: bool) -> (Env, Env) {
+    let (a, b) = (env(), env());
+    let (ka, kb) = (a.state.node().public_hex(), b.state.node().public_hex());
+    a.state
+        .with_repo(move |r| r.add_peer("pc", &kb, Some("http://b.test")).map(|_| ()))
+        .await
+        .unwrap();
+    b.state
+        .with_repo(move |r| {
+            r.add_peer("mac", &ka, Some("http://a.test"))?;
+            r.set_peer_signin("mac", allow)
+        })
+        .await
+        .unwrap();
+    (a, b)
+}
+
+fn after<'a>(go: &'a str, marker: &str) -> &'a str {
+    go.split_once(marker)
+        .unwrap_or_else(|| panic!("{go:?} has no {marker}"))
+        .1
+}
+
+/// B: start signing in with A. Returns (the request for A, the browser's sign-in cookie).
+async fn start(b: &Env, home: &str) -> Reply {
+    send(
+        &b.app,
+        Method::POST,
+        "/api/signin/elsewhere",
+        Req {
+            json: Some(json!({ "home": home })),
+            extra: vec![("origin", "http://localhost".into())],
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+fn state_cookie(r: &Reply) -> String {
+    let set = r.header("set-cookie");
+    set.strip_prefix("stemma_signin=")
+        .and_then(|s| s.split(';').next())
+        .unwrap()
+        .to_owned()
+}
+
+/// A: the signed-in admin vouches for the request; returns the assertion text.
+async fn vouch(a: &Env, request: &str) -> Reply {
+    let (cookie, csrf) = login(&a.app).await;
+    post(
+        &a.app,
+        "/api/signin/vouch",
+        &cookie,
+        &csrf,
+        json!({ "request": request }),
+    )
+    .await
+}
+
+/// B: finish with the assertion, in a browser holding `state`.
+async fn finish(b: &Env, assertion: &str, state: Option<&str>) -> Reply {
+    let mut extra = vec![("origin", "http://localhost".to_owned())];
+    if let Some(s) = state {
+        extra.push(("cookie", format!("stemma_signin={s}")));
+    }
+    send(
+        &b.app,
+        Method::POST,
+        "/api/signin/from",
+        Req {
+            json: Some(json!({ "assertion": assertion })),
+            extra,
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+fn session_of(r: &Reply) -> String {
+    r.headers
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find_map(|c| c.strip_prefix("stemma_session="))
+        .and_then(|s| s.split(';').next())
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn a_person_signs_in_at_b_through_a_and_gets_their_own_account() {
+    let (a, b) = pair(true).await;
+    let ka = a.state.node().public_hex();
+    let homes = send(&b.app, Method::GET, "/api/signin/homes", Req::default())
+        .await
+        .json();
+    assert_eq!(homes["homes"][0]["name"], "mac");
+
+    let s = start(&b, &ka).await;
+    assert_eq!(
+        s.status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&s.body)
+    );
+    let go = s.json()["go"].as_str().unwrap().to_owned();
+    assert!(go.starts_with("http://a.test/#/vouch/"), "{go}");
+    let cookie = state_cookie(&s);
+
+    let v = vouch(&a, after(&go, "/#/vouch/")).await;
+    assert_eq!(
+        v.status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&v.body)
+    );
+    let back = v.json()["go"].as_str().unwrap().to_owned();
+    assert!(
+        back.starts_with("http://localhost/#/signin-from/"),
+        "{back}"
+    );
+    let assertion = after(&back, "/#/signin-from/").to_owned();
+
+    let done = finish(&b, &assertion, Some(&cookie)).await;
+    assert_eq!(
+        done.status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&done.body)
+    );
+    // B has its own alex, who is someone else: A's alex gets a name of their own.
+    assert_eq!(done.json()["user"], "alex@mac");
+    assert_eq!(done.json()["role"], "member");
+    let me = get(&b.app, "/api/me", &session_of(&done)).await;
+    assert_eq!(me.json()["user"], "alex@mac");
+    // A day at most, then A is asked again.
+    let left: i64 = rusqlite::Connection::open(b.dd.root().join("meta.db"))
+        .unwrap()
+        .query_row(
+            "SELECT MAX(s.expires_at) - strftime('%s','now') FROM sessions s JOIN users u ON u.id = s.user_id WHERE u.name = 'alex@mac'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(
+        left <= super::vouch::VOUCHED_SESSION_SECS as i64 + 5,
+        "{left}"
+    );
+
+    // The same link again does nothing: the nonce is spent.
+    assert_eq!(
+        finish(&b, &assertion, Some(&cookie)).await.status,
+        StatusCode::FORBIDDEN
+    );
+    // No password opens the linked account.
+    let pw = send(
+        &b.app,
+        Method::POST,
+        "/api/login",
+        Req {
+            json: Some(json!({ "name": "alex@mac", "password": PASSWORD })),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(pw.status, StatusCode::UNAUTHORIZED);
+
+    // Unpairing A ends the session at once.
+    b.state.with_repo(|r| r.remove_peer("mac")).await.unwrap();
+    assert_eq!(
+        get(&b.app, "/api/me", &session_of(&done)).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn an_assertion_only_works_in_the_browser_that_asked_and_at_the_node_it_names() {
+    let (a, b) = pair(true).await;
+    let ka = a.state.node().public_hex();
+    let s = start(&b, &ka).await;
+    let cookie = state_cookie(&s);
+    let go = s.json()["go"].as_str().unwrap().to_owned();
+    let back = vouch(&a, after(&go, "/#/vouch/")).await.json()["go"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let assertion = after(&back, "/#/signin-from/").to_owned();
+
+    // Someone handed the link, without the browser's own cookie, is not signed in as the sender.
+    assert_eq!(
+        finish(&b, &assertion, None).await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        finish(&b, &assertion, Some("0123456789abcdef0123456789abcdef"))
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    // A third node refuses it outright.
+    let c = env();
+    assert_eq!(
+        finish(&c, &assertion, Some(&cookie)).await.status,
+        StatusCode::BAD_REQUEST
+    );
+    // And it still works where it belongs.
+    assert_eq!(
+        finish(&b, &assertion, Some(&cookie)).await.status,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn nothing_happens_unless_b_lets_a_sign_people_in() {
+    let (a, b) = pair(false).await;
+    let ka = a.state.node().public_hex();
+    let homes = send(&b.app, Method::GET, "/api/signin/homes", Req::default())
+        .await
+        .json();
+    assert_eq!(homes["homes"], json!([]));
+    assert_eq!(start(&b, &ka).await.status, StatusCode::FORBIDDEN);
+
+    // Allowed when the sign-in started, withdrawn before it finished: refused.
+    b.state
+        .with_repo(|r| r.set_peer_signin("mac", true))
+        .await
+        .unwrap();
+    let s = start(&b, &ka).await;
+    let cookie = state_cookie(&s);
+    let go = s.json()["go"].as_str().unwrap().to_owned();
+    let back = vouch(&a, after(&go, "/#/vouch/")).await.json()["go"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    b.state
+        .with_repo(|r| r.set_peer_signin("mac", false))
+        .await
+        .unwrap();
+    let r = finish(&b, after(&back, "/#/signin-from/"), Some(&cookie)).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_node_vouches_only_for_requests_from_nodes_it_is_paired_with() {
+    let (a, _b) = pair(true).await;
+    let stranger = env();
+    let ka = a.state.node().public_hex();
+    stranger
+        .state
+        .with_repo(move |r| {
+            r.add_peer("mac", &ka, Some("http://a.test"))?;
+            r.set_peer_signin("mac", true)
+        })
+        .await
+        .unwrap();
+    let s = start(&stranger, &a.state.node().public_hex()).await;
+    let go = s.json()["go"].as_str().unwrap().to_owned();
+    let v = vouch(&a, after(&go, "/#/vouch/")).await;
+    assert_eq!(
+        v.status,
+        StatusCode::FORBIDDEN,
+        "A never paired with this node"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_password_at_home_signs_the_person_out_here_too() {
+    let (a, b) = pair(true).await;
+    // B listens for real, so A's notice travels over HTTP like it would between two computers.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let b_url = format!("http://{}", listener.local_addr().unwrap());
+    let app = b.app.clone();
+    tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap()
+    });
+    let url = b_url.clone();
+    a.state
+        .with_repo(move |r| r.set_peer_url("pc", Some(&url)))
+        .await
+        .unwrap();
+
+    let ka = a.state.node().public_hex();
+    let s = start(&b, &ka).await;
+    let cookie = state_cookie(&s);
+    let go = s.json()["go"].as_str().unwrap().to_owned();
+    let back = vouch(&a, after(&go, "/#/vouch/")).await.json()["go"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let done = finish(&b, after(&back, "/#/signin-from/"), Some(&cookie)).await;
+    let session = session_of(&done);
+    assert_eq!(
+        get(&b.app, "/api/me", &session).await.status,
+        StatusCode::OK
+    );
+
+    let (cookie_a, csrf_a) = login(&a.app).await;
+    let r = post(
+        &a.app,
+        "/api/me/password",
+        &cookie_a,
+        &csrf_a,
+        json!({ "current": PASSWORD, "new": "a whole new passphrase" }),
+    )
+    .await;
+    assert_eq!(
+        r.status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+    // The notice goes in the background; it arrives within moments.
+    let mut out = false;
+    for _ in 0..100 {
+        if get(&b.app, "/api/me", &session).await.status == StatusCode::UNAUTHORIZED {
+            out = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(
+        out,
+        "the session A vouched for ended when the password changed at A"
+    );
+}

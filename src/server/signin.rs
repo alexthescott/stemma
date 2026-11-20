@@ -95,12 +95,31 @@ pub(crate) async fn issue_session(
     name: &str,
     headers: &HeaderMap,
 ) -> ApiResult<Response> {
+    // An account another node vouches for signs in only through that node (a passkey made here
+    // would otherwise outlive unpairing it).
+    if let Some(home) = state.with_read(move |r| r.home_of(user_id)).await? {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            format!("this account signs in through {home}"),
+        ));
+    }
+    issue_session_for(state, user_id, name, headers, session::SESSION_TTL_SECS).await
+}
+
+/// [`issue_session`] for a session that ends after `ttl_secs` (one vouched for by another node).
+pub(crate) async fn issue_session_for(
+    state: &AppState,
+    user_id: i64,
+    name: &str,
+    headers: &HeaderMap,
+    ttl_secs: u64,
+) -> ApiResult<Response> {
     let token = session::generate_token();
     let hash = session::token_hash(&token);
     let who = name.to_owned();
     let role = state
         .with_repo(move |r| {
-            let expires = r.now() + session::SESSION_TTL_SECS;
+            let expires = r.now() + ttl_secs;
             r.purge_expired_sessions()?;
             r.create_session(user_id, &hash, expires)?;
             Ok(r.user_by_name(&who)?.map_or(Role::Member, |u| u.role))

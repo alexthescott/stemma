@@ -98,6 +98,17 @@ signature is evidence, not permission: versions are shown as made by this node, 
 by an unknown key, or unsigned, and nothing is refused or trusted because of it. A signature that
 fails to verify stops a pull before anything is recorded.
 
+A paired node can also vouch for its people signing in elsewhere, when the other node's admin
+allows it (`src/identity/signin.rs`, `src/server/vouch.rs`). Two signed texts, each one line per
+field and bound to both node keys:
+
+    stemma-signin-request-v1 \n <home key> \n <visitor key> \n <back address> \n <nonce> \n <expires>
+    stemma-signin-v1 \n <visitor key> \n <home key> \n <account id on home> \n <name> \n <nonce> \n <expires>
+
+The first is signed by the node being visited, the second by the home node. The account on the
+visited node is keyed by (home key, account id); its sessions last a day and end when the home
+node is unpaired or loses the right. See "Signing in with another node" in `docs/sync-model.md`.
+
 ## Merging
 
 History is a DAG. `Repo::merge_base` finds the best common ancestor of two snapshots (the most recent maximal common ancestor).
