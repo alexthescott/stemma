@@ -13,7 +13,7 @@ import { h, windowBox } from './dom.js';
 import { get, post } from './api.js';
 import { legendPane, loadSyncData, peerState, projectWindow, STATES } from './sync.js';
 import { folderAction, markLiveRows, stateNote, watchOverview } from './folderoverview.js';
-import { activityBand, interruptedTag } from './foldertransfer.js';
+import { activityBand, interruptedTag, interruptedText } from './foldertransfer.js';
 import { instance, localFolders } from './instance.js';
 import { act, ago, sameDir, tag } from './folderkit.js';
 import { enc, errorText } from './util.js';
@@ -125,7 +125,7 @@ function projectsTable(opts) {
     const peers = data?.nodes?.peers.map((p) => p.name) ?? [];
     const folded = peers.length > MAX_PEER_COLUMNS;
     if (!rows.length) {
-        return windowBox('projects', h('p', { class: 'muted' }, mine ? 'no projects yet. bring one in below, or push a folder.' : 'no projects yet.'), 'hub-projects-win');
+        return windowBox('projects', h('p', { class: 'muted' }, mine ? 'no folders yet. bring a project in below.' : 'no projects yet.'), 'hub-projects-win');
     }
     // Each row can open its details below it: the lines, their heads and the pull, push and merge
     // buttons of every copy from a linked node.
@@ -147,7 +147,7 @@ function projectsTable(opts) {
         const cells = [h('td', null, h('a', { href: `#/p/${enc(row.project)}` }, h('strong', null, row.project)))];
         if (mine) {
             cells.push(f
-                ? h('td', null, f.interrupted ? interruptedTag() : tag(f.state), h('br'), h('span', { class: 'muted' }, stateNote(f)), h('br'), h('span', { class: 'muted ls-path' }, f.dir))
+                ? h('td', null, f.interrupted ? interruptedTag() : tag(f.state), h('br'), h('span', { class: 'muted' }, f.interrupted ? interruptedText(f.interrupted) : stateNote(f)), h('br'), h('span', { class: 'muted ls-path' }, f.dir))
                 : h('td', null, h('span', { class: 'sync-state sync-none' }, 'not following'), h('br'), h('span', { class: 'muted' }, 'nothing is downloaded until you bring it in')));
         }
         if (row.first) {

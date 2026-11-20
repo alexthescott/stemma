@@ -8,8 +8,8 @@ export async function nodes(ctx) {
   console.log('Nodes');
   await page.go('#/sync/nodes');
   await page.waitFor("document.querySelector('.node-win')", 'nodes page');
-  check(await page.eval("[...document.querySelectorAll('.tabs a')].map((a) => a.textContent).join(',')") === 'folders,projects,this computer,reach,nodes,accounts', 'the sync page is one page with jump links to folders, projects, this computer, who can reach it, nodes and accounts');
-  check(await page.eval("['hub-folders', 'hub-projects', 'hub-nodes'].every((id) => !!document.getElementById(id)) && document.getElementById('hub-nodes').open"), 'the folders, projects and nodes sections are all on the page, and the one asked for is open');
+  check(await page.eval("[...document.querySelectorAll('.setup-rail a')].map((a) => a.querySelector('strong').textContent).join(',')") === 'this computer,reach,nodes,accounts', 'the old nodes address opens the setup screen, with a rail to this computer, reach, nodes and accounts');
+  check(await page.eval("['hub-computer', 'hub-reach', 'hub-nodes', 'hub-accounts'].every((id) => !!document.getElementById(id))") && !(await page.eval("!!document.getElementById('hub-projects')")), 'the setup screen holds the settings sections and none of the day-to-day table');
   check(/no node is linked yet/.test(await page.text()), 'before linking, the page says so');
   await page.eval(`(() => { const f = document.querySelector('.join-form'); const [u, c] = f.querySelectorAll('input[type=text]'); u.value = ${JSON.stringify(bUrl)}; c.value = ${JSON.stringify(bCode)}; const t = f.querySelectorAll('input[type=text]'); t[2].value = 'laptop'; t[3].value = ${JSON.stringify(aUrl)}; f.requestSubmit(); })()`);
   await page.waitFor("document.querySelector('.peer-win')", 'the linked node');
@@ -18,6 +18,13 @@ export async function nodes(ctx) {
   await page.waitFor("document.querySelector('.peer-win .badge')?.textContent !== ''", 'status');
   await page.waitFor("[...document.querySelectorAll('.peer-win .badge')].some((b) => b.textContent === 'reachable')", 'reachable status');
   check(true, 'the linked node is shown as reachable');
+  // The sync page shows the new node as a column of the projects table, and in the map.
+  await page.go('#/sync');
+  await page.waitFor("document.querySelector('.hub-table')", 'the sync page with its table');
+  check(await page.eval("[...document.querySelectorAll('.hub-table th')].some((th) => th.textContent === 'laptop')"), 'a linked node is a column of the projects table');
+  check(/laptop/.test(await page.text('.hub-map')) && await page.eval("document.querySelector('.hub-setup-card[href=\"#/sync/nodes\"]') !== null"), 'the map names the linked node, and the setup summary links to the nodes section');
+  await page.go('#/sync/nodes');
+  await page.waitFor("document.querySelector('.peer-win')", 'the nodes section again');
 
   // Because the form gave the mini\u2019s address, the laptop can reach the mini as well. Each side grants one direction.
   const mini = cli(B, ['peer', 'list']).split(/\s+/)[0]; // what the laptop calls the mini (the mini\u2019s own name for itself)

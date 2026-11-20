@@ -126,9 +126,11 @@ export async function localsync(ctx) {
     cli(A, ['snapshot', 'Field Recordings', '--dir', fieldNode, '-m', 'wind at the pier']);
     writeFileSync(join(frReal, 'rain.flac'), noise(3_100_000, 16));
     writeFileSync(join(frReal, 'idea.txt'), 'only here\n');
-    await page.click('button', 'refresh');
+    await page.click('button', 'look now');
     await page.waitFor("document.querySelector('.ls-hot')", 'the diverged folder', 30000);
     check(/diverged/.test(await page.text('.sync-table')), 'a folder changed on both sides is marked diverged');
+    check(await page.eval("!document.querySelector('.hub-safe') && /reconcile/.test(document.querySelector('.hub-needs-win')?.innerText || '')"), 'a diverged folder waits in "needs you" and is never offered as a safe move');
+    check(await page.eval("getComputedStyle(document.querySelector('.hub-table .ls-diverged'), '::before').content.includes('\u25a0')"), 'the table marks a diverged folder with a glyph as well as a colour');
 
     // Reconcile: files that differ, with both versions playable side by side.
     await page.click('a', 'reconcile');
@@ -155,14 +157,38 @@ export async function localsync(ctx) {
     check(existsSync(join(frReal, 'wind.wav')) && readFileSync(join(frReal, 'idea.txt'), 'utf8') === 'only here\n', 'applying brings in the node\'s file and keeps mine');
     check(readdirSync(frReal).some((n) => /^rain \(.+\)\.flac$/.test(n)), 'keep both saves the node\'s version beside mine, named for its author');
 
+    // The folder has changes of its own now: pushing them is offered as one safe move, shown as a
+    // plan first. Cancelling the plan changes nothing.
+    await page.go('#/folders');
+    await page.waitFor("document.querySelector('.hub-safe')", 'the safe moves bar', 30000);
+    check(/1 folder to push/.test(await page.text('.hub-safe')), 'a folder with changes of its own is offered as a safe move');
+    await page.click('.hub-safe button', 'review the plan');
+    await page.waitFor("document.querySelector('.hub-plan-slot .win')", 'the plan');
+    check(/push \d+ files? of Field Recordings/.test(await page.text('.hub-plan-slot')), 'the plan says what each move would do');
+    await page.click('.hub-plan-slot button', 'cancel, change nothing');
+    check(await page.eval("document.querySelector('.hub-plan-slot').children.length === 0"), 'cancelling the plan closes it');
+
     // Pushing is a separate, explicit step.
     check(!/Field Recordings/.test(cli(A, ['log', 'Field Recordings']).split('\n').filter((l) => /idea/.test(l)).join('')), 'nothing was pushed by applying');
-    await page.click('a', 'review and push');
+    await page.go(`#/folders/folder?dir=${encodeURIComponent(frReal)}`);
     await page.waitFor("[...document.querySelectorAll('button')].some((b) => /^push [0-9]+ files?$/.test(b.textContent.trim()))", 'the push button');
     await page.click('button', 'push');
     await page.waitFor("document.body.innerText.includes('in sync')", 'in sync after pushing', 30000);
     check(/idea\.txt/.test(cli(A, ['checkout', 'Field Recordings', 'main', '--to', join(tmp, 'check-fr')]) + readFileSync(join(tmp, 'check-fr', 'idea.txt'), 'utf8') ? 'idea.txt' : ''), 'after the push the node has the merged folder');
     check(await page.eval("document.documentElement.scrollWidth <= innerWidth"), 'no horizontal scroll on the sync screens');
+
+    // Running a plan moves exactly what it listed.
+    writeFileSync(join(frReal, 'bonus.txt'), 'one more\n');
+    await page.go('#/folders');
+    await page.waitFor("[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'look now')", 'the look now button', 30000);
+    await page.click('button', 'look now');
+    await page.waitFor("document.querySelector('.hub-safe')", 'the safe moves bar after a change', 30000);
+    await page.click('.hub-safe button', 'review the plan');
+    await page.waitFor("[...document.querySelectorAll('.hub-plan-slot button')].some((b) => /^do 1 move$/.test(b.textContent.trim()))", 'the plan to run');
+    await page.click('.hub-plan-slot button', 'do 1 move');
+    await page.waitFor("/1 move done/.test(document.querySelector('.hub-plan-slot')?.innerText || '')", 'the plan run', 30000);
+    cli(A, ['checkout', 'Field Recordings', 'main', '--to', join(tmp, 'check-fr2')]);
+    check(readFileSync(join(tmp, 'check-fr2', 'bonus.txt'), 'utf8') === 'one more\n', 'running the plan pushed the folder to the node');
 
     // The same screens, on a phone.
     await page.size(390, 844, true);
@@ -176,8 +202,8 @@ export async function localsync(ctx) {
     renameSync(frReal, movedDir);
     await page.go('#/folders');
     // The sync page swaps in once all of its sections have loaded.
-    await page.waitFor("[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'refresh')", 'the refresh button', 30000);
-    await page.click('button', 'refresh');
+    await page.waitFor("[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'look now')", 'the look now button', 30000);
+    await page.click('button', 'look now');
     await page.waitFor("document.body.innerText.includes('folder not found')", 'the missing folder in the overview', 30000);
     await page.click('a', 'locate or remove');
     await page.waitFor("[...document.querySelectorAll('button')].some((b) => b.textContent.includes('locate folder'))", 'the locate button');
@@ -193,8 +219,8 @@ export async function localsync(ctx) {
     rmSync(movedDir, { recursive: true, force: true });
     await page.go('#/folders');
     // The sync page swaps in once all of its sections have loaded.
-    await page.waitFor("[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'refresh')", 'the refresh button', 30000);
-    await page.click('button', 'refresh');
+    await page.waitFor("[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'look now')", 'the look now button', 30000);
+    await page.click('button', 'look now');
     await page.waitFor("document.body.innerText.includes('folder not found')", 'the deleted folder reported missing', 30000);
     await page.click('a', 'locate or remove');
     await page.waitFor("[...document.querySelectorAll('button')].some((b) => b.textContent.includes('stop following'))", 'the stop following button');

@@ -12,7 +12,7 @@ export async function lines(ctx) {
   // The "projects" jump tab used to write `#/sync/`, which the router sent to the project list.
   await page.go('#/sync/');
   await page.waitFor("document.querySelector('.info-pane')", 'the sync overview from a trailing slash');
-  check(await page.eval("document.querySelector('.tabs') !== null"), 'the sync address with a trailing slash is still the sync page');
+  check(await page.eval("document.querySelector('.hub-map') !== null"), 'the sync address with a trailing slash is still the sync page');
 
   // ---------- merge flow and deleting a line ----------
   console.log('Lines');
