@@ -9,11 +9,9 @@ use super::applying::{in_use_or_failed, install_new, journal_name};
 use super::localfiles::{current_hash, prune_empty_parents, safe_join, sync_dir, write_path};
 use super::transfer::{fetch_manifest, stage_all, HttpSource};
 use super::{failed, ApplyOptions, Changes, DownError, Entry, Source};
-use crate::ingest::IgnoreRules;
 use std::collections::BTreeMap;
 use std::fs::{self};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 // ---------------------------------------------------------------------------------------------
 // Hard pull: make the folder match the server exactly
@@ -250,19 +248,10 @@ pub fn mirror_once(
         None => BTreeMap::new(),
     };
 
-    // The project's own ignore rules decide what counts as "not part of the project".
-    let rules = match detail["ignore"].as_array() {
-        Some(a) => IgnoreRules::new(a.iter().filter_map(|v| v.as_str().map(str::to_owned))),
-        None => IgnoreRules::default(),
-    };
+    let rules = scan::project_rules(detail.get("ignore"));
     let root = Path::new(&link.dir);
     say(format!("Checking {} ...", link.dir));
-    let started = SystemTime::now();
-    let sc = scan::scan(root, &rules)?;
-    let mut cache = scan::load_cache(cfg, &id);
-    let hashed = scan::hash_files(&sc.files, &mut cache, started, |_, _| {})?;
-    let _ = scan::save_cache(cfg, &id, &cache);
-    let local: BTreeMap<String, String> = hashed.into_iter().map(|h| (h.rel, h.hash)).collect();
+    let (_, local) = scan::scan_and_hash(root, &rules, cfg, &id)?;
 
     let plan = plan_mirror(&local, &synced, &target_entries);
     let mut report = MirrorReport {

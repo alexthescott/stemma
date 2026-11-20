@@ -9,13 +9,11 @@ use super::super::resume;
 use super::super::scan;
 use super::super::sync::connect;
 use super::applying::{apply, journal_name, read_journal, Journal, Transition};
-use super::transfer::{fetch_manifest, HttpSource};
+use super::transfer::{fetch_manifest, line_head, HttpSource};
 use super::{Applied, ApplyOptions};
 use crate::ingest::IgnoreRules;
-use std::collections::BTreeMap;
 use std::fs::{self};
 use std::path::Path;
-use std::time::SystemTime;
 
 #[derive(Debug, Default)]
 pub struct Report {
@@ -26,6 +24,32 @@ pub struct Report {
     pub resumed: bool,
     /// The line has newer work than what was just applied; run again for it.
     pub more_on_server: bool,
+}
+
+/// The version to download, and whether it finishes an interrupted download of the version
+/// `last` we are on (`head` is the line's newest on the node).
+fn pick_target(
+    cfg: &Path,
+    id: &str,
+    last: &str,
+    head: Option<&str>,
+    line: &str,
+) -> ClientResult<(String, bool)> {
+    let journal = read_journal(cfg, id);
+    match journal {
+        Some(j) if j.base == last => return Ok((j.target, true)),
+        // Syncing up (or another download) moved on since: the journal is stale.
+        Some(_) => {
+            let _ = fs::remove_file(cfg.join(journal_name(id)));
+        }
+        None => {}
+    }
+    match head {
+        Some(h) => Ok((h.to_owned(), false)),
+        None => Err(ClientError::Refused(format!(
+            "the line {line:?} has no versions on the server yet, so there is nothing to download"
+        ))),
+    }
 }
 
 pub fn pull_once(link: &mut Link, cfg: &Path, quiet: bool) -> ClientResult<Report> {
@@ -56,32 +80,9 @@ pub fn pull_with(
     let (http, detail, _) = connect(link, cfg)?;
     super::super::sync::follow_purges(&http, link);
 
-    let head = detail["lines"].as_array().and_then(|a| {
-        a.iter()
-            .find(|l| l["name"].as_str() == Some(link.line.as_str()))
-            .and_then(|l| l["head"].as_str().map(str::to_owned))
-    });
+    let head = line_head(&detail, &link.line);
     let last = link.last_synced.clone().unwrap_or_default();
-
-    // An unfinished download of the version we are on?
-    let journal = read_journal(cfg, &id);
-    let resuming = journal.as_ref().is_some_and(|j| j.base == last);
-    if journal.is_some() && !resuming {
-        // Syncing up (or another download) moved on since: the journal is stale.
-        let _ = fs::remove_file(cfg.join(journal_name(&id)));
-    }
-    let target = match (&journal, resuming) {
-        (Some(j), true) => j.target.clone(),
-        _ => match head.clone() {
-            Some(h) => h,
-            None => {
-                return Err(ClientError::Refused(format!(
-                "the line {:?} has no versions on the server yet, so there is nothing to download",
-                link.line
-            )))
-            }
-        },
-    };
+    let (target, resuming) = pick_target(cfg, &id, &last, head.as_deref(), &link.line)?;
     if !resuming && link.last_synced.as_deref() == Some(target.as_str()) {
         return Ok(Report {
             up_to_date: true,
@@ -100,12 +101,7 @@ pub fn pull_with(
     // What is in the folder right now.
     let root = Path::new(&link.dir);
     say(format!("Checking {} ...", link.dir));
-    let started = SystemTime::now();
-    let sc = scan::scan(root, &IgnoreRules::default())?;
-    let mut cache = scan::load_cache(cfg, &id);
-    let hashed = scan::hash_files(&sc.files, &mut cache, started, |_, _| {})?;
-    let _ = scan::save_cache(cfg, &id, &cache);
-    let local: BTreeMap<String, String> = hashed.into_iter().map(|h| (h.rel, h.hash)).collect();
+    let (_, local) = scan::scan_and_hash(root, &IgnoreRules::default(), cfg, &id)?;
 
     say(format!(
         "Downloading {} ...",

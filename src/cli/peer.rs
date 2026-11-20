@@ -9,7 +9,7 @@ use crate::peer::pull::{preview_pull, pull_project, HttpSource, RemoteProject, S
 use crate::peer::push::{plan_push, push_with_plan, HttpSink};
 use crate::peer::PeerRef;
 use crate::repo::{DataDir, Repo, INVITE_TTL_SECS};
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use serde_json::json;
 
 #[derive(Subcommand)]
@@ -28,26 +28,7 @@ pub enum PeerCommand {
         address: Option<String>,
     },
     /// Pair with another node using a code made by its `peer invite`. Run on the joining node.
-    Add {
-        /// Address of the other node, e.g. https://stemma.example.org or http://100.64.0.1:8080.
-        url: String,
-        /// The one-time code.
-        #[arg(long)]
-        code: String,
-        /// What the other node should call this one (default: this computer's name).
-        #[arg(long = "as")]
-        as_name: Option<String>,
-        /// What to call the other node here (default: the name it reports).
-        #[arg(long)]
-        name: Option<String>,
-        /// Where the other node can reach THIS one (e.g. http://100.64.0.2:8080), so it can fetch
-        /// from and push to you too. Without it, only you can start a transfer.
-        #[arg(long)]
-        my_url: Option<String>,
-        /// Allow plain http:// to a public address (the code is a secret; prefer https or a VPN).
-        #[arg(long)]
-        insecure: bool,
-    },
+    Add(AddArgs),
     /// List paired nodes and what each may read.
     List,
     /// Let a peer read a project (nothing is shared until you say so).
@@ -115,6 +96,28 @@ pub enum PeerCommand {
     },
 }
 
+#[derive(Args)]
+pub struct AddArgs {
+    /// Address of the other node, e.g. https://stemma.example.org or http://100.64.0.1:8080.
+    pub url: String,
+    /// The one-time code.
+    #[arg(long)]
+    pub code: String,
+    /// What the other node should call this one (default: this computer's name).
+    #[arg(long = "as")]
+    pub as_name: Option<String>,
+    /// What to call the other node here (default: the name it reports).
+    #[arg(long)]
+    pub name: Option<String>,
+    /// Where the other node can reach THIS one (e.g. http://100.64.0.2:8080), so it can fetch
+    /// from and push to you too. Without it, only you can start a transfer.
+    #[arg(long)]
+    pub my_url: Option<String>,
+    /// Allow plain http:// to a public address (the code is a secret; prefer https or a VPN).
+    #[arg(long)]
+    pub insecure: bool,
+}
+
 use crate::platform::now_secs as now;
 
 pub fn node_key(dd: &DataDir) -> Result<NodeKey, Box<dyn std::error::Error>> {
@@ -140,98 +143,9 @@ pub fn node_command(dd: &DataDir, command: NodeCommand) -> CliResult {
 
 pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliResult {
     match command {
-        PeerCommand::Invite { address } => {
-            let key = node_key(dd)?;
-            let address = address
-                .or_else(|| dd.config.public_urls.first().cloned())
-                .or_else(|| dd.config.passkey_origins.first().cloned());
-            let code = repo.create_peer_invite()?;
-            println!("Pairing code: {code}");
-            println!(
-                "Valid for {} minutes, one use. This node's fingerprint: {}",
-                INVITE_TTL_SECS / 60,
-                fingerprint(&key.public_hex())
-            );
-            println!("On the other node (it must be able to reach this one):");
-            match address {
-                Some(a) => println!("  stemma peer add {a} --code {code}"),
-                None => println!(
-                    "  stemma peer add <this node's address> --code {code}\n  (no address known: rerun with --address <https address of this node>)"
-                ),
-            }
-            Ok(())
-        }
-        PeerCommand::Add {
-            url,
-            code,
-            as_name,
-            name,
-            my_url,
-            insecure,
-        } => {
-            let key = node_key(dd)?;
-            let me = as_name.unwrap_or_else(crate::client::default_device_name);
-            // The other node can only start a transfer if it knows where we are.
-            let my_url = my_url.or_else(|| dd.config.public_urls.first().cloned());
-            let joined =
-                crate::peer::pairing::join(&key, &url, &code, &me, my_url.as_deref(), insecure)?;
-            let local = name.as_deref().unwrap_or(&joined.name).to_owned();
-            repo.add_peer(&local, &joined.pubkey, Some(&joined.url))?;
-            let (pubkey, server) = (joined.pubkey, joined.url);
-            println!(
-                "Paired with {local:?} at {server}. Its fingerprint: {}",
-                fingerprint(&pubkey)
-            );
-            println!("Check that fingerprint matches what `stemma node show` prints there.");
-            println!("The other node must now run: stemma peer allow {me} <project>");
-            Ok(())
-        }
-        PeerCommand::List => {
-            let peers = repo.list_peers()?;
-            if peers.is_empty() {
-                println!("No peers. Pair one with: stemma peer invite");
-                return Ok(());
-            }
-            for p in peers {
-                let pushable: Vec<String> = repo
-                    .peer_push_projects(p.id)?
-                    .into_iter()
-                    .map(|(n, _)| n)
-                    .collect();
-                let shared: Vec<String> = repo
-                    .peer_projects(p.id)?
-                    .into_iter()
-                    .map(|(n, _)| n)
-                    .collect();
-                println!(
-                    "{}  {}  {}  last seen {}",
-                    p.name,
-                    fingerprint(&p.pubkey),
-                    p.url.as_deref().unwrap_or("(no address)"),
-                    p.last_seen
-                        .map_or("never".to_owned(), |t| crate::client::status::ago(
-                            now().saturating_sub(t)
-                        )),
-                );
-                println!(
-                    "    may read: {}",
-                    if shared.is_empty() {
-                        "nothing".to_owned()
-                    } else {
-                        shared.join(", ")
-                    }
-                );
-                println!(
-                    "    may push into: {}",
-                    if pushable.is_empty() {
-                        "nothing".to_owned()
-                    } else {
-                        pushable.join(", ")
-                    }
-                );
-            }
-            Ok(())
-        }
+        PeerCommand::Invite { address } => invite(dd, repo, address),
+        PeerCommand::Add(args) => add(dd, repo, args),
+        PeerCommand::List => list(repo),
         PeerCommand::Allow { peer, project } => {
             repo.allow_peer(&peer, &project)?;
             println!("{peer:?} may now read {project:?}.");
@@ -282,6 +196,98 @@ pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliR
             println!("Unpaired {peer:?}.");
             Ok(())
         }
+    }
+}
+
+/// `stemma peer invite`: a one-time pairing code, and the command to run on the other node.
+fn invite(dd: &DataDir, repo: &mut Repo, address: Option<String>) -> CliResult {
+    let key = node_key(dd)?;
+    let address = address
+        .or_else(|| dd.config.public_urls.first().cloned())
+        .or_else(|| dd.config.passkey_origins.first().cloned());
+    let code = repo.create_peer_invite()?;
+    println!("Pairing code: {code}");
+    println!(
+        "Valid for {} minutes, one use. This node's fingerprint: {}",
+        INVITE_TTL_SECS / 60,
+        fingerprint(&key.public_hex())
+    );
+    println!("On the other node (it must be able to reach this one):");
+    match address {
+        Some(a) => println!("  stemma peer add {a} --code {code}"),
+        None => println!(
+            "  stemma peer add <this node's address> --code {code}\n  (no address known: rerun with --address <https address of this node>)"
+        ),
+    }
+    Ok(())
+}
+
+/// `stemma peer add`: pairs with the node at `url` using the code it printed.
+fn add(dd: &DataDir, repo: &mut Repo, args: AddArgs) -> CliResult {
+    let AddArgs {
+        url,
+        code,
+        as_name,
+        name,
+        my_url,
+        insecure,
+    } = args;
+    let key = node_key(dd)?;
+    let me = as_name.unwrap_or_else(crate::client::default_device_name);
+    // The other node can only start a transfer if it knows where we are.
+    let my_url = my_url.or_else(|| dd.config.public_urls.first().cloned());
+    let joined = crate::peer::pairing::join(&key, &url, &code, &me, my_url.as_deref(), insecure)?;
+    let local = name.as_deref().unwrap_or(&joined.name).to_owned();
+    repo.add_peer(&local, &joined.pubkey, Some(&joined.url))?;
+    let (pubkey, server) = (joined.pubkey, joined.url);
+    println!(
+        "Paired with {local:?} at {server}. Its fingerprint: {}",
+        fingerprint(&pubkey)
+    );
+    println!("Check that fingerprint matches what `stemma node show` prints there.");
+    println!("The other node must now run: stemma peer allow {me} <project>");
+    Ok(())
+}
+
+/// `stemma peer list`: each paired node, and what it may read and push into.
+fn list(repo: &Repo) -> CliResult {
+    let peers = repo.list_peers()?;
+    if peers.is_empty() {
+        println!("No peers. Pair one with: stemma peer invite");
+        return Ok(());
+    }
+    for p in peers {
+        let pushable: Vec<String> = repo
+            .peer_push_projects(p.id)?
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        let shared: Vec<String> = repo
+            .peer_projects(p.id)?
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        println!(
+            "{}  {}  {}  last seen {}",
+            p.name,
+            fingerprint(&p.pubkey),
+            p.url.as_deref().unwrap_or("(no address)"),
+            p.last_seen
+                .map_or("never".to_owned(), |t| crate::client::status::ago(
+                    now().saturating_sub(t)
+                )),
+        );
+        println!("    may read: {}", names_or_nothing(&shared));
+        println!("    may push into: {}", names_or_nothing(&pushable));
+    }
+    Ok(())
+}
+
+fn names_or_nothing(names: &[String]) -> String {
+    if names.is_empty() {
+        "nothing".to_owned()
+    } else {
+        names.join(", ")
     }
 }
 

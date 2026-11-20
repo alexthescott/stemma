@@ -109,118 +109,51 @@ pub fn pull_project(
     project: RemoteProject,
     room: Option<u64>,
 ) -> Result<ProjectPull, Failure> {
-    let PeerRef {
-        name: peer_name,
-        pubkey: peer_pubkey,
-    } = peer;
-    let RemoteProject {
-        name: remote_name,
-        uid,
-    } = project;
-    let mut report = ProjectPull {
-        name: remote_name.to_owned(),
-        ..Default::default()
-    };
+    let uid = project.uid;
     // Reads first: nothing is created until we know the peer answers.
     let refs = src.refs(uid)?;
-    let existing = repo.project_by_uid(uid)?;
-    let have = match &existing {
-        Some((pid, _)) => repo.mirror_heads(*pid, peer_pubkey)?,
+    let existing = repo.project_by_uid(uid)?.map(|(pid, _)| pid);
+    let have = match existing {
+        Some(pid) => repo.mirror_heads(pid, peer.pubkey)?,
         None => Vec::new(),
     };
     let wanted = src.since(uid, &have)?;
     // Labels and notes are a convenience: failing to read them never stops a pull of history.
     let meta = src.file_meta(uid);
 
-    // Snapshots, parents included: whatever is still unknown after following parents.
-    let snaps = fetch_snapshots(repo, src, uid, wanted, true)?;
-    // Signatures come with the versions. A missing one is only noted; one that doesn't verify
-    // means the peer is sending something forged or damaged, so the whole pull stops here.
-    let mut sigs: Vec<(Hash, String, String)> = Vec::new();
+    // Objects first, each checked against its hash: snapshots (parents included), their
+    // signatures, manifests, then every chunk we don't hold.
+    let snaps = fetch_snapshots(repo, src, uid, wanted, Fetch::Store)?;
     let ids: Vec<Hash> = snaps.iter().map(|(h, _)| *h).collect();
-    for batch in ids.chunks(500) {
-        for (id, signer, sig) in src.signatures(uid, batch)? {
-            if !batch.contains(&id) {
-                continue;
-            }
-            crate::identity::verify_snapshot(&signer, &id.to_hex(), &sig).map_err(|_| {
-                format!("the peer sent a signature on version {id} that does not verify; nothing was recorded")
-            })?;
-            sigs.push((id, signer, sig));
-        }
-    }
-    // Manifests, then every chunk we don't hold.
-    let blobs: &dyn BlobStore = repo.blobs();
-    let (chunk_via, estimate) = missing_chunks(blobs, src, uid, &snaps, true)?;
-    // Refuse before downloading a byte when the new data can't fit (the storage limit or the
-    // drive). The estimate uses file sizes, so it can overstate but never understate by much.
+    let sigs = fetch_signatures(src, uid, &ids)?;
+    let (chunk_via, estimate) = missing_chunks(repo.blobs(), src, uid, &snaps, Fetch::Store)?;
     if let Some(room) = room {
-        let needed: u64 = chunk_via
-            .keys()
-            .map(|c| estimate.get(c).copied().unwrap_or(0))
-            .sum();
-        if needed > room {
-            return Err(format!(
-                "not enough room: this pull needs about {} and only {} is available under the storage limit; no file data was downloaded",
-                crate::human::bytes(needed),
-                crate::human::bytes(room)
-            ).into());
-        }
+        check_room(&chunk_via, &estimate, room)?;
     }
     let todo: Vec<(Hash, Hash)> = chunk_via.into_iter().collect();
-    let results = par_map(&todo, |(chunk, via)| {
-        let bytes = fetch_verified(src, uid, chunk, via, MAX_CHUNK_BYTES)?;
-        blobs.put(&bytes)?;
-        Ok::<u64, Failure>(bytes.len() as u64)
-    });
-    for r in results {
-        report.bytes += r?;
-    }
-    report.chunks = todo.len();
-    report.snapshots = snaps.len();
+    let bytes = fetch_chunks(repo.blobs(), src, uid, &todo)?;
 
     // Everything is stored and verified: now, and only now, the database learns about it.
-    let pid = match existing {
-        Some((pid, _)) => pid,
-        None => {
-            let name = if repo.project_id(remote_name).is_ok() {
-                format!("{remote_name}@{peer_name}")
-            } else {
-                remote_name.to_owned()
-            };
-            report.created = true;
-            report.name = name.clone();
-            let pid = repo.create_project_with_uid(&name, uid)?;
-            // Pulling is an admin's act; without an owner the project would be invisible.
-            repo.grant_admins_owner(pid)?;
-            pid
-        }
+    let (pid, name) = match existing {
+        Some(pid) => (pid, project.name.to_owned()),
+        None => create_mirrored_project(repo, peer, project)?,
     };
     repo.import_snapshots(pid, &snaps)?;
     repo.import_signatures(&sigs)?;
-    for status in repo.signature_status(&ids)?.into_values() {
-        match status {
-            crate::repo::SigStatus::Unsigned => report.unsigned += 1,
-            crate::repo::SigStatus::UnknownKey(_) => report.unknown_signer += 1,
-            _ => {}
-        }
-    }
-    let known: HashSet<Hash> = snaps.iter().map(|(h, _)| *h).collect();
-    for (line, head) in refs {
-        let Some(head) = head else { continue };
-        // Line names come from the peer and end up in the database and on terminals.
-        if line.is_empty() || line.len() > 200 || line.chars().any(char::is_control) {
-            return Err("the peer sent a line with an unusable name; nothing was recorded".into());
-        }
-        if !known.contains(&head) && !repo.has_snapshot(&head)? {
-            return Err(
-                format!("the peer's line {line:?} points at a version it did not send").into(),
-            );
-        }
-        let mirror = format!("{line}@{peer_name}");
-        repo.set_mirror_line(pid, &mirror, &line, peer_pubkey, &head)?;
-        report.lines.push((mirror, head));
-    }
+    let (unsigned, unknown_signer) = count_unverified(repo, &ids)?;
+    let known: HashSet<Hash> = ids.into_iter().collect();
+    let lines = record_mirror_lines(repo, pid, peer, refs, &known)?;
+    let mut report = ProjectPull {
+        name,
+        created: existing.is_none(),
+        snapshots: snaps.len(),
+        chunks: todo.len(),
+        bytes,
+        unsigned,
+        unknown_signer,
+        lines,
+        ..Default::default()
+    };
     // Labels and notes are the one thing a pull merges into local state rather than mirroring:
     // the later label wins and notes are only ever added or deleted (docs/ideas.md), so there is
     // nothing to lose and nothing for a person to decide.
@@ -232,15 +165,139 @@ pub fn pull_project(
     Ok(report)
 }
 
+/// Whether fetched objects are written to the store (a pull) or only read (a preview, which
+/// must leave no trace).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fetch {
+    Store,
+    ReadOnly,
+}
+
+/// The peer's signatures on `ids`. A missing one is only noted later; one that doesn't verify
+/// means the peer is sending something forged or damaged, so the whole pull stops here.
+fn fetch_signatures(
+    src: &dyn Source,
+    uid: &str,
+    ids: &[Hash],
+) -> Result<Vec<(Hash, String, String)>, Failure> {
+    let mut sigs = Vec::new();
+    for batch in ids.chunks(500) {
+        for (id, signer, sig) in src.signatures(uid, batch)? {
+            if !batch.contains(&id) {
+                continue;
+            }
+            crate::identity::verify_snapshot(&signer, &id.to_hex(), &sig).map_err(|_| {
+                format!("the peer sent a signature on version {id} that does not verify; nothing was recorded")
+            })?;
+            sigs.push((id, signer, sig));
+        }
+    }
+    Ok(sigs)
+}
+
+/// Refuses before downloading a byte when the new data can't fit (the storage limit or the
+/// drive). The estimate uses file sizes, so it can overstate but never understate by much.
+fn check_room(
+    chunk_via: &HashMap<Hash, Hash>,
+    estimate: &HashMap<Hash, u64>,
+    room: u64,
+) -> Result<(), Failure> {
+    let needed: u64 = chunk_via
+        .keys()
+        .map(|c| estimate.get(c).copied().unwrap_or(0))
+        .sum();
+    if needed > room {
+        return Err(format!(
+            "not enough room: this pull needs about {} and only {} is available under the storage limit; no file data was downloaded",
+            crate::human::bytes(needed),
+            crate::human::bytes(room)
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// Fetches and stores each `(chunk, via snapshot)`, verified; returns the bytes downloaded.
+fn fetch_chunks(
+    blobs: &dyn BlobStore,
+    src: &dyn Source,
+    uid: &str,
+    todo: &[(Hash, Hash)],
+) -> Result<u64, Failure> {
+    let results = par_map(todo, |(chunk, via)| {
+        let bytes = fetch_verified(src, uid, chunk, via, MAX_CHUNK_BYTES)?;
+        blobs.put(&bytes)?;
+        Ok::<u64, Failure>(bytes.len() as u64)
+    });
+    results.into_iter().sum()
+}
+
+/// A new project for a pulled one, named as the peer names it unless that name is taken here.
+fn create_mirrored_project(
+    repo: &mut Repo,
+    peer: PeerRef,
+    project: RemoteProject,
+) -> Result<(crate::repo::ProjectId, String), Failure> {
+    let name = if repo.project_id(project.name).is_ok() {
+        format!("{}@{}", project.name, peer.name)
+    } else {
+        project.name.to_owned()
+    };
+    let pid = repo.create_project_with_uid(&name, project.uid)?;
+    // Pulling is an admin's act; without an owner the project would be invisible.
+    repo.grant_admins_owner(pid)?;
+    Ok((pid, name))
+}
+
+/// How many of `ids` nobody signed, and how many only keys this node has not paired with signed.
+fn count_unverified(repo: &Repo, ids: &[Hash]) -> Result<(usize, usize), Failure> {
+    let (mut unsigned, mut unknown_signer) = (0, 0);
+    for status in repo.signature_status(ids)?.into_values() {
+        match status {
+            crate::repo::SigStatus::Unsigned => unsigned += 1,
+            crate::repo::SigStatus::UnknownKey(_) => unknown_signer += 1,
+            _ => {}
+        }
+    }
+    Ok((unsigned, unknown_signer))
+}
+
+/// Points a `<line>@<peer>` mirror at each of the peer's line heads, all of which must be in
+/// `known` (just pulled) or already here.
+fn record_mirror_lines(
+    repo: &mut Repo,
+    pid: crate::repo::ProjectId,
+    peer: PeerRef,
+    refs: Vec<(String, Option<Hash>)>,
+    known: &HashSet<Hash>,
+) -> Result<Vec<(String, Hash)>, Failure> {
+    let mut lines = Vec::new();
+    for (line, head) in refs {
+        let Some(head) = head else { continue };
+        // Line names come from the peer and end up in the database and on terminals.
+        if line.is_empty() || line.len() > 200 || line.chars().any(char::is_control) {
+            return Err("the peer sent a line with an unusable name; nothing was recorded".into());
+        }
+        if !known.contains(&head) && !repo.has_snapshot(&head)? {
+            return Err(
+                format!("the peer's line {line:?} points at a version it did not send").into(),
+            );
+        }
+        let mirror = format!("{line}@{}", peer.name);
+        repo.set_mirror_line(pid, &mirror, &line, peer.pubkey, &head)?;
+        lines.push((mirror, head));
+    }
+    Ok(lines)
+}
+
 /// Fetches the snapshots in `wanted` and every ancestor we don't hold, each checked against its
-/// hash. With `store`, the snapshot objects are also written to the blob store (a pull); without,
-/// they are only read (a preview, which must leave no trace).
+/// hash, written to the store or only read as `fetch` says.
 fn fetch_snapshots(
     repo: &Repo,
     src: &dyn Source,
     uid: &str,
     wanted: Vec<Hash>,
-    store: bool,
+    fetch: Fetch,
 ) -> Result<Vec<(Hash, Snapshot)>, Failure> {
     let mut fetched: HashMap<Hash, Snapshot> = HashMap::new();
     let mut queue: Vec<Hash> = wanted;
@@ -263,7 +320,7 @@ fn fetch_snapshots(
         }
         for (id, r) in todo.iter().zip(results) {
             let (bytes, snap) = r?;
-            if store {
+            if fetch == Fetch::Store {
                 repo.blobs().put(&bytes)?;
             }
             queue.extend(snap.parents.iter().copied());
@@ -275,20 +332,20 @@ fn fetch_snapshots(
 
 /// Reads each snapshot's manifest (checking it) and returns the chunks we lack, each with one
 /// snapshot that makes it readable, plus a size estimate per chunk (its file's size divided by
-/// the file's chunk count: exact for single-chunk files). With `store`, manifests are also stored.
+/// the file's chunk count: exact for single-chunk files). Manifests are stored when `fetch` says so.
 #[allow(clippy::type_complexity)]
 fn missing_chunks(
     blobs: &dyn BlobStore,
     src: &dyn Source,
     uid: &str,
     snaps: &[(Hash, Snapshot)],
-    store: bool,
+    fetch: Fetch,
 ) -> Result<(HashMap<Hash, Hash>, HashMap<Hash, u64>), Failure> {
     let manifests = par_map(snaps, |(id, s)| {
         fetch_verified(src, uid, &s.manifest_id, id, MAX_MANIFEST_BYTES).and_then(|b| {
             let m = Manifest::decode(&b)?;
             check_peer_manifest(&m)?;
-            if store {
+            if fetch == Fetch::Store {
                 blobs.put(&b)?;
             }
             Ok::<Manifest, Failure>(m)
@@ -360,8 +417,8 @@ pub fn preview_pull(
         None => HashMap::new(),
     };
     let wanted = src.since(uid, &have)?;
-    let snaps = fetch_snapshots(repo, src, uid, wanted, false)?;
-    let (chunk_via, estimate) = missing_chunks(repo.blobs(), src, uid, &snaps, false)?;
+    let snaps = fetch_snapshots(repo, src, uid, wanted, Fetch::ReadOnly)?;
+    let (chunk_via, estimate) = missing_chunks(repo.blobs(), src, uid, &snaps, Fetch::ReadOnly)?;
     let lines = refs
         .into_iter()
         .filter_map(|(line, head)| {

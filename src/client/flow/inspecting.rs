@@ -1,7 +1,7 @@
 //! Comparing a linked folder with its node, without changing anything.
 
 use super::super::creds;
-use super::super::down::{self, Entry};
+use super::super::down::{self, line_head, Entry};
 use super::super::error::ClientResult;
 use super::super::http::{enc, Http};
 use super::super::links::{link_id, Link};
@@ -11,12 +11,10 @@ use super::super::stash::{self, StashRecord};
 use super::super::status::FolderState;
 use super::super::sync::connect;
 use super::report::{changes_json, conflicts_json, items_json};
-use crate::ingest::IgnoreRules;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
-use std::time::SystemTime;
 
 // ---------------------------------------------------------------------------------------------
 // The base cache
@@ -127,14 +125,6 @@ fn line_merged_into(detail: &Value, line: &str) -> Option<String> {
     })
 }
 
-pub(super) fn line_head(detail: &Value, line: &str) -> Option<String> {
-    detail["lines"].as_array().and_then(|a| {
-        a.iter()
-            .find(|l| l["name"].as_str() == Some(line))
-            .and_then(|l| l["head"].as_str().map(str::to_owned))
-    })
-}
-
 /// Hashes the folder (using and updating the hash cache). The project's ignore rules decide
 /// what is not part of it.
 pub(super) fn scan_local(
@@ -142,16 +132,8 @@ pub(super) fn scan_local(
     cfg: &Path,
     ignore: Option<&Value>,
 ) -> ClientResult<scan::LocalFiles> {
-    let rules = match ignore.and_then(Value::as_array) {
-        Some(a) => IgnoreRules::new(a.iter().filter_map(|v| v.as_str().map(str::to_owned))),
-        None => IgnoreRules::default(),
-    };
-    let id = link_id(&link.dir);
-    let started = SystemTime::now();
-    let sc = scan::scan(Path::new(&link.dir), &rules)?;
-    let mut cache = scan::load_cache(cfg, &id);
-    let hashed = scan::hash_files(&sc.files, &mut cache, started, |_, _| {})?;
-    let _ = scan::save_cache(cfg, &id, &cache);
+    let rules = scan::project_rules(ignore);
+    let (sc, hashes) = scan::scan_and_hash(Path::new(&link.dir), &rules, cfg, &link_id(&link.dir))?;
     let meta = sc
         .files
         .iter()
@@ -163,7 +145,6 @@ pub(super) fn scan_local(
             (f.rel.clone(), m)
         })
         .collect();
-    let hashes = hashed.into_iter().map(|h| (h.rel, h.hash)).collect();
     Ok(scan::LocalFiles { hashes, meta })
 }
 

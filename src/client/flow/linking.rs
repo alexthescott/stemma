@@ -1,6 +1,7 @@
 //! Linking, following and moving folders.
 
 use super::super::creds;
+use super::super::down::line_head;
 use super::super::down::{self, ApplyOptions, Entry, HttpSource, TRASH_DIR};
 use super::super::error::{ClientError, ClientResult};
 use super::super::http::enc;
@@ -13,7 +14,7 @@ use super::super::resume;
 use super::super::scan;
 use super::super::stash::{self};
 use super::super::sync::connect;
-use super::inspecting::{cache_name, line_exists, line_head, save_base_cache, scan_local};
+use super::inspecting::{cache_name, line_exists, save_base_cache, scan_local};
 use super::reconciling::{settle, stamp};
 use std::collections::BTreeMap;
 use std::fs;

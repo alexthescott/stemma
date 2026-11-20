@@ -1,5 +1,6 @@
 //! Pushing, stashing and taking theirs: the explicit ways to settle a folder.
 
+use super::super::down::line_head;
 use super::super::down::{self, ApplyOptions, Entry, HttpSource, TRASH_DIR};
 use super::super::error::{ClientError, ClientResult};
 use super::super::http::enc;
@@ -11,7 +12,7 @@ use super::super::reconcile::{self, Choice, Conflict, Plan, PlanItem};
 use super::super::resume;
 use super::super::stash::{self, StashRecord, StashSource};
 use super::super::sync::connect;
-use super::inspecting::{base_entries, inspect, line_head, save_base_cache, scan_local};
+use super::inspecting::{base_entries, inspect, save_base_cache, scan_local};
 use super::report::{conflicts_json, items_json};
 use serde_json::Value;
 use std::collections::BTreeMap;

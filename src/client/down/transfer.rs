@@ -201,6 +201,15 @@ pub(in crate::client) fn announce<'a>(
     }
 }
 
+/// The newest version of `line`, from a project's detail as the node sends it.
+pub(in crate::client) fn line_head(detail: &Value, line: &str) -> Option<String> {
+    detail["lines"].as_array().and_then(|a| {
+        a.iter()
+            .find(|l| l["name"].as_str() == Some(line))
+            .and_then(|l| l["head"].as_str().map(str::to_owned))
+    })
+}
+
 pub(in crate::client) struct HttpSource<'a> {
     pub(in crate::client) http: &'a Http,
     pub(in crate::client) project: &'a str,
