@@ -239,6 +239,37 @@ async fn static_page_served_with_security_headers() {
 }
 
 #[tokio::test]
+async fn malformed_api_bodies_get_a_generic_error_not_serde_text() {
+    let e = env();
+    for body in [json!({"name": USER}), json!({"name": 5, "password": []})] {
+        let r = send(
+            &e.app,
+            Method::POST,
+            "/api/login",
+            Req {
+                json: Some(body),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(r.status.is_client_error(), "{}", r.status);
+        assert_eq!(r.json()["error"], "invalid request body");
+        let text = String::from_utf8_lossy(&r.body).to_lowercase();
+        assert!(
+            !text.contains("field") && !text.contains("password"),
+            "{text}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn pages_carry_a_permissions_policy() {
+    let e = env();
+    let r = send(&e.app, Method::GET, "/", Req::default()).await;
+    assert!(r.header("permissions-policy").contains("camera=()"));
+}
+
+#[tokio::test]
 async fn login_session_and_logout_flow() {
     let e = env();
     let r = send(

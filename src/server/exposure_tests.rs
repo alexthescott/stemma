@@ -348,7 +348,8 @@ async fn the_public_address_is_only_served_over_https() {
     .await;
     assert_eq!(tls.status, StatusCode::OK);
     assert!(tls.header("set-cookie").contains("; Secure"));
-    assert!(tls.header("strict-transport-security").contains("max-age="));
+    let hsts = tls.header("strict-transport-security");
+    assert!(hsts.contains("max-age=") && hsts.contains("includeSubDomains"));
 }
 
 #[tokio::test]

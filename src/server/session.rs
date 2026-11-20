@@ -446,12 +446,34 @@ pub async fn security_headers(State(state): State<AppState>, req: Request, next:
     let is_api = req.uri().path().starts_with("/api/");
     let https = is_https(req.headers(), state.0.opts.secure_cookies);
     let mut res = next.run(req).await;
+    if is_api {
+        res = generic_body_rejection(res);
+    }
     let h = res.headers_mut();
     if https {
         // Browsers ignore this over plain HTTP, so a forged forwarded-proto header gains nothing.
-        set_header(h, "strict-transport-security", "max-age=31536000");
+        set_header(
+            h,
+            "strict-transport-security",
+            "max-age=31536000; includeSubDomains",
+        );
     }
     set_baseline_headers(h, is_api);
+    res
+}
+
+/// axum's body extractors refuse with plain text naming serde fields ("missing field `password`").
+/// That fingerprints the stack and schema, so an API caller gets one generic JSON error instead.
+fn generic_body_rejection(res: Response) -> Response {
+    let plain = res
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/plain"));
+    let refused = matches!(res.status().as_u16(), 400 | 415 | 422);
+    if plain && refused {
+        return ApiError::new(res.status(), "invalid request body").into_response();
+    }
     res
 }
 
@@ -464,6 +486,11 @@ pub(super) fn set_baseline_headers(h: &mut HeaderMap, is_api: bool) {
     set_header(h, "x-content-type-options", "nosniff");
     set_header(h, "referrer-policy", "no-referrer");
     set_header(h, "x-frame-options", "DENY");
+    set_header(
+        h,
+        "permissions-policy",
+        "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    );
     set_header(
         h,
         "content-security-policy",
