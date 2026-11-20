@@ -1514,3 +1514,23 @@ fn a_folder_whose_line_was_merged_or_deleted_says_so_and_never_loses_files() {
     );
     assert_eq!(fs::read(laptop.join("kick.wav")).unwrap(), b"edited here");
 }
+
+#[test]
+fn the_scope_chosen_on_the_page_is_kept_and_shown() {
+    let w = world();
+    let ui = &w.ui;
+    let ok = ui.post(
+        "/api/local/connect",
+        json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
+    );
+    assert_eq!(ok.status, 200, "{}", ok.body);
+    let ov = ui.post("/api/local/check", json!({})).json();
+    let server = ov["remotes"][0]["server"].as_str().unwrap().to_owned();
+    let r = ui.post(
+        "/api/local/scope",
+        json!({"server": server, "scope": "node"}),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let ov = ui.get("/api/local/overview").json();
+    assert_eq!(ov["remotes"][0]["scope"], "node", "{ov}");
+}

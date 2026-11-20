@@ -380,6 +380,32 @@ impl LocalState {
         }))
     }
 
+    /// Saves which projects of `server` are listed here. The scope is only a label in the
+    /// overview, so the last look is updated in place rather than looking at every folder again
+    /// (which, with many folders, takes long enough that the page seems to ignore the click).
+    pub(super) fn set_scope(
+        &self,
+        server: &str,
+        scope: crate::client::scope::Scope,
+    ) -> Result<(), ClientError> {
+        let current = self.look_is_current();
+        crate::client::scope::save(&self.cfg, server, scope)?;
+        let mut latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(v) = latest.as_mut().filter(|_| current) else {
+            return Ok(());
+        };
+        for r in v["remotes"].as_array_mut().into_iter().flatten() {
+            if r["server"] == server {
+                r["scope"] = json!(scope);
+            }
+        }
+        *self
+            .looked_at_config
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = self.config_stamp();
+        Ok(())
+    }
+
     fn latest(&self) -> Option<Value> {
         self.latest
             .lock()

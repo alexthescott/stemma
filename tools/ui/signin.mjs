@@ -5,12 +5,21 @@ import { check, PASSWORD } from './harness.mjs';
 export async function signin(ctx) {
   const { page, aUrl, bUrl } = ctx;
   console.log('Sign in with another node');
+  // The scenarios before may have left the tab elsewhere; start on the mini's own page.
+  await page.send('Page.navigate', { url: `${aUrl}/#/sync/nodes` });
+  await page.waitFor("document.querySelector('.topbar')", 'the mini’s page', 30000);
   await page.go('#/sync/nodes');
   await page.waitFor("document.querySelector('.peer-win .signin-allow button')", 'the sign-in choice for the laptop');
   check(/can’t sign in here with it/.test(await page.text('.peer-win .signin-allow')), 'signing in with a linked node is off until the admin allows it');
   await page.click('.peer-win .signin-allow button');
   await page.waitFor("/can sign in here with it/.test(document.querySelector('.peer-win .signin-allow')?.innerText || '')", 'allowed');
   check(true, 'the admin allows the laptop to sign its people in here');
+  // The accounts section shows the same choice beside who is signed in where.
+  await page.go('#/sync/accounts');
+  await page.settled(); // the page from before the change is on screen until the new one is ready
+  await page.waitFor("document.querySelector('#hub-accounts .vouch-win')", 'the accounts section', 15000);
+  const listed = await page.text('#hub-accounts .vouch-win');
+  check(/laptop[\s\S]*can sign in here with it/.test(listed), `the accounts section lists which nodes may sign people in here (${listed.slice(0, 200)})`);
 
   // Out, and back in through the laptop.
   await page.eval("document.querySelector('.logout-btn').click()");

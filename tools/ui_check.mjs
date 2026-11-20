@@ -100,12 +100,14 @@ async function main() {
   await settings(ctx);
   await lines(ctx);
   await nodes(ctx);
-  await signin(ctx);
   await folders(ctx);
   await desktop(ctx);
   await localsync(ctx);
   await firstrun(ctx);
   await themes(ctx);
+  // Late: it takes the tab to the laptop and back, and the passkey kept for localhost does not
+  // survive that. Everything after it starts from a fresh page and changes no settings.
+  await signin(ctx);
   await worker(ctx);
   await playback(ctx);
   await nodegone(ctx);

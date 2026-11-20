@@ -6,7 +6,7 @@ use super::{blocking, find_link, LocalState};
 use crate::client::device;
 use crate::client::flow;
 use crate::client::links::{self};
-use crate::client::scope::{self, Scope};
+use crate::client::scope::Scope;
 use crate::platform::home_dir;
 use axum::extract::{Extension, Query};
 use axum::Json;
@@ -63,12 +63,7 @@ pub(super) async fn post_scope(
     Extension(st): Extension<LocalState>,
     Json(b): Json<ScopeBody>,
 ) -> Result<Json<Value>, ApiError> {
-    blocking(move || {
-        scope::save(st.cfg(), &b.server, b.scope)?;
-        st.refresh();
-        Ok(())
-    })
-    .await?;
+    blocking(move || st.set_scope(&b.server, b.scope)).await?;
     Ok(Json(json!({ "ok": true })))
 }
 
