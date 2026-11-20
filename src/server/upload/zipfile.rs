@@ -96,7 +96,7 @@ fn unpack_zip(
         }
         let raw = entry.name().map_or_else(
             |_| "<name is not valid text>".to_owned(),
-            |n| n.into_owned(),
+            std::borrow::Cow::into_owned,
         );
         if entry.encrypted() {
             out.problems

@@ -88,6 +88,11 @@ pub struct ThreeWay {
     pub conflicts: Vec<Conflict>,
 }
 
+fn dir_set(m: Option<&Manifest>) -> BTreeSet<&str> {
+    m.map(|m| m.dirs().iter().map(String::as_str).collect())
+        .unwrap_or_default()
+}
+
 /// File-level three-way merge. `base` is the common ancestor's manifest (`None` for
 /// unrelated histories, where any path present on both sides with different content conflicts).
 pub fn three_way(base: Option<&Manifest>, ours: &Manifest, theirs: &Manifest) -> ThreeWay {
@@ -102,12 +107,7 @@ pub fn three_way(base: Option<&Manifest>, ours: &Manifest, theirs: &Manifest) ->
     };
     let (b, o, t) = (index(base), index(Some(ours)), index(Some(theirs)));
     let paths: BTreeSet<&String> = b.keys().chain(o.keys()).chain(t.keys()).collect();
-
-    fn set(m: Option<&Manifest>) -> BTreeSet<&str> {
-        m.map(|m| m.dirs().iter().map(String::as_str).collect())
-            .unwrap_or_default()
-    }
-    let (bd, od, td) = (set(base), set(Some(ours)), set(Some(theirs)));
+    let (bd, od, td) = (dir_set(base), dir_set(Some(ours)), dir_set(Some(theirs)));
     let dirs = od
         .union(&td)
         .filter(|d| (od.contains(*d) && td.contains(*d)) || !bd.contains(*d))

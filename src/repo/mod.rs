@@ -350,7 +350,7 @@ impl Repo {
             params![project, line],
             |r| r.get(0),
         )?;
-        if current.as_deref() != head.map(|h| h.to_hex()).as_deref() {
+        if current.as_deref() != head.map(crate::model::Hash::to_hex).as_deref() {
             return Err(RepoError::Invalid(format!(
                 "line {line:?} changed while committing; retry"
             )));
@@ -589,9 +589,9 @@ impl Repo {
     /// parent (the line it was made on), so a merge counts only for what it brought into this
     /// line; the first version counts if the path is in it. Each manifest is read once.
     pub fn log_touching(&self, log: Vec<SnapshotInfo>, path: &str) -> Result<Vec<SnapshotInfo>> {
+        type State = Vec<(String, Hash, bool)>;
         let path = path.trim_matches('/');
         let inside = format!("{path}/");
-        type State = Vec<(String, Hash, bool)>;
         let mut states: std::collections::HashMap<Hash, State> = Default::default();
         let mut state_of = |manifest_id: &Hash| -> Result<State> {
             if let Some(s) = states.get(manifest_id) {

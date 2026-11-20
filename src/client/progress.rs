@@ -4,6 +4,7 @@
 //! transfer depends on it. Counters are plain atomics, so the page can read them at any moment
 //! without stopping the transfer.
 
+use crate::locks::LockOrRecover;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -46,7 +47,7 @@ impl Progress {
     }
 
     pub fn start_file(&self, path: &str) {
-        *self.current.lock().unwrap_or_else(|e| e.into_inner()) = path.to_owned();
+        *self.current.lock_or_recover() = path.to_owned();
     }
 
     pub fn add_bytes(&self, n: u64) {
@@ -74,10 +75,7 @@ impl Progress {
 
     pub fn finish_file(&self, path: &str) {
         self.files_done.fetch_add(1, Relaxed);
-        self.finished
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(path.to_owned());
+        self.finished.lock_or_recover().push(path.to_owned());
     }
 
     pub fn view(&self) -> View {
@@ -87,16 +85,8 @@ impl Progress {
             bytes_total: self.bytes_total.load(Relaxed),
             bytes_done: self.bytes_done.load(Relaxed),
             bytes_resumed: self.bytes_resumed.load(Relaxed),
-            current: self
-                .current
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone(),
-            finished: self
-                .finished
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone(),
+            current: self.current.lock_or_recover().clone(),
+            finished: self.finished.lock_or_recover().clone(),
         }
     }
 }

@@ -565,7 +565,7 @@ fn backup_command(root: &Path, args: BackupArgs) -> CliResult {
             p.done,
             p.total,
             human_bytes(p.copied_bytes)
-        )
+        );
     })?;
     println!(
         "copied {} objects ({}), {} already in the backup{}",

@@ -261,7 +261,7 @@ pub fn inspect(link: &Link, cfg: &Path) -> ClientResult<Inspect> {
     if !line_exists(&detail, &link.line) {
         // The line was deleted on the node. Nothing here changes; the person chooses what next.
         let mut out = Inspect::bare(FolderState::LineGone);
-        out.base = Some(last.clone());
+        out.base = Some(last);
         out.mine = mine;
         return finish(out);
     }

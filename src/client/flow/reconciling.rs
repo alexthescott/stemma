@@ -128,7 +128,7 @@ pub fn apply_with(
     let local = scan_local(link, cfg, Some(&detail["ignore"]))?.hashes;
     let p = reconcile::plan(&base, &theirs, &local);
     let (items, open) = settle(&p, choices, label, &local, &theirs, yes)?;
-    let mut report = ApplyReport::preview(items.clone(), p.conflicts.clone(), open, false);
+    let mut report = ApplyReport::preview(items.clone(), p.conflicts, open, false);
     if !yes {
         return Ok(report);
     }
@@ -242,7 +242,7 @@ pub fn reapply(
         choices.iter().map(|(k, v)| (k.clone(), flip(*v))).collect();
     let incoming = stash::incoming(&rec, &base);
     let (items, open) = settle(&p, &flipped, "mine", &local, &incoming, yes)?;
-    let mut report = ApplyReport::preview(items.clone(), p.conflicts.clone(), open, true);
+    let mut report = ApplyReport::preview(items.clone(), p.conflicts, open, true);
     if !yes {
         return Ok(report);
     }
@@ -291,7 +291,7 @@ pub fn take_theirs(
         let before = inspect(link, cfg)?;
         if !before.mine.is_empty() {
             let original_line = link.line.clone();
-            let head = before.head.clone();
+            let head = before.head;
             let r =
                 super::super::sync::sync_once(link, cfg, &super::super::sync::Options::default())?;
             if r.branched {

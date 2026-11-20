@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 /// Everyone's name, so owners can pick who to share with. (A small trusted group;
 /// this is not meant for large or public deployments.)
 pub async fn people(State(state): State<AppState>) -> ApiResult<Json<Value>> {
-    let users = state.with_read(|r| r.list_users()).await?;
+    let users = state.with_read(crate::repo::Repo::list_users).await?;
     Ok(Json(
         json!({ "people": users.iter().map(|u| &u.name).collect::<Vec<_>>() }),
     ))

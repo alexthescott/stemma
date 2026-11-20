@@ -41,7 +41,10 @@ fn to(env: &Env) -> String {
 
 /// Signs and sends one request as `key`.
 async fn call(env: &Env, key: &NodeKey, method: &str, uri: &str, body: Option<Value>) -> Reply {
-    let bytes = body.as_ref().map(|b| b.to_string()).unwrap_or_default();
+    let bytes = body
+        .as_ref()
+        .map(std::string::ToString::to_string)
+        .unwrap_or_default();
     let audience = if uri == "/api/peer/pair" {
         PAIRING_AUDIENCE.to_owned()
     } else {

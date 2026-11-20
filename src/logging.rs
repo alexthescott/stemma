@@ -10,6 +10,7 @@
 //! requests. Never tokens, cookies, passwords or request bodies. Quiet by default;
 //! `STEMMA_LOG=debug` adds detail while chasing a bug.
 
+use crate::locks::LockOrRecover;
 use std::collections::HashSet;
 use std::fmt;
 use std::path::Path;
@@ -106,7 +107,7 @@ pub fn write(level: Level, component: &str, args: fmt::Arguments) {
         args,
     );
     #[cfg(test)]
-    if let Some(lines) = CAPTURED.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+    if let Some(lines) = CAPTURED.lock_or_recover().as_mut() {
         lines.push(line.clone());
     }
     eprintln!("{line}");
@@ -123,8 +124,7 @@ pub fn format_line(ts: &str, level: Level, component: &str, args: fmt::Arguments
 pub fn first_time(key: &str) -> bool {
     static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     SEEN.get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .lock_or_recover()
         .insert(key.to_owned())
 }
 
@@ -368,18 +368,14 @@ static CAPTURED: Mutex<Option<Vec<String>>> = Mutex::new(None);
 /// so a test can check what was or was not logged.
 #[cfg(test)]
 pub fn capture() {
-    let mut c = CAPTURED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut c = CAPTURED.lock_or_recover();
     c.get_or_insert_with(Vec::new);
 }
 
 /// Every line collected since [`capture`] was first called.
 #[cfg(test)]
 pub fn captured() -> Vec<String> {
-    CAPTURED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-        .unwrap_or_default()
+    CAPTURED.lock_or_recover().clone().unwrap_or_default()
 }
 
 #[cfg(test)]

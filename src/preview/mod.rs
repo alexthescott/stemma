@@ -5,6 +5,7 @@
 //! bounded pool of worker threads does the work; failures are recorded and
 //! never retried automatically.
 
+use crate::locks::{LockOrRecover, RwLockOrRecover};
 pub mod audio;
 pub mod avatar;
 pub mod dither;
@@ -138,11 +139,7 @@ impl PreviewService {
     /// Sets what may be made: the cache as a whole, and kinds switched off one by one. Existing
     /// files are untouched and still served. The pre-builder starts over so it sees the change.
     pub fn set_policy(&self, enabled: bool, off: &[String]) {
-        *self
-            .shared
-            .policy
-            .write()
-            .unwrap_or_else(|e| e.into_inner()) = Policy {
+        *self.shared.policy.write_or_recover() = Policy {
             enabled,
             off: off.iter().cloned().collect(),
         };
@@ -171,11 +168,7 @@ impl PreviewService {
 
     /// Jobs queued or running right now.
     pub fn inflight_len(&self) -> usize {
-        self.shared
-            .inflight
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .len()
+        self.shared.inflight.lock_or_recover().len()
     }
 
     pub fn tools(&self) -> &MediaTools {
@@ -219,23 +212,13 @@ impl PreviewService {
             return true;
         }
         let key = (job.content, job.class);
-        if !self
-            .shared
-            .inflight
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(key)
-        {
+        if !self.shared.inflight.lock_or_recover().insert(key) {
             return true;
         }
         match self.tx.try_send(job) {
             Ok(()) => true,
             Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
-                self.shared
-                    .inflight
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(&key);
+                self.shared.inflight.lock_or_recover().remove(&key);
                 false
             }
         }
@@ -245,7 +228,7 @@ impl PreviewService {
 fn worker(shared: &Shared, rx: &Mutex<Receiver<Job>>) {
     loop {
         let job = {
-            let guard = rx.lock().unwrap_or_else(|e| e.into_inner());
+            let guard = rx.lock_or_recover();
             match guard.recv() {
                 Ok(j) => j,
                 Err(_) => return,
@@ -265,22 +248,18 @@ fn worker(shared: &Shared, rx: &Mutex<Receiver<Job>>) {
         }
         shared
             .inflight
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .lock_or_recover()
             .remove(&(job.content, job.class));
     }
 }
 
 impl Shared {
     fn allows_any(&self) -> bool {
-        self.policy
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .enabled
+        self.policy.read_or_recover().enabled
     }
 
     fn allows(&self, kind: &str) -> bool {
-        let p = self.policy.read().unwrap_or_else(|e| e.into_inner());
+        let p = self.policy.read_or_recover();
         p.enabled && !p.off.contains(kind)
     }
 }
@@ -310,7 +289,7 @@ fn record(shared: &Shared, content: &Hash, kind: &str, result: Result<String, St
     if let (Err(msg), true) = (&result, kind != "cover") {
         log_warn!("preview", "{kind} for {content} failed: {msg}");
     }
-    let mut repo = shared.repo.lock().unwrap_or_else(|e| e.into_inner());
+    let mut repo = shared.repo.lock_or_recover();
     let outcome = match &result {
         Ok(rel) => repo.preview_set(content, kind, "ok", Some(rel)),
         Err(_) => repo.preview_set(content, kind, "failed", None),

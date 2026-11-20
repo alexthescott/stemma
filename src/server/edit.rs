@@ -214,7 +214,7 @@ pub async fn edit(
             StatusCode::CONFLICT,
             Json(json!({
                 "error": "this line has changed since you started; nothing was saved",
-                "head": head.map(|h| h.to_hex()),
+                "head": head.map(crate::model::Hash::to_hex),
             })),
         )
             .into_response()),

@@ -385,15 +385,15 @@ pub fn resolve_data_dir(
     env: Option<String>,
     user_config: Option<&Path>,
 ) -> Result<PathBuf, DataDirError> {
+    #[derive(Deserialize)]
+    struct UserConfig {
+        data_dir: Option<PathBuf>,
+    }
     if let Some(p) = flag {
         return Ok(p);
     }
     if let Some(p) = env.filter(|s| !s.is_empty()) {
         return Ok(PathBuf::from(p));
-    }
-    #[derive(Deserialize)]
-    struct UserConfig {
-        data_dir: Option<PathBuf>,
     }
     if let Some(path) = user_config.filter(|p| p.is_file()) {
         let cfg: UserConfig = toml::from_str(&fs::read_to_string(path)?)

@@ -9,6 +9,7 @@ use super::error::{ApiError, ApiResult};
 use super::session::Session;
 use super::AppState;
 use crate::ingest::{normalize_relative, windows_problem, IgnoreRules};
+use crate::locks::LockOrRecover;
 use crate::model::Hash;
 use crate::repo::{Access, RepoError};
 use axum::extract::{Path, State};
@@ -123,7 +124,7 @@ pub struct Uploads(Mutex<HashMap<String, Upload>>);
 
 impl Uploads {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Upload>> {
-        let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = self.0.lock_or_recover();
         map.retain(|_, u| u.created.elapsed() < UPLOAD_TTL);
         map
     }
@@ -264,7 +265,7 @@ pub async fn create(
         "id": id,
         "line": line,
         "has_versions": head.is_some(),
-        "head": head.map(|h| h.to_hex()),
+        "head": head.map(crate::model::Hash::to_hex),
     })))
 }
 

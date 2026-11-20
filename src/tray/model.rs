@@ -534,7 +534,7 @@ mod tests {
         );
         let mut s = status(HostState::NotConfigured, &[FolderState::Pending]);
         s.folders[0].syncing = true;
-        s.folders[0].transfer = Some(t.clone());
+        s.folders[0].transfer = Some(t);
         assert!(folder_line(&s.folders[0]).starts_with("Album: downloading 121 of 278 files"));
         assert!(tooltip(&s).starts_with("Stemma: downloading"));
         assert_eq!(clock(3725), "1h 02m");

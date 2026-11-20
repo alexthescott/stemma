@@ -159,7 +159,7 @@ pub fn login_with(
     let expires_at = reply
         .body
         .get("expires_at")
-        .and_then(|v| v.as_u64())
+        .and_then(serde_json::Value::as_u64)
         .unwrap_or(0);
 
     let mut entry = creds::Entry {

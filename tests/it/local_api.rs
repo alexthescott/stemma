@@ -90,7 +90,9 @@ fn http(
 ) -> Reply {
     let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
-    let payload = body.map(|b| b.to_string()).unwrap_or_default();
+    let payload = body
+        .map(std::string::ToString::to_string)
+        .unwrap_or_default();
     let host = headers
         .iter()
         .find(|(k, _)| k.eq_ignore_ascii_case("host"))
@@ -360,7 +362,7 @@ fn set_up_follow_diverge_reconcile_and_push_through_the_web_api() {
     let p = ui.get("/api/local/project?name=scotty").json();
     assert_eq!(p["folders"].as_array().unwrap().len(), 1, "{p}");
     assert_eq!(p["folders"][0]["state"], "pending");
-    assert_eq!(p["folders"][0]["dir"], json!(dir.clone()));
+    assert_eq!(p["folders"][0]["dir"], json!(dir));
     assert_eq!(p["folders"][0]["line"], "main");
     assert_eq!(
         ui.get("/api/local/project?name=other-project").json()["folders"],
@@ -1559,7 +1561,7 @@ fn safe_moves_are_planned_together_and_run_only_as_planned() {
     assert_eq!(plan["skipped"], json!([]), "{plan}");
     assert_eq!(plan["moves"].as_array().unwrap().len(), 1, "{plan}");
     assert_eq!(plan["moves"][0]["kind"], "push");
-    assert_eq!(plan["moves"][0]["dir"], json!(dir.clone()));
+    assert_eq!(plan["moves"][0]["dir"], json!(dir));
 
     // A plan is for the folder as it was: after another change it is refused, and nothing moves.
     fs::write(laptop.join("extra.txt"), b"added since").unwrap();

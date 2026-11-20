@@ -16,7 +16,7 @@ use serde_json::json;
 
 /// Liveness probe for containers and uptime checks. Public, and says nothing but ok/not ok.
 async fn healthz(State(state): State<AppState>) -> Response {
-    match state.with_read(|r| r.user_count()).await {
+    match state.with_read(crate::repo::Repo::user_count).await {
         Ok(_) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
         Err(_) => (
             StatusCode::SERVICE_UNAVAILABLE,

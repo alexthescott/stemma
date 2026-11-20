@@ -8,6 +8,7 @@ mod client;
 mod db;
 mod identity;
 mod ingest;
+mod locks;
 mod model;
 mod net;
 mod parallel;

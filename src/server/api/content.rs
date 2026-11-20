@@ -10,7 +10,7 @@ use crate::server::error::blocking;
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use serde::Deserialize;
 use serde::Serialize;
@@ -83,7 +83,6 @@ pub async fn tree(
             size: e.size,
         })
         .collect();
-    use axum::response::IntoResponse;
     let mut res = Json(TreeReply {
         dirs: manifest.dirs(),
         entries,

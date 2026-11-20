@@ -2,6 +2,7 @@
 //! fetching and sending objects, uploading a folder). Jobs are claimed in order, results come
 //! back in item order whatever the timing, and a failure stops new ones from starting.
 
+use crate::locks::LockOrRecover;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
@@ -44,14 +45,17 @@ fn claim_in_order<T: Sync, R: Send>(
                     if stop(&result) {
                         stopped.store(true, Ordering::SeqCst);
                     }
-                    *slots[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+                    *slots[i].lock_or_recover() = Some(result);
                 }
             });
         }
     });
     slots
         .into_iter()
-        .map(|s| s.into_inner().unwrap_or_else(|e| e.into_inner()))
+        .map(|s| {
+            s.into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        })
         .collect()
 }
 

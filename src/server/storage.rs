@@ -9,6 +9,7 @@ use super::accounts::require_admin_browser;
 use super::error::{ApiError, ApiResult};
 use super::session::Session;
 use super::AppState;
+use crate::locks::LockOrRecover;
 use crate::repo::storage::{self, Capacity, StorageReport};
 use crate::repo::{DataDir, Role};
 use crate::server::error::blocking;
@@ -39,7 +40,7 @@ pub struct Meter(Mutex<Cached>);
 
 impl Meter {
     fn lock(&self) -> std::sync::MutexGuard<'_, Cached> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.0.lock_or_recover()
     }
 }
 
@@ -113,7 +114,7 @@ impl AppState {
                 }
             }
         }
-        let inputs = self.with_read(|r| r.storage_inputs()).await?;
+        let inputs = self.with_read(crate::repo::Repo::storage_inputs).await?;
         let blobs = self.0.blobs.clone();
         let report = blocking(move || storage::compute(&inputs, blobs.as_ref()))
             .await?

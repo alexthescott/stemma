@@ -15,6 +15,7 @@
 //! becomes part of a path, and a preview reached from two versions is stored once.
 
 use super::creds;
+use crate::locks::LockOrRecover;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -175,7 +176,7 @@ impl Store {
     /// stay if another address still uses them.
     pub fn forget(&self, server: &str, user: &str, url: &str) {
         let path = Self::entry_path(&self.account(server, user), url);
-        let mut forgotten = self.forgotten.lock().unwrap_or_else(|e| e.into_inner());
+        let mut forgotten = self.forgotten.lock_or_recover();
         // A refusal is rare; a long-running page still shouldn't grow this without end.
         if forgotten.len() > 1000 {
             forgotten.clear();
@@ -348,11 +349,7 @@ impl Writer<'_> {
         fs::rename(&self.tmp, &path).ok()?;
         // The node refused this address while the answer was still arriving (a project deleted,
         // access taken away): what arrived before that must not come back as a kept answer.
-        let forgotten = self
-            .store
-            .forgotten
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let forgotten = self.store.forgotten.lock_or_recover();
         let entry = Store::entry_path(&self.account, &self.url);
         if forgotten.get(&entry).is_some_and(|&at| at > self.began) {
             return None;

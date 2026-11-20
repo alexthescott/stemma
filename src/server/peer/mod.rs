@@ -15,6 +15,7 @@ use crate::identity::{
     self, IdentityError, SignedHeaders, HDR_BODY, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS,
     PAIRING_AUDIENCE,
 };
+use crate::locks::LockOrRecover;
 use crate::model::{Hash, Manifest};
 use crate::peer::pairing::pairing_mac;
 use crate::repo::Peer;
@@ -375,7 +376,7 @@ async fn refs(
     Ok(Json(json!({
         "lines": lines.into_iter().map(|(name, head)| json!({
             "name": name,
-            "head": head.map(|h| h.to_hex()),
+            "head": head.map(crate::model::Hash::to_hex),
         })).collect::<Vec<_>>(),
     })))
 }
@@ -471,12 +472,7 @@ struct ObjectQuery {
 
 /// Chunk ids of one snapshot's manifest, cached for the few being pulled right now.
 async fn chunk_set(state: &AppState, snapshot: Hash) -> ApiResult<Arc<HashSet<Hash>>> {
-    let cached = state
-        .0
-        .peer_chunks
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&snapshot);
+    let cached = state.0.peer_chunks.lock_or_recover().get(&snapshot);
     if let Some(set) = cached {
         return Ok(set);
     }
@@ -502,8 +498,7 @@ async fn chunk_set(state: &AppState, snapshot: Hash) -> ApiResult<Arc<HashSet<Ha
     state
         .0
         .peer_chunks
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .lock_or_recover()
         .insert(snapshot, set.clone());
     Ok(set)
 }

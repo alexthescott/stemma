@@ -17,6 +17,7 @@ use crate::client::links::{self, Link};
 use crate::client::progress::Progress;
 use crate::client::reconcile::Choice;
 use crate::client::{down, overview, resume, sync};
+use crate::locks::LockOrRecover;
 use crate::net::error::ClientError;
 use axum::extract::Extension;
 use axum::http::StatusCode;
@@ -149,11 +150,8 @@ impl LocalState {
             "looked at every folder in {:.1}s",
             began.elapsed().as_secs_f32()
         );
-        *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(v.clone());
-        *self
-            .looked_at_config
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = stamp;
+        *self.latest.lock_or_recover() = Some(v.clone());
+        *self.looked_at_config.lock_or_recover() = stamp;
         v
     }
 
@@ -177,11 +175,7 @@ impl LocalState {
 
     /// Is the last look still based on the current links and sign-ins?
     fn look_is_current(&self) -> bool {
-        *self
-            .looked_at_config
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            == self.config_stamp()
+        *self.looked_at_config.lock_or_recover() == self.config_stamp()
     }
 
     /// Runs `work` on its own thread as a job the page can follow, and returns the job's id.
@@ -195,7 +189,7 @@ impl LocalState {
         let progress = Arc::new(Progress::default());
         let id = self.next_job.fetch_add(1, Ordering::Relaxed);
         {
-            let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+            let mut jobs = self.jobs.lock_or_recover();
             let finished: Vec<u64> = jobs
                 .iter()
                 .filter(|(_, j)| !matches!(j.status, JobStatus::Running))
@@ -226,16 +220,11 @@ impl LocalState {
             let took = began.elapsed().as_secs_f32();
             match &status {
                 JobStatus::Failed { error, .. } => {
-                    log_warn!("job", "{named} failed after {took:.1}s: {error}")
+                    log_warn!("job", "{named} failed after {took:.1}s: {error}");
                 }
                 _ => log_info!("job", "{named} finished in {took:.1}s"),
             }
-            if let Some(job) = me
-                .jobs
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get_mut(&id)
-            {
+            if let Some(job) = me.jobs.lock_or_recover().get_mut(&id) {
                 job.status = status;
             }
         });
@@ -335,7 +324,7 @@ impl LocalState {
                 }
                 me.refresh();
                 match result {
-                    Ok(()) => JobStatus::Done { dir: dir.clone() },
+                    Ok(()) => JobStatus::Done { dir },
                     Err(e) => JobStatus::Failed {
                         error: e.to_string(),
                         resume_dir: resumable_dir(cfg, &dir),
@@ -347,7 +336,7 @@ impl LocalState {
 
     /// Every job that is still running, with where it is up to, for a page that did not start it.
     fn running_jobs_json(&self) -> Vec<Value> {
-        let jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        let jobs = self.jobs.lock_or_recover();
         jobs.iter()
             .filter(|(_, j)| matches!(j.status, JobStatus::Running))
             .map(|(id, j)| {
@@ -362,7 +351,7 @@ impl LocalState {
     }
 
     fn job_json(&self, id: u64) -> Option<Value> {
-        let jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        let jobs = self.jobs.lock_or_recover();
         let job = jobs.get(&id)?;
         let (status, dir, error) = match &job.status {
             JobStatus::Running => ("running", None, None),
@@ -392,7 +381,7 @@ impl LocalState {
     ) -> Result<(), ClientError> {
         let current = self.look_is_current();
         crate::client::scope::save(&self.cfg, server, scope)?;
-        let mut latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+        let mut latest = self.latest.lock_or_recover();
         let Some(v) = latest.as_mut().filter(|_| current) else {
             return Ok(());
         };
@@ -401,18 +390,12 @@ impl LocalState {
                 r["scope"] = json!(scope);
             }
         }
-        *self
-            .looked_at_config
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = self.config_stamp();
+        *self.looked_at_config.lock_or_recover() = self.config_stamp();
         Ok(())
     }
 
     fn latest(&self) -> Option<Value> {
-        self.latest
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        self.latest.lock_or_recover().clone()
     }
 }
 
@@ -665,8 +648,7 @@ mod hourly_look_tests {
 /// The project a job was started for, to name it in the log.
 fn jobs_project(st: &LocalState, id: u64) -> String {
     st.jobs
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .lock_or_recover()
         .get(&id)
         .map(|j| j.project.clone())
         .unwrap_or_default()

@@ -31,47 +31,46 @@ pub async fn log_requests(req: Request, next: Next) -> Response {
     let res = next.run(req).await;
     let took = began.elapsed();
     let status = res.status();
-    if let Some(level) = level_for(status, is_api, took) {
-        if crate::logging::enabled(level) {
-            let route = route.as_deref().unwrap_or("(page or asset)");
-            let why = res
-                .extensions()
-                .get::<LoggedError>()
-                .map(|e| format!(": {}", e.0))
-                .unwrap_or_default();
-            crate::logging::write(
-                level,
-                "http",
-                format_args!(
-                    "{method} {route} → {} in {}ms{why}",
-                    status.as_u16(),
-                    took.as_millis()
-                ),
-            );
-        }
+    let level = level_for(status, is_api, took);
+    if crate::logging::enabled(level) {
+        let route = route.as_deref().unwrap_or("(page or asset)");
+        let why = res
+            .extensions()
+            .get::<LoggedError>()
+            .map(|e| format!(": {}", e.0))
+            .unwrap_or_default();
+        crate::logging::write(
+            level,
+            "http",
+            format_args!(
+                "{method} {route} → {} in {}ms{why}",
+                status.as_u16(),
+                took.as_millis()
+            ),
+        );
     }
     res
 }
 
-/// How loudly a finished request is logged, if at all.
-pub fn level_for(status: StatusCode, is_api: bool, took: Duration) -> Option<Level> {
+/// How loudly a finished request is logged (`Debug` for the routine ones).
+pub fn level_for(status: StatusCode, is_api: bool, took: Duration) -> Level {
     if status == StatusCode::SERVICE_UNAVAILABLE {
-        return Some(Level::Warn);
+        return Level::Warn;
     }
     if status.is_server_error() {
-        return Some(Level::Error);
+        return Level::Error;
     }
     // Signed-out pages and the tray's polling: expected, and constant.
     let routine = status == StatusCode::UNAUTHORIZED
         || (status == StatusCode::NOT_FOUND && !is_api)
         || status == StatusCode::NOT_MODIFIED;
     if status.is_client_error() && !routine {
-        return Some(Level::Warn);
+        return Level::Warn;
     }
     if took > SLOW {
-        return Some(Level::Info);
+        return Level::Info;
     }
-    Some(Level::Debug)
+    Level::Debug
 }
 
 #[cfg(test)]
@@ -85,20 +84,17 @@ mod tests {
         let l = |s: u16, api: bool, took: Duration| {
             level_for(StatusCode::from_u16(s).unwrap(), api, took)
         };
-        assert_eq!(l(500, true, QUICK), Some(Level::Error));
-        assert_eq!(l(503, true, QUICK), Some(Level::Warn));
-        assert_eq!(l(409, true, QUICK), Some(Level::Warn));
-        assert_eq!(l(400, true, QUICK), Some(Level::Warn));
-        assert_eq!(l(429, true, QUICK), Some(Level::Warn));
-        assert_eq!(l(404, true, QUICK), Some(Level::Warn));
+        assert_eq!(l(500, true, QUICK), Level::Error);
+        assert_eq!(l(503, true, QUICK), Level::Warn);
+        assert_eq!(l(409, true, QUICK), Level::Warn);
+        assert_eq!(l(400, true, QUICK), Level::Warn);
+        assert_eq!(l(429, true, QUICK), Level::Warn);
+        assert_eq!(l(404, true, QUICK), Level::Warn);
         // Quiet unless STEMMA_LOG=debug.
-        assert_eq!(l(200, true, QUICK), Some(Level::Debug));
-        assert_eq!(l(401, true, QUICK), Some(Level::Debug));
-        assert_eq!(l(404, false, QUICK), Some(Level::Debug));
-        assert_eq!(l(304, false, QUICK), Some(Level::Debug));
-        assert_eq!(
-            l(200, true, SLOW + Duration::from_millis(1)),
-            Some(Level::Info)
-        );
+        assert_eq!(l(200, true, QUICK), Level::Debug);
+        assert_eq!(l(401, true, QUICK), Level::Debug);
+        assert_eq!(l(404, false, QUICK), Level::Debug);
+        assert_eq!(l(304, false, QUICK), Level::Debug);
+        assert_eq!(l(200, true, SLOW + Duration::from_millis(1)), Level::Info);
     }
 }

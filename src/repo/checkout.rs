@@ -50,7 +50,7 @@ pub fn checkout(repo: &Repo, snapshot: &Hash, dest: &Path) -> Result<CheckoutRep
             }
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            fs::create_dir_all(dest).map_err(store_io)?
+            fs::create_dir_all(dest).map_err(store_io)?;
         }
         Err(e) => return Err(store_io(e)),
     }

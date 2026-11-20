@@ -16,6 +16,7 @@ use super::state::AppState;
 use crate::client::now_secs as now;
 use crate::identity::random_hex;
 use crate::identity::signin::{self, Assertion, Request, SIGNIN_TTL_SECS};
+use crate::locks::LockOrRecover;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -89,11 +90,7 @@ pub(super) async fn start(
     let nonce = random_hex(16);
     let t = now();
     {
-        let mut pending = state
-            .0
-            .signins_pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut pending = state.0.signins_pending.lock_or_recover();
         pending.retain(|_, (_, until)| *until > t);
         if pending.len() >= MAX_PENDING {
             return Err(ApiError::too_many(
@@ -199,12 +196,7 @@ pub(super) async fn finish(
         );
         return Err(forbidden("start signing in from this browser again"));
     }
-    let waiting = state
-        .0
-        .signins_pending
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&a.nonce);
+    let waiting = state.0.signins_pending.lock_or_recover().remove(&a.nonce);
     match waiting {
         Some((home, until)) if home == a.home && until > t => {}
         _ => {
@@ -246,7 +238,7 @@ pub(super) async fn finish(
 pub(super) fn sign_out_elsewhere(state: &AppState, user: i64) {
     let st = state.clone();
     tokio::spawn(async move {
-        let peers = match st.with_read(|r| r.list_peers()).await {
+        let peers = match st.with_read(crate::repo::Repo::list_peers).await {
             Ok(p) => p,
             Err(e) => {
                 log_warn!(
@@ -261,7 +253,7 @@ pub(super) fn sign_out_elsewhere(state: &AppState, user: i64) {
                 match r {
                     Ok(()) => log_info!("signin", "told {name} to sign out an account of ours"),
                     Err(e) => {
-                        log_debug!("signin", "could not tell {name} to sign someone out: {e}")
+                        log_debug!("signin", "could not tell {name} to sign someone out: {e}");
                     }
                 }
             }
