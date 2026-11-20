@@ -100,8 +100,9 @@ async function hostView(root) {
                 status.textContent = 'signing you in…';
                 await login(name.value.trim(), pass.value);
                 // A whole new page load: this address now belongs to the node, with none of the old state.
-                // Then the last question: who can reach it.
-                location.assign('/#/sync/reach');
+                // Then the last question: who can reach it. (Assigning only a new hash would not reload.)
+                history.replaceState(null, '', '/#/sync/reach');
+                location.reload();
             }
             catch (e3) {
                 go.disabled = false;

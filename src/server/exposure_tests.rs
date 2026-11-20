@@ -594,6 +594,9 @@ fn reach_env() -> (Env, tempfile::TempDir) {
     let cfg = tempfile::tempdir().unwrap();
     let e = env().with_options(super::ServeOptions {
         user_config: Some(cfg.path().join("config.toml")),
+        // A port nothing on this computer serves: whatever `tailscale serve` does here (a real
+        // node on 8080, say) is not this test's node.
+        passkey_localhost_port: Some(1),
         ..Default::default()
     });
     (e, cfg)

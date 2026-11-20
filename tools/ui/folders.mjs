@@ -54,6 +54,28 @@ export async function folders(ctx) {
     check(await page.eval("[...document.querySelectorAll('.topbar nav a')].some((a) => a.textContent === 'projects') && location.pathname === '/'"), 'on a node, folders sits inside the same app and top bar as projects');
     check(/Night Drive/.test(await page.text('.sync-table')), 'the node\'s own folders page lists the followed project');
     check(await page.eval("(() => { const c = document.querySelector('.live-count'); return !!c && c.hidden === true; })()"), 'the at-a-glance strip hides "syncing now" while nothing moves');
+    // A first upload another process runs (`stemma sync` from the command line): the band says so,
+    // with its progress. The band is placed after it is made, as the sync page does; it used to stop
+    // asking at once and stay empty.
+    t = await page.eval(`(async () => {
+      const real = window.fetch;
+      window.fetch = (u, o) => String(u).includes('/api/local/activity')
+        ? Promise.resolve(new Response(JSON.stringify({ jobs: [], busy: [{ project: 'MP3_Library', folder: '/music/MP3_Library', first: true,
+            by: { what: 'a sync', process: 'stemma sync', started: 1795000000 },
+            transfer: { direction: 'up', files_done: 1200, files_total: 4000, bytes_done: 5e9, bytes_total: 2e10, current: 'a.mp3', speed_bps: 8e6, eta_secs: 1900 } }] }), { headers: { 'content-type': 'application/json' } }))
+        : real(u, o);
+      const src = [...document.querySelectorAll('script[src]')].map((s) => s.src).find((s) => s.includes('/app.js'));
+      const { activityBand } = await import(src.replace(/app\\.js.*$/, 'foldertransfer.js'));
+      const band = activityBand();
+      await new Promise((r) => setTimeout(r, 400));
+      document.body.append(band);
+      await new Promise((r) => setTimeout(r, 1500));
+      window.fetch = real;
+      const text = band.innerText;
+      band.remove();
+      return text;
+    })()`);
+    check(/first upload from the command line/.test(t) && /4000 files/.test(t), `a first upload from the command line shows in "syncing now" with its progress (${t.slice(0, 120)})`);
     check(await page.eval("fetch('/api/instance').then((r) => r.json()).then((i) => i.kind === 'host' && i.local_folders)"), 'opened on the node\'s own computer, the page knows it is the host');
     // This computer's settings live in the nodes section, above the node's pairings.
     await page.go('#/sync/nodes');

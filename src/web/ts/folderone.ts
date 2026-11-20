@@ -3,11 +3,11 @@ import { h, clear, windowBox, fmtDate } from './dom.js';
 import { get, post } from './api.js';
 import { enc } from './util.js';
 import type { Kid } from './dom.js';
-import type { FolderDetail } from './model.js';
-import { AUDIO, IMAGE, act, ago, basename, confirmButton, pickFolder, plural, pushDir, render, tag, wasCutOff } from './folderkit.js';
+import type { FolderDetail, LocalActivity } from './model.js';
+import { AUDIO, IMAGE, act, ago, basename, confirmButton, pickFolder, plural, pushDir, render, sameDir, tag, wasCutOff } from './folderkit.js';
 import type { FileRow, FinishedMarker, Redraw, Side } from './folderkit.js';
 import { markLiveRows } from './folderoverview.js';
-import { activityBand, interruptedWindow, watchJob } from './foldertransfer.js';
+import { activityBand, elsewhereText, interruptedWindow, watchJob } from './foldertransfer.js';
 import { comparePanel } from './foldercompare.js';
 
 const KIND_LETTER: Record<string, string> = { added: 'A', modified: 'M', deleted: 'D', add: 'A', replace: 'M', delete: 'D' };
@@ -168,6 +168,18 @@ export async function folderView(root: HTMLElement, dir: string) {
   if (f.stash) root.append(stashWindow(dir, f, err, redo));
 
   if (f.state === 'never_synced') {
+    // Already on its way somewhere else (a first `stemma sync` from the command line, the tray): say
+    // so and follow it, instead of offering to bring the node's version in the other way.
+    const moving = (a: LocalActivity) => a.busy.find((b) => sameDir(b.folder, dir));
+    const elsewhere = moving(await get<LocalActivity>('/api/local/activity'));
+    if (elsewhere) {
+      band.replaceWith(activityBand((a) => { markLiveRows(a); if (!moving(a)) redo(); }));
+      root.append(windowBox('first sync in progress', [
+        h('p', null, `${elsewhereText(elsewhere)}. this page follows along; nothing here needs doing.`),
+        h('p', { class: 'muted' }, 'once it finishes, this folder and the node are the same version, and changes here are pushed as the next one.')]),
+      folderTools(dir, f, err));
+      return;
+    }
     const pane: FinishedMarker = { mark: () => {} };
     const section = neverSyncedWindow(dir, f, err, redo, pane);
     band.replaceWith(activityBand(markLiveRows, (project, p) => { if (project === f.project) pane.mark(p.finished); }));

@@ -1,5 +1,5 @@
 // Invite page, admin Users page, change-password and change-name dialogs.
-import { h, clear, fmtDate } from './dom.js';
+import { h, clear, fmtDate, whenClosed } from './dom.js';
 import { get, post, del, acceptInvite, accountUrls } from './api.js';
 import { passkeysSupported, registerPasskey, PasskeyCancelled } from './webauthn.js';
 import type { AccountRow, DeviceToken, Invite, Renamed, NodeAddress, PasskeyRow, Reach, SignedIn } from './model.js';
@@ -84,7 +84,7 @@ function showInvite({ user, token, addresses }: Invite) {
     h('p', { class: 'muted' }, 'send this to them privately. it works once and expires in 7 days. they choose their own password.'),
     linkBox(token, addresses || []),
     h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
-  dialog.addEventListener('close', () => dialog.remove());
+  whenClosed(dialog);
   document.body.append(dialog);
   dialog.showModal();
 }
@@ -143,7 +143,7 @@ function addDialog(rerender: () => void) {
     h('div', { class: 'row end' },
       h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
       h('button', { type: 'submit', class: 'button primary' }, 'create invite'))));
-  dialog.addEventListener('close', () => dialog.remove());
+  whenClosed(dialog);
   document.body.append(dialog);
   dialog.showModal();
   name.focus();
@@ -172,7 +172,7 @@ export function passwordDialog() {
     h('div', { class: 'row end' },
       h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
       h('button', { type: 'submit', class: 'button primary' }, 'change password'))));
-  dialog.addEventListener('close', () => dialog.remove());
+  whenClosed(dialog);
   document.body.append(dialog);
   dialog.showModal();
   current.focus();
@@ -203,7 +203,7 @@ export function nameDialog(user: string) {
     h('div', { class: 'row end' },
       h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
       h('button', { type: 'submit', class: 'button primary' }, 'change name'))));
-  dialog.addEventListener('close', () => dialog.remove());
+  whenClosed(dialog);
   document.body.append(dialog);
   dialog.showModal();
   name.select();
@@ -232,7 +232,7 @@ export async function passkeysDialog() {
     h('div', { class: 'row end' },
       passkeysSupported() ? addBtn : null,
       h('button', { class: 'button', onclick: () => dialog.close() }, 'done'))));
-  dialog.addEventListener('close', () => dialog.remove());
+  whenClosed(dialog);
   document.body.append(dialog);
   dialog.showModal();
 
@@ -293,7 +293,7 @@ export async function devicesDialog() {
       h('code', null, `stemma login ${location.origin}`), ' on it. Revoking signs that device out immediately.'),
     body,
     h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
-  dialog.addEventListener('close', () => dialog.remove());
+  whenClosed(dialog);
   document.body.append(dialog);
   dialog.showModal();
 

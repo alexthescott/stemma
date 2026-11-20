@@ -1,7 +1,7 @@
 // Storage and library: what is on this node's drive, how big each project is, how it relates
 // to forks and other nodes. Read-only except the limit (admin), which only decides what new data
 // is accepted; nothing already stored is ever removed from here.
-import { h, clear, windowBox } from './dom.js';
+import { h, clear, windowBox, whenClosed } from './dom.js';
 import { get, post, urls } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
 import { deviceCacheWindow } from './devicecache.js';
@@ -232,7 +232,7 @@ function forkProjectDialog(project, refresh) {
                 err.textContent = errorText(er);
             }
         } }, h('h2', null, `Fork “${project}”`), h('p', { class: 'muted' }, 'A new project that starts from the latest version of main. Nothing is copied: it shares all the data with the original, so it costs no space until you change something.'), h('label', null, 'New project name', name), err, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'fork'))));
-    dialog.addEventListener('close', () => dialog.remove());
+    whenClosed(dialog);
     document.body.append(dialog);
     dialog.showModal();
     name.focus();

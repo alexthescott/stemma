@@ -4,7 +4,7 @@ import { get, post } from './api.js';
 import { instance } from './instance.js';
 import { enc } from './util.js';
 import type { FolderSummary, LocalActivity, LocalOverview } from './model.js';
-import { act, ago, plural, pushDir, render, tag } from './folderkit.js';
+import { act, ago, plural, pushDir, render, sameDir, tag } from './folderkit.js';
 import type { Redraw } from './folderkit.js';
 import { activityBand, interruptedTag, interruptedText, resumeButton } from './foldertransfer.js';
 
@@ -20,6 +20,7 @@ function stateNoteBase(f: FolderSummary) {
     case 'behind': return `${plural(f.behind, 'new version')} on the node`;
     case 'diverged': return `${plural(f.mine, 'file')} changed here · node +${f.behind}`;
     case 'line_gone': return `line "${f.line}" was deleted on the node · files here are untouched`;
+    case 'never_synced': return 'linked, not synced yet: push it as the first version, or bring the node’s in';
     default: return f.detail || '';
   }
 }
@@ -59,6 +60,17 @@ function watchOverview(root: HTMLElement, checkedAt: number, label: HTMLElement,
 
 export async function overviewView(root: HTMLElement) {
   const ov = await get<LocalOverview>('/api/local/overview');
+  if (!ov.remotes.length && ov.folders.length) {
+    // Folders linked here (from the command line, or before signing out) but no node signed in:
+    // still list them, so it is clear what this computer follows and what it needs.
+    const err = h('p', { class: 'error' });
+    root.append(
+      activityBand(markLiveRows),
+      windowBox('no node signed in', h('p', null, 'these folders follow a node this computer is not signed in to. ',
+        h('a', { href: '#/folders/setup' }, 'sign in'), ' to sync them; nothing in them changes meanwhile.')),
+      err, foldersWindow(ov, err, () => render()));
+    return;
+  }
   if (!ov.remotes.length) {
     // Inside the sync page there is nothing to leave for: say how to start instead of navigating away.
     if (root.classList.contains('hub-section')) {
@@ -88,7 +100,7 @@ export async function overviewView(root: HTMLElement) {
     err,
     windowBox('at a glance', h('div', { class: 'sync-summary' },
       chip(count('synced'), 'in sync'), chip(count('pending'), 'changed here'), chip(count('behind'), 'node is ahead'),
-      chip(count('diverged'), 'diverged'), chip(ov.folders.filter((f) => ['folder_missing', 'error', 'offline', 'line_gone'].includes(f.state)).length, 'need a look'),
+      chip(count('diverged'), 'diverged'), chip(count('never_synced'), 'not synced yet'), chip(ov.folders.filter((f) => ['folder_missing', 'error', 'offline', 'line_gone'].includes(f.state)).length, 'need a look'),
       // Live: counted from the same activity reading that marks the rows, and hidden when nothing moves.
       h('span', { class: 'sync-chip live-count', hidden: true }, h('strong', null, '0'), ' syncing now'))),
     foldersWindow(ov, err, refresh),
@@ -116,7 +128,7 @@ function foldersWindow(ov: LocalOverview, err: HTMLElement, refresh: Redraw) {
       return h('a', { class: 'button small', href: `#/folders/folder?dir=${enc(f.dir)}` }, 'open');
     })();
     // The row names its project and state so the live "syncing now" band can mark it while it moves.
-    return h('tr', { class: f.state === 'diverged' ? 'ls-hot' : null, 'data-project': f.project, 'data-state': f.state },
+    return h('tr', { class: f.state === 'diverged' ? 'ls-hot' : null, 'data-project': f.project, 'data-dir': f.dir, 'data-state': f.state },
       h('td', null, h('strong', null, f.project), ' ', h('span', { class: 'sync-state' }, f.line), h('br'), h('span', { class: 'muted ls-path' }, f.dir)),
       h('td', null, f.interrupted ? interruptedTag() : tag(f.state), h('br'), h('span', { class: 'muted' }, f.interrupted ? interruptedText(f.interrupted) : stateNote(f))),
       h('td', { class: 'muted' }, f.stash ? 'stash waiting' : ago(f.last_synced_at)),
@@ -131,17 +143,18 @@ function foldersWindow(ov: LocalOverview, err: HTMLElement, refresh: Redraw) {
 // Shows "syncing" on the folder rows whose project is moving files right now, and the stored state
 // again once it stops. Called on every activity reading, so the list agrees with the band above it.
 export function markLiveRows(a: LocalActivity) {
-  const busy = new Set([...a.jobs.map((j) => j.project), ...a.busy.map((b) => b.project)]);
+  // By folder: two folders can follow one project, and only the one moving is "syncing".
+  const busy = [...a.jobs.map((j) => j.folder), ...a.busy.map((b) => b.folder)];
   for (const c of document.querySelectorAll<HTMLElement>('.live-count')) {
-    c.hidden = busy.size === 0;
+    c.hidden = busy.length === 0;
     const n = c.querySelector('strong');
-    if (n) n.textContent = String(busy.size);
+    if (n) n.textContent = String(busy.length);
   }
-  for (const tr of document.querySelectorAll<HTMLElement>('tr[data-project]')) {
+  for (const tr of document.querySelectorAll<HTMLElement>('tr[data-dir]')) {
     const cell = tr.children[1];
     const stateTag = cell && cell.querySelector<HTMLElement>('.sync-state');
     if (!stateTag) continue;
-    const live = busy.has(tr.dataset.project!);
+    const live = busy.some((d) => sameDir(d, tr.dataset.dir!));
     if (live === (stateTag.dataset.live === '1')) continue;
     const next = live
       ? h('span', { class: 'sync-state ls-syncing', 'data-live': '1' }, 'syncing')

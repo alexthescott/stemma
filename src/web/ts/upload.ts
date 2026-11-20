@@ -1,5 +1,5 @@
 // Upload dialog: drop a folder, files or a .zip, review what changed, save a new version.
-import { h, clear, fmtBytes } from './dom.js';
+import { h, clear, fmtBytes, whenClosed } from './dom.js';
 import { get, post, del, uploadUrls, ApiError } from './api.js';
 import { uploadQueue, uploadZip } from './uploadtransfer.js';
 import { planNames } from './names.js';
@@ -204,10 +204,9 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
       zone, nameBox, note, namesBox, progress, progressText, zipBox, modeBox, failBox, summary, message, error,
       h('div', { class: 'row end' }, cancelBtn, saveBtn)));
 
-  dialog.addEventListener('close', async () => {
+  whenClosed(dialog, async () => {
     aborted = true;
     if (sessionId && !committed) { try { await del(uploadUrls.abort(sessionId)); } catch { /* expired */ } }
-    dialog.remove();
   });
   document.body.append(dialog);
   dialog.showModal();

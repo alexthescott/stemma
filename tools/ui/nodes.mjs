@@ -8,7 +8,7 @@ export async function nodes(ctx) {
   console.log('Nodes');
   await page.go('#/sync/nodes');
   await page.waitFor("document.querySelector('.node-win')", 'nodes page');
-  check(await page.eval("[...document.querySelectorAll('.tabs a')].map((a) => a.textContent).join(',')") === 'folders,projects,nodes', 'the sync page is one page with jump links to folders, projects and nodes');
+  check(await page.eval("[...document.querySelectorAll('.tabs a')].map((a) => a.textContent).join(',')") === 'folders,projects,reach,nodes', 'the sync page is one page with jump links to folders, projects, who can reach this node, and nodes');
   check(await page.eval("['hub-folders', 'hub-projects', 'hub-nodes'].every((id) => !!document.getElementById(id)) && document.getElementById('hub-nodes').open"), 'the folders, projects and nodes sections are all on the page, and the one asked for is open');
   check(/no node is linked yet/.test(await page.text()), 'before linking, the page says so');
   await page.eval(`(() => { const f = document.querySelector('.join-form'); const [u, c] = f.querySelectorAll('input[type=text]'); u.value = ${JSON.stringify(bUrl)}; c.value = ${JSON.stringify(bCode)}; const t = f.querySelectorAll('input[type=text]'); t[2].value = 'laptop'; t[3].value = ${JSON.stringify(aUrl)}; f.requestSubmit(); })()`);

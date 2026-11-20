@@ -53,7 +53,9 @@ export async function playback(ctx) {
     for (let i = 0; i < n; i++) b.setUint8(44 + i, 128);
     const src = URL.createObjectURL(new Blob([b.buffer], { type: 'audio/wav' }));
     p.loadTrack({ key: 'ui-wave', title: 'wave.wav', src });
-    await new Promise((r) => { if (p.audio.readyState >= 1) r(); else p.audio.addEventListener('loadedmetadata', r, { once: true }); });
+    // Never wait without a limit: a load that stalls fails the checks below instead of hanging the run.
+    await Promise.race([new Promise((r) => { if (p.audio.readyState >= 1) r(); else p.audio.addEventListener('loadedmetadata', r, { once: true }); }),
+      new Promise((r) => setTimeout(r, 5000))]);
     const host = document.createElement('div'); host.style.cssText = 'position:fixed;left:0;top:0;width:600px;z-index:99999';
     document.body.append(host);
     const peaks = Array.from({ length: 600 }, (_, i) => 0.2 + 0.8 * Math.abs(Math.sin(i / 7)));

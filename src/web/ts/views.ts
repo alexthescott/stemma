@@ -1,5 +1,5 @@
 // Login and project list views.
-import { h, clear, logoMark, windowBox, ditherBand, fmtDate, nameHash } from './dom.js';
+import { h, clear, logoMark, windowBox, ditherBand, fmtDate, nameHash, whenClosed } from './dom.js';
 import { get, post, login, urls, ApiError } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
 import { openUploadDialog, setUploadContext, collectPicked } from './upload.js';
@@ -166,7 +166,7 @@ function newProjectDialog() {
     h('div', { class: 'row end' },
       h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
       h('button', { type: 'submit', class: 'button primary' }, 'create'))));
-  dialog.addEventListener('close', () => dialog.remove());
+  whenClosed(dialog);
   document.body.append(dialog);
   dialog.showModal();
   input.focus();

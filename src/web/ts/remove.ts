@@ -1,6 +1,6 @@
 // "Remove from this version": a new version without a file or folder, with an optional
 // permanent erase from every earlier version.
-import { h, clear, fmtBytes } from './dom.js';
+import { h, clear, fmtBytes, whenClosed } from './dom.js';
 import { post, urls, ApiError } from './api.js';
 import type { PurgePlan } from './model.js';
 
@@ -84,7 +84,7 @@ export function openRemoveDialog({ project, line, path, isDir, canErase, onDone 
       h('div', { class: 'row end' },
         h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
         submit)));
-  dialog.addEventListener('close', () => dialog.remove());
+  whenClosed(dialog);
   document.body.append(dialog);
   dialog.showModal();
 }

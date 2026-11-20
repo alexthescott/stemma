@@ -1,5 +1,5 @@
 // The "Move to…" dialog: pick a folder of the version for the selected items.
-import { h } from './dom.js';
+import { h, whenClosed } from './dom.js';
 import { baseName, within } from './editmodel.js';
 import { byName } from './deskutil.js';
 import type { Tree } from './editmodel.js';
@@ -27,7 +27,7 @@ export function pickFolder(staged: Tree, paths: string[], onPick: (folder: strin
   h('h2', null, paths.length === 1 ? `Move “${baseName(paths[0])}” to…` : `Move ${paths.length} items to…`),
   list, error,
   h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), ok)));
-  dialog.addEventListener('close', () => dialog.remove());
+  whenClosed(dialog);
   document.body.append(dialog);
   dialog.showModal();
 }

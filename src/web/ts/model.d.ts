@@ -258,7 +258,17 @@ export interface TransferProgress {
 }
 export interface LocalJob { status: string; error?: string; resume_dir?: string | null; progress: TransferProgress }
 export interface ActivityJob { job: string; project: string; folder: string; progress: TransferProgress }
-export interface ActivityBusy { project: string; folder: string }
+/** A transfer another process runs, as it writes it (src/client/progress.rs). */
+export interface LiveTransfer {
+  direction: 'up' | 'down'; files_done: number; files_total: number; bytes_done: number; bytes_total: number;
+  current: string; speed_bps: number; eta_secs: number | null;
+}
+/** A folder some process is syncing: `first` when it has never synced (a first upload or bring-in). */
+export interface ActivityBusy {
+  project: string; folder: string; first?: boolean; transfer?: LiveTransfer | null;
+  /** Who runs it: what it is doing, the program (`stemma sync`, `stemma serve`, …), since when (unix s). */
+  by?: { what: string; process: string; started: number } | null;
+}
 export interface LocalActivity { jobs: ActivityJob[]; busy: ActivityBusy[] }
 export interface CompareFile { path: string; status: 'same' | 'node_only' | 'local_only' | 'differs' }
 export interface FolderBrowse { path: string; parent?: string | null; home: string; dirs: string[] }

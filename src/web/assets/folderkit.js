@@ -19,6 +19,15 @@ const STATE = {
 };
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 export const basename = (p) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
+/** The same folder, however the path is written: slashes either way, a trailing one, a `\\?\` prefix,
+ *  and (for a Windows path, where the filesystem ignores case) upper or lower case. */
+export function sameDir(a, b) {
+    const norm = (p) => {
+        const s = p.replace(/^\\\\\?\\/, '').replace(/\\/g, '/').replace(/\/+$/, '');
+        return /^[a-z]:/i.test(s) ? s.toLowerCase() : s;
+    };
+    return norm(a) === norm(b);
+}
 export const AUDIO = /\.(wav|mp3|flac|m4a|aac|ogg|opus|aif|aiff)$/i;
 export const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 export function ago(ts) {

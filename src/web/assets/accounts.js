@@ -1,5 +1,5 @@
 // Invite page, admin Users page, change-password and change-name dialogs.
-import { h, clear, fmtDate } from './dom.js';
+import { h, clear, fmtDate, whenClosed } from './dom.js';
 import { get, post, del, acceptInvite, accountUrls } from './api.js';
 import { passkeysSupported, registerPasskey, PasskeyCancelled } from './webauthn.js';
 import { avatar } from './avatar.js';
@@ -77,7 +77,7 @@ function linkBox(token, addresses) {
 }
 function showInvite({ user, token, addresses }) {
     const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' }, h('h2', null, `Invite link for ${user}`), h('p', { class: 'muted' }, 'send this to them privately. it works once and expires in 7 days. they choose their own password.'), linkBox(token, addresses || []), h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
-    dialog.addEventListener('close', () => dialog.remove());
+    whenClosed(dialog);
     document.body.append(dialog);
     dialog.showModal();
 }
@@ -132,7 +132,7 @@ function addDialog(rerender) {
                 error.textContent = errorText(err);
             }
         } }, h('h2', null, 'invite someone'), h('label', null, 'Name (no spaces)', name), h('label', null, 'Role', role), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'create invite'))));
-    dialog.addEventListener('close', () => dialog.remove());
+    whenClosed(dialog);
     document.body.append(dialog);
     dialog.showModal();
     name.focus();
@@ -157,7 +157,7 @@ export function passwordDialog() {
                 error.textContent = errorText(err);
             }
         } }, h('h2', null, 'change password'), h('p', { class: 'muted' }, 'your other sessions are signed out.'), h('label', null, 'Current password', current), h('label', null, 'New password (at least 8 characters)', next), h('label', null, 'Repeat new password', again), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'change password'))));
-    dialog.addEventListener('close', () => dialog.remove());
+    whenClosed(dialog);
     document.body.append(dialog);
     dialog.showModal();
     current.focus();
@@ -185,7 +185,7 @@ export function nameDialog(user) {
                 error.textContent = errorText(err);
             }
         } }, h('h2', null, 'change name'), h('p', { class: 'muted' }, 'you sign in with the new name from now on. you stay signed in everywhere, and earlier versions still show the old name as their author.'), h('label', null, 'New name (no spaces)', name), h('label', null, 'Current password', current), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'change name'))));
-    dialog.addEventListener('close', () => dialog.remove());
+    whenClosed(dialog);
     document.body.append(dialog);
     dialog.showModal();
     name.select();
@@ -209,7 +209,7 @@ export async function passkeysDialog() {
     const error = h('p', { class: 'error', role: 'alert' });
     const addBtn = h('button', { class: 'button primary', onclick: () => add() }, 'add a passkey');
     const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' }, h('h2', null, 'passkeys'), h('p', { class: 'muted' }, 'sign in with Touch ID, Face ID, Windows Hello or your phone instead of a password. passkeys are tied to this site’s address.'), body, error, h('div', { class: 'row end' }, passkeysSupported() ? addBtn : null, h('button', { class: 'button', onclick: () => dialog.close() }, 'done'))));
-    dialog.addEventListener('close', () => dialog.remove());
+    whenClosed(dialog);
     document.body.append(dialog);
     dialog.showModal();
     const when = (ts) => (ts ? fmtDate(ts) : 'never');
@@ -280,7 +280,7 @@ export async function passkeysDialog() {
 export async function devicesDialog() {
     const body = h('div', { class: 'stack' });
     const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' }, h('h2', null, 'signed-in devices'), h('p', { class: 'muted' }, 'computers that sync with this server. to add one, run ', h('code', null, `stemma login ${location.origin}`), ' on it. Revoking signs that device out immediately.'), body, h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
-    dialog.addEventListener('close', () => dialog.remove());
+    whenClosed(dialog);
     document.body.append(dialog);
     dialog.showModal();
     const when = (ts) => (ts ? fmtDate(ts) : 'never');

@@ -1,7 +1,7 @@
 // "Push": send lines of your own to a node that has allowed pushes for the project. They arrive
 // there as copies named line@you; nothing of theirs moves, and the people there merge. A preview
 // comes first and sends nothing.
-import { h } from './dom.js';
+import { h, whenClosed } from './dom.js';
 import { get } from './api.js';
 import { runJob, getNodes, nodeUrls, plural, fmtSize as fmtBytes } from './jobs.js';
 import { enc, errorText } from './util.js';
@@ -23,7 +23,7 @@ async function pushTargets(project) {
 export function openPushDialog({ project, peer = null, lines = null, onDone }) {
     const body = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'looking for nodes that accept pushes…'));
     const dialog = h('dialog', { class: 'push-dialog' }, h('h2', null, `Push “${project}”`), body);
-    dialog.addEventListener('close', () => dialog.remove());
+    whenClosed(dialog);
     document.body.append(dialog);
     dialog.showModal();
     const close = h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'close');

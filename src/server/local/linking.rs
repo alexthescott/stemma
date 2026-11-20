@@ -151,19 +151,100 @@ pub(super) async fn get_activity(
 ) -> Result<Json<Value>, ApiError> {
     let jobs = st.running_jobs_json();
     let v = blocking(move || {
-        let all = links::load(st.cfg())?;
-        let busy: Vec<Value> = all
-            .links
-            .iter()
-            .filter(|l| {
-                crate::client::lock::is_busy(st.cfg(), &crate::client::links::link_id(&l.dir))
-            })
-            .map(|l| json!({ "folder": l.dir, "project": l.project }))
-            .collect();
+        let busy = busy_json(st.cfg(), crate::platform::now_secs() * 1000)?;
         Ok(json!({ "jobs": jobs, "busy": busy }))
     })
     .await?;
     Ok(Json(v))
+}
+
+/// The linked folders some process is syncing now, each with how far it has got (written by
+/// whichever process runs it, as the tray reads it) and who that is, so the page can say "first
+/// upload from the command line" instead of offering the opposite.
+fn busy_json(cfg: &std::path::Path, now_ms: u64) -> crate::client::error::ClientResult<Vec<Value>> {
+    use crate::client::{links::link_id, lock, progress};
+    Ok(links::load(cfg)?
+        .links
+        .iter()
+        .filter_map(|l| {
+            let id = link_id(&l.dir);
+            if !lock::is_busy(cfg, &id) {
+                return None;
+            }
+            let transfer = progress::read_live(&progress::mirror_path(cfg, &id), now_ms);
+            let by = lock::holder(cfg, &id).map(|(what, process, started)| {
+                json!({ "what": what, "process": process, "started": started })
+            });
+            Some(json!({
+                "folder": l.dir,
+                "project": l.project,
+                "first": l.last_synced.is_none(),
+                "transfer": transfer,
+                "by": by,
+            }))
+        })
+        .collect())
+}
+
+#[cfg(test)]
+mod busy_tests {
+    use super::*;
+    use crate::client::{links, lock, progress};
+
+    /// The case behind "the page has no notion MP3_Library is being brought in": a first
+    /// `stemma sync` from the command line, seen from the page.
+    #[test]
+    fn a_first_upload_from_another_process_is_reported_with_its_progress() {
+        let cfg = tempfile::tempdir().unwrap();
+        let dir = cfg.path().join("MP3_Library");
+        std::fs::create_dir_all(&dir).unwrap();
+        let link = links::Link {
+            dir: dir.to_string_lossy().into_owned(),
+            server: "https://node.example.com".into(),
+            project: "MP3_Library".into(),
+            line: "main".into(),
+            last_synced: None,
+            last_synced_at: None,
+        };
+        links::save(
+            cfg.path(),
+            &links::Links {
+                links: vec![link.clone()],
+            },
+        )
+        .unwrap();
+        assert!(
+            busy_json(cfg.path(), 0).unwrap().is_empty(),
+            "nothing moves yet"
+        );
+
+        let id = links::link_id(&link.dir);
+        let _held = lock::lock_link(cfg.path(), &id, "a sync").unwrap();
+        let now_ms = crate::platform::now_secs() * 1000;
+        let snap = progress::Snapshot {
+            direction: "up".into(),
+            files_done: 120,
+            files_total: 4000,
+            bytes_done: 1 << 30,
+            bytes_total: 20 << 30,
+            current: "Artist/Album/01.mp3".into(),
+            speed_bps: 8 << 20,
+            eta_secs: Some(2400),
+            updated_at_ms: now_ms,
+        };
+        let path = progress::mirror_path(cfg.path(), &id);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, serde_json::to_vec(&snap).unwrap()).unwrap();
+
+        let busy = busy_json(cfg.path(), now_ms).unwrap();
+        assert_eq!(busy.len(), 1);
+        let b = &busy[0];
+        assert_eq!(b["project"], "MP3_Library");
+        assert_eq!(b["first"], true);
+        assert_eq!(b["transfer"]["direction"], "up");
+        assert_eq!(b["transfer"]["files_done"], 120);
+        assert_eq!(b["by"]["what"], "a sync");
+    }
 }
 
 pub(super) async fn get_job(

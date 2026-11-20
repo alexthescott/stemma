@@ -1,5 +1,5 @@
 // Project page: file browser / viewer for one version, line picker, history, forks.
-import { h, clear, fmtBytes, fmtDate, shortId, windowBox } from './dom.js';
+import { h, clear, fmtBytes, fmtDate, shortId, windowBox, whenClosed } from './dom.js';
 import { get, post, del, sendFile, urls, deleteProjectUrl, ApiError } from './api.js';
 import { renderViewer } from './viewer.js';
 import { openUploadDialog, setUploadContext, collectDropped } from './upload.js';
@@ -470,7 +470,7 @@ function archiveDialog(name) {
                 confirmBtn.disabled = false;
             }
         } }, h('h2', null, `Archive \u201C${name}\u201D?`), h('p', null, 'it disappears from the project list and becomes read-only (no uploads or syncing) for everyone. all of its history and files are kept on this node.'), h('p', { class: 'muted' }, 'folders on your computers that are linked to it are not touched. you can restore it from \u201CArchived\u201D on the project list at any time.'), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), confirmBtn)));
-    dialog.addEventListener('close', () => dialog.remove());
+    whenClosed(dialog);
     document.body.append(dialog);
     dialog.showModal();
 }
@@ -496,7 +496,7 @@ export function deleteDialog(name, detail, onDone = () => { location.hash = '#/'
                 confirmBtn.disabled = input.value !== name;
             }
         } }, h('h2', null, `Delete \u201C${name}\u201D permanently?`), h('p', null, 'this removes the project and its whole version history from this node, for everyone, and frees the files only it used. it can\u2019t be undone.'), h('p', { class: 'muted' }, 'want to keep the history? use \u201CArchive\u201D instead. projects forked from this one keep working and keep their own copy of the history. folders on your computers that were synced to it are not touched.'), detail?.forked_from && h('p', { class: 'muted' }, 'the project it was forked from is not affected.'), h('label', null, `Type \u201C${name}\u201D to confirm`, input), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), confirmBtn)));
-    dialog.addEventListener('close', () => dialog.remove());
+    whenClosed(dialog);
     document.body.append(dialog);
     dialog.showModal();
     input.focus();
@@ -528,7 +528,7 @@ function forkDialog(project, snapshotId, currentLine, canEdit) {
                 error.textContent = err instanceof ApiError ? err.message : 'something went wrong';
             }
         } }, h('h2', null, `Fork from ${shortId(snapshotId)}`), h('p', { class: 'muted' }, 'nothing is copied: the fork shares all data with the original.'), mode('project', 'New project', 'Carry on in a new direction with its own history.', true), canEdit && mode('line', 'New line in this project', 'A named branch next to the others (advanced).', false), h('label', null, 'Name', nameInput), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'fork'))));
-    dialog.addEventListener('close', () => dialog.remove());
+    whenClosed(dialog);
     document.body.append(dialog);
     dialog.showModal();
     nameInput.focus();

@@ -35,10 +35,13 @@ export async function firstrun(ctx) {
     check(!existsSync(join(drive, 'stemma')), 'the computer\'s own disk is not used until the person says yes');
     await page.eval("document.getElementById('s-internal').click(); document.querySelector('.ls-form').requestSubmit()");
     await page.waitFor("location.pathname === '/' && document.querySelector('.topbar .logout-btn')", 'the new node, signed in', 60000);
+    // Setting up ends on the last question: who can reach the new node.
+    await page.waitFor("document.querySelector('#hub-reach .reach-win')", 'who can reach the new node', 30000);
+    check(await page.eval("location.hash") === '#/sync/reach' && /only this computer/.test(await page.text('#hub-reach')), 'setting up a node ends by asking who can reach it');
     check(existsSync(join(drive, 'stemma', 'config.toml')), 'the store was created in a folder called stemma on the chosen drive');
     check(/sam/.test(await page.text('.topbar')), 'the page lands signed in as the admin who was just created');
     check((await (await fetch(`http://127.0.0.1:${SETUP_PORT}/api/instance`, { headers: { host: `localhost:${SETUP_PORT}` } })).json()).kind === 'host', 'the same address now serves the node');
-    check(readFileSync(join(home, 'config', 'stemma', 'config.toml'), 'utf8').includes('music-drive'), 'the new store is remembered for the next start');
+    check(readFileSync(join(clientDir, 'config.toml'), 'utf8').includes('music-drive'), 'the new store is remembered for the next start');
     await page.send('Page.navigate', { url: `${aUrl}/#/` });
     await page.waitFor("document.querySelector('.topbar')", 'the first node again');
   }
