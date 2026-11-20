@@ -350,88 +350,106 @@ fn process(shared: &Shared, job: &Job) {
     }
 
     match job.class {
-        Class::Cover if !shared.allows("cover") => {}
-        Class::Cover => {
-            let result = match shared.tools.ffmpeg.as_deref() {
-                None => Err("ffmpeg is not installed".into()),
-                Some(bin) => {
-                    let stem = shared.tmp.join(format!("{stem}-cover"));
-                    thumbs::thumbnail_ffmpeg(bin, &input, &stem, COVER_SIZE).and_then(|ext| {
-                        let produced = stem.with_extension(ext);
-                        publish(shared, &job.content, "cover", &produced, ext).inspect_err(|_| {
-                            let _ = fs::remove_file(&produced);
-                        })
-                    })
-                }
-            };
-            record(shared, &job.content, "cover", result);
-        }
-        Class::Image => {
-            for (kind, size) in thumbs::SIZES {
-                if !shared.allows(kind) {
-                    continue;
-                }
-                let result = make_thumb(
-                    shared,
-                    job,
-                    &input,
-                    &shared.tmp.join(format!("{stem}-{kind}")),
-                    size,
-                )
-                .and_then(|(produced, ext)| publish(shared, &job.content, kind, &produced, ext));
-                record(shared, &job.content, kind, result);
-            }
-        }
-        Class::Audio => {
-            // Metadata is independent of the waveform: either can fail without the other.
-            if let Some(probe) = shared
-                .tools
-                .ffprobe
-                .as_deref()
-                .filter(|_| shared.allows("meta"))
-            {
-                let meta = audio::probe_json(probe, &input).and_then(|json| {
-                    let produced = shared.tmp.join(format!("{stem}-meta.json"));
-                    fs::write(&produced, json)?;
-                    publish(shared, &job.content, "meta", &produced, "json")
-                });
-                record(shared, &job.content, "meta", meta);
-            }
-            let Some(bin) = shared.tools.ffmpeg.clone() else {
-                for kind in kinds_for(job.class, &job.ext)
-                    .into_iter()
-                    .filter(|k| shared.allows(k))
-                {
-                    record(
-                        shared,
-                        &job.content,
-                        kind,
-                        Err("ffmpeg is not installed".into()),
-                    );
-                }
-                let _ = fs::remove_file(&input);
-                return;
-            };
-            if shared.allows("waveform") {
-                let wave = audio::waveform_json(&bin, &input).and_then(|json| {
-                    let produced = shared.tmp.join(format!("{stem}-wave.json"));
-                    fs::write(&produced, json)?;
-                    publish(shared, &job.content, "waveform", &produced, "json")
-                });
-                record(shared, &job.content, "waveform", wave);
-            }
-            if !audio::browser_friendly(&job.ext) && shared.allows("audio") {
-                let produced = shared.tmp.join(format!("{stem}-proxy.m4a"));
-                let proxy = audio::make_proxy(&bin, &input, &produced)
-                    .and_then(|()| publish(shared, &job.content, "audio", &produced, "m4a"));
-                if proxy.is_err() {
-                    let _ = fs::remove_file(&produced);
-                }
-                record(shared, &job.content, "audio", proxy);
-            }
-        }
+        Class::Cover => build_cover(shared, job, &input, &stem),
+        Class::Image => build_thumbs(shared, job, &input, &stem),
+        Class::Audio => build_audio(shared, job, &input, &stem),
     }
     let _ = fs::remove_file(&input);
+}
+
+/// The embedded cover art of an audio file, as an image.
+fn build_cover(shared: &Shared, job: &Job, input: &Path, stem: &str) {
+    if !shared.allows("cover") {
+        return;
+    }
+    let result = match shared.tools.ffmpeg.as_deref() {
+        None => Err("ffmpeg is not installed".into()),
+        Some(bin) => {
+            let stem = shared.tmp.join(format!("{stem}-cover"));
+            thumbs::thumbnail_ffmpeg(bin, input, &stem, COVER_SIZE).and_then(|ext| {
+                let produced = stem.with_extension(ext);
+                publish(shared, &job.content, "cover", &produced, ext).inspect_err(|_| {
+                    let _ = fs::remove_file(&produced);
+                })
+            })
+        }
+    };
+    record(shared, &job.content, "cover", result);
+}
+
+/// Every thumbnail size that is switched on.
+fn build_thumbs(shared: &Shared, job: &Job, input: &Path, stem: &str) {
+    for (kind, size) in thumbs::SIZES {
+        if !shared.allows(kind) {
+            continue;
+        }
+        let result = make_thumb(
+            shared,
+            job,
+            input,
+            &shared.tmp.join(format!("{stem}-{kind}")),
+            size,
+        )
+        .and_then(|(produced, ext)| publish(shared, &job.content, kind, &produced, ext));
+        record(shared, &job.content, kind, result);
+    }
+}
+
+/// Metadata, waveform and (for formats browsers can't play) a playable copy. Metadata is
+/// independent of the others: either can fail without the other.
+fn build_audio(shared: &Shared, job: &Job, input: &Path, stem: &str) {
+    if let Some(probe) = shared
+        .tools
+        .ffprobe
+        .as_deref()
+        .filter(|_| shared.allows("meta"))
+    {
+        let meta = audio::probe_json(probe, input)
+            .and_then(|json| publish_json(shared, job, "meta", &format!("{stem}-meta.json"), json));
+        record(shared, &job.content, "meta", meta);
+    }
+    let Some(bin) = shared.tools.ffmpeg.as_deref() else {
+        for kind in kinds_for(job.class, &job.ext)
+            .into_iter()
+            .filter(|k| shared.allows(k))
+        {
+            record(
+                shared,
+                &job.content,
+                kind,
+                Err("ffmpeg is not installed".into()),
+            );
+        }
+        return;
+    };
+    if shared.allows("waveform") {
+        let wave = audio::waveform_json(bin, input).and_then(|json| {
+            publish_json(shared, job, "waveform", &format!("{stem}-wave.json"), json)
+        });
+        record(shared, &job.content, "waveform", wave);
+    }
+    if !audio::browser_friendly(&job.ext) && shared.allows("audio") {
+        let produced = shared.tmp.join(format!("{stem}-proxy.m4a"));
+        let proxy = audio::make_proxy(bin, input, &produced)
+            .and_then(|()| publish(shared, &job.content, "audio", &produced, "m4a"));
+        if proxy.is_err() {
+            let _ = fs::remove_file(&produced);
+        }
+        record(shared, &job.content, "audio", proxy);
+    }
+}
+
+/// Writes `json` to `tmp_name` in the temp folder and publishes it as `kind`.
+fn publish_json(
+    shared: &Shared,
+    job: &Job,
+    kind: &str,
+    tmp_name: &str,
+    json: String,
+) -> Result<String, Failure> {
+    let produced = shared.tmp.join(tmp_name);
+    fs::write(&produced, json)?;
+    publish(shared, &job.content, kind, &produced, "json")
 }
 
 /// Returns the produced file and its extension.

@@ -65,8 +65,6 @@ fn unpack_zip(
     if archive.len() > MAX_FILES_PER_UPLOAD {
         return Err("zip contains too many entries".into());
     }
-    let compressed = file_len;
-
     let mut out = Unpacked {
         files: Vec::new(),
         problems: Vec::new(),
@@ -74,6 +72,51 @@ fn unpack_zip(
         skipped: 0,
         stripped_root: None,
     };
+    let (items, declared_total) = list_entries(&mut archive, file_len, &mut out)?;
+
+    // The archive is charged for what it unpacks to, before a byte of it is hashed or written:
+    // its own length (reserved on arrival) says little about a compressed archive.
+    reserve(declared_total).map_err(UnpackError::NoRoom)?;
+
+    let root = common_root(&items, rules);
+    for (i, name) in items {
+        let rel = match &root {
+            Some(r) => name
+                .strip_prefix(&format!("{r}/"))
+                .map_or(name.as_str(), |s| s),
+            None => name.as_str(),
+        };
+        match classify(rules, rel) {
+            Verdict::Ignored => out.skipped += 1,
+            Verdict::Bad(msg) => out.problems.push(msg),
+            Verdict::Keep(p) => {
+                let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+                // Never read past what the entry declared, whatever its stream claims.
+                let limit = entry.size();
+                let rec = ingest_reader(blobs, &mut (&mut entry).take(limit)).map_err(store_err)?;
+                out.files.push((
+                    p,
+                    Staged {
+                        size: rec.size,
+                        file_hash: rec.file_hash,
+                        chunks: rec.chunks,
+                    },
+                ));
+            }
+        }
+    }
+    out.stripped_root = root;
+    Ok(out)
+}
+
+/// The files in the archive as `(index, path)`, and the total size they declare. Entries that
+/// can't be stored are noted in `out` and left out; an archive that would unpack to far more
+/// than its `compressed` size is refused before anything is read.
+fn list_entries<R: std::io::Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    compressed: u64,
+    out: &mut Unpacked,
+) -> Result<(Vec<(usize, String)>, u64), UnpackError> {
     let mut items: Vec<(usize, String)> = Vec::new();
     let mut declared_total = 0u64;
     for i in 0..archive.len() {
@@ -119,12 +162,12 @@ fn unpack_zip(
                 .push(format!("{raw:?}: name is not valid UTF-8")),
         }
     }
+    Ok((items, declared_total))
+}
 
-    // The archive is charged for what it unpacks to, before a byte of it is hashed or written:
-    // its own length (reserved on arrival) says little about a compressed archive.
-    reserve(declared_total).map_err(UnpackError::NoRoom)?;
-
-    // Like `stemma snapshot <folder>`, the folder a zip was made from is not part of the paths.
+/// The one folder every kept entry is inside, if there is one: like `stemma snapshot <folder>`,
+/// the folder a zip was made from is not part of the paths.
+fn common_root(items: &[(usize, String)], rules: &IgnoreRules) -> Option<String> {
     let is_junk =
         |name: &str| name.split('/').any(|c| c == "__MACOSX") || rules.is_path_ignored(name);
     let roots: std::collections::BTreeSet<&str> = items
@@ -137,36 +180,7 @@ fn unpack_zip(
             .iter()
             .filter(|(_, n)| !is_junk(n))
             .all(|(_, n)| n.contains('/'));
-    let root = strip.then(|| roots.iter().next().unwrap().to_string());
-
-    for (i, name) in items {
-        let rel = match &root {
-            Some(r) => name
-                .strip_prefix(&format!("{r}/"))
-                .map_or(name.as_str(), |s| s),
-            None => name.as_str(),
-        };
-        match classify(rules, rel) {
-            Verdict::Ignored => out.skipped += 1,
-            Verdict::Bad(msg) => out.problems.push(msg),
-            Verdict::Keep(p) => {
-                let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
-                // Never read past what the entry declared, whatever its stream claims.
-                let limit = entry.size();
-                let rec = ingest_reader(blobs, &mut (&mut entry).take(limit)).map_err(store_err)?;
-                out.files.push((
-                    p,
-                    Staged {
-                        size: rec.size,
-                        file_hash: rec.file_hash,
-                        chunks: rec.chunks,
-                    },
-                ));
-            }
-        }
-    }
-    out.stripped_root = root;
-    Ok(out)
+    strip.then(|| roots.iter().next().unwrap().to_string())
 }
 
 pub async fn zip(
