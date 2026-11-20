@@ -165,6 +165,7 @@ export async function localsync(ctx) {
     await page.click('.hub-safe button', 'review the plan');
     await page.waitFor("document.querySelector('.hub-plan-slot .win')", 'the plan');
     check(/push \d+ files? of Field Recordings/.test(await page.text('.hub-plan-slot')), 'the plan says what each move would do');
+    await page.shot('sync-safe-moves.png', { full: false });
     await page.click('.hub-plan-slot button', 'cancel, change nothing');
     check(await page.eval("document.querySelector('.hub-plan-slot').children.length === 0"), 'cancelling the plan closes it');
 
