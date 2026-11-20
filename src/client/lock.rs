@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 /// Only one sync of a folder at a time (a manual run while `watch` is going, say).
 /// Held by a sync of one linked folder: the sync lock, and a busy mark that other processes (the
 /// tray, `watch`, the web page) can check. Both are released when this is dropped.
-pub(super) struct LinkLock {
+pub(crate) struct LinkLock {
     _link: File,
     _busy: File,
 }
@@ -30,7 +30,7 @@ const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Takes the folder's sync lock for `what` ("a sync", "bringing in the node's version", ...),
 /// waiting up to [`LOCK_WAIT`] for another holder to finish.
-pub(super) fn lock_link(cfg: &Path, id: &str, what: &str) -> ClientResult<LinkLock> {
+pub(crate) fn lock_link(cfg: &Path, id: &str, what: &str) -> ClientResult<LinkLock> {
     lock_link_waiting(cfg, id, what, LOCK_WAIT)
 }
 
@@ -129,6 +129,13 @@ impl Holder {
             started: f.next()?.parse().ok()?,
         })
     }
+}
+
+/// Who holds a folder's sync: what it is doing, which program (`stemma sync`, `stemma serve`, the
+/// tray) and since when (unix seconds). Read from the note the holder left; `None` when there is none.
+pub fn holder(cfg: &Path, id: &str) -> Option<(String, String, u64)> {
+    let h = Holder::parse(&fs::read_to_string(holder_path(cfg, id)).ok()?)?;
+    Some((h.what, h.process, h.started))
 }
 
 /// "bringing in the node's version, started 19:44:58 by `stemma serve`, process 57784", or a

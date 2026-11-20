@@ -14,7 +14,8 @@ import { thisComputerWindows } from './foldersetup.js';
 import { nodesView } from './nodes.js';
 import { reachWindow } from './reach.js';
 import { instance, localFolders } from './instance.js';
-import type { LocalOverview, FolderSummary, Role } from './model.js';
+import type { LocalActivity, LocalOverview, FolderSummary, Role } from './model.js';
+import { sameDir } from './folderkit.js';
 import { enc } from './util.js';
 
 export type HubTab = 'overview' | 'folders' | 'nodes' | 'reach';
@@ -36,6 +37,8 @@ function waiting(f: FolderSummary): { text: string; href: string; label: string;
     case 'pending':
     case 'synced':
       return f.merged_into ? { text: `line “${f.line}” was merged into ${f.merged_into}`, href: folder, label: `follow ${f.merged_into}…`, primary: false } : null;
+    case 'never_synced':
+      return { text: 'linked, not synced yet: push it as the first version, or bring the node’s in', href: folder, label: 'open', primary: false };
     default: return null;
   }
 }
@@ -94,8 +97,10 @@ export async function syncHubView(root: HTMLElement, tab: HubTab, me: { role: Ro
   if (hosting) jobs.push(reachWindow().then((w) => reach.append(w), (e) => reach.append(h('p', { class: 'error' }, String(e)))));
   if (mine) {
     jobs.push(foldersView(folders, '', {}, again));
-    jobs.push(get<LocalOverview>('/api/local/overview').then((ov) => {
-      const w = needsYou(ov.folders || []);
+    jobs.push(Promise.all([get<LocalOverview>('/api/local/overview'), get<LocalActivity>('/api/local/activity').catch(() => null)]).then(([ov, act]) => {
+      // A folder some process is syncing right now needs nothing from the person.
+      const moving = (f: FolderSummary) => !!act?.busy.some((b) => sameDir(b.folder, f.dir));
+      const w = needsYou((ov.folders || []).filter((f) => !moving(f)));
       if (w) needs.append(w);
     }, () => {}));
   }

@@ -14,6 +14,7 @@ import { thisComputerWindows } from './foldersetup.js';
 import { nodesView } from './nodes.js';
 import { reachWindow } from './reach.js';
 import { instance, localFolders } from './instance.js';
+import { sameDir } from './folderkit.js';
 import { enc } from './util.js';
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const base = (p) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
@@ -31,6 +32,8 @@ function waiting(f) {
         case 'pending':
         case 'synced':
             return f.merged_into ? { text: `line “${f.line}” was merged into ${f.merged_into}`, href: folder, label: `follow ${f.merged_into}…`, primary: false } : null;
+        case 'never_synced':
+            return { text: 'linked, not synced yet: push it as the first version, or bring the node’s in', href: folder, label: 'open', primary: false };
         default: return null;
     }
 }
@@ -77,8 +80,10 @@ export async function syncHubView(root, tab, me, again) {
         jobs.push(reachWindow().then((w) => reach.append(w), (e) => reach.append(h('p', { class: 'error' }, String(e)))));
     if (mine) {
         jobs.push(foldersView(folders, '', {}, again));
-        jobs.push(get('/api/local/overview').then((ov) => {
-            const w = needsYou(ov.folders || []);
+        jobs.push(Promise.all([get('/api/local/overview'), get('/api/local/activity').catch(() => null)]).then(([ov, act]) => {
+            // A folder some process is syncing right now needs nothing from the person.
+            const moving = (f) => !!act?.busy.some((b) => sameDir(b.folder, f.dir));
+            const w = needsYou((ov.folders || []).filter((f) => !moving(f)));
             if (w)
                 needs.append(w);
         }, () => { }));

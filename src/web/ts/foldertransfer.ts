@@ -2,7 +2,7 @@
 import { h, clear, windowBox, fmtBytes, fmtDuration } from './dom.js';
 import { get, post } from './api.js';
 import { poll } from './util.js';
-import type { Interrupted, LocalActivity, LocalJob, TransferProgress } from './model.js';
+import type { ActivityBusy, Interrupted, LocalActivity, LocalJob, TransferProgress } from './model.js';
 import { act, plural } from './folderkit.js';
 import type { Redraw } from './folderkit.js';
 
@@ -82,6 +82,24 @@ export async function watchJob(id: string, note: HTMLElement, onTick: (progress:
   return finished!;
 }
 
+/** Where a transfer this page did not start comes from, said plainly. */
+function whereFrom(process: string | undefined) {
+  if (!process) return 'in the background, or in another window';
+  if (/\b(sync|link|reconcile)\b/.test(process)) return 'from the command line';
+  if (/\btray\b/.test(process)) return 'from the status icon';
+  if (/\bwatch\b/.test(process)) return 'by the background watch';
+  if (/\bserve\b/.test(process)) return 'from another window';
+  return `by ${process}`;
+}
+
+/** "first upload from the command line, since 22:00", for a folder another process is syncing. */
+export function elsewhereText(b: ActivityBusy) {
+  const t = b.transfer;
+  const what = !t ? 'syncing' : t.direction === 'up' ? (b.first ? 'first upload' : 'uploading') : (b.first ? 'first bring-in' : 'bringing in');
+  const since = b.by ? `, since ${new Date(b.by.started * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '';
+  return `${what} ${whereFrom(b.by?.process)}${since}`;
+}
+
 // "Syncing now": every transfer this server is running, with its progress, and every folder a sync
 // is moving files for in another process (the background watch, the CLI). It polls, so a second
 // window on the same server sees what the first one started. `onProgress(project, progress)` is
@@ -105,20 +123,32 @@ export function activityBand(onActivity: (activity: LocalActivity) => void = () 
     }
     for (const b of a.busy) {
       if (named.has(b.project)) continue;
+      const t = b.transfer;
+      if (t) onProgress(b.project, { ...t, bytes_resumed: 0, finished: [] });
       rows.push(h('div', { class: 'ls-activity-row' },
         h('strong', null, b.project), h('span', { class: 'muted ls-path' }, b.folder),
-        h('span', { class: 'muted' }, 'syncing in the background, or in another window')));
+        h('span', { class: 'muted' }, elsewhereText(b)),
+        t ? transferView({ ...t, bytes_resumed: 0, finished: [] }, t.speed_bps) : null));
     }
     box.replaceChildren(...(rows.length ? [windowBox('syncing now', rows)] : []));
     onActivity(a);
     return rows.length;
   };
   let busy = false;
+  // The band is made before the page puts it in place, so "not on the page" only means "gone" once
+  // it has been there; stopping at the first look left the band empty for good.
+  let shown = false;
+  let looks = 0;
+  const gone = () => {
+    if (box.isConnected) shown = true;
+    // Never placed after a few seconds of asking: the page that made it was dropped.
+    return shown ? !box.isConnected : ++looks > 50;
+  };
   void poll(async () => {
-    if (!box.isConnected) return; // the page has moved on
+    if (!box.isConnected) return; // not placed yet, or the page has moved on
     try {
       busy = draw(await get<LocalActivity>('/api/local/activity')) > 0;
     } catch { /* the server is busy or away; try again shortly */ }
-  }, () => !box.isConnected, { every: (i) => (i === 0 ? 0 : busy ? 1000 : 4000) });
+  }, gone, { every: (i) => (i === 0 ? 0 : !shown ? 100 : busy ? 1000 : 4000) });
   return box;
 }
