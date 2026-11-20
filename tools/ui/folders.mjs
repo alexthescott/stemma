@@ -77,11 +77,40 @@ export async function folders(ctx) {
     })()`);
     check(/first upload from the command line/.test(t) && /4000 files/.test(t), `a first upload from the command line shows in "syncing now" with its progress (${t.slice(0, 120)})`);
     check(await page.eval("fetch('/api/instance').then((r) => r.json()).then((i) => i.kind === 'host' && i.local_folders)"), 'opened on the node\'s own computer, the page knows it is the host');
-    // This computer's settings live in the nodes section, above the node's pairings.
-    await page.go('#/sync/nodes');
-    await page.waitFor("document.querySelector('#hub-nodes[open] .hub-this-computer .ls-card')", 'this computer in the nodes section', 30000);
-    t = await page.text('#hub-nodes');
-    check(/nodes this computer uses/.test(t) && /files only/.test(t) && !/the whole node/.test(t), 'the sync page\'s nodes section holds this computer\'s settings');
+    // What this computer is for is its own section, said first, with its folders' settings below.
+    await page.go('#/sync/computer');
+    await page.waitFor("document.querySelector('#hub-computer .hub-this-computer .ls-card')", 'the this computer section', 30000);
+    t = await page.text('#hub-computer');
+    check(/this computer is/.test(t) && /hosting a node/.test(t), 'the this computer section says first what the computer is for');
+    check(/nodes this computer uses/.test(t) && /files only/.test(t) && !/the whole node/.test(t), 'the this computer section holds the folders\' settings, not the node pairings');
+    check(!/hosting a node/.test(await page.text('#hub-nodes')), 'the nodes section is only about other nodes');
+
+    // Accounts: who this computer is signed in as, and which projects it lists, chosen in one click.
+    await page.go('#/sync/accounts');
+    await page.settled();
+    await page.waitFor("document.querySelector('#hub-accounts .accounts-win input[value=node]')", 'the accounts section', 30000);
+    t = await page.text('#hub-accounts');
+    check(/signed in as admin/.test(t) && /projects i bring in/.test(t) && /everything shared with me/.test(t), 'the accounts section names the sign-in and offers which projects to list');
+    await page.eval("document.getElementById('hub-computer').scrollIntoView({ block: 'start' })");    await page.shot('sync-settings.png', { full: false });
+    // Every request the click makes is noted, so a failure says how far it got.
+    await page.eval(`(() => { const real = window.fetch; window.__scopeLog = []; window.__scopeReal = real;
+      window.fetch = (u, o) => { const what = (o?.method || 'GET') + ' ' + String(u?.url ?? u); window.__scopeLog.push(what);
+        return real(u, o).then((r) => { window.__scopeLog.push(r.status + ' ' + what); return r; }, (e) => { window.__scopeLog.push('failed ' + what); throw e; }); }; })()`);
+    await page.eval("document.querySelector('#hub-accounts .accounts-win input[value=node]').click()");
+    // (waitFor takes an expression, and a promise is always truthy: ask and wait for each answer instead.)
+    const scopeIs = (s) => page.eval(`fetch('/api/local/overview').then((r) => r.json()).then((o) => o.remotes[0]?.scope === '${s}')`);
+    const until = async (s) => { for (let i = 0; i < 100; i++) { if (await scopeIs(s)) return true; await sleep(150); } return false; };
+    await until('node');
+    const kept = await page.eval("fetch('/api/local/overview').then((r) => r.json()).then((o) => JSON.stringify(o.remotes.map((r) => [r.server, r.scope])))");
+    const asked = await page.eval("(window.__scopeLog || []).filter((l) => !/overview|activity/.test(l)).join(' ; ')");
+    await page.eval('window.fetch = window.__scopeReal');
+    check(/"node"\]/.test(kept), `choosing "everything shared with me" is kept (${kept}; requests: ${asked || 'none'}; error shown: ${await page.eval("[...document.querySelectorAll('#hub-accounts .error')].map((e) => e.textContent).join(' | ') || 'none'")})`);
+    if (/"node"\]/.test(kept)) {
+      await page.go('#/sync/accounts');
+      await page.waitFor("document.querySelector('#hub-accounts .accounts-win input[value=projects]')", 'the accounts section again', 30000);
+      await page.eval("document.querySelector('#hub-accounts .accounts-win input[value=projects]').click()");
+      check(await until('projects'), 'and "projects i bring in" again');
+    }
 
     // The same admin through `tailscale serve` (or any proxy) is on another device: that device
     // has no Stemma to sync with, and the node's own folders are not shown or reachable there.

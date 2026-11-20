@@ -3,22 +3,26 @@
 //   needs you   folders that wait for a decision (diverged, line gone, node ahead, merged up)
 //   folders     every folder on this computer beside its project
 //   projects    what this node holds and what a push or pull would do
-//   nodes       other nodes; configuration, so it is collapsed until opened
+// then the settings, each its own plain section:
+//   this computer  what it is for (hosting a node, or syncing folders only) and its folders' node
+//   reach          who can reach this node (hosts)
+//   nodes          other nodes this one exchanges versions with; collapsed until opened
+//   accounts       who this computer is signed in as, where; which nodes may sign people in here
 // The old tab addresses (#/sync/folders, #/sync/nodes) still work: they scroll to their section. The
 // drill-down screens of a single folder (#/folders/folder, plan, setup) keep their own routes.
 import { h, windowBox } from './dom.js';
 import { get } from './api.js';
 import { syncView } from './sync.js';
 import { foldersView } from './folders.js';
-import { thisComputerWindows } from './foldersetup.js';
 import { nodesView } from './nodes.js';
 import { reachWindow } from './reach.js';
+import { accountsSection, computerSection } from './syncsettings.js';
 import { instance, localFolders } from './instance.js';
 import type { LocalActivity, LocalOverview, FolderSummary, Role } from './model.js';
 import { sameDir } from './folderkit.js';
 import { enc } from './util.js';
 
-export type HubTab = 'overview' | 'folders' | 'nodes' | 'reach';
+export type HubTab = 'overview' | 'folders' | 'computer' | 'nodes' | 'reach' | 'accounts';
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const base = (p: string) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
@@ -71,9 +75,10 @@ export async function syncHubView(root: HTMLElement, tab: HubTab, me: { role: Ro
   const reach = section('reach');
   const nodes = h('details', { class: 'hub-section hub-nodes', id: 'hub-nodes', open: tab === 'nodes' });
   const nodesBody = h('div', { class: 'hub-section' });
-  nodes.append(h('summary', { class: 'button' }, admin
-    ? 'nodes · this computer\u2019s connection, and other Stemma nodes you exchange versions with'
-    : 'nodes · the node this computer syncs folders with'), nodesBody);
+  nodes.append(h('summary', { class: 'button' }, 'nodes · other Stemma nodes you exchange versions with'), nodesBody);
+  const computer = section('computer');
+  const accounts = section('accounts');
+  const settings = admin || mine;
 
   const jump = (id: string, label: string) => h('a', {
     class: 'tab', href: tabAddress(id),
@@ -89,11 +94,19 @@ export async function syncHubView(root: HTMLElement, tab: HubTab, me: { role: Ro
     h('div', { class: 'page-head' }, h('h1', null, 'sync'),
       h('span', { class: 'muted' }, 'what is out of step, and what moves when · nothing syncs by itself')),
     h('nav', { class: 'tabs', 'aria-label': 'Jump to' },
-      ...(mine ? [jump('folders', 'folders')] : []), jump('projects', 'projects'), ...(hosting ? [jump('reach', 'reach')] : []),
-      ...(admin || mine ? [jump('nodes', 'nodes')] : [])),
-    needs, ...(mine ? [folders] : []), projects, ...(hosting ? [reach] : []), ...(admin || mine ? [nodes] : []));
+      ...(mine ? [jump('folders', 'folders')] : []), jump('projects', 'projects'),
+      ...(settings ? [jump('computer', 'this computer')] : []), ...(hosting ? [jump('reach', 'reach')] : []),
+      ...(admin ? [jump('nodes', 'nodes')] : []), ...(mine || hosting ? [jump('accounts', 'accounts')] : [])),
+    needs, ...(mine ? [folders] : []), projects, ...(settings ? [computer] : []), ...(hosting ? [reach] : []),
+    ...(admin ? [nodes] : []), ...(mine || hosting ? [accounts] : []));
 
   const jobs: Promise<unknown>[] = [syncView(projects, me)];
+  const failedIn = (el: HTMLElement) => (e: unknown) => el.append(h('p', { class: 'error' }, String(e)));
+  if (settings) jobs.push(computerSection(mine).then((ws) => computer.append(...ws), failedIn(computer)));
+  if (mine || hosting) {
+    jobs.push(accountsSection({ mine, hosting, refresh: () => { void again(); } })
+      .then((ws) => accounts.append(...ws), failedIn(accounts)));
+  }
   if (hosting) jobs.push(reachWindow().then((w) => reach.append(w), (e) => reach.append(h('p', { class: 'error' }, String(e)))));
   if (mine) {
     jobs.push(foldersView(folders, '', {}, again));
@@ -104,29 +117,17 @@ export async function syncHubView(root: HTMLElement, tab: HubTab, me: { role: Ro
       if (w) needs.append(w);
     }, () => {}));
   }
-  if (admin || mine) {
-    // This computer's own settings first (which node its folders use, whether it keeps history),
-    // then, for an admin, the node's pairings with other nodes.
+  if (admin) {
+    // Loaded when opened: each linked node is asked what it allows, which takes a moment.
     let loaded = false;
     const loadNodes = () => {
       if (loaded || !nodes.open) return;
       loaded = true;
-      const failed = (e: unknown) => nodesBody.append(h('p', { class: 'error' }, String(e)));
-      const mineBox = h('div', { class: 'hub-this-computer' });
-      const peersBox = h('div');
-      const err = h('p', { class: 'error' });
-      nodesBody.append(mineBox, peersBox);
-      if (mine) {
-        thisComputerWindows(err).then((ws) => mineBox.append(
-          h('div', { class: 'page-head' }, h('h1', null, 'this computer'),
-            h('span', { class: 'muted' }, 'the node this computer’s folders sync with, and what it keeps')),
-          err, ...ws)).catch(failed);
-      }
-      if (admin) nodesView(peersBox).catch(failed);
+      nodesView(nodesBody).catch((e) => nodesBody.append(h('p', { class: 'error' }, String(e))));
     };
     nodes.addEventListener('toggle', loadNodes);
     loadNodes();
   }
   await Promise.all(jobs);
-  if (tab === 'folders' || tab === 'nodes' || tab === 'reach') document.getElementById(`hub-${tab}`)?.scrollIntoView({ block: 'start' });
+  if (tab !== 'overview') document.getElementById(`hub-${tab}`)?.scrollIntoView({ block: 'start' });
 }

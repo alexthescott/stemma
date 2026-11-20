@@ -117,7 +117,7 @@ function peerWindow(p, projects, refresh) {
 }
 // Whether people with an account on that node may sign in here with it. Off until chosen; turning
 // it off signs out everyone it signed in.
-function signinRow(p, refresh) {
+export function signinRow(p, refresh) {
     const err = h('p', { class: 'error', role: 'alert' });
     const on = !!p.signin_allowed;
     const btn = h('button', { class: `button small${on ? '' : ' primary'}`, type: 'button', onclick: async () => {
