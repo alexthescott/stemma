@@ -10,6 +10,7 @@ pub mod audio;
 pub mod avatar;
 pub mod dither;
 pub mod ffmpeg;
+pub mod photo;
 pub mod prebuild;
 pub mod prune;
 pub mod thumbs;

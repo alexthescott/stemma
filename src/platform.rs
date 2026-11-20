@@ -7,7 +7,6 @@ pub mod volumes;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-/// The person's home folder (`$HOME`, or `%USERPROFILE%` on Windows), or the filesystem root if neither is set.
 /// Seconds since the Unix epoch; 0 if the system clock is set before it.
 pub fn now_secs() -> u64 {
     std::time::SystemTime::now()
@@ -25,6 +24,27 @@ pub fn sync_dir(dir: &Path) {
     let _ = dir;
 }
 
+/// Replaces `path` with `bytes` so a reader sees the old file or the new one, never half of either:
+/// the bytes go to `<path>.new` beside it, reach the disk, and are then renamed over it. Creates
+/// the parent folder if needed. For small files only (config, service definitions, status).
+pub fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let dir = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let mut staged_name = path.file_name().unwrap_or_default().to_owned();
+    staged_name.push(".new");
+    let staged = dir.join(staged_name);
+    let written = std::fs::File::create(&staged)
+        .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()))
+        .and_then(|()| std::fs::rename(&staged, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    sync_dir(dir);
+    written
+}
+
+/// The person's home folder (`$HOME`, or `%USERPROFILE%` on Windows), or the filesystem root if neither is set.
 pub fn home_dir() -> PathBuf {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
@@ -469,6 +489,20 @@ pub async fn shutdown_signal() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replacing_a_file_leaves_only_the_new_contents() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("nested/config.toml");
+        replace_file(&path, b"one").unwrap();
+        replace_file(&path, b"two").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        let names: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, vec![std::ffi::OsString::from("config.toml")]);
+    }
 
     #[test]
     fn df_output_is_read_even_with_spaces_in_names() {

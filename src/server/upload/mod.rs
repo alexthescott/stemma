@@ -147,6 +147,27 @@ fn not_found() -> ApiError {
 }
 
 /// Runs `f` on the caller's own upload session.
+/// Counts a file the ignore rules leave out, and says so to the uploader.
+fn skip_ignored(state: &AppState, id: &str, user: i64) -> ApiResult<Json<Value>> {
+    with_upload(state, id, user, |u| {
+        u.skipped += 1;
+        Ok(())
+    })?;
+    Ok(Json(json!({ "skipped": true })))
+}
+
+/// Notes a file that can't be stored under its name (shown in the upload's summary), and refuses it.
+fn refuse_bad_name(state: &AppState, id: &str, user: i64, msg: String) -> ApiResult<Json<Value>> {
+    let noted = msg.clone();
+    with_upload(state, id, user, move |u| {
+        if u.problems.len() < MAX_PROBLEMS {
+            u.problems.push(noted);
+        }
+        Ok(())
+    })?;
+    Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, msg))
+}
+
 fn with_upload<T>(
     state: &AppState,
     id: &str,

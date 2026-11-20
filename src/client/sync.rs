@@ -19,7 +19,7 @@ use super::error::{ClientError, ClientResult};
 use super::http::{enc, Http};
 use super::links::{link_id, Link};
 use super::lock::lock_link;
-use super::progress::{human_bytes, Progress};
+use super::progress::Progress;
 use super::reply::{field_strings, field_u64};
 use super::resume;
 use super::scan::{self, Hashed};
@@ -265,7 +265,7 @@ fn send_files(push: &Push, link: &Link, session_id: &str, report: &mut Report) -
             "Uploading {} file{} ({}) ...",
             to_send.len(),
             if to_send.len() == 1 { "" } else { "s" },
-            human_bytes(send_bytes)
+            crate::human::bytes(send_bytes)
         ));
     }
     progress.resume_files(declared.staged, declared.staged_bytes);

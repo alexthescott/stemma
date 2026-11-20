@@ -431,12 +431,8 @@ pub fn remember_data_dir(config: &Path, data_dir: &Path) -> Result<(), DataDirEr
         None => {}
     }
     table.insert("data_dir".into(), toml::Value::String(wanted));
-    if let Some(parent) = config.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let staged = config.with_extension("toml.new");
-    fs::write(&staged, toml::to_string_pretty(&table).unwrap_or_default())?;
-    fs::rename(&staged, config)?;
+    let text = toml::to_string_pretty(&table).unwrap_or_default();
+    crate::platform::replace_file(config, text.as_bytes())?;
     Ok(())
 }
 

@@ -366,7 +366,7 @@ fn pull_from(
             if r.created { " (new here)" } else { "" },
             r.snapshots,
             r.chunks,
-            crate::client::progress::human_bytes(r.bytes)
+            crate::human::bytes(r.bytes)
         );
         if r.unsigned > 0 || r.unknown_signer > 0 {
             println!(
@@ -425,7 +425,7 @@ fn check_peer(
             pv.project,
             if pv.new_project { " (new here)" } else { "" },
             pv.snapshots,
-            crate::client::progress::human_bytes(pv.est_bytes)
+            crate::human::bytes(pv.est_bytes)
         );
         for l in &pv.lines {
             println!("  {}: {}", l.line, l.change);
@@ -463,7 +463,7 @@ fn push_to(
                 plan.snapshots.len(),
                 plan.manifests,
                 plan.chunks,
-                crate::client::progress::human_bytes(plan.est_bytes)
+                crate::human::bytes(plan.est_bytes)
             );
             for (l, _) in &plan.lines {
                 println!(
@@ -483,7 +483,7 @@ fn push_to(
             "Pushed {} version(s), {} piece(s), {}. On {peer} the lines are: {}",
             report.snapshots,
             report.chunks,
-            crate::client::progress::human_bytes(report.bytes),
+            crate::human::bytes(report.bytes),
             report.lines.join(", ")
         );
     }

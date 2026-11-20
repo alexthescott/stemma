@@ -557,8 +557,8 @@ pub fn push_with_plan(
         if plan.est_bytes > room {
             return Err(format!(
                 "not enough room on the other node: this push needs about {} and it can take {}; nothing was sent",
-                crate::repo::storage::human_bytes(plan.est_bytes),
-                crate::repo::storage::human_bytes(room)
+                crate::human::bytes(plan.est_bytes),
+                crate::human::bytes(room)
             ));
         }
     }

@@ -368,7 +368,7 @@ pub fn render_text(s: &Status) -> String {
     out.push_str(&host_line);
     out.push('\n');
     if let Some(u) = &s.host.storage {
-        let hb = crate::repo::storage::human_bytes;
+        let hb = crate::human::bytes;
         out.push_str(&match (u.limit_bytes, u.percent_of_limit()) {
             (Some(l), Some(pct)) => format!(
                 "Store: {} of {} limit ({pct}% used)\n",

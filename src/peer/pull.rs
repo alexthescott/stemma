@@ -160,8 +160,8 @@ pub fn pull_project_within(
         if needed > room {
             return Err(format!(
                 "not enough room: this pull needs about {} and only {} is available under the storage limit; no file data was downloaded",
-                crate::repo::storage::human_bytes(needed),
-                crate::repo::storage::human_bytes(room)
+                crate::human::bytes(needed),
+                crate::human::bytes(room)
             ));
         }
     }

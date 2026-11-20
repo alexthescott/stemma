@@ -46,34 +46,37 @@ pub(super) fn move_state(cfg: &Path, from: &str, to: &str) {
     }
 }
 
-/// Points a followed folder that was moved at its new place. The folder must exist and hold files:
-/// an empty one would look like every file had been deleted, so starting over is "stop
-/// following" and bringing the project in again.
+/// The link that follows the folder `dir`.
+fn followed(cfg: &Path, dir: &str) -> ClientResult<Link> {
+    super::super::links::load(cfg)?
+        .links
+        .into_iter()
+        .find(|l| l.dir == dir)
+        .ok_or_else(|| not_followed(dir))
+}
+
+fn not_followed(dir: &str) -> ClientError {
+    ClientError::Invalid(format!("{dir} is not a followed folder"))
+}
+
 /// Makes a folder follow another line of its project, keeping the version it last matched. Because
 /// that version is in both lines' history (the old line was merged into the new one, or both grew
 /// from it), the usual three-way rules then apply: nothing is lost, and what differs is shown
 /// before any file changes. Changes no file.
 pub fn follow_line(cfg: &Path, dir: &str, line: &str) -> ClientResult<Link> {
-    use super::super::links;
-    let all = links::load(cfg)?;
-    let link = all
-        .links
-        .iter()
-        .find(|l| l.dir == dir)
-        .cloned()
-        .ok_or_else(|| ClientError::Invalid(format!("{dir} is not a followed folder")))?;
+    let link = followed(cfg, dir)?;
     let (_, detail, _) = connect(&link, cfg)?;
     if !line_exists(&detail, line) {
         return Err(ClientError::Refused(format!(
             "the project has no line {line:?} on the node"
         )));
     }
-    links::update(cfg, |all| {
+    super::super::links::update(cfg, |all| {
         let l = all
             .links
             .iter_mut()
             .find(|l| l.dir == dir)
-            .ok_or_else(|| ClientError::Invalid(format!("{dir} is not a followed folder")))?;
+            .ok_or_else(|| not_followed(dir))?;
         l.line = line.to_owned();
         Ok(l.clone())
     })
@@ -81,14 +84,7 @@ pub fn follow_line(cfg: &Path, dir: &str, line: &str) -> ClientResult<Link> {
 
 /// Asks the node to bring back this folder's deleted line (allowed for 14 days).
 pub fn restore_deleted_line(cfg: &Path, dir: &str) -> ClientResult<()> {
-    use super::super::links;
-    let all = links::load(cfg)?;
-    let link = all
-        .links
-        .iter()
-        .find(|l| l.dir == dir)
-        .cloned()
-        .ok_or_else(|| ClientError::Invalid(format!("{dir} is not a followed folder")))?;
+    let link = followed(cfg, dir)?;
     let (http, _, _) = connect(&link, cfg)?;
     let r = http.post_json(
         &format!("/api/projects/{}/restore-line", enc(&link.project)),
@@ -101,6 +97,9 @@ pub fn restore_deleted_line(cfg: &Path, dir: &str) -> ClientResult<()> {
     }
 }
 
+/// Points a followed folder that was moved at its new place. The folder must exist and hold files:
+/// an empty one would look like every file had been deleted, so starting over is "stop
+/// following" and bringing the project in again.
 pub fn relink(cfg: &Path, old_dir: &str, new_dir: &Path) -> ClientResult<Link> {
     use super::super::links;
     let new = crate::platform::canonicalize(new_dir)

@@ -109,6 +109,31 @@ pub struct ApplyOptions {
     pub progress: Option<std::sync::Arc<super::progress::Progress>>,
 }
 
+/// Counts changes made to real files, and stops after [`ApplyOptions::stop_after`] of them, the
+/// way tests simulate a crash part-way through.
+pub(in crate::client) struct Changes {
+    stop_after: Option<usize>,
+    made: usize,
+}
+
+impl Changes {
+    pub(in crate::client) fn new(opts: &ApplyOptions) -> Self {
+        Changes {
+            stop_after: opts.stop_after,
+            made: 0,
+        }
+    }
+
+    /// Counts one change, and stops there if the caller asked to be interrupted after it.
+    pub(in crate::client) fn count(&mut self) -> Result<(), DownError> {
+        self.made += 1;
+        if self.stop_after == Some(self.made) {
+            return Err(DownError::Interrupted);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Applied {
     pub written: usize,

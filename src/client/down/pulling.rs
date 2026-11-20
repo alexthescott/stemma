@@ -4,7 +4,6 @@ use super::super::creds;
 use super::super::error::{ClientError, ClientResult};
 use super::super::links::{link_id, Link};
 use super::super::lock::lock_link;
-use super::super::progress::human_bytes;
 use super::super::progress::Progress;
 use super::super::resume;
 use super::super::scan;
@@ -168,7 +167,7 @@ pub fn print_report(link: &Link, r: &Report) {
         link.dir,
         r.applied.written,
         if r.applied.written == 1 { "" } else { "s" },
-        human_bytes(r.applied.bytes),
+        crate::human::bytes(r.applied.bytes),
         r.applied.removed,
         if r.resumed {
             " (finished an interrupted download)"

@@ -17,7 +17,7 @@
 
 use super::down::{
     announce, current_hash, failed, fetch_one, in_use_or_failed, install_new, prune_empty_parents,
-    safe_join, sync_dir, temp_path, ApplyOptions, DownError, Entry, Source,
+    safe_join, sync_dir, temp_path, ApplyOptions, Changes, DownError, Entry, Source,
 };
 use super::reconcile::{Op, PlanItem};
 use std::collections::BTreeMap;
@@ -164,7 +164,7 @@ struct Applying<'a, 't> {
     target: &'t Target<'a>,
     base: BTreeMap<&'t str, &'t str>,
     done: PlanApplied,
-    ops: usize,
+    changes: Changes,
 }
 
 impl<'a, 't> Applying<'a, 't> {
@@ -178,17 +178,8 @@ impl<'a, 't> Applying<'a, 't> {
             target,
             base,
             done: PlanApplied::default(),
-            ops: 0,
+            changes: Changes::new(target.opts),
         }
-    }
-
-    /// Counts one change, and stops there if the caller asked to be interrupted after it.
-    fn step(&mut self) -> Result<(), DownError> {
-        self.ops += 1;
-        if self.target.opts.stop_after == Some(self.ops) {
-            return Err(DownError::Interrupted);
-        }
-        Ok(())
     }
 
     /// Is this file's content something the node has never seen?
@@ -233,7 +224,7 @@ impl<'a, 't> Applying<'a, 't> {
                 sync_dir(parent);
             }
             self.done.bytes += entry.size;
-            self.step()?;
+            self.changes.count()?;
         }
         Ok(())
     }
@@ -257,7 +248,7 @@ impl<'a, 't> Applying<'a, 't> {
                 .map_err(|x| in_use_or_failed("remove", &dest, x))?;
             prune_empty_parents(root, &dest);
             self.done.deleted += 1;
-            self.step()?;
+            self.changes.count()?;
         }
         Ok(())
     }

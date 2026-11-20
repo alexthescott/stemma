@@ -152,10 +152,7 @@ pub fn install(spec: &Spec, units: &Path, no_load: bool) -> Res<Installed> {
     let path = units.join(unit_name(spec.kind));
     std::fs::create_dir_all(path.parent().expect("has a parent"))?;
     std::fs::create_dir_all(Path::new(&spec.log).parent().unwrap_or(Path::new("/")))?;
-    // Write beside the target, then rename, so systemd never reads half a file.
-    let staged = path.with_extension("service.new");
-    std::fs::write(&staged, unit(spec))?;
-    std::fs::rename(&staged, &path)?;
+    crate::platform::replace_file(&path, unit(spec).as_bytes())?;
     let mut done = Installed {
         path,
         lingering: false,

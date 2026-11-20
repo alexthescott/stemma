@@ -108,6 +108,21 @@ pub struct FileQuery {
     download: Option<String>,
 }
 
+/// The file at `path` in the version `reference` names (the default line's head when none does).
+async fn requested_entry(
+    state: &AppState,
+    sess: &Session,
+    project: String,
+    reference: Option<String>,
+    path: &str,
+) -> ApiResult<crate::model::ManifestEntry> {
+    let reference = reference.unwrap_or_else(|| DEFAULT_REF.to_owned());
+    let (_, manifest) = state
+        .resolve_manifest(sess.who(), project, reference)
+        .await?;
+    find_entry(&manifest, path).cloned()
+}
+
 pub fn find_entry<'a>(
     manifest: &'a Manifest,
     path: &str,
@@ -132,14 +147,7 @@ pub async fn file(
     Query(q): Query<FileQuery>,
     headers: HeaderMap,
 ) -> ApiResult<Response> {
-    let reference = q
-        .reference
-        .clone()
-        .unwrap_or_else(|| DEFAULT_REF.to_owned());
-    let (_, manifest) = state
-        .resolve_manifest(sess.who(), project, reference)
-        .await?;
-    let entry = find_entry(&manifest, &q.path)?;
+    let entry = requested_entry(&state, &sess, project, q.reference.clone(), &q.path).await?;
     let (mime, _, inline_ok) = files::classify(&q.path);
     let disposition = if inline_ok && q.download.is_none() {
         files::Disposition::Inline
@@ -367,14 +375,7 @@ pub async fn preview(
     use axum::http::StatusCode;
     let class = crate::preview::class_of(&q.kind)
         .ok_or_else(|| ApiError::bad_request("unknown preview kind"))?;
-    let reference = q
-        .reference
-        .clone()
-        .unwrap_or_else(|| DEFAULT_REF.to_owned());
-    let (_, manifest) = state
-        .resolve_manifest(sess.who(), project, reference)
-        .await?;
-    let entry = find_entry(&manifest, &q.path)?;
+    let entry = requested_entry(&state, &sess, project, q.reference.clone(), &q.path).await?;
     let ext = files::extension(&q.path);
     if !state.previews().supports(&q.kind, &ext) {
         return Ok(status_reply(StatusCode::NOT_FOUND, "unsupported"));

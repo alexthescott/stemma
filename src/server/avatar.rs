@@ -13,15 +13,12 @@ use axum::response::Response;
 use axum::{Extension, Json};
 use serde_json::{json, Value};
 
-/// Largest upload accepted for a picture (the original is discarded after resizing).
-const MAX_BYTES: usize = 25 * 1024 * 1024;
-
 pub async fn put_mine(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,
     body: Body,
 ) -> ApiResult<Json<Value>> {
-    let bytes = axum::body::to_bytes(body, MAX_BYTES)
+    let bytes = axum::body::to_bytes(body, crate::preview::photo::MAX_BYTES)
         .await
         .map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "that picture is over 25 MB"))?;
     let png = blocking(move || crate::preview::avatar::avatar_png(&bytes))

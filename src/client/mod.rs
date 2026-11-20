@@ -501,8 +501,8 @@ fn print_report(link: &links::Link, r: &sync::Report) {
             r.removed,
             r.uploaded_files,
             if r.uploaded_files == 1 { "" } else { "s" },
-            progress::human_bytes(r.uploaded_bytes),
-            progress::human_bytes(r.reused_bytes),
+            crate::human::bytes(r.uploaded_bytes),
+            crate::human::bytes(r.reused_bytes),
         );
     }
     if r.branched {
@@ -641,14 +641,14 @@ fn run_purge(http: &Http, project: &str, paths: &[String], yes: bool) -> CliResu
     println!(
         "  {} file(s), {} in {} version(s); {} version(s) get new ids; {} line(s) move",
         n("files_matched"),
-        human_bytes(n("bytes_matched")),
+        crate::human::bytes(n("bytes_matched")),
         n("versions_containing"),
         n("versions_rewritten"),
         n("lines_updated"),
     );
     println!(
         "  frees about {} on the server",
-        human_bytes(n("bytes_freed"))
+        crate::human::bytes(n("bytes_freed"))
     );
     let names = |k: &str| -> Vec<String> {
         plan[k]
@@ -699,23 +699,8 @@ fn run_purge(http: &Http, project: &str, paths: &[String], yes: bool) -> CliResu
     }
     println!(
         "\nErased. Freed {} ({} object(s)).",
-        human_bytes(done.body["bytes_freed"].as_u64().unwrap_or(0)),
+        crate::human::bytes(done.body["bytes_freed"].as_u64().unwrap_or(0)),
         done.body["objects_removed"].as_u64().unwrap_or(0)
     );
     Ok(())
-}
-
-fn human_bytes(bytes: u64) -> String {
-    let mut v = bytes as f64;
-    for unit in ["B", "KB", "MB", "GB", "TB"] {
-        if v < 1024.0 || unit == "TB" {
-            return if unit == "B" {
-                format!("{bytes} B")
-            } else {
-                format!("{v:.1} {unit}")
-            };
-        }
-        v /= 1024.0;
-    }
-    unreachable!()
 }

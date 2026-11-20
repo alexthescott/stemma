@@ -3,8 +3,8 @@
 // because they live on the same origin. Sizes are what the browser will tell us: iOS in particular
 // reports only rough totals, so the figures here are estimates.
 
-import { h, windowBox } from './dom.js';
-import { plural, fmtSize as fmtBytes } from './jobs.js';
+import { h, windowBox, fmtBytes } from './dom.js';
+import { plural } from './jobs.js';
 import { errorText } from './util.js';
 
 const PREFIX = 'stemma-';
