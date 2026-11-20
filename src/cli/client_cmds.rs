@@ -118,7 +118,12 @@ pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> Cli
             down,
             hard,
             yes,
-        } => client::sync_links(target.as_deref(), force, down, hard, yes, &cfg),
+        } => client::sync_links(
+            target.as_deref(),
+            client::SyncMode::from_flags(down, hard, force),
+            yes,
+            &cfg,
+        ),
         Command::Reconcile {
             target,
             apply,

@@ -15,6 +15,7 @@
 //! router can push to a Mac Mini.
 
 use super::pull::{check_peer_manifest, MAX_CHUNK_BYTES, MAX_MANIFEST_BYTES, MAX_SNAPSHOT_BYTES};
+use super::PeerRef;
 use crate::model::{Hash, Manifest, Snapshot};
 use crate::repo::{ProjectId, Repo};
 use crate::store::BlobStore;
@@ -280,8 +281,7 @@ pub fn load_uploaded(
 pub fn record_finish(
     repo: &mut Repo,
     pid: ProjectId,
-    peer_name: &str,
-    peer_pubkey: &str,
+    peer: PeerRef,
     body: &FinishBody,
     known: &HashSet<Hash>,
     snaps: HashMap<Hash, Snapshot>,
@@ -321,7 +321,7 @@ pub fn record_finish(
                 l.name
             ));
         }
-        lines.push((format!("{}@{peer_name}", l.name), l.name.clone(), head));
+        lines.push((format!("{}@{}", l.name, peer.name), l.name.clone(), head));
     }
     // Every check passed. Only now does the database learn about any of it.
     let items: Vec<(Hash, Snapshot)> = snaps.into_iter().collect();
@@ -332,7 +332,7 @@ pub fn record_finish(
         lines: Vec::new(),
     };
     for (mirror, remote, head) in lines {
-        repo.set_mirror_line(pid, &mirror, &remote, peer_pubkey, &head)
+        repo.set_mirror_line(pid, &mirror, &remote, peer.pubkey, &head)
             .map_err(e)?;
         reply.lines.push(mirror);
     }
@@ -808,7 +808,17 @@ mod tests {
             };
             let new = snapshots_to_record(&known, body)?;
             let uploaded = load_uploaded(r.blobs(), &holdings, &new)?;
-            record_finish(&mut r, self.pid, "alex", SENDER_KEY, body, &known, uploaded)
+            record_finish(
+                &mut r,
+                self.pid,
+                PeerRef {
+                    name: "alex",
+                    pubkey: SENDER_KEY,
+                },
+                body,
+                &known,
+                uploaded,
+            )
         }
     }
 

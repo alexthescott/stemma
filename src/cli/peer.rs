@@ -5,8 +5,9 @@ use crate::identity::SignFor;
 use crate::identity::{fingerprint, NodeKey};
 use crate::net::host::{check_transport, parse_server_url};
 use crate::net::http::Http;
-use crate::peer::pull::{preview_pull, pull_project_within, HttpSource, Source};
+use crate::peer::pull::{preview_pull, pull_project, HttpSource, RemoteProject, Source};
 use crate::peer::push::{plan_push, push_with_plan, HttpSink};
+use crate::peer::PeerRef;
 use crate::repo::{DataDir, Repo, INVITE_TTL_SECS};
 use clap::Subcommand;
 use serde_json::json;
@@ -347,7 +348,16 @@ fn pull_from(
     let mut reports = Vec::new();
     for (name, uid) in chosen_projects(&src, peer, project)? {
         let room = room_for_new_data(dd, repo)?;
-        let r = pull_project_within(repo, &src, &p.name, &p.pubkey, &name, &uid, room)?;
+        let r = pull_project(
+            repo,
+            &src,
+            PeerRef::of(&p),
+            RemoteProject {
+                name: &name,
+                uid: &uid,
+            },
+            room,
+        )?;
         if let Some((pid, _)) = repo.project_by_uid(&uid)? {
             repo.note_peer_activity(p.id, pid, "fetch")?;
         }
@@ -413,7 +423,15 @@ fn check_peer(
     let room = room_for_new_data(dd, repo)?;
     let mut out = Vec::new();
     for (name, uid) in chosen_projects(&src, peer, project)? {
-        out.push(preview_pull(repo, &src, &p.pubkey, &name, &uid)?);
+        out.push(preview_pull(
+            repo,
+            &src,
+            &p.pubkey,
+            RemoteProject {
+                name: &name,
+                uid: &uid,
+            },
+        )?);
     }
     if json {
         println!("{}", json!({ "projects": out, "room": room }));

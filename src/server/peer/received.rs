@@ -4,7 +4,7 @@
 use super::{parse_hash, PeerIdentity};
 use crate::locks::LockOrRecover;
 use crate::model::Hash;
-use crate::peer::push;
+use crate::peer::{push, PeerRef};
 use crate::repo::{Peer, ProjectId, RepoError};
 use crate::server::error::{blocking, ApiError, ApiResult};
 use crate::server::AppState;
@@ -185,9 +185,8 @@ pub(super) async fn push_finish(
     let peer_id = peer.id;
     let reply = state
         .with_repo(move |r| {
-            let reply =
-                push::record_finish(r, pid, &peer.name, &peer.pubkey, &body, &known, uploaded)
-                    .map_err(RepoError::Invalid)?;
+            let reply = push::record_finish(r, pid, PeerRef::of(&peer), &body, &known, uploaded)
+                .map_err(RepoError::Invalid)?;
             r.note_peer_activity(peer.id, pid, "received")?;
             Ok(reply)
         })

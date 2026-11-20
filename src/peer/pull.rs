@@ -6,6 +6,7 @@
 //! never changed. A pull cut short leaves extra objects at worst, and running it again skips
 //! whatever is already stored.
 
+use super::PeerRef;
 use crate::ingest::{normalize_relative, validate_paths};
 use crate::model::{Hash, Manifest, Snapshot};
 use crate::repo::{MetaMerge, MetaSet, Repo};
@@ -34,6 +35,13 @@ pub trait Source: Sync {
     fn file_meta(&self, _uid: &str) -> Result<Option<MetaSet>, String> {
         Ok(None)
     }
+}
+
+/// A project on the other node, as it names it there.
+#[derive(Clone, Copy, Debug)]
+pub struct RemoteProject<'a> {
+    pub name: &'a str,
+    pub uid: &'a str,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -91,29 +99,23 @@ fn fetch_verified(
     Err(last)
 }
 
-#[cfg(test)]
+/// Pulls `project`'s history from `peer` into a mirror here (see the module notes). With `room`,
+/// refuses before downloading when the new data would need more than that many bytes.
 pub fn pull_project(
     repo: &mut Repo,
     src: &dyn Source,
-    peer_name: &str,
-    peer_pubkey: &str,
-    remote_name: &str,
-    uid: &str,
-) -> Result<ProjectPull, String> {
-    pull_project_within(repo, src, peer_name, peer_pubkey, remote_name, uid, None)
-}
-
-/// Like [`pull_project`], but refuses before downloading when the new data would need more than
-/// `room` bytes.
-pub fn pull_project_within(
-    repo: &mut Repo,
-    src: &dyn Source,
-    peer_name: &str,
-    peer_pubkey: &str,
-    remote_name: &str,
-    uid: &str,
+    peer: PeerRef,
+    project: RemoteProject,
     room: Option<u64>,
 ) -> Result<ProjectPull, String> {
+    let PeerRef {
+        name: peer_name,
+        pubkey: peer_pubkey,
+    } = peer;
+    let RemoteProject {
+        name: remote_name,
+        uid,
+    } = project;
     let e = |x: crate::repo::RepoError| x.to_string();
     let mut report = ProjectPull {
         name: remote_name.to_owned(),
@@ -346,9 +348,12 @@ pub fn preview_pull(
     repo: &Repo,
     src: &dyn Source,
     peer_pubkey: &str,
-    remote_name: &str,
-    uid: &str,
+    project: RemoteProject,
 ) -> Result<PullPreview, String> {
+    let RemoteProject {
+        name: remote_name,
+        uid,
+    } = project;
     let e = |x: crate::repo::RepoError| x.to_string();
     let refs = src.refs(uid)?;
     let existing = repo.project_by_uid(uid).map_err(e)?;
@@ -753,8 +758,20 @@ mod tests {
         }
     }
 
+    const ALICE: PeerRef = PeerRef {
+        name: "alice",
+        pubkey: KEY,
+    };
+
+    fn album(src: &Fake) -> RemoteProject<'_> {
+        RemoteProject {
+            name: "album",
+            uid: &src.uid,
+        }
+    }
+
     fn pull(local: &mut Repo, src: &Fake) -> Result<ProjectPull, String> {
-        pull_project(local, src, "alice", KEY, "album", &src.uid)
+        pull_project(local, src, ALICE, album(src), None)
     }
 
     /// Alice has `album` with two versions on main and one more line.
@@ -820,7 +837,7 @@ mod tests {
         let (_a, src, _head) = alice();
         let (_b, mut bob) = node("bob");
         let before = object_count(&bob);
-        let p = preview_pull(&bob, &src, KEY, "album", &src.uid).unwrap();
+        let p = preview_pull(&bob, &src, KEY, album(&src)).unwrap();
         assert!(p.new_project);
         assert_eq!(p.snapshots, 2);
         let lines: Vec<_> = p
@@ -851,7 +868,7 @@ mod tests {
         );
 
         // After the pull nothing is new; once the peer adds a version only that shows up.
-        let again = preview_pull(&bob, &src, KEY, "album", &src.uid).unwrap();
+        let again = preview_pull(&bob, &src, KEY, album(&src)).unwrap();
         assert_eq!(
             (again.new_project, again.snapshots, again.chunks),
             (false, 0, 0)
@@ -869,7 +886,7 @@ mod tests {
             );
             a.commit(pid, "main", &m, "alice", "third").unwrap();
         }
-        let next = preview_pull(&bob, &src, KEY, "album", &src.uid).unwrap();
+        let next = preview_pull(&bob, &src, KEY, album(&src)).unwrap();
         assert_eq!(next.snapshots, 1);
         let changed: Vec<_> = next
             .lines
@@ -884,22 +901,12 @@ mod tests {
     fn a_pull_that_does_not_fit_is_refused_before_any_chunk_downloads() {
         let (_a, src, _head) = alice();
         let (_b, mut bob) = node("bob");
-        let err = pull_project_within(&mut bob, &src, "alice", KEY, "album", &src.uid, Some(1000))
-            .unwrap_err();
+        let err = pull_project(&mut bob, &src, ALICE, album(&src), Some(1000)).unwrap_err();
         assert!(err.contains("not enough room"), "{err}");
         assert_eq!(src.chunk_requests.load(Ordering::SeqCst), 0);
         assert!(bob_has_nothing_of(&bob, &src.uid), "nothing was recorded");
         // With enough room the same pull works, including exactly-enough.
-        let r = pull_project_within(
-            &mut bob,
-            &src,
-            "alice",
-            KEY,
-            "album",
-            &src.uid,
-            Some(10_000_000),
-        )
-        .unwrap();
+        let r = pull_project(&mut bob, &src, ALICE, album(&src), Some(10_000_000)).unwrap();
         assert_eq!(r.snapshots, 2);
     }
 
