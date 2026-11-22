@@ -223,6 +223,7 @@ impl Nodes {
 
     /// The node list for the page: each signed-in node, its place in the order, and whether it answers.
     pub fn list(&self) -> Value {
+        crate::client::nodes::tidy(&self.cfg);
         let all = candidates(&self.cfg);
         let picked = self.pick().map(|(s, _)| s);
         // All at once: one node that is down would otherwise hold up the whole list.

@@ -488,6 +488,7 @@ where
         .route("/api/local/file", get(get_file))
         .route("/api/local/connect", post(post_connect))
         .route("/api/local/scope", post(post_scope))
+        .route("/api/local/signout", post(post_signout))
         .route("/api/local/mode", post(post_mode))
         .route("/api/local/follow", post(post_follow))
         .route("/api/local/follow/start", post(post_follow_start))

@@ -35,7 +35,24 @@ function remoteRow(r, refresh) {
                 err.textContent = errorText(e);
             }
         } }), h('span', null, h('strong', null, title), h('br'), h('span', { class: 'muted' }, text)));
-    return h('div', { class: 'stack account-remote' }, h('div', { class: 'ls-row' }, h('span', null, h('strong', null, r.server), ' ', h('span', { class: 'muted' }, `signed in as ${r.user}`)), r.error ? h('span', { class: 'error' }, r.error) : null), h('div', { class: 'ls-cards' }, pick('projects', 'projects i bring in', 'the sync page lists only what this computer follows; anything else shared stays out of the way.'), pick('node', 'everything shared with me', 'every project the node shares with you is listed, ready to bring in. nothing downloads until you ask.')), err);
+    const signOut = h('button', { class: 'button small', type: 'button', onclick: async () => {
+            if (!confirm(`sign this computer out of ${r.server}? folders that sync with it stop syncing until you sign in again. nothing in them is deleted.`))
+                return;
+            err.textContent = '';
+            signOut.disabled = true;
+            try {
+                await post('/api/local/signout', { server: r.server });
+                refresh();
+            }
+            catch (e) {
+                err.textContent = errorText(e);
+                signOut.disabled = false;
+            }
+        } }, 'sign out');
+    const state = r.state ?? 'signed_in';
+    const label = state === 'sign_in_again' ? 'sign in again' : state === 'unreachable' ? 'not reachable from here' : state === 'error' ? 'problem' : 'signed in';
+    const also = r.addresses?.length ? h('p', { class: 'muted ls-path' }, `also answers at ${r.addresses.join(', ')}`) : null;
+    return h('div', { class: 'stack account-remote' }, h('div', { class: 'ls-row' }, h('span', null, h('strong', null, r.server), ' ', h('span', { class: 'muted' }, `signed in as ${r.user}`), state === 'signed_in' ? null : h('span', { class: 'sync-state ls-offline' }, ` ${label}`)), signOut), state === 'sign_in_again' ? h('p', { class: 'muted' }, 'the node no longer accepts this computer, for example because the password changed there. sign out, then sign in again under this computer.') : null, also, r.error ? h('p', { class: 'error' }, r.error) : null, h('div', { class: 'ls-cards' }, pick('projects', 'projects i bring in', 'the sync page lists only what this computer follows; anything else shared stays out of the way.'), pick('node', 'everything shared with me', 'every project the node shares with you is listed, ready to bring in. nothing downloads until you ask.')), err);
 }
 /** Who is signed in where: this computer's sign-ins (on its own computer), and for a node's admin,
  *  which paired nodes may sign their people in here. */
@@ -43,16 +60,24 @@ export async function accountsSection(opts) {
     const out = [];
     if (opts.mine) {
         const ov = await get('/api/local/overview');
-        out.push(windowBox('this computer is signed in to', ov.remotes.length
-            ? h('div', { class: 'stack' }, ov.remotes.map((r) => remoteRow(r, opts.refresh)))
-            : h('p', { class: 'muted' }, 'no node yet. connect to one under this computer.'), 'accounts-win'));
+        out.push(windowBox('this computer is signed in to', [
+            h('p', { class: 'muted' }, 'these are your accounts on other nodes, one per node. they are separate from links between nodes: unlinking does not sign you out, and signing out does not unlink.'),
+            ov.remotes.length
+                ? h('div', { class: 'stack' }, ov.remotes.map((r) => remoteRow(r, opts.refresh)))
+                : h('p', { class: 'muted' }, 'no node yet. connect to one under this computer.')
+        ], 'accounts-win'));
     }
     if (opts.hosting) {
         const { peers } = await get('/api/nodes');
+        // The people each node has signed in here; they are accounts on this node, removed on its accounts page.
+        const people = await get('/api/users').then((r) => r.users, () => []);
+        const through = (name) => people.filter((u) => u.home === name).map((u) => u.name);
         out.push(windowBox('sign in here with another node', [
             h('p', { class: 'muted' }, 'people with an account on a linked node can sign in here with it, if you allow that node. they see only the projects you share with them. ', h('a', { href: '#/users' }, 'accounts on this node')),
             peers.length
-                ? h('div', { class: 'stack' }, peers.map((p) => h('div', { class: 'stack' }, h('strong', null, p.name), signinRow(p, opts.refresh))))
+                ? h('div', { class: 'stack' }, peers.map((p) => h('div', { class: 'stack' }, h('strong', null, p.name), signinRow(p, opts.refresh), h('p', { class: 'muted' }, through(p.name).length
+                    ? `signed in here through ${p.name}: ${through(p.name).join(', ')}. remove one on the accounts page; unlinking ${p.name} signs them all out.`
+                    : `nobody has signed in here through ${p.name}.`))))
                 : h('p', { class: 'muted' }, 'no linked nodes yet. link one under nodes.')
         ], 'vouch-win'));
     }

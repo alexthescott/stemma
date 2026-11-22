@@ -61,15 +61,35 @@ pub fn suggest_dir(home: &Path, project: &str) -> PathBuf {
         })
 }
 
+/// How a node that could not be asked is shown: its token was refused (`sign_in_again`, e.g. the
+/// password changed there), it did not answer (`unreachable`), or something else went wrong.
+fn state_of(e: &super::error::ClientError) -> &'static str {
+    use super::error::ClientError;
+    match e {
+        ClientError::SignIn(_) | ClientError::Server { status: 401, .. } => "sign_in_again",
+        e if e.is_unreachable() => "unreachable",
+        _ => "error",
+    }
+}
+
 /// Projects the node shares that no folder here follows. `Err` carries why the node could not be asked.
-fn not_following(server: &str, entry: &Entry, links: &Links) -> Result<Vec<Value>, String> {
+fn not_following(
+    server: &str,
+    entry: &Entry,
+    links: &Links,
+) -> Result<Vec<Value>, (&'static str, String)> {
     let home = crate::platform::home_dir();
-    let url = parse_server_url(server).map_err(|e| e.to_string())?;
+    let url = parse_server_url(server).map_err(|e| ("error", e.to_string()))?;
     let reply = super::nodes::http_for(server, entry)
         .and_then(|h| h.get("/api/projects"))
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| (state_of(&e), e.to_string()))?;
     if !reply.ok() {
-        return Err(reply.error_message());
+        let state = if reply.status == 401 {
+            "sign_in_again"
+        } else {
+            "error"
+        };
+        return Err((state, reply.error_message()));
     }
     let followed: BTreeSet<&str> = links
         .links
@@ -100,20 +120,27 @@ pub fn build(cfg: &Path, now: u64) -> Value {
     let all = links::load(cfg).unwrap_or_default();
     let folders: Vec<Value> = all.links.iter().map(|l| folder_json(l, cfg)).collect();
 
+    super::nodes::tidy(cfg);
     let signed_in = creds::load(cfg).unwrap_or_default();
     let mut remotes = Vec::new();
     let mut shared = Vec::new();
     for (server, entry) in &signed_in.servers {
+        // One row per node: the address signed in at, and the others the node answers at.
         let mut remote = json!({
             "server": server,
             "user": entry.user,
             "device": entry.device,
             "scope": scope::load(cfg, server),
+            "addresses": entry.addresses.iter().filter(|a| *a != server).collect::<Vec<_>>(),
+            "state": "signed_in",
             "error": Value::Null,
         });
         match not_following(server, entry, &all) {
             Ok(list) => shared.extend(list),
-            Err(e) => remote["error"] = json!(e),
+            Err((state, e)) => {
+                remote["state"] = json!(state);
+                remote["error"] = json!(e);
+            }
         }
         remotes.push(remote);
     }
@@ -138,6 +165,28 @@ mod tests {
         assert_eq!(v["mode"], "folder");
         assert_eq!(v["folders"], json!([]));
         assert_eq!(v["remotes"], json!([]));
+    }
+
+    #[test]
+    fn a_node_that_does_not_answer_is_one_row_marked_unreachable() {
+        let cfg = tempfile::tempdir().unwrap();
+        let mut c = creds::Credentials::default();
+        c.servers.insert(
+            "http://127.0.0.1:1".into(),
+            Entry {
+                user: "alex".into(),
+                token: "t".into(),
+                device: "pc".into(),
+                expires_at: u64::MAX,
+                node: None,
+                addresses: Vec::new(),
+            },
+        );
+        creds::save(cfg.path(), &c).unwrap();
+        let v = build(cfg.path(), 1);
+        assert_eq!(v["remotes"].as_array().unwrap().len(), 1);
+        assert_eq!(v["remotes"][0]["state"], "unreachable");
+        assert!(v["remotes"][0]["error"].is_string());
     }
 
     #[test]

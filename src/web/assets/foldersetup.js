@@ -35,7 +35,7 @@ export async function thisComputerWindows(err) {
         err.textContent = e.message;
     } };
     return [
-        windowBox('connected', h('div', { class: 'ls-row' }, h('span', null, h('strong', null, r.server), ' ', h('span', { class: 'muted' }, `signed in as ${r.user}`)), r.error ? h('span', { class: 'error' }, r.error) : null)),
+        windowBox('connected', ov.remotes.map((x) => h('div', { class: 'ls-row' }, h('span', null, h('strong', null, x.server), ' ', h('span', { class: 'muted' }, `signed in as ${x.user}`)), x.error ? h('span', { class: 'error' }, x.state === 'sign_in_again' ? 'the node no longer accepts this computer: sign in again' : x.error) : null))),
         windowBox('this computer keeps', h('div', { class: 'ls-cards' }, radio('mode', 'folder', ov.mode, 'files only', 'real folders for your daw. history stays on the node. if you diverge, you reconcile here.', (v) => save(() => post('/api/local/mode', { mode: v }))), radio('mode', 'node', ov.mode, 'files and full history', 'this computer runs its own store and can pair with other nodes (set up with stemma init).', (v) => save(() => post('/api/local/mode', { mode: v }))))),
         await nodeOrderWindow(err),
     ];

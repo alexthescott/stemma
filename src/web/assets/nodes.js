@@ -16,6 +16,7 @@ export async function nodesView(root) {
     const peerWindows = data.peers.map((p) => peerWindow(p, data.projects, refresh));
     root.append(h('div', { class: 'page-head' }, h('h1', null, 'nodes'), h('span', { class: 'muted' }, 'other Stemma nodes you exchange versions with · nothing syncs by itself')), thisNode(data.node, refresh), bigFetch(data), ...(peerWindows.length ? peerWindows : [windowBox('linked nodes', [
             h('p', null, 'no node is linked yet.'),
+            h('p', { class: 'muted' }, 'a link is trust between two nodes. it is separate from the accounts this computer is signed in to, which are listed under accounts and stay until you sign out of them.'),
             h('p', { class: 'muted' }, 'create an invite code here and enter it on the other node, or enter a code from the other node above.')
         ])]));
 }

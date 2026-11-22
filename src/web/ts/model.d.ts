@@ -242,7 +242,9 @@ export interface FolderSummary {
   interrupted?: Interrupted | null;
   merged_into?: string | null;
 }
-export interface LocalRemote { server: string; user: string; device: string; scope: string; error?: string }
+/** `state`: `signed_in`, `sign_in_again` (the node refused this device's token, e.g. the password
+ *  changed there), `unreachable`, or `error`. `addresses` are the other addresses of the same node. */
+export interface LocalRemote { server: string; user: string; device: string; scope: string; error?: string; state?: string; addresses?: string[] }
 export interface NotFollowed { project: string; suggested_dir: string }
 export interface LocalOverview {
   folders: FolderSummary[];

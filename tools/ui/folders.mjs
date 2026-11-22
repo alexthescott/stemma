@@ -94,6 +94,8 @@ export async function folders(ctx) {
     await page.waitFor("document.querySelector('#hub-accounts .accounts-win input[value=node]')", 'the accounts section', 30000);
     t = await page.text('#hub-accounts');
     check(/signed in as admin/.test(t) && /projects i bring in/.test(t) && /everything shared with me/.test(t), 'the accounts section names the sign-in and offers which projects to list');
+    check(/separate from links between nodes/.test(t) && await page.eval("[...document.querySelectorAll('#hub-accounts .account-remote button')].some((b) => b.textContent === 'sign out')"), 'each sign-in says it is separate from links and can be signed out of');
+    check(await page.eval("document.querySelectorAll('#hub-accounts .account-remote').length === 1"), 'a node is one sign-in row, not one per address');
     await page.eval("document.getElementById('hub-computer').scrollIntoView({ block: 'start' })");    await page.shot('sync-settings.png', { full: false });
     // Every request the click makes is noted, so a failure says how far it got.
     await page.eval(`(() => { const real = window.fetch; window.__scopeLog = []; window.__scopeReal = real;

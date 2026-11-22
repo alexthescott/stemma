@@ -84,6 +84,95 @@ pub fn fold_duplicates(creds: &mut Credentials, server: &str) -> Vec<(String, En
     gone
 }
 
+/// Folds away sign-ins that are only another address of a node already signed in to: one made
+/// before the node said who it is (so it has no key), at an address the node now lists as its own.
+/// Without this such a row lingers as a second, dead sign-in. Links that named it follow the node,
+/// and the old token is told to stop (best effort, in the background). Does nothing when there is
+/// nothing to fold; returns how many sign-ins were folded.
+pub fn tidy(cfg: &Path) -> usize {
+    let result = (|| -> ClientResult<Vec<(String, String, Entry)>> {
+        let mut all = creds::load(cfg)?;
+        let mut folded = Vec::new();
+        let keepers: Vec<(String, Vec<String>)> = all
+            .servers
+            .iter()
+            .filter(|(_, e)| e.node.is_some())
+            .map(|(s, e)| (s.clone(), e.addresses.clone()))
+            .collect();
+        for (keeper, addresses) in keepers {
+            for old in addresses.iter().filter(|a| **a != keeper) {
+                if all.servers.get(old).is_some_and(|e| e.node.is_none()) {
+                    if let Some(e) = all.servers.remove(old) {
+                        folded.push((old.clone(), keeper.clone(), e));
+                    }
+                }
+            }
+        }
+        if folded.is_empty() {
+            return Ok(folded);
+        }
+        creds::save(cfg, &all)?;
+        for (old, keeper, _) in &folded {
+            repoint(cfg, std::slice::from_ref(old), keeper)?;
+        }
+        Ok(folded)
+    })();
+    match result {
+        Ok(folded) => {
+            let n = folded.len();
+            for (old, keeper, e) in folded {
+                log_info!(
+                    "nodes",
+                    "{old} is another address of {keeper}; one sign-in kept"
+                );
+                // The same node answers at either address, so its own address ends the token.
+                std::thread::spawn(move || {
+                    if let Ok(url) = parse_server_url(&keeper) {
+                        let _ = Http::new(&url, Some(e.token)).delete("/api/tokens/current");
+                    }
+                });
+            }
+            n
+        }
+        Err(e) => {
+            log_warn!("nodes", "could not tidy the sign-ins: {e}");
+            0
+        }
+    }
+}
+
+/// Signs this computer out of the node signed in at `server`: forgets the sign-in here first (so it
+/// is gone even when the node cannot be reached), then asks the node to end the device's token.
+/// Folders that followed the node stay as they are; they just have nothing to sync with until a
+/// sign-in is made again. Returns whether the node confirmed ending the token.
+pub fn sign_out(cfg: &Path, server: &str) -> ClientResult<bool> {
+    let mut all = creds::load(cfg)?;
+    let server = signed_in_as(&all, server);
+    let Some(entry) = all.servers.remove(&server) else {
+        return Err(super::error::ClientError::Refused(format!(
+            "this computer is not signed in to {server}"
+        )));
+    };
+    creds::save(cfg, &all)?;
+    picked().lock_or_recover().remove(&server);
+    if let Some(cache) = creds::cache_dir() {
+        super::webcache::Store::new(&cache).purge(&server, &entry.user);
+    }
+    log_info!("nodes", "signed out of {server}");
+    // Whichever address of the node answers can end the token.
+    let home = parse_server_url(&server)?;
+    let revoked = reachable(&server, &entry)
+        .ok()
+        .or(Some(home))
+        .and_then(|url| {
+            Http::new(&url, Some(entry.token))
+                .delete("/api/tokens/current")
+                .ok()
+        })
+        .is_some_and(|r| r.ok() || r.status == 401 || r.status == 404);
+    Ok(revoked)
+}
+
 /// Links that followed a project at one of `old` now name `new`: the same node, the address that
 /// is signed in.
 pub fn repoint(cfg: &Path, old: &[String], new: &str) -> ClientResult<()> {
@@ -290,6 +379,66 @@ mod tests {
         assert_eq!(gone[0].0, "https://mini.tail0.ts.net");
         // One the node does not claim is left alone.
         assert!(c.servers.contains_key("https://unlisted.example.com"));
+    }
+
+    fn config_with(entries: &[(&str, Entry)]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let mut c = Credentials::default();
+        for (s, e) in entries {
+            c.servers.insert((*s).to_owned(), e.clone());
+        }
+        creds::save(dir.path(), &c).unwrap();
+        dir
+    }
+
+    #[test]
+    fn tidy_folds_a_keyless_sign_in_the_node_lists_as_its_own_and_moves_the_links() {
+        let mut kept = signed(Some("aa"));
+        kept.addresses = vec!["http://127.0.0.1:1".into(), "http://127.0.0.1:2".into()];
+        let dir = config_with(&[
+            ("http://127.0.0.1:1", kept),
+            ("http://127.0.0.1:2", signed(None)),
+            ("http://127.0.0.1:3", signed(None)),
+        ]);
+        links::save(
+            dir.path(),
+            &links::Links {
+                links: vec![links::Link {
+                    dir: "/x".into(),
+                    server: "http://127.0.0.1:2".into(),
+                    project: "p".into(),
+                    line: "main".into(),
+                    last_synced: None,
+                    last_synced_at: None,
+                }],
+            },
+        )
+        .unwrap();
+        assert_eq!(tidy(dir.path()), 1);
+        let after = creds::load(dir.path()).unwrap();
+        let names: Vec<_> = after.servers.keys().cloned().collect();
+        assert_eq!(names, vec!["http://127.0.0.1:1", "http://127.0.0.1:3"]);
+        assert_eq!(
+            links::load(dir.path()).unwrap().links[0].server,
+            "http://127.0.0.1:1"
+        );
+        assert_eq!(tidy(dir.path()), 0, "nothing more to fold");
+    }
+
+    #[test]
+    fn signing_out_forgets_the_sign_in_even_when_the_node_cannot_be_reached() {
+        let dir = config_with(&[
+            ("http://127.0.0.1:1", signed(Some("aa"))),
+            ("http://127.0.0.1:3", signed(None)),
+        ]);
+        let revoked = sign_out(dir.path(), "http://127.0.0.1:1").unwrap();
+        assert!(!revoked, "nothing answered to confirm it");
+        let after = creds::load(dir.path()).unwrap();
+        assert_eq!(
+            after.servers.keys().cloned().collect::<Vec<_>>(),
+            vec!["http://127.0.0.1:3"]
+        );
+        assert!(sign_out(dir.path(), "http://127.0.0.1:1").is_err());
     }
 
     #[test]

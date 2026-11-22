@@ -54,6 +54,26 @@ pub(super) async fn post_connect(
 }
 
 #[derive(Deserialize)]
+pub(super) struct SignoutBody {
+    server: String,
+}
+
+/// Signs this computer out of a node: the sign-in is forgotten here and the node is asked to end
+/// the device's token. Folders that followed the node stay where they are.
+pub(super) async fn post_signout(
+    Extension(st): Extension<LocalState>,
+    Json(b): Json<SignoutBody>,
+) -> Result<Json<Value>, ApiError> {
+    let revoked = blocking(move || {
+        let revoked = crate::client::nodes::sign_out(st.cfg(), &b.server)?;
+        st.refresh();
+        Ok(revoked)
+    })
+    .await?;
+    Ok(Json(json!({ "signed_out": true, "revoked": revoked })))
+}
+
+#[derive(Deserialize)]
 pub(super) struct ScopeBody {
     server: String,
     scope: Scope,
