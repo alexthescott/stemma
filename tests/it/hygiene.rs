@@ -78,7 +78,7 @@ const URLS: &[(&str, usize)] = &[
     ("server/webauthn.rs", 2),
     ("service/launchd.rs", 1),
     ("service/schtasks.rs", 1),
-    ("tray/model.rs", 4),
+    ("tray/model.rs", 6),
     ("tray/shell.rs", 2),
 ];
 

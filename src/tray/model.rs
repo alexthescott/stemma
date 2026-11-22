@@ -369,9 +369,31 @@ pub fn web_url(s: &Status) -> String {
             return local.clone();
         }
     }
-    s.folders
-        .first()
-        .map_or_else(|| crate::DEFAULT_WEB_URL.to_owned(), |f| f.server.clone())
+    s.folders.first().map_or_else(
+        || crate::DEFAULT_WEB_URL.to_owned(),
+        |f| at_localhost(&f.server),
+    )
+}
+
+/// A folder's server on this computer, opened at `localhost` like this computer's own node
+/// (`client::status::local_web_url`): passkeys only work there, and the sign-in cookie belongs to
+/// the name, so `127.0.0.1` is a second, signed-out site where changes to this computer cannot be
+/// confirmed. Anything that is not exactly a loopback IP and a port (then a path, or nothing) is
+/// left as it is: `127.0.0.1:80@evil.example` names another host.
+fn at_localhost(url: &str) -> String {
+    let Some(authority) = url.strip_prefix("http://") else {
+        return url.to_owned();
+    };
+    for loopback in ["127.0.0.1:", "[::1]:"] {
+        let Some(rest) = authority.strip_prefix(loopback) else {
+            continue;
+        };
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 && (digits == rest.len() || rest[digits..].starts_with('/')) {
+            return format!("http://localhost:{rest}");
+        }
+    }
+    url.to_owned()
 }
 
 /// The web UI this computer's person should see. The client's own screens (`stemma serve` in
@@ -668,6 +690,28 @@ mod tests {
         // Not serving: the folder's own server is still what opens.
         s.host.state = HostState::Stopped;
         assert_eq!(web_url(&s), "http://nas:8090");
+    }
+
+    #[test]
+    fn a_folders_server_on_this_computer_opens_at_localhost() {
+        // Just after a restart the tray's last look says "not serving", and the folders here were
+        // linked at 127.0.0.1: opening that gave a page where no passkey can confirm anything.
+        let mut s = status(HostState::Stopped, &[FolderState::Synced]);
+        for (linked, opened) in [
+            ("http://127.0.0.1:9000", "http://localhost:9000"),
+            ("http://127.0.0.1:9000/", "http://localhost:9000/"),
+            ("http://[::1]:9000", "http://localhost:9000"),
+            ("http://localhost:9000", "http://localhost:9000"),
+            ("http://nas:8090", "http://nas:8090"),
+            (
+                "http://127.0.0.1:80@evil.example",
+                "http://127.0.0.1:80@evil.example",
+            ),
+            ("http://127.0.0.1:/x", "http://127.0.0.1:/x"),
+        ] {
+            s.folders[0].server = linked.into();
+            assert_eq!(web_url(&s), opened, "{linked}");
+        }
     }
 
     #[test]
