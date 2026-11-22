@@ -48,13 +48,25 @@ pub fn learn_from(entry: &mut Entry, reply: &Value) {
 /// tokens are to be revoked). Links and other records that named them are re-pointed by
 /// [`repoint`]. Nothing happens when the node's key isn't known.
 pub fn fold_duplicates(creds: &mut Credentials, server: &str) -> Vec<(String, Entry)> {
-    let Some(key) = creds.servers.get(server).and_then(|e| e.node.clone()) else {
+    let Some(kept) = creds.servers.get(server) else {
         return Vec::new();
     };
+    let Some(key) = kept.node.clone() else {
+        return Vec::new();
+    };
+    // A sign-in whose node was never learned (the address did not answer back then) is the same
+    // node when this one says it answers there; otherwise it would linger as a dead choice.
+    let listed = kept.addresses.clone();
     let same: Vec<String> = creds
         .servers
         .iter()
-        .filter(|(s, e)| s.as_str() != server && e.node.as_deref() == Some(key.as_str()))
+        .filter(|(s, e)| {
+            s.as_str() != server
+                && match e.node.as_deref() {
+                    Some(k) => k == key.as_str(),
+                    None => listed.contains(s),
+                }
+        })
         .map(|(s, _)| s.clone())
         .collect();
     let mut gone = Vec::new();
@@ -257,6 +269,27 @@ mod tests {
             signed_in_as(&c, "https://elsewhere.example.com"),
             "https://elsewhere.example.com"
         );
+    }
+
+    #[test]
+    fn a_dead_sign_in_the_node_lists_as_its_own_address_is_folded_away() {
+        let mut c = Credentials::default();
+        // Signed in at the tailnet name before it ever answered: no key, no addresses.
+        c.servers
+            .insert("https://mini.tail0.ts.net".into(), signed(None));
+        c.servers
+            .insert("https://unlisted.example.com".into(), signed(None));
+        let mut kept = signed(Some("aa"));
+        kept.addresses = vec![
+            "https://node.example.com".into(),
+            "https://mini.tail0.ts.net".into(),
+        ];
+        c.servers.insert("https://node.example.com".into(), kept);
+        let gone = fold_duplicates(&mut c, "https://node.example.com");
+        assert_eq!(gone.len(), 1);
+        assert_eq!(gone[0].0, "https://mini.tail0.ts.net");
+        // One the node does not claim is left alone.
+        assert!(c.servers.contains_key("https://unlisted.example.com"));
     }
 
     #[test]
