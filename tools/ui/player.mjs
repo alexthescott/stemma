@@ -24,6 +24,20 @@ export async function player(ctx) {
   check(art.blank, 'the next track does not keep the previous track\'s cover');
   check(art.late, 'cover art that arrives after the track starts appears in the dock straight away');
 
+  // A thumbnail that has arrived loses the "being made" dither; it used to stay drawn over the picture.
+  const thumbDone = await page.eval(`${mod('deskutil.js')}.then(async (d) => {
+    const t = document.createElement('div');
+    t.className = 'thumb';
+    Object.assign(t.style, { position: 'fixed', left: '0', top: '0', width: '40px', height: '40px' });
+    document.body.append(t);
+    d.lazyThumbnail(t, '/icon-32.png');
+    for (let i = 0; i < 50 && !t.querySelector('img'); i++) await new Promise((r) => setTimeout(r, 100));
+    const out = { arrived: !!t.querySelector('img'), pending: t.classList.contains('pending') };
+    t.remove();
+    return out;
+  })`);
+  check(thumbDone.arrived && !thumbDone.pending, `a thumbnail that has arrived is not covered by the loading dither (${JSON.stringify(thumbDone)})`);
+
   // No cover in the file: a seeded plate at once, the dithered picture of the sound once peaks arrive.
   const plain = await page.eval(`${mod('player.js')}.then((p) => {
     const q = () => document.querySelector('.dock-art');
