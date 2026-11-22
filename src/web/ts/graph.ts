@@ -6,7 +6,7 @@ import { layoutGraph, edgePath, simplifyHistory } from './graphlayout.js';
 import type { ProjectLog, Snapshot } from './model.js';
 import type { PageTarget } from './project.js';
 
-interface GraphDrawOptions { headsAt: Map<string, string[]>; currentSnap?: string; snapParam: string; go(next: PageTarget): void }
+interface GraphDrawOptions { headsAt: Map<string, string[]>; currentSnap?: string; snapParam: string; go(next: PageTarget): void; pick?: string }
 interface GraphPanelOptions extends GraphDrawOptions {
   project: string;
   line: string;
@@ -25,7 +25,7 @@ function svg(tag: string, attrs: Record<string, string | number>) {
 }
 
 /** Fetches the whole graph and draws it. Returns the element immediately; it fills in when ready. */
-export function graphPanel({ project, line, path, headsAt, currentSnap, snapParam, go }: GraphPanelOptions) {
+export function graphPanel({ project, line, path, headsAt, currentSnap, snapParam, go, pick }: GraphPanelOptions) {
   const box = h('div', { class: 'graph' }, h('p', { class: 'muted' }, 'loading the graph…'));
   Promise.all([
     get<ProjectLog>(urls.log(project, line, true)),
@@ -33,14 +33,18 @@ export function graphPanel({ project, line, path, headsAt, currentSnap, snapPara
   ]).then(([all, touching]) => {
     const snapshots = touching ? simplifyHistory(all.snapshots, new Set(touching.snapshots.map((s) => s.id))) : all.snapshots;
     if (touching && !snapshots.length) { box.replaceChildren(h('p', { class: 'muted' }, 'no version changed this.')); return; }
-    box.replaceChildren(...drawGraph(snapshots, { headsAt, currentSnap, snapParam, go }));
+    box.replaceChildren(...drawGraph(snapshots, { headsAt, currentSnap, snapParam, go, pick }));
+    // A version picked on the rail: bring it into view and to the keyboard.
+    const picked = box.querySelector<HTMLElement>('.graph-row.picked');
+    picked?.scrollIntoView({ block: 'nearest' });
+    picked?.focus({ preventScroll: true });
   }, () => {
     box.replaceChildren(h('p', { class: 'error' }, 'could not load the graph.'));
   });
   return box;
 }
 
-export function drawGraph(snapshots: Snapshot[], { headsAt, currentSnap, snapParam, go }: GraphDrawOptions) {
+export function drawGraph(snapshots: Snapshot[], { headsAt, currentSnap, snapParam, go, pick }: GraphDrawOptions) {
   if (!snapshots.length) return [h('p', { class: 'muted' }, 'nothing here yet.')];
   const g = layoutGraph(snapshots);
   const width = g.lanes * COL_W + COL_W / 2;
@@ -74,7 +78,8 @@ export function drawGraph(snapshots: Snapshot[], { headsAt, currentSnap, snapPar
     return h('li', { style: { height: `${ROW_H}px` } },
       h('button', {
         type: 'button',
-        class: `graph-row${isCurrent ? ' current' : ''}`,
+        class: `graph-row${isCurrent ? ' current' : ''}${s.id === pick ? ' picked' : ''}`,
+        'data-snap': s.id,
         title: `${s.message || '(no message)'}\n${s.author} \u00b7 ${fmtDate(s.timestamp)} \u00b7 ${s.id.slice(0, 12)}`,
         'aria-current': isCurrent && snapParam ? 'true' : null,
         onclick: () => go({ snap: s.id }),

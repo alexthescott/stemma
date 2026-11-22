@@ -1,5 +1,5 @@
 // The sync overview, the merge flow, uploads that go wrong, deleting a line.
-import { check, sleep, keep } from './harness.mjs';
+import { check, sleep, keep, fullHistory } from './harness.mjs';
 
 export async function lines(ctx) {
   const { page, A } = ctx;
@@ -21,8 +21,33 @@ export async function lines(ctx) {
   const opts = await page.eval("[...document.querySelectorAll('.proj-head select option')].map((o) => o.textContent).join('|')");
   check(/take-2 \u00b7 1 ahead/.test(opts), 'the line picker says a line is ahead of the others');
   check(opts.split('|').includes('main'), `main is what lines are measured against, so it has no "ahead" note (${opts})`);
+  // The header is one bar: the name, a few chips to glance at, and upload. The picker is in the line chip's drawer.
+  check(await page.eval("!!document.querySelector('.proj-head .ph-bar .ph-chips .chip-line') && document.querySelector('#ph-drawer-line').hidden && !!document.querySelector('#ph-drawer-line select')"), 'the line picker is in the line chip\'s drawer, closed until asked for');
+  await page.click('.chip-line');
+  check(await page.eval("!document.querySelector('#ph-drawer-line').hidden && document.querySelector('.chip-line').getAttribute('aria-expanded') === 'true'"), 'the line chip opens its drawer');
+  await page.click('.chip-access');
+  check(await page.eval("document.querySelector('#ph-drawer-line').hidden && !document.querySelector('#ph-drawer-access').hidden"), 'one drawer at a time: opening another chip closes the first');
+  await page.eval("document.querySelector('#ph-drawer-access').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+  check(await page.eval("document.querySelector('#ph-drawer-access').hidden && document.activeElement === document.querySelector('.chip-access')"), 'Escape closes a drawer and returns to its chip');
+  check(/\d/.test(await page.text('.chip-size')), 'the size chip shows what this version takes up');
+  // History starts as a narrow graph of every line; each version has a card, and a click opens the full graph at it.
+  await page.eval("document.querySelector('.win.history .rail-close')?.click()"); // an earlier section may have widened it
+  await page.waitFor("document.querySelectorAll('.history-rail .rail-row').length >= 3", 'the history rail');
+  check(await page.eval("document.querySelector('.history-rail').getBoundingClientRect().width <= 120"), 'the history rail is narrow');
+  // "main edit" and "take edit" are saved in the same second, so either may come first; "base" is the oldest.
+  const railMsgs = await page.eval("[...document.querySelectorAll('.history-rail .rail-tip-msg')].map((m) => m.textContent).join('|')");
+  check(['take edit|main edit|base', 'main edit|take edit|base'].includes(railMsgs), `the rail draws both lines, newest first, with a card for each version (${railMsgs})`);
+  check(await page.eval("document.querySelectorAll('.history-rail .r-dot.cur.head').length === 1 && document.querySelectorAll('.history-rail .r-edge.cur').length >= 1"), 'the line being viewed is drawn in the highlight, its newest version filled');
+  await page.eval("[...document.querySelectorAll('.history-rail .rail-row')].find((b) => /take edit/.test(b.getAttribute('aria-label'))).click()");
+  await page.waitFor("document.querySelector('.win.history .graph-row.picked')", 'the full graph with the picked version');
+  check(/take edit/.test(await page.text('.win.history .graph-row.picked')), 'clicking a version on the rail opens the full history with that version picked');
+  await page.click('.win.history .view-toggle button', 'list');
+  await page.click('.win.history .rail-close');
+  await page.waitFor("document.querySelector('.history-rail .rail-row')", 'the rail again');
+  check(true, 'the full history closes back to the rail');
   // A file's history lists only the versions that changed it: kick.txt is the same in "main edit".
   await page.go('#/p/Lines%20Test?line=main&path=kick.txt');
+  await fullHistory(page);
   await page.waitFor("document.querySelector('.history-scope')", 'the file history scope buttons');
   await page.eval("[...document.querySelectorAll('[aria-label=\"History view\"] button')].find((b) => b.textContent === 'list').click()");
   const msgs = () => page.eval("[...document.querySelectorAll('.history-list .snap-msg')].map((m) => m.textContent).join('|')");
@@ -57,10 +82,10 @@ export async function lines(ctx) {
 
   await page.go('#/p/Lines%20Test');
   await page.waitFor("document.querySelector('.proj-head select')", 'the Lines Test page again');
-  check(await page.eval("document.querySelectorAll('.proj-head .ph-row').length === 2 && !!document.querySelector('.proj-head .ph-line .ph-actions')"), 'the project header is one block: identity, then the line and its actions');
+  check(await page.eval("document.querySelectorAll('.proj-head .ph-bar').length === 1 && !!document.querySelector('.proj-head .ph-bar .ph-actions .button.primary')"), 'the project header is one bar: the name, the glance chips, and upload');
   // Waits: the hash did not change, so the page shown may still be the one from before the restore
   // (one line, nothing to merge) until the restore's redraw lands.
-  check(await page.waitFor("[...document.querySelectorAll('.ph-actions button')].some((b) => /^merge/.test(b.textContent))", 'the merge button', 5000).catch(() => false), 'merge is a visible button beside upload and fork, not buried in a menu');
+  check(await page.waitFor("[...document.querySelectorAll('#ph-drawer-line button')].some((b) => /^merge/.test(b.textContent))", 'the merge button', 5000).catch(() => false), 'merge is a button in the line chip\'s drawer, with fork, not buried in the ⋯ menu');
   await page.click('.ph-actions button', 'upload');
   await page.waitFor("document.querySelector('dialog.wide .dropzone')", 'the upload dialog');
   check(await page.eval("[...document.querySelectorAll('dialog.wide label')].every((l) => !/Project name/.test(l.textContent) || l.offsetParent === null)"), 'the upload dialog for an existing project has no visible "Project name" field');
@@ -132,7 +157,7 @@ export async function lines(ctx) {
     await page.click('dialog.wide button', 'cancel');
     await page.waitFor("!document.querySelector('dialog.wide')", 'the upload dialog closing');
   }
-  await page.click('.ph-actions button', 'merge');
+  await page.click('#ph-drawer-line button', 'merge');
   await page.waitFor("document.querySelector('dialog.merge-flow .merge-headline')", 'the merge preview');
   await page.eval("(() => { const s = document.querySelector('dialog.merge-flow select'); s.value = 'take-2'; s.dispatchEvent(new Event('change')); })()");
   await page.waitFor("/need/.test(document.querySelector('dialog.merge-flow .merge-headline')?.textContent || '')", 'the preview names what needs a decision');
@@ -156,8 +181,9 @@ export async function lines(ctx) {
   await page.waitFor("!document.querySelector('dialog.merge-flow')", 'the merge dialog closing');
   await sleep(500); // closing sends the page to the merged line; let that settle before going elsewhere
   await page.go('#/p/Lines%20Test?line=take-2');
-  await page.waitFor("document.querySelector('.ph-line .line-note')", 'the merged note on the line');
-  check(/merged into undo-main-/.test(await page.text('.ph-line')), 'a merged line says where it went, beside the picker');
+  await page.waitFor("document.querySelector('#ph-drawer-line .line-note')", 'the merged note on the line');
+  check(/merged into undo-main-/.test(await page.eval("document.querySelector('#ph-drawer-line').textContent")), 'a merged line says where it went, beside the picker');
+  check(await page.eval("document.querySelector('.chip-line').classList.contains('attention') && /merged/.test(document.querySelector('.chip-line').textContent)"), 'the line chip says the line is merged without opening it');
   await page.click('.ph-which button', 'delete line');
   await page.waitFor("document.querySelector('dialog.line-dialog')", 'delete dialog for a merged line');
   check(!await page.eval("!!document.querySelector('dialog.line-dialog input[type=text]')") && /Nothing is lost/.test(await page.text('dialog.line-dialog')), 'deleting a merged line needs no typing and says nothing is lost');

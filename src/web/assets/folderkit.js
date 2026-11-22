@@ -42,6 +42,8 @@ export function ago(ts) {
         return `${Math.floor(s / 3600)} h ago`;
     return `${Math.floor(s / 86400)} d ago`;
 }
+/** A folder state in words: "in sync", "diverged"... */
+export const stateLabel = (state) => STATE[state] || state;
 export const tag = (state) => h('span', { class: `sync-state ls-${state}` }, STATE[state] || state);
 // Runs `work` for a button: disabled while it runs, errors shown in `errBox`.
 export async function act(btn, errBox, work) {

@@ -13,7 +13,7 @@ function svg(tag, attrs) {
     return el;
 }
 /** Fetches the whole graph and draws it. Returns the element immediately; it fills in when ready. */
-export function graphPanel({ project, line, path, headsAt, currentSnap, snapParam, go }) {
+export function graphPanel({ project, line, path, headsAt, currentSnap, snapParam, go, pick }) {
     const box = h('div', { class: 'graph' }, h('p', { class: 'muted' }, 'loading the graph…'));
     Promise.all([
         get(urls.log(project, line, true)),
@@ -24,13 +24,17 @@ export function graphPanel({ project, line, path, headsAt, currentSnap, snapPara
             box.replaceChildren(h('p', { class: 'muted' }, 'no version changed this.'));
             return;
         }
-        box.replaceChildren(...drawGraph(snapshots, { headsAt, currentSnap, snapParam, go }));
+        box.replaceChildren(...drawGraph(snapshots, { headsAt, currentSnap, snapParam, go, pick }));
+        // A version picked on the rail: bring it into view and to the keyboard.
+        const picked = box.querySelector('.graph-row.picked');
+        picked?.scrollIntoView({ block: 'nearest' });
+        picked?.focus({ preventScroll: true });
     }, () => {
         box.replaceChildren(h('p', { class: 'error' }, 'could not load the graph.'));
     });
     return box;
 }
-export function drawGraph(snapshots, { headsAt, currentSnap, snapParam, go }) {
+export function drawGraph(snapshots, { headsAt, currentSnap, snapParam, go, pick }) {
     if (!snapshots.length)
         return [h('p', { class: 'muted' }, 'nothing here yet.')];
     const g = layoutGraph(snapshots);
@@ -62,7 +66,8 @@ export function drawGraph(snapshots, { headsAt, currentSnap, snapParam, go }) {
         const isCurrent = s.id === currentSnap;
         return h('li', { style: { height: `${ROW_H}px` } }, h('button', {
             type: 'button',
-            class: `graph-row${isCurrent ? ' current' : ''}`,
+            class: `graph-row${isCurrent ? ' current' : ''}${s.id === pick ? ' picked' : ''}`,
+            'data-snap': s.id,
             title: `${s.message || '(no message)'}\n${s.author} \u00b7 ${fmtDate(s.timestamp)} \u00b7 ${s.id.slice(0, 12)}`,
             'aria-current': isCurrent && snapParam ? 'true' : null,
             onclick: () => go({ snap: s.id }),

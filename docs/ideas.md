@@ -196,3 +196,8 @@ Carried over from `docs/archive/BUILD_PLAN.md`, which has the context for each.
 * **Passkey labels per address.** The passkeys list could say which address each passkey works at
   (`localhost` or the public name); that needs the relying party stored with each credential (a schema
   migration).
+* **History rail on phones.** Under the files on a narrow screen the rail is a tall thin column with no
+  hover; a horizontal strip (newest on the left) would fit better, with a tap opening the full history.
+* **Pinned lines on the history rail.** The rail draws your line, diverged copies and the two most
+  recently touched lines, so what folds changes from day to day. Letting a person pin lines would keep
+  the drawing steady for those who want it.

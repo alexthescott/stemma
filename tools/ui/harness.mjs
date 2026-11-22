@@ -129,4 +129,11 @@ export function portFree(port) {
 export const mod = (file) => `import(document.querySelector('script[type=module]').src.replace(/app\\.js$/, '${file}'))`;
 
 /** What the service worker has kept of the node's answers. */
+/** The project page's history starts as a narrow graph; the list and its scope buttons are in the full view. */
+export async function fullHistory(page) {
+  await page.waitFor("document.querySelector('.history-rail, .win.history')", 'the history beside the files');
+  await page.eval("document.querySelector('.history-rail .rail-open')?.click()");
+  await page.waitFor("document.querySelector('.win.history')", 'the full history');
+}
+
 export const dataKeys = "caches.open('stemma-data-v1').then((c) => c.keys()).then((k) => k.map((r) => r.url))";

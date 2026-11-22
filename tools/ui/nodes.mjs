@@ -1,5 +1,5 @@
 // Nodes, fetch, push, and history scoped to a folder.
-import { check, cli, noise, folder, root } from './harness.mjs';
+import { check, cli, noise, folder, root, fullHistory } from './harness.mjs';
 
 export async function nodes(ctx) {
   const { page, A, B, aUrl, bUrl, bCode } = ctx;
@@ -89,6 +89,7 @@ export async function nodes(ctx) {
   await page.eval("document.querySelectorAll('dialog[open]').forEach((d) => d.close())");
   const histMsgs = "[...document.querySelectorAll('.history-list .snap-msg')].map((m) => m.textContent).join('|')";
   await page.go('#/p/Night%20Drive?line=brighter&path=cover');
+  await fullHistory(page);
   await page.waitFor("document.querySelector('.history-scope')", 'the history scope buttons inside a folder');
   check(await page.eval(histMsgs) === 'first mix', 'inside a folder that has not changed since the first version, history shows only that version');
   check(await page.eval("document.querySelector('.history-scope [aria-pressed=true]').textContent") === 'changes in cover/', 'the history says it is showing changes in this folder');

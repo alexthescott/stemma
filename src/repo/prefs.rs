@@ -19,6 +19,7 @@ pub const UI_KEYS: &[(&str, &[&str])] = &[
     ("fileView", &["icons", "list"]),
     ("fileSort", &["name", "size", "kind"]),
     ("historyView", &["list", "graph"]),
+    ("historyRail", &["narrow", "wide"]),
     ("autoNext", &["on", "off"]),
 ];
 

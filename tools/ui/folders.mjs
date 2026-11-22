@@ -27,6 +27,8 @@ export async function folders(ctx) {
     // The project page shows the node's version next to the local one.
     await page.go('#/p/Night%20Drive');
     await page.waitFor("document.querySelector('.local-folder-win')", 'the local folder on the project page', 30000);
+    check(/changed here/.test(await page.text('.chip-sync')) && await page.eval("document.querySelector('.chip-sync').classList.contains('attention') && !document.querySelector('.chip-sync').hidden"), 'the sync chip says the folder here has changes, without opening it');
+    await page.click('.chip-sync');
     check(/2 files changed/.test(await page.text('.local-folder-win')), 'the folder row says how many files changed, and opens to list them');
     await page.eval("document.querySelectorAll('.local-folder-win details').forEach((d) => { d.open = true; })");
     t = await page.text('.local-folder-win');
@@ -35,6 +37,7 @@ export async function folders(ctx) {
     check(await page.eval("[...document.querySelectorAll('.local-folder-win a')].some((a) => a.getAttribute('href').startsWith('#/folders/folder?dir='))"), 'and links to that folder\'s own screen');
     await page.eval('location.reload()'); // a dialog from the section before may still be open
     await page.waitFor("document.querySelector('.local-folder-win')", 'the local folder after reloading', 30000);
+    await page.click('.chip-sync');
     await sleep(500);
     await page.shot('project-local-folder.png');
 

@@ -12,7 +12,10 @@ import { peerBanner, remoteOf, syncNowButton } from './peers.js';
 import { pushButton } from './push.js';
 import { loadFileMeta, fileMetaPanel } from './filemeta.js';
 import { fileDesktop } from './desktop.js';
-import { localFolderWindows } from './localfolders.js';
+import { localFolderStatus } from './localfolders.js';
+import { stateLabel } from './folderkit.js';
+import { historyRail } from './rail.js';
+import { icon } from './icons.js';
 import { buildTree, applyAll, pendingFor, parentOf, baseName } from './editmodel.js';
 import { renderMarkdown } from './markdown.js';
 import { uiPref, saveUiPref } from './prefs.js';
@@ -135,28 +138,51 @@ export async function projectView(root, name, params, me) {
     else
         edit = { line, createFrom: null };
     const tree = loadedTree || (edit && !head ? { snapshot: '', entries: [], dirs: [] } : null);
-    const syncSlot = h('span', { class: 'sync-slot' });
-    syncNowButton(name, detail, () => onDone()).then((b) => { if (b)
-        syncSlot.append(b); }).catch(() => { });
-    // Admins can send a line of their own to a linked node (it arrives there as a copy to merge).
-    if (!onMirror && head)
-        pushButton(name, () => onDone(), line).then((b) => { if (b)
-            syncSlot.append(b); }).catch(() => { });
+    const syncButtons = [
+        syncNowButton(name, detail, () => onDone()),
+        // Admins can send a line of their own to a linked node (it arrives there as a copy to merge).
+        !onMirror && head ? pushButton(name, () => onDone(), line) : Promise.resolve(null),
+    ];
     const banner = peerBanner({ project: name, detail, line, lineNames, me, onDone });
     // Folders on this computer that follow this project, shown beside the node's version. Filled in
     // when ready: looking at a folder can take a moment, and the page must not wait for it.
-    const localSlot = h('div', { class: 'copies-slot' });
     const headFor = (l) => (l === line
         ? Promise.resolve(log?.snapshots?.[0])
         : get(urls.log(name, l)).then((x) => x.snapshots?.[0]).catch(() => null));
-    localFolderWindows(name, headFor, line).then((ws) => localSlot.append(...ws)).catch(() => { });
+    const local = localFolderStatus(name, headFor, line);
     clear(root);
-    root.append(windowBox(`library \u25b8 ${name}`, header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge, syncSlot, localSlot), 'head-win'), ...(banner ? [banner] : []), // append(null) would print the text "null"
+    root.append(windowBox(`library \u25b8 ${name}`, header({ name, detail, line, lineNames, currentSnap, onDone, canEdit, me, upload, canMerge, tree: loadedTree, local, syncButtons }), 'head-win'), ...(banner ? [banner] : []), // append(null) would print the text "null"
     h('div', { class: 'project-layout' }, h('div', { class: 'main-col' }, ...browserWindows({
         name, tree, line, snapParam, go, canEdit, edit, readOnlyWhy, upload, removal, meta, onDone, path: params.path || '',
-    })), windowBox(`history \u00b7 ${line}`, historyWindow({ name, line, log, headsAt, currentSnap, snapParam, go, canEdit, onMirror, scope: scope && scopeLog ? { ...scope, log: scopeLog } : null }), 'history')));
+    })), historyColumn(detail, { name, line, log, headsAt, currentSnap, snapParam, go, canEdit, onMirror, scope: scope && scopeLog ? { ...scope, log: scopeLog } : null })));
 }
-function header(name, detail, line, lineNames, ref, currentSnap, go, onDone, canEdit, me, upload, canMerge, syncBtn, copiesSlot) {
+// History is narrow until asked for: a graph of the project to glance at (rail.js), or the full
+// history beside it (every version, every line). Which one is remembered in this browser.
+function historyColumn(detail, c) {
+    const col = h('div', { class: 'history-col' });
+    const show = (wide, pick, remember = true) => {
+        if (remember)
+            saveUiPref('historyRail', wide ? 'wide' : 'narrow');
+        col.classList.toggle('wide', wide);
+        if (!wide) {
+            col.replaceChildren(historyRail({ project: c.name, detail, line: c.line, currentSnap: c.currentSnap, onOpen: (snap) => show(true, snap) }));
+            return;
+        }
+        const close = h('button', { type: 'button', class: 'button small rail-close', 'aria-label': 'Back to the narrow graph', title: 'narrow', onclick: () => {
+                show(false);
+                col.querySelector('.rail-open')?.focus();
+            } }, icon('narrow'));
+        col.replaceChildren(windowBox(`history \u00b7 ${c.line}`, historyWindow({ ...c, pick, close }), 'history'));
+        if (remember)
+            col.querySelector('.rail-close')?.focus({ preventScroll: true });
+    };
+    show(uiPref('historyRail', 'narrow', ['narrow', 'wide']) === 'wide', undefined, false);
+    return col;
+}
+// The header is one row: the project's name, a few facts to glance at, and upload. Each fact is a
+// chip that opens a drawer with the rest of it (one drawer at a time); rare actions are behind ⋯.
+function header(o) {
+    const { name, detail, line, currentSnap, onDone, canEdit, me, upload, canMerge, tree } = o;
     // Lines that are fully merged into another and may be deleted by this person: grouped in the
     // picker so a project that collects them can be tidied at a glance.
     const tidy = detail.lines.filter((l) => l.name !== line && l.merged_into && canDeleteLine(detail.access, me, l).ok);
@@ -174,11 +200,94 @@ function header(name, detail, line, lineNames, ref, currentSnap, go, onDone, can
         onDone(); };
     const deleteHere = () => standing && openDeleteLineDialog({ project: name, line: standing, onDone: goneTo });
     const forkedFrom = detail.forked_from;
-    // Row 1: which project, and who it belongs to. Rare actions live behind "more".
-    const identity = h('div', { class: 'ph-row ph-identity' }, h('div', { class: 'ph-title' }, h('a', { href: '#/', class: 'crumb' }, 'projects'), ' / ', h('h1', { class: 'inline' }, name), detail.access === 'viewer' && h('span', { class: 'badge' }, 'view only'), h('button', {
-        class: 'badge access-chip', type: 'button', title: 'See who can access this project',
-        onclick: () => openAccessDialog(name, me, { canManage: detail.access === 'owner' }),
-    }, `🔒 ${ownersText(detail)}`), forkedFrom && h('span', { class: 'badge fork' }, 'forked from ', forkedFrom.project ? h('a', { href: hashFor(forkedFrom.project, { snap: forkedFrom.snapshot }) }, forkedFrom.project) : 'unknown', ` @ ${shortId(forkedFrom.snapshot)}`)), moreMenu([
+    const chips = [];
+    const drawers = [];
+    const toggle = (chip, drawer, open = drawer.hidden) => {
+        chips.forEach((c) => c.setAttribute('aria-expanded', 'false'));
+        drawers.forEach((d) => { d.hidden = true; });
+        if (open) {
+            chip.setAttribute('aria-expanded', 'true');
+            drawer.hidden = false;
+        }
+    };
+    const glance = (key, label, face, body) => {
+        const drawer = h('div', { class: `ph-drawer ph-drawer-${key}`, id: `ph-drawer-${key}`, role: 'region', 'aria-label': label, hidden: true }, body);
+        const chip = h('button', {
+            type: 'button', class: `chip chip-${key}`, 'aria-expanded': 'false', 'aria-controls': drawer.id,
+            onclick: () => toggle(chip, drawer),
+        }, face, h('span', { class: 'chip-caret', 'aria-hidden': 'true' }, '\u25be'));
+        drawer.addEventListener('keydown', (e) => { if (e.key === 'Escape') {
+            toggle(chip, drawer, false);
+            chip.focus();
+        } });
+        chips.push(chip);
+        drawers.push(drawer);
+        return chip;
+    };
+    // Sync: where the copies stand (the node's, and any folder on this computer), and the buttons that
+    // move versions between nodes. Hidden until there is something to say; filled in when known.
+    const syncMark = h('span', { class: 'chip-mark', 'aria-hidden': 'true' });
+    const syncText = h('span', null, 'sync');
+    const copies = h('div', { class: 'copies-slot' });
+    const syncActions = h('div', { class: 'row wrap ph-drawer-actions' });
+    const syncChip = glance('sync', 'Sync', [syncMark, icon('sync'), syncText], [copies, syncActions]);
+    syncChip.hidden = true;
+    o.local.then(({ rows, state }) => {
+        if (!rows.length)
+            return;
+        copies.append(...rows);
+        syncChip.hidden = false;
+        if (!state)
+            return;
+        syncText.textContent = state === 'not_kept' ? 'not on this computer' : stateLabel(state);
+        syncMark.classList.add(state === 'synced' ? 'ok' : state === 'diverged' ? 'diverged' : state === 'not_kept' ? 'none' : 'warn');
+        syncChip.classList.toggle('attention', state !== 'synced' && state !== 'not_kept');
+    }).catch(() => { });
+    for (const b of o.syncButtons)
+        b.then((el) => { if (el) {
+            syncActions.append(el);
+            syncChip.hidden = false;
+        } }).catch(() => { });
+    // Line: which one this is, how it stands, and what can be done to it.
+    const others = detail.lines.length - 1;
+    const lineChip = glance('line', 'Lines', [
+        icon('line'), h('span', null, line),
+        others > 0 && h('span', { class: 'muted' }, `+${others}`),
+        standing?.merged_into && h('span', { class: 'muted' }, '\u00b7 merged'),
+    ], [
+        h('div', { class: 'ph-which' }, h('label', { class: 'picker' }, 'line ', picker), standing?.merged_into && h('span', { class: 'badge line-note', title: 'Everything on this line is also in the other line' }, `merged into ${standing.merged_into}`), 
+        // A merged line is done with: the way to be rid of it is one click away, not in a menu.
+        canEdit && standing?.merged_into && removal.ok && h('button', { class: 'button small', type: 'button', onclick: deleteHere }, 'delete line\u2026'), forkedFrom && h('span', { class: 'badge fork' }, 'forked from ', forkedFrom.project ? h('a', { href: hashFor(forkedFrom.project, { snap: forkedFrom.snapshot }) }, forkedFrom.project) : 'unknown', ` @ ${shortId(forkedFrom.snapshot)}`)),
+        h('div', { class: 'row wrap ph-drawer-actions' }, canMerge && h('button', { class: 'button', type: 'button', onclick: () => openMergeDialog({
+                project: name, into: line, lines: o.lineNames, onDone,
+                // Once merged, a line may be deleted by an owner, or by the editor it is named after.
+                deletable: (l) => { const x = detail.lines.find((y) => y.name === l); return !!x && canDeleteLine(detail.access, me, { ...x, merged_into: line }).ok; },
+            }) }, 'merge\u2026'), currentSnap && h('button', { class: 'button', type: 'button', onclick: () => forkDialog(name, currentSnap, line, canEdit) }, 'fork from this version')),
+    ]);
+    // A line that is done with says so on its face, not only inside the drawer.
+    if (standing?.merged_into)
+        lineChip.classList.add('attention');
+    // Access: who can see it.
+    const people = detail.member_count ?? (detail.owners || []).length;
+    const accessChip = glance('access', 'Who can see this', [
+        icon('lock'), icon('people'), h('span', null, String(Math.max(people, 1))),
+        detail.access === 'viewer' && h('span', { class: 'muted' }, 'view only'),
+    ], [
+        h('p', null, ownersText(detail)),
+        h('div', { class: 'row wrap ph-drawer-actions' }, h('button', { class: 'button access-chip', type: 'button', onclick: () => openAccessDialog(name, me, { canManage: detail.access === 'owner' }) }, 'who can access'), detail.access === 'owner' && h('button', { class: 'button', type: 'button', onclick: () => openShareDialog(name, me) }, 'share')),
+    ]);
+    accessChip.setAttribute('aria-label', `${ownersText(detail)}${detail.access === 'viewer' ? ', view only' : ''}`);
+    // Size: what this version takes up, and by what.
+    if (tree?.entries.length) {
+        const total = tree.entries.reduce((n, e) => n + e.size, 0);
+        const parts = sizeParts(tree);
+        glance('size', 'What takes up space', [icon('drive'), h('span', null, fmtBytes(total))], [
+            h('p', { class: 'muted' }, `${tree.entries.length} file${tree.entries.length === 1 ? '' : 's'} \u00b7 ${fmtBytes(total)} in this version`),
+            h('div', { class: 'size-bar', 'aria-hidden': 'true' }, parts.map((p, i) => h('span', { class: `size-seg s${i}`, style: { flexGrow: String(p.bytes) } }))),
+            h('ul', { class: 'plain size-legend' }, parts.map((p, i) => h('li', null, h('span', { class: `size-sw s${i}`, 'aria-hidden': 'true' }), p.name, ' ', h('span', { class: 'muted' }, fmtBytes(p.bytes))))),
+        ]);
+    }
+    const more = moreMenu([
         currentSnap && { label: 'download version as .zip', href: urls.zip(name, currentSnap) },
         canEdit && standing && line !== 'main' && !standing.remote && (removal.ok
             ? { label: 'delete this line\u2026', onclick: deleteHere }
@@ -196,17 +305,21 @@ function header(name, detail, line, lineNames, ref, currentSnap, go, onDone, can
         detail.access === 'owner' && { label: 'share', onclick: () => openShareDialog(name, me) },
         detail.access === 'owner' && { label: 'archive\u2026', onclick: () => archiveDialog(name) },
         detail.access === 'owner' && { label: 'delete permanently\u2026', danger: true, onclick: () => deleteDialog(name, detail) },
-    ]));
-    // Row 2: this line, and what can be done to it.
-    const lineRow = h('div', { class: 'ph-row ph-line' }, h('div', { class: 'ph-which' }, h('label', { class: 'picker' }, 'line ', picker), standing?.merged_into && h('span', { class: 'badge line-note', title: 'Everything on this line is also in the other line' }, `merged into ${standing.merged_into}`), 
-    // A merged line is done with: the way to be rid of it is one click away, not in a menu.
-    canEdit && standing?.merged_into && removal.ok && h('button', { class: 'button small', type: 'button', onclick: deleteHere }, 'delete line\u2026')), h('div', { class: 'ph-actions' }, canEdit && h('button', { class: 'button', onclick: () => openUploadDialog({ project: name, ...upload, onDone }) }, 'upload new version'), canMerge && h('button', { class: 'button', type: 'button', onclick: () => openMergeDialog({
-            project: name, into: line, lines: lineNames, onDone,
-            // Once merged, a line may be deleted by an owner, or by the editor it is named after.
-            deletable: (l) => { const x = detail.lines.find((y) => y.name === l); return !!x && canDeleteLine(detail.access, me, { ...x, merged_into: line }).ok; },
-        }) }, 'merge\u2026'), syncBtn, currentSnap && h('button', { class: 'button primary', onclick: () => forkDialog(name, currentSnap, line, canEdit) }, 'fork from this version')));
-    // Row 3: where the copies stand (the node's, and any folder on this computer), filled in when known.
-    return h('div', { class: 'proj-head' }, identity, lineRow, copiesSlot);
+    ]);
+    const bar = h('div', { class: 'ph-bar' }, h('div', { class: 'ph-title' }, h('a', { href: '#/', class: 'crumb' }, 'projects'), ' / ', h('h1', { class: 'inline' }, name)), h('div', { class: 'ph-chips', role: 'group', 'aria-label': 'Project at a glance' }, chips), h('div', { class: 'ph-actions' }, canEdit && h('button', { class: 'button primary', type: 'button', onclick: () => openUploadDialog({ project: name, ...upload, onDone }) }, icon('upload'), 'upload'), more));
+    return h('div', { class: 'proj-head' }, bar, drawers);
+}
+/** The top-level folders and files of a version by size, largest first; the rest summed as "other". */
+function sizeParts(tree) {
+    const by = new Map();
+    for (const e of tree.entries) {
+        const top = e.path.includes('/') ? `${e.path.slice(0, e.path.indexOf('/'))}/` : e.path;
+        by.set(top, (by.get(top) || 0) + e.size);
+    }
+    const all = [...by].map(([name, bytes]) => ({ name, bytes })).sort((a, b) => b.bytes - a.bytes);
+    if (all.length <= 6)
+        return all;
+    return [...all.slice(0, 5), { name: `${all.length - 5} more`, bytes: all.slice(5).reduce((n, p) => n + p.bytes, 0) }];
 }
 // "private · owned by you" / "private · owned by alice, bob"
 function ownersText(detail) {
@@ -238,7 +351,7 @@ function moreMenu(items) {
     items = items.filter(Boolean);
     if (!items.length)
         return null;
-    const menu = h('details', { class: 'menu' }, h('summary', { class: 'button' }, 'more', h('span', { 'aria-hidden': 'true' }, ' \u25be')));
+    const menu = h('details', { class: 'menu' }, h('summary', { class: 'button icon-only more-button', 'aria-label': 'more', title: 'more' }, icon('more')));
     const close = () => menu.removeAttribute('open');
     const list = h('div', { class: 'menu-list' });
     items.forEach((it, i) => {
@@ -383,11 +496,12 @@ function historyScope(tree, path) {
 // line together. The choice is remembered in this browser only. Inside a folder or with a file
 // open, both show only the versions that changed it, unless asked for every version.
 function historyWindow(c) {
-    let mode = uiPref('historyView', 'list', ['list', 'graph']);
+    // A version picked on the rail may be on any line: show it in the graph of every version.
+    let mode = c.pick ? 'graph' : uiPref('historyView', 'list', ['list', 'graph']);
     const body = h('div');
     const buttons = {};
     const scope = c.scope;
-    let scoped = !!scope;
+    let scoped = !!scope && !c.pick;
     const scopeRow = () => {
         if (!scope)
             return [];
@@ -414,13 +528,13 @@ function historyWindow(c) {
         for (const [k, b] of Object.entries(buttons))
             b.setAttribute('aria-pressed', String(k === m));
         body.replaceChildren(...scopeRow(), ...(m === 'graph'
-            ? [graphPanel({ project: c.name, line: c.line, path: scope && scoped ? scope.path : undefined, headsAt: c.headsAt, currentSnap: c.currentSnap, snapParam: c.snapParam, go: c.go })]
+            ? [graphPanel({ project: c.name, line: c.line, path: scope && scoped ? scope.path : undefined, headsAt: c.headsAt, currentSnap: c.currentSnap, snapParam: c.snapParam, go: c.go, pick: c.pick })]
             : listPanel()));
     };
     const tab = (key, label) => (buttons[key] = h('button', { type: 'button', class: 'button small', onclick: () => show(key) }, label));
     const toggle = h('div', { class: 'view-toggle', role: 'group', 'aria-label': 'History view' }, tab('list', 'list'), tab('graph', 'graph'));
     show(mode);
-    return [toggle, body];
+    return [h('div', { class: 'history-top' }, toggle, c.close), body];
 }
 function historyPanel(name, snapshots, onLine, headsAt, currentSnap, snapParam, go, canEdit, onMirror) {
     const list = h('ol', { class: 'history-list' });
@@ -429,7 +543,7 @@ function historyPanel(name, snapshots, onLine, headsAt, currentSnap, snapParam, 
     const item = (s) => {
         const lines = headsAt.get(s.id) || [];
         const isCurrent = s.id === currentSnap;
-        return h('li', { class: `snap${isCurrent ? ' current' : ''}` }, h('span', { class: 'dot', 'aria-hidden': 'true' }), h('div', { class: 'snap-body' }, h('div', { class: 'snap-msg' }, s.message || '(no message)'), h('div', { class: 'muted snap-by' }, byline(s.author, 18), ` \u00b7 ${fmtDate(s.timestamp)} \u00b7 `, h('code', null, shortId(s.id))), h('div', { class: 'badges' }, lines.map((l) => h('span', { class: 'badge line' }, l)), sigBadge(s.signature, onMirror), s.parents.length > 1 && h('span', { class: 'badge' }, 'merge'), s.parents.length === 1 && !onLine.has(s.parents[0]) && h('span', { class: 'badge' }, 'forked here')), h('div', { class: 'snap-actions' }, h('button', { class: 'button small', onclick: () => go({ snap: s.id }) }, isCurrent && snapParam ? 'viewing' : 'browse'), h('button', { class: 'button small', onclick: () => forkDialog(name, s.id, null, canEdit) }, 'fork from this version'))));
+        return h('li', { class: `snap${isCurrent ? ' current' : ''}`, 'data-snap': s.id }, h('span', { class: 'dot', 'aria-hidden': 'true' }), h('div', { class: 'snap-body' }, h('div', { class: 'snap-msg' }, s.message || '(no message)'), h('div', { class: 'muted snap-by' }, byline(s.author, 18), ` \u00b7 ${fmtDate(s.timestamp)} \u00b7 `, h('code', null, shortId(s.id))), h('div', { class: 'badges' }, lines.map((l) => h('span', { class: 'badge line' }, l)), sigBadge(s.signature, onMirror), s.parents.length > 1 && h('span', { class: 'badge' }, 'merge'), s.parents.length === 1 && !onLine.has(s.parents[0]) && h('span', { class: 'badge' }, 'forked here')), h('div', { class: 'snap-actions' }, h('button', { class: 'button small', onclick: () => go({ snap: s.id }) }, isCurrent && snapParam ? 'viewing' : 'browse'), h('button', { class: 'button small', onclick: () => forkDialog(name, s.id, null, canEdit) }, 'fork from this version'))));
     };
     // Versions made by `stemma watch` pile up; fold consecutive runs of them. A version that is
     // a line's head stays visible on its own, so nothing a person would look for is hidden.

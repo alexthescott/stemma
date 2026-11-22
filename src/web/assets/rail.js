@@ -1,0 +1,101 @@
+// The narrow history rail beside the files: the project's versions as a graph to glance at.
+// Hovering (or focusing) a version shows a card with what it is; clicking opens the full
+// history with that version picked. Which lines are drawn is decided in raillayout.js.
+// All text goes through textContent.
+import { h, fmtDate, shortId } from './dom.js';
+import { get, urls } from './api.js';
+import { layoutGraph, edgePath } from './graphlayout.js';
+import { lineOwners, shownLines, foldRail, divergedFrom } from './raillayout.js';
+import { icon } from './icons.js';
+const COL_W = 14;
+const ROW_H = 30;
+const GUTTER = 16; // room for the markers of folded lines
+const PAD = 10;
+const MIN_W = 72;
+const MAX_ROWS = 40; // older versions are in the full history
+const NS = 'http://www.w3.org/2000/svg';
+function svg(tag, attrs) {
+    const el = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs))
+        el.setAttribute(k, String(v));
+    return el;
+}
+const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+export function historyRail(o) {
+    const body = h('div', { class: 'rail-body' }, h('p', { class: 'muted rail-wait' }, '…'));
+    const el = h('section', { class: 'win history-rail', 'aria-label': 'History' }, h('button', { type: 'button', class: 'button icon-only rail-open', 'aria-label': 'Open the full history, every line', title: 'full history', onclick: () => o.onOpen() }, icon('widen')), body);
+    get(urls.log(o.project, o.line, true)).then((log) => body.replaceChildren(...drawRail(log.snapshots, o, el)), () => body.replaceChildren(h('p', { class: 'error rail-wait' }, 'could not load')));
+    return el;
+}
+function drawRail(all, o, frame) {
+    if (!all.length)
+        return [h('p', { class: 'muted rail-wait' }, 'no versions yet')];
+    const lines = o.detail.lines;
+    const owner = lineOwners(all, lines, o.line);
+    const rail = foldRail(all, owner, shownLines(all, lines, o.line), lines);
+    const versions = rail.versions.slice(0, MAX_ROWS);
+    const g = layoutGraph(versions);
+    const left = PAD + (rail.folded.length ? GUTTER : 0);
+    const width = Math.max(MIN_W, left + g.lanes * COL_W + PAD);
+    frame.style.width = `${width}px`;
+    const x = (c) => left + COL_W / 2 + c * COL_W;
+    const y = (r) => r * ROW_H + ROW_H / 2;
+    const byId = new Map(all.map((s) => [s.id, s]));
+    const headOf = new Map();
+    for (const l of lines)
+        if (l.head)
+            headOf.set(l.head, [...(headOf.get(l.head) || []), l.name]);
+    const diverged = new Set(lines.filter((l) => divergedFrom(l, o.line)).map((l) => l.name));
+    const count = new Map();
+    for (const name of owner.values())
+        count.set(name, (count.get(name) || 0) + 1);
+    const latest = (name) => {
+        const head = lines.find((l) => l.name === name)?.head;
+        const s = head && byId.get(head);
+        return s ? fmtDate(s.timestamp) : '';
+    };
+    const tone = (id) => {
+        const l = owner.get(id) || '';
+        return l === o.line ? ' cur' : diverged.has(l) ? ' div' : '';
+    };
+    const canvas = svg('svg', { class: 'rail-canvas', width, height: versions.length * ROW_H, 'aria-hidden': 'true' });
+    for (const e of g.edges) {
+        canvas.append(svg('path', { d: edgePath(e, { colW: COL_W, rowH: ROW_H, pad: left + COL_W / 2 }), class: `r-edge${tone(versions[e.from].id)}`, fill: 'none' }));
+    }
+    versions.forEach((s, i) => {
+        const cx = x(g.rows[i].col), cy = y(i);
+        const stub = rail.stubs.get(s.id);
+        if (stub) {
+            canvas.append(svg('rect', { x: PAD - 2, y: cy - 4, width: 8, height: 8, class: 'r-stub' }));
+            canvas.append(svg('path', { d: `M${PAD + 6} ${cy}H${cx - 5}`, class: 'r-stub-tick', fill: 'none' }));
+        }
+        const isHead = headOf.has(s.id);
+        const cls = `r-dot${tone(s.id)}${isHead ? ' head' : ''}${s.id === o.currentSnap ? ' viewing' : ''}`;
+        canvas.append(isHead && diverged.has(owner.get(s.id) || '')
+            ? svg('path', { d: `M${cx} ${cy - 6}L${cx + 6} ${cy}L${cx} ${cy + 6}L${cx - 6} ${cy}Z`, class: `${cls} diamond` })
+            : svg('rect', { x: cx - 5, y: cy - 5, width: 10, height: 10, class: cls }));
+    });
+    const rows = versions.map((s) => {
+        const own = owner.get(s.id) || '';
+        const heads = headOf.get(s.id) || [];
+        const stub = rail.stubs.get(s.id) || [];
+        const when = fmtDate(s.timestamp);
+        const msg = s.message || '(no message)';
+        const branchText = stub.map((l) => `${l} (${plural(count.get(l) || 0, 'version')} · ${latest(l)})`).join(', ');
+        return h('li', { class: 'rail-item' }, h('button', {
+            type: 'button', class: 'rail-row', 'data-snap': s.id,
+            'aria-label': `${own ? `${own}: ` : ''}${msg}, ${s.author}, ${when}${stub.length ? `; ${stub.join(', ')} branch here` : ''}`,
+            onclick: () => o.onOpen(s.id),
+        }), h('div', { class: 'rail-tip', 'aria-hidden': 'true' }, h('p', { class: 'rail-tip-top' }, (heads.length ? heads : own ? [own] : []).map((l) => h('span', { class: `badge${l === o.line ? ' line' : diverged.has(l) ? ' warn' : ''}` }, l)), h('span', { class: 'muted' }, when)), h('p', { class: 'rail-tip-msg' }, msg), h('p', { class: 'muted' }, `${s.author} · ${shortId(s.id)}`), heads.some((l) => diverged.has(l)) && h('p', { class: 'sig-text rail-tip-note' }, `has versions ${o.line} doesn’t, and the other way round. merge them, or keep both as lines.`), stub.length > 0 && h('p', { class: 'muted rail-tip-branch' }, `⑂ branching here: ${branchText}`)));
+    });
+    const older = rail.versions.length - versions.length;
+    return [
+        h('div', { class: 'rail-graph' }, canvas, h('ol', { class: 'rail-rows', 'aria-label': `${plural(all.length, 'version')}, newest first${rail.folded.length ? `; ${plural(rail.folded.length, 'quieter line')} folded` : ''}` }, rows)),
+        older > 0 && h('button', { type: 'button', class: 'button small rail-more', onclick: () => o.onOpen() }, `+${older}`),
+        rail.folded.length > 0 && h('button', {
+            type: 'button', class: 'button small rail-more', title: `folded: ${rail.folded.join(', ')}`,
+            'aria-label': `Show every line (${plural(rail.folded.length, 'more line')})`, onclick: () => o.onOpen(),
+        }, `+${rail.folded.length} ⑂`),
+        h('span', { class: 'rail-label muted', 'aria-hidden': 'true' }, `history · ${all.length}`),
+    ].filter((n) => !!n);
+}

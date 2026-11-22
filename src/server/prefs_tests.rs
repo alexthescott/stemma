@@ -221,11 +221,15 @@ async fn ui_settings_follow_the_account_and_are_validated() {
         "/api/me/prefs",
         &cookie,
         &csrf,
-        json!({"ui": {"fileView": "list", "autoNext": "off"}}),
+        json!({"ui": {"fileView": "list", "autoNext": "off", "historyRail": "wide"}}),
     )
     .await
     .json();
     assert_eq!(v["ui"]["fileView"], "list");
+    assert_eq!(
+        v["ui"]["historyRail"], "wide",
+        "the project page remembers a widened history"
+    );
     assert_eq!(v["theme"], "system", "the colour settings are untouched");
 
     // Another device, same account: the same answer. Another person: their own answer.
@@ -242,6 +246,7 @@ async fn ui_settings_follow_the_account_and_are_validated() {
     for bad in [
         json!({"ui": {"fileView": "mosaic"}}),
         json!({"ui": {"fileView": "list", "nope": "x"}}),
+        json!({"ui": {"historyRail": "huge"}}),
     ] {
         let r = post(&e.app, "/api/me/prefs", &cookie, &csrf, bad).await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST);

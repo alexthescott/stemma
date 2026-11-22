@@ -1,5 +1,5 @@
 // Changes to this computer, profile pictures and invite links.
-import { check, PASSWORD, A_PORT, mod } from './harness.mjs';
+import { check, PASSWORD, A_PORT, mod, fullHistory } from './harness.mjs';
 
 export async function account(ctx) {
   const { page, A } = ctx;
@@ -31,6 +31,7 @@ export async function account(ctx) {
   await page.waitFor("document.querySelector('.user-link .avatar img')", 'the top bar shows your picture');
   check(true, 'the top bar shows your profile picture');
   await page.go(`#/p/${encodeURIComponent('Night Drive')}`);
+  await fullHistory(page);
   await page.waitFor("document.querySelector('.snap-by .avatar img')", 'a version shows its author\'s picture');
   check(true, 'a version shows its author\'s profile picture');
   await page.go('#/users');

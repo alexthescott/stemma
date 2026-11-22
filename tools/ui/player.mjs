@@ -77,6 +77,8 @@ export async function player(ctx) {
   await page.shot('projects.png');
   await page.go(`#/p/${encodeURIComponent('Night Drive')}`);
   await page.waitFor("document.body.innerText.includes('song.wav')", 'the project page');
+  await page.eval("document.querySelector('.win.history .rail-close')?.click()"); // the README shows the history as it starts: the rail
+  await page.waitFor("document.querySelector('.history-rail .rail-row')", 'the history rail');
   await sleep(500);
   await page.shot('project.png');
   check(await page.eval("[...document.querySelectorAll('.topbar nav a')].map((a) => a.textContent).join(',')") === 'projects,sync,people,settings', 'the top bar has one sync entry (folders and nodes sit inside it) and no storage entry (it is in settings)');

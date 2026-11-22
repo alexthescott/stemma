@@ -22,6 +22,11 @@ Audio keeps playing while you browse. The bar at the bottom has previous and nex
 
 Projects can have a cover: any photo is turned into a 1-bit dithered plate (the original is never stored), shown on the project list.
 
+A project page is mostly its files. The header is one row: the name, a few chips to glance at (sync state, the line, who can see
+it, how big it is), each opening a drawer with the rest, and **upload**. History is a narrow graph beside the files: your line,
+any copy of it that has diverged, and the two lines touched most recently, with the quieter lines folded into small markers.
+Hover a version for its card; click it (or the widen button) for the full history, where every line is drawn.
+
 | | |
 |---|---|
 | ![Project list](docs/screenshots/projects.png) | ![Project page: files and history](docs/screenshots/project.png) |
@@ -111,7 +116,7 @@ a line from another node and view-only access are read-only, and the page says w
 
 ## Uploading from the browser
 
-On a project page, click **Upload new version** or just drag a **folder, files or a `.zip`** onto the page.
+On a project page, click **upload** or just drag a **folder, files or a `.zip`** onto the page.
 Nothing changes until you press **Save version**:
 
 1. Files stream to the server one at a time (multi-GB files are fine; the server's memory stays flat).
@@ -318,8 +323,9 @@ stemma reconcile <folder> --stash          # then: --reapply --yes
 stemma reconcile <folder> --take-theirs --yes
 ```
 
-A project's own page also shows the folder on this computer that follows it, next to the node's version (what the node has, what
-changed here, and what to do about it), and the project list shows what follows what.
+A project's own page also shows the folder on this computer that follows it: the sync chip in the header says how it stands
+("in sync", "changed here", "diverged"...), and opens to show it next to the node's version (what the node has, what changed
+here, and what to do about it). The project list shows what follows what.
 
 ![A project page with the folder that follows it](docs/screenshots/project-local-folder.png)
 

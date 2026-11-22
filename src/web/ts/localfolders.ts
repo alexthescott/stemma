@@ -95,15 +95,22 @@ function notKeptRow(name: string, head: Snapshot | null | undefined, line: strin
     h('div', { class: 'copy local-copy muted' }, h('div', null, 'on this computer'), h('div', null, 'not kept here. the files stay on the node.')));
 }
 
+// Worst first: the state a project's chip shows when several folders follow it.
+const URGENCY = ['diverged', 'line_gone', 'folder_missing', 'error', 'offline', 'pending', 'behind', 'never_synced', 'synced'];
+
 /**
- * The rows for a project's header: one per folder here that follows it, or a "not kept here" row if
- * this computer can answer and none does (nothing if it cannot). `headFor(line)` gives the newest
+ * The rows for a project's sync drawer: one per folder here that follows it, or a "not kept here"
+ * row if this computer can answer and none does (nothing if it cannot), and the one state that sums
+ * them up: the most urgent of the folders, `not_kept`, or null. `headFor(line)` gives the newest
  * version of a line, since a folder follows its own line, which may not be the one the page shows.
  */
-export async function localFolderWindows(name: string, headFor: (line: string) => Promise<Snapshot | null | undefined>, currentLine = 'main') {
-  if (!localFolders()) return [];
+export async function localFolderStatus(name: string, headFor: (line: string) => Promise<Snapshot | null | undefined>, currentLine = 'main') {
+  const none = { rows: [] as HTMLElement[], state: null as string | null };
+  if (!localFolders()) return none;
   let r: { folders: FolderDetail[] };
-  try { r = await get<{ folders: FolderDetail[] }>(`/api/local/project?name=${enc(name)}`); } catch { return []; }
-  if (!r.folders.length) return [notKeptRow(name, await headFor(currentLine), currentLine)];
-  return Promise.all(r.folders.map(async (f) => copiesRow(f, await headFor(f.line))));
+  try { r = await get<{ folders: FolderDetail[] }>(`/api/local/project?name=${enc(name)}`); } catch { return none; }
+  if (!r.folders.length) return { rows: [notKeptRow(name, await headFor(currentLine), currentLine)], state: 'not_kept' };
+  const rank = (s: string) => { const i = URGENCY.indexOf(s); return i < 0 ? 0 : i; };
+  const state = r.folders.map((f) => f.state).sort((a, b) => rank(a) - rank(b))[0];
+  return { rows: await Promise.all(r.folders.map(async (f) => copiesRow(f, await headFor(f.line)))), state };
 }
