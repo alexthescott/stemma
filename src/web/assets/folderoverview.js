@@ -50,7 +50,34 @@ export function watchOverview(root, checkedAt, label, redraw) {
     };
     document.addEventListener('visibilitychange', back);
     window.addEventListener('focus', back);
+    // The node says something changed (see conn.ts): look again, but not more than every 3 s, so a
+    // run of changes (an upload's parts) draws once.
+    let lastPushed = 0;
+    let later;
+    const pushed = () => {
+        if (!root.isConnected) {
+            stopOverviewWatch();
+            return;
+        }
+        if (document.visibilityState !== 'visible')
+            return;
+        // A plan the person has open (or just ran) stays on screen until they close it: drawing the page
+        // again would wipe what it says.
+        if (root.querySelector('.hub-plan-slot:not(:empty)'))
+            return;
+        const wait = lastPushed + 3_000 - Date.now();
+        if (wait > 0) {
+            clearTimeout(later);
+            later = setTimeout(pushed, wait);
+            return;
+        } // the last change still gets drawn
+        lastPushed = Date.now();
+        redraw();
+    };
+    window.addEventListener('stemma:changed', pushed);
     stopOverviewWatch = () => {
+        window.removeEventListener('stemma:changed', pushed);
+        clearTimeout(later);
         clearInterval(timer);
         document.removeEventListener('visibilitychange', back);
         window.removeEventListener('focus', back);

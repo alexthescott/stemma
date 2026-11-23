@@ -2,6 +2,8 @@ import type { SignedIn } from './model.js';
 // Thin fetch wrapper: JSON in/out, CSRF header on writes, 401 -> login.
 
 let csrf = '';
+/** Names this page to the node, so the change events its own work causes can be told from others'. */
+export const pageId = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, '0')).join('');
 let onUnauthorized: () => void = () => {};
 
 export class ApiError extends Error {
@@ -23,7 +25,7 @@ export function setPasskeyConfirmer(fn: () => Promise<unknown>) { confirmPasskey
 /** The headers every change carries: the CSRF token, and the mark this computer's own server asks
  * for (with no store the page is served by it, and it accepts changes only from its own page). */
 function changeHeaders(): Record<string, string> {
-  return { 'x-csrf-token': csrf, 'x-stemma-local': '1' };
+  return { 'x-csrf-token': csrf, 'x-stemma-local': '1', 'x-stemma-page': pageId };
 }
 
 // A wrong passkey or password answers 401 as well; that is a failed sign-in, not an expired session.

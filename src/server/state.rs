@@ -92,6 +92,8 @@ pub(super) struct Inner {
     pub(super) signins_pending: Mutex<std::collections::HashMap<String, (String, u64)>>,
     /// Which addresses this node answers at (see `exposure`).
     pub(super) exposure: std::sync::RwLock<Arc<super::exposure::Exposure>>,
+    /// Who is listening to `/api/events`.
+    pub(super) events: super::events::Bus,
 }
 
 /// How long a passkey confirmation lets an admin change this computer's settings.
@@ -258,6 +260,7 @@ impl AppState {
             confirmed: Mutex::default(),
             signins_pending: Mutex::default(),
             exposure: std::sync::RwLock::new(Arc::new(exposure)),
+            events: super::events::Bus::default(),
         })))
     }
 

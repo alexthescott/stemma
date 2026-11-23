@@ -20,7 +20,7 @@ import { loadPrefs, toggleTheme, isDark, resetPrefs, refreshPrefsOnReturn } from
 import { loadInstance, localFolders } from './instance.js';
 import type { LocalNode, Role, ServerStatus, SignedIn } from './model.js';
 import { avatar } from './avatar.js';
-import { onConn, retryNow, startConn } from './conn.js';
+import { onConn, retryNow, startConn, startEvents, stopEvents } from './conn.js';
 import type { ConnState } from './conn.js';
 
 type Route = ReturnType<typeof parseHash>;
@@ -111,6 +111,7 @@ let frame: { page: HTMLDivElement; topbar: Topbar; note: HTMLDivElement | null }
 let renderSeq = 0;
 
 function signOut() {
+  stopEvents();
   user = null;
   role = 'member';
   frame = null;
@@ -247,6 +248,7 @@ async function renderPage() {
   if (route.view === 'folders' && !localFolders()) { location.replace('#/sync'); return; }
   // On a node the folders list is a section of the sync page (the drill-down screens keep their routes).
   if (route.view === 'folders' && !route.sub && !clientMode) { location.replace('#/sync/folders'); return; }
+  if (!clientMode) startEvents();
   const main = h('main', { class: 'content' });
   // Shown while the node is unreachable: folders still work, listings and previews are the ones kept.
   const nodeBanner = nodeBannerElement();

@@ -477,6 +477,8 @@ fn finish_job(state: &AppState, id: &str, result: Option<Value>, error: Option<S
         j.error = error;
         j.finished = Some(now());
     }
+    drop(jobs);
+    state.0.events.announce(super::events::Kind::Job);
 }
 
 /// `POST /api/nodes/{peer}/jobs`: starts one explicit action and returns its id at once.

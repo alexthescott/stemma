@@ -3,8 +3,8 @@
 use super::signin::{login, logout, me, status};
 use super::state::AppState;
 use super::{
-    accounts, api, assets, avatar, edit, filemeta, local, locality, node_info, node_proxy, nodes,
-    peer, prefs, reach, session, storage, tokens, upload, vouch, webauthn,
+    accounts, api, assets, avatar, edit, events, filemeta, local, locality, node_info, node_proxy,
+    nodes, peer, prefs, reach, session, storage, tokens, upload, vouch, webauthn,
 };
 use axum::extract::DefaultBodyLimit;
 use axum::extract::State;
@@ -190,6 +190,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/me/name", post(accounts::change_name))
         .merge(machine)
         .route("/api/status", get(status))
+        .route("/api/events", get(events::stream))
         .route(
             "/api/projects",
             get(api::list_projects).post(api::create_project),
@@ -288,6 +289,10 @@ pub fn router(state: AppState) -> Router {
         .merge(peer::routes(state.clone()))
         .merge(private)
         .fallback(assets::serve_asset)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            events::announce_changes,
+        ))
         // A moderate level: brotli's default (11) runs around 1 MB/s, which on a big file tree
         // listing costs seconds of CPU per request for a few percent smaller output.
         .layer(
@@ -334,7 +339,8 @@ impl tower_http::compression::predicate::Predicate for TextOnly {
             .get(axum::http::header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .is_some_and(|ct| {
-                ct.starts_with("text/")
+                // An event stream is sent as it happens; compressing it would hold events back.
+                (ct.starts_with("text/") && !ct.starts_with("text/event-stream"))
                     || ct.starts_with("application/json")
                     || ct.starts_with("image/svg+xml")
             })

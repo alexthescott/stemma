@@ -18,7 +18,7 @@ import { rememberAfterSignin, signinFromView, takeAfterSignin, vouchView } from 
 import { loadPrefs, toggleTheme, isDark, resetPrefs, refreshPrefsOnReturn } from './prefs.js';
 import { loadInstance, localFolders } from './instance.js';
 import { avatar } from './avatar.js';
-import { onConn, retryNow, startConn } from './conn.js';
+import { onConn, retryNow, startConn, startEvents, stopEvents } from './conn.js';
 const app = document.getElementById('app');
 let user = null;
 let role = 'member';
@@ -116,6 +116,7 @@ async function banner() {
 let frame = null; // { topbar, page, note }
 let renderSeq = 0;
 function signOut() {
+    stopEvents();
     user = null;
     role = 'member';
     frame = null;
@@ -290,6 +291,8 @@ async function renderPage() {
         location.replace('#/sync/folders');
         return;
     }
+    if (!clientMode)
+        startEvents();
     const main = h('main', { class: 'content' });
     // Shown while the node is unreachable: folders still work, listings and previews are the ones kept.
     const nodeBanner = nodeBannerElement();

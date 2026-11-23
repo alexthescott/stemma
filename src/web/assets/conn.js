@@ -1,8 +1,4 @@
-// Connection state for the page: is the node answering, and when do we look again?
-//
-// api.ts reports every failure to reach the node as a `stemma:node` event. While it is down this
-// module asks again on its own (1 s, 2 s, 4 s ... up to 30 s) so the page recovers without a
-// reload, and says when the next look is. "Retry now" skips the wait.
+import { pageId } from './api.js';
 const MIN_MS = 1000;
 const MAX_MS = 30000;
 const PROBE_TIMEOUT_MS = 5000;
@@ -88,4 +84,96 @@ export function startConn() {
     // A hidden tab waited out its countdown on a throttled timer; look as soon as it is seen again.
     document.addEventListener('visibilitychange', () => { if (!document.hidden && state.offline)
         retryNow(); });
+}
+// ---- the event stream ----
+//
+// The node says "something changed" (see server/events.rs) and the page looks again, instead of
+// waiting for a focus. An event holds no data, so a missed one costs nothing: on every (re)connect
+// the page is told to look again anyway. A hidden tab closes the stream and opens it on return.
+const GIVE_UP_AFTER = 5;
+let source = null;
+let wanted = false;
+let failures = 0;
+let reopen;
+let heardAt = 0;
+let everHeard = false;
+let visibilityHooked = false;
+let pending;
+/** Whether the stream is open and has said hello. */
+export const streamLive = () => !!source && source.readyState === EventSource.OPEN && heardAt > 0;
+// Several events close together (a change often brings a job event) make one "changed".
+function changed() {
+    window.clearTimeout(pending);
+    pending = window.setTimeout(() => window.dispatchEvent(new CustomEvent('stemma:changed')), 250);
+}
+function open() {
+    if (source || !wanted || document.hidden || typeof EventSource === 'undefined')
+        return;
+    const es = new EventSource('/api/events');
+    source = es;
+    es.addEventListener('hello', () => {
+        // After a gap, whatever happened in it is unknown: look again.
+        const gap = everHeard;
+        everHeard = true;
+        failures = 0;
+        heardAt = Date.now();
+        if (gap)
+            changed();
+    });
+    // What this page itself changed it already knows: only other pages' work counts.
+    for (const kind of ['sync', 'job']) {
+        es.addEventListener(kind, (e) => {
+            let from = null;
+            try {
+                from = JSON.parse(e.data).from;
+            }
+            catch { /* not ours to read */ }
+            if (from !== pageId)
+                changed();
+        });
+    }
+    es.onerror = () => {
+        heardAt = 0;
+        // The browser retries a dropped stream by itself. A refusal (signed out, no such stream on a
+        // sync-only server) closes it for good: ask again a few times, slowly, then stop.
+        if (es.readyState !== EventSource.CLOSED)
+            return;
+        close();
+        failures++;
+        if (failures <= GIVE_UP_AFTER)
+            reopen = window.setTimeout(open, backoffMs(failures + 1));
+    };
+}
+function close() {
+    window.clearTimeout(reopen);
+    source?.close();
+    source = null;
+    heardAt = 0;
+}
+/** Listen for changes while signed in. Safe to call again. */
+export function startEvents() {
+    if (wanted)
+        return;
+    wanted = true;
+    failures = 0;
+    everHeard = false;
+    open();
+    if (visibilityHooked)
+        return;
+    visibilityHooked = true;
+    document.addEventListener('visibilitychange', () => {
+        if (!wanted)
+            return;
+        if (document.hidden)
+            close();
+        else {
+            failures = 0;
+            open();
+        }
+    });
+}
+/** Stop listening (signed out). */
+export function stopEvents() {
+    wanted = false;
+    close();
 }

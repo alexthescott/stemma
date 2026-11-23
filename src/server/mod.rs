@@ -10,6 +10,7 @@ pub mod client_mode;
 pub mod client_setup;
 mod edit;
 mod error;
+pub(crate) mod events;
 pub mod exposure;
 mod filemeta;
 mod files;
@@ -144,6 +145,8 @@ mod cover_tests;
 #[cfg(test)]
 mod edit_tests;
 
+#[cfg(test)]
+mod events_tests;
 #[cfg(test)]
 mod exposure_tests;
 

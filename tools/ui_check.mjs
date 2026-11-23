@@ -28,6 +28,7 @@ import { firstrun } from './ui/firstrun.mjs';
 import { themes } from './ui/themes.mjs';
 import { worker } from './ui/worker.mjs';
 import { playback } from './ui/playback.mjs';
+import { live } from './ui/live.mjs';
 import { nodegone } from './ui/nodegone.mjs';
 
 async function main() {
@@ -110,6 +111,7 @@ async function main() {
   await signin(ctx);
   await worker(ctx);
   await playback(ctx);
+  await live(ctx);
   await nodegone(ctx);
 }
 
