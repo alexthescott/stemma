@@ -908,7 +908,7 @@ dialog.editor-dialog { width: min(920px, 96vw); }
 
 /* The node is unreachable: say so once, above the page, without hiding what can still be used. */
 .node-banner { margin: .5rem 0; padding: .6rem .8rem; border: 1px dashed var(--danger); color: var(--danger); }
-.node-banner[hidden] { display: none; }
+.node-banner[hidden], .node-banner-retry[hidden] { display: none; }
 
 /* Sections of one page (sync: overview, folders, nodes; settings: look, storage). */
 .tabs { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 1.25rem; }

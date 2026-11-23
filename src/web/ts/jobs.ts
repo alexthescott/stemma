@@ -30,8 +30,16 @@ export interface JobRequest { action: string; project?: string; lines?: string[]
 
 export async function runJob(peer: string, body: JobRequest, onTick?: (job: NodeJob) => void) {
   const { id } = await post<{ id: string }>(nodeUrls.jobs(peer), body);
+  let lastJob = { state: 'running' } as NodeJob;
   const job = await poll(async () => {
-    const j = await get<NodeJob>(nodeUrls.job(id));
+    // A blip in the connection must not end a transfer the node is still running: the page keeps
+    // asking, and conn.ts says it is waiting. Anything else (a 404, a sign-out) still ends it.
+    let j: NodeJob;
+    try { j = await get<NodeJob>(nodeUrls.job(id)); } catch (e) {
+      if (e instanceof ApiError && e.status === 0) return lastJob;
+      throw e;
+    }
+    lastJob = j;
     onTick?.(j);
     return j;
   }, (j) => j.state !== 'running', { every: (i) => (i < 3 ? 400 : 1000), tries: 7200 });

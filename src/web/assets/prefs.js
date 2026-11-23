@@ -45,8 +45,29 @@ export function uiPref(key, fallback, allowed) {
 export function saveUiPref(key, value) {
     if (current)
         current = { ...current, ui: { ...(current.ui || {}), [key]: value } };
-    post('/api/me/prefs', { ui: { [key]: value } }).catch(() => { });
+    unsaved[key] = value;
+    void flushUiPrefs();
 }
+// Choices the node has not heard yet. A failed save is kept and sent again when the node answers.
+const unsaved = {};
+let flushing = false;
+async function flushUiPrefs() {
+    if (flushing || !Object.keys(unsaved).length)
+        return;
+    flushing = true;
+    const sending = { ...unsaved };
+    try {
+        await post('/api/me/prefs', { ui: sending });
+        for (const [k, v] of Object.entries(sending))
+            if (unsaved[k] === v)
+                delete unsaved[k];
+    }
+    catch { /* still unsaved: tried again on the next change or reconnect */ }
+    finally {
+        flushing = false;
+    }
+}
+window.addEventListener('stemma:reconnected', () => { void flushUiPrefs(); });
 let lastLook = 0;
 /**
  * Look at the account's settings again when the page comes back into view, so a change made on

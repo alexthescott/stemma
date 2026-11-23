@@ -29,6 +29,41 @@ function changeHeaders(): Record<string, string> {
 // A wrong passkey or password answers 401 as well; that is a failed sign-in, not an expired session.
 const isSignInAttempt = (url: string) => url.endsWith('/api/login') || url.includes('/api/webauthn/login/');
 
+// An answer that takes longer than this is treated as the node being gone, not waited for forever.
+const TIMEOUT_MS = 20000;
+// Reads can be asked again without harm; a change is never sent twice on its own.
+const READ_RETRIES = 2;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** `fetch` that gives up after a while and turns "could not reach it" into an ApiError with status 0. */
+async function fetchOnce(url: string, opts: RequestInit): Promise<Response> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...opts, signal: ctl.signal });
+  } catch {
+    throw new ApiError(0, 'could not reach the node');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function send(method: string, url: string, opts: RequestInit): Promise<Response> {
+  const retries = method === 'GET' ? READ_RETRIES : 0;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetchOnce(url, opts);
+    } catch (e) {
+      if (attempt >= retries) {
+        // Tell the banner; it keeps asking until the node answers (conn.ts).
+        window.dispatchEvent(new CustomEvent('stemma:node', { detail: { offline: true } }));
+        throw e;
+      }
+      await sleep(300 * 2 ** attempt * (0.85 + Math.random() * 0.3));
+    }
+  }
+}
+
 async function request<T = unknown>(method: string, url: string, body?: unknown, retried = false): Promise<T> {
   const opts: RequestInit & { headers: Record<string, string> } = { method, headers: {}, credentials: 'same-origin' };
   if (body !== undefined) {
@@ -36,7 +71,7 @@ async function request<T = unknown>(method: string, url: string, body?: unknown,
     opts.body = JSON.stringify(body);
   }
   if (method !== 'GET') Object.assign(opts.headers, changeHeaders());
-  const res = await fetch(url, opts);
+  const res = await send(method, url, opts);
   // This computer's own server says when the node it uses cannot be reached (see app.js's banner).
   if (res.status === 503 || res.headers.get('x-stemma-offline')) {
     window.dispatchEvent(new CustomEvent('stemma:node', { detail: { offline: true } }));

@@ -12,8 +12,13 @@ export async function nodegone(ctx) {
   await nodeA.kill();
   await sleep(500);
   await page.send('Page.reload', { ignoreCache: false });
-  await page.waitFor("document.querySelector('.node-banner') && document.body.innerText.includes('song.wav')", 'the project page with the node gone', 20000);
+  await page.waitFor("document.querySelector('.node-banner:not([hidden])') && document.body.innerText.includes('song.wav')", 'the project page with the node gone', 20000);
   check(await page.eval("!document.querySelector('.node-banner').hidden"), 'with the node gone a kept project page opens and the banner says so');
+  await page.waitFor("document.querySelector('.node-banner-when')?.textContent.includes('trying again in')", 'the banner to count down to the next try', 10000);
+  check(await page.eval("!document.querySelector('.node-banner-retry').hidden"), 'the banner offers "retry now" while the node is gone');
+  await page.click('.node-banner-retry');
+  await page.waitFor("document.querySelector('.node-banner-when')?.textContent.includes('trying again in')", 'the banner to wait again after a try that failed', 10000);
+  check(await page.eval("!document.querySelector('.node-banner').hidden"), 'a failed try leaves the banner up');
   check(await page.eval("location.hash.startsWith('#/p/')"), 'with the node gone the app stays on the page asked for');
   await page.click('.logout-btn');
   await page.waitFor("document.querySelector('input[name=name]')", 'the login form after signing out');

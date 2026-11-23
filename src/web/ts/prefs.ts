@@ -50,8 +50,23 @@ export function uiPref<T extends string>(key: string, fallback: T, allowed: read
 /** Saves one device-independent setting for the account; this page knows it straight away. */
 export function saveUiPref(key: string, value: string) {
   if (current) current = { ...current, ui: { ...(current.ui || {}), [key]: value } };
-  post('/api/me/prefs', { ui: { [key]: value } }).catch(() => { /* offline: the choice is kept on this page only */ });
+  unsaved[key] = value;
+  void flushUiPrefs();
 }
+
+// Choices the node has not heard yet. A failed save is kept and sent again when the node answers.
+const unsaved: Record<string, string> = {};
+let flushing = false;
+async function flushUiPrefs() {
+  if (flushing || !Object.keys(unsaved).length) return;
+  flushing = true;
+  const sending = { ...unsaved };
+  try {
+    await post('/api/me/prefs', { ui: sending });
+    for (const [k, v] of Object.entries(sending)) if (unsaved[k] === v) delete unsaved[k];
+  } catch { /* still unsaved: tried again on the next change or reconnect */ } finally { flushing = false; }
+}
+window.addEventListener('stemma:reconnected', () => { void flushUiPrefs(); });
 
 let lastLook = 0;
 /**

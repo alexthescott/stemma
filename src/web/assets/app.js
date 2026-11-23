@@ -18,6 +18,7 @@ import { rememberAfterSignin, signinFromView, takeAfterSignin, vouchView } from 
 import { loadPrefs, toggleTheme, isDark, resetPrefs, refreshPrefsOnReturn } from './prefs.js';
 import { loadInstance, localFolders } from './instance.js';
 import { avatar } from './avatar.js';
+import { onConn, retryNow, startConn } from './conn.js';
 const app = document.getElementById('app');
 let user = null;
 let role = 'member';
@@ -68,8 +69,34 @@ function parseHash() {
 let nodeBannerEl = null;
 function nodeBannerElement() {
     if (!nodeBannerEl) {
-        nodeBannerEl = h('div', { class: 'node-banner', role: 'status', hidden: true }, 'the node is unreachable. showing the projects and previews already seen here; changes wait until it answers.');
-        window.addEventListener('stemma:node', (e) => { nodeBannerEl.hidden = !e.detail.offline; });
+        const when = h('span', { class: 'node-banner-when' });
+        const retry = h('button', { type: 'button', class: 'linklike node-banner-retry', onclick: retryNow }, 'retry now');
+        nodeBannerEl = h('div', { class: 'node-banner', role: 'status', hidden: true }, 'the node is unreachable. showing the projects and previews already seen here; changes wait until it answers. ', when, ' ', retry);
+        let tick;
+        const draw = (s) => {
+            window.clearInterval(tick);
+            nodeBannerEl.hidden = !s.offline;
+            retry.hidden = !s.offline || s.probing;
+            if (!s.offline) {
+                when.textContent = '';
+                return;
+            }
+            const say = () => {
+                if (s.probing) {
+                    when.textContent = 'trying now…';
+                    return;
+                }
+                const secs = Math.max(0, Math.ceil((s.nextAt - Date.now()) / 1000));
+                when.textContent = `trying again in ${secs}s.`;
+            };
+            say();
+            if (!s.probing)
+                tick = window.setInterval(say, 500);
+        };
+        startConn();
+        onConn(draw);
+        // Back: show what changed while it was away.
+        window.addEventListener('stemma:reconnected', () => { void render(); });
     }
     return nodeBannerEl;
 }

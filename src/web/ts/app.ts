@@ -20,6 +20,8 @@ import { loadPrefs, toggleTheme, isDark, resetPrefs, refreshPrefsOnReturn } from
 import { loadInstance, localFolders } from './instance.js';
 import type { LocalNode, Role, ServerStatus, SignedIn } from './model.js';
 import { avatar } from './avatar.js';
+import { onConn, retryNow, startConn } from './conn.js';
+import type { ConnState } from './conn.js';
 
 type Route = ReturnType<typeof parseHash>;
 type Topbar = HTMLElement & { setCurrent(view: string, route?: Route): void };
@@ -64,9 +66,29 @@ function parseHash(): { view: string; name?: string; token?: string; sub?: strin
 let nodeBannerEl: HTMLDivElement | null = null;
 function nodeBannerElement() {
   if (!nodeBannerEl) {
+    const when = h('span', { class: 'node-banner-when' });
+    const retry = h('button', { type: 'button', class: 'linklike node-banner-retry', onclick: retryNow }, 'retry now');
     nodeBannerEl = h('div', { class: 'node-banner', role: 'status', hidden: true },
-      'the node is unreachable. showing the projects and previews already seen here; changes wait until it answers.');
-    window.addEventListener('stemma:node', (e) => { nodeBannerEl!.hidden = !(e as CustomEvent<{ offline: boolean }>).detail.offline; });
+      'the node is unreachable. showing the projects and previews already seen here; changes wait until it answers. ',
+      when, ' ', retry);
+    let tick: number | undefined;
+    const draw = (s: ConnState) => {
+      window.clearInterval(tick);
+      nodeBannerEl!.hidden = !s.offline;
+      retry.hidden = !s.offline || s.probing;
+      if (!s.offline) { when.textContent = ''; return; }
+      const say = () => {
+        if (s.probing) { when.textContent = 'trying now…'; return; }
+        const secs = Math.max(0, Math.ceil((s.nextAt - Date.now()) / 1000));
+        when.textContent = `trying again in ${secs}s.`;
+      };
+      say();
+      if (!s.probing) tick = window.setInterval(say, 500);
+    };
+    startConn();
+    onConn(draw);
+    // Back: show what changed while it was away.
+    window.addEventListener('stemma:reconnected', () => { void render(); });
   }
   return nodeBannerEl;
 }

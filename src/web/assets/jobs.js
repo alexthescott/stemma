@@ -18,8 +18,20 @@ export const getNodes = () => get(nodeUrls.list);
 export const unpair = (name) => del(nodeUrls.peer(name));
 export async function runJob(peer, body, onTick) {
     const { id } = await post(nodeUrls.jobs(peer), body);
+    let lastJob = { state: 'running' };
     const job = await poll(async () => {
-        const j = await get(nodeUrls.job(id));
+        // A blip in the connection must not end a transfer the node is still running: the page keeps
+        // asking, and conn.ts says it is waiting. Anything else (a 404, a sign-out) still ends it.
+        let j;
+        try {
+            j = await get(nodeUrls.job(id));
+        }
+        catch (e) {
+            if (e instanceof ApiError && e.status === 0)
+                return lastJob;
+            throw e;
+        }
+        lastJob = j;
         onTick?.(j);
         return j;
     }, (j) => j.state !== 'running', { every: (i) => (i < 3 ? 400 : 1000), tries: 7200 });
