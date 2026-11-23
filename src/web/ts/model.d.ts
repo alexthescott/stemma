@@ -27,6 +27,8 @@ export interface ReachState {
   reaches?: boolean | null;
 }
 /** `GET /api/status`. */
+/** `POST /api/update-check`. */
+export interface UpdateCheck { current: string; latest: string; newer: boolean; page: string }
 export interface ServerStatus { version: string; ffmpeg: boolean; ffprobe: boolean }
 export interface SignedIn { user: string; role: Role; csrf?: string; id?: number | string | null }
 /** A paired node that may sign people in here (`GET /api/signin/homes`). */

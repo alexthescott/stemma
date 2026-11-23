@@ -201,3 +201,10 @@ Carried over from `docs/archive/BUILD_PLAN.md`, which has the context for each.
 * **Pinned lines on the history rail.** The rail draws your line, diverged copies and the two most
   recently touched lines, so what folds changes from day to day. Letting a person pin lines would keep
   the drawing steady for those who want it.
+
+- Tray: read `/api/events` instead of polling `/api/local/activity` (needs an events stream on the sync-only server and a streaming client in the tray).
+- Tray: "Starts at login" as a toggle (today it only says yes/no), and an "Open logs" item.
+- Web: a `document.title` badge for folders that need attention; skeletons and a persisted last-seen cache for instant cold start.
+- Announce changes made straight on the store (CLI, `stemma watch`) on `/api/events`; today only changes through the server are.
+- UI performance budget (time to interactive, long-page memory) beside the server ceilings in `tools/perf_budget.json`.
+- Linux tray (it errors today).

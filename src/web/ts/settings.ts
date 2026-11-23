@@ -3,11 +3,11 @@
 // computes readable text shades for custom colors, so this page only shows and sends choices.
 import { h, clear, windowBox, ditherBand, tabStrip } from './dom.js';
 import { storageView } from './storage.js';
-import { ApiError } from './api.js';
+import { ApiError, get, post } from './api.js';
 import { passwordDialog, nameDialog, passkeysDialog, devicesDialog } from './accounts.js';
 import { loadPrefs, savePrefs, currentPrefs } from './prefs.js';
 import { avatarEditor } from './avatar.js';
-import type { Role } from './model.js';
+import type { Role, ServerStatus, UpdateCheck } from './model.js';
 import type { Prefs } from './prefs.js';
 
 const THEMES = [['light', 'light'], ['dark', 'dark'], ['system', 'follow system']];
@@ -99,12 +99,14 @@ export async function settingsView(root: HTMLElement, user: string, role: Role =
       h('button', { type: 'button', class: 'button', title: 'Computers signed in with the stemma command', onclick: () => devicesDialog() }, 'devices')),
   ]);
 
+  const about = await aboutBox(role);
+
   root.append(
     h('div', { class: 'page-head' }, h('h1', null, 'settings'),
       h('span', { class: 'muted' }, `${user} · saved on this node · applies to every page`)),
     sections('look'),
     h('div', { class: 'settings-layout' },
-      h('div', null, highlight, msg, theme, account),
+      h('div', null, highlight, msg, theme, account, about),
       h('div', { 'aria-label': 'Preview', role: 'region' }, previewPane('light'), previewPane('dark'))));
 
   function paint(p: Prefs) {
@@ -135,4 +137,31 @@ function previewPane(theme: string) {
         h('span', null, h('span', { class: 'sig-text' }, '~'), ' vox_lead.wav  ', h('span', { class: 'sig-text' }, '+'), ' keys.flac')),
       h('p', { class: 'ascii-bar' }, 'ingest [', h('span', { class: 'sig-text' }, '██████▓▒░'), '░░░░] 52%'),
       ditherBand(25)));
+}
+
+// Which version this node runs, and (for an admin, when asked) whether a newer release exists.
+// Nothing is checked until the button is pressed, and nothing is downloaded or installed: the
+// answer links to the release page.
+async function aboutBox(role: Role) {
+  const status = await get<ServerStatus>('/api/status').catch(() => null);
+  const result = h('p', { class: 'muted', role: 'status', 'aria-live': 'polite' });
+  const kids: Array<HTMLElement> = [h('p', null, `stemma ${status?.version ?? ''}`.trim())];
+  if (role === 'admin') {
+    const btn = h('button', { type: 'button', class: 'button' }, 'check for updates');
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      result.textContent = 'asking github…';
+      try {
+        const r = await post<UpdateCheck>('/api/update-check');
+        result.replaceChildren(r.newer
+          ? h('span', null, `${r.latest} is out. `, r.page ? h('a', { href: r.page, target: '_blank', rel: 'noopener noreferrer' }, 'release notes') : '')
+          : `you have the newest release (${r.current}).`);
+      } catch (err) {
+        result.textContent = err instanceof ApiError ? err.message : 'could not reach the release list.';
+      } finally { btn.disabled = false; }
+    });
+    kids.push(h('p', { class: 'tagline' }, 'Stemma never looks for updates by itself. This asks github.com once, now, and sends nothing about you or this node.'), btn);
+  }
+  kids.push(result);
+  return windowBox('about', kids);
 }

@@ -88,3 +88,20 @@ pub(super) async fn get(
 ) -> ApiResult<Json<Value>> {
     Ok(Json(describe(&state)))
 }
+
+/// `POST /api/update-check`: asks GitHub once whether a newer release exists, because an admin
+/// pressed the button. It answers with the version and the release page; nothing is downloaded.
+pub(super) async fn update_check(
+    Extension(s): Extension<Session>,
+) -> super::error::ApiResult<Json<Value>> {
+    super::accounts::require_admin(&s)?;
+    let latest = super::error::blocking(|| crate::net::update::check(env!("CARGO_PKG_VERSION")))
+        .await?
+        .map_err(|e| super::error::ApiError::new(axum::http::StatusCode::BAD_GATEWAY, e))?;
+    Ok(Json(json!({
+        "current": env!("CARGO_PKG_VERSION"),
+        "latest": latest.version,
+        "newer": latest.newer,
+        "page": latest.page,
+    })))
+}

@@ -19,7 +19,7 @@ Still out of scope:
 - Comments and public share links.
 - Video transcoding.
 - Cloud-specific code. Blob storage stays behind the `BlobStore` trait.
-- Telemetry, analytics or network calls home. Ever.
+- Telemetry, analytics or network calls home. Ever. The only exception is "check for updates" (tray menu, settings ▸ about): a person presses it, it asks github.com's release list once, sends nothing about them and downloads nothing (`src/net/update.rs`). Nothing checks by itself.
 
 ## Rules that always apply
 

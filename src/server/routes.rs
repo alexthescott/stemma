@@ -191,6 +191,7 @@ pub fn router(state: AppState) -> Router {
         .merge(machine)
         .route("/api/status", get(status))
         .route("/api/events", get(events::stream))
+        .route("/api/update-check", post(node_info::update_check))
         .route(
             "/api/projects",
             get(api::list_projects).post(api::create_project),

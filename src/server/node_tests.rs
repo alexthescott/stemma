@@ -527,3 +527,10 @@ async fn a_zip_that_expands_past_the_limit_is_refused_before_anything_is_stored(
     assert_eq!(limit(json!(null)).await.status, StatusCode::OK);
     assert_eq!(zip(bytes).await.status, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn the_update_check_is_for_signed_in_admins_only() {
+    let e = env();
+    let r = send(&e.app, Method::POST, "/api/update-check", Req::default()).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+}

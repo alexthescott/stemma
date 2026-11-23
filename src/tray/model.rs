@@ -6,6 +6,7 @@
 use crate::client::progress::Snapshot;
 use crate::client::status::{ago, FolderState, FolderStatus, HostState, Status};
 use serde::Deserialize;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dot {
@@ -187,6 +188,53 @@ pub fn notifications(prev: Option<&Status>, now: &Status) -> Vec<String> {
         ));
     }
     out
+}
+
+/// How long the server may stay silent before the tray says so. A restart (a redeploy, a
+/// service kickstart) takes a few seconds and is not worth a notification.
+pub const DOWN_GRACE: Duration = Duration::from_secs(10);
+
+/// Whether the server on this computer is answering, and whether the person has been told. Fed one
+/// reading per look; says something only when the state has lasted past the grace, and says it once.
+#[derive(Debug, Default)]
+pub struct Liveness {
+    down_since: Option<Instant>,
+    told: bool,
+    /// Looks in a row that got no answer (for waiting longer between them).
+    pub misses: u32,
+}
+
+impl Liveness {
+    /// `alive`: `Some(true)` it answered, `Some(false)` it did not, `None` there was nothing to ask
+    /// (no local address on record), which changes nothing. Returns what to tell the person, if anything.
+    pub fn step(&mut self, alive: Option<bool>, now: Instant) -> Option<&'static str> {
+        match alive {
+            None => None,
+            Some(true) => {
+                self.down_since = None;
+                self.misses = 0;
+                std::mem::take(&mut self.told).then_some("Stemma's server is answering again.")
+            }
+            Some(false) => {
+                self.misses = self.misses.saturating_add(1);
+                let since = *self.down_since.get_or_insert(now);
+                if !self.told && now.duration_since(since) >= DOWN_GRACE {
+                    self.told = true;
+                    return Some("Stemma's server is not answering. Folders keep their changes until it does.");
+                }
+                None
+            }
+        }
+    }
+
+    /// How long to wait before the next look: the usual wait while it answers, then longer and
+    /// longer (up to 30 s) while it does not, so a stopped server is not asked every few seconds.
+    pub fn wait(&self, usual: Duration) -> Duration {
+        let shift = self.misses.min(5);
+        (usual * 2u32.pow(shift))
+            .min(Duration::from_secs(30))
+            .max(usual)
+    }
 }
 
 /// The disabled header line about the server on this computer, if there is one.
@@ -467,6 +515,63 @@ pub fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_short_silence_is_not_announced_and_a_long_one_is_announced_once() {
+        let mut l = Liveness::default();
+        let t0 = Instant::now();
+        assert_eq!(l.step(Some(false), t0), None);
+        assert_eq!(l.step(Some(false), t0 + Duration::from_secs(5)), None);
+        let told = l.step(Some(false), t0 + DOWN_GRACE);
+        assert!(told.is_some_and(|m| m.contains("not answering")));
+        assert_eq!(l.step(Some(false), t0 + DOWN_GRACE * 3), None, "only once");
+    }
+
+    #[test]
+    fn a_restart_inside_the_grace_says_nothing_at_all() {
+        let mut l = Liveness::default();
+        let t0 = Instant::now();
+        l.step(Some(false), t0);
+        assert_eq!(l.step(Some(true), t0 + Duration::from_secs(4)), None);
+        // And the clock starts again at the next silence.
+        l.step(Some(false), t0 + Duration::from_secs(20));
+        assert_eq!(l.step(Some(false), t0 + Duration::from_secs(25)), None);
+    }
+
+    #[test]
+    fn coming_back_is_announced_only_after_going_away_was() {
+        let mut l = Liveness::default();
+        let t0 = Instant::now();
+        l.step(Some(false), t0);
+        l.step(Some(false), t0 + DOWN_GRACE);
+        assert!(l
+            .step(Some(true), t0 + DOWN_GRACE * 2)
+            .is_some_and(|m| m.contains("again")));
+        assert_eq!(l.step(Some(true), t0 + DOWN_GRACE * 3), None);
+    }
+
+    #[test]
+    fn nothing_to_ask_changes_nothing() {
+        let mut l = Liveness::default();
+        let t0 = Instant::now();
+        l.step(Some(false), t0);
+        assert_eq!(l.step(None, t0 + DOWN_GRACE * 5), None);
+        assert!(l.step(Some(false), t0 + DOWN_GRACE).is_some());
+    }
+
+    #[test]
+    fn waits_grow_while_silent_and_stop_at_thirty_seconds() {
+        let usual = Duration::from_secs(4);
+        let mut l = Liveness::default();
+        assert_eq!(l.wait(usual), usual);
+        let t0 = Instant::now();
+        for _ in 0..10 {
+            l.step(Some(false), t0);
+        }
+        assert_eq!(l.wait(usual), Duration::from_secs(30));
+        l.step(Some(true), t0);
+        assert_eq!(l.wait(usual), usual);
+    }
 
     #[test]
     fn base64_matches_the_standard_vectors() {

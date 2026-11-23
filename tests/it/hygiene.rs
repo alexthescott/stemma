@@ -67,6 +67,9 @@ const URLS: &[(&str, usize)] = &[
     ("net/host.rs", 9),
     ("net/reach.rs", 4),
     ("net/tailscale.rs", 3),
+    // The release check a person starts with a button (net/update.rs): the GitHub release list, and
+    // the check that the page offered for opening is a github.com one.
+    ("net/update.rs", 2),
     ("platform.rs", 2),
     ("repo/datadir.rs", 2),
     ("repo/peers.rs", 2),

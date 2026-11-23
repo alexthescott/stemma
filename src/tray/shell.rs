@@ -20,6 +20,8 @@ const IDLE_POLL: Duration = Duration::from_secs(4);
 const REFRESH: &str = "refresh";
 const OPEN: &str = "open-web";
 const RESTART: &str = "restart";
+const NOTIFY: &str = "toggle-notifications";
+const UPDATE: &str = "check-updates";
 const QUIT: &str = "quit";
 
 enum Msg {
@@ -27,6 +29,62 @@ enum Msg {
     Menu(MenuId),
     /// "Restart" has done its part; this tray should now exit.
     Restarted,
+    /// Something to tell the person, unless they turned notifications off.
+    Notice(String),
+}
+
+/// The file that, while it exists, keeps the tray from sending notifications.
+const QUIET_FILE: &str = "tray-notifications-off";
+
+fn quiet_path() -> Option<std::path::PathBuf> {
+    Some(crate::client::creds::config_dir().ok()?.join(QUIET_FILE))
+}
+
+fn notifications_on() -> bool {
+    quiet_path().is_none_or(|p| !p.exists())
+}
+
+fn set_notifications(on: bool) {
+    let Some(path) = quiet_path() else { return };
+    let _ = if on {
+        std::fs::remove_file(&path)
+    } else {
+        std::fs::write(&path, b"")
+    };
+}
+
+/// Whether Stemma starts when this person logs in, asked once (it runs the service manager).
+fn starts_at_login() -> bool {
+    static ANSWER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ANSWER.get_or_init(|| {
+        let Ok(home) = crate::service::home_dir() else {
+            return false;
+        };
+        !matches!(
+            crate::service::Manager::current()
+                .implementation()
+                .state(crate::service::Kind::Tray, &home),
+            crate::service::State::NotInstalled
+        )
+    })
+}
+
+/// "Check for updates": asks once, off the event loop, and says what it found. A person pressed
+/// the button, so the answer is shown even with notifications turned off.
+fn check_for_updates() {
+    std::thread::spawn(|| {
+        let current = env!("CARGO_PKG_VERSION");
+        match crate::net::update::check(current) {
+            Ok(l) if l.newer => {
+                os::notify(&format!("Stemma {} is out (this is {current}).", l.version));
+                if model::is_web_address(&l.page) {
+                    os::open_url(&l.page);
+                }
+            }
+            Ok(_) => os::notify(&format!("Stemma {current} is the newest release.")),
+            Err(e) => os::notify(&format!("Could not check for updates: {e}")),
+        }
+    });
 }
 
 /// A filled circle on a transparent square.
@@ -108,6 +166,27 @@ impl Local {
     }
 }
 
+/// Whether something answers HTTP at `base` (this computer's own server). Any answer counts, even
+/// an error status: it is up. Only no answer at all is a miss.
+fn answering(base: &str) -> bool {
+    if !model::is_web_address(base) {
+        return false;
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(2)))
+        .build()
+        .into();
+    !matches!(
+        agent
+            .get(&format!("{}/healthz", base.trim_end_matches('/')))
+            .call(),
+        Err(ureq::Error::Io(_)
+            | ureq::Error::ConnectionFailed
+            | ureq::Error::Timeout(_)
+            | ureq::Error::HostNotFound)
+    )
+}
+
 /// Runs this same binary as `stemma status --json --remote`.
 fn fetch_status() -> Result<Status, String> {
     let out = stemma(&["status", "--json", "--remote"])
@@ -136,6 +215,22 @@ fn menu_for(result: &Result<Status, String>) -> Result<Menu, tray_icon::menu::Er
         }
         Err(e) => menu.append(&disabled(&format!("Status unavailable: {e}")))?,
     }
+    menu.append(&PredefinedMenuItem::separator())?;
+    menu.append(&disabled(&format!("Stemma {}", env!("CARGO_PKG_VERSION"))))?;
+    menu.append(&disabled(&format!(
+        "Starts at login: {}",
+        if starts_at_login() { "yes" } else { "no" }
+    )))?;
+    menu.append(&MenuItem::with_id(
+        NOTIFY,
+        format!(
+            "Notifications: {}",
+            if notifications_on() { "on" } else { "off" }
+        ),
+        true,
+        None,
+    ))?;
+    menu.append(&MenuItem::with_id(UPDATE, "Check for updates…", true, None))?;
     menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&MenuItem::with_id(OPEN, "Open web UI", true, None))?;
     menu.append(&MenuItem::with_id(REFRESH, "Check now", true, None))?;
@@ -211,11 +306,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 if let Ok(now) = &*r {
                     let before = last.as_ref().and_then(|l| l.as_ref().ok());
-                    for msg in model::notifications(before, now) {
-                        os::notify(&msg);
+                    if notifications_on() {
+                        for msg in model::notifications(before, now) {
+                            os::notify(&msg);
+                        }
                     }
                 }
                 last = Some(*r);
+            }
+            Event::UserEvent(Msg::Notice(text)) => {
+                if notifications_on() {
+                    os::notify(&text);
+                }
             }
             Event::UserEvent(Msg::Restarted) => {
                 tray = None;
@@ -230,6 +332,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 REFRESH => {
                     let _ = nudge.send(());
                 }
+                NOTIFY => {
+                    set_notifications(!notifications_on());
+                    // The menu says which it is now.
+                    if let (Some(t), Some(r)) = (&tray, &last) {
+                        show(t, r);
+                    }
+                }
+                UPDATE => check_for_updates(),
                 RESTART => {
                     let p = proxy.clone();
                     os::restart(move || {
@@ -253,6 +363,7 @@ fn poll_status(p: &EventLoopProxy<Msg>, wake: &std::sync::mpsc::Receiver<()>) {
     let mut forced = false;
     let mut was_moving = false;
     let mut prev: (Vec<(String, u64)>, Instant) = (Vec::new(), Instant::now());
+    let mut liveness = model::Liveness::default();
     loop {
         let local = local_endpoint();
         if forced || Instant::now() >= next_look {
@@ -266,6 +377,19 @@ fn poll_status(p: &EventLoopProxy<Msg>, wake: &std::sync::mpsc::Receiver<()>) {
             forced = false;
         }
         let act = local.as_ref().and_then(Local::activity);
+        // The local server answering is the sign it is up. With no address on record (it is not
+        // running, or it keeps no such file) there is nothing to ask, and nothing is said.
+        let alive = match (&local, &base) {
+            (Some(_), _) => Some(act.is_some()),
+            // A node serving a store here keeps no local address: ask the address it was set up at.
+            (None, Ok(s)) if s.host.state != crate::client::status::HostState::NotConfigured => {
+                s.host.web_url.as_deref().map(answering)
+            }
+            _ => None,
+        };
+        if let Some(text) = liveness.step(alive, Instant::now()) {
+            let _ = p.send_event(Msg::Notice(text.to_owned()));
+        }
         let moving = act.as_ref().is_some_and(|a| !a.is_idle());
         let shown = match (&base, &act) {
             (Ok(s), Some(a)) => {
@@ -289,7 +413,7 @@ fn poll_status(p: &EventLoopProxy<Msg>, wake: &std::sync::mpsc::Receiver<()>) {
         if p.send_event(Msg::Status(Box::new(shown))).is_err() {
             return; // the event loop is gone
         }
-        let wait = if moving { ACTIVE_POLL } else { IDLE_POLL };
+        let wait = liveness.wait(if moving { ACTIVE_POLL } else { IDLE_POLL });
         match wake.recv_timeout(wait) {
             Ok(()) => forced = true,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
