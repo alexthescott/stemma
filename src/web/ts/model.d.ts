@@ -140,6 +140,12 @@ export interface Peer {
   last_seen?: number | null;
   /** This node's admin lets the node sign its people in here. */
   signin_allowed?: boolean;
+  /** 'same': both nodes are one person's own; 'other': two people's. */
+  kind?: 'same' | 'other';
+  /** The admin's cloning switch; null is the default for the kind. */
+  cloning?: boolean | null;
+  /** Whether project admins may let this node clone projects (the switch, or its default). */
+  cloning_allowed?: boolean;
   activity: PeerActivity[];
   may_read: ProjectRef[];
   may_push: ProjectRef[];

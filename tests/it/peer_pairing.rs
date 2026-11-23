@@ -530,7 +530,10 @@ fn the_web_ui_data_and_sync_now_work_between_two_serving_nodes() {
     // pressing "sync now" needs more, which Bob's project admins give.
     let (code, body) = raw(port, "POST", "/api/projects/album/peer-sync", Some(&token));
     assert_eq!(code, 403, "{body}");
-    n.ok(&b, &["project", "share", "album", "admin", "--access", "owner"]);
+    n.ok(
+        &b,
+        &["project", "share", "album", "admin", "--access", "owner"],
+    );
 
     // Alice makes a new version; one click on Bob's server fetches it.
     write(&src, "notes.txt", b"v2 from alice");

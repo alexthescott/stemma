@@ -18,6 +18,9 @@ use serde::{Deserialize, Serialize};
 
 const REQUEST_PREFIX: &str = "stemma-signin-request-v1";
 const ASSERTION_PREFIX: &str = "stemma-signin-v1";
+/// The purpose of a request that pairs two nodes as one person's own (see `docs/sync-model.md`),
+/// as opposed to signing a person in (no purpose).
+pub const SAME_ACCOUNT: &str = "same-account";
 /// How long the person has, from pressing "sign in with another node" to arriving back.
 pub const SIGNIN_TTL_SECS: u64 = 600;
 /// Longest text accepted for a message (it is hex in a URL; a real one is under 2 KB).
@@ -33,6 +36,11 @@ pub struct Request {
     pub back: String,
     pub nonce: String,
     pub expires: u64,
+    /// What the request is for: `None` signs the person in; [`SAME_ACCOUNT`] pairs the two nodes
+    /// as one person's. It is part of what is signed, so one kind cannot be turned into the other.
+    /// Absent from old messages, which encode exactly as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
     pub sig: String,
 }
 
@@ -48,6 +56,9 @@ pub struct Assertion {
     pub name: String,
     pub nonce: String,
     pub expires: u64,
+    /// Copied from the request it answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
     pub sig: String,
 }
 
@@ -59,6 +70,8 @@ pub enum SigninError {
     WrongNode,
     Expired,
     BadSignature,
+    /// A message made for something else (a pairing used to sign in, or the other way round).
+    WrongPurpose,
 }
 
 impl std::fmt::Display for SigninError {
@@ -68,6 +81,7 @@ impl std::fmt::Display for SigninError {
             Self::WrongNode => "that sign-in link is for another node",
             Self::Expired => "that sign-in link has expired; start again",
             Self::BadSignature => "that sign-in link was not signed by the node it names",
+            Self::WrongPurpose => "that link was made for something else",
         })
     }
 }
@@ -88,18 +102,30 @@ fn one_line(parts: &[&str]) -> Result<(), SigninError> {
     Ok(())
 }
 
+/// What is signed. A message with no purpose is exactly what it always was; one with a purpose
+/// carries it as a last line, so the two can never share a signature.
 fn request_text(r: &Request) -> String {
-    format!(
+    let mut text = format!(
         "{REQUEST_PREFIX}\n{}\n{}\n{}\n{}\n{}",
         r.home, r.visitor, r.back, r.nonce, r.expires
-    )
+    );
+    if let Some(p) = &r.purpose {
+        text.push('\n');
+        text.push_str(p);
+    }
+    text
 }
 
 fn assertion_text(a: &Assertion) -> String {
-    format!(
+    let mut text = format!(
         "{ASSERTION_PREFIX}\n{}\n{}\n{}\n{}\n{}\n{}",
         a.visitor, a.home, a.user, a.name, a.nonce, a.expires
-    )
+    );
+    if let Some(p) = &a.purpose {
+        text.push('\n');
+        text.push_str(p);
+    }
+    text
 }
 
 /// Turns a message into the opaque text the browser carries.
@@ -122,12 +148,25 @@ pub fn decode<T: for<'de> Deserialize<'de>>(text: &str) -> Result<T, SigninError
 
 /// The visitor node asks `home` to vouch for whoever is at `back`.
 pub fn request(key: &NodeKey, home: &str, back: &str, nonce: &str, now: u64) -> Request {
+    request_for(key, home, back, nonce, now, None)
+}
+
+/// Like [`request`], for a stated purpose (see [`SAME_ACCOUNT`]).
+pub fn request_for(
+    key: &NodeKey,
+    home: &str,
+    back: &str,
+    nonce: &str,
+    now: u64,
+    purpose: Option<&str>,
+) -> Request {
     let mut r = Request {
         home: home.to_owned(),
         visitor: key.public_hex(),
         back: back.to_owned(),
         nonce: nonce.to_owned(),
         expires: now + SIGNIN_TTL_SECS,
+        purpose: purpose.map(str::to_owned),
         sig: String::new(),
     };
     r.sig = key.sign(request_text(&r).as_bytes());
@@ -138,6 +177,7 @@ pub fn request(key: &NodeKey, home: &str, back: &str, nonce: &str, now: u64) -> 
 /// node is one `me` is paired with is the caller's check.)
 pub fn check_request(r: &Request, me: &str, now: u64) -> Result<(), SigninError> {
     one_line(&[&r.home, &r.visitor, &r.back, &r.nonce])?;
+    one_line(&[r.purpose.as_deref().unwrap_or("")])?;
     if r.home != me {
         return Err(SigninError::WrongNode);
     }
@@ -158,6 +198,7 @@ pub fn vouch(key: &NodeKey, r: &Request, user: i64, name: &str) -> Result<Assert
         name: name.to_owned(),
         nonce: r.nonce.clone(),
         expires: r.expires,
+        purpose: r.purpose.clone(),
         sig: String::new(),
     };
     a.sig = key.sign(assertion_text(&a).as_bytes());
@@ -168,6 +209,7 @@ pub fn vouch(key: &NodeKey, r: &Request, user: i64, name: &str) -> Result<Assert
 /// that node may vouch here, and whether the nonce is this browser's, are the caller's checks.)
 pub fn check_assertion(a: &Assertion, me: &str, now: u64) -> Result<(), SigninError> {
     one_line(&[&a.visitor, &a.home, &a.name, &a.nonce])?;
+    one_line(&[a.purpose.as_deref().unwrap_or("")])?;
     if a.visitor != me {
         return Err(SigninError::WrongNode);
     }
@@ -176,6 +218,32 @@ pub fn check_assertion(a: &Assertion, me: &str, now: u64) -> Result<(), SigninEr
     }
     verify(&a.home, assertion_text(a).as_bytes(), &a.sig)?;
     Ok(())
+}
+
+/// At the node that vouched: is this assertion one it signed itself (`me`), for the node that is
+/// now showing it (`visitor`), still live? Used when the visiting node reports that the person
+/// agreed, so a forged or stale assertion proves nothing.
+pub fn check_issued(a: &Assertion, me: &str, visitor: &str, now: u64) -> Result<(), SigninError> {
+    one_line(&[&a.visitor, &a.home, &a.name, &a.nonce])?;
+    one_line(&[a.purpose.as_deref().unwrap_or("")])?;
+    if a.home != me || a.visitor != visitor {
+        return Err(SigninError::WrongNode);
+    }
+    if now > a.expires {
+        return Err(SigninError::Expired);
+    }
+    verify(&a.home, assertion_text(a).as_bytes(), &a.sig)?;
+    Ok(())
+}
+
+/// The purpose an assertion must have for the caller's use of it: `None` to sign a person in,
+/// [`SAME_ACCOUNT`] to pair nodes.
+pub fn expect_purpose(a: &Assertion, want: Option<&str>) -> Result<(), SigninError> {
+    if a.purpose.as_deref() == want {
+        Ok(())
+    } else {
+        Err(SigninError::WrongPurpose)
+    }
 }
 
 #[cfg(test)]
@@ -260,5 +328,99 @@ mod tests {
             decode::<Request>("7b7d").unwrap_err(),
             SigninError::Malformed
         );
+    }
+
+    #[test]
+    fn a_message_without_a_purpose_is_byte_for_byte_what_it_always_was() {
+        // Fixed fields, so a change to how plain sign-ins are signed fails here and not in the
+        // field against a node that has not been upgraded.
+        let r = Request {
+            home: "aa".into(),
+            visitor: "bb".into(),
+            back: "https://b.example".into(),
+            nonce: "n1".into(),
+            expires: 1_700_000_600,
+            purpose: None,
+            sig: String::new(),
+        };
+        assert_eq!(
+            request_text(&r),
+            "stemma-signin-request-v1\naa\nbb\nhttps://b.example\nn1\n1700000600"
+        );
+        let a = Assertion {
+            visitor: "bb".into(),
+            home: "aa".into(),
+            user: 7,
+            name: "alex".into(),
+            nonce: "n1".into(),
+            expires: 1_700_000_600,
+            purpose: None,
+            sig: String::new(),
+        };
+        assert_eq!(
+            assertion_text(&a),
+            "stemma-signin-v1\nbb\naa\n7\nalex\nn1\n1700000600"
+        );
+        // And on the wire there is no new field, so an old node reads it as before.
+        let wire = String::from_utf8(
+            (0..encode(&r).len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&encode(&r)[i..i + 2], 16).unwrap())
+                .collect(),
+        )
+        .unwrap();
+        assert!(!wire.contains("purpose"), "{wire}");
+        // A message from an old node, which has no such field, reads fine.
+        let old = r#"{"home":"aa","visitor":"bb","back":"https://b.example","nonce":"n1","expires":1,"sig":"00"}"#;
+        let r2: Request = decode(&hex(old.as_bytes())).unwrap();
+        assert_eq!(r2.purpose, None);
+    }
+
+    #[test]
+    fn a_pairing_request_cannot_pass_as_a_sign_in_or_the_other_way_round() {
+        let (a, b) = (NodeKey::generate(), NodeKey::generate());
+        let pair = request_for(
+            &b,
+            &a.public_hex(),
+            "https://b.example",
+            "n1",
+            NOW,
+            Some(SAME_ACCOUNT),
+        );
+        check_request(&pair, &a.public_hex(), NOW).unwrap();
+        // Dropping the purpose breaks the signature, so it cannot be presented as a sign-in...
+        let mut plain = pair.clone();
+        plain.purpose = None;
+        assert_eq!(
+            check_request(&plain, &a.public_hex(), NOW),
+            Err(SigninError::BadSignature)
+        );
+        // ...and adding one to a sign-in request breaks it too.
+        let mut sign_in = request(&b, &a.public_hex(), "https://b.example", "n2", NOW);
+        sign_in.purpose = Some(SAME_ACCOUNT.into());
+        assert_eq!(
+            check_request(&sign_in, &a.public_hex(), NOW),
+            Err(SigninError::BadSignature)
+        );
+        // The answer carries the purpose, and a caller says which it expects.
+        let ans = vouch(&a, &pair, 7, "alex").unwrap();
+        check_assertion(&ans, &b.public_hex(), NOW).unwrap();
+        expect_purpose(&ans, Some(SAME_ACCOUNT)).unwrap();
+        assert_eq!(expect_purpose(&ans, None), Err(SigninError::WrongPurpose));
+        let mut stripped = ans.clone();
+        stripped.purpose = None;
+        assert_eq!(
+            check_assertion(&stripped, &b.public_hex(), NOW),
+            Err(SigninError::BadSignature)
+        );
+        let plain_ans = vouch(&a, &sign_in_request(&a, &b), 7, "alex").unwrap();
+        assert_eq!(
+            expect_purpose(&plain_ans, Some(SAME_ACCOUNT)),
+            Err(SigninError::WrongPurpose)
+        );
+    }
+
+    fn sign_in_request(a: &NodeKey, b: &NodeKey) -> Request {
+        request(b, &a.public_hex(), "https://b.example", "n3", NOW)
     }
 }

@@ -71,6 +71,14 @@ fn machine_routes(state: &AppState) -> Router<AppState> {
         .route("/api/nodes/{peer}/grants", post(nodes::set_grants))
         .route("/api/nodes/{peer}/cloning", post(nodes::set_cloning))
         .route("/api/nodes/{peer}/kind", post(nodes::set_kind))
+        .route(
+            "/api/nodes/{peer}/same-account/start",
+            post(nodes::same_account_start),
+        )
+        .route(
+            "/api/nodes/{peer}/same-account/finish",
+            post(nodes::same_account_finish),
+        )
         .route("/api/nodes/{peer}/address", post(nodes::set_address))
         .route("/api/nodes/{peer}/signin", post(nodes::set_signin))
         .route("/api/nodes/{peer}/remote", get(nodes::remote))

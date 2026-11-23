@@ -10,6 +10,7 @@ pub mod announce;
 pub mod pairing;
 pub mod pull;
 pub mod push;
+pub mod same_account;
 pub mod signout;
 #[cfg(test)]
 mod testkit;

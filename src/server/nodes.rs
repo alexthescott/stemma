@@ -271,14 +271,173 @@ pub async fn set_kind(
             "a pairing becomes \"same account\" only by signing in through your home node",
         ));
     }
-    let out = state
+    let peer_name = peer.clone();
+    let (out, them) = state
         .with_repo(move |r| {
             r.set_peer_kind(&peer, crate::repo::PeerKind::Other)?;
             let p = r.peer_by_name(&peer)?;
-            list_peer(r, &p)
+            Ok((list_peer(r, &p)?, p))
         })
         .await?;
-    Ok(Json(json!({ "peer": out })))
+    // Best effort: if the other node is off it learns the next time one of us changes this.
+    let told = match them.url.clone() {
+        Some(url) => {
+            let state2 = state.clone();
+            blocking(move || {
+                crate::peer::same_account::set_other(state2.node(), &url, &them.pubkey)
+            })
+            .await?
+            .map_err(|e| {
+                log_info!(
+                    "peer",
+                    "could not tell {peer_name} the pairing is no longer the same person's: {e}"
+                )
+            })
+            .is_ok()
+        }
+        None => false,
+    };
+    Ok(Json(json!({ "peer": out, "told": told })))
+}
+
+#[derive(Deserialize)]
+pub struct SameAccountFinishBody {
+    assertion: String,
+}
+
+/// `POST /api/nodes/{peer}/same-account/start`: a node admin at this node says the peer is their
+/// own node too. Answers the page on the home node to send the browser to, with a signed request
+/// whose purpose is the pairing. The home node has to be reachable from this browser: there is no
+/// pairing as one's own without signing in there.
+pub async fn same_account_start(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+    headers: axum::http::HeaderMap,
+    Path(peer): Path<String>,
+) -> ApiResult<Json<Value>> {
+    use crate::identity::signin;
+    require_admin_browser(&s)?;
+    let back = headers
+        .get(axum::http::header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .filter(|o| super::vouch::web_origin(o))
+        .map(str::to_owned);
+    let Some(back) = back.filter(|_| super::session::origin_matches_host(&headers)) else {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "start from this node's own page",
+        ));
+    };
+    let p = state.with_read(move |r| r.peer_by_name(&peer)).await?;
+    let Some(url) = p.url.clone() else {
+        return Err(ApiError::bad_request(
+            "this node has no address on record for that node, so your browser can't be sent there to sign in; set its address first",
+        ));
+    };
+    let nonce = crate::identity::random_hex(16);
+    let t = now();
+    {
+        let mut pending = state.0.same_account_pending.lock_or_recover();
+        pending.retain(|_, (_, _, until)| *until > t);
+        if pending.len() >= 50 {
+            return Err(ApiError::too_many(
+                "too many pairings at once; try again soon",
+                30,
+            ));
+        }
+        pending.insert(
+            nonce.clone(),
+            (p.pubkey.clone(), s.user_id, t + signin::SIGNIN_TTL_SECS),
+        );
+    }
+    let req = signin::request_for(
+        state.node(),
+        &p.pubkey,
+        &back,
+        &nonce,
+        t,
+        Some(signin::SAME_ACCOUNT),
+    );
+    let go = format!(
+        "{}/#/vouch/{}",
+        url.trim_end_matches('/'),
+        signin::encode(&req)
+    );
+    log_info!(
+        "signin",
+        "{} started pairing {} as their own node",
+        s.name,
+        p.name
+    );
+    Ok(Json(json!({ "go": go, "node": p.name, "url": url })))
+}
+
+/// `POST /api/nodes/{peer}/same-account/finish`: back from the home node with the person's signed
+/// agreement. This node checks it, shows it to the home node (which checks it is its own), and
+/// only when that node says yes marks the pairing as one person's here too. It also lets the home
+/// node sign its person in here (the admin just agreed to that by doing this), and makes the
+/// person's account: a member with no projects until a pull brings what they have access to. They
+/// are never made an admin.
+pub async fn same_account_finish(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+    Path(peer): Path<String>,
+    Json(body): Json<SameAccountFinishBody>,
+) -> ApiResult<Json<Value>> {
+    use crate::identity::signin;
+    require_admin_browser(&s)?;
+    let bad = |e: signin::SigninError| ApiError::bad_request(e.to_string());
+    let a: signin::Assertion = signin::decode(&body.assertion).map_err(bad)?;
+    let t = now();
+    signin::check_assertion(&a, &state.node().public_hex(), t).map_err(bad)?;
+    signin::expect_purpose(&a, Some(signin::SAME_ACCOUNT)).map_err(bad)?;
+    let p = state
+        .with_read({
+            let peer = peer.clone();
+            move |r| r.peer_by_name(&peer)
+        })
+        .await?;
+    let waiting = state
+        .0
+        .same_account_pending
+        .lock_or_recover()
+        .remove(&a.nonce);
+    match waiting {
+        Some((home, who, until))
+            if home == p.pubkey && a.home == p.pubkey && who == s.user_id && until > t => {}
+        _ => {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "that pairing was not started here, was already used, or has expired; start again",
+            ))
+        }
+    }
+    let Some(url) = p.url.clone() else {
+        return Err(ApiError::bad_request(
+            "this node has no address on record for that node",
+        ));
+    };
+    let (key_state, text, peer_key) = (state.clone(), body.assertion, p.pubkey.clone());
+    blocking(move || crate::peer::same_account::confirm(key_state.node(), &url, &peer_key, &text))
+        .await?
+        .map_err(|e| {
+            ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                format!("{} did not accept it: {e}", p.name),
+            )
+        })?;
+    let (home, user, name, pname) = (a.home, a.user, a.name, p.name.clone());
+    let out = state
+        .with_repo(move |r| {
+            r.set_peer_kind(&pname, crate::repo::PeerKind::Same)?;
+            r.set_peer_signin(&pname, true)?;
+            let (_, person) = r.linked_user(&home, user, &name, &pname)?;
+            let p = r.peer_by_name(&pname)?;
+            Ok((list_peer(r, &p)?, person))
+        })
+        .await?;
+    log_info!("signin", "{} is now paired as {}'s own node", p.name, out.1);
+    Ok(Json(json!({ "peer": out.0, "person": out.1 })))
 }
 
 #[derive(Deserialize)]

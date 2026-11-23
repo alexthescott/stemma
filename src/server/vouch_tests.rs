@@ -335,3 +335,303 @@ async fn a_new_password_at_home_signs_the_person_out_here_too() {
         "the session A vouched for ended when the password changed at A"
     );
 }
+
+// ---- pairing two nodes as one person's own, through the home node ----
+
+/// B starts, A's admin agrees: returns (A, B, B's admin session, the agreement text).
+async fn agreed() -> (Env, Env, (String, String), String) {
+    let (a, b) = pair(false).await;
+    let admin_b = b.admin().await;
+    let r = post_from(
+        &b,
+        &admin_b,
+        "/api/nodes/mac/same-account/start",
+        json!({}),
+        Method::POST,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+    let go = r.json()["go"].as_str().unwrap().to_owned();
+    assert!(go.starts_with("http://a.test/#/vouch/"), "{go}");
+    let peek = {
+        let (cookie, csrf) = login(&a.app).await;
+        post(
+            &a.app,
+            "/api/signin/vouch",
+            &cookie,
+            &csrf,
+            json!({ "request": after(&go, "/#/vouch/"), "peek": true }),
+        )
+        .await
+    };
+    assert_eq!(
+        peek.json()["purpose"],
+        "same-account",
+        "the page can say what it is for"
+    );
+    let v = vouch(&a, after(&go, "/#/vouch/")).await;
+    assert_eq!(v.status, StatusCode::OK, "{:?}", v.json());
+    let back = v.json()["go"].as_str().unwrap().to_owned();
+    assert!(
+        back.starts_with("http://localhost/#/same-account/"),
+        "{back}"
+    );
+    let assertion = after(&back, "/#/same-account/").to_owned();
+    (a, b, admin_b, assertion)
+}
+
+async fn post_from(
+    e: &Env,
+    who: &(String, String),
+    uri: &str,
+    body: serde_json::Value,
+    method: Method,
+) -> Reply {
+    send(
+        &e.app,
+        method,
+        uri,
+        Req {
+            cookie: Some(&who.0),
+            csrf: Some(&who.1),
+            json: Some(body),
+            extra: vec![("origin", "http://localhost".into())],
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+fn listen(e: &Env) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+    let app = e.app.clone();
+    tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    url
+}
+
+async fn peer_of(e: &Env, name: &'static str) -> crate::repo::Peer {
+    e.state
+        .with_read(move |r| r.peer_by_name(name))
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pairing_as_ones_own_node_goes_through_the_home_node_and_ends_up_same_on_both_sides() {
+    let (a, b, admin_b, assertion) = agreed().await;
+    // A answers over real HTTP, like two computers.
+    let a_url = listen(&a);
+    b.state
+        .with_repo(move |r| r.set_peer_url("mac", Some(&a_url)))
+        .await
+        .unwrap();
+    assert_eq!(peer_of(&a, "pc").await.kind, crate::repo::PeerKind::Other);
+    assert_eq!(peer_of(&b, "mac").await.kind, crate::repo::PeerKind::Other);
+
+    let done = post_from(
+        &b,
+        &admin_b,
+        "/api/nodes/mac/same-account/finish",
+        json!({ "assertion": assertion }),
+        Method::POST,
+    )
+    .await;
+    assert_eq!(done.status, StatusCode::OK, "{:?}", done.json());
+    let (pa, pb) = (peer_of(&a, "pc").await, peer_of(&b, "mac").await);
+    assert_eq!(pa.kind, crate::repo::PeerKind::Same, "A believes it");
+    assert_eq!(pb.kind, crate::repo::PeerKind::Same);
+    assert!(
+        pb.signin_allowed,
+        "the person can now sign in at B through A"
+    );
+    // The person has an account at B, found by A's key and id; never an admin there.
+    let person = done.json()["person"].as_str().unwrap().to_owned();
+    let p2 = person.clone();
+    let id = b
+        .state
+        .with_read(move |r| r.user_by_name(&p2))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(id.role, crate::repo::Role::Member);
+    assert!(b
+        .state
+        .with_repo(move |r| r.set_role(&person, crate::repo::Role::Admin))
+        .await
+        .is_err());
+
+    // Used once: the same agreement cannot be replayed.
+    let again = post_from(
+        &b,
+        &admin_b,
+        "/api/nodes/mac/same-account/finish",
+        json!({ "assertion": assertion }),
+        Method::POST,
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::FORBIDDEN);
+
+    // Setting it back to a different person's works from B and tells A (B listens, too).
+    let b_url = listen(&b);
+    a.state
+        .with_repo(move |r| r.set_peer_url("pc", Some(&b_url)))
+        .await
+        .unwrap();
+    let back = post_from(
+        &b,
+        &admin_b,
+        "/api/nodes/mac/kind",
+        json!({ "kind": "other" }),
+        Method::POST,
+    )
+    .await;
+    assert_eq!(back.status, StatusCode::OK, "{:?}", back.json());
+    assert_eq!(back.json()["told"], true);
+    assert_eq!(peer_of(&b, "mac").await.kind, crate::repo::PeerKind::Other);
+    assert_eq!(peer_of(&a, "pc").await.kind, crate::repo::PeerKind::Other);
+}
+
+#[tokio::test]
+async fn only_a_node_admin_can_agree_that_a_node_is_their_own() {
+    let (a, b) = pair(false).await;
+    let admin_b = b.admin().await;
+    let r = post_from(
+        &b,
+        &admin_b,
+        "/api/nodes/mac/same-account/start",
+        json!({}),
+        Method::POST,
+    )
+    .await;
+    let go = r.json()["go"].as_str().unwrap().to_owned();
+    // A member of A, signed in there, is refused: it would hand B their projects.
+    let hash = super::auth::hash_password(PASSWORD).unwrap();
+    a.state
+        .with_repo(move |r| {
+            r.create_user_with_role("sam", &hash, crate::repo::Role::Member)
+                .map(|_| ())
+        })
+        .await
+        .unwrap();
+    let login = send(
+        &a.app,
+        Method::POST,
+        "/api/login",
+        Req {
+            json: Some(json!({"name": "sam", "password": PASSWORD})),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(login.status, StatusCode::OK);
+    let cookie = login
+        .header("set-cookie")
+        .strip_prefix("stemma_session=")
+        .and_then(|s| s.split(';').next())
+        .unwrap()
+        .to_owned();
+    let csrf = login.json()["csrf"].as_str().unwrap().to_owned();
+    for peek in [true, false] {
+        let r = post(
+            &a.app,
+            "/api/signin/vouch",
+            &cookie,
+            &csrf,
+            json!({ "request": after(&go, "/#/vouch/"), "peek": peek }),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.json());
+    }
+}
+
+#[tokio::test]
+async fn a_pairing_agreement_is_never_a_sign_in_and_a_sign_in_is_never_a_pairing() {
+    let (a, b, admin_b, assertion) = agreed().await;
+    // At the sign-in address it is refused for its purpose, whatever else is right.
+    let r = finish(&b, &assertion, Some("0123456789abcdef0123456789abcdef")).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.json());
+    // At the pairing address, a third node refuses it.
+    let c = env();
+    let cadmin = c.admin().await;
+    let r = post_from(
+        &c,
+        &cadmin,
+        "/api/nodes/mac/same-account/finish",
+        json!({ "assertion": assertion }),
+        Method::POST,
+    )
+    .await;
+    assert_ne!(r.status, StatusCode::OK);
+    // A plain sign-in answer is refused at the pairing address.
+    b.state
+        .with_repo(|r| r.set_peer_signin("mac", true))
+        .await
+        .unwrap();
+    let ka = a.state.node().public_hex();
+    let s = start(&b, &ka).await;
+    let go = s.json()["go"].as_str().unwrap().to_owned();
+    let plain = vouch(&a, after(&go, "/#/vouch/")).await.json()["go"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let r = post_from(
+        &b,
+        &admin_b,
+        "/api/nodes/mac/same-account/finish",
+        json!({ "assertion": after(&plain, "/#/signin-from/") }),
+        Method::POST,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.json());
+    // Nothing changed on B.
+    assert_eq!(peer_of(&b, "mac").await.kind, crate::repo::PeerKind::Other);
+}
+
+#[tokio::test]
+async fn pairing_starts_only_at_the_node_and_needs_an_address_to_send_the_browser_to() {
+    let (_a, b) = pair(false).await;
+    // From another device, even a signed-in admin is refused.
+    let (cookie, csrf) = login(&b.app).await;
+    let r = send(
+        &b.app,
+        Method::POST,
+        "/api/nodes/mac/same-account/start",
+        Req {
+            cookie: Some(&cookie),
+            csrf: Some(&csrf),
+            json: Some(json!({})),
+            extra: vec![
+                ("origin", "http://localhost".into()),
+                ("x-forwarded-for", "198.51.100.4".into()),
+            ],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    // A node with no address on record cannot be signed in at.
+    b.state
+        .with_repo(|r| r.set_peer_url("mac", None))
+        .await
+        .unwrap();
+    let admin = b.admin().await;
+    let r = post_from(
+        &b,
+        &admin,
+        "/api/nodes/mac/same-account/start",
+        json!({}),
+        Method::POST,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.json());
+}

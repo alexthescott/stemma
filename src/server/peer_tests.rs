@@ -1525,3 +1525,127 @@ async fn a_peer_is_told_who_may_use_a_project_as_much_as_its_pairing_allows() {
         StatusCode::NOT_FOUND
     );
 }
+
+// ---- a paired node says the two are one person's ----
+
+#[tokio::test]
+async fn a_home_node_believes_only_its_own_fresh_agreement_for_the_node_showing_it() {
+    use crate::identity::signin;
+    let w = world();
+    let bob = paired(&w).await;
+    let home = NodeKey::load_or_create(w.env.dd.root(), &w.env.dd.tmp_dir()).unwrap();
+    let kind = || {
+        Repo::open(&w.env.dd)
+            .unwrap()
+            .peer_by_name("bob")
+            .unwrap()
+            .kind
+    };
+    let ask = |a: &signin::Assertion| {
+        let text = signin::encode(a);
+        let (w, bob) = (&w, &bob);
+        async move {
+            call(
+                &w.env,
+                bob,
+                "POST",
+                "/api/peer/same-account",
+                Some(json!({ "assertion": text })),
+            )
+            .await
+        }
+    };
+    let req = |purpose: Option<&str>, at: u64| {
+        signin::request_for(&bob, &home.public_hex(), "http://b.test", "n", at, purpose)
+    };
+
+    // Forged: signed by some other node's key while claiming to be the home node.
+    let stranger = NodeKey::generate();
+    let mut forged = signin::vouch(
+        &stranger,
+        &req(Some(signin::SAME_ACCOUNT), now()),
+        1,
+        "alex",
+    )
+    .unwrap();
+    forged.home = home.public_hex();
+    assert_eq!(ask(&forged).await.status, StatusCode::FORBIDDEN);
+    // Stale: it was signed long ago.
+    let stale = signin::vouch(
+        &home,
+        &req(Some(signin::SAME_ACCOUNT), now() - 10_000),
+        1,
+        "alex",
+    )
+    .unwrap();
+    assert_eq!(ask(&stale).await.status, StatusCode::FORBIDDEN);
+    // For another node: a third key's agreement, presented by bob.
+    let carol = NodeKey::generate();
+    let other = signin::vouch(
+        &home,
+        &signin::request_for(
+            &carol,
+            &home.public_hex(),
+            "http://c.test",
+            "n",
+            now(),
+            Some(signin::SAME_ACCOUNT),
+        ),
+        1,
+        "alex",
+    )
+    .unwrap();
+    assert_eq!(ask(&other).await.status, StatusCode::FORBIDDEN);
+    // A plain sign-in answer is not an agreement to pair.
+    let plain = signin::vouch(&home, &req(None, now()), 1, "alex").unwrap();
+    assert_eq!(ask(&plain).await.status, StatusCode::FORBIDDEN);
+    // Junk and nothing at all.
+    let r = call(
+        &w.env,
+        &bob,
+        "POST",
+        "/api/peer/same-account",
+        Some(json!({ "assertion": "zz" })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = call(
+        &w.env,
+        &bob,
+        "POST",
+        "/api/peer/same-account",
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert_eq!(kind(), crate::repo::PeerKind::Other, "none of that counted");
+
+    // Its own, fresh, for this very node: believed.
+    let good = signin::vouch(&home, &req(Some(signin::SAME_ACCOUNT), now()), 1, "alex").unwrap();
+    let r = ask(&good).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+    assert_eq!(kind(), crate::repo::PeerKind::Same);
+
+    // Saying "other" is always believed, and removes nothing.
+    let r = call(
+        &w.env,
+        &bob,
+        "POST",
+        "/api/peer/same-account",
+        Some(json!({ "kind": "other" })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(kind(), crate::repo::PeerKind::Other);
+    // A node that is not paired cannot say anything.
+    let nobody = NodeKey::generate();
+    let r = call(
+        &w.env,
+        &nobody,
+        "POST",
+        "/api/peer/same-account",
+        Some(json!({ "kind": "other" })),
+    )
+    .await;
+    assert_ne!(r.status, StatusCode::OK);
+}

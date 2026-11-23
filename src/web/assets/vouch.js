@@ -70,14 +70,53 @@ export async function vouchView(root, request, user) {
                 error.textContent = errorText(err);
                 go.disabled = false;
             }
-        } }, `sign in at ${asking.node}`);
+        } }, asking.purpose === 'same-account' ? `yes, ${asking.node} is my node` : `sign in at ${asking.node}`);
     clear(root);
+    if (asking.purpose === 'same-account') {
+        root.append(h('div', { class: 'page-head' }, h('h1', null, 'pair your own node')), windowBox(`is ${asking.node} your node?`, [
+            h('p', null, `${asking.node} says it is another node of yours, and asks you to confirm as `, h('strong', null, user), ' from this node.'),
+            h('p', null, `if you agree, your projects and your access to them are copied to ${asking.node} when it pulls. you stay an admin only on this node.`),
+            h('p', { class: 'muted' }, `you go back to ${asking.back} afterwards to finish. say no if ${asking.node} belongs to someone else.`),
+            error,
+            h('div', { class: 'row' }, go, h('a', { class: 'button', href: '#/' }, 'no'))
+        ]));
+        return;
+    }
     root.append(h('div', { class: 'page-head' }, h('h1', null, 'sign in elsewhere')), windowBox(`${asking.node} asks who you are`, [
         h('p', null, `${asking.node} wants to sign you in as `, h('strong', null, user), ' from this node.'),
         h('p', { class: 'muted' }, `you go back to ${asking.back} afterwards. ${asking.node} decides what you can see there; this node shares nothing by it.`),
         error,
         h('div', { class: 'row' }, go, h('a', { class: 'button', href: '#/' }, 'cancel'))
     ]));
+}
+/** Back at the node that asked, with the home node's agreement that it is the person's own: finish pairing. */
+export async function sameAccountView(root, assertion) {
+    clear(root);
+    const status = h('p', { class: 'muted', role: 'status' }, 'pairing…');
+    root.append(h('div', { class: 'page-head' }, h('h1', null, 'pair your own node')), windowBox('pairing', [status]));
+    let peer = '';
+    try {
+        peer = sessionStorage.getItem('stemma:same-account-peer') || '';
+        sessionStorage.removeItem('stemma:same-account-peer');
+    }
+    catch { /* none */ }
+    const fail = (text) => {
+        status.className = 'error';
+        status.textContent = text;
+        status.after(h('a', { class: 'button', href: '#/sync/nodes' }, 'back to nodes'));
+    };
+    if (!peer) {
+        fail('this page does not know which node was being paired. start again from the node\u2019s page.');
+        return;
+    }
+    try {
+        const r = await post(`/api/nodes/${encodeURIComponent(peer)}/same-account/finish`, { assertion });
+        status.textContent = `${peer} is now your own node. you appear here as ${r.person}; sync to bring your projects and access over.`;
+        status.after(h('a', { class: 'button primary', href: '#/sync/nodes' }, 'back to nodes'));
+    }
+    catch (err) {
+        fail(errorText(err));
+    }
 }
 /** Back at the visited node with the home node's answer: finish signing in. */
 export async function signinFromView(root, assertion, onSignedIn) {

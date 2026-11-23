@@ -28,6 +28,11 @@ export async function nodes(ctx) {
 
   // Because the form gave the mini\u2019s address, the laptop can reach the mini as well. Each side grants one direction.
   const mini = cli(B, ['peer', 'list']).split(/\s+/)[0]; // what the laptop calls the mini (the mini\u2019s own name for itself)
+  // Between two people's nodes cloning starts off: the page says so, and an admin turns it on.
+  check(/projects can.t be cloned to laptop until you allow it here/.test(await page.text('.node-cloning')), 'cloning to a different person\u2019s node starts off, and the page says so');
+  check(/someone else.s node/.test(await page.text('.node-kind')) && await page.eval("!![...document.querySelectorAll('.node-kind button')].find((b) => b.textContent === 'this is my node too')"), 'a node is shown as someone else\u2019s, with the button that says it is yours');
+  cli(B, ['peer', 'cloning', mini, 'on']);
+  cli(A, ['peer', 'cloning', 'laptop', 'on']);
   cli(B, ['peer', 'allow', mini, 'Sketches']);          // the mini may fetch the laptop's sketches
   await page.go('#/sync/nodes');
   await page.waitFor("document.querySelector('.peer-win .grid')", 'grant table');

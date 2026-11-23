@@ -90,6 +90,9 @@ pub(super) struct Inner {
     pub(super) confirmed: Mutex<std::collections::HashMap<String, std::time::Instant>>,
     /// Sign-ins started here "with another node": nonce to (home node key, expiry).
     pub(super) signins_pending: Mutex<std::collections::HashMap<String, (String, u64)>>,
+    /// Pairings started here as the same person's: nonce to (home node key, admin's account id,
+    /// expiry). Kept apart from sign-ins so one can never be spent as the other.
+    pub(super) same_account_pending: Mutex<std::collections::HashMap<String, (String, i64, u64)>>,
     /// Which addresses this node answers at (see `exposure`).
     pub(super) exposure: std::sync::RwLock<Arc<super::exposure::Exposure>>,
     /// Who is listening to `/api/events`.
@@ -259,6 +262,7 @@ impl AppState {
             local_webauthn: Arc::new(local_webauthn),
             confirmed: Mutex::default(),
             signins_pending: Mutex::default(),
+            same_account_pending: Mutex::default(),
             exposure: std::sync::RwLock::new(Arc::new(exposure)),
             events: super::events::Bus::default(),
         })))

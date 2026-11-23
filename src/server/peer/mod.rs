@@ -67,6 +67,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/api/peer/hello", get(hello))
         .route("/api/peer/addresses", post(addresses))
         .route("/api/peer/signout", post(signout))
+        .route("/api/peer/same-account", post(same_account))
         .route("/api/peer/projects/{uid}/refs", get(refs))
         .route("/api/peer/projects/{uid}/since", post(since))
         .route("/api/peer/projects/{uid}/signatures", post(signatures))
@@ -303,6 +304,66 @@ async fn hello(
         // Projects this node accepts pushes to from the caller (they land as `line@you`).
         "push": listing(push),
     })))
+}
+
+#[derive(Deserialize)]
+struct SameAccountBody {
+    /// The assertion this node signed when its person agreed that the caller is their own node.
+    assertion: Option<String>,
+    /// `other`: the caller says the pairing is a different person's again.
+    kind: Option<String>,
+}
+
+/// `POST /api/peer/same-account`: a paired node says the two are one person's. The proof is this
+/// node's own signed assertion for that node (purpose `same-account`, still live): a forged,
+/// stale or borrowed one changes nothing. Saying `other` is always believed: it takes away.
+async fn same_account(
+    State(state): State<AppState>,
+    Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
+    Json(body): Json<SameAccountBody>,
+) -> ApiResult<Json<Value>> {
+    use crate::identity::signin;
+    let name = peer.name.clone();
+    if body.kind.as_deref() == Some("other") {
+        state
+            .with_repo(move |r| r.set_peer_kind(&name, crate::repo::PeerKind::Other))
+            .await?;
+        log_info!(
+            "peer",
+            "{} says the pairing is a different person's again",
+            peer.name
+        );
+        return Ok(Json(json!({ "kind": "other" })));
+    }
+    let Some(text) = body.assertion else {
+        return Err(ApiError::bad_request("say which assertion, or kind other"));
+    };
+    let refuse = |e: signin::SigninError| {
+        log_warn!(
+            "peer",
+            "{} sent a same-account proof that does not hold: {e}",
+            peer.name
+        );
+        ApiError::new(StatusCode::FORBIDDEN, e.to_string())
+    };
+    let a: signin::Assertion = signin::decode(&text).map_err(refuse)?;
+    signin::check_issued(
+        &a,
+        &state.node().public_hex(),
+        &peer.pubkey,
+        crate::platform::now_secs(),
+    )
+    .map_err(refuse)?;
+    signin::expect_purpose(&a, Some(signin::SAME_ACCOUNT)).map_err(refuse)?;
+    state
+        .with_repo(move |r| r.set_peer_kind(&name, crate::repo::PeerKind::Same))
+        .await?;
+    log_info!(
+        "peer",
+        "{} is now paired as the same person's node",
+        peer.name
+    );
+    Ok(Json(json!({ "kind": "same" })))
 }
 
 #[derive(Deserialize)]

@@ -35,7 +35,7 @@ const MAX_PENDING: usize = 1000;
 const HTTPS: &str = "https://";
 
 /// A page address the browser can be sent back to: plain http(s), nothing else.
-fn web_origin(s: &str) -> bool {
+pub(super) fn web_origin(s: &str) -> bool {
     s.starts_with("http://") || s.starts_with(HTTPS)
 }
 
@@ -146,6 +146,15 @@ pub(super) async fn vouch(
     if !web_origin(&req.back) || req.back.contains(['#', '?', ' ']) {
         return Err(ApiError::bad_request("that sign-in link is not valid"));
     }
+    let same_account = match req.purpose.as_deref() {
+        None => false,
+        Some(signin::SAME_ACCOUNT) => true,
+        Some(_) => {
+            return Err(ApiError::bad_request(
+                "that link was made for something else",
+            ))
+        }
+    };
     let visitor = req.visitor.clone();
     let peer = state
         .with_read(move |r| r.peer_by_key(&visitor))
@@ -159,14 +168,38 @@ pub(super) async fn vouch(
             "you are signed in here through {home}; sign in with {home} instead"
         )));
     }
+    // Pairing nodes as one's own hands that node a copy of the person's projects and access, so
+    // only a node admin here may agree to it.
+    if same_account && s.role != crate::repo::Role::Admin {
+        return Err(forbidden(
+            "only a node admin can pair a node as their own; sign in as an admin",
+        ));
+    }
     if body.peek {
-        return Ok(Json(json!({ "node": peer.name, "back": req.back })));
+        return Ok(Json(json!({
+            "node": peer.name, "back": req.back,
+            "purpose": if same_account { Some(signin::SAME_ACCOUNT) } else { None },
+        })));
     }
     let a = signin::vouch(state.node(), &req, s.user_id, &s.name).map_err(bad)?;
-    log_info!("signin", "vouched for {} at {}", s.name, peer.name);
+    let page = if same_account {
+        "same-account"
+    } else {
+        "signin-from"
+    };
+    if same_account {
+        log_info!(
+            "signin",
+            "{} agreed that {} is their own node",
+            s.name,
+            peer.name
+        );
+    } else {
+        log_info!("signin", "vouched for {} at {}", s.name, peer.name);
+    }
     Ok(Json(json!({
         "node": peer.name,
-        "go": format!("{}/#/signin-from/{}", req.back.trim_end_matches('/'), signin::encode(&a)),
+        "go": format!("{}/#/{page}/{}", req.back.trim_end_matches('/'), signin::encode(&a)),
     })))
 }
 
@@ -188,6 +221,8 @@ pub(super) async fn finish(
     let a: Assertion = signin::decode(&body.assertion).map_err(bad)?;
     let t = now();
     signin::check_assertion(&a, &state.node().public_hex(), t).map_err(bad)?;
+    // An answer to "pair my nodes" is never a sign-in.
+    signin::expect_purpose(&a, None).map_err(bad)?;
     let mine = session::cookie_value(&headers, STATE_COOKIE).unwrap_or("");
     if !session::secrets_equal(mine, &a.nonce) {
         log_warn!(

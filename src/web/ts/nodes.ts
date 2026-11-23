@@ -128,12 +128,70 @@ function peerWindow(p: Peer, projects: string[], refresh: Refresh) {
       h('section', null, h('h2', null, `what ${p.name} may do here`), grants),
       h('section', null, h('h2', null, `what you may do on ${p.name}`), remote)),
     h('h2', null, 'history'), history,
+    kindRow(p, refresh),
+    cloningRow(p, refresh),
     signinRow(p, refresh),
     addressForm(p, refresh),
     h('div', { class: 'row end' }, h('button', { class: 'button danger small', type: 'button', onclick: async () => {
       if (!confirm(`unlink ${p.name}? copies already received stay; they just can’t exchange more until you link again.`)) return;
       try { await unpair(p.name); refresh(); } catch (err) { alert(errorText(err)); }
     } }, 'unlink this node'))], 'peer-win');
+}
+
+/** Where the page remembers which node is being paired while the browser is away signing in. */
+export const SAME_ACCOUNT_PEER = 'stemma:same-account-peer';
+
+// Whether the two nodes are one person's. Saying so means signing in at the other node, so it
+// has to be reachable from this browser; it hands that node a copy of the person's projects and
+// access when it pulls. Saying it is not is always possible and removes nothing.
+export function kindRow(p: Peer, refresh: Refresh) {
+  const err = h('p', { class: 'error', role: 'alert' });
+  const same = p.kind === 'same';
+  const btn: HTMLButtonElement = h('button', { class: `button small${same ? '' : ' primary'}`, type: 'button', onclick: async () => {
+    err.textContent = '';
+    btn.disabled = true;
+    try {
+      if (same) {
+        if (!confirm(`stop treating ${p.name} as your own node? nothing is removed; access stops being kept in step.`)) { btn.disabled = false; return; }
+        await post(nodeUrls.kind(p.name), { kind: 'other' });
+        refresh();
+        return;
+      }
+      if (!p.url) throw new Error(`there is no address for ${p.name}, so this browser can't be sent there to sign in. set its address first.`);
+      if (!confirm(`this means you sign in at ${p.url} with your own account, and that node then copies your projects and your access to them here when this node pulls. you stay an admin only on ${p.name}. your browser has to be able to open ${p.url}. continue?`)) { btn.disabled = false; return; }
+      const r = await post<{ go: string }>(nodeUrls.sameStart(p.name), {});
+      try { sessionStorage.setItem(SAME_ACCOUNT_PEER, p.name); } catch { /* the page asks again */ }
+      location.assign(r.go);
+    } catch (er) { err.textContent = errorText(er); btn.disabled = false; }
+  } }, same ? 'set back to another person\u2019s' : 'this is my node too');
+  return h('section', { class: 'node-kind' },
+    h('h2', null, 'whose node is it'),
+    h('div', { class: 'row wrap center' },
+      h('span', null, same
+        ? `${p.name} is your own node: your projects and your access to them are kept in step when you sync.`
+        : `${p.name} is someone else\u2019s node, or one you have not said is yours. only the owners of a project you clone come with it.`),
+      btn),
+    err);
+}
+
+// Whether project admins may let this node clone projects. On between your own nodes, off
+// between two people's until an admin here turns it on. Turning it off keeps what was allowed.
+export function cloningRow(p: Peer, refresh: Refresh) {
+  const err = h('p', { class: 'error', role: 'alert' });
+  const on = !!p.cloning_allowed;
+  const btn: HTMLButtonElement = h('button', { class: `button small${on ? '' : ' primary'}`, type: 'button', onclick: async () => {
+    btn.disabled = true;
+    err.textContent = '';
+    try { await post(nodeUrls.cloning(p.name), { allowed: !on }); refresh(); } catch (er) { err.textContent = errorText(er); btn.disabled = false; }
+  } }, on ? 'stop' : 'allow');
+  return h('section', { class: 'node-cloning' },
+    h('h2', null, 'cloning to this node'),
+    h('div', { class: 'row wrap center' },
+      h('span', null, on
+        ? `a project\u2019s admins can let ${p.name} clone it. stopping keeps what was allowed but hides it from ${p.name}.`
+        : `projects can\u2019t be cloned to ${p.name} until you allow it here.`),
+      btn),
+    err);
 }
 
 // Whether people with an account on that node may sign in here with it. Off until chosen; turning
