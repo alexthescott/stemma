@@ -15,6 +15,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
 mode="${1:-}"
 fails=()
+results=()
 LOGDIR="$(mktemp -d)"
 
 stage() { # name, command...
@@ -23,9 +24,11 @@ stage() { # name, command...
   local t0=$SECONDS
   if "$@" >"$log" 2>&1; then
     printf 'PASS  %-28s %ss\n' "$name" "$((SECONDS - t0))"
+    results+=("{\"stage\":\"$name\",\"status\":\"pass\",\"seconds\":$((SECONDS - t0)),\"log\":\"$log\"}")
   else
     printf 'FAIL  %-28s %ss\n' "$name" "$((SECONDS - t0))"
     fails+=("$name"); echo "----- last lines of $name -----"; tail -n 25 "$log"; echo "-----"
+    results+=("{\"stage\":\"$name\",\"status\":\"fail\",\"seconds\":$((SECONDS - t0)),\"log\":\"$log\"}")
   fi
 }
 
@@ -61,9 +64,15 @@ if [[ "$mode" == "--full" || "$mode" == "--slow" ]]; then
   stage "exposure"      python3 tools/exposure_check.py
   stage "advisories"    advisories
   stage "perf budget"   python3 tools/perf_check.py
+  stage "screenshots"   python3 tools/shots_check.py
 fi
 [[ "$mode" == "--slow" ]] && stage "slow tests" cargo test --all-targets -- --ignored
 
+# Machine-readable result, for a skill or a script to read instead of parsing the lines above.
+summary="$LOGDIR/summary.json"
+{ printf '{"mode":"%s","failed":%d,"stages":[' "${mode:-quick}" "${#fails[@]}"; (IFS=,; printf '%s' "${results[*]}"); printf ']}\n'; } >"$summary"
+
 echo
+echo "summary: $summary"
 if ((${#fails[@]})); then echo "REGRESSION: ${#fails[@]} stage(s) failed: ${fails[*]}"; echo "full logs: $LOGDIR"; exit 1; fi
 echo "all stages passed"

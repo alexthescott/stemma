@@ -9,7 +9,6 @@ CLAUDE.md §12.8 requires fresh screenshots before every UI PR. `tools/ui_check.
 
 1. `export PATH=/opt/homebrew/opt/rustup/bin:$PATH; cargo build 2>&1 | tail -3`
 2. `node tools/ui_check.mjs --shots docs/screenshots`
-3. Confirm it exited 0 and that no leftover `stemma` processes remain on ports 18480/18481/19333.
-4. Check the images are still small (`ls -lh docs/screenshots`); downscale anything that grew a lot.
-5. Check README.md still references every image; add a line for any new screen. Dark theme only (the owner's choice); no light copies.
-6. Report what changed. Commit only when asked.
+3. `python3 tools/shots_check.py` (also a stage of `tools/regress.sh --full`). It fails on: a README reference to a missing image, an image README never mentions, an image over 400 KB (`--max-kb`), a light-theme copy, a non-PNG/WebP file, or a throwaway node still listening on 18480/18481/19333.
+4. If it reports an oversized image, downscale it. If it reports an unreferenced one, add a line for the new screen to README.md (dark theme only; no light copies).
+5. Report what changed (`git status docs/screenshots`). Commit only when asked.
