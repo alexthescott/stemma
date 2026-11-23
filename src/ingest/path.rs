@@ -143,9 +143,12 @@ pub fn validate_paths(paths: &[String]) -> Vec<Problem> {
 
 /// Joins a stored path (`Samples/kick.wav`) onto `root`, refusing anything that could land
 /// outside it or mean something else on another OS: an empty path, empty, `.` or `..`
-/// components, a leading `/`, and the characters `\\` (a separator on Windows), `:` (a drive
-/// prefix) and NUL. Every way into the store already rejects these; this guards the read side,
-/// where a manifest comes back from disk, a server or a peer. The error names the path.
+/// components, a leading `/`, and any component [`windows_problem`] refuses (`\\`, a separator
+/// on Windows; `:`, a drive prefix; NUL; device names like `NUL` or `con.txt`; a trailing dot or
+/// space, which Windows strips, so `a.` would become `a`). Every way into the store already
+/// rejects these; this guards the read side, where a manifest comes back from disk, a server or
+/// a peer. It applies on every OS so a store behaves the same wherever it is checked out. The
+/// error names the path.
 pub fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, String> {
     let unsafe_path = || format!("{rel:?}");
     if rel.is_empty() {
@@ -153,7 +156,7 @@ pub fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, String> {
     }
     let mut joined = root.to_path_buf();
     for part in rel.split('/') {
-        if part.is_empty() || part == "." || part == ".." || part.contains(['\\', '\0', ':']) {
+        if part.is_empty() || part == "." || part == ".." || windows_problem(part).is_some() {
             return Err(unsafe_path());
         }
         joined.push(part);
@@ -183,6 +186,13 @@ mod tests {
             "c:evil",
             "C:/x",
             "a\0b",
+            // Names Windows reinterprets: a device, or a name it trims to another file's.
+            "NUL",
+            "Samples/con.wav",
+            "aux/kick.wav",
+            "kick.wav.",
+            "take ",
+            "Takes./a.wav",
         ] {
             assert!(safe_join(root, bad).is_err(), "{bad:?} was accepted");
         }

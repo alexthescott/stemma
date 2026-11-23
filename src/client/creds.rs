@@ -128,9 +128,13 @@ pub fn save(dir: &Path, creds: &Credentials) -> ClientResult<()> {
         .unwrap_or_default();
     let mut on_disk = Credentials::default();
     for (server, entry) in &creds.servers {
-        vault::write(&vault_target(server), &entry.user, &entry.token).map_err(|e| {
-            ClientError::local("cannot store the sign-in in Windows Credential Manager", e)
-        })?;
+        // An empty token (one the vault could not give back) is never stored: Credential
+        // Manager may hand an empty secret back as a null pointer. What the vault holds stays.
+        if !entry.token.is_empty() {
+            vault::write(&vault_target(server), &entry.user, &entry.token).map_err(|e| {
+                ClientError::local("cannot store the sign-in in Windows Credential Manager", e)
+            })?;
+        }
         let mut e = entry.clone();
         e.token.clear();
         on_disk.servers.insert(server.clone(), e);
@@ -182,10 +186,15 @@ mod vault {
                 return None;
             }
             let c = &*p;
-            let bytes = std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize)
-                .to_vec();
+            // An empty secret may come back as a null pointer, which `from_raw_parts` must
+            // never be given, even for a length of 0.
+            let bytes = if c.CredentialBlob.is_null() || c.CredentialBlobSize == 0 {
+                Vec::new()
+            } else {
+                std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize).to_vec()
+            };
             CredFree(p as _);
-            String::from_utf8(bytes).ok()
+            String::from_utf8(bytes).ok().filter(|s| !s.is_empty())
         }
     }
 
