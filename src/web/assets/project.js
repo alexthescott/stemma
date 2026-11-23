@@ -44,7 +44,7 @@ function audioSiblings(tr, f, hrefFor) {
     for (const g of tr.files.values()) {
         if (g.kind !== 'audio' || g.content != null || !g.origin || !g.file_hash || !g.path.startsWith(dir) || g.path.slice(dir.length).includes('/'))
             continue;
-        out.push({ path: g.path, origin: g.origin, file_hash: g.file_hash, href: hrefFor(g.path) });
+        out.push({ path: g.path, origin: g.origin, file_hash: g.file_hash, size: g.size, href: hrefFor(g.path) });
     }
     return out;
 }
@@ -432,7 +432,7 @@ function browserWindows(c) {
         if (f.content != null)
             pendingTextView(viewer, f);
         else {
-            renderViewer(viewer, { project: name, ref: tree.snapshot, entry: { ...f, path: f.origin, displayName: f.path }, folderCover: f.kind === 'audio' ? findFolderCover(tr, f) : null, siblings: f.kind === 'audio' ? audioSiblings(tr, f, hrefFor) : null });
+            renderViewer(viewer, { project: name, ref: tree.snapshot, entry: { ...f, path: f.origin, displayName: f.path }, folderCover: f.kind === 'audio' ? findFolderCover(tr, f) : null, siblings: f.kind === 'audio' ? audioSiblings(tr, f, hrefFor) : null, pinned: !!snapParam });
             viewer.append(fileMetaPanel(meta, f.file_hash));
         }
         if (desk.canEditText(f)) {

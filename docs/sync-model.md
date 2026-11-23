@@ -159,6 +159,22 @@ A request counts as local only when it connects from loopback, its `Host` names 
 carries no proxy header (`X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `Tailscale-*`). Anything else is `remote`, and on a node the
 `/api/local/*` routes refuse it with 403 even for the admin (`src/server/locality.rs`).
 
+#### Playing from the synced folder (`client` only)
+
+On a `client` page, audio plays from this computer's folder when it holds the node's exact file, and from the node otherwise.
+The page first asks `GET /api/local/play/check?project&path&hash&size&snapshot` and gives it 5 seconds. The server looks in
+the folders linked to that project: first at the same path, then anywhere a sync last saw the same content (a moved or
+renamed file). It accepts a file only if its content hash is the one asked for (`src/client/localcopy.rs`), so whatever
+state the folder is in, the bytes played are the node's. On a match the player streams `GET /api/local/play` (audio
+only, with byte ranges). Otherwise it streams the node's `/file` as before. A toast says why ("not found" / "a different
+version" / "didn't answer in 5s") when you're looking at the newest version of a line or the version the folder last
+synced to. When you've opened an older version on purpose, a miss is expected and nothing is said. Read-only: nothing
+here writes to a folder or to the sync's hash cache. Hashes it works out itself are kept in memory only.
+
+The file list marks each saved file `●` on this computer or `○` only on the node, and each folder `●`, `◐` (partly) or `○`
+(`GET /api/local/present?project`). A file the sync hasn't hashed yet is hashed then, up to 1.5 s per request. Any left
+over are `unsure` and get no mark, rather than a wrong one.
+
 ### Lines that move or go away
 
 A folder follows one line. The node can change that line under it without touching any file here:

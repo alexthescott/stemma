@@ -165,6 +165,23 @@ pub struct Cache {
     files: BTreeMap<String, CacheEntry>,
 }
 
+impl Cache {
+    /// The remembered hash of `rel`, when the file still has the size and mtime it had then.
+    pub fn hash_if_unchanged(&self, rel: &str, size: u64, mtime_ns: u64) -> Option<&str> {
+        self.files
+            .get(rel)
+            .filter(|c| c.size == size && c.mtime_ns == mtime_ns)
+            .map(|c| c.hash.as_str())
+    }
+
+    /// Every remembered file: `(path, size, mtime_ns, hash)`.
+    pub fn entries(&self) -> impl Iterator<Item = (&str, u64, u64, &str)> {
+        self.files
+            .iter()
+            .map(|(rel, c)| (rel.as_str(), c.size, c.mtime_ns, c.hash.as_str()))
+    }
+}
+
 /// The hash cache's file in the config directory.
 pub(super) fn cache_name(id: &str) -> String {
     format!("cache-{id}.json")

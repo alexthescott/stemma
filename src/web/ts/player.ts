@@ -31,7 +31,17 @@ export const onChange = (fn: () => void, signal?: AbortSignal) => {
  *  A different one replaces it, and starts playing if something was already playing. */
 export function loadTrack(t: Track, { play = false }: { play?: boolean } = {}) {
   if (track && track.key === t.key) {
-    track = { ...track, href: t.href, title: t.title, peaks: t.peaks || track.peaks };
+    // Same content from another place (the synced folder's copy came or went): switch to it where
+    // it had got to, playing if it was, rather than keep asking an address that may now refuse.
+    const moved = t.src !== track.src;
+    track = { ...track, src: t.src, href: t.href, title: t.title, peaks: t.peaks || track.peaks };
+    if (moved) {
+      const at = audio.currentTime;
+      const playing = !audio.paused && !audio.ended;
+      audio.src = t.src;
+      if (at > 0) audio.addEventListener('loadedmetadata', () => { audio.currentTime = at; }, { once: true });
+      if (playing || play) audio.play().catch(() => {});
+    }
     syncMediaSession();
     emit();
     return;

@@ -301,6 +301,7 @@ fn set_up_follow_diverge_reconcile_and_push_through_the_web_api() {
     shared_projects_wait_to_be_brought_in(&w);
     let laptop = w.tmp.path().join("SCOTTY_MUSIC");
     let dir = bring_in_a_folder_with_files_of_its_own(&w, &laptop);
+    plays_the_synced_copy(&w, &laptop);
     diverge(&w, &laptop, &dir);
     both_sides_can_be_previewed(&w, &dir);
     reconcile_keeping_both(&w, &laptop, &dir);
@@ -396,6 +397,74 @@ fn bring_in_a_folder_with_files_of_its_own(w: &World, laptop: &Path) -> String {
         .iter()
         .all(|p| p["project"] != "scotty"));
     dir
+}
+
+/// The web UI plays a node's audio from the synced folder when it holds the same bytes, with
+/// ranges for seeking, and says why when it does not.
+fn plays_the_synced_copy(w: &World, laptop: &Path) {
+    let ui = &w.ui;
+    let kick = blake3::hash(b"kick-v1").to_hex().to_string();
+    let q = |path: &str, hash: &str, size: usize| {
+        format!("project=scotty&path={path}&hash={hash}&size={size}&snapshot=nope")
+    };
+    let check = ui.get(&format!(
+        "/api/local/play/check?{}",
+        q("kick.wav", &kick, 7)
+    ));
+    assert_eq!(check.json(), json!({"found": true}), "{}", check.body);
+    let full = ui.get(&format!("/api/local/play?{}", q("kick.wav", &kick, 7)));
+    assert_eq!((full.status, full.body.as_str()), (200, "kick-v1"));
+    assert!(full
+        .headers
+        .to_ascii_lowercase()
+        .contains("content-type: audio/wav"));
+    let part = http(
+        ui.port,
+        "GET",
+        &format!("/api/local/play?{}", q("kick.wav", &kick, 7)),
+        &[("Cookie", &ui.cookie()), ("Range", "bytes=5-")],
+        None,
+    );
+    assert_eq!((part.status, part.body.as_str()), (206, "v1"));
+    assert!(part.headers.contains("bytes 5-6/7"), "{}", part.headers);
+
+    // Another version of the file: not played, and the page is told why.
+    let other = blake3::hash(b"kick-v0").to_hex().to_string();
+    let miss = ui
+        .get(&format!(
+            "/api/local/play/check?{}",
+            q("kick.wav", &other, 7)
+        ))
+        .json();
+    assert_eq!(miss["found"], false);
+    assert_eq!(miss["reason"], "different");
+    assert_eq!(miss["synced_here"], false);
+    let refused = ui.get(&format!("/api/local/play?{}", q("kick.wav", &other, 7)));
+    assert_eq!(refused.status, 404);
+    // Only audio, and only for a project a folder here follows.
+    let notes = blake3::hash(b"# notes\n").to_hex().to_string();
+    assert_eq!(
+        ui.get(&format!("/api/local/play?{}", q("notes.md", &notes, 8)))
+            .status,
+        400
+    );
+    let elsewhere = ui
+        .get(&format!(
+            "/api/local/play/check?project=other-project&path=kick.wav&hash={kick}&size=7"
+        ))
+        .json();
+    assert_eq!(elsewhere["reason"], "not-linked");
+    let here = ui.get("/api/local/present?project=scotty").json();
+    assert_eq!(here["linked"], true);
+    assert!(
+        here["hashes"].as_array().unwrap().contains(&json!(kick)),
+        "{here}"
+    );
+    assert_eq!(
+        ui.get("/api/local/present?project=other-project").json(),
+        json!({"linked": false, "hashes": [], "unsure": []})
+    );
+    assert!(laptop.join("kick.wav").exists());
 }
 
 /// The node and the laptop both change things, `kick.wav` on both sides.

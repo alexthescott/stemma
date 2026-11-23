@@ -655,6 +655,9 @@ body.sheet-open { overflow: hidden; }
 .label-grey { background: #8d99ae; }
 .file-marks { display: inline-flex; gap: .4rem; align-items: center; margin-left: .5rem; font-weight: 400; }
 .file-marks:empty { display: none; }
+.where { display: inline-block; margin-left: .4rem; font-weight: 400; font-size: .8em; line-height: 1; vertical-align: 1px; }
+.where:empty { display: none; }
+.where.is-node { opacity: .6; }
 .fav-mark { font-size: .95rem; }
 .note-mark { font-size: .8rem; }
 .file-meta { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--ink); }
@@ -1119,6 +1122,9 @@ dialog.merge-flow { width: min(960px, 96vw); }
 .graph-row.picked { outline: 2px solid var(--sig); outline-offset: -2px; }
 .undo-toast { position: fixed; z-index: 60; left: 50%; bottom: 1.25rem; transform: translateX(-50%); display: flex; align-items: center; gap: .6rem; flex-wrap: wrap;
   max-width: 94vw; padding: .5rem .8rem; background: var(--paper); border: 1px solid var(--ink); box-shadow: 6px 6px 0 var(--ink); }
+/* "streaming from the node": above the player when it is showing */
+.play-toast { flex-wrap: nowrap; width: max-content; max-width: min(36rem, 94vw); }
+body.has-dock .play-toast { bottom: calc(var(--dock-h, 76px) + 1rem); }
 @media (max-width: 600px) {
   .head-win .win-body { padding: 12px 0 0; }
   .ph-bar { padding: 4px 14px 12px; }

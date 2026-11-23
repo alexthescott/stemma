@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import { writeFileSync, readFileSync, mkdirSync, existsSync, rmSync, realpathSync, readdirSync, renameSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { check, sleep, cli, noise, folder, waitHttp, PASSWORD, LOCAL_PORT, BIN, tmp, keep, procs } from './harness.mjs';
+import { check, sleep, cli, noise, folder, waitHttp, mod, PASSWORD, LOCAL_PORT, BIN, tmp, keep, procs } from './harness.mjs';
 
 export async function localsync(ctx) {
   const { page, A, aUrl } = ctx;
@@ -120,6 +120,40 @@ export async function localsync(ctx) {
     check(!existsSync(cutOff) && readFileSync(join(frReal, 'pier.txt'), 'utf8') === 'more from the pier\n', 'resuming brings the rest in and clears the note');
     await page.go('#/folders');
     await page.waitFor("document.querySelector('.sync-table') && document.body.innerText.includes('in sync')", 'the overview after resuming', 30000);
+
+    // Playing a project this computer follows: from the folder when it holds the same bytes, from
+    // the node (with a toast saying so) when it holds another version.
+    {
+      const fr = encodeURIComponent('Field Recordings');
+      const audioSrc = `${mod('player.js')}.then((p) => p.audio.src)`;
+      await page.go(`#/p/${fr}`);
+      await page.waitFor("document.querySelector('.item[data-path=\"rain.flac\"] .where.is-here')", 'rain.flac marked as on this computer');
+      check(await page.eval("!!document.querySelector('.item[data-path=\"pier.txt\"] .where.is-here')"), 'files the folder holds are marked as on this computer');
+      await page.go(`#/p/${fr}?path=rain.flac`);
+      await page.waitFor(`${audioSrc}.then((s) => s.includes('rain.flac'))`, 'rain.flac loaded into the player');
+      check((await page.eval(audioSrc)).includes('/api/local/play?'), 'a file the synced folder holds plays from the folder, not the node');
+      check(await page.eval("!document.querySelector('.play-toast')"), 'playing from the folder shows no toast');
+      const kept = readFileSync(join(frReal, 'rain.flac'));
+      writeFileSync(join(frReal, 'rain.flac'), noise(3_100_000, 24));
+      await page.go(`#/p/${fr}`);
+      await page.go(`#/p/${fr}?path=rain.flac`);
+      await page.waitFor("document.querySelector('.play-toast')", 'the streaming-from-the-node toast');
+      check(/different version[^]*streaming from the node/.test(await page.text('.play-toast')), 'a folder holding another version says the file streams from the node');
+      check((await page.eval(audioSrc)).includes('/api/projects/'), 'another version in the folder plays the node\'s file');
+      // An older version opened on purpose: a miss there is expected, so nothing is said.
+      await page.eval("document.querySelector('.play-toast')?.remove()");
+      const first = cli(A, ['log', 'Field Recordings']).match(/\b[0-9a-f]{64}\b/g).pop();
+      await page.go(`#/p/${fr}`);
+      await page.waitFor("document.querySelector('.item[data-path=\"rain.flac\"] .where.is-node')", 'rain.flac marked as only on the node');
+      check(true, 'after a miss the file\'s mark is looked up again and says it is only on the node');
+      await page.go(`#/p/${fr}?snap=${first}&path=rain.flac`);
+      await page.waitFor(`${audioSrc}.then((s) => s.includes('rain.flac') && s.includes('${first}'))`, 'the older rain.flac loaded');
+      await new Promise((r) => setTimeout(r, 300));
+      check(await page.eval("!document.querySelector('.play-toast')"), 'an older version opened on purpose streams from the node without a toast');
+      writeFileSync(join(frReal, 'rain.flac'), kept);
+      await page.go('#/folders');
+      await page.waitFor("[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'look now')", 'the look now button', 30000);
+    }
 
     // The node saves new work; the folder changes too, one file on both sides.
     const fieldNode = folder('field2', { 'rain.flac': noise(3_100_000, 14), 'notes.md': '# field recordings\n', 'wind.wav': noise(500_000, 15) });

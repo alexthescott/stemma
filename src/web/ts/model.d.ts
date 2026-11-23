@@ -16,6 +16,10 @@ export interface SetupPlace {
   problem: string | null;
 }
 
+/** Whether a node's file is in this computer's synced folder (GET /api/local/play/check; src/server/local/play.rs). */
+export interface LocalPlayCheck { found: boolean; reason?: 'not-linked' | 'missing' | 'different'; synced_here?: boolean }
+/** The content hashes this computer's folders hold for a project (GET /api/local/present). */
+export interface LocalPresent { linked: boolean; hashes: string[]; unsure: string[] }
 export interface Instance { kind: 'host' | 'client' | 'remote'; store: boolean; local_folders: boolean; node?: string }
 /** Who can reach a node (GET/POST /api/reach; src/server/reach.rs). */
 export type ReachMode = 'local' | 'tailnet' | 'public';

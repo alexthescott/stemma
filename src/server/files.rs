@@ -376,7 +376,12 @@ fn produce_chunks(
     Ok(())
 }
 
-fn produce_file(path: &std::path::Path, start: u64, len: u64, tx: &Tx) -> io::Result<()> {
+pub(super) fn produce_file(
+    path: &std::path::Path,
+    start: u64,
+    len: u64,
+    tx: &Tx,
+) -> io::Result<()> {
     let mut f = std::fs::File::open(path)?;
     f.seek(SeekFrom::Start(start))?;
     let mut remaining = len;

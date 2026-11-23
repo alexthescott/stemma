@@ -35,12 +35,14 @@ mod batch;
 mod bringing_in;
 mod linking;
 mod local_files;
+mod play;
 mod reconciling;
 mod view;
 use batch::*;
 use bringing_in::*;
 use linking::*;
 use local_files::*;
+use play::*;
 use reconciling::*;
 use view::*;
 
@@ -69,6 +71,8 @@ pub struct LocalState {
     looking: Arc<std::sync::atomic::AtomicBool>,
     /// When the files the last look was based on were last changed (see `config_stamp`).
     looked_at_config: Arc<Mutex<Option<std::time::SystemTime>>>,
+    /// Hashes of folder files worked out for playing them (see `play`).
+    memo: Arc<crate::client::localcopy::Memo>,
 }
 
 /// A bring-in that runs in the background so the page can show how far it has got.
@@ -104,6 +108,7 @@ impl LocalState {
             next_job: Arc::new(AtomicU64::new(1)),
             looking: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             looked_at_config: Arc::new(Mutex::new(None)),
+            memo: Arc::default(),
         }
     }
 
@@ -486,6 +491,9 @@ where
         .route("/api/local/discard-stash", post(post_discard_stash))
         .route("/api/local/take-theirs", post(post_take_theirs))
         .route("/api/local/file", get(get_file))
+        .route("/api/local/play", get(get_play))
+        .route("/api/local/play/check", get(get_play_check))
+        .route("/api/local/present", get(get_present))
         .route("/api/local/connect", post(post_connect))
         .route("/api/local/scope", post(post_scope))
         .route("/api/local/signout", post(post_signout))

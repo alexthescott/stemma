@@ -8,6 +8,7 @@ import { peekWave, rememberWave } from './waveprefetch.js';
 import { trackKey } from './queue.js';
 import { loadTrack, setTrackInfo, setQueue } from './player.js';
 import { refreshDock } from './dock.js';
+import { localSource } from './localplay.js';
 let viewSeq = 0; // a newer viewer makes slower, older ones give up
 const TEXT_PREVIEW_LIMIT = 1024 * 1024;
 const BROWSER_IMAGES = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif']);
@@ -23,7 +24,7 @@ export function icon(entryOrKind) {
         default: return '\u{1F4E6}';
     }
 }
-export function renderViewer(container, { project, ref, entry, folderCover, siblings }) {
+export function renderViewer(container, { project, ref, entry, folderCover, siblings, pinned = false }) {
     const seq = ++viewSeq;
     clear(container);
     const name = (entry.displayName || entry.path).split('/').pop();
@@ -34,7 +35,7 @@ export function renderViewer(container, { project, ref, entry, folderCover, sibl
     if (entry.kind === 'image')
         showImage(body, project, ref, entry, fileUrl, e);
     else if (entry.kind === 'audio')
-        showAudio(body, project, ref, entry, fileUrl, () => seq === viewSeq, folderCover, siblings);
+        showAudio(body, project, ref, entry, fileUrl, () => seq === viewSeq, folderCover, siblings, pinned);
     else if (entry.kind === 'video')
         body.append(h('video', { controls: true, preload: 'metadata', src: fileUrl, class: 'media' }));
     else if (entry.kind === 'text')
@@ -111,10 +112,13 @@ async function findArtwork(project, ref, path, folderCover) {
     await r.res.arrayBuffer();
     return [{ src: abs(thumb), sizes: '1024x1024' }];
 }
-// What to play for an audio file: the original, or the compressed copy for formats browsers can't play
-// if one is already built. (Asking is what makes the server build one, so this is only called for files
-// that are about to play.)
-async function playbackSource(project, ref, path) {
+// What to play for an audio file: the synced folder's copy when this computer has one, else the
+// node's original, or its compressed copy for formats browsers can't play if one is already built.
+// (Asking is what makes the server build one, so this is only called for files about to play.)
+async function playbackSource(project, ref, path, hash, size, pinned) {
+    const local = await localSource({ project, path, hash, size, snapshot: ref, pinned });
+    if (local)
+        return local;
     const fileUrl = urls.file(project, ref, path);
     if (BROWSER_AUDIO.has(ext(path)))
         return fileUrl;
@@ -122,7 +126,7 @@ async function playbackSource(project, ref, path) {
     return (await answers(proxy)) ? proxy : fileUrl;
 }
 /** Tells the player which files come before and after this one. `siblings`: [{ path, origin, file_hash, href }]. */
-function offerQueue(project, ref, siblings, folderCover) {
+function offerQueue(project, ref, siblings, folderCover, pinned) {
     if (!siblings || siblings.length < 2)
         return;
     const id = [project, ref, ...siblings.map((s) => s.file_hash)].join('\u0000');
@@ -135,7 +139,7 @@ function offerQueue(project, ref, siblings, folderCover) {
                 .then((artwork) => { if (artwork)
                 setTrackInfo(trackKey(s.file_hash, s.origin), { artwork }); }).catch(() => { });
             const wave = peekWave(s.file_hash);
-            return { src: await playbackSource(project, ref, s.origin), peaks: wave?.peaks };
+            return { src: await playbackSource(project, ref, s.origin, s.file_hash, s.size, pinned), peaks: wave?.peaks };
         },
     }));
     const fetchTags = async (it) => {
@@ -146,8 +150,8 @@ function offerQueue(project, ref, siblings, folderCover) {
     };
     setQueue(id, items, fetchTags);
 }
-async function showAudio(body, project, ref, entry, fileUrl, current, folderCover, siblings) {
-    offerQueue(project, ref, siblings, folderCover);
+async function showAudio(body, project, ref, entry, fileUrl, current, folderCover, siblings, pinned) {
+    offerQueue(project, ref, siblings, folderCover, pinned);
     // Everything this view will ever show gets its final size now (a player the right height, a strip
     // for the file's details), so nothing below it moves as the data arrives or when you click on to
     // the next file.
@@ -180,8 +184,11 @@ async function showAudio(body, project, ref, entry, fileUrl, current, folderCove
     // The waveform is slow to build (ffmpeg decodes the whole file), so the track starts without it
     // and the peaks are added when they arrive. Only a format browsers cannot play waits, for its proxy.
     const wavePromise = warm ? null : fetchPreview(urls.preview(project, ref, entry.path, 'waveform'));
-    let src = fileUrl;
-    if (!BROWSER_AUDIO.has(ext(entry.path))) {
+    const local = await localSource({ project, path: entry.path, hash: entry.file_hash, size: entry.size, snapshot: ref, pinned });
+    if (!current())
+        return;
+    let src = local ?? fileUrl;
+    if (!local && !BROWSER_AUDIO.has(ext(entry.path))) {
         const proxy = urls.preview(project, ref, entry.path, 'audio');
         const built = await answers(proxy);
         if (!current())
