@@ -43,6 +43,16 @@ impl Repo {
         Ok(Self::ancestors_in(&map, *head))
     }
 
+    /// How many versions are in `old`'s history but not in `new`'s (what a rewrite left behind).
+    pub fn versions_only_in(&self, old: &Hash, new: &Hash) -> Result<usize> {
+        let keep = self.ancestors_of(new)?;
+        Ok(self
+            .ancestors_of(old)?
+            .iter()
+            .filter(|h| !keep.contains(h))
+            .count())
+    }
+
     /// Every live line of `project` with where it has been merged to and what only it holds.
     pub fn line_standings(&self, project: super::ProjectId) -> Result<Vec<LineStanding>> {
         let mut stmt = self.conn.prepare(

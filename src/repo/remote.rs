@@ -326,6 +326,21 @@ impl Repo {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The projects here with a mirror line made from this peer: `(id, name, uid)`.
+    pub fn projects_mirrored_from(
+        &self,
+        peer_pubkey: &str,
+    ) -> Result<Vec<(super::ProjectId, String, String)>> {
+        let mut st = self.conn.prepare(
+            "SELECT DISTINCT p.id, p.name, p.uid FROM projects p JOIN lines l ON l.project_id = p.id
+             WHERE l.remote_peer = ?1 ORDER BY p.name",
+        )?;
+        let rows = st.query_map(params![peer_pubkey], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Heads of the mirrors made from one peer.
     pub fn mirror_heads(&self, project: super::ProjectId, peer_pubkey: &str) -> Result<Vec<Hash>> {
         let mut st = self.conn.prepare(

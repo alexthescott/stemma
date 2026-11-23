@@ -317,11 +317,10 @@ fn room_for_new_data(dd: &DataDir, repo: &Repo) -> Result<Option<u64>, Box<dyn s
 }
 
 fn chosen_projects(
-    src: &HttpSource<'_>,
+    shared: Vec<(String, String)>,
     peer: &str,
     project: Option<&str>,
 ) -> Result<Vec<(String, String)>, Box<dyn std::error::Error>> {
-    let shared = src.projects()?;
     let chosen: Vec<_> = shared
         .into_iter()
         .filter(|(n, _)| project.is_none_or(|w| w == n))
@@ -352,7 +351,19 @@ fn pull_from(
         },
     };
     let mut reports = Vec::new();
-    for (name, uid) in chosen_projects(&src, peer, project)? {
+    let listed = src.projects()?;
+    // Asking for everything also notices projects the peer stopped sharing; they stay here.
+    let unshared = if project.is_none() {
+        crate::peer::pull::note_unshared(repo, PeerRef::of(&p), &listed)?
+    } else {
+        Vec::new()
+    };
+    if !json {
+        for name in &unshared {
+            println!("{name}: {peer} no longer shares this project; it is kept here as it was");
+        }
+    }
+    for (name, uid) in chosen_projects(listed, peer, project)? {
         let room = room_for_new_data(dd, repo)?;
         let r = pull_project(
             repo,
@@ -373,6 +384,10 @@ fn pull_from(
                 "chunks": r.chunks, "bytes": r.bytes,
                 "unsigned": r.unsigned, "unknown_signer": r.unknown_signer,
                 "lines": r.lines.iter().map(|(l, h)| json!({"line": l, "head": h.to_hex()})).collect::<Vec<_>>(),
+                "removals": r.removals.iter().map(|x| json!({
+                    "kind": x.kind.as_str(), "line": x.line, "lost": x.lost,
+                    "old_head": x.old_head.map(|h| h.to_hex()), "new_head": x.new_head.map(|h| h.to_hex()),
+                })).collect::<Vec<_>>(),
             }));
             continue;
         }
@@ -399,6 +414,9 @@ fn pull_from(
         }
         if let Some(why) = &r.meta_skipped {
             println!("  labels and notes were not synced this time: {why}");
+        }
+        for x in &r.removals {
+            println!("  {}", x.describe(peer));
         }
         for (line, head) in r.lines {
             println!("  {line} -> {}", &head.to_hex()[..12]);
@@ -428,7 +446,7 @@ fn check_peer(
     };
     let room = room_for_new_data(dd, repo)?;
     let mut out = Vec::new();
-    for (name, uid) in chosen_projects(&src, peer, project)? {
+    for (name, uid) in chosen_projects(src.projects()?, peer, project)? {
         out.push(preview_pull(
             repo,
             &src,
@@ -557,6 +575,17 @@ fn print_status(repo: &mut Repo, peer: Option<&str>, ff: bool, json: bool) -> Cl
         }
         any = true;
         println!("{}:", project.name);
+        // What the other node removed (kept here) until a project admin dismisses it.
+        for r in repo.removals(project.id, false)? {
+            if key.as_ref().is_some_and(|k| *k != r.peer_key) {
+                continue;
+            }
+            let who = repo
+                .peer_by_key(&r.peer_key)?
+                .map_or_else(|| "another node".to_owned(), |p| p.name);
+            let x = crate::peer::pull::Removed::from_record(repo, &r)?;
+            println!("  ! {}", x.describe(&who));
+        }
         for m in mirrors {
             let state = m.state;
             let local = m.local.clone().unwrap_or_else(|| m.remote_line.clone());

@@ -10,7 +10,7 @@ use super::PeerRef;
 use crate::failure::Failure;
 use crate::ingest::{normalize_relative, validate_paths};
 use crate::model::{Hash, Manifest, Snapshot};
-use crate::repo::{MetaMerge, MetaSet, Repo};
+use crate::repo::{MetaMerge, MetaSet, RemovalKind, Repo};
 use crate::store::{BlobStore, MAX_CHUNK};
 use std::collections::{HashMap, HashSet};
 
@@ -62,6 +62,59 @@ pub struct ProjectPull {
     pub meta: MetaMerge,
     /// Why labels and notes were not synced this time (history still was).
     pub meta_skipped: Option<String>,
+    /// What the other node removed since the last pull. Everything stays here; this only says so.
+    pub removals: Vec<Removed>,
+}
+
+/// Something the other node removed that this pull noticed (and kept here).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Removed {
+    pub kind: RemovalKind,
+    /// The line, as the other node names it.
+    pub line: Option<String>,
+    /// Where the mirror pointed before: kept here.
+    pub old_head: Option<Hash>,
+    pub new_head: Option<Hash>,
+    /// For a rewrite: versions the other node no longer has, all still here.
+    pub lost: usize,
+}
+
+impl Removed {
+    /// The same thing from what was recorded earlier (for `peer status` and the project page).
+    pub fn from_record(repo: &Repo, r: &crate::repo::Removal) -> Result<Self, Failure> {
+        let head = |s: &Option<String>| s.as_deref().and_then(|s| s.parse::<Hash>().ok());
+        let (old_head, new_head) = (head(&r.old_head), head(&r.new_head));
+        let lost = match (old_head, new_head) {
+            (Some(o), Some(n)) if r.kind == RemovalKind::HistoryRewritten => {
+                repo.versions_only_in(&o, &n)?
+            }
+            _ => 0,
+        };
+        Ok(Removed {
+            kind: r.kind,
+            line: r.line.clone(),
+            old_head,
+            new_head,
+            lost,
+        })
+    }
+
+    /// One line for a person: "deleted on MacMini: line demo (kept here at 3f2a...)".
+    pub fn describe(&self, peer: &str) -> String {
+        let short = |h: &Option<Hash>| h.map_or(String::new(), |h| h.to_hex()[..12].to_owned());
+        let line = self.line.as_deref().unwrap_or("?");
+        match self.kind {
+            RemovalKind::LineDeleted => format!(
+                "deleted on {peer}: line {line} (kept here at {})",
+                short(&self.old_head)
+            ),
+            RemovalKind::HistoryRewritten => format!(
+                "{peer} rewrote {line}: {} version(s) it no longer has are kept here",
+                self.lost
+            ),
+            RemovalKind::Unshared => format!("{peer} no longer shares this project: kept here"),
+        }
+    }
 }
 
 /// Runs `f` over `items` on a few threads; results come back in order.
@@ -142,6 +195,11 @@ pub fn pull_project(
     repo.import_signatures(&sigs)?;
     let (unsigned, unknown_signer) = count_unverified(repo, &ids)?;
     let known: HashSet<Hash> = ids.into_iter().collect();
+    let removals = if existing.is_some() {
+        note_removals(repo, pid, peer, &refs)?
+    } else {
+        Vec::new()
+    };
     let lines = record_mirror_lines(repo, pid, peer, refs, &known)?;
     let mut report = ProjectPull {
         name,
@@ -152,6 +210,7 @@ pub fn pull_project(
         unsigned,
         unknown_signer,
         lines,
+        removals,
         ..Default::default()
     };
     // Labels and notes are the one thing a pull merges into local state rather than mirroring:
@@ -260,6 +319,91 @@ fn count_unverified(repo: &Repo, ids: &[Hash]) -> Result<(usize, usize), Failure
         }
     }
     Ok((unsigned, unknown_signer))
+}
+
+/// Compares the mirrors made from `peer` with what it lists now and records what it removed: a
+/// line it no longer has, or a line whose new head does not descend from the old one (history
+/// rewritten). Nothing is changed here: the mirror stays, old versions stay. Only events not seen
+/// before are returned, so a second pull is quiet.
+fn note_removals(
+    repo: &mut Repo,
+    pid: crate::repo::ProjectId,
+    peer: PeerRef,
+    refs: &[(String, Option<Hash>)],
+) -> Result<Vec<Removed>, Failure> {
+    let theirs: HashMap<&str, Option<Hash>> = refs.iter().map(|(l, h)| (l.as_str(), *h)).collect();
+    let mut out = Vec::new();
+    for (line, old) in repo.mirror_line_heads(pid, peer.pubkey)? {
+        let old_hex = old.to_hex();
+        match theirs.get(line.as_str()).copied().flatten() {
+            None => {
+                if repo.record_removal(
+                    peer.pubkey,
+                    pid,
+                    RemovalKind::LineDeleted,
+                    Some(&line),
+                    Some(&old_hex),
+                    None,
+                )? {
+                    out.push(Removed {
+                        kind: RemovalKind::LineDeleted,
+                        line: Some(line),
+                        old_head: Some(old),
+                        new_head: None,
+                        lost: 0,
+                    });
+                }
+            }
+            Some(new)
+                if new != old && repo.has_snapshot(&new)? && !repo.is_ancestor(&old, &new)? =>
+            {
+                let new_hex = new.to_hex();
+                if repo.record_removal(
+                    peer.pubkey,
+                    pid,
+                    RemovalKind::HistoryRewritten,
+                    Some(&line),
+                    Some(&old_hex),
+                    Some(&new_hex),
+                )? {
+                    let lost = repo.versions_only_in(&old, &new)?;
+                    out.push(Removed {
+                        kind: RemovalKind::HistoryRewritten,
+                        line: Some(line),
+                        old_head: Some(old),
+                        new_head: Some(new),
+                        lost,
+                    });
+                }
+            }
+            Some(_) => {}
+        }
+    }
+    for r in &out {
+        log_info!("peer", "{} (project {pid})", r.describe(peer.name));
+    }
+    Ok(out)
+}
+
+/// Projects here that were copied from `peer` but are not in what it lists now: it stopped
+/// sharing them or deleted them. Records that once; nothing is touched. Returns their names.
+pub fn note_unshared(
+    repo: &mut Repo,
+    peer: PeerRef,
+    listed: &[(String, String)],
+) -> Result<Vec<String>, Failure> {
+    let uids: HashSet<&str> = listed.iter().map(|(_, u)| u.as_str()).collect();
+    let mut names = Vec::new();
+    for (pid, name, uid) in repo.projects_mirrored_from(peer.pubkey)? {
+        if uids.contains(uid.as_str()) {
+            continue;
+        }
+        if repo.record_removal(peer.pubkey, pid, RemovalKind::Unshared, None, None, None)? {
+            log_info!("peer", "{} no longer shares {name:?}: kept here", peer.name);
+            names.push(name);
+        }
+    }
+    Ok(names)
 }
 
 /// Points a `<line>@<peer>` mirror at each of the peer's line heads, all of which must be in
@@ -1306,5 +1450,92 @@ mod tests {
         assert!(r.meta_skipped.is_some());
         let (pid, _) = bob.project_by_uid(&src.uid).unwrap().unwrap();
         assert_eq!(bob.line_head(pid, "main@alice").unwrap(), Some(head));
+    }
+
+    #[test]
+    fn a_line_deleted_there_keeps_its_mirror_and_is_reported_once() {
+        let (_a, src, head) = alice();
+        let (_b, mut bob) = node("bob");
+        assert!(pull(&mut bob, &src).unwrap().removals.is_empty());
+        let (pid, _) = bob.project_by_uid(&src.uid).unwrap().unwrap();
+        let alt = bob.line_head(pid, "alt@alice").unwrap();
+        {
+            let mut a = src.repo.lock().unwrap();
+            let apid = src.pid(&a);
+            a.delete_line(apid, "alt", "alice").unwrap();
+        }
+        let r = pull(&mut bob, &src).unwrap();
+        assert_eq!(r.removals.len(), 1);
+        assert_eq!(r.removals[0].kind, RemovalKind::LineDeleted);
+        assert_eq!(r.removals[0].line.as_deref(), Some("alt"));
+        assert_eq!(r.removals[0].old_head, alt);
+        assert!(r.removals[0].describe("alice").contains("deleted on alice"));
+        // The mirror is exactly where it was, and the others are untouched.
+        assert_eq!(bob.line_head(pid, "alt@alice").unwrap(), alt);
+        assert_eq!(bob.line_head(pid, "main@alice").unwrap(), Some(head));
+        // A second pull says nothing new, but the record stays for the project page.
+        assert!(pull(&mut bob, &src).unwrap().removals.is_empty());
+        let kept = bob.removals(pid, false).unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].kind, RemovalKind::LineDeleted);
+        assert_eq!(kept[0].peer_key, KEY);
+    }
+
+    #[test]
+    fn a_purge_there_keeps_every_old_version_here_and_says_what_it_no_longer_has() {
+        let (_a, src, old_head) = alice();
+        let (_b, mut bob) = node("bob");
+        pull(&mut bob, &src).unwrap();
+        let (pid, _) = bob.project_by_uid(&src.uid).unwrap().unwrap();
+        let before = bob.all_snapshot_ids().unwrap();
+        {
+            let mut a = src.repo.lock().unwrap();
+            let apid = src.pid(&a);
+            a.purge(
+                apid,
+                &["notes.txt".to_owned()],
+                &HashSet::new(),
+                std::time::Duration::from_secs(0),
+            )
+            .unwrap();
+        }
+        let r = pull(&mut bob, &src).unwrap();
+        let rewrote: Vec<_> = r
+            .removals
+            .iter()
+            .filter(|x| x.kind == RemovalKind::HistoryRewritten)
+            .collect();
+        assert!(!rewrote.is_empty(), "{:?}", r.removals);
+        assert!(rewrote
+            .iter()
+            .any(|x| x.old_head == Some(old_head) && x.lost >= 1));
+        assert!(rewrote[0].describe("alice").contains("rewrote"));
+        // Every version Bob had is still here and readable, and the mirror has moved on.
+        let after = bob.all_snapshot_ids().unwrap();
+        assert!(before.iter().all(|h| after.contains(h)));
+        assert!(bob.manifest_of(&old_head).is_ok());
+        assert_ne!(bob.line_head(pid, "main@alice").unwrap(), Some(old_head));
+        // Nothing the old versions need is garbage.
+        let plan = crate::repo::gc_plan(&bob, std::time::Duration::from_secs(0)).unwrap();
+        assert!(plan.garbage.is_empty(), "{} objects", plan.garbage.len());
+        // Reported once.
+        assert!(pull(&mut bob, &src).unwrap().removals.is_empty());
+    }
+
+    #[test]
+    fn a_project_the_peer_stopped_sharing_keeps_everything_and_is_reported_once() {
+        let (_a, src, head) = alice();
+        let (_b, mut bob) = node("bob");
+        pull(&mut bob, &src).unwrap();
+        let (pid, _) = bob.project_by_uid(&src.uid).unwrap().unwrap();
+        let listed = src.projects().unwrap();
+        assert!(note_unshared(&mut bob, ALICE, &listed).unwrap().is_empty());
+        assert_eq!(note_unshared(&mut bob, ALICE, &[]).unwrap(), ["album"]);
+        assert!(note_unshared(&mut bob, ALICE, &[]).unwrap().is_empty());
+        assert_eq!(bob.line_head(pid, "main@alice").unwrap(), Some(head));
+        assert!(bob.manifest_of(&head).is_ok());
+        let kept = bob.removals(pid, false).unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].kind, RemovalKind::Unshared);
     }
 }
