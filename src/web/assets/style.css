@@ -557,16 +557,16 @@ dialog.push-dialog { width: min(560px, 94vw); }
 @media (prefers-reduced-motion: reduce) { .button { transition: none; } .button:active { transform: none; } #nav-busy::before { animation: none; left: 35%; }
   .thumb-img.arrive, .item.changed, dialog[open] { animation: none; } progress::-webkit-progress-value { transition: none; } }
 
-/* Mini player: docked whenever a track is loaded (on wide screens, when the page isn't showing it).
-   Tap the title to open the full sheet. */
+/* Mini player: docked whenever a track is loaded. The cover opens the queue sheet; the title links to the file's page. */
 .dock { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: grid; align-items: center; gap: .35rem .75rem;
   grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "open play next" "bar bar bar";
   padding: .5rem var(--gutter); background: var(--paper); border-top: 1px solid var(--ink);
   padding-bottom: calc(.5rem + env(safe-area-inset-bottom));
   padding-left: max(var(--gutter), env(safe-area-inset-left)); padding-right: max(var(--gutter), env(safe-area-inset-right)); }
 .dock[hidden] { display: none; }
-.dock-open { grid-area: open; display: flex; align-items: center; gap: .75rem; min-width: 0; min-height: 48px; padding: 0; border: 0; background: none;
-  color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.dock-info { grid-area: open; display: flex; align-items: center; gap: .75rem; min-width: 0; min-height: 48px; }
+.dock-open { flex: none; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.dock-link { color: inherit; text-decoration: underline; }
 .dock > .round { grid-area: play; width: 48px; min-width: 48px; height: 48px; }
 .dock > .dock-next { grid-area: next; }
 .dock-bar { grid-area: bar; position: relative; height: 14px; border: 1px solid var(--ink); background: var(--paper); cursor: pointer; touch-action: none; }
@@ -596,7 +596,7 @@ dialog.push-dialog { width: min(560px, 94vw); }
 body.has-dock { padding-bottom: calc(var(--dock-h, 76px) + 8px); }
 @media (min-width: 721px) {
   .dock { grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: "open bar play next"; }
-  .dock-open { width: 16rem; }
+  .dock-info { width: 16rem; }
 }
 
 /* The full player: cover, a big drawn waveform to scrub, transport, and the queue. */
