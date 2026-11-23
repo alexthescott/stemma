@@ -1,6 +1,7 @@
 // Sync: what this node holds, where it came from, and what a pull or push would do. Read-only
 // until you press an action, and every action reuses the existing dialog (fetch, push, merge).
 // Nothing here moves data by itself.
+import { machineAdmin } from './instance.js';
 import { h, clear, windowBox, fmtDate } from './dom.js';
 import { get, lastSeen } from './api.js';
 import { getNodes, nodeUrls, ago, plural } from './jobs.js';
@@ -39,7 +40,7 @@ export interface SyncData { details: ProjectDetails[]; heads: Heads; nodes: Node
 export async function loadSyncData(me: { role: Role; user: string | null }): Promise<SyncData> {
   const [ov, nodes] = await Promise.all([
     get<Overview>(OVERVIEW),
-    me.role === 'admin' ? getNodes().catch(() => null) : Promise.resolve(null),
+    machineAdmin(me.role) ? getNodes().catch(() => null) : Promise.resolve(null),
   ]);
   const details: ProjectDetails[] = ov.projects.map((p) => ({ ...p, detail: p.detail }));
   const heads: Heads = new Map();

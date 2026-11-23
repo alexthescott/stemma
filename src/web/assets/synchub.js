@@ -14,7 +14,7 @@ import { get, post } from './api.js';
 import { legendPane, loadSyncData, peerState, projectWindow, STATES } from './sync.js';
 import { folderAction, markLiveRows, stateNote, watchOverview } from './folderoverview.js';
 import { activityBand, interruptedTag, interruptedText } from './foldertransfer.js';
-import { instance, localFolders } from './instance.js';
+import { instance, localFolders, machineAdmin } from './instance.js';
 import { act, ago, sameDir, tag } from './folderkit.js';
 import { enc, errorText } from './util.js';
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -279,7 +279,7 @@ function setupSummary(opts) {
 }
 // ---- the page -----------------------------------------------------------------------------------
 export async function syncHubView(root, tab, me, again) {
-    const admin = me.role === 'admin';
+    const admin = machineAdmin(me.role);
     // This computer's folders: only from a browser on it. On a node they are its host's, so its admin
     // only; on a sync-only computer they are the person's own, whatever their role on the node.
     const mine = localFolders() && (admin || instance().kind === 'client');

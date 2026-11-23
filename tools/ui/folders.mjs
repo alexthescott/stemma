@@ -131,6 +131,17 @@ export async function folders(ctx) {
       await page.go('#/sync/folders');
       await page.waitFor("document.querySelector('#hub-projects')", 'the sync page from another device', 30000);
       check(await page.eval("!document.querySelector('#hub-folders') && ![...document.querySelectorAll('.tabs a')].some((a) => a.textContent === 'folders')"), 'from another device the sync page has no folders section');
+      // An admin there is an admin for reading only: the node's accounts, nodes and storage change at its computer.
+      check(await page.eval("!document.querySelector('.admin-mode-btn') && ![...document.querySelectorAll('.topbar nav a')].some((a) => a.textContent === 'people')"), 'from another device there is no admin-mode button and no people link');
+      await page.go('#/users');
+      await sleep(300);
+      check(await page.eval('location.hash') === '#/', 'from another device the people page sends you back to the projects');
+      await page.go('#/sync/nodes');
+      await page.waitFor("document.querySelector('.setup-elsewhere')", 'the setup screen from another device', 30000);
+      check(await page.eval("!document.querySelector('.node-win, .peer-win, .join-form')"), 'from another device the setup screen offers no node linking');
+      await page.go('#/settings/storage');
+      await page.waitFor("document.querySelector('.storage-elsewhere')", 'storage from another device', 30000);
+      check(await page.eval("!document.querySelector('.limit-form, .cache-win')"), 'from another device storage offers no limit or preview-cache controls');
       await page.go('#/folders/setup');
       await sleep(300);
       check(await page.eval('location.hash') === '#/sync', 'from another device the folders screens send you back to sync');

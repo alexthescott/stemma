@@ -11,7 +11,7 @@ import { get } from './api.js';
 import { nodesView } from './nodes.js';
 import { reachWindow } from './reach.js';
 import { accountsSection, computerSection } from './syncsettings.js';
-import { instance, localFolders } from './instance.js';
+import { instance, localFolders, machineAdmin } from './instance.js';
 import type { LocalOverview, NodesOverview, ReachState, Role } from './model.js';
 
 export type SetupSection = 'computer' | 'reach' | 'nodes' | 'accounts';
@@ -23,7 +23,7 @@ export const isSetupAddress = (sub: string) => sub === 'setup' || (SECTIONS as s
 const sectionAddress = (id: SetupSection) => `#/sync/${id}`;
 
 export async function syncSetupView(root: HTMLElement, sub: string, me: { role: Role; user: string | null }, again: () => unknown) {
-  const admin = me.role === 'admin';
+  const admin = machineAdmin(me.role);
   const mine = localFolders() && (admin || instance().kind === 'client');
   const hosting = admin && instance().kind === 'host' && instance().store;
   const settings = admin || mine;
@@ -61,7 +61,10 @@ export async function syncSetupView(root: HTMLElement, sub: string, me: { role: 
     h('div', { class: 'page-head' }, h('h1', null, 'setup'),
       h('span', { class: 'muted' }, 'what this computer is, who can reach it, who it talks to · most of this is set once')),
     h('p', null, h('a', { href: '#/sync', class: 'setup-back' }, '← sync')),
-    h('div', { class: 'setup-layout' }, rail, h('div', { class: 'setup-body' }, ...shown.map(([, el]) => el))));
+    shown.length ? h('div', { class: 'setup-layout' }, rail, h('div', { class: 'setup-body' }, ...shown.map(([, el]) => el)))
+      : h('p', { class: 'muted setup-elsewhere' }, me.role === 'admin'
+        ? 'this node’s setup (who can reach it, the nodes it links to, its accounts) is changed at the node’s own computer, not from another device.'
+        : 'nothing here is yours to set up.'));
 
   const failedIn = (el: HTMLElement) => (e: unknown) => el.append(h('p', { class: 'error' }, String(e)));
   const jobs: Promise<unknown>[] = [];

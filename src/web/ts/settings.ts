@@ -1,6 +1,7 @@
 // Settings: the highlight color and theme, per user (this node). Changes save and apply at once;
 // there is no separate save step. The server validates every value (see repo/prefs.rs) and
 // computes readable text shades for custom colors, so this page only shows and sends choices.
+import { machineAdmin } from './instance.js';
 import { h, clear, windowBox, ditherBand, tabStrip } from './dom.js';
 import { storageView } from './storage.js';
 import { ApiError, get, post } from './api.js';
@@ -23,7 +24,7 @@ export async function settingsView(root: HTMLElement, user: string, role: Role =
     clear(root);
     root.append(
       h('div', { class: 'page-head' }, h('h1', null, 'settings'),
-        h('span', { class: 'muted' }, role === 'admin' ? 'this node’s drive, its preview cache and every project on it' : 'the projects you can open')),
+        h('span', { class: 'muted' }, machineAdmin(role) ? 'this node’s drive, its preview cache and every project on it' : 'the projects you can open')),
       sections('storage'), body);
     await storageView(body, role);
     return;

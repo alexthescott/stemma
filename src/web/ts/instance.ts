@@ -3,7 +3,7 @@
 //  client - this computer's own sync-only server, in front of a node: its folders always
 //  remote - a node opened from another device (a phone, the tailnet address): no folder sync here
 import { get } from './api.js';
-import type { Instance } from './model.js';
+import type { Instance, Role } from './model.js';
 
 // Answered by every server this page ships with, so a failure means the node is unreachable (a
 // phone's service worker answered): the folders, which live on the node's computer, are out too.
@@ -18,6 +18,13 @@ export async function loadInstance(): Promise<Instance> {
 /** Valid after `loadInstance` (the app awaits it before any page renders). */
 export function instance(): Instance {
   return current ?? UNKNOWN;
+}
+
+/** An admin at the node's own computer: the only place the node's accounts, trusted nodes, storage
+ * and transfers can be changed (they need a passkey made for `localhost`). An admin who opens the
+ * node from another device, or through a tunnel, is an admin there for reading, not for these. */
+export function machineAdmin(role: Role | string | null | undefined): boolean {
+  return role === 'admin' && instance().kind === 'host';
 }
 
 /** This page can show and change the folders on the computer it runs on. */

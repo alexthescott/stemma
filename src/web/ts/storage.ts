@@ -1,6 +1,7 @@
 // Storage and library: what is on this node's drive, how big each project is, how it relates
 // to forks and other nodes. Read-only except the limit (admin), which only decides what new data
 // is accepted; nothing already stored is ever removed from here.
+import { machineAdmin } from './instance.js';
 import { h, clear, windowBox, whenClosed, fmtBytes } from './dom.js';
 import { get, post, urls } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
@@ -16,7 +17,7 @@ type ProjectInfo = Map<string, Project>;
 const UNITS: [string, number][] = [['MB', 1e6], ['GB', 1e9], ['TB', 1e12]];
 
 export async function storageView(root: HTMLElement, role: Role) {
-  const admin = role === 'admin';
+  const admin = machineAdmin(role);
   const [storage, list] = await Promise.all([get<StorageReport>('/api/storage'), get<{ projects: Project[] }>('/api/projects')]);
   const all = admin ? await getNodes().catch(() => null) : null;
   const nodes = all && all.peers.length ? all : null; // no node columns until a node is linked
@@ -31,6 +32,7 @@ export async function storageView(root: HTMLElement, role: Role) {
   else body.push(windowBox('your projects', [h('p', null, `${plural(rows.length, 'project')}, ${fmtBytes(total)} counting shared data once per project.`)]));
 
   if (admin) body.push(await previewCacheWindow(() => storageView(root, role)));
+  if (role === 'admin' && !admin) body.push(h('p', { class: 'muted storage-elsewhere' }, 'the node’s drive limit and preview cache are changed at the node’s own computer.'));
   body.push(await deviceCacheWindow(() => storageView(root, role)));
   body.push(windowBox('projects', [projectTable(rows, info, nodes, role, () => storageView(root, role))], 'storage-table'));
   root.append(...body);
