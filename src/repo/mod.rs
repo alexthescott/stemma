@@ -48,10 +48,8 @@ pub use edit::{
 pub use filemeta::{MetaMerge, MetaSet, Note, LABEL_COLORS, MAX_NOTE_CHARS};
 pub use gc::{gc_execute, gc_plan};
 pub use merge::{fit_dirs, AutoKind, MergePreview, MergeState, Resolution};
-#[allow(unused_imports)] // used from the next stages
 pub use peers::{pairing_proof, pairing_secret, Peer, PeerKind, INVITE_TTL_SECS};
 pub use remote::{LineSync, MirrorStatus};
-#[allow(unused_imports)]
 pub use removals::{Removal, RemovalKind};
 pub use sigs::SigStatus;
 pub use tokens::validate_token_name;

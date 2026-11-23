@@ -19,6 +19,8 @@ mod testkit;
 pub struct PeerRef<'a> {
     pub name: &'a str,
     pub pubkey: &'a str,
+    /// Whether this pairing is the same person's nodes (their access is kept in step).
+    pub kind: crate::repo::PeerKind,
 }
 
 impl<'a> PeerRef<'a> {
@@ -26,6 +28,7 @@ impl<'a> PeerRef<'a> {
         PeerRef {
             name: &peer.name,
             pubkey: &peer.pubkey,
+            kind: peer.kind,
         }
     }
 }

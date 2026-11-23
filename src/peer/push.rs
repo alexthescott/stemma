@@ -768,6 +768,7 @@ mod tests {
                 PeerRef {
                     name: "alex",
                     pubkey: SENDER_KEY,
+                    kind: crate::repo::PeerKind::Other,
                 },
                 body,
                 &known,

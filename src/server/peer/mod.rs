@@ -71,6 +71,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/api/peer/projects/{uid}/since", post(since))
         .route("/api/peer/projects/{uid}/signatures", post(signatures))
         .route("/api/peer/projects/{uid}/filemeta", get(file_meta))
+        .route("/api/peer/projects/{uid}/members", get(members))
         .route("/api/peer/projects/{uid}/objects/{hash}", get(object))
         .route(
             "/api/peer/projects/{uid}/push/have",
@@ -434,6 +435,25 @@ async fn file_meta(
     Ok(Json(
         state.with_read(move |r| r.file_meta_export(pid)).await?,
     ))
+}
+
+/// Who may use the project, by cross-node identity, so a clone can carry its project admins (and,
+/// between one person's nodes, everyone's access). Another person's node is told only the owners.
+async fn members(
+    State(state): State<AppState>,
+    Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
+    Path(uid): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let pid = granted(&state, &peer, uid).await?;
+    let kind = peer.kind;
+    let list = state
+        .with_read(move |r| r.members_for_peer(pid, kind))
+        .await?;
+    Ok(Json(json!({
+        "members": list.into_iter().map(|(home, user, name, access)| json!({
+            "home": home, "user": user, "name": name, "access": access.as_str(),
+        })).collect::<Vec<_>>(),
+    })))
 }
 
 #[derive(Deserialize)]

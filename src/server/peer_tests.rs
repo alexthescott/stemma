@@ -1447,3 +1447,81 @@ async fn turning_cloning_off_keeps_the_grants_but_hides_the_project_from_that_no
         "and on between one person's nodes"
     );
 }
+
+#[tokio::test]
+async fn a_peer_is_told_who_may_use_a_project_as_much_as_its_pairing_allows() {
+    let w = super::access_tests::world().await;
+    let uid = Repo::open(&w.e.dd).unwrap().project_uid("shared").unwrap();
+    let bob = NodeKey::generate();
+    let carol = NodeKey::generate();
+    {
+        let mut r = Repo::open(&w.e.dd).unwrap();
+        r.add_peer("bob", &bob.public_hex(), None).unwrap();
+        r.add_peer("carol", &carol.public_hex(), None).unwrap();
+        r.set_peer_kind("carol", crate::repo::PeerKind::Same)
+            .unwrap();
+        for p in ["bob", "carol"] {
+            r.set_peer_cloning(p, Some(true)).unwrap();
+        }
+        r.allow_peer("carol", "shared").unwrap();
+    }
+    let uri = format!("/api/peer/projects/{uid}/members");
+    // Not granted: looks like no such project.
+    assert_eq!(
+        call(&w.e, &bob, "GET", &uri, None).await.status,
+        StatusCode::NOT_FOUND
+    );
+    Repo::open(&w.e.dd)
+        .unwrap()
+        .allow_peer("bob", "shared")
+        .unwrap();
+
+    let names = |r: &Reply| {
+        let mut n: Vec<_> = r.json()["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| {
+                (
+                    m["name"].as_str().unwrap().to_owned(),
+                    m["access"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect();
+        n.sort();
+        n
+    };
+    // Another person's node learns only the owners; the same person's node learns everyone.
+    let r = call(&w.e, &bob, "GET", &uri, None).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+    assert_eq!(
+        names(&r),
+        [
+            ("alex".to_owned(), "owner".to_owned()),
+            ("olga".to_owned(), "owner".to_owned())
+        ]
+    );
+    let r = call(&w.e, &carol, "GET", &uri, None).await;
+    assert_eq!(
+        names(&r),
+        [
+            ("alex".to_owned(), "owner".to_owned()),
+            ("eddie".to_owned(), "editor".to_owned()),
+            ("olga".to_owned(), "owner".to_owned()),
+            ("vera".to_owned(), "viewer".to_owned()),
+        ]
+    );
+    // Each is named by its home node and the account id there, the same pair on every node.
+    let first = &r.json()["members"][0];
+    assert_eq!(first["home"].as_str().unwrap().len(), 64);
+    assert!(first["user"].as_i64().is_some());
+    // The node admin switching cloning off ends it.
+    Repo::open(&w.e.dd)
+        .unwrap()
+        .set_peer_cloning("carol", Some(false))
+        .unwrap();
+    assert_eq!(
+        call(&w.e, &carol, "GET", &uri, None).await.status,
+        StatusCode::NOT_FOUND
+    );
+}

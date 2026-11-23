@@ -416,6 +416,7 @@ fn pull_from(
                 "project": r.name, "created": r.created, "snapshots": r.snapshots,
                 "chunks": r.chunks, "bytes": r.bytes,
                 "unsigned": r.unsigned, "unknown_signer": r.unknown_signer,
+                "access": {"set": r.access.set, "removed": r.access.removed, "waiting": r.access.waiting},
                 "lines": r.lines.iter().map(|(l, h)| json!({"line": l, "head": h.to_hex()})).collect::<Vec<_>>(),
                 "removals": r.removals.iter().map(|x| json!({
                     "kind": x.kind.as_str(), "line": x.line, "lost": x.lost,
@@ -447,6 +448,16 @@ fn pull_from(
         }
         if let Some(why) = &r.meta_skipped {
             println!("  labels and notes were not synced this time: {why}");
+        }
+        let a = &r.access;
+        if a.set + a.removed + a.waiting > 0 {
+            println!(
+                "  access from {peer}: {} set, {} ended, {} waiting for a first sign-in",
+                a.set, a.removed, a.waiting
+            );
+        }
+        if let Some(why) = &r.access_skipped {
+            println!("  access was not brought in step this time: {why}");
         }
         for x in &r.removals {
             println!("  {}", x.describe(peer));

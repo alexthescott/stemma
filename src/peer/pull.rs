@@ -10,7 +10,7 @@ use super::PeerRef;
 use crate::failure::Failure;
 use crate::ingest::{normalize_relative, validate_paths};
 use crate::model::{Hash, Manifest, Snapshot};
-use crate::repo::{MetaMerge, MetaSet, RemovalKind, Repo};
+use crate::repo::{Access, MetaMerge, MetaSet, PeerKind, RemovalKind, Repo};
 use crate::store::{BlobStore, MAX_CHUNK};
 use std::collections::{HashMap, HashSet};
 
@@ -36,6 +36,20 @@ pub trait Source: Sync {
     fn file_meta(&self, _uid: &str) -> Result<Option<MetaSet>, String> {
         Ok(None)
     }
+    /// Who may use the project over there, by cross-node identity; `None` from a node too old to say.
+    fn members(&self, _uid: &str) -> Result<Option<Vec<RemoteMember>>, String> {
+        Ok(None)
+    }
+}
+
+/// One person's access to a project on the other node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteMember {
+    /// The person's home node (public key) and their account id there.
+    pub home: String,
+    pub user: i64,
+    pub name: String,
+    pub access: Access,
 }
 
 /// A project on the other node, as it names it there.
@@ -64,6 +78,21 @@ pub struct ProjectPull {
     pub meta_skipped: Option<String>,
     /// What the other node removed since the last pull. Everything stays here; this only says so.
     pub removals: Vec<Removed>,
+    /// Access that came from the other node this time.
+    pub access: AccessChange,
+    /// Why access was not brought along (history still was).
+    pub access_skipped: Option<String>,
+}
+
+/// What a pull changed about who may use the project here.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct AccessChange {
+    /// People given (or moved to) the level the other node lists.
+    pub set: usize,
+    /// People whose access the other node no longer lists, so it ended here.
+    pub removed: usize,
+    /// People with no account here yet: their access waits for their first sign-in.
+    pub waiting: usize,
 }
 
 /// Something the other node removed that this pull noticed (and kept here).
@@ -173,6 +202,13 @@ pub fn pull_project(
     let wanted = src.since(uid, &have)?;
     // Labels and notes are a convenience: failing to read them never stops a pull of history.
     let meta = src.file_meta(uid);
+    // Who may use the project over there. For a first clone it decides who owns the copy, so a
+    // failure stops the pull before anything is created; later it only means access is not
+    // brought in step this time.
+    let members = src.members(uid);
+    if let (None, Err(why)) = (existing, &members) {
+        return Err(format!("could not read who may use the project: {why}").into());
+    }
 
     // Objects first, each checked against its hash: snapshots (parents included), their
     // signatures, manifests, then every chunk we don't hold.
@@ -187,9 +223,14 @@ pub fn pull_project(
     let bytes = fetch_chunks(repo.blobs(), src, uid, &todo)?;
 
     // Everything is stored and verified: now, and only now, the database learns about it.
-    let (pid, name) = match existing {
-        Some(pid) => (pid, project.name.to_owned()),
-        None => create_mirrored_project(repo, peer, project)?,
+    let (pid, name, first_access) = match existing {
+        Some(pid) => (pid, project.name.to_owned(), AccessChange::default()),
+        None => create_mirrored_project(
+            repo,
+            peer,
+            project,
+            members.as_ref().ok().and_then(Option::as_deref),
+        )?,
     };
     repo.import_snapshots(pid, &snaps)?;
     repo.import_signatures(&sigs)?;
@@ -211,11 +252,21 @@ pub fn pull_project(
         unknown_signer,
         lines,
         removals,
+        access: first_access,
         ..Default::default()
     };
     // Labels and notes are the one thing a pull merges into local state rather than mirroring:
     // the later label wins and notes are only ever added or deleted (docs/ideas.md), so there is
     // nothing to lose and nothing for a person to decide.
+    // Between one person's own nodes access is kept in step on every pull; from anyone else it
+    // was only taken when the project was first cloned.
+    if existing.is_some() && peer.kind == PeerKind::Same {
+        match &members {
+            Ok(Some(list)) => report.access = apply_members(repo, pid, peer, list, true)?,
+            Ok(None) => {}
+            Err(why) => report.access_skipped = Some(why.clone()),
+        }
+    }
     match meta {
         Ok(Some(set)) => report.meta = repo.file_meta_merge(pid, &set)?,
         Ok(None) => {}
@@ -296,16 +347,84 @@ fn create_mirrored_project(
     repo: &mut Repo,
     peer: PeerRef,
     project: RemoteProject,
-) -> Result<(crate::repo::ProjectId, String), Failure> {
+    members: Option<&[RemoteMember]>,
+) -> Result<(crate::repo::ProjectId, String, AccessChange), Failure> {
     let name = if repo.project_id(project.name).is_ok() {
         format!("{}@{}", project.name, peer.name)
     } else {
         project.name.to_owned()
     };
     let pid = repo.create_project_with_uid(&name, project.uid)?;
-    // Pulling is an admin's act; without an owner the project would be invisible.
-    repo.grant_admins_owner(pid)?;
-    Ok((pid, name))
+    let change = match members {
+        // The other node says who runs the project: they own the copy (those with an account here
+        // now, the rest when they first sign in through their home node). The node's admins,
+        // one of whom pulled it, can see it, and can always remove it.
+        Some(list) => {
+            let change = apply_members(repo, pid, peer, list, false)?;
+            for admin in repo
+                .list_users()?
+                .into_iter()
+                .filter(|u| u.role == crate::repo::Role::Admin)
+            {
+                if repo.access(pid, admin.id, crate::repo::Role::Admin)? == Access::None {
+                    repo.set_member_by_id(pid, admin.id, Access::Viewer)?;
+                }
+            }
+            change
+        }
+        // A node too old to say: as before, every admin here owns it, or it would be invisible.
+        None => {
+            repo.grant_admins_owner(pid)?;
+            AccessChange::default()
+        }
+    };
+    Ok((pid, name, change))
+}
+
+/// Brings the access the other node lists into this project: each person found here (by their home
+/// node and account id there, never by name) gets that level, marked as coming from `peer`; the
+/// others wait as claims for their first sign-in. With `prune`, what an earlier pull brought and
+/// the other node no longer lists is taken away again. Access made here is never touched.
+fn apply_members(
+    repo: &mut Repo,
+    pid: crate::repo::ProjectId,
+    peer: PeerRef,
+    list: &[RemoteMember],
+    prune: bool,
+) -> Result<AccessChange, Failure> {
+    let mut change = AccessChange::default();
+    let (mut people, mut claims) = (HashSet::new(), HashSet::new());
+    for m in list {
+        if m.access == Access::None || m.name.is_empty() || m.name.len() > 200 {
+            continue;
+        }
+        match repo.user_for_identity(&m.home, m.user)? {
+            Some(user) => {
+                people.insert(user);
+                if repo.set_member_via(pid, user, m.access, peer.pubkey)? {
+                    change.set += 1;
+                }
+            }
+            None => {
+                claims.insert((m.home.clone(), m.user));
+                repo.add_claim(pid, &m.home, m.user, &m.name, m.access, peer.pubkey)?;
+                change.waiting += 1;
+            }
+        }
+    }
+    if prune {
+        for (user, _) in repo.members_via(pid, peer.pubkey)? {
+            if !people.contains(&user) && repo.remove_member_via(pid, user, peer.pubkey)? {
+                change.removed += 1;
+            }
+        }
+        for (home, user) in repo.claims_via(pid, peer.pubkey)? {
+            if !claims.contains(&(home.clone(), user)) {
+                repo.remove_claim(pid, &home, user)?;
+            }
+        }
+    }
+    Ok(change)
 }
 
 /// How many of `ids` nobody signed, and how many only keys this node has not paired with signed.
@@ -721,6 +840,37 @@ impl Source for HttpSource<'_> {
             .map_err(|_| "the peer's labels and notes were not understood".to_owned())
     }
 
+    fn members(&self, uid: &str) -> Result<Option<Vec<RemoteMember>>, String> {
+        let r = self.http.signed(
+            "GET",
+            &format!("/api/peer/projects/{uid}/members"),
+            None,
+            &self.signer,
+            now(),
+        )?;
+        if r.status == 404 {
+            // A node that does not have the route yet (or does not share the project: then the
+            // pull fails on its own refs).
+            return Ok(None);
+        }
+        let body = ok_json(r)?;
+        let list = body["members"]
+            .as_array()
+            .ok_or("the peer's member list was not understood")?;
+        Ok(Some(
+            list.iter()
+                .filter_map(|m| {
+                    Some(RemoteMember {
+                        home: m["home"].as_str()?.to_owned(),
+                        user: m["user"].as_i64()?,
+                        name: m["name"].as_str()?.to_owned(),
+                        access: Access::parse_grantable(m["access"].as_str()?).ok()?,
+                    })
+                })
+                .collect(),
+        ))
+    }
+
     fn object(&self, uid: &str, id: &Hash, snapshot: &Hash, max: u64) -> Result<Vec<u8>, String> {
         self.http
             .signed_get_bytes(
@@ -829,6 +979,9 @@ mod tests {
         forge_signatures: AtomicBool,
         drop_signatures: AtomicBool,
         fail_meta: AtomicBool,
+        /// Answers who may use the project as a pairing of this kind would be told; `None` is a
+        /// node too old to have the route.
+        members_kind: Mutex<Option<PeerKind>>,
     }
 
     impl Fake {
@@ -844,6 +997,7 @@ mod tests {
                 forge_signatures: AtomicBool::new(false),
                 drop_signatures: AtomicBool::new(false),
                 fail_meta: AtomicBool::new(false),
+                members_kind: Mutex::new(None),
             }
         }
         fn pid(&self, r: &Repo) -> ProjectId {
@@ -886,6 +1040,25 @@ mod tests {
             }
             Ok(out)
         }
+        fn members(&self, _: &str) -> Result<Option<Vec<RemoteMember>>, String> {
+            let Some(kind) = *self.members_kind.lock().unwrap() else {
+                return Ok(None);
+            };
+            let r = self.repo.lock().unwrap();
+            let list = r
+                .members_for_peer(self.pid(&r), kind)
+                .map_err(|e| e.to_string())?;
+            Ok(Some(
+                list.into_iter()
+                    .map(|(home, user, name, access)| RemoteMember {
+                        home,
+                        user,
+                        name,
+                        access,
+                    })
+                    .collect(),
+            ))
+        }
         fn file_meta(&self, _: &str) -> Result<Option<MetaSet>, String> {
             if self.fail_meta.load(Ordering::SeqCst) {
                 return Err("connection reset".into());
@@ -918,6 +1091,7 @@ mod tests {
     const ALICE: PeerRef = PeerRef {
         name: "alice",
         pubkey: KEY,
+        kind: PeerKind::Other,
     };
 
     fn album(src: &Fake) -> RemoteProject<'_> {
@@ -1537,5 +1711,190 @@ mod tests {
         let kept = bob.removals(pid, false).unwrap();
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].kind, RemovalKind::Unshared);
+    }
+
+    // ---- access travels with a clone ----
+
+    fn set_kind(src: &Fake, kind: Option<PeerKind>) {
+        *src.members_kind.lock().unwrap() = kind;
+    }
+
+    fn peer_ref(kind: PeerKind) -> PeerRef<'static> {
+        PeerRef { kind, ..ALICE }
+    }
+
+    fn pull_as(local: &mut Repo, src: &Fake, kind: PeerKind) -> ProjectPull {
+        pull_project(local, src, peer_ref(kind), album(src), None).unwrap()
+    }
+
+    fn access_of(r: &Repo, project: &str, user: &str) -> Access {
+        let pid = r.project_id(project).unwrap();
+        let id = r.user_by_name(user).unwrap().unwrap().id;
+        r.access(pid, id, crate::repo::Role::Member).unwrap()
+    }
+
+    /// A is where the person (alex) and eve have access; B and C each vouch for alex.
+    struct Three {
+        _dirs: Vec<TempDir>,
+        src: Fake,
+        alex_on: [String; 2],
+        a_key: String,
+        eve: i64,
+        b: Repo,
+        c: Repo,
+    }
+
+    fn three() -> Three {
+        let (da, mut a) = node("alice");
+        let alex = a
+            .create_user_with_role("alex", "$argon2id$x", crate::repo::Role::Admin)
+            .unwrap();
+        let eve = a
+            .create_user_with_role("eve", "$argon2id$x", crate::repo::Role::Member)
+            .unwrap();
+        let pid = a.create_project("album").unwrap();
+        a.set_creator(pid, alex).unwrap();
+        a.set_member_by_id(pid, alex, Access::Owner).unwrap();
+        a.set_member_by_id(pid, eve, Access::Editor).unwrap();
+        let m = manifest(&a, &[("notes.txt", b"v1".to_vec())]);
+        a.commit(pid, "main", &m, "alex", "first").unwrap();
+        let a_key = a.identity_of(alex).unwrap().0;
+        let src = Fake::new(a, "album");
+        let mut names = Vec::new();
+        let mut make = |name: &str| {
+            let (d, mut r) = node(name);
+            r.create_user_with_role(
+                &format!("{name}-admin"),
+                "$argon2id$x",
+                crate::repo::Role::Admin,
+            )
+            .unwrap();
+            let (_, n) = r.linked_user(&a_key, alex, "alex", "alice").unwrap();
+            names.push(n);
+            (d, r)
+        };
+        let ((db, b), (dc, c)) = (make("bee"), make("cee"));
+        Three {
+            _dirs: vec![da, db, dc],
+            src,
+            alex_on: [names[0].clone(), names[1].clone()],
+            a_key,
+            eve,
+            b,
+            c,
+        }
+    }
+
+    #[test]
+    fn a_clone_takes_its_project_admins_from_the_source() {
+        let mut t = three();
+        // B is the same person's node: everyone's access comes, with the person matched by their
+        // home node and account id, so the vouched alex owns the copy.
+        set_kind(&t.src, Some(PeerKind::Same));
+        let r = pull_as(&mut t.b, &t.src, PeerKind::Same);
+        assert_eq!((r.access.set, r.access.waiting), (1, 1), "{:?}", r.access);
+        assert_eq!(access_of(&t.b, "album", &t.alex_on[0]), Access::Owner);
+        assert_eq!(
+            access_of(&t.b, "album", "bee-admin"),
+            Access::Viewer,
+            "the node admin can see it"
+        );
+        let pid = t.b.project_id("album").unwrap();
+        assert_eq!(
+            t.b.claims_via(pid, KEY).unwrap(),
+            [(t.a_key.clone(), t.eve)]
+        );
+
+        // C is someone else's node: only the owners come, and eve is not even named to it.
+        set_kind(&t.src, Some(PeerKind::Other));
+        let r = pull_as(&mut t.c, &t.src, PeerKind::Other);
+        assert_eq!((r.access.set, r.access.waiting), (1, 0), "{:?}", r.access);
+        assert_eq!(access_of(&t.c, "album", &t.alex_on[1]), Access::Owner);
+        assert_eq!(access_of(&t.c, "album", "cee-admin"), Access::Viewer);
+        let pid_c = t.c.project_id("album").unwrap();
+        assert!(t.c.claims_via(pid_c, KEY).unwrap().is_empty());
+
+        // The same person is the same account on both copies, by identity.
+        let id = |r: &Repo, n: &str| {
+            r.identity_of(r.user_by_name(n).unwrap().unwrap().id)
+                .unwrap()
+        };
+        assert_eq!(id(&t.b, &t.alex_on[0]), id(&t.c, &t.alex_on[1]));
+
+        // Eve signs in to B through her home node later: her access is waiting for her.
+        let (eve_b, _) = t.b.linked_user(&t.a_key, t.eve, "eve", "alice").unwrap();
+        assert_eq!(
+            t.b.access(pid, eve_b, crate::repo::Role::Member).unwrap(),
+            Access::Editor
+        );
+    }
+
+    #[test]
+    fn between_one_persons_nodes_access_stays_in_step_and_local_grants_are_never_touched() {
+        let mut t = three();
+        set_kind(&t.src, Some(PeerKind::Same));
+        pull_as(&mut t.b, &t.src, PeerKind::Same);
+        let pid = t.b.project_id("album").unwrap();
+        // Someone B's admin shared the copy with, and eve, who signs in on B.
+        let friend =
+            t.b.create_user_with_role("friend", "$argon2id$x", crate::repo::Role::Member)
+                .unwrap();
+        t.b.set_member_by_id(pid, friend, Access::Viewer).unwrap();
+        let (eve_b, _) = t.b.linked_user(&t.a_key, t.eve, "eve", "alice").unwrap();
+        let level = |r: &Repo, u: i64| r.access(pid, u, crate::repo::Role::Member).unwrap();
+        assert_eq!(level(&t.b, eve_b), Access::Editor);
+
+        // A lowers eve to viewer: B follows. Then A removes her: she loses it on B too.
+        {
+            let mut a = t.src.repo.lock().unwrap();
+            let apid = t.src.pid(&a);
+            a.set_member_by_id(apid, t.eve, Access::Viewer).unwrap();
+        }
+        pull_as(&mut t.b, &t.src, PeerKind::Same);
+        assert_eq!(level(&t.b, eve_b), Access::Viewer);
+        {
+            let mut a = t.src.repo.lock().unwrap();
+            let apid = t.src.pid(&a);
+            a.remove_member(apid, "eve").unwrap();
+        }
+        let r = pull_as(&mut t.b, &t.src, PeerKind::Same);
+        assert_eq!(r.access.removed, 1);
+        assert_eq!(level(&t.b, eve_b), Access::None);
+        // What B's admin granted, and B's own admin's view, stay.
+        assert_eq!(level(&t.b, friend), Access::Viewer);
+        assert_eq!(access_of(&t.b, "album", "bee-admin"), Access::Viewer);
+        assert_eq!(access_of(&t.b, "album", &t.alex_on[0]), Access::Owner);
+
+        // From someone else's node, later changes never arrive: each node's list is its own.
+        set_kind(&t.src, Some(PeerKind::Other));
+        pull_as(&mut t.c, &t.src, PeerKind::Other);
+        let pid_c = t.c.project_id("album").unwrap();
+        {
+            let mut a = t.src.repo.lock().unwrap();
+            let apid = t.src.pid(&a);
+            let zed = a
+                .create_user_with_role("zed", "$argon2id$x", crate::repo::Role::Member)
+                .unwrap();
+            a.set_member_by_id(apid, zed, Access::Owner).unwrap();
+        }
+        let r = pull_as(&mut t.c, &t.src, PeerKind::Other);
+        assert_eq!(r.access, AccessChange::default());
+        assert!(t.c.claims_via(pid_c, KEY).unwrap().is_empty());
+        assert_eq!(t.c.owners(pid_c).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_source_too_old_to_say_keeps_the_old_behaviour() {
+        let (_a, src, _head) = alice();
+        set_kind(&src, None);
+        let (_b, mut bob) = node("bob");
+        bob.create_user_with_role("boss", "$argon2id$x", crate::repo::Role::Admin)
+            .unwrap();
+        bob.create_user_with_role("second", "$argon2id$x", crate::repo::Role::Admin)
+            .unwrap();
+        let r = pull(&mut bob, &src).unwrap();
+        assert_eq!(r.access, AccessChange::default());
+        assert_eq!(access_of(&bob, "album", "boss"), Access::Owner);
+        assert_eq!(access_of(&bob, "album", "second"), Access::Owner);
     }
 }

@@ -316,7 +316,6 @@ impl Repo {
     }
 
     /// The account here for a cross-node identity, if there is one.
-    #[allow(dead_code)] // used from the next stages
     pub fn user_for_identity(&self, home_node: &str, home_user: i64) -> Result<Option<i64>> {
         if home_node == self.node.public_hex() {
             return Ok(self
@@ -336,6 +335,35 @@ impl Repo {
                 |r| r.get(0),
             )
             .optional()?)
+    }
+
+    /// What this node tells a paired node about who may use a project: `(home node, account id
+    /// there, name, access)` for each member (see [`Repo::identity_of`]). For the same person's
+    /// node that is everyone; for another person's, only the project's owners, because member
+    /// lists are private.
+    pub fn members_for_peer(
+        &self,
+        project: ProjectId,
+        kind: super::PeerKind,
+    ) -> Result<Vec<(String, i64, String, Access)>> {
+        let mut st = self.conn.prepare(
+            "SELECT m.user_id, u.name, m.role FROM project_members m JOIN users u ON u.id = m.user_id
+             WHERE m.project_id = ?1 ORDER BY u.id",
+        )?;
+        let rows: Vec<(i64, String, String)> = st
+            .query_map([project], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut out = Vec::new();
+        for (user_id, name, role) in rows {
+            let access = Access::parse_stored(&role);
+            if access == Access::None || (kind == super::PeerKind::Other && access != Access::Owner)
+            {
+                continue;
+            }
+            let (home, user) = self.identity_of(user_id)?;
+            out.push((home, user, name, access));
+        }
+        Ok(out)
     }
 
     /// Gives `user_id` access that came from `via_peer` (its public key). A grant made here is
@@ -379,7 +407,6 @@ impl Repo {
     }
 
     /// `(user id, access)` of the grants that came from `via_peer`.
-    #[allow(dead_code)] // used from the next stages
     pub fn members_via(&self, project: ProjectId, via_peer: &str) -> Result<Vec<(i64, Access)>> {
         let mut st = self.conn.prepare(
             "SELECT user_id, role FROM project_members WHERE project_id = ?1 AND via_peer = ?2
@@ -393,7 +420,6 @@ impl Repo {
 
     /// Takes away a grant that came from `via_peer`. Grants made here are left alone, and so are
     /// the project's creator and its last owner (logged, row kept). Returns whether a row went.
-    #[allow(dead_code)] // used from the next stages
     pub fn remove_member_via(
         &mut self,
         project: ProjectId,
@@ -430,7 +456,6 @@ impl Repo {
 
     /// Remembers access for a person who has no account here yet. It becomes a membership the
     /// first time they sign in through their home node ([`Repo::apply_claims_for`]).
-    #[allow(dead_code)] // used from the next stages
     pub fn add_claim(
         &mut self,
         project: ProjectId,
@@ -454,7 +479,6 @@ impl Repo {
     }
 
     /// `(home node, home user)` of the claims on a project that came from `via_peer`.
-    #[allow(dead_code)] // used from the next stages
     pub fn claims_via(&self, project: ProjectId, via_peer: &str) -> Result<Vec<(String, i64)>> {
         let mut st = self.conn.prepare(
             "SELECT home_node, home_user FROM project_member_claims
