@@ -93,6 +93,83 @@ A person with an account on node A signs in on node B without a second password.
 - The message formats are in `src/identity/signin.rs`; the HTTP is `src/server/vouch.rs`.
 2. **Watch mode.** Resolved: `stemma watch` only looks (read-only; the server's own fetch runs every five minutes) and never sends or changes anything.
 
+## People, nodes and projects (proposed, owner decisions 2026-11-23)
+
+Status: decided by the owner, not built. Nothing here changes the database, the store or the peer protocol yet.
+
+The picture it serves: one person makes music on a Mac mini (node), a laptop (client) and a Windows PC (node), and friends
+join either by syncing folders or by pairing a node of their own (a Raspberry Pi, say) that their own computers sync with.
+Every move is a snapshot pull or push, history only grows, and a person settles diverged heads.
+
+### Two kinds of pairing
+
+- **Same account.** Both nodes are run by one person. Their projects travel with their access, and one "sync" press
+  pulls, moves lines that are strictly behind forward, and pushes, for every project they hold. Nothing runs on a timer
+  and nothing is merged for them.
+- **Different account.** Today's pairing: projects are chosen one at a time, and nothing about access travels.
+
+The kind is chosen when pairing, by the node admin on each side. Same account also needs the person to sign in on the
+new node through their home node, so the home node must be reachable from it (its public address or the tailnet). A home
+node that can't be reached means no same-account pairing; different account still works.
+
+### Two kinds of admin
+
+- **Node admin**: the machine and its drive. Accounts, pairing, storage, `gc`, backups, permanent deletes. Never carried
+  to another node, never vouched for, and only usable on that node itself: elevated access needs being at the same
+  drive. From any other device these actions are refused, except ones that only reduce harm and destroy nothing:
+  signing a person out, revoking a token, turning off "sign in with this node", pausing a pairing. Today a node admin
+  can act from anywhere they are signed in, so this tightens it.
+- **Project admin**: the project's originator (who created it; `projects.owner_key`, see "Not yet wired") plus whoever
+  the originator makes a project admin. Today's `owner` access. They share the project, set its members, and decide
+  whether it may be cloned to another node and pushed into from one.
+
+### Access travels only between same-account nodes
+
+On a same-account node a person's project access matches what they have on the other, through the vouched account
+(found by the home node's key and the account's id there, as now). Between different-account nodes nothing travels: the
+receiving node's project admins share the copy.
+
+When a project is cloned to another node, its project admins come with it: on the new node they are the source's project
+admins at the moment of cloning (those with an account there, or who later sign in through their home node). After that
+each node's list is its own. Project admin never stops a node admin removing the copy on their own drive: a friend can
+always delete a clone from their own node. Removing it there never touches the source.
+
+### Letting a project travel
+
+Pairing stays a node-admin act. Which projects a paired node may read (clone) or push into becomes a project-admin act,
+replacing today's node-admin-only `peer allow` and `peer allow-push`. A node admin can switch cloning off for a pairing,
+which overrides project admins: on by default between same-account nodes, off by default between different-account ones.
+
+### Removals arrive as history, never as deletion
+
+A pull only adds (already true, `src/peer/pull.rs`). What is missing is seeing what the other node removed. A pull keeps
+everything here and reports, on the project page and in `peer pull` / `peer status`:
+
+- **a line deleted there**: the mirror stays at its last head, marked "deleted on <node>, <time>". Today it silently
+  stays stale.
+- **a project deleted or no longer shared there**: the copy stays, marked the same way.
+- **history rewritten there** (`purge`): the old versions stay here; the mirror moves to the new head and the report
+  lists the versions the other node no longer has. Today the mirror moves silently.
+
+Nothing another node does deletes anything here. Removing a copy is a local act under the local delete rules above.
+So a node that only pulls (a Pi as a backup) still has everything when another node's drive fails or someone deletes.
+
+### What the project page shows
+
+A "held on" row: every node with a copy of the project (it keeps its id across nodes), whether it is same or different
+account, how far ahead or behind it is, when it was last pulled, and any removals reported. Each has the one button
+that moves it.
+
+### Settled (2026-11-23)
+
+1. Same account needs the person to sign in through their home node, reachable by public address or tailnet.
+2. Node-admin actions are refused from every other device, except harm-reducing, non-destructive ones.
+3. A clone's project admins match its source at the moment of cloning; a node admin can still delete the clone locally.
+4. A node admin can switch cloning off per pairing: on by default for same account, off for different account.
+
+Before building: the schema (pairing kind, originator, per-pairing clone switch, removal records) and the peer protocol
+changes are file-format commitments, so they get their own reviewed plan first.
+
 ## Files-only mode (built)
 
 A computer that only syncs folders keeps **no store**. The node holds all history; the folder is the only copy of work
