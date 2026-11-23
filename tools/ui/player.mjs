@@ -61,9 +61,9 @@ export async function player(ctx) {
     const q = (sel) => document.querySelector(sel);
     const item = (n) => ({ key: 'ui-q' + n, path: n + '.mp3', title: n + '.mp3', load: async () => ({ src: '' }) });
     p.setQueue('ui-queue', [item(1), item(2), item(3)]);
-    p.loadTrack({ key: 'ui-q1', title: '1.mp3', src: '' });
+    p.loadTrack({ key: 'ui-q1', title: '1.mp3', src: '', href: '#/p/x/f/1.mp3' });
     await tick();
-    const out = { dock: !q('.dock').hidden && q('.dock-title').textContent === '1.mp3', hasDockClass: document.body.classList.contains('has-dock') };
+    const out = { link: q('.dock-link')?.getAttribute('href'), dock: !q('.dock').hidden && q('.dock-title').textContent === '1.mp3', hasDockClass: document.body.classList.contains('has-dock') };
     q('.dock-open').click(); await tick();
     out.sheet = !!q('.sheet') && q('.sheet').getAttribute('role') === 'dialog' && document.body.classList.contains('sheet-open');
     out.title = q('.sheet-title')?.textContent;
@@ -79,6 +79,7 @@ export async function player(ctx) {
     return out;
   })`);
   check(sheet.dock && sheet.hasDockClass, 'a loaded track shows in the mini player');
+  check(sheet.link === '#/p/x/f/1.mp3', `the mini player's title links to the file's page (${sheet.link})`);
   check(sheet.sheet && sheet.title === '1.mp3', 'the mini player opens the now-playing sheet');
   check(JSON.stringify(sheet.queue) === JSON.stringify(['current', '', '']), `the sheet lists the queue with the current track marked (${JSON.stringify(sheet.queue)})`);
   check(sheet.moved === 'ui-q2', `choosing a queue entry plays it (${sheet.moved})`);

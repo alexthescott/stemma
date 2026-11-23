@@ -1,5 +1,5 @@
 // The docked mini player and the full "now playing" sheet it opens. Both are views of the one
-// audio element and track that player.ts owns; a docked bar shows whenever the page is not.
+// audio element and track that player.ts owns; a docked bar shows whenever a track is loaded.
 import { h, fmtDuration } from './dom.js';
 import { visibleBars } from './wavemath.js';
 import { audio, autoNextButton, clearTrack, getQueue, getTrack, onChange, playKey, resume, stepButton } from './player.js';
@@ -8,7 +8,7 @@ import { clearPlate, paintPlate, waveformPlate } from './trackart.js';
 
 const PLAY = '▶︎'; // ︎: the text glyph, not iOS's colour emoji
 let dockRefresh = () => {};
-/** Call after the page content changes: on wide screens the dock hides itself while the page shows the same track. */
+/** Call after the page content changes. */
 export const refreshDock = () => dockRefresh();
 
 // Colours are read once per theme/highlight change, not per frame.
@@ -112,14 +112,18 @@ function createMiniPlayer() {
   const bar = h('div', { class: 'dock-bar' }, wave, fill);
   seekable(bar);
   const play = h('button', { type: 'button', class: 'button primary round', onclick: togglePlay }, PLAY);
-  const open = h('button', { type: 'button', class: 'dock-open', 'aria-label': 'Open the player' }, art, h('span', { class: 'dock-text' }, title, sub));
+  // The cover opens the queue sheet; the title is a link to the file's page (full waveform and info).
+  const open = h('button', { type: 'button', class: 'dock-open', 'aria-label': 'Open the player' }, art);
+  const link = h('a', { class: 'dock-link', title: 'Show this file in the project' }, title);
+  const info = h('div', { class: 'dock-info' }, open, h('div', { class: 'dock-text' }, link, sub));
   const el = h('div', { class: 'dock', hidden: true, role: 'region', 'aria-label': 'Now playing' },
-    open, play, stepButton(1, undefined, 'button small dock-next'), bar);
+    info, play, stepButton(1, undefined, 'button small dock-next'), bar);
   const drawWave = waveDrawer(wave, bar);
   return {
     el, bar, play, open,
     showTrack(t: Track) {
       title.textContent = trackTitle(t);
+      if (t.href) link.setAttribute('href', t.href); else link.removeAttribute('href');
       sub.textContent = byline(t);
       sub.hidden = !sub.textContent;
       setArt(art, t);
@@ -223,7 +227,6 @@ function createSheet(onOpened: () => void) {
 }
 
 export function mountDock() {
-  const phone = matchMedia('(max-width: 720px)');
   // In the document, outside #app (which pages replace): iOS only lets the lock screen scrub an
   // element that is in a page. Detached, it showed the track but with a bar you couldn't grab.
   // With no `controls` attribute it takes no space.
@@ -245,9 +248,8 @@ export function mountDock() {
   };
   const paintAll = () => {
     const track = getTrack();
-    // Phones: always live while a track is loaded. Wide screens: only when the page isn't showing it.
-    const onPage = track && [...document.querySelectorAll<HTMLElement>('.player[data-key]')].some((p) => p.dataset.key === track.key);
-    const shown = !!track && (phone.matches || !onPage);
+    // The mini player is live whenever a track is loaded, on every page and screen size.
+    const shown = !!track;
     mini.el.hidden = !shown;
     document.body.classList.toggle('has-dock', shown);
     if (!track && sheet.isOpen) sheet.close();
@@ -267,7 +269,6 @@ export function mountDock() {
 
   for (const ev of ['play', 'pause', 'ended']) audio.addEventListener(ev, paintAll);
   for (const ev of ['timeupdate', 'loadedmetadata', 'durationchange']) audio.addEventListener(ev, paintTime);
-  phone.addEventListener?.('change', paintAll);
   onChange(paintAll);
   dockRefresh = paintAll;
   paintAll();
