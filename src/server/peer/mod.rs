@@ -277,8 +277,17 @@ async fn hello(
     Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
 ) -> ApiResult<Json<Value>> {
     let id = peer.id;
+    // The node admin's cloning switch overrides what project admins granted: nothing is listed.
+    let cloning = peer.cloning_allowed();
     let (projects, push) = state
-        .with_read(move |r| Ok((r.peer_projects(id)?, r.peer_push_projects(id)?)))
+        .with_read(move |r| {
+            let read = if cloning {
+                r.peer_projects(id)?
+            } else {
+                Vec::new()
+            };
+            Ok((read, r.peer_push_projects(id)?))
+        })
         .await?;
     let listing = |v: Vec<(String, String)>| {
         v.into_iter()
@@ -353,6 +362,9 @@ async fn addresses(
 /// The project, if this peer may read it. A project that exists but isn't shared looks exactly
 /// like one that doesn't exist.
 async fn granted(state: &AppState, peer: &Peer, uid: String) -> ApiResult<ProjectId> {
+    if !peer.cloning_allowed() {
+        return Err(ApiError::not_found("no such project"));
+    }
     let id = peer.id;
     state
         .with_read(move |r| r.peer_project(id, &uid))

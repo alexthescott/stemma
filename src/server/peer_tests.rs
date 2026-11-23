@@ -207,10 +207,29 @@ async fn a_paired_node_sees_only_what_it_was_granted() {
         "nothing is shared by default"
     );
 
-    Repo::open(&w.env.dd)
-        .unwrap()
-        .allow_peer("bob", "album")
-        .unwrap();
+    {
+        let mut repo = Repo::open(&w.env.dd).unwrap();
+        repo.allow_peer("bob", "album").unwrap();
+        // Between two people's nodes cloning starts off, which hides what was granted.
+        let r = call(&w.env, &bob, "GET", "/api/peer/hello", None).await;
+        assert_eq!(r.json()["projects"], json!([]));
+        assert_eq!(
+            call(
+                &w.env,
+                &bob,
+                "GET",
+                &format!(
+                    "/api/peer/projects/{}/refs",
+                    repo.project_uid("album").unwrap()
+                ),
+                None
+            )
+            .await
+            .status,
+            StatusCode::NOT_FOUND
+        );
+        repo.set_peer_cloning("bob", Some(true)).unwrap();
+    }
     let r = call(&w.env, &bob, "GET", "/api/peer/hello", None).await;
     let names: Vec<_> = r.json()["projects"]
         .as_array()
@@ -394,6 +413,7 @@ async fn shared() -> Shared {
     let w = World { env, code };
     let bob = paired(&w).await;
     let mut repo = Repo::open(&w.env.dd).unwrap();
+    repo.set_peer_cloning("bob", Some(true)).unwrap();
     repo.allow_peer("bob", "album").unwrap();
     let info = |name: &str| {
         let pid = repo.project_id(name).unwrap();
@@ -1229,4 +1249,201 @@ async fn a_paired_node_signs_out_only_the_people_it_vouched_for() {
     .await;
     assert!(r.status.is_client_error());
     assert!(repo.session_user("s-theirs").unwrap().is_some());
+}
+
+// ---- project admins choose which nodes may clone and push ----
+
+#[tokio::test]
+async fn only_a_project_admin_chooses_which_nodes_may_clone_and_push() {
+    let w = super::access_tests::world().await;
+    {
+        let mut r = Repo::open(&w.e.dd).unwrap();
+        r.add_peer("bob", &"ab".repeat(32), None).unwrap();
+        r.add_peer("carol", &"cd".repeat(32), None).unwrap();
+        // One person's own node: cloning is on by default.
+        r.set_peer_kind("carol", crate::repo::PeerKind::Same)
+            .unwrap();
+    }
+    let uri = "/api/projects/shared/nodes/carol";
+    // An editor and a viewer can look but not change.
+    for who in [&w.eddie, &w.vera] {
+        let r = post(&w.e.app, uri, &who.0, &who.1, json!({"read": true})).await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.json());
+    }
+    let r = post(
+        &w.e.app,
+        uri,
+        &w.olga.0,
+        &w.olga.1,
+        json!({"read": true, "push": true}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+    let r = post(&w.e.app, uri, &w.olga.0, &w.olga.1, json!({})).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+
+    // The owner sees every pairing; a viewer only those that have to do with the project.
+    let node = |j: &Value, n: &str| {
+        j["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["name"] == n)
+            .cloned()
+    };
+    let owner_view = get(&w.e.app, "/api/projects/shared/nodes", &w.olga.0)
+        .await
+        .json();
+    assert_eq!(owner_view["you"], "owner");
+    let carol = node(&owner_view, "carol").unwrap();
+    assert_eq!(
+        (
+            carol["may_read"].clone(),
+            carol["may_push"].clone(),
+            carol["kind"].clone()
+        ),
+        (json!(true), json!(true), json!("same"))
+    );
+    assert!(node(&owner_view, "bob").is_some());
+    let viewer_view = get(&w.e.app, "/api/projects/shared/nodes", &w.vera.0)
+        .await
+        .json();
+    assert!(node(&viewer_view, "carol").is_some());
+    assert!(
+        node(&viewer_view, "bob").is_none(),
+        "an unrelated pairing is not shown"
+    );
+    // Someone with no access learns nothing.
+    assert_eq!(
+        get(&w.e.app, "/api/projects/shared/nodes", &w.sam.0)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+
+    // Between two people's nodes cloning is off, so reading is refused with a plain message;
+    // pushing is separate, and taking things away always works.
+    let r = post(
+        &w.e.app,
+        "/api/projects/shared/nodes/bob",
+        &w.olga.0,
+        &w.olga.1,
+        json!({"read": true}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(
+        r.json()["error"]
+            .as_str()
+            .unwrap()
+            .contains("cloning is off"),
+        "{:?}",
+        r.json()
+    );
+    let r = post(
+        &w.e.app,
+        "/api/projects/shared/nodes/bob",
+        &w.olga.0,
+        &w.olga.1,
+        json!({"push": true}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let r = post(
+        &w.e.app,
+        "/api/projects/shared/nodes/bob",
+        &w.olga.0,
+        &w.olga.1,
+        json!({"read": false, "push": false}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let r = post(
+        &w.e.app,
+        "/api/projects/shared/nodes/nobody",
+        &w.olga.0,
+        &w.olga.1,
+        json!({"push": true}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn turning_cloning_off_keeps_the_grants_but_hides_the_project_from_that_node() {
+    let w = world();
+    let bob = paired(&w).await;
+    let uid = {
+        let mut r = Repo::open(&w.env.dd).unwrap();
+        r.set_peer_cloning("bob", Some(true)).unwrap();
+        r.allow_peer("bob", "album").unwrap();
+        r.project_uid("album").unwrap()
+    };
+    let listed = |r: &Reply| r.json()["projects"].as_array().unwrap().len();
+    let r = call(&w.env, &bob, "GET", "/api/peer/hello", None).await;
+    assert_eq!(listed(&r), 1);
+    assert_eq!(
+        call(
+            &w.env,
+            &bob,
+            "GET",
+            &format!("/api/peer/projects/{uid}/refs"),
+            None
+        )
+        .await
+        .status,
+        StatusCode::OK
+    );
+
+    Repo::open(&w.env.dd)
+        .unwrap()
+        .set_peer_cloning("bob", Some(false))
+        .unwrap();
+    let r = call(&w.env, &bob, "GET", "/api/peer/hello", None).await;
+    assert_eq!(listed(&r), 0, "no longer listed");
+    assert_eq!(
+        call(
+            &w.env,
+            &bob,
+            "GET",
+            &format!("/api/peer/projects/{uid}/refs"),
+            None
+        )
+        .await
+        .status,
+        StatusCode::NOT_FOUND
+    );
+    // The grant itself was not revoked: back on, it is there again.
+    assert_eq!(
+        Repo::open(&w.env.dd)
+            .unwrap()
+            .peer_projects(
+                Repo::open(&w.env.dd)
+                    .unwrap()
+                    .peer_by_name("bob")
+                    .unwrap()
+                    .id
+            )
+            .unwrap()
+            .len(),
+        1
+    );
+    Repo::open(&w.env.dd)
+        .unwrap()
+        .set_peer_cloning("bob", None)
+        .unwrap();
+    assert_eq!(
+        listed(&call(&w.env, &bob, "GET", "/api/peer/hello", None).await),
+        0,
+        "a new pairing between two people is off"
+    );
+    Repo::open(&w.env.dd)
+        .unwrap()
+        .set_peer_kind("bob", crate::repo::PeerKind::Same)
+        .unwrap();
+    assert_eq!(
+        listed(&call(&w.env, &bob, "GET", "/api/peer/hello", None).await),
+        1,
+        "and on between one person's nodes"
+    );
 }
