@@ -54,6 +54,7 @@ stage "clippy"         cargo clippy --all-targets -- -D warnings
 stage "tests"          cargo test --all-targets
 stage "typescript"     ts_build
 stage "js syntax"      js_syntax
+stage "web unit"       node tools/web_unit.mjs
 if [[ "$mode" == "--full" || "$mode" == "--slow" ]]; then
   stage "build (debug)" cargo build
   stage "ui e2e"        node tools/ui_check.mjs

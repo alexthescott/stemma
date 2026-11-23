@@ -3,13 +3,16 @@ import { h, clear, logoMark, windowBox, ditherBand, fmtDate, nameHash, whenClose
 import { get, post, login, urls, ApiError } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
 import { openUploadDialog, setUploadContext, collectPicked } from './upload.js';
-import { localFollows, followLine } from './localfolders.js';
+import { localLook, followsFrom, followLine } from './localfolders.js';
+import { summarize } from './syncsummary.js';
+import { knownNames, rememberName } from './knownnames.js';
 import { passkeysSupported, loginWithPasskey, PasskeyCancelled } from './webauthn.js';
 import { homeButtons } from './vouch.js';
 import type { ArchivedProject, Project, SignedIn } from './model.js';
 import type { UploadItem } from './upload.js';
 
-export function loginView(root: HTMLElement, onLoggedIn: (session: SignedIn) => void) {
+export function loginView(root: HTMLElement, signedIn: (session: SignedIn) => void) {
+  const onLoggedIn = (r: SignedIn) => { rememberName(r.user); signedIn(r); };
   const error = h('p', { class: 'error', role: 'alert' });
   const name = h('input', { type: 'text', name: 'name', autocomplete: 'username', required: true, autofocus: true });
   const password = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
@@ -39,6 +42,8 @@ export function loginView(root: HTMLElement, onLoggedIn: (session: SignedIn) => 
     windowBox('log in', [
       h('h1', null, logoMark('logo-lg'), 'stemma'),
       h('p', { class: 'tagline' }, 'every version of your work, kept. fork any of them and carry on.'),
+      knownNames().length > 0 && h('p', { class: 'known-names muted' }, 'switch to ',
+        knownNames().map((n) => h('button', { type: 'button', class: 'button small', onclick: () => { name.value = n; password.focus(); } }, n))),
       h('form', { class: 'stack', onsubmit: async (e) => {
         e.preventDefault();
         error.textContent = '';
@@ -61,7 +66,7 @@ export function loginView(root: HTMLElement, onLoggedIn: (session: SignedIn) => 
     h('p', { class: 'login-foot muted' }, 'self-hosted \u00b7 your files stay on your own machine \u00b7 no telemetry, ever')));
 }
 
-function card(p: Project, follows: Awaited<ReturnType<typeof localFollows>>) {
+function card(p: Project, follows: ReturnType<typeof followsFrom>) {
   const main = p.lines.find((l) => l.name === 'main');
   const lines = `${p.lines.length} line${p.lines.length === 1 ? '' : 's'}`;
   // A 1-bit dithered plate, picked by name so each project keeps its own.
@@ -95,7 +100,13 @@ function ownerLine(p: Project) {
 }
 
 export async function projectsView(root: HTMLElement) {
-  const [{ projects }, follows] = await Promise.all([get<{ projects: Project[] }>('/api/projects'), localFollows()]);
+  const [{ projects }, look] = await Promise.all([get<{ projects: Project[] }>('/api/projects'), localLook()]);
+  const follows = followsFrom(look);
+  const sum = summarize(look?.folders || [], look?.checked_at);
+  const summary = sum.total ? h('p', { class: `muted ls-summary${sum.attention ? ' attention' : ''}`, role: 'status' },
+    h('a', { href: '#/folders' }, sum.text)) : null;
+  // The first visit after the node starts has no look yet; one is under way, so ask again shortly.
+  if (look && !look.checked_at) waitForLook(root);
   clear(root);
   const onDone = (_line: string, project: string) => { location.hash = hashFor(project); };
   // Dropping a folder anywhere on this page starts a project from it.
@@ -132,9 +143,20 @@ export async function projectsView(root: HTMLElement) {
     h('div', { class: 'page-head' }, h('h1', null, 'projects'),
       projects.length > 0 && h('div', { class: 'row center' },
         h('span', { class: 'muted proj-count' }, `${projects.length} project${projects.length === 1 ? '' : 's'}`), addBtn)),
+    summary,
     hero,
     projects.length ? list : null,
     archived.length ? archivedSection(archived, () => projectsView(root)) : null], 'library-win'));
+}
+
+/** Waits (a few tries, never forever) for the first look at this computer's folders, then draws the list again. */
+function waitForLook(root: HTMLElement) {
+  let tries = 0;
+  const timer = window.setInterval(async () => {
+    if (!root.isConnected || !root.querySelector('.library-win') || ++tries > 8) { clearInterval(timer); return; }
+    const look = await localLook();
+    if (look?.checked_at) { clearInterval(timer); await projectsView(root); }
+  }, 1000);
 }
 
 // Archived projects: hidden from the list, history and files kept. Restore, or delete for good.

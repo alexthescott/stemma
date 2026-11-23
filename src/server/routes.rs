@@ -177,6 +177,7 @@ pub fn router(state: AppState) -> Router {
             "/api/webauthn/register/finish",
             post(webauthn::register_finish),
         )
+        .route("/api/webauthn/confirm/leave", post(webauthn::confirm_leave))
         .route("/api/webauthn/confirm/start", post(webauthn::confirm_start))
         .route(
             "/api/webauthn/confirm/finish",

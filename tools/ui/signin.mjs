@@ -42,7 +42,20 @@ export async function signin(ctx) {
   await page.eval("document.querySelector('.logout-btn').click()");
   await page.waitFor("document.querySelector('input[name=name]')", 'sign-in page');
   await page.eval(`(() => { document.querySelector('input[name=name]').value = 'admin'; document.querySelector('input[name=password]').value = ${JSON.stringify(PASSWORD)}; document.querySelector('form').requestSubmit(); })()`);
-  await page.waitFor("document.querySelector('.topbar')", 'the mini’s admin again');
+  // The admin has a passkey, so the password alone no longer opens a session.
+  await page.waitFor("/signs in with a passkey/.test(document.body.innerText)", 'the refusal of a password for an admin with a passkey');
+  check(!(await page.eval("!!document.querySelector('.topbar')")), 'an admin with a passkey is not let in by the password alone');
+  await page.waitFor("document.querySelector('.passkey-row button') && !document.querySelector('.passkey-row').hidden", 'the passkey button');
+  // The stand-in authenticator made the passkey non-discoverable; a phone or laptop makes it
+  // discoverable, which is what signing in without typing a name needs. Swap in that kind.
+  // (Read now, not earlier: its use counter has moved since, and the node refuses one that went back.)
+  const now = await page.send('WebAuthn.getCredentials', { authenticatorId: ctx.authenticatorId });
+  for (const c of now.credentials) {
+    await page.send('WebAuthn.removeCredential', { authenticatorId: ctx.authenticatorId, credentialId: c.credentialId });
+    await page.send('WebAuthn.addCredential', { authenticatorId: ctx.authenticatorId, credential: { ...c, isResidentCredential: true } });
+  }
+  await page.eval("document.querySelector('.passkey-row button').click()");
+  await page.waitFor("document.querySelector('.topbar')", 'the mini’s admin again, with the passkey');
   await page.go('#/users');
   await page.waitFor("document.querySelector('.user-list')", 'accounts');
   check(/admin@laptop[\s\S]*via laptop/.test(await page.text('.user-list')), 'the account list says the account signs in via the laptop');

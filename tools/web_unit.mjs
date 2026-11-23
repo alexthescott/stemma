@@ -1,0 +1,30 @@
+// Unit checks for the pure parts of the web UI (run after `npm run build`). No browser, no server.
+import assert from 'node:assert/strict';
+import { summarize } from '../src/web/assets/syncsummary.js';
+
+const f = (state) => ({ dir: '/m/' + state, state, project: 'p', line: 'main', mine: 0, behind: 0 });
+const now = 10_000;
+
+assert.equal(summarize([], now, now).text, '', 'no folders, nothing said');
+assert.match(summarize([f('synced')], null, now).text, /looking/, 'before the first look it says so');
+const ok = summarize([f('synced'), f('synced')], now - 30, now);
+assert.equal(ok.attention, 0);
+assert.match(ok.text, /^2 folders on this computer, all matching their projects · checked just now$/);
+const mixed = summarize([f('synced'), f('pending'), f('behind'), f('diverged'), f('offline')], now - 300, now);
+assert.equal(mixed.attention, 4);
+assert.match(mixed.text, /1 changed here, 1 behind the node, 1 diverged, 1 to look at · checked 5 min ago/);
+assert.match(summarize([f('behind')], now, now).text, /^1 folder on this computer: 1 behind the node/);
+console.log('web unit checks ok');
+
+// Remembered names: a tiny fake localStorage is enough.
+const store = new Map();
+globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+const { knownNames, rememberName } = await import('../src/web/assets/knownnames.js');
+assert.deepEqual(knownNames(), []);
+rememberName('alex'); rememberName('guest'); rememberName('alex');
+assert.deepEqual(knownNames(), ['alex', 'guest'], 'most recent first, no repeats');
+for (const n of ['a', 'b', 'c', 'd']) rememberName(n);
+assert.equal(knownNames().length, 4, 'at most four');
+store.set('stemma-known-names', '{not json');
+assert.deepEqual(knownNames(), [], 'a damaged entry is ignored');
+console.log('known names ok');

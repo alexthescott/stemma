@@ -217,6 +217,15 @@ impl Repo {
 
     pub fn set_role(&mut self, name: &str, role: Role) -> Result<()> {
         let user = self.require_user(name)?;
+        // Admin is a power over this computer, and it is never lent: an account another node
+        // vouches for is only as safe as that node, so it stays a member however it is asked.
+        if role == Role::Admin && self.home_of(user.id)?.is_some() {
+            return Err(RepoError::Invalid(
+                "an account another node vouches for can't be an admin here; make a separate \
+                 account on this node for that"
+                    .into(),
+            ));
+        }
         if user.role == Role::Admin
             && role != Role::Admin
             && self.admin_count_excluding(user.id)? == 0

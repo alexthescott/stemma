@@ -12,6 +12,8 @@ export async function account(ctx) {
   check(before.status === 403 && before.body.needs === 'passkey', 'a change to this computer is refused until the admin confirms with a passkey');
   await page.eval(`${mod('webauthn.js')}.then((m) => m.registerPasskey('ui check', ${JSON.stringify(PASSWORD)}))`);
   const keys = await page.send('WebAuthn.getCredentials', { authenticatorId });
+  ctx.authenticatorId = authenticatorId;
+  ctx.passkeys = keys.credentials;
   check(keys.credentials.length === 1, 'a passkey for this computer is made at http://localhost');
   // The page's own request helper asks for the passkey and sends the change again by itself.
   await page.eval(`${mod('api.js')}.then((m) => m.post('/api/storage/limit', { limit_bytes: 500e9 }))`);

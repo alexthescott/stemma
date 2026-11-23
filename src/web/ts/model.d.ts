@@ -30,7 +30,8 @@ export interface ReachState {
 /** `POST /api/update-check`. */
 export interface UpdateCheck { current: string; latest: string; newer: boolean; page: string }
 export interface ServerStatus { version: string; ffmpeg: boolean; ffprobe: boolean }
-export interface SignedIn { user: string; role: Role; csrf?: string; id?: number | string | null }
+/** `admin_mode_secs`: how long this browser may still change the machine without another passkey check. */
+export interface SignedIn { user: string; role: Role; csrf?: string; id?: number | string | null; admin_mode_secs?: number }
 /** A paired node that may sign people in here (`GET /api/signin/homes`). */
 export interface SigninHome { name: string; node: string }
 

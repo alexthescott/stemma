@@ -1,0 +1,86 @@
+# Threat model: who can reach what
+
+What Stemma protects, from whom, and what it does not. Read with `docs/hosting.md` (how a node is
+reached) and `docs/sync-model.md` (accounts, signing in with another node).
+
+## Where the secrets are
+
+| Secret | Where | Protected by |
+|---|---|---|
+| Every file and version | `<data_dir>/objects` (the USB drive on the live node) | nothing but the disk itself |
+| Accounts, password hashes, passkey public keys, session hashes | `<data_dir>/stemma.db` | argon2id hashes; owner-only file |
+| **Node key** (signs versions, proves this node to its peers) | `<data_dir>/node.key` | owner-only mode / ACL, which only the OS that mounted the drive honours |
+| This computer's sign-ins to nodes (tokens) | the client config directory | owner-only file; **not** on the USB |
+| Browser session | cookie; only its hash is stored | HttpOnly, SameSite=Lax, CSRF token |
+
+## Three kinds of person
+
+1. **Someone on the network** (LAN, tailnet, the internet through a tunnel). Stopped by sign-in,
+   the rate limiter, the exposure guard and, for changes to the machine, the rule that they only
+   work from a browser on that computer. See `docs/hosting.md`.
+2. **Someone at the machine, as another user or process.** `127.0.0.1` is open to every local
+   process. Admin changes to the machine need a passkey made for `localhost`, so a process that
+   only reaches the port cannot make them; reading what a signed-in session can read is a
+   different matter and is not stopped here.
+3. **Someone holding the drive** (taken, borrowed, or booted from another OS). File modes and
+   ACLs do not travel with a drive: any other OS reads everything on it. **Stemma does not hide
+   data from this person.** Only disk encryption does (APFS encrypted volume or FileVault on
+   macOS, BitLocker on Windows, LUKS on Linux). Run the store on an encrypted volume.
+
+   What they can do with an unencrypted drive that Stemma could make harder:
+   - read every file (not preventable without encryption);
+   - add themselves as an admin by editing `stemma.db` (not preventable on the same disk);
+   - **copy `node.key` and speak as this node to its peers**. This is the one worth fixing: the
+     key does not need to live on the data drive. See the to-dos below.
+
+## Admin
+
+- **Admin is never lent.** An account another node vouches for is a member and cannot be made an
+  admin here (`Repo::set_role`). If you want to administer a node from another, make a separate
+  account on that node.
+- **An admin with a passkey signs in with it.** A password is refused for that account (after the
+  right password, so it names no one). If the passkey is lost, `stemma user passwd` on the
+  computer with the data folder is the way back in.
+- **An admin session lasts twelve hours**, anyone else's thirty days.
+- **Changing the machine needs a fresh passkey.** Storage, nodes, accounts and linked folders need an
+  admin at a browser on this computer who confirmed with a `localhost` passkey in the last ten
+  minutes (`session::require_machine_admin`). The page shows this as *admin mode* and lets you leave it.
+
+## To do, by operating system
+
+Done on every OS: the rules above, and owner-only files for the client's secrets
+(`platform::restrict_to_owner` on Windows, mode 600/700 elsewhere).
+
+### Windows (worked on first)
+- [x] Node key and sign-in tokens get an owner-only ACL (`platform::win`).
+- [ ] Say in `docs/hosting.md` how to put the store on a BitLocker volume (a USB drive uses
+      BitLocker To Go) and how a locked drive looks to `stemma serve` (it must refuse to start, not
+      create an empty store; check this).
+- [ ] Keep the node key in DPAPI (`CryptProtectData`) or the Credential Manager instead of
+      `<data_dir>/node.key`. Needs the owner's go-ahead: it changes where the key lives.
+- [ ] The local web UI on `127.0.0.1` is open to every process on the computer; test a second Windows
+      user and a service account against it.
+- [ ] Store the client's sign-in tokens in the Credential Manager rather than a file.
+
+### macOS
+- [ ] Put the live store's APFS volume on an encrypted volume (Disk Utility, "APFS (Encrypted)") and
+      write the steps in `docs/hosting.md`.
+- [ ] Keep the node key in the login Keychain, or a Secure Enclave key for the passkey side.
+- [ ] Client sign-in tokens in the Keychain rather than a file.
+- [ ] Check the `launchd` agents run as the owner and that logs in `~/Library/Logs` hold no secrets
+      (`the_log_names_refusals_by_route_and_never_holds_secrets` covers the server).
+
+### Linux
+- [ ] Document LUKS for the store and `systemd` unit hardening (`ProtectHome`, `PrivateTmp`,
+      `NoNewPrivileges`).
+- [ ] Node key and tokens through the Secret Service (libsecret) where there is one, a 0600 file where
+      there is not.
+- [ ] Say which of these a headless server without a desktop session can use.
+
+## Decisions waiting for the owner
+
+1. **Move `node.key` off the data drive** (to the OS credential store, or to the boot volume's
+   config directory). It changes where an on-disk secret lives, so it is yours to decide. Cost: a node
+   restored on a new computer needs its key brought along, or becomes a new node to its peers.
+2. **True multi-account browsers** (several sign-ins at once, a switcher like a mail app's). Today a
+   browser holds one session; switching is sign out and in, and the sign-in page remembers names.

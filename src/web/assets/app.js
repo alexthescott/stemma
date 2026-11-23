@@ -143,6 +143,44 @@ function buildClientTopbar() {
     };
     return bar;
 }
+/** Admin power is a mode you enter with a passkey at this computer and leave again, not something
+ * a signed-in browser simply has. Shows whether it is on and for how long. */
+function adminModeButton() {
+    let left = 0;
+    const btn = h('button', { type: 'button', class: 'button small admin-mode-btn' });
+    const paint = (note = '') => {
+        const on = left > 0;
+        btn.textContent = on ? `admin mode · ${Math.max(1, Math.ceil(left / 60))}m` : 'admin mode: off';
+        btn.title = note || (on ? 'You can change this computer’s settings. Click to leave admin mode.' : 'Confirm with your passkey, at this computer, to change its settings.');
+        btn.setAttribute('aria-pressed', String(on));
+    };
+    const refresh = async () => {
+        try {
+            left = (await get('/api/me')).admin_mode_secs || 0;
+        }
+        catch { /* keeps what it knew */ }
+        paint();
+    };
+    btn.onclick = async () => {
+        try {
+            if (left > 0)
+                await post('/api/webauthn/confirm/leave');
+            else
+                await confirmHere();
+        }
+        catch (err) {
+            await refresh();
+            paint(err instanceof Error ? err.message : String(err));
+            return;
+        }
+        await refresh();
+    };
+    paint();
+    void refresh();
+    window.setInterval(() => { if (!document.hidden)
+        void refresh(); }, 30_000);
+    return btn;
+}
 function buildTopbar() {
     if (clientMode)
         return buildClientTopbar();
@@ -161,7 +199,7 @@ function buildTopbar() {
             themeBtn.setAttribute('aria-label', themeLabel());
             themeBtn.title = themeLabel();
         } }, '◐');
-    const bar = h('header', { class: 'topbar' }, h('a', { href: '#/', class: 'brand' }, logoMark(), 'stemma'), h('nav', { 'aria-label': 'Main' }, links.projects, links.sync, links.users, links.settings), h('span', { class: 'spacer' }), h('a', { href: '#/settings', class: 'toplink user-link', title: 'Your account and settings' }, avatar(user, 22), h('span', { class: 'user-name' }, user)), themeBtn, h('button', { class: 'button small logout-btn', onclick: async () => {
+    const bar = h('header', { class: 'topbar' }, h('a', { href: '#/', class: 'brand' }, logoMark(), 'stemma'), h('nav', { 'aria-label': 'Main' }, links.projects, links.sync, links.users, links.settings), h('span', { class: 'spacer' }), role === 'admin' && adminModeButton(), h('a', { href: '#/settings', class: 'toplink user-link', title: 'Your account and settings' }, avatar(user, 22), h('span', { class: 'user-name' }, user)), themeBtn, h('button', { class: 'button small logout-btn', onclick: async () => {
             try {
                 await post('/api/logout');
             }
@@ -357,7 +395,7 @@ void startOfflineSupport();
 installGlobalDrop();
 setUnauthorizedHandler(() => { signOut(); location.hash = '#/login'; });
 // Changes to this computer's settings need a passkey made here (only `localhost` can use one).
-setPasskeyConfirmer(async () => {
+async function confirmHere() {
     if (location.hostname !== 'localhost') {
         const here = `${location.protocol}//localhost${location.port ? `:${location.port}` : ''}`;
         throw new ApiError(403, `open ${here} on this computer to change its settings`);
@@ -370,7 +408,8 @@ setPasskeyConfirmer(async () => {
             throw new ApiError(403, 'this change needs your passkey for this computer');
         throw err;
     }
-});
+}
+setPasskeyConfirmer(confirmHere);
 mountDock();
 refreshPrefsOnReturn();
 window.addEventListener('hashchange', render);

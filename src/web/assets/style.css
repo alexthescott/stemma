@@ -1134,3 +1134,12 @@ dialog.merge-flow { width: min(960px, 96vw); }
   .copy-note { max-width: none; }
 }
 }
+
+/* The one line over the project list: do this computer's folders match their projects? */
+.ls-summary { margin: .25rem 0 .75rem; }
+.ls-summary a { color: inherit; text-decoration: none; }
+.ls-summary a:hover { color: var(--sig-text); text-decoration: underline; }
+.ls-summary.attention a { color: var(--ink); font-weight: 600; }
+/* Admin mode: a switch in the top bar, not a thing a signed-in browser simply has. */
+.admin-mode-btn[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.known-names { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: 0 0 .75rem; }

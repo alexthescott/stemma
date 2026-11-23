@@ -143,6 +143,8 @@ async fn changing_this_computer_needs_a_passkey_but_reading_does_not() {
 async fn a_localhost_passkey_unlocks_changes_for_that_session_only() {
     let e = env();
     let (cookie, csrf) = login(&e.app).await;
+    // Signed in before the passkey exists: once it does, an admin's password no longer opens a session.
+    let (other, other_csrf) = login(&e.app).await;
     let mut auth = SoftPasskey::new(true);
     let r = register(&e.app, &cookie, &csrf, &mut auth, "this mac").await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
@@ -155,7 +157,6 @@ async fn a_localhost_passkey_unlocks_changes_for_that_session_only() {
     );
 
     // Another session of the same admin has not confirmed.
-    let (other, other_csrf) = login(&e.app).await;
     assert_eq!(
         change_limit(&e, &other, &other_csrf, vec![]).await.0,
         StatusCode::FORBIDDEN
@@ -688,4 +689,46 @@ async fn choosing_reach_needs_a_passkey_and_a_real_address() {
         let r = post(&e.app, "/api/reach", &cookie, &csrf, body.clone()).await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{body}");
     }
+}
+
+#[tokio::test]
+async fn admin_mode_is_visible_and_can_be_left() {
+    let e = env();
+    let (cookie, csrf) = login(&e.app).await;
+    let left = |c: String| {
+        let app = e.app.clone();
+        async move { get(&app, "/api/me", &c).await.json()["admin_mode_secs"].as_u64() }
+    };
+    assert_eq!(
+        left(cookie.clone()).await,
+        Some(0),
+        "not in it after signing in"
+    );
+
+    e.state.mark_confirmed(&csrf);
+    let secs = left(cookie.clone()).await.unwrap();
+    assert!(
+        secs > 0 && secs <= crate::server::state::CONFIRMATION_TTL.as_secs(),
+        "{secs}"
+    );
+    assert_eq!(
+        change_limit(&e, &cookie, &csrf, vec![]).await.0,
+        StatusCode::OK
+    );
+
+    let r = post(
+        &e.app,
+        "/api/webauthn/confirm/leave",
+        &cookie,
+        &csrf,
+        json!({}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(left(cookie.clone()).await, Some(0));
+    assert_eq!(
+        change_limit(&e, &cookie, &csrf, vec![]).await.0,
+        StatusCode::FORBIDDEN,
+        "leaving ends the right to change the machine"
+    );
 }

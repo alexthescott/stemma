@@ -85,6 +85,26 @@ pub(super) async fn login(
         ));
     }
     let user_id = check_credentials(&state, &ip, &body.name, body.password).await?;
+    // An admin who has a passkey signs in with it: a password is one more thing that can be
+    // read off a disk or guessed. (Told only after the right password, so it names no one.)
+    let passkey_only = state
+        .with_read(move |r| {
+            let admin = r
+                .user_by_id(user_id)?
+                .is_some_and(|u| u.role == Role::Admin);
+            Ok(admin && !r.credentials_for_user(user_id)?.is_empty())
+        })
+        .await?;
+    if passkey_only {
+        log_warn!(
+            "auth",
+            "an admin tried to sign in with a password but has a passkey"
+        );
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "this admin account signs in with a passkey",
+        ));
+    }
     issue_session(&state, user_id, &body.name, &headers).await
 }
 
@@ -119,10 +139,11 @@ pub(crate) async fn issue_session_for(
     let who = name.to_owned();
     let role = state
         .with_repo(move |r| {
-            let expires = r.now() + ttl_secs;
+            let role = r.user_by_name(&who)?.map_or(Role::Member, |u| u.role);
+            let expires = r.now() + session::ttl_for(role, ttl_secs);
             r.purge_expired_sessions()?;
             r.create_session(user_id, &hash, expires)?;
-            Ok(r.user_by_name(&who)?.map_or(Role::Member, |u| u.role))
+            Ok(role)
         })
         .await?;
 
@@ -150,8 +171,16 @@ pub(super) async fn logout(
         .into_response())
 }
 
-pub(super) async fn me(Extension(s): Extension<Session>) -> Json<serde_json::Value> {
-    Json(json!({ "id": s.user_id, "user": s.name, "csrf": s.csrf, "role": s.role.as_str() }))
+pub(super) async fn me(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+) -> Json<serde_json::Value> {
+    // `admin_mode_secs`: how long this browser may still change the machine without another
+    // passkey check (0 for anyone not in it).
+    Json(json!({
+        "id": s.user_id, "user": s.name, "csrf": s.csrf, "role": s.role.as_str(),
+        "admin_mode_secs": state.confirmed_secs_left(&s.csrf),
+    }))
 }
 
 pub(super) async fn status(State(state): State<AppState>) -> Json<serde_json::Value> {

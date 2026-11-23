@@ -44,9 +44,10 @@ use local_files::*;
 use reconciling::*;
 use view::*;
 
-/// How often the overview is refreshed on its own. Reading only: it asks the node where its
+/// How often the overview is refreshed on its own: a fetch, cheap enough to be left running (file
+/// hashes are cached by size and time, so a quiet folder costs one request). Reading only: it asks the node where its
 /// lines are and never changes a file.
-pub const CHECK_EVERY: Duration = Duration::from_secs(60 * 60);
+pub const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
 
 /// How old a look may be when the sync page asks for it and still be shown as it is. Opening the
 /// page or coming back to it after this long looks at the folders again, so a file added a minute
@@ -653,4 +654,21 @@ fn jobs_project(st: &LocalState, id: u64) -> String {
         .get(&id)
         .map(|j| j.project.clone())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod fetch_cadence_tests {
+    use super::*;
+
+    /// The background look is a read-only fetch, so it runs every few minutes and the project
+    /// list is never an hour out of date. It must stay far apart from the page-visit window, or a
+    /// busy page would turn it into a loop of looks.
+    #[test]
+    fn the_background_fetch_is_frequent_but_not_a_loop() {
+        assert!(
+            CHECK_EVERY <= Duration::from_secs(10 * 60),
+            "{CHECK_EVERY:?}"
+        );
+        assert!(CHECK_EVERY >= PAGE_LOOK_REUSE * 2, "{CHECK_EVERY:?}");
+    }
 }

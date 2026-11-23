@@ -214,6 +214,24 @@ pub fn restart_all(home: &Path) -> Res<Vec<Kind>> {
     Ok(done)
 }
 
+/// Stops the server and the watcher for the tray's "Quit": `launchctl bootout` unloads them
+/// (KeepAlive would start a merely stopped one again). Their files stay, so they come back at the
+/// next login. Agents that are not installed are skipped; returns the kinds stopped.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // the macOS tray's "Quit"
+pub fn stop_all(home: &Path) -> Res<Vec<Kind>> {
+    let domain = format!("gui/{}", uid()?);
+    let mut done = Vec::new();
+    for kind in super::QUIT_STOPS {
+        if !plist_path(home, kind).is_file() {
+            continue;
+        }
+        // "Not loaded" (already stopped) is fine: the point is that it is not running afterwards.
+        let _ = launchctl(&["bootout", &format!("{domain}/{}", kind.label())]);
+        done.push(kind);
+    }
+    Ok(done)
+}
+
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn restart_order() -> [Kind; 3] {
     [Kind::Serve, Kind::Watch, Kind::Tray]

@@ -81,7 +81,7 @@ Layers run in that order, lowest first (`tests/it/layers.rs`).
 
 ## 13a. Status tray (owner-approved)
 
-A small menu-bar app (macOS first; Windows and Linux deferred) that shows backup and sync state, like Google Drive's tray icon, for both the hosting node and a syncing client. It is a thin view over `stemma status --json`; no sync logic lives in the tray, and it never changes a folder (it opens the web UI's sync screens). Built in `docs/archive/BUILD_PLAN.md` Part E. Local IPC only, no telemetry.
+A small menu-bar app (macOS and Windows; Linux deferred) that shows backup and sync state, like Google Drive's tray icon, for both the hosting node and a syncing client. It is a thin view over `stemma status --json`; no sync logic lives in the tray, and it never changes a folder (it opens the web UI's sync screens). Built in `docs/archive/BUILD_PLAN.md` Part E. Local IPC only, no telemetry. **Quit Stemma** quits the application, not only the icon: it stops the installed server and watcher (`service::QUIT_STOPS`), which stay installed and start again at next login.
 
 ## 13a2. Files-only sync and the local web UI (owner-approved)
 

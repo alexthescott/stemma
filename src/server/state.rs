@@ -294,6 +294,25 @@ impl AppState {
         c.insert(session_csrf.to_owned(), std::time::Instant::now());
     }
 
+    /// Seconds left of this browser session's admin mode (0 when it is not in it).
+    pub(super) fn confirmed_secs_left(&self, session_csrf: &str) -> u64 {
+        if session_csrf.is_empty() {
+            return 0;
+        }
+        self.0
+            .confirmed
+            .lock_or_recover()
+            .get(session_csrf)
+            .map_or(0, |at| {
+                CONFIRMATION_TTL.saturating_sub(at.elapsed()).as_secs()
+            })
+    }
+
+    /// Ends this browser session's admin mode now.
+    pub(super) fn drop_confirmed(&self, session_csrf: &str) {
+        self.0.confirmed.lock_or_recover().remove(session_csrf);
+    }
+
     /// Whether this browser session confirmed with a localhost passkey recently enough.
     pub(super) fn is_confirmed(&self, session_csrf: &str) -> bool {
         !session_csrf.is_empty()

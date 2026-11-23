@@ -1,6 +1,6 @@
 //! The sync overview: every linked folder's state against its node, the projects a node shares
 //! that this computer is not following, and how this computer is set up. Read-only; this is
-//! what the web UI shows and what the hourly check refreshes.
+//! what the web UI shows and what the background fetch refreshes.
 
 use super::creds::Entry;
 use super::flow;

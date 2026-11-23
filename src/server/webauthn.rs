@@ -482,6 +482,15 @@ pub(super) struct ConfirmFinish {
     credential: PublicKeyCredential,
 }
 
+/// Leaves admin mode now, without waiting for it to run out.
+pub(super) async fn confirm_leave(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+) -> Json<Value> {
+    state.drop_confirmed(&s.csrf);
+    Json(json!({ "ok": true }))
+}
+
 /// Checks the passkey and, if it is one made on this computer, lets this browser session change
 /// this computer's settings for `CONFIRMATION_TTL`.
 pub(super) async fn confirm_finish(

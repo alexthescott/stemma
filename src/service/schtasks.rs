@@ -423,6 +423,18 @@ fn after_exit(kind: Kind, code: Option<i32>) -> Next {
     }
 }
 
+/// Ends an installed task and waits for it to be gone, leaving it registered so it starts again at
+/// the next log on ("Quit" in the tray). False when it is not installed.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn stop(kind: Kind) -> Res<bool> {
+    if !exists(kind) {
+        return Ok(false);
+    }
+    let _ = schtasks(&["/End", "/TN", &task_name(kind)]);
+    wait_stopped(kind)?;
+    Ok(true)
+}
+
 /// Stops an installed task and starts it again; a task that is not installed is left alone.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn restart(kind: Kind) -> Res<()> {

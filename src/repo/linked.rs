@@ -144,6 +144,20 @@ mod tests {
     }
 
     #[test]
+    fn a_vouched_for_account_can_never_be_made_an_admin() {
+        let (_t, mut r) = repo();
+        r.create_user_with_role("alex", "$argon2id$x", Role::Admin)
+            .unwrap();
+        let (_, name) = r.linked_user(HOME, 7, "guest", "macmini").unwrap();
+        let err = r.set_role(&name, Role::Admin).unwrap_err().to_string();
+        assert!(err.contains("vouches"), "{err}");
+        assert_eq!(r.user_by_name(&name).unwrap().unwrap().role, Role::Member);
+        // A local account is unaffected.
+        r.add_pending_user("buddy", Role::Member).unwrap();
+        r.set_role("buddy", Role::Admin).unwrap();
+    }
+
+    #[test]
     fn unpairing_or_withdrawing_the_right_signs_out_who_it_vouched_for() {
         let (_t, mut r) = repo();
         r.add_peer("macmini", HOME, None).unwrap();

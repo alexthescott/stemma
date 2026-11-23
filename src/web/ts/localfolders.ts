@@ -11,17 +11,20 @@ import { enc } from './util.js';
 const LETTER: Record<string, string> = { added: 'A', modified: 'M', deleted: 'D' };
 const SHOWN = 8; // changed files listed before "and N more"
 
-/** project name -> [{ dir, state, mine, behind }] from the last look. Never waits on a new look. */
-export async function localFollows() {
+/** The last look at this computer's folders. Never waits on a new look (one starts in the background
+ * when there is none yet). Null when this page has no folders to show or the local side did not answer. */
+export async function localLook() {
+  if (!localFolders()) return null; // opened from another device: no folders here to show
+  try { return await get<LocalOverview>('/api/local/overview?peek=1'); } catch { return null; }
+}
+
+/** project name -> [{ dir, state, mine, behind }] from a look. */
+export function followsFrom(ov: LocalOverview | null) {
   const follows = new Map<string, FolderSummary[]>();
-  if (!localFolders()) return follows; // opened from another device: no folders here to show
-  try {
-    const ov = await get<LocalOverview>('/api/local/overview?peek=1');
-    for (const f of ov.folders || []) {
-      if (!follows.has(f.project)) follows.set(f.project, []);
-      follows.get(f.project)!.push(f);
-    }
-  } catch { /* no local side here (or not signed in to it): nothing to show */ }
+  for (const f of ov?.folders || []) {
+    if (!follows.has(f.project)) follows.set(f.project, []);
+    follows.get(f.project)!.push(f);
+  }
   return follows;
 }
 

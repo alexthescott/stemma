@@ -15,6 +15,18 @@ use std::time::{Duration, Instant};
 
 pub const COOKIE_NAME: &str = "stemma_session";
 pub const SESSION_TTL_SECS: u64 = 30 * 24 * 3600;
+/// An admin's session ends sooner: it carries power over the whole node, and a browser left
+/// signed in for a month is the easiest way to lend it.
+pub const ADMIN_SESSION_SECS: u64 = 12 * 3600;
+
+/// How long a session for `role` may last, given what the way in allows (`wanted`).
+pub fn ttl_for(role: Role, wanted: u64) -> u64 {
+    if role == Role::Admin {
+        wanted.min(ADMIN_SESSION_SECS)
+    } else {
+        wanted
+    }
+}
 /// Failures in a row (within `FAILURE_WINDOW`) before the limiter starts making callers wait.
 const MAX_FAILURES: usize = 5;
 const FAILURE_WINDOW: Duration = Duration::from_secs(300);
@@ -512,6 +524,13 @@ mod tests {
         assert_eq!(token_hash(&a), token_hash(&a));
         assert_ne!(csrf_for(&a), a);
         assert_ne!(csrf_for(&a), token_hash(&a));
+    }
+
+    #[test]
+    fn an_admin_session_is_short_and_nobody_elses_changes() {
+        assert_eq!(ttl_for(Role::Admin, SESSION_TTL_SECS), ADMIN_SESSION_SECS);
+        assert_eq!(ttl_for(Role::Admin, 60), 60, "never lengthened");
+        assert_eq!(ttl_for(Role::Member, SESSION_TTL_SECS), SESSION_TTL_SECS);
     }
 
     #[test]

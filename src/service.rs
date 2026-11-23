@@ -66,6 +66,10 @@ pub enum Manager {
     Systemd,
 }
 
+/// What "Quit Stemma" in the tray stops, in this order: the server and the folder watcher. Never
+/// the tray itself, which leaves on its own. They stay installed and start again at next login.
+pub const QUIT_STOPS: [Kind; 2] = [Kind::Serve, Kind::Watch];
+
 /// What every manager can do with a service. Each lives in its own module; callers hold one
 /// through `Manager::implementation` and never test the operating system themselves.
 pub trait ServiceManager {
@@ -142,4 +146,15 @@ pub enum State {
     /// The file exists but launchd is not running it (or this is not macOS).
     Installed,
     Running(Option<u32>),
+}
+
+#[cfg(test)]
+mod quit_tests {
+    use super::*;
+
+    #[test]
+    fn quitting_stops_the_server_and_the_watcher_but_never_the_tray_itself() {
+        assert_eq!(QUIT_STOPS, [Kind::Serve, Kind::Watch]);
+        assert!(!QUIT_STOPS.contains(&Kind::Tray));
+    }
 }

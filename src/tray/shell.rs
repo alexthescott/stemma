@@ -29,6 +29,8 @@ enum Msg {
     Menu(MenuId),
     /// "Restart" has done its part; this tray should now exit.
     Restarted,
+    /// "Quit" has stopped the server and the watcher; this tray should now exit.
+    Quit,
     /// Something to tell the person, unless they turned notifications off.
     Notice(String),
 }
@@ -319,15 +321,24 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     os::notify(&text);
                 }
             }
+            Event::UserEvent(Msg::Quit) => {
+                tray = None;
+                *flow = ControlFlow::Exit;
+            }
             Event::UserEvent(Msg::Restarted) => {
                 tray = None;
                 *flow = ControlFlow::ExitWithCode(super::RESTART_EXIT_CODE);
             }
             Event::UserEvent(Msg::Menu(id)) => match id.as_ref() {
                 QUIT => {
-                    // Drop the icon first so it does not linger in the notification area.
+                    // Quitting quits Stemma, not only its icon: the server and the watcher stop
+                    // too (they start again at next login). The icon goes first so it does not
+                    // linger while they wind down.
                     tray = None;
-                    *flow = ControlFlow::Exit;
+                    let p = proxy.clone();
+                    os::quit(move || {
+                        let _ = p.send_event(Msg::Quit);
+                    });
                 }
                 REFRESH => {
                     let _ = nudge.send(());
@@ -464,6 +475,18 @@ mod os {
             .spawn();
     }
 
+    /// Stops the server and the watcher, then calls `exit`. A failure is told, and the tray still goes.
+    pub fn quit(exit: impl FnOnce() + Send + 'static) {
+        std::thread::spawn(move || {
+            if let Ok(home) = crate::service::home_dir() {
+                if let Err(e) = crate::service::launchd::stop_all(&home) {
+                    notify(&format!("Could not stop everything: {e}"));
+                }
+            }
+            exit();
+        });
+    }
+
     /// Under launchd: restart every installed agent (the tray last, which replaces this
     /// process). Run by hand: start a fresh tray and call `exit` so this one quits.
     pub fn restart(exit: impl FnOnce() + Send + 'static) {
@@ -546,6 +569,19 @@ $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell
         .stderr(Stdio::null());
         schtasks::no_window(&mut cmd);
         let _ = cmd.spawn();
+    }
+
+    /// Stops the server and the watcher tasks, then calls `exit`. A failure is told, and the tray
+    /// still goes. The tasks stay registered, so they start again at the next log on.
+    pub fn quit(exit: impl FnOnce() + Send + 'static) {
+        std::thread::spawn(move || {
+            for kind in crate::service::QUIT_STOPS {
+                if let Err(e) = schtasks::stop(kind) {
+                    notify(&format!("Could not stop {}: {e}", kind.shown()));
+                }
+            }
+            exit();
+        });
     }
 
     /// Restarts the installed server and watcher tasks, then this tray: under the login task

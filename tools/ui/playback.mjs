@@ -63,9 +63,10 @@ export async function playback(ctx) {
     host.append(view);
     const canvas = view.querySelector('canvas');
     canvas.setPointerCapture = () => {};
-    await new Promise((r) => setTimeout(r, 100));
     const frame = () => canvas.toDataURL();
     const painted = () => { const d = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n; };
+    // It paints on an animation frame: wait for the first bars, but never without a limit.
+    for (let t = 0; t < 40 && !painted(); t++) await new Promise((r) => setTimeout(r, 50));
     const rect = canvas.getBoundingClientRect();
     const at = (f) => rect.left + rect.width * f;
     const pointer = (type, x) => canvas.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: rect.top + 10, pointerId: 1, bubbles: true }));
@@ -101,8 +102,11 @@ export async function playback(ctx) {
   check(wave.wheelZooms, 'ctrl + wheel zooms the waveform');
   check(wave.status, 'a status line is drawn over the waveform');
   // While the waveform is pending the placeholder moves (a swell travels along it); it is still when it is not.
-  const frame1 = await page.eval("document.querySelector('canvas.waveform').toDataURL()");
-  await page.eval("new Promise((r) => setTimeout(r, 400))");
-  const frame2 = await page.eval("document.querySelector('canvas.waveform').toDataURL()");
-  check(frame1 !== frame2, 'the waveform placeholder animates while the waveform is being made');
+  // A late animation frame can leave two samples equal, so look for a change for a few seconds.
+  const moved = await page.eval(`new Promise((resolve) => {
+    const c = document.querySelector('canvas.waveform'); const first = c.toDataURL(); const t0 = performance.now();
+    const look = () => (c.toDataURL() !== first ? resolve(true) : performance.now() - t0 > 3000 ? resolve(false) : setTimeout(look, 100));
+    look();
+  })`);
+  check(moved, 'the waveform placeholder animates while the waveform is being made');
 }

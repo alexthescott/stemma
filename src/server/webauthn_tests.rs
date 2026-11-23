@@ -195,3 +195,55 @@ async fn registering_a_passkey_needs_the_password_again() {
     .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn an_admin_with_a_passkey_can_no_longer_sign_in_with_a_password() {
+    use super::tests::USER;
+    let e = env();
+    let (cookie, csrf) = login(&e.app).await;
+    let try_password = || async {
+        send(
+            &e.app,
+            Method::POST,
+            "/api/login",
+            Req {
+                json: Some(json!({"name": USER, "password": PASSWORD})),
+                ..Default::default()
+            },
+        )
+        .await
+    };
+    assert_eq!(
+        try_password().await.status,
+        StatusCode::OK,
+        "before a passkey"
+    );
+
+    let mut auth = SoftPasskey::new(true);
+    let r = register(&e.app, &cookie, &csrf, &mut auth, "My Mac").await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+
+    let refused = try_password().await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert!(refused.json()["error"]
+        .as_str()
+        .unwrap()
+        .contains("passkey"));
+    assert!(
+        refused.header("set-cookie").is_empty(),
+        "a refused sign-in leaves no session behind"
+    );
+    // A wrong password still answers like any wrong password: the passkey is not announced.
+    let wrong = send(
+        &e.app,
+        Method::POST,
+        "/api/login",
+        Req {
+            json: Some(json!({"name": USER, "password": "not the password"})),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+    assert!(!wrong.json()["error"].as_str().unwrap().contains("passkey"));
+}

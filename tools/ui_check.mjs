@@ -81,6 +81,11 @@ async function main() {
   await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
   const page = new Page(ws);
   await page.send('Page.enable'); await page.send('Runtime.enable');
+  // Keep the page visible and focused. Headless Edge on Windows turns it "hidden" in the middle of a run
+  // (the upload dialog is where it showed); a hidden page gets no animation frames and the app closes its
+  // event stream, so the waveform, live-update and upload-retry checks failed for no fault of the app.
+  await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+  await page.send('Page.bringToFront');
   await page.size(1280, 900);
   // Screenshots are dark. Pages with no account (client mode) follow the system's choice, so ask for dark there too.
   await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
