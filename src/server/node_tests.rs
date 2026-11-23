@@ -281,6 +281,29 @@ async fn directions_are_set_per_project_and_per_peer() {
         ["album", "demo"]
     );
 
+    // Between two people's nodes cloning starts off: reading is refused until the admin allows it.
+    let r = post(
+        &e.app,
+        "/api/nodes/bob/grants",
+        &tok,
+        &csrf,
+        json!({"project": "album", "read": true}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.json());
+    assert!(r.json()["error"]
+        .as_str()
+        .unwrap()
+        .contains("cloning is off"));
+    let r = post(
+        &e.app,
+        "/api/nodes/bob/cloning",
+        &tok,
+        &csrf,
+        json!({"allowed": true}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
     // Fetch-from-me for album, push-into-me for demo: two different directions.
     let r = post(
         &e.app,

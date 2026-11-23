@@ -64,6 +64,10 @@ fn list_peer(r: &crate::repo::Repo, p: &Peer) -> Result<Value, crate::repo::Repo
         "url": p.url,
         "last_seen": p.last_seen,
         "signin_allowed": p.signin_allowed,
+        "kind": p.kind.as_str(),
+        // The admin's switch (null: the default for its kind) and what it comes to.
+        "cloning": p.cloning,
+        "cloning_allowed": p.cloning_allowed(),
         "may_read": listing(r.peer_projects(p.id)?),
         "may_push": listing(r.peer_push_projects(p.id)?),
         "activity": r.peer_activity(p.id)?.into_iter()
@@ -248,6 +252,62 @@ pub async fn set_signin(
 }
 
 #[derive(Deserialize)]
+pub struct KindBody {
+    kind: String,
+}
+
+/// `POST /api/nodes/{peer}/kind`: set a pairing back to a different person's node. Going the other
+/// way takes the home-node sign-in (`/api/nodes/{peer}/same-account/start`), never this route.
+/// Nothing is removed by it; access that arrived through the pairing stays as it is.
+pub async fn set_kind(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+    Path(peer): Path<String>,
+    Json(body): Json<KindBody>,
+) -> ApiResult<Json<Value>> {
+    require_admin_browser(&s)?;
+    if body.kind != "other" {
+        return Err(ApiError::bad_request(
+            "a pairing becomes \"same account\" only by signing in through your home node",
+        ));
+    }
+    let out = state
+        .with_repo(move |r| {
+            r.set_peer_kind(&peer, crate::repo::PeerKind::Other)?;
+            let p = r.peer_by_name(&peer)?;
+            list_peer(r, &p)
+        })
+        .await?;
+    Ok(Json(json!({ "peer": out })))
+}
+
+#[derive(Deserialize)]
+pub struct CloningBody {
+    /// `true` on, `false` off, null: the default for the pairing's kind (on for the same person's
+    /// nodes, off for two people's). Only `false` works from another device.
+    allowed: Option<bool>,
+}
+
+/// `POST /api/nodes/{peer}/cloning`: whether project admins may let this node clone projects.
+/// Turning it off keeps what was already given; it only stops new grants and the listing.
+pub async fn set_cloning(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+    Path(peer): Path<String>,
+    Json(body): Json<CloningBody>,
+) -> ApiResult<Json<Value>> {
+    require_admin_browser(&s)?;
+    let out = state
+        .with_repo(move |r| {
+            r.set_peer_cloning(&peer, body.allowed)?;
+            let p = r.peer_by_name(&peer)?;
+            list_peer(r, &p)
+        })
+        .await?;
+    Ok(Json(json!({ "peer": out })))
+}
+
+#[derive(Deserialize)]
 pub struct GrantBody {
     project: String,
     /// `Some(true)`: the peer may read (fetch) the project from here. `Some(false)`: it may not.
@@ -268,6 +328,11 @@ pub async fn set_grants(
     require_admin_browser(&s)?;
     let peer_json = state
         .with_repo(move |r| {
+            if body.read == Some(true) && !r.cloning_allowed(&peer)? {
+                return Err(crate::repo::RepoError::Invalid(format!(
+                    "cloning is off for {peer}; turn it on for this node first"
+                )));
+            }
             match body.read {
                 Some(true) => r.allow_peer(&peer, &body.project)?,
                 Some(false) => r.deny_peer(&peer, &body.project)?,

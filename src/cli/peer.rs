@@ -35,6 +35,14 @@ pub enum PeerCommand {
     Allow { peer: String, project: String },
     /// Stop a peer reading a project. Copies it already holds are not touched.
     Deny { peer: String, project: String },
+    /// Whether projects may be cloned to a peer: `on`, `off`, or `default` (on between one
+    /// person's nodes, off between two people's). Off keeps what was already allowed; it stops
+    /// new grants and hides those projects from the peer's listing.
+    Cloning {
+        peer: String,
+        #[arg(value_parser = ["on", "off", "default"])]
+        setting: String,
+    },
     /// Let a peer push versions into a project. They arrive as `<line>@<peer>` copies; none of
     /// your own lines is ever moved by a push.
     AllowPush { peer: String, project: String },
@@ -146,7 +154,32 @@ pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliR
         PeerCommand::Invite { address } => invite(dd, repo, address),
         PeerCommand::Add(args) => add(dd, repo, args),
         PeerCommand::List => list(repo),
+        PeerCommand::Cloning { peer, setting } => {
+            let value = match setting.as_str() {
+                "on" => Some(true),
+                "off" => Some(false),
+                _ => None,
+            };
+            repo.set_peer_cloning(&peer, value)?;
+            let allowed = repo.cloning_allowed(&peer)?;
+            println!(
+                "Cloning to {peer:?} is {} ({}).",
+                if allowed { "on" } else { "off" },
+                if value.is_some() {
+                    "set by you"
+                } else {
+                    "the default for this pairing"
+                }
+            );
+            Ok(())
+        }
         PeerCommand::Allow { peer, project } => {
+            if !repo.cloning_allowed(&peer)? {
+                return Err(format!(
+                    "cloning is off for {peer:?}; turn it on first: stemma peer cloning {peer} on"
+                )
+                .into());
+            }
             repo.allow_peer(&peer, &project)?;
             println!("{peer:?} may now read {project:?}.");
             Ok(())

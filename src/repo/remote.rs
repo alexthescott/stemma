@@ -47,6 +47,9 @@ pub struct MirrorStatus {
     pub state: LineSync,
 }
 
+/// `(id, name, uid, nodes it came from)` of a project that came from other nodes.
+pub type Copy = (super::ProjectId, String, String, Vec<String>);
+
 impl Repo {
     pub fn project_by_uid(&self, uid: &str) -> Result<Option<(super::ProjectId, String)>> {
         Ok(self
@@ -339,6 +342,34 @@ impl Repo {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Every project here that came from another node: `(id, name, uid, nodes it came from)`.
+    /// A node that is no longer paired shows by its key.
+    pub fn copies(&self) -> Result<Vec<Copy>> {
+        let mut st = self.conn.prepare(
+            "SELECT DISTINCT p.id, p.name, p.uid, COALESCE(n.name, l.remote_peer)
+             FROM projects p JOIN lines l ON l.project_id = p.id
+             LEFT JOIN peers n ON n.pubkey = l.remote_peer
+             WHERE l.remote_peer IS NOT NULL ORDER BY p.name, 4",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok((
+                r.get::<_, super::ProjectId>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+            ))
+        })?;
+        let mut out: Vec<Copy> = Vec::new();
+        for row in rows {
+            let (id, name, uid, from) = row?;
+            match out.last_mut() {
+                Some(last) if last.0 == id => last.3.push(from),
+                _ => out.push((id, name, uid, vec![from])),
+            }
+        }
+        Ok(out)
     }
 
     /// Heads of the mirrors made from one peer.

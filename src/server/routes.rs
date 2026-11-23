@@ -69,12 +69,19 @@ fn machine_routes(state: &AppState) -> Router<AppState> {
         .route("/api/nodes/jobs/{id}", get(nodes::job))
         .route("/api/nodes/{peer}", axum::routing::delete(nodes::remove))
         .route("/api/nodes/{peer}/grants", post(nodes::set_grants))
+        .route("/api/nodes/{peer}/cloning", post(nodes::set_cloning))
+        .route("/api/nodes/{peer}/kind", post(nodes::set_kind))
         .route("/api/nodes/{peer}/address", post(nodes::set_address))
         .route("/api/nodes/{peer}/signin", post(nodes::set_signin))
         .route("/api/nodes/{peer}/remote", get(nodes::remote))
         .route("/api/nodes/{peer}/jobs", post(nodes::start_job))
         .route("/api/reach", get(reach::get).post(reach::set))
         .route("/api/storage", get(storage::get))
+        .route("/api/storage/copies", get(storage::copies))
+        .route(
+            "/api/storage/copies/{uid}/remove",
+            post(storage::remove_copy),
+        )
         .route("/api/storage/limit", post(storage::set_limit))
         .route("/api/storage/previews", get(storage::previews))
         .route("/api/storage/previews/clear", post(storage::clear_previews))

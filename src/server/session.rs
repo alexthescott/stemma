@@ -414,6 +414,50 @@ pub async fn require_host_admin(
 /// The page runs the check (`/api/webauthn/confirm/*`) and sends the change again.
 pub const NEEDS_PASSKEY: &str = "passkey";
 
+/// Largest body looked at to decide whether a change only reduces harm.
+const HARM_BODY_MAX: usize = 4096;
+
+/// Whether this change to a paired node only takes something away, so it may come from any device:
+/// turning "sign in with this node" off, turning cloning off for a pairing, setting a pairing back
+/// to a different person's, or unpairing. Returns the request (its body put back) and a short
+/// description when it qualifies. Turning anything on never qualifies.
+async fn harm_reducing(req: Request) -> Result<(Request, Option<&'static str>), ApiError> {
+    let path = req.uri().path().to_owned();
+    let seg: Vec<&str> = path.trim_matches('/').split('/').collect();
+    let ["api", "nodes", _peer, rest @ ..] = seg.as_slice() else {
+        return Ok((req, None));
+    };
+    if req.method() == Method::DELETE && rest.is_empty() {
+        return Ok((req, Some("unpaired a node")));
+    }
+    let (what, key, wanted): (&'static str, &str, serde_json::Value) = match (req.method(), rest) {
+        (&Method::POST, ["signin"]) => {
+            ("turned off signing in with a node", "allowed", false.into())
+        }
+        (&Method::POST, ["cloning"]) => ("turned off cloning for a node", "allowed", false.into()),
+        (&Method::POST, ["kind"]) => (
+            "set a node's pairing to a different person's",
+            "kind",
+            "other".into(),
+        ),
+        _ => return Ok((req, None)),
+    };
+    let (parts, body) = req.into_parts();
+    let bytes = axum::body::to_bytes(body, HARM_BODY_MAX)
+        .await
+        .map_err(|_| {
+            ApiError::new(
+                axum::http::StatusCode::BAD_REQUEST,
+                "request body too large",
+            )
+        })?;
+    let reducing = serde_json::from_slice::<serde_json::Value>(&bytes)
+        .ok()
+        .is_some_and(|v| v.get(key) == Some(&wanted));
+    let req = Request::from_parts(parts, axum::body::Body::from(bytes));
+    Ok((req, reducing.then_some(what)))
+}
+
 /// For changes to this computer: its storage and previews, the nodes it trusts, its accounts and
 /// its linked folders. Reads pass through to the handler's own checks. A change needs an admin at
 /// a browser on this computer who confirmed with a `localhost` passkey in the last
@@ -431,6 +475,18 @@ pub async fn require_machine_admin(
         return Ok(next.run(req).await);
     }
     super::accounts::require_admin_browser(&session)?;
+    // Changes that only reduce harm and destroy nothing work from any device the admin is signed
+    // in on: they can't be used to take anything over, and being locked out of them on a phone is
+    // the wrong way round when something has gone wrong.
+    let (req, reducing) = harm_reducing(req).await?;
+    if let Some(what) = reducing {
+        log_info!(
+            "security",
+            "admin {} changed this node from another device: {what}",
+            session.name
+        );
+        return Ok(next.run(req).await);
+    }
     if !super::locality::is_local(req.extensions().get(), req.headers()) {
         return Err(ApiError::new(
             axum::http::StatusCode::FORBIDDEN,

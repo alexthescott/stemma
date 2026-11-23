@@ -732,3 +732,304 @@ async fn admin_mode_is_visible_and_can_be_left() {
         "leaving ends the right to change the machine"
     );
 }
+
+// ---- a node admin acts at the node, except for changes that only reduce harm ----
+
+const PEER_KEY: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
+
+fn elsewhere() -> Vec<(&'static str, String)> {
+    vec![("x-forwarded-for", "198.51.100.4".to_owned())]
+}
+
+async fn change(
+    e: &Env,
+    cookie: &str,
+    csrf: &str,
+    method: Method,
+    uri: &str,
+    body: Value,
+    extra: Vec<(&'static str, String)>,
+) -> super::tests::Reply {
+    send(
+        &e.app,
+        method,
+        uri,
+        Req {
+            cookie: Some(cookie),
+            csrf: Some(csrf),
+            json: Some(body),
+            extra,
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+fn paired(e: &Env) {
+    let mut r = crate::repo::Repo::open(&e.dd).unwrap();
+    r.add_peer("bob", PEER_KEY, None).unwrap();
+}
+
+fn peer_state(e: &Env) -> crate::repo::Peer {
+    crate::repo::Repo::open(&e.dd)
+        .unwrap()
+        .peer_by_name("bob")
+        .unwrap()
+}
+
+#[tokio::test]
+async fn from_another_device_an_admin_may_turn_things_off_but_never_on() {
+    let e = env();
+    paired(&e);
+    {
+        let mut r = crate::repo::Repo::open(&e.dd).unwrap();
+        r.set_peer_signin("bob", true).unwrap();
+        r.set_peer_cloning("bob", Some(true)).unwrap();
+        r.set_peer_kind("bob", crate::repo::PeerKind::Same).unwrap();
+    }
+    // A signed-in admin who has not confirmed a passkey, on a device that is not the node.
+    let (cookie, csrf) = login(&e.app).await;
+    let far = elsewhere();
+
+    // On is refused, whoever asks and from wherever.
+    for (uri, body) in [
+        ("/api/nodes/bob/signin", json!({"allowed": true})),
+        ("/api/nodes/bob/cloning", json!({"allowed": true})),
+        ("/api/nodes/bob/cloning", json!({"allowed": null})),
+        ("/api/nodes/bob/kind", json!({"kind": "same"})),
+        (
+            "/api/nodes/bob/grants",
+            json!({"project": "x", "read": true}),
+        ),
+    ] {
+        let r = change(
+            &e,
+            &cookie,
+            &csrf,
+            Method::POST,
+            uri,
+            body.clone(),
+            far.clone(),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{uri} {body}");
+    }
+    let p = peer_state(&e);
+    assert!(p.signin_allowed && p.cloning == Some(true) && p.kind == crate::repo::PeerKind::Same);
+
+    // Off is allowed.
+    let r = change(
+        &e,
+        &cookie,
+        &csrf,
+        Method::POST,
+        "/api/nodes/bob/signin",
+        json!({"allowed": false}),
+        far.clone(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+    let r = change(
+        &e,
+        &cookie,
+        &csrf,
+        Method::POST,
+        "/api/nodes/bob/cloning",
+        json!({"allowed": false}),
+        far.clone(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+    let p = peer_state(&e);
+    assert!(!p.signin_allowed);
+    assert_eq!(p.cloning, Some(false));
+    assert!(!p.cloning_allowed());
+
+    // Unpairing too, but not any other change.
+    let r = change(
+        &e,
+        &cookie,
+        &csrf,
+        Method::POST,
+        "/api/nodes/bob/address",
+        json!({"url": "http://x:1"}),
+        far.clone(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    let r = change(
+        &e,
+        &cookie,
+        &csrf,
+        Method::DELETE,
+        "/api/nodes/bob",
+        json!({}),
+        far.clone(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+    assert!(crate::repo::Repo::open(&e.dd)
+        .unwrap()
+        .list_peers()
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn a_member_cannot_use_the_harm_reducing_changes() {
+    let e = env();
+    paired(&e);
+    let w = super::access_tests::world().await;
+    let _ = e;
+    let r = change(
+        &w.e,
+        &w.sam.0,
+        &w.sam.1,
+        Method::POST,
+        "/api/nodes/x/cloning",
+        json!({"allowed": false}),
+        elsewhere(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn at_the_node_turning_cloning_on_needs_the_passkey_and_off_does_not() {
+    let e = env();
+    paired(&e);
+    let (cookie, csrf) = login(&e.app).await; // local, not confirmed
+    let r = change(
+        &e,
+        &cookie,
+        &csrf,
+        Method::POST,
+        "/api/nodes/bob/cloning",
+        json!({"allowed": true}),
+        vec![],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.json()["needs"], "passkey");
+    let r = change(
+        &e,
+        &cookie,
+        &csrf,
+        Method::POST,
+        "/api/nodes/bob/cloning",
+        json!({"allowed": false}),
+        vec![],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let (cookie, csrf) = e.admin().await; // confirmed
+    let r = change(
+        &e,
+        &cookie,
+        &csrf,
+        Method::POST,
+        "/api/nodes/bob/cloning",
+        json!({"allowed": true}),
+        vec![],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+    assert_eq!(r.json()["peer"]["cloning_allowed"], true);
+}
+
+#[tokio::test]
+async fn a_copy_from_another_node_can_be_removed_only_at_the_node_and_only_a_copy() {
+    let e = super::tests::env_with(|r| {
+        super::tests::commit_samples(r, "theirs", &super::tests::sample_files());
+        super::tests::commit_samples(r, "mine", &super::tests::sample_files());
+        let pid = r.project_id("theirs").unwrap();
+        let head = r.line_head(pid, "main").unwrap().unwrap();
+        r.set_mirror_line(pid, "main@bob", "main", PEER_KEY, &head)
+            .unwrap();
+    });
+    let uid_of = |name: &str| {
+        crate::repo::Repo::open(&e.dd)
+            .unwrap()
+            .project_uid(name)
+            .unwrap()
+    };
+    let (theirs, mine) = (uid_of("theirs"), uid_of("mine"));
+    let (cookie, csrf) = e.admin().await;
+
+    // The listing names copies only.
+    let r = get(&e.app, "/api/storage/copies", &cookie).await;
+    let names: Vec<_> = r.json()["copies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].clone())
+        .collect();
+    assert_eq!(names, [json!("theirs")]);
+
+    // From another device, even a confirmed session is refused.
+    let uri = format!("/api/storage/copies/{theirs}/remove");
+    let r = change(
+        &e,
+        &cookie,
+        &csrf,
+        Method::POST,
+        &uri,
+        json!({"confirm": "theirs"}),
+        elsewhere(),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    // Without a passkey at the node it asks for one.
+    let (plain, plain_csrf) = login(&e.app).await;
+    let r = change(
+        &e,
+        &plain,
+        &plain_csrf,
+        Method::POST,
+        &uri,
+        json!({"confirm": "theirs"}),
+        vec![],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert_eq!(r.json()["needs"], "passkey");
+
+    // At the node, the name must be typed, and a project made here is not a copy.
+    let r = change(
+        &e,
+        &cookie,
+        &csrf,
+        Method::POST,
+        &uri,
+        json!({"confirm": "wrong"}),
+        vec![],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.json());
+    let mine_uri = format!("/api/storage/copies/{mine}/remove");
+    let r = change(
+        &e,
+        &cookie,
+        &csrf,
+        Method::POST,
+        &mine_uri,
+        json!({"confirm": "mine"}),
+        vec![],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    let r = change(
+        &e,
+        &cookie,
+        &csrf,
+        Method::POST,
+        &uri,
+        json!({"confirm": "theirs"}),
+        vec![],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+    let repo = crate::repo::Repo::open(&e.dd).unwrap();
+    assert!(repo.project_id("theirs").is_err());
+    assert!(repo.project_id("mine").is_ok());
+}

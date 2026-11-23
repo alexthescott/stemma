@@ -58,6 +58,12 @@ impl Nodes {
         text(&out)
     }
 
+    /// Allows `peer` to read `project`, turning cloning on first (it starts off between two people's nodes).
+    fn allow(&self, peer: &str, project: &str) {
+        self.ok(&self.a, &["peer", "cloning", peer, "on"]);
+        self.ok(&self.a, &["peer", "allow", peer, project]);
+    }
+
     fn fails(&self, store: &Path, args: &[&str]) -> String {
         let out = self.on(store, args);
         assert!(
@@ -116,7 +122,7 @@ fn two_nodes_pair_with_a_code_and_share_nothing_until_allowed() {
     let b_fp = b_fp.trim_start_matches("Fingerprint:").trim();
     assert!(list_a.contains(b_fp), "{list_a} vs {b_fp}");
 
-    n.ok(&n.a, &["peer", "allow", "bob", "album"]);
+    n.allow("bob", "album");
     assert!(n.ok(&n.a, &["peer", "list"]).contains("may read: album"));
     n.ok(&n.a, &["peer", "deny", "bob", "album"]);
     assert!(n.ok(&n.a, &["peer", "list"]).contains("nothing"));
@@ -284,7 +290,7 @@ fn paired_with_album() -> (Nodes, PathBuf, PathBuf) {
             "peer", "add", &n.url, "--code", &code, "--as", "bob", "--name", "alice",
         ],
     );
-    n.ok(&n.a, &["peer", "allow", "bob", "album"]);
+    n.allow("bob", "album");
     (n, b, src)
 }
 
@@ -657,7 +663,7 @@ fn a_realistic_session_folder_survives_the_trip_byte_for_byte() {
             "peer", "add", &n.url, "--code", &code, "--as", "bob", "--name", "alice",
         ],
     );
-    n.ok(&n.a, &["peer", "allow", "bob", "song"]);
+    n.allow("bob", "song");
 
     let out = n.ok(&b, &["peer", "pull", "alice"]);
     assert!(out.contains("1 new version(s)"), "{out}");
@@ -1007,4 +1013,26 @@ fn giving_your_address_when_linking_lets_the_other_side_reach_you() {
         "{err}"
     );
     assert!(!n.ok(&n.a, &["peer", "list"]).contains("dave"));
+}
+
+#[test]
+fn cloning_is_off_between_two_people_until_the_node_admin_turns_it_on() {
+    let n = nodes();
+    let b = n.node("b");
+    n.ok(&n.a, &["project", "create", "album"]);
+    let code = n.invite();
+    n.ok(&b, &["peer", "add", &n.url, "--code", &code, "--as", "bob"]);
+
+    let why = n.fails(&n.a, &["peer", "allow", "bob", "album"]);
+    assert!(why.contains("cloning is off"), "{why}");
+    let on = n.ok(&n.a, &["peer", "cloning", "bob", "on"]);
+    assert!(on.contains("is on"), "{on}");
+    n.ok(&n.a, &["peer", "allow", "bob", "album"]);
+    // Off again: what was allowed stays allowed, new grants are refused, and `default` is off.
+    n.ok(&n.a, &["peer", "cloning", "bob", "off"]);
+    assert!(n.ok(&n.a, &["peer", "list"]).contains("album"));
+    n.fails(&n.a, &["peer", "allow", "bob", "album"]);
+    let d = n.ok(&n.a, &["peer", "cloning", "bob", "default"]);
+    assert!(d.contains("is off") && d.contains("default"), "{d}");
+    n.fails(&n.a, &["peer", "cloning", "bob", "sideways"]);
 }

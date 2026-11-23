@@ -336,3 +336,76 @@ pub async fn set_limit(
     }
     Ok(Json(json!({ "limit_bytes": limit })))
 }
+
+/// `GET /api/storage/copies`: the projects here that came from another node, with what is only
+/// held here (versions on local lines that no copy line has). Admin only.
+pub async fn copies(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+) -> ApiResult<Json<Value>> {
+    super::accounts::require_admin(&sess)?;
+    let rows = state
+        .with_read(|r| {
+            let mut out = Vec::new();
+            for (id, name, uid, from) in r.copies()? {
+                let only_here: usize = r
+                    .line_standings(id)?
+                    .iter()
+                    .filter(|l| !l.mirror)
+                    .map(|l| l.only_here)
+                    .sum();
+                out.push(json!({
+                    "name": name, "uid": uid, "from": from, "only_here_versions": only_here,
+                }));
+            }
+            Ok(out)
+        })
+        .await?;
+    Ok(Json(json!({ "copies": rows })))
+}
+
+#[derive(Deserialize)]
+pub struct RemoveCopyBody {
+    /// The copy's name, typed to confirm.
+    confirm: String,
+}
+
+/// `POST /api/storage/copies/{uid}/remove`: a node admin deletes a project that came from another
+/// node, for good, from this drive, whether or not they have any access to it (a friend can always
+/// clear a clone off their own disk). Only copies: a project made here is its project admins' to
+/// delete. The source is never touched. The name must be typed, as for any permanent delete.
+pub async fn remove_copy(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    axum::extract::Path(uid): axum::extract::Path<String>,
+    Json(body): Json<RemoveCopyBody>,
+) -> ApiResult<Json<Value>> {
+    require_admin_browser(&sess)?;
+    let protect = state.0.uploads.staged_chunks();
+    let admin = sess.name.clone();
+    let (plan, freed) = state
+        .with_repo(move |r| {
+            let Some((pid, name, _, _)) = r.copies()?.into_iter().find(|c| c.2 == uid) else {
+                return Err(crate::repo::RepoError::NotFound(
+                    "a copy from another node with that id".into(),
+                ));
+            };
+            if body.confirm != name {
+                return Err(crate::repo::RepoError::Invalid(
+                    "type the project's name to confirm deleting this copy".into(),
+                ));
+            }
+            log_info!(
+                "storage",
+                "admin {admin} removed the copy {name:?} from this node"
+            );
+            r.delete_project_and_reclaim(pid, &protect, Duration::from_secs(3600))
+        })
+        .await?;
+    Ok(Json(json!({
+        "deleted": plan.project,
+        "snapshots_removed": plan.snapshots_removed,
+        "objects_removed": freed.objects_removed,
+        "bytes_freed": freed.bytes_freed,
+    })))
+}

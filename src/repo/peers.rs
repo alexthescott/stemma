@@ -55,7 +55,6 @@ impl PeerKind {
 impl Peer {
     /// Whether project admins may let this peer clone projects: the node admin's switch, or on
     /// for a same-account pairing and off for a different-account one.
-    #[allow(dead_code)] // used from the next stages
     pub fn cloning_allowed(&self) -> bool {
         self.cloning.unwrap_or(self.kind == PeerKind::Same)
     }
@@ -321,7 +320,6 @@ impl Repo {
     }
 
     /// Marks the pairing as the same person's two nodes, or as two people's.
-    #[allow(dead_code)] // used from the next stages
     pub fn set_peer_kind(&mut self, peer: &str, kind: PeerKind) -> Result<()> {
         let n = self.conn.execute(
             "UPDATE peers SET kind = ?1 WHERE name = ?2",
@@ -335,7 +333,6 @@ impl Repo {
 
     /// The node admin's cloning switch for a pairing: `Some(true)` on, `Some(false)` off, `None`
     /// back to the default for its kind. Turning it off revokes nothing already given.
-    #[allow(dead_code)] // used from the next stages
     pub fn set_peer_cloning(&mut self, peer: &str, cloning: Option<bool>) -> Result<()> {
         let n = self.conn.execute(
             "UPDATE peers SET cloning = ?1 WHERE name = ?2",
@@ -348,7 +345,6 @@ impl Repo {
     }
 
     /// Whether project admins may let `peer` clone projects (see [`Peer::cloning_allowed`]).
-    #[allow(dead_code)] // used from the next stages
     pub fn cloning_allowed(&self, peer: &str) -> Result<bool> {
         Ok(self.peer_by_name(peer)?.cloning_allowed())
     }
