@@ -7,6 +7,9 @@ section, this whole file and `CLAUDE.md` before touching code.
 Branch: `sync-model-people-nodes` (it already holds the design commit). Work on it; do not push or open a PR until the
 last stage says so.
 
+**Starting:** `git switch sync-model-people-nodes`, check the tree is clean, run `/regress` once for a baseline and note
+anything already failing. Then start at stage 1 and go straight through, committing per stage, until STOP A.
+
 ## Ground rules for this build
 
 - **Machine.** This session runs on the owner's Windows PC. Its live node is the `\Stemma\serve` task on
@@ -31,7 +34,8 @@ last stage says so.
 
 ## Choices this plan makes (the owner reads these first)
 
-These are the details the design left open. The plan follows them unless the owner changes them before starting.
+These are the details the design left open. The owner approved all six on 2026-11-23, choices 3 and 4 by name. Follow
+them as written.
 
 1. **A person's identity across nodes is `(home node key, account id on the home node)`.** For an account made on a
    node, that is `(that node's key, its id)`. For a vouched account, it is `(users.home_node, users.home_user)`, as
