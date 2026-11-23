@@ -9,6 +9,7 @@ import { getTrack, onChange as onTrackChange } from './player.js';
 import { trackKey } from './queue.js';
 import { watchAudioRows } from './waveprefetch.js';
 import { fileMarks } from './filemeta.js';
+import { keptHere } from './localplay.js';
 import { openMenu } from './contextmenu.js';
 import { applyAll, parentOf, join, within } from './editmodel.js';
 import { kindLabel, plural, lazyThumbnail } from './deskutil.js';
@@ -90,6 +91,66 @@ export function fileDesktop(ctx) {
     // ---- the shown list ----
     const listing = () => buildListing(desk.staged, ctx.dir, baseDirs, desk.sort);
     const STATE_MARK = { new: ['+', 'New, not saved yet'], edited: ['~', 'Edited, not saved yet'], moved: ['→', 'Moved or renamed, not saved yet'] };
+    // ---- kept on this computer, or only on the node ----
+    // On this computer's own server, a project a folder here follows marks each saved file (by its
+    // content) and each folder (by what is under it). Pending new or edited files have no mark, nor
+    // do files the folder holds whose content isn't known yet.
+    let kept = null;
+    const WHERE = {
+        here: ['\u25cf', 'on this computer'],
+        some: ['\u25d0', 'partly on this computer'],
+        node: ['\u25cb', 'only on the node'],
+    };
+    const savedHash = (f) => (f.content == null && !f.edited && f.origin ? f.file_hash ?? null : null);
+    /** Where each item in the shown folder is, in one pass over the files under it. */
+    function whereAll() {
+        const out = new Map();
+        if (!kept)
+            return out;
+        const prefix = ctx.dir ? `${ctx.dir}/` : '';
+        const dirs = new Map();
+        for (const f of desk.staged.files.values()) {
+            if (!f.path.startsWith(prefix))
+                continue;
+            const hash = savedHash(f);
+            if (!hash)
+                continue;
+            const here = kept.hashes.has(hash);
+            if (!here && kept.unsure.has(f.origin))
+                continue;
+            const rest = f.path.slice(prefix.length);
+            const cut = rest.indexOf('/');
+            if (cut < 0) {
+                out.set(f.path, here ? 'here' : 'node');
+                continue;
+            }
+            const d = prefix + rest.slice(0, cut);
+            const t = dirs.get(d) ?? { here: 0, node: 0 };
+            if (here)
+                t.here++;
+            else
+                t.node++;
+            dirs.set(d, t);
+        }
+        for (const [d, t] of dirs)
+            out.set(d, t.node === 0 ? 'here' : t.here === 0 ? 'node' : 'some');
+        return out;
+    }
+    function whereMark(where) {
+        const el = h('span', { class: `where${where ? ` is-${where}` : ''}` });
+        if (where)
+            el.append(h('span', { 'aria-hidden': 'true', title: WHERE[where][1] }, WHERE[where][0]), h('span', { class: 'sr-only' }, ` (${WHERE[where][1]})`));
+        return el;
+    }
+    let whereNow = new Map();
+    keptHere(project).then((k) => {
+        if (!k)
+            return;
+        kept = k;
+        whereNow = whereAll();
+        for (const it of desk.items)
+            it.el.querySelector('.where')?.replaceWith(whereMark(whereNow.get(it.path)));
+    });
     // Rows whose staged state changed since the last paint flash once (the first paint never does).
     const lastState = new Map();
     let painted = false;
@@ -102,7 +163,7 @@ export function fileDesktop(ctx) {
             lazyThumbnail(thumb, urls.preview(project, ctx.ref, it.origin, 'cover'), { quiet: true });
         const mark = STATE_MARK[it.state];
         const text = h('span', { class: 'fname-text' }, it.name);
-        const name = h('span', { class: 'fname' }, text, mark && h('span', { class: `pmark ${it.state}`, title: mark[1] }, mark[0], h('span', { class: 'sr-only' }, ` (${mark[1].toLowerCase()})`)), !it.isDir && it.hash ? fileMarks(ctx.meta, it.hash) : null);
+        const name = h('span', { class: 'fname' }, text, whereMark(whereNow.get(it.path)), mark && h('span', { class: `pmark ${it.state}`, title: mark[1] }, mark[0], h('span', { class: 'sr-only' }, ` (${mark[1].toLowerCase()})`)), !it.isDir && it.hash ? fileMarks(ctx.meta, it.hash) : null);
         const more = h('button', { type: 'button', class: 'more', tabindex: '-1', 'aria-label': `Actions for ${it.name}`, title: 'Actions' }, '⋯');
         const sizeText = it.isDir ? (desk.view === 'list' ? `${plural(it.count, 'file')} · ${fmtBytes(it.size)}` : plural(it.count, 'file')) : fmtBytes(it.size);
         const node = h('div', {
@@ -143,6 +204,7 @@ export function fileDesktop(ctx) {
                 ctx.go(dir);
         }
         desk.items = listing();
+        whereNow = whereAll();
         desk.byPath = new Map(desk.items.map((i) => [i.path, i]));
         desk.painted = null;
         for (const p of [...selected])

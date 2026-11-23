@@ -22,7 +22,7 @@ pub(super) struct FileQuery {
     side: String,
 }
 
-fn content_type(path: &str) -> &'static str {
+pub(super) fn content_type(path: &str) -> &'static str {
     match path
         .rsplit('.')
         .next()
@@ -33,7 +33,7 @@ fn content_type(path: &str) -> &'static str {
         Some("mp3") => "audio/mpeg",
         Some("flac") => "audio/flac",
         Some("m4a" | "aac") => "audio/mp4",
-        Some("ogg" | "opus") => "audio/ogg",
+        Some("ogg" | "oga" | "opus") => "audio/ogg",
         Some("aif" | "aiff") => "audio/aiff",
         Some("png") => "image/png",
         Some("jpg" | "jpeg") => "image/jpeg",

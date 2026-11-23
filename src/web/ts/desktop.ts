@@ -9,6 +9,8 @@ import { getTrack, onChange as onTrackChange } from './player.js';
 import { trackKey } from './queue.js';
 import { watchAudioRows } from './waveprefetch.js';
 import { fileMarks } from './filemeta.js';
+import { keptHere } from './localplay.js';
+import type { Kept } from './localplay.js';
 import { openMenu } from './contextmenu.js';
 import { applyAll, parentOf, join, within } from './editmodel.js';
 import { kindLabel, plural, lazyThumbnail } from './deskutil.js';
@@ -116,6 +118,55 @@ export function fileDesktop(ctx: FileDesktopContext) {
 
   const STATE_MARK: Record<string, [string, string]> = { new: ['+', 'New, not saved yet'], edited: ['~', 'Edited, not saved yet'], moved: ['→', 'Moved or renamed, not saved yet'] };
 
+  // ---- kept on this computer, or only on the node ----
+  // On this computer's own server, a project a folder here follows marks each saved file (by its
+  // content) and each folder (by what is under it). Pending new or edited files have no mark, nor
+  // do files the folder holds whose content isn't known yet.
+  let kept: Kept | null = null;
+  type Where = 'here' | 'some' | 'node';
+  const WHERE: Record<Where, [string, string]> = {
+    here: ['\u25cf', 'on this computer'],
+    some: ['\u25d0', 'partly on this computer'],
+    node: ['\u25cb', 'only on the node'],
+  };
+  const savedHash = (f: { file_hash?: string | null; content?: string; edited?: boolean; origin?: string | null }) =>
+    (f.content == null && !f.edited && f.origin ? f.file_hash ?? null : null);
+  /** Where each item in the shown folder is, in one pass over the files under it. */
+  function whereAll(): Map<string, Where> {
+    const out = new Map<string, Where>();
+    if (!kept) return out;
+    const prefix = ctx.dir ? `${ctx.dir}/` : '';
+    const dirs = new Map<string, { here: number; node: number }>();
+    for (const f of desk.staged.files.values()) {
+      if (!f.path.startsWith(prefix)) continue;
+      const hash = savedHash(f);
+      if (!hash) continue;
+      const here = kept.hashes.has(hash);
+      if (!here && kept.unsure.has(f.origin!)) continue;
+      const rest = f.path.slice(prefix.length);
+      const cut = rest.indexOf('/');
+      if (cut < 0) { out.set(f.path, here ? 'here' : 'node'); continue; }
+      const d = prefix + rest.slice(0, cut);
+      const t = dirs.get(d) ?? { here: 0, node: 0 };
+      if (here) t.here++; else t.node++;
+      dirs.set(d, t);
+    }
+    for (const [d, t] of dirs) out.set(d, t.node === 0 ? 'here' : t.here === 0 ? 'node' : 'some');
+    return out;
+  }
+  function whereMark(where: Where | undefined) {
+    const el = h('span', { class: `where${where ? ` is-${where}` : ''}` });
+    if (where) el.append(h('span', { 'aria-hidden': 'true', title: WHERE[where][1] }, WHERE[where][0]), h('span', { class: 'sr-only' }, ` (${WHERE[where][1]})`));
+    return el;
+  }
+  let whereNow = new Map<string, Where>();
+  keptHere(project).then((k) => {
+    if (!k) return;
+    kept = k;
+    whereNow = whereAll();
+    for (const it of desk.items) it.el.querySelector('.where')?.replaceWith(whereMark(whereNow.get(it.path)));
+  });
+
   // Rows whose staged state changed since the last paint flash once (the first paint never does).
   const lastState = new Map<string, string>();
   let painted = false;
@@ -129,6 +180,7 @@ export function fileDesktop(ctx: FileDesktopContext) {
     const text = h('span', { class: 'fname-text' }, it.name);
     const name = h('span', { class: 'fname' },
       text,
+      whereMark(whereNow.get(it.path)),
       mark && h('span', { class: `pmark ${it.state}`, title: mark[1] }, mark[0], h('span', { class: 'sr-only' }, ` (${mark[1].toLowerCase()})`)),
       !it.isDir && it.hash ? fileMarks(ctx.meta, it.hash) : null);
     const more = h('button', { type: 'button', class: 'more', tabindex: '-1', 'aria-label': `Actions for ${it.name}`, title: 'Actions' }, '⋯');
@@ -167,6 +219,7 @@ export function fileDesktop(ctx: FileDesktopContext) {
     if (dir !== ctx.dir) { ctx.dir = dir; if (!desk.renaming) ctx.go(dir); }
 
     desk.items = listing() as DrawnItem[];
+    whereNow = whereAll();
     desk.byPath = new Map(desk.items.map((i) => [i.path, i]));
     desk.painted = null;
     for (const p of [...selected]) if (!desk.items.some((i) => i.path === p)) selected.delete(p);

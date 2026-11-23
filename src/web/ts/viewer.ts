@@ -8,11 +8,13 @@ import { peekWave, rememberWave } from './waveprefetch.js';
 import { trackKey } from './queue.js';
 import { loadTrack, setTrackInfo, setQueue } from './player.js';
 import { refreshDock } from './dock.js';
+import { localSource } from './localplay.js';
 import type { AudioProbe, TreeEntry } from './model.js';
 
 export interface ViewedEntry extends TreeEntry { displayName?: string }
-export interface AudioSibling { path: string; origin: string; file_hash: string; href: string }
-export interface ViewerOptions { project: string; ref: string; entry: ViewedEntry; folderCover: string | null; siblings: AudioSibling[] | null }
+export interface AudioSibling { path: string; origin: string; file_hash: string; size: number; href: string }
+/** `pinned`: the page was opened on this version on purpose (an older one), not on a line's newest. */
+export interface ViewerOptions { project: string; ref: string; entry: ViewedEntry; folderCover: string | null; siblings: AudioSibling[] | null; pinned?: boolean }
 
 let viewSeq = 0; // a newer viewer makes slower, older ones give up
 
@@ -32,7 +34,7 @@ export function icon(entryOrKind: string | undefined) {
   }
 }
 
-export function renderViewer(container: HTMLElement, { project, ref, entry, folderCover, siblings }: ViewerOptions) {
+export function renderViewer(container: HTMLElement, { project, ref, entry, folderCover, siblings, pinned = false }: ViewerOptions) {
   const seq = ++viewSeq;
   clear(container);
   const name = (entry.displayName || entry.path).split('/').pop()!;
@@ -47,7 +49,7 @@ export function renderViewer(container: HTMLElement, { project, ref, entry, fold
   const fileUrl = urls.file(project, ref, entry.path);
   const e = ext(entry.path);
   if (entry.kind === 'image') showImage(body, project, ref, entry, fileUrl, e);
-  else if (entry.kind === 'audio') showAudio(body, project, ref, entry, fileUrl, () => seq === viewSeq, folderCover, siblings);
+  else if (entry.kind === 'audio') showAudio(body, project, ref, entry, fileUrl, () => seq === viewSeq, folderCover, siblings, pinned);
   else if (entry.kind === 'video') body.append(h('video', { controls: true, preload: 'metadata', src: fileUrl, class: 'media' }));
   else if (entry.kind === 'text') showText(body, entry, fileUrl, e);
   else if (entry.kind === 'pdf') showPdf(body, name, fileUrl);
@@ -117,10 +119,12 @@ async function findArtwork(project: string, ref: string, path: string, folderCov
   return [{ src: abs(thumb), sizes: '1024x1024' }];
 }
 
-// What to play for an audio file: the original, or the compressed copy for formats browsers can't play
-// if one is already built. (Asking is what makes the server build one, so this is only called for files
-// that are about to play.)
-async function playbackSource(project: string, ref: string, path: string) {
+// What to play for an audio file: the synced folder's copy when this computer has one, else the
+// node's original, or its compressed copy for formats browsers can't play if one is already built.
+// (Asking is what makes the server build one, so this is only called for files about to play.)
+async function playbackSource(project: string, ref: string, path: string, hash: string, size: number, pinned: boolean) {
+  const local = await localSource({ project, path, hash, size, snapshot: ref, pinned });
+  if (local) return local;
   const fileUrl = urls.file(project, ref, path);
   if (BROWSER_AUDIO.has(ext(path))) return fileUrl;
   const proxy = urls.preview(project, ref, path, 'audio');
@@ -128,7 +132,7 @@ async function playbackSource(project: string, ref: string, path: string) {
 }
 
 /** Tells the player which files come before and after this one. `siblings`: [{ path, origin, file_hash, href }]. */
-function offerQueue(project: string, ref: string, siblings: AudioSibling[] | null, folderCover: string | null) {
+function offerQueue(project: string, ref: string, siblings: AudioSibling[] | null, folderCover: string | null, pinned: boolean) {
   if (!siblings || siblings.length < 2) return;
   const id = [project, ref, ...siblings.map((s) => s.file_hash)].join('\u0000');
   const items = siblings.map((s) => ({
@@ -139,7 +143,7 @@ function offerQueue(project: string, ref: string, siblings: AudioSibling[] | nul
       findArtwork(project, ref, s.origin, folderCover)
         .then((artwork) => { if (artwork) setTrackInfo(trackKey(s.file_hash, s.origin), { artwork }); }).catch(() => {});
       const wave = peekWave(s.file_hash);
-      return { src: await playbackSource(project, ref, s.origin), peaks: wave?.peaks };
+      return { src: await playbackSource(project, ref, s.origin, s.file_hash, s.size, pinned), peaks: wave?.peaks };
     },
   }));
   const fetchTags = async (it: { origin: string }) => {
@@ -150,8 +154,8 @@ function offerQueue(project: string, ref: string, siblings: AudioSibling[] | nul
   setQueue(id, items, fetchTags);
 }
 
-async function showAudio(body: HTMLElement, project: string, ref: string, entry: ViewedEntry, fileUrl: string, current: () => boolean, folderCover: string | null, siblings: AudioSibling[] | null) {
-  offerQueue(project, ref, siblings, folderCover);
+async function showAudio(body: HTMLElement, project: string, ref: string, entry: ViewedEntry, fileUrl: string, current: () => boolean, folderCover: string | null, siblings: AudioSibling[] | null, pinned: boolean) {
+  offerQueue(project, ref, siblings, folderCover, pinned);
   // Everything this view will ever show gets its final size now (a player the right height, a strip
   // for the file's details), so nothing below it moves as the data arrives or when you click on to
   // the next file.
@@ -181,8 +185,10 @@ async function showAudio(body: HTMLElement, project: string, ref: string, entry:
   // The waveform is slow to build (ffmpeg decodes the whole file), so the track starts without it
   // and the peaks are added when they arrive. Only a format browsers cannot play waits, for its proxy.
   const wavePromise = warm ? null : fetchPreview(urls.preview(project, ref, entry.path, 'waveform'));
-  let src = fileUrl;
-  if (!BROWSER_AUDIO.has(ext(entry.path))) {
+  const local = await localSource({ project, path: entry.path, hash: entry.file_hash, size: entry.size, snapshot: ref, pinned });
+  if (!current()) return;
+  let src = local ?? fileUrl;
+  if (!local && !BROWSER_AUDIO.has(ext(entry.path))) {
     const proxy = urls.preview(project, ref, entry.path, 'audio');
     const built = await answers(proxy);
     if (!current()) return;

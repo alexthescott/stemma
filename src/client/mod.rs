@@ -6,6 +6,7 @@ pub mod device;
 pub mod down;
 pub mod flow;
 pub mod links;
+pub mod localcopy;
 pub mod lock;
 pub mod mergeapply;
 pub mod nodes;
