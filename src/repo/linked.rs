@@ -57,6 +57,7 @@ impl Repo {
             )
             .optional()?;
         if let Some(f) = found {
+            self.apply_claims_for(f.0)?;
             return Ok(f);
         }
         validate_user_name(name)?;
@@ -75,7 +76,9 @@ impl Repo {
                 params![candidate, LINKED_MARKER, now, Role::Member.as_str(), home_node, home_user],
             )?;
             if n == 1 {
-                return Ok((self.conn.last_insert_rowid(), candidate));
+                let id = self.conn.last_insert_rowid();
+                self.apply_claims_for(id)?;
+                return Ok((id, candidate));
             }
         }
         Err(RepoError::AlreadyExists(format!("user {name:?}")))

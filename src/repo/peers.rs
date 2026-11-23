@@ -20,6 +20,45 @@ pub struct Peer {
     pub last_seen: Option<u64>,
     /// This node's admin lets the peer vouch for people signing in here.
     pub signin_allowed: bool,
+    /// Whether both nodes are one person's, or two people's.
+    pub kind: PeerKind,
+    /// The node admin's switch for letting this pairing clone projects; `None` is the default
+    /// for its kind (see [`Peer::cloning_allowed`]).
+    pub cloning: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeerKind {
+    Same,
+    Other,
+}
+
+impl PeerKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PeerKind::Same => "same",
+            PeerKind::Other => "other",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self> {
+        match s {
+            "same" => Ok(PeerKind::Same),
+            "other" => Ok(PeerKind::Other),
+            _ => Err(RepoError::Invalid(format!(
+                "unknown pairing kind {s:?} (use same or other)"
+            ))),
+        }
+    }
+}
+
+impl Peer {
+    /// Whether project admins may let this peer clone projects: the node admin's switch, or on
+    /// for a same-account pairing and off for a different-account one.
+    #[allow(dead_code)] // used from the next stages
+    pub fn cloning_allowed(&self) -> bool {
+        self.cloning.unwrap_or(self.kind == PeerKind::Same)
+    }
 }
 
 fn code_hash(code: &str) -> String {
@@ -56,6 +95,8 @@ fn peer_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Peer> {
         created_at: r.get::<_, i64>(4)? as u64,
         last_seen: r.get::<_, Option<i64>>(5)?.map(|t| t as u64),
         signin_allowed: r.get(6)?,
+        kind: PeerKind::parse(&r.get::<_, String>(7)?).unwrap_or(PeerKind::Other),
+        cloning: r.get(8)?,
     })
 }
 
@@ -100,10 +141,13 @@ fn insert_peer(
         created_at: now as u64,
         last_seen: None,
         signin_allowed: false,
+        kind: PeerKind::Other,
+        cloning: None,
     })
 }
 
-const PEER_COLS: &str = "id, name, pubkey, url, created_at, last_seen, signin_allowed";
+const PEER_COLS: &str =
+    "id, name, pubkey, url, created_at, last_seen, signin_allowed, kind, cloning";
 
 impl Repo {
     /// The project's cross-node identity.
@@ -274,6 +318,39 @@ impl Repo {
                 |r| r.get(0),
             )
             .optional()?)
+    }
+
+    /// Marks the pairing as the same person's two nodes, or as two people's.
+    #[allow(dead_code)] // used from the next stages
+    pub fn set_peer_kind(&mut self, peer: &str, kind: PeerKind) -> Result<()> {
+        let n = self.conn.execute(
+            "UPDATE peers SET kind = ?1 WHERE name = ?2",
+            params![kind.as_str(), peer],
+        )?;
+        if n == 0 {
+            return Err(RepoError::NotFound(format!("peer {peer:?}")));
+        }
+        Ok(())
+    }
+
+    /// The node admin's cloning switch for a pairing: `Some(true)` on, `Some(false)` off, `None`
+    /// back to the default for its kind. Turning it off revokes nothing already given.
+    #[allow(dead_code)] // used from the next stages
+    pub fn set_peer_cloning(&mut self, peer: &str, cloning: Option<bool>) -> Result<()> {
+        let n = self.conn.execute(
+            "UPDATE peers SET cloning = ?1 WHERE name = ?2",
+            params![cloning, peer],
+        )?;
+        if n == 0 {
+            return Err(RepoError::NotFound(format!("peer {peer:?}")));
+        }
+        Ok(())
+    }
+
+    /// Whether project admins may let `peer` clone projects (see [`Peer::cloning_allowed`]).
+    #[allow(dead_code)] // used from the next stages
+    pub fn cloning_allowed(&self, peer: &str) -> Result<bool> {
+        Ok(self.peer_by_name(peer)?.cloning_allowed())
     }
 
     /// Sets (or clears) the address used to reach a peer. The address must be a valid node URL.

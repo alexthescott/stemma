@@ -364,6 +364,39 @@ ALTER TABLE users ADD COLUMN home_user INTEGER;
 CREATE UNIQUE INDEX users_home ON users(home_node, home_user) WHERE home_node IS NOT NULL;
 ALTER TABLE peers ADD COLUMN signin_allowed INTEGER NOT NULL DEFAULT 0;
 "#,
+    // v26: same-account nodes and carried access. `peers.kind` is 'same' (both nodes are one
+    // person's) or 'other'; `peers.cloning` is the node admin's switch for the pairing (NULL means
+    // the default for its kind: on for same, off for other). `project_members.via_peer` marks a
+    // grant that came from that peer (its public key), so a pull only ever changes its own rows;
+    // NULL is a grant made here. `project_member_claims` holds access for a person with no account
+    // here yet, applied the first time they sign in through their home node. `peer_removals` is
+    // what a pull saw the other node remove; nothing here is ever deleted because of it.
+    r#"
+ALTER TABLE peers ADD COLUMN kind TEXT NOT NULL DEFAULT 'other';
+ALTER TABLE peers ADD COLUMN cloning INTEGER;
+ALTER TABLE project_members ADD COLUMN via_peer TEXT;
+CREATE TABLE project_member_claims (
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    home_node  TEXT NOT NULL,
+    home_user  INTEGER NOT NULL,
+    name       TEXT NOT NULL,
+    access     TEXT NOT NULL,
+    via_peer   TEXT NOT NULL,
+    PRIMARY KEY (project_id, home_node, home_user)
+);
+CREATE TABLE peer_removals (
+    id         INTEGER PRIMARY KEY,
+    peer_key   TEXT NOT NULL,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    kind       TEXT NOT NULL,
+    line       TEXT,
+    old_head   TEXT,
+    new_head   TEXT,
+    seen_at    INTEGER NOT NULL,
+    dismissed_at INTEGER
+);
+CREATE UNIQUE INDEX peer_removals_once ON peer_removals(peer_key, project_id, kind, COALESCE(line, ''), COALESCE(old_head, ''));
+"#,
 ];
 
 #[derive(Debug)]

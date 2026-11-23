@@ -296,6 +296,212 @@ impl Repo {
         Ok(())
     }
 
+    /// Who a person is across nodes: `(home node key, account id on the home node)`. For an
+    /// account made here that is this node's own key and its id; for one another node vouches for
+    /// it is that node's key and the id there. Names are never used to match people.
+    pub fn identity_of(&self, user_id: i64) -> Result<(String, i64)> {
+        let home: Option<(Option<String>, Option<i64>)> = self
+            .conn
+            .query_row(
+                "SELECT home_node, home_user FROM users WHERE id = ?1",
+                [user_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        match home {
+            None => Err(RepoError::NotFound(format!("user {user_id}"))),
+            Some((Some(node), Some(user))) => Ok((node, user)),
+            Some(_) => Ok((self.node.public_hex(), user_id)),
+        }
+    }
+
+    /// The account here for a cross-node identity, if there is one.
+    #[allow(dead_code)] // used from the next stages
+    pub fn user_for_identity(&self, home_node: &str, home_user: i64) -> Result<Option<i64>> {
+        if home_node == self.node.public_hex() {
+            return Ok(self
+                .conn
+                .query_row(
+                    "SELECT id FROM users WHERE id = ?1 AND home_node IS NULL",
+                    [home_user],
+                    |r| r.get(0),
+                )
+                .optional()?);
+        }
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id FROM users WHERE home_node = ?1 AND home_user = ?2",
+                params![home_node, home_user],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Gives `user_id` access that came from `via_peer` (its public key). A grant made here is
+    /// never changed by this: it returns `false` and leaves the row alone. The project's creator
+    /// is never lowered. A grant from another peer is taken over.
+    pub fn set_member_via(
+        &mut self,
+        project: ProjectId,
+        user_id: i64,
+        access: Access,
+        via_peer: &str,
+    ) -> Result<bool> {
+        if access == Access::None {
+            return Err(RepoError::Invalid(
+                "use remove_member_via to take access away".into(),
+            ));
+        }
+        let existing: Option<(String, Option<String>)> = self
+            .conn
+            .query_row(
+                "SELECT role, via_peer FROM project_members WHERE project_id = ?1 AND user_id = ?2",
+                params![project, user_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((_, None)) = existing {
+            return Ok(false);
+        }
+        if access != Access::Owner && self.ensure_not_creator(project, user_id).is_err() {
+            return Ok(false);
+        }
+        if access != Access::Owner && self.ensure_not_last_owner(project, user_id).is_err() {
+            return Ok(false);
+        }
+        self.conn.execute(
+            "INSERT INTO project_members (project_id, user_id, role, via_peer) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(project_id, user_id) DO UPDATE SET role = excluded.role, via_peer = excluded.via_peer",
+            params![project, user_id, access.as_str(), via_peer],
+        )?;
+        Ok(true)
+    }
+
+    /// `(user id, access)` of the grants that came from `via_peer`.
+    #[allow(dead_code)] // used from the next stages
+    pub fn members_via(&self, project: ProjectId, via_peer: &str) -> Result<Vec<(i64, Access)>> {
+        let mut st = self.conn.prepare(
+            "SELECT user_id, role FROM project_members WHERE project_id = ?1 AND via_peer = ?2
+             ORDER BY user_id",
+        )?;
+        let rows = st.query_map(params![project, via_peer], |r| {
+            Ok((r.get(0)?, Access::parse_stored(&r.get::<_, String>(1)?)))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Takes away a grant that came from `via_peer`. Grants made here are left alone, and so are
+    /// the project's creator and its last owner (logged, row kept). Returns whether a row went.
+    #[allow(dead_code)] // used from the next stages
+    pub fn remove_member_via(
+        &mut self,
+        project: ProjectId,
+        user_id: i64,
+        via_peer: &str,
+    ) -> Result<bool> {
+        let carried: bool = self
+            .conn
+            .query_row(
+                "SELECT 1 FROM project_members WHERE project_id = ?1 AND user_id = ?2 AND via_peer = ?3",
+                params![project, user_id, via_peer],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if !carried {
+            return Ok(false);
+        }
+        if self.ensure_not_creator(project, user_id).is_err()
+            || self.ensure_not_last_owner(project, user_id).is_err()
+        {
+            log_info!(
+                "access",
+                "kept user {user_id} on project {project}: the other node no longer lists them, but they are its creator or last owner"
+            );
+            return Ok(false);
+        }
+        self.conn.execute(
+            "DELETE FROM project_members WHERE project_id = ?1 AND user_id = ?2 AND via_peer = ?3",
+            params![project, user_id, via_peer],
+        )?;
+        Ok(true)
+    }
+
+    /// Remembers access for a person who has no account here yet. It becomes a membership the
+    /// first time they sign in through their home node ([`Repo::apply_claims_for`]).
+    #[allow(dead_code)] // used from the next stages
+    pub fn add_claim(
+        &mut self,
+        project: ProjectId,
+        home_node: &str,
+        home_user: i64,
+        name: &str,
+        access: Access,
+        via_peer: &str,
+    ) -> Result<()> {
+        if access == Access::None {
+            return Err(RepoError::Invalid("a claim needs an access level".into()));
+        }
+        self.conn.execute(
+            "INSERT INTO project_member_claims (project_id, home_node, home_user, name, access, via_peer)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(project_id, home_node, home_user)
+             DO UPDATE SET name = excluded.name, access = excluded.access, via_peer = excluded.via_peer",
+            params![project, home_node, home_user, name, access.as_str(), via_peer],
+        )?;
+        Ok(())
+    }
+
+    /// `(home node, home user)` of the claims on a project that came from `via_peer`.
+    #[allow(dead_code)] // used from the next stages
+    pub fn claims_via(&self, project: ProjectId, via_peer: &str) -> Result<Vec<(String, i64)>> {
+        let mut st = self.conn.prepare(
+            "SELECT home_node, home_user FROM project_member_claims
+             WHERE project_id = ?1 AND via_peer = ?2 ORDER BY home_node, home_user",
+        )?;
+        let rows = st.query_map(params![project, via_peer], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn remove_claim(
+        &mut self,
+        project: ProjectId,
+        home_node: &str,
+        home_user: i64,
+    ) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM project_member_claims WHERE project_id = ?1 AND home_node = ?2 AND home_user = ?3",
+            params![project, home_node, home_user],
+        )?;
+        Ok(())
+    }
+
+    /// Turns the claims waiting for this person into memberships and forgets them. Called when
+    /// their account here is made or found at sign-in.
+    pub fn apply_claims_for(&mut self, user_id: i64) -> Result<usize> {
+        let (node, user) = self.identity_of(user_id)?;
+        let claims: Vec<(ProjectId, String, String)> = {
+            let mut st = self.conn.prepare(
+                "SELECT project_id, access, via_peer FROM project_member_claims
+                 WHERE home_node = ?1 AND home_user = ?2",
+            )?;
+            let rows = st.query_map(params![node, user], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let mut applied = 0;
+        for (project, access, via) in claims {
+            let access = Access::parse_stored(&access);
+            if access != Access::None && self.set_member_via(project, user_id, access, &via)? {
+                applied += 1;
+            }
+            self.remove_claim(project, &node, user)?;
+        }
+        Ok(applied)
+    }
+
     pub fn set_member(&mut self, project: ProjectId, user: &str, access: Access) -> Result<()> {
         let u = self
             .user_by_name(user)?
