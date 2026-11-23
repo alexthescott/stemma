@@ -38,6 +38,35 @@ export async function player(ctx) {
   })`);
   check(thumbDone.arrived && !thumbDone.pending, `a thumbnail that has arrived is not covered by the loading dither (${JSON.stringify(thumbDone)})`);
 
+  // Opening a file redraws the page; thumbnails it already had come straight back, not through the
+  // dither and the fetch queue again (every icon in the list used to flash when the next song was
+  // clicked). A cover-less mp3 (424) is not asked about again; a missed connection is.
+  const redrawn = await page.eval(`${mod('deskutil.js')}.then(async (d) => {
+    const mk = () => { const t = document.createElement('div'); t.className = 'thumb'; Object.assign(t.style, { position: 'fixed', left: '0', top: '0', width: '40px', height: '40px' }); document.body.append(t); return t; };
+    const t = mk();
+    d.lazyThumbnail(t, '/icon-32.png');
+    const again = { img: !!t.querySelector('img'), arrive: !!t.querySelector('img.arrive'), pending: t.classList.contains('pending') };
+    t.remove();
+    const f = window.fetch;
+    const asked = { none: 0, down: 0 };
+    window.fetch = (url, init) => {
+      if (String(url).includes('ui-no-cover')) { asked.none++; return Promise.resolve(new Response('failed', { status: 424 })); }
+      if (String(url).includes('ui-node-down')) { asked.down++; return Promise.reject(new TypeError('offline')); }
+      return f(url, init);
+    };
+    for (const url of ['/ui-no-cover', '/ui-no-cover', '/ui-node-down', '/ui-node-down']) {
+      const t = mk();
+      d.lazyThumbnail(t, url, { quiet: true });
+      await new Promise((r) => setTimeout(r, 400));
+      t.remove();
+    }
+    window.fetch = f;
+    return { ...again, asked };
+  })`);
+  check(redrawn.img && !redrawn.arrive && !redrawn.pending, `a thumbnail already shown is back at once when the page is redrawn (${JSON.stringify(redrawn)})`);
+  check(redrawn.asked.none === 1, `a thumbnail the node said it has none of is not asked for again (${JSON.stringify(redrawn.asked)})`);
+  check(redrawn.asked.down === 2, `a thumbnail that missed the node is asked for again (${JSON.stringify(redrawn.asked)})`);
+
   // No cover in the file: a seeded plate at once, the dithered picture of the sound once peaks arrive.
   const plain = await page.eval(`${mod('player.js')}.then((p) => {
     const q = () => document.querySelector('.dock-art');
