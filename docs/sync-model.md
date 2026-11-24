@@ -208,7 +208,7 @@ the page's "syncing now" band and speed meters. It is read from the running serv
 every window on that server, and by the tray once the tray reads it.
 
 **The look** is never sent continuously. It runs on a visit (when the last look is over 60 s old), on the refresh button, on
-"Check now", and in the background (`stemma watch` hourly, and the server's own fetch every five minutes; hashes are cached by size and time, so a quiet folder costs one request). It is read-only: it never
+"Check now", and in the background (`stemma watch` hourly, the tray every 15 minutes, and the server's own fetch every five minutes; hashes are cached by size and time, so a quiet folder costs one request). It is read-only: it never
 moves a file.
 
 Fetch sequence for the tray (implemented in `src/tray/shell.rs`; the Mac mini check is still open, see `docs/archive/BUILD_PLAN.md` Part L):
@@ -218,11 +218,11 @@ Fetch sequence for the tray (implemented in `src/tray/shell.rs`; the Mac mini ch
 2. Every 1 s while `activity` lists jobs, every 4 s while idle: `GET /api/local/activity` with the token. Each job becomes a
    row with the same progress line the page shows (done / total, speed). A finished job triggers step 3 once.
 3. On start, on "Check now", and after a job finishes: `POST /api/local/check`, then the tray reads the look from the response.
-   Hourly, as today, the tray also looks on its own.
+   Every 15 minutes the tray also looks on its own (hourly until 2026-11-24).
 4. The tray's dot and menu come from the activity and the look together, through the existing `model` functions, so the dot is
    amber while a transfer runs, whatever the look said.
 
-Before this, the tray polled `stemma status --json --remote` once an hour (and on Check now), and still does when there is no `local-url`. That process reads the folders itself and does not see
+Before this, the tray polled `stemma status --json --remote` on its own (and on Check now), and still does when there is no `local-url`. That process reads the folders itself and does not see
 transfers running inside `stemma serve`, so a download started in the page is invisible to the tray until the look catches up.
 That is the gap this section closes. Nothing here moves data: activity and look are reads, and transfers keep the rules above.
 

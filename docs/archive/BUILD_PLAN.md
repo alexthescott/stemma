@@ -630,7 +630,7 @@ reconciled in the web UI. See `docs/sync-model.md` (Files-only mode) for the mod
 >       no token, so the tray falls back to the hourly look there): copy a file into a followed folder, check the tray and page within a minute; start a download in
 >       the page and check the tray shows it (dot amber, row with progress); then check the page and tray match. Check the logs
 >       (`/check-logs`) for errors.
-> - [ ] **Decide:** the tray's poll interval for the look (hourly now). Changing it moves the background look away from §13a2.
+> - [x] **Decide:** the tray's poll interval for the look. Owner (2026-11-24): every 15 minutes; §13a2 and `docs/sync-model.md` say so. `stemma watch` stays hourly.
 
 - Not done: unticking single files in the plan (a plan is applied whole; choose "mine" for a conflict instead); clearing the
   recovery folder from the UI (it is never deleted automatically); per-folder line choice in set up (folders follow `main`);

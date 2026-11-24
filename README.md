@@ -424,7 +424,7 @@ stemma tray               # status icon (macOS menu bar, Windows notification ar
 stemma service install tray   # open the tray at login
 ```
 
-The tray only shows what `stemma status --json --remote` reports (checked once an hour, or "Check now") and opens the sync
+The tray only shows what `stemma status --json --remote` reports (checked every 15 minutes, or "Check now") and opens the sync
 screens; it never changes a folder. It notifies only for a conflict (changed here and on the server), an error, or a missing server
 drive. On Windows, notifications are ordinary Windows toasts, and Windows 11 first puts a new icon behind the ^
 in the taskbar (pin it under *Settings > Personalization > Taskbar > Other system tray icons*); Quit from its menu

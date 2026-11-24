@@ -11,8 +11,9 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
-/// How often the tray looks. Reading only: it asks where each folder stands and changes nothing.
-const POLL: Duration = Duration::from_secs(60 * 60);
+/// How often the tray looks on its own (owner-decided 2026-11-24; `stemma watch` stays hourly).
+/// Reading only: it asks where each folder stands and changes nothing.
+const POLL: Duration = Duration::from_secs(15 * 60);
 /// How often the tray reads what is moving right now while something is, and while nothing is.
 /// Local and cheap (the server answers from memory); same cadence as the page.
 const ACTIVE_POLL: Duration = Duration::from_secs(1);
@@ -365,7 +366,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     })
 }
 
-/// Sends the status to the event loop: the full look (`stemma status --remote`) at start, hourly,
+/// Sends the status to the event loop: the full look (`stemma status --remote`) at start, every 15 minutes,
 /// on "Check now" (a message on `wake`) and when a transfer ends; what is moving right now is read
 /// from the local server every second or few. Returns when the event loop is gone.
 fn poll_status(p: &EventLoopProxy<Msg>, wake: &std::sync::mpsc::Receiver<()>) {
