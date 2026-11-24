@@ -66,6 +66,43 @@ impl super::ServiceManager for Launchd {
     fn state(&self, kind: Kind, home: &Path) -> State {
         state(kind, home)
     }
+
+    fn starts_at_login(&self, kind: Kind, _home: &Path) -> Res<bool> {
+        let out = launchctl(&["print-disabled", &format!("gui/{}", uid()?)])?;
+        if !out.status.success() {
+            return Err("launchctl print-disabled failed".into());
+        }
+        Ok(!is_disabled(
+            &String::from_utf8_lossy(&out.stdout),
+            kind.label(),
+        ))
+    }
+
+    fn set_starts_at_login(&self, kind: Kind, _home: &Path, on: bool) -> Res<()> {
+        let target = format!("gui/{}/{}", uid()?, kind.label());
+        let out = launchctl(&[if on { "enable" } else { "disable" }, &target])?;
+        if !out.status.success() {
+            return Err(format!(
+                "launchctl could not change {}: {}",
+                kind.label(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            )
+            .into());
+        }
+        Ok(())
+    }
+}
+
+/// Whether `launchctl print-disabled` lists `label` as disabled. Newer macOS says
+/// `"label" => disabled`, older `"label" => true`. A label not listed is enabled.
+fn is_disabled(print: &str, label: &str) -> bool {
+    let quoted = format!("\"{label}\"");
+    print.lines().any(|l| {
+        l.trim()
+            .strip_prefix(&quoted)
+            .and_then(|rest| rest.trim().strip_prefix("=>"))
+            .is_some_and(|v| matches!(v.trim(), "disabled" | "true"))
+    })
 }
 
 /// The launchd property list for `spec`.
@@ -365,6 +402,22 @@ mod tests {
     fn the_tray_is_restarted_last() {
         assert_eq!(restart_order().last(), Some(&Kind::Tray));
         assert_eq!(restart_order().len(), Kind::ALL.len());
+    }
+
+    #[test]
+    fn disabled_labels_are_read_from_print_disabled_old_and_new() {
+        let new = "\tdisabled services = {\n\t\t\"app.stemma.serve\" => enabled\n\
+                   \t\t\"app.stemma.tray\" => disabled\n\t}\n";
+        assert!(!is_disabled(new, "app.stemma.serve"));
+        assert!(is_disabled(new, "app.stemma.tray"));
+        assert!(
+            !is_disabled(new, "app.stemma.watch"),
+            "not listed is enabled"
+        );
+        let old = "\t\"app.stemma.watch\" => true\n\t\"app.stemma.serve\" => false\n";
+        assert!(is_disabled(old, "app.stemma.watch"));
+        assert!(!is_disabled(old, "app.stemma.serve"));
+        assert!(!is_disabled(old, "app.stemma"), "a prefix is not the label");
     }
 
     #[test]

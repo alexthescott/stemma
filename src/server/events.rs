@@ -6,8 +6,10 @@
 //! a page that missed one (a dropped connection) loses nothing, because it fetches on reconnect.
 //!
 //! Kinds: `hello` (sent first, so a page knows the stream is live), `sync` (a change was made
-//! through this server: a snapshot, an upload, an edit, a peer pushing), `job` (a node action
-//! started or finished), `node` (reserved for a peer becoming reachable or not).
+//! through this server: a snapshot, an upload, an edit, a peer pushing), `job` (a node action, or
+//! on `/api/local/events` a folder job, started or finished), `busy` (`/api/local/events` only:
+//! another process started or stopped syncing a folder), `node` (reserved for a peer becoming
+//! reachable or not).
 
 use super::state::AppState;
 use axum::extract::{Request, State};
@@ -31,6 +33,7 @@ const BACKLOG: usize = 16;
 pub enum Kind {
     Sync,
     Job,
+    Busy,
 }
 
 impl Kind {
@@ -38,6 +41,7 @@ impl Kind {
         match self {
             Kind::Sync => "sync",
             Kind::Job => "job",
+            Kind::Busy => "busy",
         }
     }
 }
@@ -62,7 +66,12 @@ impl Bus {
         let _ = self.0.send((kind, page));
     }
 
-    fn listen(&self) -> impl Stream<Item = Result<Event, Infallible>> {
+    /// Whether anyone is listening, so work done only to tell them can be skipped.
+    pub fn has_listeners(&self) -> bool {
+        self.0.receiver_count() > 0
+    }
+
+    pub(super) fn listen(&self) -> impl Stream<Item = Result<Event, Infallible>> {
         let heard = BroadcastStream::new(self.0.subscribe()).map(|r| match r {
             Ok((kind, page)) => (kind.name(), page),
             // Fell behind: one `sync` stands in for everything missed.
@@ -79,7 +88,12 @@ impl Bus {
 pub async fn stream(
     State(state): State<AppState>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    Sse::new(state.0.events.listen()).keep_alive(KeepAlive::new().interval(KEEPALIVE))
+    sse(&state.0.events)
+}
+
+/// A bus as a server-sent event stream, with a keep-alive comment every [`KEEPALIVE`].
+pub(super) fn sse(bus: &Bus) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    Sse::new(bus.listen()).keep_alive(KeepAlive::new().interval(KEEPALIVE))
 }
 
 /// After any successful change made through `/api`, tells the listeners. Reads and refusals say
@@ -118,6 +132,16 @@ mod tests {
     #[tokio::test]
     async fn announcing_with_nobody_listening_is_fine() {
         Bus::default().announce(Kind::Sync);
+    }
+
+    #[test]
+    fn a_bus_knows_whether_anyone_listens() {
+        let bus = Bus::default();
+        assert!(!bus.has_listeners());
+        let heard = bus.listen();
+        assert!(bus.has_listeners());
+        drop(heard);
+        assert!(!bus.has_listeners());
     }
 
     #[tokio::test]

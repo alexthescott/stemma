@@ -76,6 +76,30 @@ launchd retries every 30 seconds until it is. Logs: `~/Library/Logs/stemma-serve
   from `target/`, which `cargo clean` removes. macOS may ask once whether `stemma` may use the removable volume.
 * The same command installs `watch` (folder sync on a laptop) and `tray` (the menu-bar icon).
 
+### Own and encrypt the store drive
+
+macOS mounts external drives with **ownership ignored** by default: every account on the Mac sees
+every file as its own, so the owner-only modes Stemma sets on the data directory and `node.key` do
+nothing. `stemma serve` warns when it finds this. And a drive that is not encrypted gives everything
+to whoever holds it (see `docs/threat-model.md`). Both are fixed in place, without reformatting.
+Make a backup first (`stemma backup`, below).
+
+```sh
+diskutil info /Volumes/<Drive> | grep -E 'Owners|Encrypted|FileVault|Device Identifier'
+sudo diskutil enableOwnership /Volumes/<Drive>    # Owners: Enabled; it stays set for this volume
+diskutil apfs encryptVolume <Device Identifier> -user disk    # asks for a new password
+diskutil apfs list    # shows "Encryption Progress" until it is done
+```
+
+* Encryption runs in the background while the drive stays in use; the server can keep serving.
+* Write the password down somewhere safe: without it the store is gone. When macOS first asks for it
+  after a restart, tick *Remember this password in my keychain*, so the drive unlocks at login with
+  no one at the screen. Until it is unlocked the server refuses to start and launchd retries every
+  30 seconds, as for a drive that is late to mount.
+* Restart the server afterwards (*Restart Stemma* in the tray, or
+  `launchctl kickstart -k gui/$(id -u)/app.stemma.serve`) and check the warning
+  about ownership is gone from `~/Library/Logs/stemma-serve.log`.
+
 ## 1b. At home (Windows 11)
 
 ```powershell

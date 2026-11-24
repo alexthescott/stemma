@@ -80,6 +80,60 @@ pub trait ServiceManager {
     /// Stops and removes it. False when it was not installed.
     fn uninstall(&self, kind: Kind, home: &Path) -> Res<bool>;
     fn state(&self, kind: Kind, home: &Path) -> State;
+    /// Whether this installed agent starts at login.
+    fn starts_at_login(&self, kind: Kind, home: &Path) -> Res<bool>;
+    /// Turns starting at login on or off. Never removes the agent and never stops or starts what
+    /// is running now: it only decides whether the agent starts at the next login, so the tray can
+    /// turn its own agent off and keep running.
+    fn set_starts_at_login(&self, kind: Kind, home: &Path, on: bool) -> Res<()>;
+}
+
+/// Whether Stemma starts at login, over every agent installed on this computer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AtLogin {
+    /// Nothing installed (`stemma service install` was never run).
+    NotSetUp,
+    On,
+    Off,
+    /// Some installed agents start at login and some do not.
+    Partly,
+}
+
+impl AtLogin {
+    /// From each installed agent's answer; an agent that cannot say counts as on (the default).
+    pub fn from_answers(answers: &[bool]) -> Self {
+        match (answers.iter().any(|a| *a), answers.iter().all(|a| *a)) {
+            _ if answers.is_empty() => AtLogin::NotSetUp,
+            (_, true) => AtLogin::On,
+            (false, _) => AtLogin::Off,
+            _ => AtLogin::Partly,
+        }
+    }
+}
+
+/// Whether the agents installed here start at login.
+pub fn at_login(home: &Path) -> AtLogin {
+    let m = Manager::current().implementation();
+    let answers: Vec<bool> = Kind::ALL
+        .iter()
+        .filter(|k| m.state(**k, home) != State::NotInstalled)
+        .map(|k| m.starts_at_login(*k, home).unwrap_or(true))
+        .collect();
+    AtLogin::from_answers(&answers)
+}
+
+/// Turns starting at login on or off for every installed agent. Returns the kinds changed.
+pub fn set_at_login(home: &Path, on: bool) -> Res<Vec<Kind>> {
+    let m = Manager::current().implementation();
+    let mut done = Vec::new();
+    for kind in Kind::ALL {
+        if m.state(kind, home) == State::NotInstalled {
+            continue;
+        }
+        m.set_starts_at_login(kind, home, on)?;
+        done.push(kind);
+    }
+    Ok(done)
 }
 
 impl Manager {
@@ -151,6 +205,14 @@ pub enum State {
 #[cfg(test)]
 mod quit_tests {
     use super::*;
+
+    #[test]
+    fn at_login_sums_up_the_installed_agents() {
+        assert_eq!(AtLogin::from_answers(&[]), AtLogin::NotSetUp);
+        assert_eq!(AtLogin::from_answers(&[true, true]), AtLogin::On);
+        assert_eq!(AtLogin::from_answers(&[false, false]), AtLogin::Off);
+        assert_eq!(AtLogin::from_answers(&[true, false]), AtLogin::Partly);
+    }
 
     #[test]
     fn quitting_stops_the_server_and_the_watcher_but_never_the_tray_itself() {

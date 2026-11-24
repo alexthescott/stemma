@@ -207,7 +207,8 @@ pub(super) enum Command {
         remote: bool,
     },
     /// Show sync state as a tray icon (macOS menu bar, Windows notification area): a coloured dot and a menu of folders, with
-    /// "Open sync". It runs `stemma status --json --remote` once an hour; no sync logic of its own.
+    /// "Open sync". It runs `stemma status --json --remote` every 15 minutes (and on "Check now"), and
+    /// hears transfers from this computer's sync server as they happen; no sync logic of its own.
     Tray {
         /// Print a macOS launchd agent that opens the tray at login, then exit.
         #[arg(long)]

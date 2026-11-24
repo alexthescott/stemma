@@ -219,6 +219,7 @@ impl DataDir {
                 root
             );
         }
+        warn_if_owners_ignored(root);
         // tmp/ and previews/ are disposable; recreate if the drive lost them.
         fs::create_dir_all(root.join("tmp"))?;
         fs::create_dir_all(root.join("previews"))?;
@@ -436,8 +437,43 @@ pub fn remember_data_dir(config: &Path, data_dir: &Path) -> Result<(), DataDirEr
     Ok(())
 }
 
+/// The warning for a store on a volume that ignores who owns its files, or `None`.
+fn owners_ignored_warning(root: &Path, ignored: Option<bool>) -> Option<String> {
+    (ignored == Some(true)).then(|| {
+        format!(
+            "{} is on a drive that ignores file ownership, so every account on this computer can \
+             read the password hashes and the node key whatever their modes say. Run: sudo \
+             diskutil enableOwnership <the drive> (docs/hosting.md, \"Own and encrypt the store drive\")",
+            root.display()
+        )
+    })
+}
+
+/// Says once per process when the store's volume ignores ownership. The mount table is read
+/// only the first time: the server opens the store again on some requests.
+fn warn_if_owners_ignored(root: &Path) {
+    static CHECKED: std::sync::Once = std::sync::Once::new();
+    CHECKED.call_once(|| {
+        // The mount table names real paths: `/tmp/x` is on the mount of `/private/tmp`.
+        let real = crate::platform::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let ignored = crate::platform::volumes::ignores_ownership(&real);
+        if let Some(msg) = owners_ignored_warning(root, ignored) {
+            log_warn_once!("store", "{msg}");
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_store_on_a_drive_without_owners_is_warned_about() {
+        let root = std::path::Path::new("/Volumes/Stemma/stemma");
+        let msg = super::owners_ignored_warning(root, Some(true)).unwrap();
+        assert!(msg.contains("/Volumes/Stemma/stemma") && msg.contains("enableOwnership"));
+        assert_eq!(super::owners_ignored_warning(root, Some(false)), None);
+        assert_eq!(super::owners_ignored_warning(root, None), None);
+    }
+
     use super::*;
 
     #[test]

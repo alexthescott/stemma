@@ -208,7 +208,9 @@ Carried over from `docs/archive/BUILD_PLAN.md`, which has the context for each.
 Before merging / opening the PR:
 - [ ] Screenshots (`/screenshots`): the offline banner with countdown, settings ▸ about. README rule 8.
 - [ ] `/regress --full` and `/exposure-check` (`src/server/` changed: new `/api/events`, `/api/update-check`).
-- [ ] Build the tray on Windows (`cargo build` there): the tray changes were only compiled on macOS.
+- [ ] Build the tray on Windows (`cargo build` there): the tray changes were only compiled on macOS. Since 2026-11-24
+      also "Start at login" (`schtasks /Change /ENABLE|/DISABLE`, read from `/Query /XML`) and "Open logs" (`explorer.exe`),
+      and on Linux `systemctl --user enable|disable`: unit-tested on the Mac, never compiled for those targets (no cross C toolchain here).
 - [ ] Try the tray by hand: stop `serve`, expect one "not answering" notice after 10 s and one "answering again"; toggle notifications; press "Check for updates".
 - [ ] Press "check for updates" in settings ▸ about once against the real release list.
 - [ ] Merge with the other agent's branch; re-run `npm run build` for the generated `src/web/assets/*.js`.
@@ -219,8 +221,6 @@ Test gaps:
 - [ ] Why the first `nodegone` run failed once on a banner timing race (fixed by waiting for the banner to be visible; cause not traced).
 
 Left out on purpose:
-- [ ] Tray reads `/api/events` instead of polling `/api/local/activity` (needs an events route on the sync-only server and a streaming client in the tray).
-- [ ] Tray: "Starts at login" as a toggle (today it only says yes/no; removing the agent from inside the tray would end the tray). Tray: "Open logs".
 - [ ] Announce changes made straight on the store (CLI, `stemma watch`) on `/api/events`; today only changes through the server are.
 - [ ] Web: `document.title` badge for folders that need attention; skeletons and a persisted last-seen cache for instant cold start.
 - [ ] UI performance budget (time to interactive, long-page memory) beside `tools/perf_budget.json`.

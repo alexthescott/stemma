@@ -4,25 +4,38 @@
 
 use super::model::{self, Dot};
 use crate::client::status::Status;
+use crate::service::AtLogin;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tao::event::{Event, StartCause};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
-/// How often the tray looks. Reading only: it asks where each folder stands and changes nothing.
-const POLL: Duration = Duration::from_secs(60 * 60);
-/// How often the tray reads what is moving right now while something is, and while nothing is.
-/// Local and cheap (the server answers from memory); same cadence as the page.
-const ACTIVE_POLL: Duration = Duration::from_secs(1);
-const IDLE_POLL: Duration = Duration::from_secs(4);
+/// How often the tray looks on its own (owner-decided 2026-11-24; `stemma watch` stays hourly).
+/// Reading only: it asks where each folder stands and changes nothing.
+const POLL: Duration = Duration::from_secs(15 * 60);
+/// How long the event stream may stay silent before the tray stops trusting it. The server sends a
+/// keep-alive every 15 s, so this is three missed in a row.
+const EVENTS_SILENCE: Duration = Duration::from_secs(45);
 const REFRESH: &str = "refresh";
 const OPEN: &str = "open-web";
 const RESTART: &str = "restart";
 const NOTIFY: &str = "toggle-notifications";
 const UPDATE: &str = "check-updates";
+const LOGIN: &str = "toggle-login";
+const LOGS: &str = "open-logs";
 const QUIT: &str = "quit";
+
+/// What wakes the polling thread before its wait is over.
+enum Wake {
+    /// "Check now": look at every folder again.
+    CheckNow,
+    /// The server said something changed (or its event stream opened or closed): read activity.
+    Heard,
+}
 
 enum Msg {
     Status(Box<Result<Status, String>>),
@@ -33,6 +46,8 @@ enum Msg {
     Quit,
     /// Something to tell the person, unless they turned notifications off.
     Notice(String),
+    /// Something the menu shows changed; draw it again from the last status.
+    Redraw,
 }
 
 /// The file that, while it exists, keeps the tray from sending notifications.
@@ -55,20 +70,42 @@ fn set_notifications(on: bool) {
     };
 }
 
-/// Whether Stemma starts when this person logs in, asked once (it runs the service manager).
-fn starts_at_login() -> bool {
-    static ANSWER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ANSWER.get_or_init(|| {
-        let Ok(home) = crate::service::home_dir() else {
-            return false;
-        };
-        !matches!(
-            crate::service::Manager::current()
-                .implementation()
-                .state(crate::service::Kind::Tray, &home),
-            crate::service::State::NotInstalled
-        )
+/// Whether Stemma starts when this person logs in. Asking runs the service manager a few times,
+/// and the menu is drawn on every status, so the answer is kept until "Start at login" changes it.
+static AT_LOGIN: std::sync::Mutex<Option<AtLogin>> = std::sync::Mutex::new(None);
+
+fn at_login() -> AtLogin {
+    let mut kept = AT_LOGIN.lock().unwrap_or_else(|e| e.into_inner());
+    *kept.get_or_insert_with(|| {
+        crate::service::home_dir().map_or(AtLogin::NotSetUp, |h| crate::service::at_login(&h))
     })
+}
+
+/// "Start at login": turns it off when it is on, on otherwise, for every installed agent, off
+/// the event loop. Nothing is uninstalled or stopped; it decides only what starts at next login.
+fn toggle_at_login(redraw: impl FnOnce() + Send + 'static) {
+    let on = at_login() != AtLogin::On;
+    std::thread::spawn(move || {
+        let result = crate::service::home_dir().and_then(|h| crate::service::set_at_login(&h, on));
+        if let Err(e) = result {
+            os::notify(&format!("Could not change starting at login: {e}"));
+        }
+        *AT_LOGIN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        redraw();
+    });
+}
+
+/// "Open logs": the folder the service logs are written to.
+fn open_logs() {
+    let dir = crate::platform::log_dir().or_else(|| {
+        let home = crate::service::home_dir().ok()?;
+        let log = crate::service::log_path(&home, crate::service::Kind::Serve);
+        log.parent().map(std::path::Path::to_path_buf)
+    });
+    match dir {
+        Some(d) if d.is_dir() => os::open_folder(&d),
+        _ => os::notify("No logs yet: Stemma has not been installed as a service here."),
+    }
 }
 
 /// "Check for updates": asks once, off the event loop, and says what it found. A person pressed
@@ -156,6 +193,35 @@ impl Local {
             .ok()
     }
 
+    /// Reads `GET /api/local/events` until it ends, is silent for [`EVENTS_SILENCE`], or the polling
+    /// thread is gone, waking that thread for every event. False when the stream never opened (the
+    /// server is down, or is an older one without it).
+    fn events(&self, wake: &std::sync::mpsc::Sender<Wake>, listening: &AtomicBool) -> bool {
+        use std::io::BufRead;
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(2)))
+            .timeout_recv_response(Some(Duration::from_secs(5)))
+            .timeout_per_read(Some(EVENTS_SILENCE))
+            .build()
+            .into();
+        let Ok(res) = agent
+            .get(&format!("http://{}/api/local/events", self.host))
+            .header("Cookie", self.cookie())
+            .call()
+        else {
+            return false;
+        };
+        listening.store(true, Ordering::SeqCst);
+        let mut events = model::EventLines::default();
+        for line in std::io::BufReader::new(res.into_body().into_reader()).lines() {
+            let Ok(line) = line else { break };
+            if events.line(&line).is_some() && wake.send(Wake::Heard).is_err() {
+                break;
+            }
+        }
+        true
+    }
+
     /// `POST /api/local/check`: has the server look at every folder now. The answer is not used;
     /// the tray reads the same look with `stemma status`, and the page shows what the server saw.
     fn check(&self) {
@@ -165,6 +231,28 @@ impl Local {
             .header("Cookie", self.cookie())
             .header("x-stemma-local", "1")
             .send_empty();
+    }
+}
+
+/// Holds the local server's `/api/local/events` open and wakes the polling thread whenever the
+/// server says something, and when the stream opens or ends, so idle activity is read on news and
+/// not every few seconds. Reconnects with a growing pause (the token changes when the server
+/// restarts, so `local-url` is read again each time). Returns when the polling thread is gone.
+fn listen_for_events(wake: &std::sync::mpsc::Sender<Wake>, listening: &AtomicBool) {
+    const FIRST_PAUSE: Duration = Duration::from_secs(2);
+    let mut pause = FIRST_PAUSE;
+    loop {
+        if let Some(l) = local_endpoint() {
+            if l.events(wake, listening) {
+                pause = FIRST_PAUSE;
+                listening.store(false, Ordering::SeqCst);
+                if wake.send(Wake::Heard).is_err() {
+                    return;
+                }
+            }
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_secs(30));
     }
 }
 
@@ -219,10 +307,8 @@ fn menu_for(result: &Result<Status, String>) -> Result<Menu, tray_icon::menu::Er
     }
     menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&disabled(&format!("Stemma {}", env!("CARGO_PKG_VERSION"))))?;
-    menu.append(&disabled(&format!(
-        "Starts at login: {}",
-        if starts_at_login() { "yes" } else { "no" }
-    )))?;
+    let (login_text, can_toggle) = model::login_line(at_login());
+    menu.append(&MenuItem::with_id(LOGIN, login_text, can_toggle, None))?;
     menu.append(&MenuItem::with_id(
         NOTIFY,
         format!(
@@ -237,6 +323,7 @@ fn menu_for(result: &Result<Status, String>) -> Result<Menu, tray_icon::menu::Er
     menu.append(&MenuItem::with_id(OPEN, "Open web UI", true, None))?;
     menu.append(&MenuItem::with_id(REFRESH, "Check now", true, None))?;
     menu.append(&MenuItem::with_id(RESTART, "Restart Stemma", true, None))?;
+    menu.append(&MenuItem::with_id(LOGS, "Open logs", true, None))?;
     menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&MenuItem::with_id(QUIT, "Quit Stemma Tray", true, None))?;
     Ok(menu)
@@ -279,9 +366,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         let _ = p.send_event(Msg::Menu(e.id));
     }));
 
-    let (nudge, wake) = std::sync::mpsc::channel::<()>();
+    let (nudge, wake) = std::sync::mpsc::channel::<Wake>();
+    let listening = Arc::new(AtomicBool::new(false));
+    let (n, l) = (nudge.clone(), Arc::clone(&listening));
+    std::thread::spawn(move || listen_for_events(&n, &l));
     let p = proxy.clone();
-    std::thread::spawn(move || poll_status(&p, &wake));
+    std::thread::spawn(move || poll_status(&p, &wake, &listening));
 
     let mut tray: Option<TrayIcon> = None;
     let mut last: Option<Result<Status, String>> = None;
@@ -321,6 +411,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     os::notify(&text);
                 }
             }
+            Event::UserEvent(Msg::Redraw) => {
+                if let (Some(t), Some(r)) = (&tray, &last) {
+                    show(t, r);
+                }
+            }
             Event::UserEvent(Msg::Quit) => {
                 tray = None;
                 *flow = ControlFlow::Exit;
@@ -341,7 +436,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     });
                 }
                 REFRESH => {
-                    let _ = nudge.send(());
+                    let _ = nudge.send(Wake::CheckNow);
                 }
                 NOTIFY => {
                     set_notifications(!notifications_on());
@@ -351,6 +446,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 UPDATE => check_for_updates(),
+                LOGIN => {
+                    let p = proxy.clone();
+                    toggle_at_login(move || {
+                        let _ = p.send_event(Msg::Redraw);
+                    });
+                }
+                LOGS => open_logs(),
                 RESTART => {
                     let p = proxy.clone();
                     os::restart(move || {
@@ -365,10 +467,15 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     })
 }
 
-/// Sends the status to the event loop: the full look (`stemma status --remote`) at start, hourly,
-/// on "Check now" (a message on `wake`) and when a transfer ends; what is moving right now is read
-/// from the local server every second or few. Returns when the event loop is gone.
-fn poll_status(p: &EventLoopProxy<Msg>, wake: &std::sync::mpsc::Receiver<()>) {
+/// Sends the status to the event loop: the full look (`stemma status --remote`) at start, every 15 minutes,
+/// on "Check now" (a message on `wake`) and when a transfer ends. What is moving right now is read
+/// from the local server every second while something moves; while idle, when its event stream
+/// says so (`listening`), or every few seconds without one. Returns when the event loop is gone.
+fn poll_status(
+    p: &EventLoopProxy<Msg>,
+    wake: &std::sync::mpsc::Receiver<Wake>,
+    listening: &AtomicBool,
+) {
     let mut base: Result<Status, String> = Err("checking...".into());
     let mut next_look = Instant::now();
     let mut forced = false;
@@ -424,9 +531,14 @@ fn poll_status(p: &EventLoopProxy<Msg>, wake: &std::sync::mpsc::Receiver<()>) {
         if p.send_event(Msg::Status(Box::new(shown))).is_err() {
             return; // the event loop is gone
         }
-        let wait = liveness.wait(if moving { ACTIVE_POLL } else { IDLE_POLL });
+        let wait = liveness.wait(model::idle_wait(
+            moving,
+            local.is_some() && listening.load(Ordering::SeqCst),
+            next_look.saturating_duration_since(Instant::now()),
+        ));
         match wake.recv_timeout(wait) {
-            Ok(()) => forced = true,
+            Ok(Wake::CheckNow) => forced = true,
+            Ok(Wake::Heard) => {}
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
         }
@@ -453,7 +565,16 @@ mod os {
     pub fn first_run_hint() {}
 
     pub fn open_url(url: &str) {
-        let _ = Command::new("open").arg(url).spawn();
+        open(std::ffi::OsStr::new(url));
+    }
+
+    /// Shows a folder in the Finder.
+    pub fn open_folder(dir: &std::path::Path) {
+        open(dir.as_os_str());
+    }
+
+    fn open(what: &std::ffi::OsStr) {
+        let _ = Command::new("open").arg(what).spawn();
     }
 
     /// A macOS notification via `osascript`. The text is passed as arguments, never spliced
@@ -535,6 +656,11 @@ mod os {
         let mut cmd = Command::new("rundll32.exe");
         cmd.args(["url.dll,FileProtocolHandler", url]);
         let _ = cmd.spawn();
+    }
+
+    /// Shows a folder in File Explorer.
+    pub fn open_folder(dir: &std::path::Path) {
+        let _ = Command::new("explorer.exe").arg(dir).spawn();
     }
 
     /// A Windows toast, shown through PowerShell's own app identity so no installer or

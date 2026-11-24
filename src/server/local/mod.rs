@@ -74,6 +74,9 @@ pub struct LocalState {
     looked_at_config: Arc<Mutex<Option<std::time::SystemTime>>>,
     /// Hashes of folder files worked out for playing them (see `play`).
     memo: Arc<crate::client::localcopy::Memo>,
+    /// Who listens to `/api/local/events` (the tray): told when a job starts or ends, and when
+    /// another process starts or stops syncing a folder, so it reads activity then and not on a timer.
+    events: super::events::Bus,
 }
 
 /// A bring-in that runs in the background so the page can show how far it has got.
@@ -110,6 +113,7 @@ impl LocalState {
             looking: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             looked_at_config: Arc::new(Mutex::new(None)),
             memo: Arc::default(),
+            events: super::events::Bus::default(),
         }
     }
 
@@ -121,6 +125,28 @@ impl LocalState {
             me.look_in_background();
             std::thread::sleep(CHECK_EVERY);
         });
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let mut last = None;
+            loop {
+                std::thread::sleep(BUSY_EVERY);
+                last = me.tell_if_busy_changed(last);
+            }
+        });
+    }
+
+    /// Compares which folders another process is syncing with `last` and announces `busy` when
+    /// that changed. With nobody listening nothing is read; a listener reads activity when it
+    /// connects, so the first reading after that is only remembered. Returns the reading.
+    fn tell_if_busy_changed(&self, last: Option<Vec<String>>) -> Option<Vec<String>> {
+        if !self.events.has_listeners() {
+            return None;
+        }
+        let now = busy_folders(self.cfg());
+        if last.as_ref().is_some_and(|l| *l != now) {
+            self.events.announce(super::events::Kind::Busy);
+        }
+        Some(now)
     }
 
     /// Starts looking at every folder on another thread, unless a look is already running. For
@@ -220,6 +246,7 @@ impl LocalState {
         let me = self.clone();
         let named = format!("job {id} ({what}, {})", jobs_project(&me, id));
         log_info!("job", "{named} started");
+        self.events.announce(super::events::Kind::Job);
         std::thread::spawn(move || {
             let began = std::time::Instant::now();
             let status = work(&me, progress);
@@ -233,6 +260,7 @@ impl LocalState {
             if let Some(job) = me.jobs.lock_or_recover().get_mut(&id) {
                 job.status = status;
             }
+            me.events.announce(super::events::Kind::Job);
         });
         id
     }
@@ -470,6 +498,34 @@ struct DirQuery {
     dir: String,
 }
 
+/// How often the server checks whether another process started or stopped syncing a folder,
+/// while someone listens to `/api/local/events`. Local file reads only.
+const BUSY_EVERY: Duration = Duration::from_secs(2);
+
+/// The folders some process holds the sync lock on now (the same reading as `busy` in activity).
+fn busy_folders(cfg: &Path) -> Vec<String> {
+    use crate::client::{links::link_id, lock};
+    links::load(cfg)
+        .map(|l| {
+            l.links
+                .into_iter()
+                .map(|l| l.dir)
+                .filter(|d| lock::is_busy(cfg, &link_id(d)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `GET /api/local/events`: tells the tray when to read activity, instead of it asking every few
+/// seconds. Says only `hello`, `job` and `busy`: no folder names, nothing to log.
+async fn get_events(
+    Extension(st): Extension<LocalState>,
+) -> axum::response::Sse<
+    impl tokio_stream::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>,
+> {
+    super::events::sse(&st.events)
+}
+
 /// All the routes. Generic over the surrounding router's state: nothing here uses it, the local
 /// state travels as an extension.
 pub fn routes<S>(state: LocalState) -> Router<S>
@@ -504,6 +560,7 @@ where
         .route("/api/local/job", get(get_job))
         .route("/api/local/resume", post(post_resume))
         .route("/api/local/activity", get(get_activity))
+        .route("/api/local/events", get(get_events))
         .route("/api/local/unfollow", post(post_unfollow))
         .route("/api/local/relink", post(post_relink))
         .route("/api/local/follow-line", post(post_follow_line))
@@ -678,5 +735,94 @@ mod fetch_cadence_tests {
             "{CHECK_EVERY:?}"
         );
         assert!(CHECK_EVERY >= PAGE_LOOK_REUSE * 2, "{CHECK_EVERY:?}");
+    }
+}
+
+#[cfg(test)]
+mod events_tests {
+    use super::*;
+    use tokio_stream::StreamExt;
+
+    fn link(dir: &str) -> Link {
+        Link {
+            dir: dir.into(),
+            server: "http://127.0.0.1:1".into(),
+            project: "p".into(),
+            line: "main".into(),
+            last_synced: None,
+            last_synced_at: None,
+        }
+    }
+
+    /// The tray waits on `/api/local/events` instead of asking every few seconds, so a job must
+    /// say when it starts and when it ends.
+    #[tokio::test]
+    async fn a_job_is_announced_when_it_starts_and_when_it_ends() {
+        let cfg = tempfile::tempdir().unwrap();
+        let st = LocalState::new(cfg.path().to_path_buf());
+        let mut heard = Box::pin(st.events.listen());
+        let _hello = heard.next().await.expect("hello");
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        st.spawn_job("test", "p".into(), "/m/one".into(), move |_, _| {
+            let _ = wait.recv();
+            JobStatus::Done {
+                dir: "/m/one".into(),
+            }
+        });
+        let started = tokio::time::timeout(Duration::from_secs(5), heard.next()).await;
+        assert!(matches!(started, Ok(Some(_))), "start announced");
+        go.send(()).unwrap();
+        let ended = tokio::time::timeout(Duration::from_secs(5), heard.next()).await;
+        assert!(matches!(ended, Ok(Some(_))), "end announced");
+    }
+
+    /// A sync run by `stemma watch` or the command line is not a job of this server; the server
+    /// notices its lock and says `busy`, so the tray sees it without polling.
+    #[test]
+    fn another_process_syncing_a_folder_is_announced_once_it_starts_and_once_it_stops() {
+        let cfg = tempfile::tempdir().unwrap();
+        let dir = cfg.path().join("one").to_string_lossy().into_owned();
+        links::save(
+            cfg.path(),
+            &links::Links {
+                links: vec![link(&dir)],
+            },
+        )
+        .unwrap();
+        let st = LocalState::new(cfg.path().to_path_buf());
+        assert_eq!(
+            st.tell_if_busy_changed(None),
+            None,
+            "nobody listens: nothing read"
+        );
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let mut heard = Box::pin(st.events.listen());
+        let _hello = rt.block_on(heard.next()).expect("hello");
+        let first = st.tell_if_busy_changed(None);
+        assert_eq!(first, Some(vec![]), "the first reading is only remembered");
+
+        let id = crate::client::links::link_id(&dir);
+        let held = crate::client::lock::lock_link(cfg.path(), &id, "a sync").unwrap();
+        let busy = st.tell_if_busy_changed(first);
+        assert_eq!(busy, Some(vec![dir.clone()]));
+        let same = st.tell_if_busy_changed(busy);
+        drop(held);
+        let idle = st.tell_if_busy_changed(same);
+        assert_eq!(idle, Some(vec![]));
+
+        // Exactly two announcements: busy, then idle again; the unchanged reading said nothing.
+        let mut count = 0;
+        rt.block_on(async {
+            while let Ok(Some(_)) =
+                tokio::time::timeout(Duration::from_millis(100), heard.next()).await
+            {
+                count += 1;
+            }
+        });
+        assert_eq!(count, 2);
     }
 }
