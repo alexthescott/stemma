@@ -61,6 +61,38 @@ impl super::ServiceManager for TaskScheduler {
     fn state(&self, kind: Kind, home: &Path) -> State {
         state(kind, &super::log_path(home, kind))
     }
+
+    fn starts_at_login(&self, kind: Kind, _home: &Path) -> Res<bool> {
+        let out = schtasks(&["/Query", "/TN", &task_name(kind), "/XML"])?;
+        if !out.status.success() {
+            return Err(format!("could not read task {}", task_name(kind)).into());
+        }
+        // Drop NULs in case the console handed the XML over as UTF-16.
+        Ok(task_enabled(
+            &String::from_utf8_lossy(&out.stdout).replace('\0', ""),
+        ))
+    }
+
+    /// A disabled task does not run at log on, and cannot be run by hand either until it is
+    /// enabled again; what is running now keeps running.
+    fn set_starts_at_login(&self, kind: Kind, _home: &Path, on: bool) -> Res<()> {
+        let flag = if on { "/ENABLE" } else { "/DISABLE" };
+        check(
+            schtasks(&["/Change", "/TN", &task_name(kind), flag])?,
+            "change the task",
+        )
+    }
+}
+
+/// Whether a task's XML (`schtasks /Query /XML`, not localized) says the task is enabled: its
+/// `<Settings>` hold `<Enabled>false</Enabled>` when it is not. Triggers have their own
+/// `<Enabled>`, which is not this.
+fn task_enabled(xml: &str) -> bool {
+    let settings = xml
+        .split_once("<Settings>")
+        .and_then(|(_, rest)| rest.split_once("</Settings>"))
+        .map_or("", |(inside, _)| inside);
+    !settings.contains("<Enabled>false</Enabled>")
 }
 
 pub fn task_name(kind: Kind) -> String {
@@ -608,6 +640,21 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_task_is_enabled_unless_its_settings_say_otherwise() {
+        let on = "<Task><Triggers><LogonTrigger><Enabled>false</Enabled></LogonTrigger></Triggers>\
+                  <Settings><Hidden>true</Hidden></Settings></Task>";
+        assert!(
+            super::task_enabled(on),
+            "a trigger's Enabled is not the task's"
+        );
+        let off = "<Task><Settings><Enabled>false</Enabled></Settings></Task>";
+        assert!(!super::task_enabled(off));
+        assert!(super::task_enabled(
+            "<Task><Settings><Enabled>true</Enabled></Settings></Task>"
+        ));
+    }
+
     use super::*;
 
     fn spec(kind: Kind) -> Spec {

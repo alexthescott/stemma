@@ -94,6 +94,25 @@ impl super::ServiceManager for Systemd {
     fn state(&self, kind: Kind, home: &Path) -> State {
         state(kind, &default_unit_dir(home))
     }
+
+    fn starts_at_login(&self, kind: Kind, _home: &Path) -> Res<bool> {
+        // `is-enabled` exits non-zero for "disabled", so read the word, not the status.
+        let out = systemctl(&["is-enabled", &unit_name(kind)])?;
+        Ok(String::from_utf8_lossy(&out.stdout).trim() == "enabled")
+    }
+
+    fn set_starts_at_login(&self, kind: Kind, _home: &Path, on: bool) -> Res<()> {
+        let out = systemctl(&[if on { "enable" } else { "disable" }, &unit_name(kind)])?;
+        if !out.status.success() {
+            return Err(format!(
+                "systemctl could not change {}: {}",
+                unit_name(kind),
+                String::from_utf8_lossy(&out.stderr).trim()
+            )
+            .into());
+        }
+        Ok(())
+    }
 }
 
 /// The systemd unit for `spec`.

@@ -34,7 +34,7 @@ const COMMANDS: &[(&str, usize)] = &[
     ("service/launchd.rs", 2),
     ("service/schtasks.rs", 2),
     ("service/systemd.rs", 2),
-    ("tray/shell.rs", 6),
+    ("tray/shell.rs", 7),
 ];
 
 /// SQL assembled with `format!`. Each interpolates a constant (a column list or a fixed table

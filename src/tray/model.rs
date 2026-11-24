@@ -468,6 +468,21 @@ fn xml(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// The "Start at login" menu line, and whether it can be pressed. With nothing installed there is
+/// nothing to turn on from here: that is `stemma service install`.
+pub fn login_line(state: crate::service::AtLogin) -> (String, bool) {
+    use crate::service::AtLogin;
+    match state {
+        AtLogin::NotSetUp => (
+            "Start at login: not set up (stemma service install)".into(),
+            false,
+        ),
+        AtLogin::On => ("Start at login: on".into(), true),
+        AtLogin::Off => ("Start at login: off".into(), true),
+        AtLogin::Partly => ("Start at login: partly (press to turn on)".into(), true),
+    }
+}
+
 /// A launchd agent that opens the tray at login and restarts it if it quits unexpectedly.
 pub fn launchd_plist(exe: &str, log: &str) -> String {
     format!(
@@ -817,6 +832,19 @@ mod tests {
             s.folders[0].server = linked.into();
             assert_eq!(web_url(&s), opened, "{linked}");
         }
+    }
+
+    #[test]
+    fn the_login_line_says_the_state_and_is_pressable_only_when_installed() {
+        use crate::service::AtLogin;
+        assert_eq!(login_line(AtLogin::On), ("Start at login: on".into(), true));
+        assert_eq!(
+            login_line(AtLogin::Off),
+            ("Start at login: off".into(), true)
+        );
+        assert!(login_line(AtLogin::Partly).1);
+        let (text, pressable) = login_line(AtLogin::NotSetUp);
+        assert!(text.contains("stemma service install") && !pressable);
     }
 
     #[test]

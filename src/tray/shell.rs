@@ -4,6 +4,7 @@
 
 use super::model::{self, Dot};
 use crate::client::status::Status;
+use crate::service::AtLogin;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tao::event::{Event, StartCause};
@@ -23,6 +24,8 @@ const OPEN: &str = "open-web";
 const RESTART: &str = "restart";
 const NOTIFY: &str = "toggle-notifications";
 const UPDATE: &str = "check-updates";
+const LOGIN: &str = "toggle-login";
+const LOGS: &str = "open-logs";
 const QUIT: &str = "quit";
 
 enum Msg {
@@ -34,6 +37,8 @@ enum Msg {
     Quit,
     /// Something to tell the person, unless they turned notifications off.
     Notice(String),
+    /// Something the menu shows changed; draw it again from the last status.
+    Redraw,
 }
 
 /// The file that, while it exists, keeps the tray from sending notifications.
@@ -56,20 +61,42 @@ fn set_notifications(on: bool) {
     };
 }
 
-/// Whether Stemma starts when this person logs in, asked once (it runs the service manager).
-fn starts_at_login() -> bool {
-    static ANSWER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ANSWER.get_or_init(|| {
-        let Ok(home) = crate::service::home_dir() else {
-            return false;
-        };
-        !matches!(
-            crate::service::Manager::current()
-                .implementation()
-                .state(crate::service::Kind::Tray, &home),
-            crate::service::State::NotInstalled
-        )
+/// Whether Stemma starts when this person logs in. Asking runs the service manager a few times,
+/// and the menu is drawn on every status, so the answer is kept until "Start at login" changes it.
+static AT_LOGIN: std::sync::Mutex<Option<AtLogin>> = std::sync::Mutex::new(None);
+
+fn at_login() -> AtLogin {
+    let mut kept = AT_LOGIN.lock().unwrap_or_else(|e| e.into_inner());
+    *kept.get_or_insert_with(|| {
+        crate::service::home_dir().map_or(AtLogin::NotSetUp, |h| crate::service::at_login(&h))
     })
+}
+
+/// "Start at login": turns it off when it is on, on otherwise, for every installed agent, off
+/// the event loop. Nothing is uninstalled or stopped; it decides only what starts at next login.
+fn toggle_at_login(redraw: impl FnOnce() + Send + 'static) {
+    let on = at_login() != AtLogin::On;
+    std::thread::spawn(move || {
+        let result = crate::service::home_dir().and_then(|h| crate::service::set_at_login(&h, on));
+        if let Err(e) = result {
+            os::notify(&format!("Could not change starting at login: {e}"));
+        }
+        *AT_LOGIN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        redraw();
+    });
+}
+
+/// "Open logs": the folder the service logs are written to.
+fn open_logs() {
+    let dir = crate::platform::log_dir().or_else(|| {
+        let home = crate::service::home_dir().ok()?;
+        let log = crate::service::log_path(&home, crate::service::Kind::Serve);
+        log.parent().map(std::path::Path::to_path_buf)
+    });
+    match dir {
+        Some(d) if d.is_dir() => os::open_folder(&d),
+        _ => os::notify("No logs yet: Stemma has not been installed as a service here."),
+    }
 }
 
 /// "Check for updates": asks once, off the event loop, and says what it found. A person pressed
@@ -220,10 +247,8 @@ fn menu_for(result: &Result<Status, String>) -> Result<Menu, tray_icon::menu::Er
     }
     menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&disabled(&format!("Stemma {}", env!("CARGO_PKG_VERSION"))))?;
-    menu.append(&disabled(&format!(
-        "Starts at login: {}",
-        if starts_at_login() { "yes" } else { "no" }
-    )))?;
+    let (login_text, can_toggle) = model::login_line(at_login());
+    menu.append(&MenuItem::with_id(LOGIN, login_text, can_toggle, None))?;
     menu.append(&MenuItem::with_id(
         NOTIFY,
         format!(
@@ -238,6 +263,7 @@ fn menu_for(result: &Result<Status, String>) -> Result<Menu, tray_icon::menu::Er
     menu.append(&MenuItem::with_id(OPEN, "Open web UI", true, None))?;
     menu.append(&MenuItem::with_id(REFRESH, "Check now", true, None))?;
     menu.append(&MenuItem::with_id(RESTART, "Restart Stemma", true, None))?;
+    menu.append(&MenuItem::with_id(LOGS, "Open logs", true, None))?;
     menu.append(&PredefinedMenuItem::separator())?;
     menu.append(&MenuItem::with_id(QUIT, "Quit Stemma Tray", true, None))?;
     Ok(menu)
@@ -322,6 +348,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     os::notify(&text);
                 }
             }
+            Event::UserEvent(Msg::Redraw) => {
+                if let (Some(t), Some(r)) = (&tray, &last) {
+                    show(t, r);
+                }
+            }
             Event::UserEvent(Msg::Quit) => {
                 tray = None;
                 *flow = ControlFlow::Exit;
@@ -352,6 +383,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 UPDATE => check_for_updates(),
+                LOGIN => {
+                    let p = proxy.clone();
+                    toggle_at_login(move || {
+                        let _ = p.send_event(Msg::Redraw);
+                    });
+                }
+                LOGS => open_logs(),
                 RESTART => {
                     let p = proxy.clone();
                     os::restart(move || {
@@ -454,7 +492,16 @@ mod os {
     pub fn first_run_hint() {}
 
     pub fn open_url(url: &str) {
-        let _ = Command::new("open").arg(url).spawn();
+        open(std::ffi::OsStr::new(url));
+    }
+
+    /// Shows a folder in the Finder.
+    pub fn open_folder(dir: &std::path::Path) {
+        open(dir.as_os_str());
+    }
+
+    fn open(what: &std::ffi::OsStr) {
+        let _ = Command::new("open").arg(what).spawn();
     }
 
     /// A macOS notification via `osascript`. The text is passed as arguments, never spliced
@@ -536,6 +583,11 @@ mod os {
         let mut cmd = Command::new("rundll32.exe");
         cmd.args(["url.dll,FileProtocolHandler", url]);
         let _ = cmd.spawn();
+    }
+
+    /// Shows a folder in File Explorer.
+    pub fn open_folder(dir: &std::path::Path) {
+        let _ = Command::new("explorer.exe").arg(dir).spawn();
     }
 
     /// A Windows toast, shown through PowerShell's own app identity so no installer or
