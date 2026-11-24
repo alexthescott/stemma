@@ -1,0 +1,13 @@
+{
+  "ceilings": {
+    "tracked_bytes": 10000000,
+    "git_bytes": 40000000,
+    "screenshots_bytes": 5000000,
+    "longest_production_rust_file_lines": 1600,
+    "rust_production_lines": 55000
+  },
+  "max_tracked_file_bytes": 1000000,
+  "max_production_file_lines": 1600,
+  "allow_large": [],
+  "allow_long": []
+}

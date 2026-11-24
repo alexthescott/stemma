@@ -1,6 +1,7 @@
 // "Push": send lines of your own to a node that has allowed pushes for the project. They arrive
 // there as copies named line@you; nothing of theirs moves, and the people there merge. A preview
 // comes first and sends nothing.
+import { machineAdmin } from './instance.js';
 import { h, whenClosed, fmtBytes } from './dom.js';
 import { get } from './api.js';
 import { runJob, getNodes, nodeUrls, plural } from './jobs.js';
@@ -121,7 +122,7 @@ export function openPushDialog({ project, peer = null, lines = null, onDone }) {
         body.replaceChildren(h('p', { class: 'muted' }, 'pushing sends whole versions. it adds copies on the other node and never moves or merges anything there.'), h('label', null, 'send to', who), h('fieldset', { class: 'lines-pick' }, h('legend', null, 'lines'), ...boxes), out, error, h('div', { class: 'row end' }, close, previewBtn, sendBtn));
     }
 }
-/** The "push…" button for a project page, for admins only (node actions are theirs). */
+/** The "push…" button for a project page, for an admin at the node's computer only (node actions are theirs). */
 export async function pushButton(project, onDone, line = null) {
     let me;
     try {
@@ -130,7 +131,7 @@ export async function pushButton(project, onDone, line = null) {
     catch {
         return null;
     }
-    if (me.role !== 'admin')
+    if (!machineAdmin(me.role))
         return null;
     return h('button', { class: 'button', type: 'button', title: 'Send your lines to a linked node', onclick: () => openPushDialog({ project, lines: line ? [line] : null, onDone }) }, 'push…');
 }

@@ -15,13 +15,25 @@ const KIND_NAMES: Record<string, string> = { image: 'image', audio: 'audio', vid
 export const kindLabel = (it: { name: string; isDir?: boolean; kind?: string }) => (it.isDir ? 'folder' : (KIND_NAMES[it.kind!] || (extOf(it.name) ? `${extOf(it.name)} file` : 'file')));
 export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
+// How each thumbnail this page has already asked for ended. Opening a file redraws the whole page,
+// and these go straight back as they were (the image from the browser's cache) instead of each
+// loading again behind the dither. A preview URL names one version's file, and the server keeps a
+// failure (424, e.g. an mp3 with no cover art), so asking again would give the same answer. A missed
+// connection or a timeout is not kept: the next redraw asks again.
+const known = new Map<string, 'ready' | 'none' | 'failed'>();
+
 /** Loads an image thumbnail into `thumb` once it scrolls into view. `quiet`: a failure is normal (no embedded art), so keep the icon as is. */
 export function lazyThumbnail(thumb: HTMLElement, url: string, { quiet = false }: { quiet?: boolean } = {}) {
+  const ended = known.get(url);
+  if (ended === 'ready') { clear(thumb); thumb.append(h('img', { alt: '', class: 'thumb-img', draggable: 'false', src: url })); }
+  else if (ended === 'failed' && !quiet) thumb.classList.add('failed');
+  if (ended) return;
   const observer = new IntersectionObserver((seen) => {
     if (!seen.some((i) => i.isIntersecting)) return;
     observer.disconnect();
     const img = h('img', { alt: '', class: 'thumb-img', draggable: 'false' });
-    loadThumbnail(img, url, (state) => {
+    loadThumbnail(img, url, (state, final) => {
+      if (final) known.set(url, state as 'ready' | 'none' | 'failed');
       if (state === 'ready') { clear(thumb); thumb.classList.remove('pending'); img.classList.add('arrive'); thumb.append(img); }
       else if (state === 'pending') thumb.classList.add('pending');
       else { thumb.classList.remove('pending'); if (state === 'failed' && !quiet) thumb.classList.add('failed'); }

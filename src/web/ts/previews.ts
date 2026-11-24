@@ -8,8 +8,8 @@ let active = 0;
 const waiting: (() => void)[] = [];
 
 export type PreviewResult =
-  | { state: 'ready'; res: Response }
-  | { state: 'failed' | 'none' | 'timeout'; res?: undefined };
+  | { state: 'ready'; res: Response; status?: undefined }
+  | { state: 'failed' | 'none' | 'timeout'; res?: undefined; status?: number };
 export type PreviewOptions = { tries?: number; delay?: number; signal?: AbortSignal };
 
 function acquire() {
@@ -33,7 +33,7 @@ export async function fetchPreview(url: string, { tries = 60, delay = 1500, sign
       try { res = await raw(url, { signal }); } catch { return { state: 'failed' }; }
       if (res.status === 200) return { state: 'ready', res };
       if (res.status === 404) return { state: 'none' };
-      if (res.status !== 202) return { state: 'failed' };
+      if (res.status !== 202) return { state: 'failed', status: res.status };
       release(); // don't hold a slot while sleeping
       await sleep(delay);
       await acquire();
@@ -44,18 +44,19 @@ export async function fetchPreview(url: string, { tries = 60, delay = 1500, sign
   }
 }
 
-/** Fills `img` with a thumbnail when ready; calls onState for placeholder updates. */
-export async function loadThumbnail(img: HTMLImageElement, url: string, onState?: (state: string) => void) {
-  onState?.('pending');
-  const { state, res } = await fetchPreview(url);
+/** Fills `img` with a thumbnail when ready; calls onState for placeholder updates. `final`: the
+ * node's own lasting answer (ready, none, or a kept failure), not a missed connection or timeout. */
+export async function loadThumbnail(img: HTMLImageElement, url: string, onState?: (state: string, final: boolean) => void) {
+  onState?.('pending', false);
+  const { state, res, status } = await fetchPreview(url);
   if (state === 'ready') {
     // Read the body fully so the browser's HTTP cache keeps it (ETag + max-age), then let the
     // <img> load from that cache. No Blob in JS memory and no blob: URLs to leak or re-decode.
     await res.arrayBuffer();
     img.decoding = 'async';
     img.src = url;
-    onState?.('ready');
+    onState?.('ready', true);
   } else {
-    onState?.(state);
+    onState?.(state, state === 'none' || status === 424);
   }
 }

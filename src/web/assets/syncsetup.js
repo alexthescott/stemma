@@ -11,13 +11,13 @@ import { get } from './api.js';
 import { nodesView } from './nodes.js';
 import { reachWindow } from './reach.js';
 import { accountsSection, computerSection } from './syncsettings.js';
-import { instance, localFolders } from './instance.js';
+import { instance, localFolders, machineAdmin } from './instance.js';
 const SECTIONS = ['computer', 'reach', 'nodes', 'accounts'];
 /** True for the sub-addresses of #/sync that open the setup screen. */
 export const isSetupAddress = (sub) => sub === 'setup' || SECTIONS.includes(sub);
 const sectionAddress = (id) => `#/sync/${id}`;
 export async function syncSetupView(root, sub, me, again) {
-    const admin = me.role === 'admin';
+    const admin = machineAdmin(me.role);
     const mine = localFolders() && (admin || instance().kind === 'client');
     const hosting = admin && instance().kind === 'host' && instance().store;
     const settings = admin || mine;
@@ -49,7 +49,10 @@ export async function syncSetupView(root, sub, me, again) {
     const setValue = (id, text) => { const v = values.get(id); if (v)
         v.textContent = text; };
     setValue('computer', instance().kind !== 'client' && instance().store ? 'hosting a node' : 'syncing folders only');
-    root.replaceChildren(h('div', { class: 'page-head' }, h('h1', null, 'setup'), h('span', { class: 'muted' }, 'what this computer is, who can reach it, who it talks to · most of this is set once')), h('p', null, h('a', { href: '#/sync', class: 'setup-back' }, '← sync')), h('div', { class: 'setup-layout' }, rail, h('div', { class: 'setup-body' }, ...shown.map(([, el]) => el))));
+    root.replaceChildren(h('div', { class: 'page-head' }, h('h1', null, 'setup'), h('span', { class: 'muted' }, 'what this computer is, who can reach it, who it talks to · most of this is set once')), h('p', null, h('a', { href: '#/sync', class: 'setup-back' }, '← sync')), shown.length ? h('div', { class: 'setup-layout' }, rail, h('div', { class: 'setup-body' }, ...shown.map(([, el]) => el)))
+        : h('p', { class: 'muted setup-elsewhere' }, me.role === 'admin'
+            ? 'this node’s setup (who can reach it, the nodes it links to, its accounts) is changed at the node’s own computer, not from another device.'
+            : 'nothing here is yours to set up.'));
     const failedIn = (el) => (e) => el.append(h('p', { class: 'error' }, String(e)));
     const jobs = [];
     if (settings)

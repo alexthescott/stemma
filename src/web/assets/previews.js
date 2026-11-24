@@ -38,7 +38,7 @@ export async function fetchPreview(url, { tries = 60, delay = 1500, signal } = {
             if (res.status === 404)
                 return { state: 'none' };
             if (res.status !== 202)
-                return { state: 'failed' };
+                return { state: 'failed', status: res.status };
             release(); // don't hold a slot while sleeping
             await sleep(delay);
             await acquire();
@@ -49,19 +49,20 @@ export async function fetchPreview(url, { tries = 60, delay = 1500, signal } = {
         release();
     }
 }
-/** Fills `img` with a thumbnail when ready; calls onState for placeholder updates. */
+/** Fills `img` with a thumbnail when ready; calls onState for placeholder updates. `final`: the
+ * node's own lasting answer (ready, none, or a kept failure), not a missed connection or timeout. */
 export async function loadThumbnail(img, url, onState) {
-    onState?.('pending');
-    const { state, res } = await fetchPreview(url);
+    onState?.('pending', false);
+    const { state, res, status } = await fetchPreview(url);
     if (state === 'ready') {
         // Read the body fully so the browser's HTTP cache keeps it (ETag + max-age), then let the
         // <img> load from that cache. No Blob in JS memory and no blob: URLs to leak or re-decode.
         await res.arrayBuffer();
         img.decoding = 'async';
         img.src = url;
-        onState?.('ready');
+        onState?.('ready', true);
     }
     else {
-        onState?.(state);
+        onState?.(state, state === 'none' || status === 424);
     }
 }

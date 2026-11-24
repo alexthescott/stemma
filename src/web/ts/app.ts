@@ -17,7 +17,7 @@ import { foldersView } from './folders.js';
 import { welcomeView } from './setup.js';
 import { rememberAfterSignin, sameAccountView, signinFromView, takeAfterSignin, vouchView } from './vouch.js';
 import { loadPrefs, toggleTheme, isDark, resetPrefs, refreshPrefsOnReturn } from './prefs.js';
-import { loadInstance, localFolders } from './instance.js';
+import { loadInstance, localFolders, machineAdmin } from './instance.js';
 import type { LocalNode, Role, ServerStatus, SignedIn } from './model.js';
 import { avatar } from './avatar.js';
 import { onConn, retryNow, startConn, startEvents, stopEvents } from './conn.js';
@@ -171,7 +171,7 @@ function buildTopbar() {
   const links: Record<string, HTMLAnchorElement | false> = {
     projects: h('a', { href: '#/', class: 'toplink' }, 'projects'),
     sync: h('a', { href: '#/sync', class: 'toplink' }, 'sync'),
-    users: role === 'admin' && h('a', { href: '#/users', class: 'toplink' }, 'people'),
+    users: machineAdmin(role) && h('a', { href: '#/users', class: 'toplink' }, 'people'),
     settings: h('a', { href: '#/settings', class: 'toplink' }, 'settings'),
   };
   const themeLabel = () => (isDark() ? 'Switch to the light theme' : 'Switch to the dark theme');
@@ -184,7 +184,7 @@ function buildTopbar() {
     h('a', { href: '#/', class: 'brand' }, logoMark(), 'stemma'),
     h('nav', { 'aria-label': 'Main' }, links.projects, links.sync, links.users, links.settings),
     h('span', { class: 'spacer' }),
-    role === 'admin' && adminModeButton(),
+    machineAdmin(role) && adminModeButton(),
     h('a', { href: '#/settings', class: 'toplink user-link', title: 'Your account and settings' }, avatar(user!, 22), h('span', { class: 'user-name' }, user)),
     themeBtn,
     h('button', { class: 'button small logout-btn', onclick: async () => {
@@ -286,6 +286,7 @@ async function renderPage() {
   const nodeBanner = nodeBannerElement();
   const notePending = frame ? null : banner(); // runs alongside the view's own requests
   try {
+    if (route.view === 'users' && !machineAdmin(role)) { location.replace('#/'); return; }
     if (route.view === 'users') await usersView(main, user!, render);
     else if (route.view === 'settings') await settingsView(main, user!, role, route.sub);
     else if (route.view === 'sync' && isSetupAddress(route.sub || '')) await syncSetupView(main, route.sub || '', { role, user }, render);

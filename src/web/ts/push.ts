@@ -1,6 +1,7 @@
 // "Push": send lines of your own to a node that has allowed pushes for the project. They arrive
 // there as copies named line@you; nothing of theirs moves, and the people there merge. A preview
 // comes first and sends nothing.
+import { machineAdmin } from './instance.js';
 import { h, whenClosed, fmtBytes } from './dom.js';
 import { get } from './api.js';
 import { runJob, getNodes, nodeUrls, plural } from './jobs.js';
@@ -107,10 +108,10 @@ export function openPushDialog({ project, peer = null, lines = null, onDone }: P
   }
 }
 
-/** The "push…" button for a project page, for admins only (node actions are theirs). */
+/** The "push…" button for a project page, for an admin at the node's computer only (node actions are theirs). */
 export async function pushButton(project: string, onDone: () => void, line: string | null = null) {
   let me: SignedIn;
   try { me = await get<SignedIn>('/api/me'); } catch { return null; }
-  if (me.role !== 'admin') return null;
+  if (!machineAdmin(me.role)) return null;
   return h('button', { class: 'button', type: 'button', title: 'Send your lines to a linked node', onclick: () => openPushDialog({ project, lines: line ? [line] : null, onDone }) }, 'push…');
 }
