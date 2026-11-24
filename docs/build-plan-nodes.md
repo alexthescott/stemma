@@ -290,7 +290,23 @@ Commit: "Project page: where it is held, and what the other nodes removed".
 
 ## Deviations
 
-(None yet. Add a line per change from this plan, with the commit that made it.)
+- Stage 5, "the admin who started the pull becomes a viewer": the pull runs as a CLI process that cannot know who
+  pressed the button, so every node admin on the receiving node becomes a viewer of the clone (unless the source lists
+  them higher). Commit "A clone takes its project admins from the source; …".
+- Stage 5, consequence worth knowing: a clone whose source lists no owner that has an account here (a different-account
+  clone of a project whose admins have never signed in here) has no owner until one signs in through their home node;
+  until then its project admins' only way in is a node admin removing the copy.
+- Stage 6, "A must be reachable from this browser: if it isn't, say so and stop": the page's CSP (`default-src 'self'`)
+  forbids probing another origin, so the server cannot check this. A node with no address on record is refused up front;
+  otherwise the page says the browser has to be able to open the address, and the browser's own error shows if it can't.
+- Stage 6, B also turns on "sign in with this node" for A as part of finishing (the admin just agreed to it), so the
+  person can actually sign in on B through A.
+- Stage 4, the node admin's cloning switch also makes the read endpoints answer not-found (not just `hello`), so a
+  paired node cannot fetch a granted project by address while cloning is off.
+- Stage 3, the "kind" route (`POST /api/nodes/{peer}/kind`) only accepts `other`; `same` goes through the home-node flow.
+- `cargo clippy --all-targets -- -D warnings` fails on this Windows machine on an unused `dir` in `client/localcopy.rs`
+  tests (it is only used under `cfg(unix)`); it predates this branch and is left alone. The UI check also fails one
+  check here, "a file the synced folder holds plays from the folder, not the node" (localcopy again, not touched).
 
 ## Live check
 
