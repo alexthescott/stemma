@@ -454,7 +454,9 @@ fn owners_ignored_warning(root: &Path, ignored: Option<bool>) -> Option<String> 
 fn warn_if_owners_ignored(root: &Path) {
     static CHECKED: std::sync::Once = std::sync::Once::new();
     CHECKED.call_once(|| {
-        let ignored = crate::platform::volumes::ignores_ownership(root);
+        // The mount table names real paths: `/tmp/x` is on the mount of `/private/tmp`.
+        let real = crate::platform::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let ignored = crate::platform::volumes::ignores_ownership(&real);
         if let Some(msg) = owners_ignored_warning(root, ignored) {
             log_warn_once!("store", "{msg}");
         }
