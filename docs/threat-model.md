@@ -63,12 +63,24 @@ Done on every OS: the rules above, and owner-only files for the client's secrets
 - [ ] Store the client's sign-in tokens in the Credential Manager rather than a file.
 
 ### macOS
-- [ ] Put the live store's APFS volume on an encrypted volume (Disk Utility, "APFS (Encrypted)") and
-      write the steps in `docs/hosting.md`.
-- [ ] Keep the node key in the login Keychain, or a Secure Enclave key for the passkey side.
-- [ ] Client sign-in tokens in the Keychain rather than a file.
-- [ ] Check the `launchd` agents run as the owner and that logs in `~/Library/Logs` hold no secrets
-      (`the_log_names_refusals_by_route_and_never_holds_secrets` covers the server).
+- [x] Write the steps for owning and encrypting the store's volume in `docs/hosting.md`
+      ("Own and encrypt the store drive").
+- [ ] Do it on the live store: its volume was found (2026-11-24) mounted with ownership ignored
+      (`noowners`, "Owners: Disabled" in `diskutil info`), so the 700 on the data directory and the
+      600 on `node.key` were not enforced, and it is not encrypted. `stemma serve` now warns about the
+      first (`platform::volume_ignores_ownership`).
+- [x] Check the `launchd` agents run as the owner and that logs in `~/Library/Logs` hold no secrets
+      (checked 2026-11-24 on the live node: the three agents are per-user LaunchAgents with no
+      `UserName`, their processes run as the owner, the logs are mode 600, and a scan for tokens,
+      cookies, passwords and bearer headers found none;
+      `the_log_names_refusals_by_route_and_never_holds_secrets` covers the server).
+- Deferred until releases are signed (owner, 2026-11-24): the node key in the login Keychain (or a
+  Secure Enclave key for the passkey side), and client sign-in tokens in the Keychain rather than a
+  file. The Keychain grants access per code signature, and a self-built binary gets a new one on
+  every rebuild, so after each `/redeploy` macOS would ask again, and `stemma watch`, running with
+  no one at the screen, would wait on that prompt. Until then the owner-only files on an owned,
+  encrypted volume are the protection. Moving the node key also takes it out of the data directory
+  and its backups, which is a spec change.
 
 ### Linux
 - [ ] Document LUKS for the store and `systemd` unit hardening (`ProtectHome`, `PrivateTmp`,

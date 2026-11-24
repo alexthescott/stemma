@@ -33,45 +33,86 @@ pub fn unsuitable(fs: &str) -> Option<&'static str> {
 /// The file system holding `path`, from the mount table: the mount whose folder contains `path`
 /// and is deepest. `mounts` is `mount` output on macOS and `/proc/mounts` on Linux.
 pub fn fs_from_mounts(mounts: &str, path: &Path) -> Option<String> {
-    let mut best: Option<(usize, String)> = None;
-    for line in mounts.lines() {
-        let Some((point, fs)) = parse_mount_line(line) else {
-            continue;
-        };
-        if path.starts_with(&point) {
-            let depth = point.components().count();
+    mount_holding(mounts, path).map(|m| m.fs)
+}
+
+/// Whether the mount holding `path` ignores who owns its files (`noowners` in macOS `mount`
+/// output, "Owners: Disabled" in `diskutil info`). macOS mounts external drives that way unless
+/// told otherwise, and then every account on the computer sees every file there as its own, so
+/// owner-only modes protect nothing. `None` when no mount holds `path`.
+pub fn ignores_ownership_from_mounts(mounts: &str, path: &Path) -> Option<bool> {
+    mount_holding(mounts, path).map(|m| m.options.iter().any(|o| o == "noowners"))
+}
+
+struct Mount {
+    point: PathBuf,
+    fs: String,
+    options: Vec<String>,
+}
+
+/// The mount whose folder contains `path` and is deepest.
+fn mount_holding(mounts: &str, path: &Path) -> Option<Mount> {
+    let mut best: Option<(usize, Mount)> = None;
+    for m in mounts.lines().filter_map(parse_mount_line) {
+        if path.starts_with(&m.point) {
+            let depth = m.point.components().count();
             if best.as_ref().is_none_or(|(d, _)| depth >= *d) {
-                best = Some((depth, fs));
+                best = Some((depth, m));
             }
         }
     }
-    best.map(|(_, fs)| fs)
+    best.map(|(_, m)| m)
 }
 
 /// `/dev/disk4s1 on /Volumes/My Drive (exfat, local, nodev)` (macOS) or
 /// `/dev/sda1 /media/pi/My\040Drive ext4 rw 0 0` (Linux).
-fn parse_mount_line(line: &str) -> Option<(PathBuf, String)> {
+fn parse_mount_line(line: &str) -> Option<Mount> {
     if let Some((_, rest)) = line.split_once(" on ") {
         let (point, tail) = rest.rsplit_once(" (")?;
-        let fs = tail.split([',', ')']).next()?.trim();
-        return (!fs.is_empty()).then(|| (PathBuf::from(point), fs.to_owned()));
+        let mut parts = tail.trim_end_matches(')').split(',').map(str::trim);
+        let fs = parts.next()?.to_owned();
+        return (!fs.is_empty()).then(|| Mount {
+            point: PathBuf::from(point),
+            fs,
+            options: parts.map(str::to_owned).collect(),
+        });
     }
     let mut fields = line.split_whitespace();
     let (_dev, point, fs) = (fields.next()?, fields.next()?, fields.next()?);
-    Some((PathBuf::from(point.replace("\\040", " ")), fs.to_owned()))
+    Some(Mount {
+        point: PathBuf::from(point.replace("\\040", " ")),
+        fs: fs.to_owned(),
+        options: fields
+            .next()
+            .map(|o| o.split(',').map(str::to_owned).collect())
+            .unwrap_or_default(),
+    })
+}
+
+/// `mount` output on macOS, `/proc/mounts` on Linux, `None` elsewhere.
+fn mount_table() -> Option<String> {
+    if cfg!(target_os = "macos") {
+        let out = std::process::Command::new("mount").output().ok()?;
+        Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else if cfg!(target_os = "linux") {
+        std::fs::read_to_string("/proc/mounts").ok()
+    } else {
+        None
+    }
 }
 
 /// The file system holding `path`, where this system will say.
 pub fn filesystem_of(path: &Path) -> Option<String> {
-    let mounts = if cfg!(target_os = "macos") {
-        let out = std::process::Command::new("mount").output().ok()?;
-        String::from_utf8_lossy(&out.stdout).into_owned()
-    } else if cfg!(target_os = "linux") {
-        std::fs::read_to_string("/proc/mounts").ok()?
-    } else {
+    fs_from_mounts(&mount_table()?, path)
+}
+
+/// Whether the volume holding `path` ignores file ownership (macOS only; `None` elsewhere, or
+/// when the system will not say).
+pub fn ignores_ownership(path: &Path) -> Option<bool> {
+    if !cfg!(target_os = "macos") {
         return None;
-    };
-    fs_from_mounts(&mounts, path)
+    }
+    ignores_ownership_from_mounts(&mount_table()?, path)
 }
 
 /// Whether `path` is on the same disk as the home folder.
@@ -209,6 +250,37 @@ mod tests {
             Some("ext4")
         );
         assert_eq!(fs_from_mounts("", Path::new("/x")), None);
+    }
+
+    #[test]
+    fn an_external_drive_mounted_without_owners_is_seen() {
+        let mac = "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)\n\
+                   /dev/disk9s1 on /Volumes/Stemma (apfs, local, nodev, nosuid, journaled, noowners)\n\
+                   /dev/disk10s1 on /Volumes/Owned (apfs, local, nodev, nosuid, journaled)\n";
+        assert_eq!(
+            ignores_ownership_from_mounts(mac, Path::new("/Volumes/Stemma/stemma")),
+            Some(true)
+        );
+        assert_eq!(
+            ignores_ownership_from_mounts(mac, Path::new("/Volumes/Owned/stemma")),
+            Some(false)
+        );
+        assert_eq!(
+            ignores_ownership_from_mounts(mac, Path::new("/Users/a")),
+            Some(false)
+        );
+        let linux = "/dev/sda1 /media/pi/Drive ext4 rw,relatime 0 0\n";
+        assert_eq!(
+            ignores_ownership_from_mounts(linux, Path::new("/media/pi/Drive/x")),
+            Some(false)
+        );
+        assert_eq!(ignores_ownership_from_mounts("", Path::new("/x")), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_home_folder_keeps_its_owners() {
+        assert_eq!(ignores_ownership(&super::super::home_dir()), Some(false));
     }
 
     #[test]
