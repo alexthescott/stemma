@@ -332,7 +332,24 @@ change; record it in `docs/ideas.md`.
 - `cargo clippy --all-targets -- -D warnings` fails on this Windows machine on an unused `dir` in `client/localcopy.rs`
   tests (it is only used under `cfg(unix)`); it predates this branch and is left alone. The UI check also fails one
   check here, "a file the synced folder holds plays from the folder, not the node" (localcopy again, not touched).
+- Stage 8, the chips say "behind", "ahead", "diverged" or "in step" with no counts: the nodes route sends each line's
+  state, not how many versions apart. Added `POST /api/projects/{project}/removals/{id}/dismiss` (owner only), which
+  the plan assumed existed.
+- `tools/regress.sh --full` on this Windows machine: `exposure`, `perf budget` and `screenshots` could not run (they
+  call `python3`, which is only `py` here), and `clippy --all-targets` stops at the `dir` warning above.
 
 ## Live check
 
-(Filled in at stage 7.)
+Steps 1 and 2 were done by the owner in Firefox against the live Mac mini (`node.sndbyte.link`), with this node
+running the new build:
+
+- Step 1, pairing as the same account through the home node: worked. The paired node shows as `same`.
+- Step 2, pulling both projects (MP3_Library, SCOTTY_MUSIC; about 7.1 GB in 490 s): worked. The vouched `alex` is owner
+  of both here, the node's own `admin` is a viewer, and only `admin` is a node admin. While it ran the projects page
+  showed the two projects arriving with progress (added after the owner asked for it).
+- Step 3, a small version pushed to the Mac mini: **not done.** Local `main` is empty, the signed-in account was the
+  viewer `admin`, and the Mac mini's project admin had not allowed this node to push. Not verified.
+
+Found while checking: a vouched account cannot be node admin here, which makes the node's controls and the account that
+owns the projects two different people. Stage 10 records the fix. Waveforms were off on this node by its own setting
+(`previews_off`), not a bug.
