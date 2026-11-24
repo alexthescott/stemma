@@ -10,6 +10,7 @@ import { graphPanel } from './graph.js';
 import { openRemoveDialog } from './remove.js';
 import { peerBanner, remoteOf, syncNowButton } from './peers.js';
 import { pushButton } from './push.js';
+import { heldRow } from './held.js';
 import { loadFileMeta, fileMetaPanel } from './filemeta.js';
 import { fileDesktop } from './desktop.js';
 import { localFolderStatus } from './localfolders.js';
@@ -150,8 +151,9 @@ export async function projectView(root, name, params, me) {
         ? Promise.resolve(log?.snapshots?.[0])
         : get(urls.log(name, l)).then((x) => x.snapshots?.[0]).catch(() => null));
     const local = localFolderStatus(name, headFor, line);
+    const held = await heldRow(name, onDone);
     clear(root);
-    root.append(windowBox(`library \u25b8 ${name}`, header({ name, detail, line, lineNames, currentSnap, onDone, canEdit, me, upload, canMerge, tree: loadedTree, local, syncButtons }), 'head-win'), ...(banner ? [banner] : []), // append(null) would print the text "null"
+    root.append(windowBox(`library \u25b8 ${name}`, header({ name, detail, line, lineNames, currentSnap, onDone, canEdit, me, upload, canMerge, tree: loadedTree, local, syncButtons }), 'head-win'), ...(held ? [held] : []), ...(banner ? [banner] : []), // append(null) would print the text "null"
     h('div', { class: 'project-layout' }, h('div', { class: 'main-col' }, ...browserWindows({
         name, tree, line, snapParam, go, canEdit, edit, readOnlyWhy, upload, removal, meta, onDone, path: params.path || '',
     })), historyColumn(detail, { name, line, log, headsAt, currentSnap, snapParam, go, canEdit, onMirror, scope: scope && scopeLog ? { ...scope, log: scopeLog } : null })));

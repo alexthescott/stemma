@@ -128,3 +128,29 @@ pub async fn set_node(
         .await?;
     Ok(Json(json!({ "ok": true })))
 }
+
+/// `POST /api/projects/{project}/removals/{id}/dismiss`: a project admin hides a removal another
+/// node caused from the page. The record stays; nothing is deleted.
+pub async fn dismiss_removal(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path((project, id)): Path<(String, i64)>,
+) -> ApiResult<Json<Value>> {
+    state
+        .with_repo(move |r| {
+            let pid = r.require(&project, sess.user_id, sess.role, Access::Owner)?;
+            // A removal of another project is not this project's to hide.
+            if r.removal_project(id)? != Some(pid) {
+                return Err(crate::repo::RepoError::NotFound(format!("removal {id}")));
+            }
+            r.dismiss_removal(id)?;
+            log_info!(
+                "access",
+                "{} dismissed removal {id} on {project:?}",
+                sess.name
+            );
+            Ok(())
+        })
+        .await?;
+    Ok(Json(json!({ "ok": true })))
+}

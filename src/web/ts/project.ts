@@ -10,6 +10,7 @@ import { graphPanel } from './graph.js';
 import { openRemoveDialog } from './remove.js';
 import { peerBanner, remoteOf, syncNowButton } from './peers.js';
 import { pushButton } from './push.js';
+import { heldRow } from './held.js';
 import { loadFileMeta, fileMetaPanel } from './filemeta.js';
 import { fileDesktop } from './desktop.js';
 import type { FileDesktop } from './desktop.js';
@@ -204,9 +205,11 @@ export async function projectView(root: HTMLElement, name: string, params: Recor
     ? Promise.resolve(log?.snapshots?.[0])
     : get<ProjectLog>(urls.log(name, l)).then((x) => x.snapshots?.[0]).catch(() => null));
   const local = localFolderStatus(name, headFor, line);
+  const held = await heldRow(name, onDone);
   clear(root);
   root.append(
     windowBox(`library \u25b8 ${name}`, header({ name, detail, line, lineNames, currentSnap, onDone, canEdit, me, upload, canMerge, tree: loadedTree, local, syncButtons }), 'head-win'),
+    ...(held ? [held] : []),
     ...(banner ? [banner] : []), // append(null) would print the text "null"
     h('div', { class: 'project-layout' },
       h('div', { class: 'main-col' }, ...browserWindows({

@@ -606,3 +606,65 @@ async fn the_projects_page_can_ask_which_projects_are_arriving() {
         json!([])
     );
 }
+
+#[tokio::test]
+async fn only_a_project_admin_can_dismiss_a_removal_and_only_for_its_own_project() {
+    use crate::repo::RemovalKind;
+    let w = access_world().await;
+    let (shared, secret) =
+        w.e.state
+            .with_repo(|r| {
+                let (s, x) = (r.project_id("shared")?, r.project_id("secret")?);
+                r.record_removal(
+                    "peerkey",
+                    s,
+                    RemovalKind::LineDeleted,
+                    Some("old"),
+                    Some("aa"),
+                    None,
+                )?;
+                r.record_removal(
+                    "peerkey",
+                    x,
+                    RemovalKind::LineDeleted,
+                    Some("old"),
+                    Some("bb"),
+                    None,
+                )?;
+                let first = |r: &mut crate::repo::Repo, p| {
+                    Ok::<i64, crate::repo::RepoError>(r.removals(p, false)?[0].id)
+                };
+                Ok((first(r, s)?, first(r, x)?))
+            })
+            .await
+            .unwrap();
+    let url = |p: &str, id: i64| format!("/api/projects/{p}/removals/{id}/dismiss");
+    let dismiss = |who: &(String, String), p: &str, id: i64| {
+        let (app, uri, who) = (w.e.app.clone(), url(p, id), who.clone());
+        async move { post(&app, &uri, &who.0, &who.1, json!({})).await.status }
+    };
+    // An editor and a viewer cannot; neither can a project's owner reach another project's.
+    assert_eq!(
+        dismiss(&w.eddie, "shared", shared).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        dismiss(&w.vera, "shared", shared).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        dismiss(&w.olga, "shared", secret).await,
+        StatusCode::NOT_FOUND
+    );
+    // The owner can; it stays on record and no longer shows.
+    assert_eq!(dismiss(&w.olga, "shared", shared).await, StatusCode::OK);
+    let (open, all) =
+        w.e.state
+            .with_repo(|r| {
+                let s = r.project_id("shared")?;
+                Ok((r.removals(s, false)?.len(), r.removals(s, true)?.len()))
+            })
+            .await
+            .unwrap();
+    assert_eq!((open, all), (0, 1));
+}

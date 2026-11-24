@@ -304,3 +304,11 @@ export interface ApplyDone {
   trash?: string | null;
 }
 export interface LocalNode { server: string; user: string; rank: number; reachable: boolean; in_use?: boolean }
+
+/** `GET /api/projects/{project}/nodes`: the paired nodes that have to do with a project. */
+export interface HeldRemoval { id: number; kind: 'line_deleted' | 'history_rewritten' | 'unshared'; line: string | null; old_head: string | null; new_head: string | null; seen_at: number }
+export interface HeldNode {
+  name: string; kind: 'same' | 'other'; cloning_allowed: boolean; may_read: boolean; may_push: boolean; has_copy: boolean;
+  lines: { mirror: string; line: string; state: string }[]; activity: { kind: string; at: number }[]; removals: HeldRemoval[];
+}
+export interface HeldNodes { you: string; nodes: HeldNode[] }

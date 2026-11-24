@@ -147,6 +147,9 @@ export const urls = {
     restore: (project) => `${proj(project)}/restore`,
     cover: (project, version) => `${proj(project)}/cover${version ? `?v=${version}` : ''}`,
     peerSync: (project) => `${proj(project)}/peer-sync`,
+    projectNodes: (project) => `${proj(project)}/nodes`,
+    projectNode: (project, peer) => `${proj(project)}/nodes/${encodeURIComponent(peer)}`,
+    dismissRemoval: (project, id) => `${proj(project)}/removals/${id}/dismiss`,
 };
 // ---- uploads ----
 /** PUT/POST a raw file body with progress callbacks (fetch can't report upload progress). */

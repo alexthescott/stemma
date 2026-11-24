@@ -163,6 +163,9 @@ export const urls = {
   restore: (project: string) => `${proj(project)}/restore`,
   cover: (project: string, version?: string | null) => `${proj(project)}/cover${version ? `?v=${version}` : ''}`,
   peerSync: (project: string) => `${proj(project)}/peer-sync`,
+  projectNodes: (project: string) => `${proj(project)}/nodes`,
+  projectNode: (project: string, peer: string) => `${proj(project)}/nodes/${encodeURIComponent(peer)}`,
+  dismissRemoval: (project: string, id: number) => `${proj(project)}/removals/${id}/dismiss`,
 };
 
 // ---- uploads ----

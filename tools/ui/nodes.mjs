@@ -76,6 +76,24 @@ export async function nodes(ctx) {
   await page.go('#/p/Night%20Drive?line=brighter');
   await page.waitFor("[...document.querySelectorAll('button')].some((b) => b.textContent.trim().startsWith('push'))", 'push button on the project page');
   check(true, 'an admin sees a push button on a line of their own');
+  check(await page.eval("!!document.querySelector('.held [data-node=\"laptop\"]')"), 'the project page says which nodes hold it: the laptop is listed under "held on"');
+  check(await page.eval("document.querySelectorAll('.held [data-node=\"laptop\"] input[type=checkbox]').length === 2"), 'a project admin sees the read and push switches for each node');
+  // What the row shows for a removal, and who sees the switches, drawn from canned answers (an editor, and a removal).
+  const drawn = await page.eval(`(async () => {
+    const real = window.fetch;
+    const row = async (you) => {
+      window.fetch = async () => new Response(JSON.stringify({ you, nodes: [{ name: 'laptop', kind: 'same', cloning_allowed: true, may_read: true, may_push: false, has_copy: true,
+        lines: [{ mirror: 'main@laptop', line: 'main', state: 'fast_forward' }], activity: [],
+        removals: [{ id: 7, kind: 'line_deleted', line: 'old', old_head: 'abc', new_head: null, seen_at: 1 }] }] }), { headers: { 'content-type': 'application/json' } });
+      const { heldRow } = await import('/held.js');
+      const el = await heldRow('Night Drive', () => {});
+      return { badge: !!el.querySelector('.held-removal .badge'), switches: el.querySelectorAll('input[type=checkbox]').length, keep: [...el.querySelectorAll('button')].some((b) => b.textContent === 'keep as a line'), text: el.textContent };
+    };
+    try { return { editor: await row('editor'), owner: await row('owner') }; } finally { window.fetch = real; }
+  })()`);
+  check(drawn.editor.badge && /removed the line .old./.test(drawn.editor.text) && /Nothing was deleted here/.test(drawn.editor.text), 'a removal the other node made shows as a badge that says nothing was deleted here');
+  check(drawn.editor.switches === 0 && !drawn.editor.keep, 'an editor sees no read/push switches and no way to dismiss or keep a removal');
+  check(drawn.owner.switches === 2 && drawn.owner.keep, 'an owner sees the switches and can keep the removed line');
   await page.click('button', 'push');
   await page.waitFor("document.querySelector('.push-dialog select')", 'push dialog with a node to pick');
   check(/laptop/.test(await page.text('.push-dialog')), 'the dialog offers only nodes that accept pushes for this project');
