@@ -28,11 +28,23 @@ pub fn check(current: &str) -> Result<Latest, String> {
         .header("User-Agent", "stemma")
         .header("Accept", "application/vnd.github+json")
         .call()
-        .map_err(|e| format!("could not reach the release list: {e}"))?
+        .map_err(|e| why_not(&e))?
         .body_mut()
         .read_json()
         .map_err(|e| format!("the release list was not understood: {e}"))?;
     parse(&body, current)
+}
+
+/// What a failed ask means to the person who pressed the button. GitHub answers 404 both for a
+/// repository with no published release and for a private one (it does not say which to someone
+/// not signed in), and the check never signs in.
+fn why_not(e: &ureq::Error) -> String {
+    match e {
+        ureq::Error::StatusCode(404) => {
+            "no published releases to compare with (the repository has none, or is private)".into()
+        }
+        e => format!("could not reach the release list: {e}"),
+    }
 }
 
 fn parse(body: &Value, current: &str) -> Result<Latest, String> {
@@ -71,6 +83,17 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn no_releases_is_said_plainly() {
+        let msg = why_not(&ureq::Error::StatusCode(404));
+        assert!(msg.starts_with("no published releases"), "{msg}");
+        let other = why_not(&ureq::Error::StatusCode(500));
+        assert!(
+            other.starts_with("could not reach the release list"),
+            "{other}"
+        );
+    }
 
     #[test]
     fn numbers_compare_as_numbers() {
