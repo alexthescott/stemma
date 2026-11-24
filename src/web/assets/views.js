@@ -1,5 +1,5 @@
 // Login and project list views.
-import { h, clear, logoMark, windowBox, ditherBand, fmtDate, nameHash, whenClosed } from './dom.js';
+import { h, clear, logoMark, windowBox, ditherBand, fmtBytes, fmtDate, nameHash, whenClosed } from './dom.js';
 import { get, post, login, urls, ApiError } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
 import { openUploadDialog, setUploadContext, collectPicked } from './upload.js';
@@ -104,14 +104,55 @@ export async function projectsView(root) {
             addBtn.textContent = hero.hidden ? 'add project' : 'close';
         } }, 'add project');
     const list = h('ul', { class: 'project-list' }, projects.map((p) => card(p, follows)));
+    const arrivingBox = h('section', { class: 'arriving', hidden: true, 'aria-live': 'polite' });
+    watchArriving(root, arrivingBox);
     const { projects: archived } = await get('/api/archived-projects');
     root.append(windowBox('library', [
         h('div', { class: 'page-head' }, h('h1', null, 'projects'), projects.length > 0 && h('div', { class: 'row center' }, h('span', { class: 'muted proj-count' }, `${projects.length} project${projects.length === 1 ? '' : 's'}`), addBtn)),
         summary,
+        arrivingBox,
         hero,
         projects.length ? list : null,
         archived.length ? archivedSection(archived, () => projectsView(root)) : null
     ], 'library-win'));
+}
+/** Projects a running fetch is bringing in: shown while they download, replaced by the real ones when done. */
+function arrivingRows(rows) {
+    return h('ul', { class: 'project-list arriving-list' }, rows.map((r) => {
+        const total = r.total || 0;
+        const done = r.done || 0;
+        return h('li', { class: 'arriving-row' }, h('div', { class: 'row wrap center' }, h('strong', { class: 'fname' }, r.name), h('span', { class: 'muted' }, `arriving from ${r.peer}`)), r.state === 'receiving'
+            ? h('div', { class: 'stack' }, total > 0 ? h('progress', { max: String(total), value: String(Math.min(done, total)), 'aria-label': `${r.name} arriving` }) : h('progress', { 'aria-label': `${r.name} arriving` }), h('span', { class: 'muted' }, total > 0 ? `${fmtBytes(Math.min(done, total))} of about ${fmtBytes(total)}` : 'asking what to bring…'))
+            : h('span', { class: 'muted' }, 'waiting for the one before it'));
+    }));
+}
+/** Asks every couple of seconds (admins only; others stop at the first answer). When the last arrives, draws the list again. */
+function watchArriving(root, box) {
+    let had = false;
+    const timer = window.setInterval(async () => {
+        if (!box.isConnected) {
+            clearInterval(timer);
+            return;
+        }
+        let rows;
+        try {
+            rows = (await get('/api/arriving')).arriving;
+        }
+        catch {
+            clearInterval(timer);
+            return;
+        }
+        if (!box.isConnected)
+            return;
+        box.hidden = rows.length === 0;
+        box.replaceChildren(...(rows.length ? [arrivingRows(rows)] : []));
+        if (had && rows.length === 0) {
+            clearInterval(timer);
+            await projectsView(root);
+            return;
+        }
+        had = rows.length > 0;
+    }, 2000);
 }
 /** Waits (a few tries, never forever) for the first look at this computer's folders, then draws the list again. */
 function waitForLook(root) {

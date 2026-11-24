@@ -5,7 +5,7 @@ use crate::identity::SignFor;
 use crate::identity::{fingerprint, NodeKey};
 use crate::net::host::{check_transport, parse_server_url};
 use crate::net::http::Http;
-use crate::peer::pull::{preview_pull, pull_project, HttpSource, RemoteProject, Source};
+use crate::peer::pull::{preview_pull, HttpSource, RemoteProject, Source};
 use crate::peer::push::{plan_push, push_with_plan, HttpSink};
 use crate::peer::PeerRef;
 use crate::repo::{DataDir, Repo, INVITE_TTL_SECS};
@@ -396,9 +396,34 @@ fn pull_from(
             println!("{name}: {peer} no longer shares this project; it is kept here as it was");
         }
     }
-    for (name, uid) in chosen_projects(listed, peer, project)? {
+    let chosen = chosen_projects(listed, peer, project)?;
+    // When the server started this pull, it shows the projects still arriving; only new ones are
+    // "arriving" (a project already here is just updated).
+    let arrivals = crate::peer::arriving::ArrivalFile::from_env();
+    let mut waiting: Vec<String> = Vec::new();
+    if arrivals.is_some() {
+        for (name, uid) in &chosen {
+            if repo.project_by_uid(uid)?.is_none() {
+                waiting.push(name.clone());
+            }
+        }
+    }
+    for (name, uid) in chosen {
         let room = room_for_new_data(dd, repo)?;
-        let r = pull_project(
+        let arriving = waiting.contains(&name);
+        waiting.retain(|w| *w != name);
+        let state = |done: u64, total: u64| crate::peer::arriving::Arriving {
+            current: Some(crate::peer::arriving::Current {
+                name: name.clone(),
+                done,
+                total,
+            }),
+            waiting: waiting.clone(),
+        };
+        if let (true, Some(file)) = (arriving, &arrivals) {
+            file.write(&state(0, 0), true);
+        }
+        let r = crate::peer::pull::pull_project_reporting(
             repo,
             &src,
             PeerRef::of(&p),
@@ -407,6 +432,11 @@ fn pull_from(
                 uid: &uid,
             },
             room,
+            &|done, total| {
+                if let (true, Some(file)) = (arriving, &arrivals) {
+                    file.write(&state(done, total), done == 0 || done >= total);
+                }
+            },
         )?;
         if let Some((pid, _)) = repo.project_by_uid(&uid)? {
             repo.note_peer_activity(p.id, pid, "fetch")?;

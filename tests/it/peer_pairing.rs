@@ -1045,3 +1045,26 @@ fn cloning_is_off_between_two_people_until_the_node_admin_turns_it_on() {
     assert!(d.contains("is off") && d.contains("default"), "{d}");
     n.fails(&n.a, &["peer", "cloning", "bob", "sideways"]);
 }
+
+#[test]
+fn a_pull_tells_the_server_which_new_projects_are_arriving_and_how_far() {
+    let (n, b, _src) = paired_with_album();
+    let progress = n.tmp.path().join("job.progress");
+    let out = std::process::Command::new(BIN)
+        .args(["--data-dir", b.to_str().unwrap(), "peer", "pull", "alice"])
+        .env("STEMMA_CLIENT_DIR", &n.client_dir)
+        .env("STEMMA_PULL_PROGRESS", &progress)
+        .env_remove("STEMMA_DATA_DIR")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    let left: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&progress).unwrap()).unwrap();
+    assert_eq!(left["current"]["name"], "album");
+    let (done, total) = (
+        left["current"]["done"].as_u64().unwrap(),
+        left["current"]["total"].as_u64().unwrap(),
+    );
+    assert!(total > 2_000_000 && done > 2_000_000, "{left}");
+    assert_eq!(left["waiting"], serde_json::json!([]));
+}

@@ -184,12 +184,27 @@ fn fetch_verified(
 
 /// Pulls `project`'s history from `peer` into a mirror here (see the module notes). With `room`,
 /// refuses before downloading when the new data would need more than that many bytes.
+#[cfg(test)]
 pub fn pull_project(
     repo: &mut Repo,
     src: &dyn Source,
     peer: PeerRef,
     project: RemoteProject,
     room: Option<u64>,
+) -> Result<ProjectPull, Failure> {
+    pull_project_reporting(repo, src, peer, project, room, &|_, _| {})
+}
+
+/// Like [`pull_project`], and says how far the download is: `on_progress(bytes done, bytes
+/// expected)`, once before the first chunk and after each one. The expected figure comes from
+/// file sizes, so it can be a little off; it only drives a progress bar.
+pub fn pull_project_reporting(
+    repo: &mut Repo,
+    src: &dyn Source,
+    peer: PeerRef,
+    project: RemoteProject,
+    room: Option<u64>,
+    on_progress: &(dyn Fn(u64, u64) + Sync),
 ) -> Result<ProjectPull, Failure> {
     let uid = project.uid;
     // Reads first: nothing is created until we know the peer answers.
@@ -219,8 +234,15 @@ pub fn pull_project(
     if let Some(room) = room {
         check_room(&chunk_via, &estimate, room)?;
     }
+    let expected: u64 = chunk_via
+        .keys()
+        .map(|c| estimate.get(c).copied().unwrap_or(0))
+        .sum();
     let todo: Vec<(Hash, Hash)> = chunk_via.into_iter().collect();
-    let bytes = fetch_chunks(repo.blobs(), src, uid, &todo)?;
+    on_progress(0, expected);
+    let bytes = fetch_chunks(repo.blobs(), src, uid, &todo, &|done| {
+        on_progress(done, expected);
+    })?;
 
     // Everything is stored and verified: now, and only now, the database learns about it.
     let (pid, name, first_access) = match existing {
@@ -333,11 +355,15 @@ fn fetch_chunks(
     src: &dyn Source,
     uid: &str,
     todo: &[(Hash, Hash)],
+    on_done: &(dyn Fn(u64) + Sync),
 ) -> Result<u64, Failure> {
+    let total = std::sync::atomic::AtomicU64::new(0);
     let results = par_map(todo, |(chunk, via)| {
         let bytes = fetch_verified(src, uid, chunk, via, MAX_CHUNK_BYTES)?;
         blobs.put(&bytes)?;
-        Ok::<u64, Failure>(bytes.len() as u64)
+        let n = bytes.len() as u64;
+        on_done(total.fetch_add(n, std::sync::atomic::Ordering::Relaxed) + n);
+        Ok::<u64, Failure>(n)
     });
     results.into_iter().sum()
 }

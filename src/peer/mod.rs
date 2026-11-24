@@ -7,6 +7,7 @@
 //! done once with a one-time code; see `docs/sync.md`.
 
 pub mod announce;
+pub mod arriving;
 pub mod pairing;
 pub mod pull;
 pub mod push;

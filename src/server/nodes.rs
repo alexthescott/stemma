@@ -668,12 +668,17 @@ fn last_json_line(stdout: &str) -> Option<Value> {
 
 /// Runs this binary as a separate process (so a slow transfer never stalls the web server) and
 /// returns its result, or why it failed.
-fn run_job_process(root: &std::path::Path, args: &[String]) -> (Option<Value>, Option<String>) {
+fn run_job_process(
+    root: &std::path::Path,
+    args: &[String],
+    progress: &std::path::Path,
+) -> (Option<Value>, Option<String>) {
     let out = std::env::current_exe().and_then(|exe| {
         std::process::Command::new(exe)
             .arg("--data-dir")
             .arg(root)
             .args(args)
+            .env(crate::peer::arriving::PROGRESS_ENV, progress)
             .stdin(std::process::Stdio::null())
             .output()
     });
@@ -693,6 +698,17 @@ fn run_job_process(root: &std::path::Path, args: &[String]) -> (Option<Value>, O
     }
 }
 
+/// A running job for tests that look at what the page asks about running jobs.
+#[cfg(test)]
+pub(super) fn register_test_job(state: &AppState, peer: &str, action: &str) -> String {
+    register_job(state, peer, action).unwrap_or_default()
+}
+
+#[cfg(test)]
+pub(super) fn finish_test_job(state: &AppState, id: &str) {
+    finish_job(state, id, None, None);
+}
+
 fn finish_job(state: &AppState, id: &str, result: Option<Value>, error: Option<String>) {
     let mut jobs = state.0.jobs.lock_or_recover();
     if let Some(j) = jobs.get_mut(id) {
@@ -703,6 +719,56 @@ fn finish_job(state: &AppState, id: &str, result: Option<Value>, error: Option<S
     }
     drop(jobs);
     state.0.events.announce(super::events::Kind::Job);
+}
+
+/// Where a running job's progress is kept (in the store's scratch folder; gone when it ends).
+fn progress_path(state: &AppState, id: &str) -> std::path::PathBuf {
+    state
+        .0
+        .data_root
+        .join("tmp")
+        .join(format!("job-{id}.progress"))
+}
+
+/// `GET /api/arriving`: the new projects a running fetch is bringing in, with how far each has
+/// got. For the projects page, so a long download is visible. Admin only: it is the admin's fetch.
+pub async fn arriving(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+) -> ApiResult<Json<Value>> {
+    require_admin(&s)?;
+    let running: Vec<(String, String)> = state
+        .0
+        .jobs
+        .lock_or_recover()
+        .iter()
+        .filter(|(_, j)| j.state == "running" && j.action == "fetch")
+        .map(|(id, j)| (id.clone(), j.peer.clone()))
+        .collect();
+    let paths: Vec<(String, std::path::PathBuf)> = running
+        .into_iter()
+        .map(|(id, peer)| (peer, progress_path(&state, &id)))
+        .collect();
+    let rows = blocking(move || {
+        let mut rows = Vec::new();
+        for (peer, path) in paths {
+            let Some(a) = crate::peer::arriving::read(&path) else {
+                continue;
+            };
+            if let Some(c) = a.current {
+                rows.push(json!({
+                    "name": c.name, "peer": peer, "state": "receiving",
+                    "done": c.done, "total": c.total,
+                }));
+            }
+            for name in a.waiting {
+                rows.push(json!({ "name": name, "peer": peer, "state": "waiting" }));
+            }
+        }
+        rows
+    })
+    .await?;
+    Ok(Json(json!({ "arriving": rows })))
 }
 
 /// `POST /api/nodes/{peer}/jobs`: starts one explicit action and returns its id at once.
@@ -725,9 +791,11 @@ pub async fn start_job(
     let named = format!("node job {id} ({} with {peer})", body.action);
     log_info!("nodes", "{named} started");
     let (st, root, job_id) = (state.clone(), state.0.data_root.clone(), id.clone());
+    let progress = progress_path(&state, &id);
     tokio::task::spawn_blocking(move || {
         let began = std::time::Instant::now();
-        let (result, error) = run_job_process(&root, &args);
+        let (result, error) = run_job_process(&root, &args, &progress);
+        let _ = std::fs::remove_file(&progress);
         let took = began.elapsed().as_secs_f32();
         match &error {
             Some(e) => log_warn!("nodes", "{named} failed after {took:.1}s: {e}"),

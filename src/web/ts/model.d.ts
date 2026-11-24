@@ -150,6 +150,8 @@ export interface Peer {
   may_read: ProjectRef[];
   may_push: ProjectRef[];
 }
+/** A new project a running fetch is bringing in; it becomes a real project when every file has arrived. */
+export interface ArrivingProject { name: string; peer: string; state: 'receiving' | 'waiting'; done?: number; total?: number }
 export interface ThisNode { name: string; fingerprint: string; data_dir?: string }
 export interface NodesOverview { node: ThisNode; peers: Peer[]; projects: string[] }
 export interface PeerRemote { reachable: boolean; error?: string; may_fetch?: ProjectRef[]; may_push?: ProjectRef[] }

@@ -557,3 +557,52 @@ async fn the_update_check_is_for_signed_in_admins_only() {
     let r = send(&e.app, Method::POST, "/api/update-check", Req::default()).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn the_projects_page_can_ask_which_projects_are_arriving() {
+    use crate::peer::arriving::{ArrivalFile, Arriving, Current};
+    let w = access_world().await;
+    let admin = &w.admin;
+    // Nothing is arriving when nothing is running.
+    let r = get(&w.e.app, "/api/arriving", &admin.0).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.json()["arriving"], json!([]));
+
+    // A running fetch with a progress file shows its new projects: one receiving, one waiting.
+    let id = super::nodes::register_test_job(&w.e.state, "bob", "fetch");
+    let dir = w.e.dd.root().join("tmp");
+    std::fs::create_dir_all(&dir).unwrap();
+    ArrivalFile::at(dir.join(format!("job-{id}.progress"))).write(
+        &Arriving {
+            current: Some(Current {
+                name: "Song".into(),
+                done: 1_000,
+                total: 4_000,
+            }),
+            waiting: vec!["Album".into()],
+        },
+        true,
+    );
+    let rows = get(&w.e.app, "/api/arriving", &admin.0).await.json()["arriving"].clone();
+    assert_eq!(rows[0]["name"], "Song");
+    assert_eq!(
+        (rows[0]["done"].as_u64(), rows[0]["total"].as_u64()),
+        (Some(1_000), Some(4_000))
+    );
+    assert_eq!(rows[0]["peer"], "bob");
+    assert_eq!(
+        (rows[1]["name"].clone(), rows[1]["state"].clone()),
+        (json!("Album"), json!("waiting"))
+    );
+
+    // Only the admin's fetch, only while it runs, and a check is not an arrival.
+    assert_eq!(
+        get(&w.e.app, "/api/arriving", &w.olga.0).await.status,
+        StatusCode::FORBIDDEN
+    );
+    super::nodes::finish_test_job(&w.e.state, &id);
+    assert_eq!(
+        get(&w.e.app, "/api/arriving", &admin.0).await.json()["arriving"],
+        json!([])
+    );
+}

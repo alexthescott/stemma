@@ -1149,3 +1149,8 @@ body.has-dock .play-toast { bottom: calc(var(--dock-h, 76px) + 1rem); }
 /* Admin mode: a switch in the top bar, not a thing a signed-in browser simply has. */
 .admin-mode-btn[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
 .known-names { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: 0 0 .75rem; }
+
+/* projects a fetch is bringing in: shown while they download */
+.arriving-list { margin: 0 0 1rem; }
+.arriving-row { padding: .75rem 1rem; border: 1px dashed var(--line, currentColor); margin-bottom: .5rem; }
+.arriving-row progress { width: 100%; }

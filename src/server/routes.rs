@@ -288,6 +288,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/projects/{project}/nodes", get(api::nodes))
         .route("/api/projects/{project}/nodes/{peer}", post(api::set_node))
+        .route("/api/arriving", get(nodes::arriving))
         .route("/api/people", get(api::people))
         .route(
             "/api/projects/{project}/members",

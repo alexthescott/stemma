@@ -60,6 +60,7 @@ export async function nodes(ctx) {
   await page.waitFor("document.querySelector('.fetch-all')?.innerText.includes('done:')", 'fetch to finish', 60000);
   check(/line@laptop|@laptop/.test(await page.text('.fetch-all')), 'after download, the lines are copies named line@laptop and the node says its own did not move');
   const lines = cli(A, ['peer', 'status', 'laptop']);
+  check(await page.eval("fetch('/api/arriving').then((r) => r.json()).then((j) => Array.isArray(j.arriving) && j.arriving.length === 0)"), 'nothing shows as arriving once the fetch has finished');
   check(/Sketches/.test(lines), 'the copy is in the library (peer status)');
 
   // ---------- push ----------
