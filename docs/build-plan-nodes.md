@@ -288,6 +288,29 @@ Commit: "Project page: where it is held, and what the other nodes removed".
 - **Stop before pushing.** Tell the owner the branch is ready, list the commits, and ask whether to push and open the
   PR. After the merge, the owner redeploys the Mac mini from `main` (the same build as STOP A, so no migration).
 
+## Stage 10 (proposed, owner-approved to plan; build after stages 7 to 9): a vouched account can be admin of its own node
+
+The gap: someone starts as a contributor on another person's node (the Mac mini), then stands up their own (Scotty).
+Their account and projects already follow them (same-account pairing), but on their own node they stay a guest: the
+server refuses to make a vouched account a node admin ("make a separate account on this node for that"), so Scotty
+needs a second, local `admin`. The goal is that `alex` signed in on Scotty is that node's admin, and on the Mac mini
+is that node's admin where `alex` is local.
+
+Design (to confirm before building; it contradicts the current rule and changes `docs/sync-model.md` and
+`docs/threat-model.md`):
+
+- A vouched account may be made node admin only when the node it comes from is paired as `same`. `other` never allows it.
+- The local admin grants it, per account, at the computer (`require_machine_admin`, like everything that turns something on).
+- Revoking works from any device (harm-reducing). Unpairing, or switching the pairing to `other`, drops the role at once.
+  Nothing is deleted.
+- The dangerous node-admin actions still need the at-computer passkey here, so a vouch alone cannot do them remotely.
+- Cost, stated plainly: this node then trusts the other node's vouching for admin, not only for project access. A
+  taken-over `alex` on the Mac mini could sign in as admin on Scotty. The explicit per-account grant is the choice.
+- Touches only the node where the account is a guest; the Mac mini should not need a redeploy (confirm when building).
+
+Not in this stage: making Scotty `alex`'s home node (the vouching direction reversing). That is a larger identity
+change; record it in `docs/ideas.md`.
+
 ## Deviations
 
 - Stage 5, "the admin who started the pull becomes a viewer": the pull runs as a CLI process that cannot know who

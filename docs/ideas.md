@@ -226,3 +226,4 @@ Left out on purpose:
 - [ ] UI performance budget (time to interactive, long-page memory) beside `tools/perf_budget.json`.
 - [ ] Linux tray (it errors today).
 - [ ] Signing and notarization of releases, a nightly prerelease channel (owner: not ready to talk about signing).
+- Make a person's own node the home of their account (the vouching direction reverses: the old node vouches for them there). A larger identity change than stage 10 of `docs/build-plan-nodes.md`.
