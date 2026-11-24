@@ -1,5 +1,7 @@
 # Build plan: same-account nodes, project admins, removals that show
 
+Status: built (stages 1 to 8; stage 9 and the live check are finishing). This file stays as the record.
+
 For a fresh session to carry out in one go, stopping only where it says **STOP**. The design is
 `docs/sync-model.md`, section "People, nodes and projects", and the owner's decisions there are settled. Read that
 section, this whole file and `CLAUDE.md` before touching code.

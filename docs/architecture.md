@@ -180,5 +180,10 @@ ffmpeg-dependent tests skip themselves when ffmpeg is absent. See `acceptance.md
   `HttpSink`. Receiving a push records versions only in `accept_finish`, as `line@sender` mirrors.
 * The Nodes page (`server/nodes.rs`) starts the same `stemma peer ...` commands as a child process (like "sync now") and
   the page polls a job id; only an admin at a browser may change links, grants or start a transfer.
+* Schema v26 (people, nodes and projects): a pairing's `kind` and `cloning` switch, `project_member_claims`,
+  `peer_removals`. New routes, all additive: `GET /api/peer/projects/{uid}/members` (a peer reads a project's admins),
+  `POST /api/peer/same-account` (the home node checks a signed assertion), and for the page
+  `POST /api/nodes/{peer}/{cloning,kind,same-account/*}`, `GET/POST /api/projects/{project}/nodes[/{peer}]`,
+  `POST /api/projects/{project}/removals/{id}/dismiss` and `GET /api/arriving` (projects a fetch is bringing in).
 * Schema v21: `peer_push_grants` (what a peer may push into this node) and `peer_activity` (when this node last fetched
   from, pushed to, or received a push from a peer, per project).

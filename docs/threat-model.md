@@ -38,6 +38,11 @@ reached) and `docs/sync-model.md` (accounts, signing in with another node).
 - **Admin is never lent.** An account another node vouches for is a member and cannot be made an
   admin here (`Repo::set_role`). If you want to administer a node from another, make a separate
   account on that node.
+- **Node admin acts only on the node.** The exceptions only reduce harm: unpairing, turning sign-in or cloning off, and
+  marking a pairing `other` work from any device without a passkey (`session::harm_reducing`, with a small body limit).
+  Anything that turns something on needs the at-computer passkey.
+- **Access travels only from a same-account pairing**, or as owners at the first clone, and is dropped when the pairing
+  is removed or marked `other`. A removal another node makes shows as a record on the project page; nothing is deleted.
 - **An admin with a passkey signs in with it.** A password is refused for that account (after the
   right password, so it names no one). If the passkey is lost, `stemma user passwd` on the
   computer with the data folder is the way back in.

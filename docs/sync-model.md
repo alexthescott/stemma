@@ -93,9 +93,20 @@ A person with an account on node A signs in on node B without a second password.
 - The message formats are in `src/identity/signin.rs`; the HTTP is `src/server/vouch.rs`.
 2. **Watch mode.** Resolved: `stemma watch` only looks (read-only; the server's own fetch runs every five minutes) and never sends or changes anything.
 
-## People, nodes and projects (proposed, owner decisions 2026-11-23)
+## People, nodes and projects (built, owner decisions 2026-11-23)
 
-Status: decided by the owner, not built. Nothing here changes the database, the store or the peer protocol yet.
+Status: built on branch `sync-model-nodes-build` (record: `docs/build-plan-nodes.md`). What the build settled:
+
+- **Identity** across nodes is the pair (home node key, account id on that node), never a name. `via_peer` marks access
+  carried from a peer; `project_member_claims` holds access for a person with no account here yet and is applied at
+  their first sign-in.
+- **Pairing kind** is `same` or `other`; `same` is made only through the home node (the "this is my node too" flow, a
+  signed assertion with `purpose = same-account`). Cloning is stored on/off/unset; unset means on for `same`, off for `other`.
+- **Removals are history**: `line_deleted`, `history_rewritten` and `unshared` are recorded once per event and shown on
+  the project page; nothing is deleted, and a removal can be dismissed or kept as a line.
+- **Node admin acts only on the node**; the harm-reducing exceptions (unpair, sign-in off, cloning off, kind `other`)
+  work from any device. Everything that turns something on needs the at-computer passkey.
+- Not built (stage 10 of the plan): letting a vouched account be admin of its own node on a `same` pairing.
 
 The picture it serves: one person makes music on a Mac mini (node), a laptop (client) and a Windows PC (node), and friends
 join either by syncing folders or by pairing a node of their own (a Raspberry Pi, say) that their own computers sync with.
