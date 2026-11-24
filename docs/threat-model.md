@@ -78,7 +78,7 @@ Done on every OS: the rules above, and owner-only files for the client's secrets
 - [ ] Do it on the live store: its volume was found (2026-11-24) mounted with ownership ignored
       (`noowners`, "Owners: Disabled" in `diskutil info`), so the 700 on the data directory and the
       600 on `node.key` were not enforced, and it is not encrypted. `stemma serve` now warns about the
-      first (`platform::volume_ignores_ownership`).
+      first (`platform::volumes::ignores_ownership`).
 - [x] Check the `launchd` agents run as the owner and that logs in `~/Library/Logs` hold no secrets
       (checked 2026-11-24 on the live node: the three agents are per-user LaunchAgents with no
       `UserName`, their processes run as the owner, the logs are mode 600, and a scan for tokens,
