@@ -468,6 +468,52 @@ fn xml(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
+/// Reads a server-sent event stream one line at a time (as `BufRead::lines` gives them) and
+/// returns each event's name once its blank line arrives. Comments (the keep-alives) and fields
+/// other than `event` and `data` are skipped; an event without data is not one (as browsers do).
+#[derive(Default, Debug)]
+pub struct EventLines {
+    name: Option<String>,
+    has_data: bool,
+}
+
+impl EventLines {
+    pub fn line(&mut self, line: &str) -> Option<String> {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        if line.is_empty() {
+            let name = self.name.take();
+            let had = std::mem::take(&mut self.has_data);
+            return had.then(|| name.unwrap_or_else(|| "message".into()));
+        }
+        if line.starts_with(':') {
+            return None;
+        }
+        let (field, value) = line.split_once(':').unwrap_or((line, ""));
+        let value = value.strip_prefix(' ').unwrap_or(value);
+        match field {
+            "event" => self.name = Some(value.to_owned()),
+            "data" => self.has_data = true,
+            _ => {}
+        }
+        None
+    }
+}
+
+/// How long the tray waits before reading activity again. While something moves: every second.
+/// While idle and the server's event stream is open: until the next look is due, since the stream
+/// says when to read sooner. Without the stream: every few seconds, as before it existed.
+pub fn idle_wait(moving: bool, listening: bool, until_look: Duration) -> Duration {
+    const ACTIVE: Duration = Duration::from_secs(1);
+    const IDLE: Duration = Duration::from_secs(4);
+    if moving {
+        ACTIVE
+    } else if listening {
+        until_look.max(ACTIVE)
+    } else {
+        IDLE
+    }
+}
+
 /// The "Start at login" menu line, and whether it can be pressed. With nothing installed there is
 /// nothing to turn on from here: that is `stemma service install`.
 pub fn login_line(state: crate::service::AtLogin) -> (String, bool) {
@@ -832,6 +878,44 @@ mod tests {
             s.folders[0].server = linked.into();
             assert_eq!(web_url(&s), opened, "{linked}");
         }
+    }
+
+    #[test]
+    fn event_lines_name_each_event_and_skip_keep_alives() {
+        let mut p = EventLines::default();
+        let mut heard = Vec::new();
+        for l in [
+            "event: hello",
+            "data: {\"from\":null}",
+            "",
+            ": keep-alive",
+            "",
+            "event: job\r",
+            "data: {}\r",
+            "data: more",
+            "\r",
+            "id: 7",
+            "event: nodata",
+            "",
+            "data:x",
+            "",
+        ] {
+            heard.extend(p.line(l));
+        }
+        assert_eq!(heard, ["hello", "job", "message"]);
+    }
+
+    #[test]
+    fn the_tray_waits_on_the_stream_when_it_can_and_polls_when_it_cannot() {
+        let look = Duration::from_secs(600);
+        assert_eq!(idle_wait(true, true, look), Duration::from_secs(1));
+        assert_eq!(idle_wait(false, true, look), look);
+        assert_eq!(
+            idle_wait(false, true, Duration::ZERO),
+            Duration::from_secs(1),
+            "a look that is due does not spin"
+        );
+        assert_eq!(idle_wait(false, false, look), Duration::from_secs(4));
     }
 
     #[test]

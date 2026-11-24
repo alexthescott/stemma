@@ -82,7 +82,7 @@ const URLS: &[(&str, usize)] = &[
     ("service/launchd.rs", 1),
     ("service/schtasks.rs", 1),
     ("tray/model.rs", 6),
-    ("tray/shell.rs", 2),
+    ("tray/shell.rs", 3),
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {

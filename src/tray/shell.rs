@@ -6,6 +6,8 @@ use super::model::{self, Dot};
 use crate::client::status::Status;
 use crate::service::AtLogin;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tao::event::{Event, StartCause};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
@@ -15,10 +17,9 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 /// How often the tray looks on its own (owner-decided 2026-11-24; `stemma watch` stays hourly).
 /// Reading only: it asks where each folder stands and changes nothing.
 const POLL: Duration = Duration::from_secs(15 * 60);
-/// How often the tray reads what is moving right now while something is, and while nothing is.
-/// Local and cheap (the server answers from memory); same cadence as the page.
-const ACTIVE_POLL: Duration = Duration::from_secs(1);
-const IDLE_POLL: Duration = Duration::from_secs(4);
+/// How long the event stream may stay silent before the tray stops trusting it. The server sends a
+/// keep-alive every 15 s, so this is three missed in a row.
+const EVENTS_SILENCE: Duration = Duration::from_secs(45);
 const REFRESH: &str = "refresh";
 const OPEN: &str = "open-web";
 const RESTART: &str = "restart";
@@ -27,6 +28,14 @@ const UPDATE: &str = "check-updates";
 const LOGIN: &str = "toggle-login";
 const LOGS: &str = "open-logs";
 const QUIT: &str = "quit";
+
+/// What wakes the polling thread before its wait is over.
+enum Wake {
+    /// "Check now": look at every folder again.
+    CheckNow,
+    /// The server said something changed (or its event stream opened or closed): read activity.
+    Heard,
+}
 
 enum Msg {
     Status(Box<Result<Status, String>>),
@@ -184,6 +193,35 @@ impl Local {
             .ok()
     }
 
+    /// Reads `GET /api/local/events` until it ends, is silent for [`EVENTS_SILENCE`], or the polling
+    /// thread is gone, waking that thread for every event. False when the stream never opened (the
+    /// server is down, or is an older one without it).
+    fn events(&self, wake: &std::sync::mpsc::Sender<Wake>, listening: &AtomicBool) -> bool {
+        use std::io::BufRead;
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(2)))
+            .timeout_recv_response(Some(Duration::from_secs(5)))
+            .timeout_per_read(Some(EVENTS_SILENCE))
+            .build()
+            .into();
+        let Ok(res) = agent
+            .get(&format!("http://{}/api/local/events", self.host))
+            .header("Cookie", self.cookie())
+            .call()
+        else {
+            return false;
+        };
+        listening.store(true, Ordering::SeqCst);
+        let mut events = model::EventLines::default();
+        for line in std::io::BufReader::new(res.into_body().into_reader()).lines() {
+            let Ok(line) = line else { break };
+            if events.line(&line).is_some() && wake.send(Wake::Heard).is_err() {
+                break;
+            }
+        }
+        true
+    }
+
     /// `POST /api/local/check`: has the server look at every folder now. The answer is not used;
     /// the tray reads the same look with `stemma status`, and the page shows what the server saw.
     fn check(&self) {
@@ -193,6 +231,28 @@ impl Local {
             .header("Cookie", self.cookie())
             .header("x-stemma-local", "1")
             .send_empty();
+    }
+}
+
+/// Holds the local server's `/api/local/events` open and wakes the polling thread whenever the
+/// server says something, and when the stream opens or ends, so idle activity is read on news and
+/// not every few seconds. Reconnects with a growing pause (the token changes when the server
+/// restarts, so `local-url` is read again each time). Returns when the polling thread is gone.
+fn listen_for_events(wake: &std::sync::mpsc::Sender<Wake>, listening: &AtomicBool) {
+    const FIRST_PAUSE: Duration = Duration::from_secs(2);
+    let mut pause = FIRST_PAUSE;
+    loop {
+        if let Some(l) = local_endpoint() {
+            if l.events(wake, listening) {
+                pause = FIRST_PAUSE;
+                listening.store(false, Ordering::SeqCst);
+                if wake.send(Wake::Heard).is_err() {
+                    return;
+                }
+            }
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_secs(30));
     }
 }
 
@@ -306,9 +366,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         let _ = p.send_event(Msg::Menu(e.id));
     }));
 
-    let (nudge, wake) = std::sync::mpsc::channel::<()>();
+    let (nudge, wake) = std::sync::mpsc::channel::<Wake>();
+    let listening = Arc::new(AtomicBool::new(false));
+    let (n, l) = (nudge.clone(), Arc::clone(&listening));
+    std::thread::spawn(move || listen_for_events(&n, &l));
     let p = proxy.clone();
-    std::thread::spawn(move || poll_status(&p, &wake));
+    std::thread::spawn(move || poll_status(&p, &wake, &listening));
 
     let mut tray: Option<TrayIcon> = None;
     let mut last: Option<Result<Status, String>> = None;
@@ -373,7 +436,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     });
                 }
                 REFRESH => {
-                    let _ = nudge.send(());
+                    let _ = nudge.send(Wake::CheckNow);
                 }
                 NOTIFY => {
                     set_notifications(!notifications_on());
@@ -405,9 +468,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Sends the status to the event loop: the full look (`stemma status --remote`) at start, every 15 minutes,
-/// on "Check now" (a message on `wake`) and when a transfer ends; what is moving right now is read
-/// from the local server every second or few. Returns when the event loop is gone.
-fn poll_status(p: &EventLoopProxy<Msg>, wake: &std::sync::mpsc::Receiver<()>) {
+/// on "Check now" (a message on `wake`) and when a transfer ends. What is moving right now is read
+/// from the local server every second while something moves; while idle, when its event stream
+/// says so (`listening`), or every few seconds without one. Returns when the event loop is gone.
+fn poll_status(
+    p: &EventLoopProxy<Msg>,
+    wake: &std::sync::mpsc::Receiver<Wake>,
+    listening: &AtomicBool,
+) {
     let mut base: Result<Status, String> = Err("checking...".into());
     let mut next_look = Instant::now();
     let mut forced = false;
@@ -463,9 +531,14 @@ fn poll_status(p: &EventLoopProxy<Msg>, wake: &std::sync::mpsc::Receiver<()>) {
         if p.send_event(Msg::Status(Box::new(shown))).is_err() {
             return; // the event loop is gone
         }
-        let wait = liveness.wait(if moving { ACTIVE_POLL } else { IDLE_POLL });
+        let wait = liveness.wait(model::idle_wait(
+            moving,
+            local.is_some() && listening.load(Ordering::SeqCst),
+            next_look.saturating_duration_since(Instant::now()),
+        ));
         match wake.recv_timeout(wait) {
-            Ok(()) => forced = true,
+            Ok(Wake::CheckNow) => forced = true,
+            Ok(Wake::Heard) => {}
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
         }

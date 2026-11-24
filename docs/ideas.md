@@ -221,7 +221,6 @@ Test gaps:
 - [ ] Why the first `nodegone` run failed once on a banner timing race (fixed by waiting for the banner to be visible; cause not traced).
 
 Left out on purpose:
-- [ ] Tray reads `/api/events` instead of polling `/api/local/activity` (needs an events route on the sync-only server and a streaming client in the tray).
 - [ ] Announce changes made straight on the store (CLI, `stemma watch`) on `/api/events`; today only changes through the server are.
 - [ ] Web: `document.title` badge for folders that need attention; skeletons and a persisted last-seen cache for instant cold start.
 - [ ] UI performance budget (time to interactive, long-page memory) beside `tools/perf_budget.json`.

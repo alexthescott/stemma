@@ -263,6 +263,37 @@ mod tests {
         b.body(Body::empty()).unwrap()
     }
 
+    /// The tray's event stream is behind the same token as the rest of the local API.
+    #[tokio::test]
+    async fn the_event_stream_needs_the_token_and_says_hello_first() {
+        let (app, token, _cfg) = app();
+        let refused = app
+            .clone()
+            .oneshot(req("GET", "/api/local/events", "127.0.0.1:9", &[]))
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+        let cookie = format!("{COOKIE}={token}");
+        let res = app
+            .oneshot(req(
+                "GET",
+                "/api/local/events",
+                "127.0.0.1:9",
+                &[("cookie", &cookie)],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(
+            res.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/event-stream"
+        );
+        let mut body = res.into_body().into_data_stream();
+        use tokio_stream::StreamExt;
+        let first = body.next().await.unwrap().unwrap();
+        assert!(String::from_utf8_lossy(&first).starts_with("event: hello"));
+    }
+
     /// Regression: the startup log printed `?t=<token>`, which left a usable login in a log file.
     #[test]
     fn startup_log_line_has_no_token() {
