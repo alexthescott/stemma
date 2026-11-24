@@ -211,6 +211,7 @@ pub(super) struct FinishBody {
 /// `POST /api/signin/from`: finish signing in with the home node's assertion.
 pub(super) async fn finish(
     State(state): State<AppState>,
+    super::locality::Here(here): super::locality::Here,
     headers: HeaderMap,
     Json(body): Json<FinishBody>,
 ) -> ApiResult<Response> {
@@ -257,7 +258,7 @@ pub(super) async fn finish(
     };
     log_info!("signin", "{local} signed in through {from}");
     let mut resp =
-        super::signin::issue_session_for(&state, id, &local, &headers, VOUCHED_SESSION_SECS)
+        super::signin::issue_session_for(&state, id, &local, &headers, VOUCHED_SESSION_SECS, here)
             .await?;
     if let Ok(v) = HeaderValue::from_str(&format!(
         "{STATE_COOKIE}=; HttpOnly; SameSite=Lax; Path=/api/signin; Max-Age=0"

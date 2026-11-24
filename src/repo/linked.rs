@@ -12,6 +12,20 @@ type Result<T> = std::result::Result<T, RepoError>;
 /// (and `session_user`, which refuses only an empty one, still lets its sessions through).
 pub const LINKED_MARKER: &str = "!linked";
 
+/// Takes admin away from every account `home_node` vouches for, and signs those people out so the
+/// session they hold stops being an admin's. Returns how many were admins.
+pub(super) fn demote_admins_from(tx: &Transaction<'_>, home_node: &str) -> Result<usize> {
+    tx.execute(
+        "DELETE FROM sessions WHERE user_id IN
+           (SELECT id FROM users WHERE home_node = ?1 AND role = 'admin')",
+        params![home_node],
+    )?;
+    Ok(tx.execute(
+        "UPDATE users SET role = 'member' WHERE home_node = ?1 AND role = 'admin'",
+        params![home_node],
+    )?)
+}
+
 /// Signs out everyone `home_node` vouched for. Used when the node is unpaired or loses the right.
 pub(super) fn end_sessions_from(tx: &Transaction<'_>, home_node: &str) -> Result<usize> {
     Ok(tx.execute(
@@ -99,6 +113,24 @@ impl Repo {
         Ok(self.peer_by_key(pubkey)?.filter(|p| p.signin_allowed))
     }
 
+    /// Whether this account may be a node admin here: one made here always may; one another node
+    /// vouches for only while that node is paired as the same person's own.
+    pub fn may_be_admin(&self, user_id: i64) -> Result<bool> {
+        let home: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT home_node FROM users WHERE id = ?1",
+                [user_id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten();
+        let Some(key) = home else { return Ok(true) };
+        Ok(self
+            .peer_by_key(&key)?
+            .is_some_and(|p| p.kind == super::PeerKind::Same))
+    }
+
     /// For an account another node vouches for: that node's name here (or its key, if unpaired).
     pub fn home_of(&self, user_id: i64) -> Result<Option<String>> {
         let home: Option<String> = self
@@ -147,17 +179,48 @@ mod tests {
     }
 
     #[test]
-    fn a_vouched_for_account_can_never_be_made_an_admin() {
+    fn a_vouched_for_account_is_an_admin_only_while_its_node_is_the_same_persons() {
+        use crate::repo::PeerKind;
         let (_t, mut r) = repo();
         r.create_user_with_role("alex", "$argon2id$x", Role::Admin)
             .unwrap();
-        let (_, name) = r.linked_user(HOME, 7, "guest", "macmini").unwrap();
+        r.add_peer("macmini", HOME, None).unwrap();
+        let (id, name) = r.linked_user(HOME, 7, "guest", "macmini").unwrap();
+        // Another person's node: refused, however it is asked.
         let err = r.set_role(&name, Role::Admin).unwrap_err().to_string();
-        assert!(err.contains("vouches"), "{err}");
+        assert!(err.contains("paired as your own"), "{err}");
         assert_eq!(r.user_by_name(&name).unwrap().unwrap().role, Role::Member);
-        // A local account is unaffected.
+        // A node that is the same person's own: allowed.
+        r.set_peer_kind("macmini", PeerKind::Same).unwrap();
+        r.set_role(&name, Role::Admin).unwrap();
+        assert_eq!(r.user_by_name(&name).unwrap().unwrap().role, Role::Admin);
+        // Saying it is someone else's node takes it away, and signs them out of the admin session.
+        r.create_session(id, "tok", r.now() + 100).unwrap();
+        r.set_peer_kind("macmini", PeerKind::Other).unwrap();
+        assert_eq!(r.user_by_name(&name).unwrap().unwrap().role, Role::Member);
+        assert!(r.session_user("tok").unwrap().is_none());
+        // So does unpairing; and a local account is unaffected throughout.
+        r.set_peer_kind("macmini", PeerKind::Same).unwrap();
+        r.set_role(&name, Role::Admin).unwrap();
+        r.remove_peer("macmini").unwrap();
+        assert_eq!(r.user_by_name(&name).unwrap().unwrap().role, Role::Member);
         r.add_pending_user("buddy", Role::Member).unwrap();
         r.set_role("buddy", Role::Admin).unwrap();
+    }
+
+    #[test]
+    fn an_admin_another_node_vouches_for_never_counts_as_the_last_admin() {
+        use crate::repo::PeerKind;
+        let (_t, mut r) = repo();
+        r.create_user_with_role("alex", "$argon2id$x", Role::Admin)
+            .unwrap();
+        r.add_peer("macmini", HOME, None).unwrap();
+        r.set_peer_kind("macmini", PeerKind::Same).unwrap();
+        let (_, name) = r.linked_user(HOME, 7, "guest", "macmini").unwrap();
+        r.set_role(&name, Role::Admin).unwrap();
+        // The local admin cannot step down and leave only a vouched one: it goes with the pairing.
+        let err = r.set_role("alex", Role::Member).unwrap_err().to_string();
+        assert!(err.contains("at least one admin"), "{err}");
     }
 
     #[test]

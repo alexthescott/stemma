@@ -109,7 +109,7 @@ export async function usersView(root: HTMLElement, me: string, rerender: () => v
           try { showInvite(await post<Invite>(accountUrls.invite(u.name))); }
           catch (err) { alert(errorText(err)); }
         } }, u.pending ? 'New invite link' : 'Reset password link'),
-        !self && h('button', { class: 'button small', onclick: async () => {
+        !self && h('button', { class: 'button small', title: u.home && u.role !== 'admin' ? `allowed only when ${u.home} is paired as your own node` : '', onclick: async () => {
           try { await post(accountUrls.role(u.name), { role: u.role === 'admin' ? 'member' : 'admin' }); rerender(); }
           catch (err) { alert(errorText(err)); }
         } }, u.role === 'admin' ? 'Make member' : 'Make admin'),

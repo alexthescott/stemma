@@ -290,7 +290,7 @@ Commit: "Project page: where it is held, and what the other nodes removed".
 - **Stop before pushing.** Tell the owner the branch is ready, list the commits, and ask whether to push and open the
   PR. After the merge, the owner redeploys the Mac mini from `main` (the same build as STOP A, so no migration).
 
-## Stage 10 (proposed, owner-approved to plan; build after stages 7 to 9): a vouched account can be admin of its own node
+## Stage 10 (built): a vouched account can be admin of its own node
 
 The gap: someone starts as a contributor on another person's node (the Mac mini), then stands up their own (Scotty).
 Their account and projects already follow them (same-account pairing), but on their own node they stay a guest: the

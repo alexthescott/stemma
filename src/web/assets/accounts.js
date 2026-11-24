@@ -96,7 +96,7 @@ export async function usersView(root, me, rerender) {
                 catch (err) {
                     alert(errorText(err));
                 }
-            } }, u.pending ? 'New invite link' : 'Reset password link'), !self && h('button', { class: 'button small', onclick: async () => {
+            } }, u.pending ? 'New invite link' : 'Reset password link'), !self && h('button', { class: 'button small', title: u.home && u.role !== 'admin' ? `allowed only when ${u.home} is paired as your own node` : '', onclick: async () => {
                 try {
                     await post(accountUrls.role(u.name), { role: u.role === 'admin' ? 'member' : 'admin' });
                     rerender();

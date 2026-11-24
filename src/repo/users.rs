@@ -121,7 +121,9 @@ impl Repo {
 
     fn admin_count_excluding(&self, id: i64) -> Result<i64> {
         Ok(self.conn.query_row(
-            "SELECT COUNT(*) FROM users WHERE role = 'admin' AND id != ?1",
+            // Only accounts made here count: an admin another node vouches for goes when the
+            // pairing does, so it can never be the one that keeps this node administered.
+            "SELECT COUNT(*) FROM users WHERE role = 'admin' AND home_node IS NULL AND id != ?1",
             [id],
             |r| r.get(0),
         )?)
@@ -217,12 +219,14 @@ impl Repo {
 
     pub fn set_role(&mut self, name: &str, role: Role) -> Result<()> {
         let user = self.require_user(name)?;
-        // Admin is a power over this computer, and it is never lent: an account another node
-        // vouches for is only as safe as that node, so it stays a member however it is asked.
-        if role == Role::Admin && self.home_of(user.id)?.is_some() {
+        // Admin is a power over this computer. An account another node vouches for is only as
+        // safe as that node, so it may be one only when that node is paired as the same person's
+        // own (a `same` pairing); anything else stays a member however it is asked.
+        if role == Role::Admin && !self.may_be_admin(user.id)? {
             return Err(RepoError::Invalid(
-                "an account another node vouches for can't be an admin here; make a separate \
-                 account on this node for that"
+                "an account another node vouches for can only be an admin here when that node is \
+                 paired as your own (\"this is my node too\"); otherwise make a separate account \
+                 on this node for that"
                     .into(),
             ));
         }

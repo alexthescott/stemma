@@ -457,6 +457,14 @@ pub(super) async fn confirm_start(
         .filter_map(|s| serde_json::from_str(&s.passkey_json).ok())
         .collect();
     if passkeys.is_empty() {
+        // An admin another node vouches for has no passkey made here; signing in again through
+        // that node, at this computer, is its confirmation.
+        if let Some(home) = state.with_read(move |r| r.home_of(user_id)).await? {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                format!("sign in again through {home} on this computer to confirm"),
+            ));
+        }
         return Err(ApiError::new(
             StatusCode::CONFLICT,
             "add a passkey on this computer first (settings, then passkeys)",

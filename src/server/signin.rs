@@ -123,16 +123,28 @@ pub(crate) async fn issue_session(
             format!("this account signs in through {home}"),
         ));
     }
-    issue_session_for(state, user_id, name, headers, session::SESSION_TTL_SECS).await
+    issue_session_for(
+        state,
+        user_id,
+        name,
+        headers,
+        session::SESSION_TTL_SECS,
+        false,
+    )
+    .await
 }
 
 /// [`issue_session`] for a session that ends after `ttl_secs` (one vouched for by another node).
+/// `at_this_computer` says the browser is on this computer: for an admin that came through another
+/// node, signing in there stands in for the passkey check (it has no passkey made here), so the
+/// session may change this computer's settings for `CONFIRMATION_TTL`.
 pub(crate) async fn issue_session_for(
     state: &AppState,
     user_id: i64,
     name: &str,
     headers: &HeaderMap,
     ttl_secs: u64,
+    at_this_computer: bool,
 ) -> ApiResult<Response> {
     let token = session::generate_token();
     let hash = session::token_hash(&token);
@@ -147,6 +159,9 @@ pub(crate) async fn issue_session_for(
         })
         .await?;
 
+    if at_this_computer && role == Role::Admin {
+        state.mark_confirmed(&session::csrf_for(&token));
+    }
     let secure = session::is_https(headers, state.0.opts.secure_cookies);
     Ok((
         [(header::SET_COOKIE, session::session_cookie(&token, secure))],

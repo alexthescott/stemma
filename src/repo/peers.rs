@@ -271,6 +271,8 @@ impl Repo {
         // People it vouched for are signed out: the trust their sessions rest on is gone. Their
         // accounts stay, with their project access, in case the node is paired again.
         super::linked::end_sessions_from(&tx, &key)?;
+        // Nobody it vouched for stays an admin here.
+        super::linked::demote_admins_from(&tx, &key)?;
         tx.commit()?;
         Ok(())
     }
@@ -321,13 +323,17 @@ impl Repo {
 
     /// Marks the pairing as the same person's two nodes, or as two people's.
     pub fn set_peer_kind(&mut self, peer: &str, kind: PeerKind) -> Result<()> {
-        let n = self.conn.execute(
+        let key = self.peer_by_name(peer)?.pubkey;
+        let tx = self.conn.transaction()?;
+        tx.execute(
             "UPDATE peers SET kind = ?1 WHERE name = ?2",
             params![kind.as_str(), peer],
         )?;
-        if n == 0 {
-            return Err(RepoError::NotFound(format!("peer {peer:?}")));
+        // Only a pairing that is the same person's own lets an account it vouches for be an admin.
+        if kind != PeerKind::Same {
+            super::linked::demote_admins_from(&tx, &key)?;
         }
+        tx.commit()?;
         Ok(())
     }
 

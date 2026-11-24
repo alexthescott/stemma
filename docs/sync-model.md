@@ -106,7 +106,9 @@ Status: built on branch `sync-model-nodes-build` (record: `docs/build-plan-nodes
   the project page; nothing is deleted, and a removal can be dismissed or kept as a line.
 - **Node admin acts only on the node**; the harm-reducing exceptions (unpair, sign-in off, cloning off, kind `other`)
   work from any device. Everything that turns something on needs the at-computer passkey.
-- Not built (stage 10 of the plan): letting a vouched account be admin of its own node on a `same` pairing.
+- **A vouched account may be node admin here only on a `same` pairing** (stage 10): granted by the local admin at the
+  computer, taken away at once by marking the pairing `other` or unpairing, and confirmed at the computer by signing in
+  through its home node there (it has no passkey made here). Making your own node the home of your account is not built.
 
 The picture it serves: one person makes music on a Mac mini (node), a laptop (client) and a Windows PC (node), and friends
 join either by syncing folders or by pairing a node of their own (a Raspberry Pi, say) that their own computers sync with.

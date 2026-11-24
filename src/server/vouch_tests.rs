@@ -454,7 +454,7 @@ async fn pairing_as_ones_own_node_goes_through_the_home_node_and_ends_up_same_on
         pb.signin_allowed,
         "the person can now sign in at B through A"
     );
-    // The person has an account at B, found by A's key and id; never an admin there.
+    // The person has an account at B, found by A's key and id; a member until B's admin says more.
     let person = done.json()["person"].as_str().unwrap().to_owned();
     let p2 = person.clone();
     let id = b
@@ -464,11 +464,12 @@ async fn pairing_as_ones_own_node_goes_through_the_home_node_and_ends_up_same_on
         .unwrap()
         .unwrap();
     assert_eq!(id.role, crate::repo::Role::Member);
-    assert!(b
-        .state
-        .with_repo(move |r| r.set_role(&person, crate::repo::Role::Admin))
+    // B's pairing with A is the person's own now, so B's admin may make them an admin there ...
+    let who = person.clone();
+    b.state
+        .with_repo(move |r| r.set_role(&who, crate::repo::Role::Admin))
         .await
-        .is_err());
+        .unwrap();
 
     // Used once: the same agreement cannot be replayed.
     let again = post_from(
@@ -499,6 +500,15 @@ async fn pairing_as_ones_own_node_goes_through_the_home_node_and_ends_up_same_on
     assert_eq!(back.json()["told"], true);
     assert_eq!(peer_of(&b, "mac").await.kind, crate::repo::PeerKind::Other);
     assert_eq!(peer_of(&a, "pc").await.kind, crate::repo::PeerKind::Other);
+    // ... and saying it is someone else's node takes that away at once.
+    let role = b
+        .state
+        .with_read(move |r| r.user_by_name(&person))
+        .await
+        .unwrap()
+        .unwrap()
+        .role;
+    assert_eq!(role, crate::repo::Role::Member);
 }
 
 #[tokio::test]
@@ -634,4 +644,86 @@ async fn pairing_starts_only_at_the_node_and_needs_an_address_to_send_the_browse
     )
     .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.json());
+}
+
+/// Signs the person in at B through A, from a browser that says it is at `host`.
+async fn sign_in_from(a: &Env, b: &Env, host: &'static str) -> Reply {
+    let origin = format!("http://{host}");
+    let ka = a.state.node().public_hex();
+    let s = send(
+        &b.app,
+        Method::POST,
+        "/api/signin/elsewhere",
+        Req {
+            json: Some(json!({ "home": ka })),
+            host: Some(host),
+            extra: vec![("origin", origin.clone())],
+            ..Default::default()
+        },
+    )
+    .await;
+    let go = s.json()["go"].as_str().unwrap().to_owned();
+    let cookie = state_cookie(&s);
+    let v = vouch(a, after(&go, "/#/vouch/")).await;
+    let back = v.json()["go"].as_str().unwrap().to_owned();
+    let assertion = after(&back, "/#/signin-from/").to_owned();
+    send(
+        &b.app,
+        Method::POST,
+        "/api/signin/from",
+        Req {
+            json: Some(json!({ "assertion": assertion })),
+            host: Some(host),
+            extra: vec![
+                ("origin", origin),
+                ("cookie", format!("stemma_signin={cookie}")),
+            ],
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+#[tokio::test]
+async fn an_admin_who_signs_in_through_their_own_node_at_this_computer_may_change_it_for_a_while() {
+    let (a, b) = pair(true).await;
+    // Another person's node: a member, however they got there.
+    let first = sign_in_from(&a, &b, "localhost").await;
+    assert_eq!(first.json()["role"], "member");
+    // The person's own node: B's admin makes them an admin here.
+    b.state
+        .with_repo(|r| {
+            r.set_peer_kind("mac", crate::repo::PeerKind::Same)?;
+            r.set_role("alex@mac", crate::repo::Role::Admin)
+        })
+        .await
+        .unwrap();
+    // At this computer, signing in through their node is the confirmation.
+    let here = sign_in_from(&a, &b, "localhost").await;
+    assert_eq!(here.json()["role"], "admin");
+    let me = get(&b.app, "/api/me", &session_of(&here)).await.json();
+    assert!(me["admin_mode_secs"].as_u64().unwrap() > 0, "{me}");
+    // Elsewhere it is not: they are an admin, but cannot change this computer from there.
+    let there = sign_in_from(&a, &b, "b.test").await;
+    assert_eq!(there.json()["role"], "admin");
+    let me = get(&b.app, "/api/me", &session_of(&there)).await.json();
+    assert_eq!(me["admin_mode_secs"], 0, "{me}");
+    // Without a passkey made here, asking for the confirmation says how to get it.
+    let ask = post(
+        &b.app,
+        "/api/webauthn/confirm/start",
+        &session_of(&here),
+        here.json()["csrf"].as_str().unwrap(),
+        json!({}),
+    )
+    .await;
+    assert_eq!(ask.status, StatusCode::CONFLICT);
+    assert!(
+        ask.json()["error"]
+            .as_str()
+            .unwrap()
+            .contains("sign in again through mac"),
+        "{}",
+        ask.json()
+    );
 }

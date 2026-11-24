@@ -35,9 +35,14 @@ reached) and `docs/sync-model.md` (accounts, signing in with another node).
 
 ## Admin
 
-- **Admin is never lent.** An account another node vouches for is a member and cannot be made an
-  admin here (`Repo::set_role`). If you want to administer a node from another, make a separate
-  account on that node.
+- **Admin is lent only to your own node.** An account another node vouches for is a member, and can be
+  made an admin here only while that node is paired as the same person's own (`Repo::may_be_admin`). Marking
+  the pairing `other`, or unpairing, takes the role away and signs them out at once. Such an admin never
+  counts as the last admin, so the node can't be left run only by a guest. It has no passkey made here, so
+  signing in through its home node *from a browser on this computer* stands in for the passkey check for ten
+  minutes; from anywhere else it is an admin who can change nothing on the machine. That check is weaker than
+  a `localhost` passkey (it trusts the locality headers and the home node), which is the cost of the choice.
+  For anyone else on a paired node, make a separate account here.
 - **Node admin acts only on the node.** The exceptions only reduce harm: unpairing, turning sign-in or cloning off, and
   marking a pairing `other` work from any device without a passkey (`session::harm_reducing`, with a small body limit).
   Anything that turns something on needs the at-computer passkey.
