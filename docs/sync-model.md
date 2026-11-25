@@ -231,6 +231,21 @@ interrupted apply is finished by planning again from the folder as it is. After 
 node's head, so what still differs is exactly what was kept of the folder's own work, ready to push as a normal fast-forward.
 A node host's own folders follow the same rules, through the same screens.
 
+#### A sync already running ("busy", not "wrong")
+
+One sync of a folder runs at a time (the folder lock, `src/client/lock.rs`). A second one that finds it held is **busy**, not
+an error: nothing failed and nothing was changed. The client calls it `ClientError::Busy` (not "needs attention", so the tray
+and resume notes treat it as "later"), and the server's folder routes answer 409 with
+`{ "error", "busy": true, "what", "by", "started" }`, taken from the note the holder left (what it is doing, the program,
+since when). It is logged once, as an INFO line from the lock, never with the request's body.
+
+A plan preview never waits for the lock; applying, and the command line, still wait up to 10 s for one that is just finishing.
+The plan page shows busy calmly ("a sync of this folder is already running (applying a plan, started 16:25:35)") with that
+sync's progress from the activity feed (an apply writes its progress where other windows and the tray read it), and when the
+folder is no longer busy it looks again: the fresh plan if there is still something to bring in, otherwise where the folder now
+stands. It offers no retry button, and the apply button is disabled from the click until the answer, so a page can't queue a
+second apply.
+
 #### One node, several addresses
 
 A node can be reached at several addresses (a tailnet name, a public name, a LAN address), and sign-ins are kept per

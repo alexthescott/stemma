@@ -451,7 +451,7 @@ pub fn unlink(target: &str, dir: &Path) -> CliResult {
     // leave the lock and cache files behind (Windows refuses to delete a locked file).
     let id = links::link_id(&all.links[hits[0]].dir);
     let lock = lock::lock_link(dir, &id, "unlinking").map_err(|e| match e {
-        error::ClientError::Refused(_) => {
+        error::ClientError::Busy(_) => {
             "this folder is being synced right now (is `stemma watch` running?); stop it, then unlink"
                 .to_owned()
         }

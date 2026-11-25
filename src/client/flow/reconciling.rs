@@ -5,7 +5,7 @@ use super::super::down::{self, ApplyOptions, Entry, HttpSource, TRASH_DIR};
 use super::super::error::{ClientError, ClientResult};
 use super::super::http::enc;
 use super::super::links::{link_id, Link};
-use super::super::lock::lock_link;
+use super::super::lock::{lock_link, lock_link_now};
 use super::super::mergeapply::{apply_plan, PlanApplied, Target};
 use super::super::progress::Progress;
 use super::super::reconcile::{self, Choice, Conflict, Plan, PlanItem};
@@ -104,12 +104,13 @@ pub fn apply_with(
     progress: Option<std::sync::Arc<Progress>>,
 ) -> ClientResult<ApplyReport> {
     let id = link_id(&link.dir);
-    let what = if yes {
-        "applying a plan"
+    // A preview never waits: a page asking while another sync runs is told so at once, and
+    // follows that one instead.
+    let _lock = if yes {
+        lock_link(cfg, &id, "applying a plan")?
     } else {
-        "a plan preview"
+        lock_link_now(cfg, &id, "a plan preview")?
     };
-    let _lock = lock_link(cfg, &id, what)?;
     let last = link.last_synced.clone().ok_or_else(|| {
         ClientError::Refused(
             "this folder has never been synced, so there is nothing to merge".into(),
@@ -140,6 +141,12 @@ pub fn apply_with(
         project: &link.project,
     };
     let progress = progress.unwrap_or_default();
+    // Written for other windows, the tray and `status`, which show it as the folder's activity.
+    let _mirror = super::super::progress::mirror(
+        super::super::progress::mirror_path(cfg, &id),
+        "down",
+        std::sync::Arc::clone(&progress),
+    );
     let op = resume::Op::Apply {
         choices: choices.clone(),
         label: label.to_owned(),
@@ -232,7 +239,11 @@ pub fn reapply(
     yes: bool,
 ) -> ClientResult<ApplyReport> {
     let id = link_id(&link.dir);
-    let _lock = lock_link(cfg, &id, "putting changes back")?;
+    let _lock = if yes {
+        lock_link(cfg, &id, "putting changes back")?
+    } else {
+        lock_link_now(cfg, &id, "a preview of putting changes back")?
+    };
     let rec = stash::load(cfg, &id)
         .ok_or_else(|| ClientError::Refused("there is no stash waiting for this folder".into()))?;
     let (http, detail, _) = connect(link, cfg)?;

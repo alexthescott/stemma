@@ -77,8 +77,10 @@ async function request(method, url, body, retried = false) {
     if (!res.ok) {
         let msg = res.statusText;
         let needs = '';
+        let detail;
         try {
             const b = await res.json();
+            detail = b;
             msg = b.error || msg;
             needs = b.needs || '';
         }
@@ -89,6 +91,7 @@ async function request(method, url, body, retried = false) {
         }
         const failure = new ApiError(res.status, msg);
         failure.needs = needs;
+        failure.body = detail; // the whole answer, for one that says more than `error` (e.g. `busy`)
         throw failure;
     }
     return res.json();

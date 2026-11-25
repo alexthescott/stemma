@@ -87,13 +87,15 @@ async function request<T = unknown>(method: string, url: string, body?: unknown,
   if (!res.ok) {
     let msg = res.statusText;
     let needs = '';
-    try { const b = await res.json(); msg = b.error || msg; needs = b.needs || ''; } catch { /* not json */ }
+    let detail: unknown;
+    try { const b = await res.json(); detail = b; msg = b.error || msg; needs = b.needs || ''; } catch { /* not json */ }
     if (res.status === 403 && needs === 'passkey' && confirmPasskey && !retried) {
       await confirmPasskey();
       return request<T>(method, url, body, true);
     }
     const failure = new ApiError(res.status, msg);
     failure.needs = needs;
+    failure.body = detail; // the whole answer, for one that says more than `error` (e.g. `busy`)
     throw failure;
   }
   return res.json();

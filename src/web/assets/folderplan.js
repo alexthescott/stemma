@@ -1,8 +1,9 @@
 // The plan: what bringing a node's changes in (or taking theirs) would do, shown before anything is touched.
 import { h, clear, windowBox, fmtBytes } from './dom.js';
-import { get, post } from './api.js';
+import { ApiError, get, post } from './api.js';
 import { enc } from './util.js';
-import { act, basename, plural, wasCutOff } from './folderkit.js';
+import { act, basename, plural, sameDir, stateLabel, wasCutOff } from './folderkit.js';
+import { activityBand } from './foldertransfer.js';
 const conflictText = {
     both_modified: 'both changed it',
     both_added: 'both added a different file with this name',
@@ -36,6 +37,29 @@ function appliedWindow(done, dir) {
         h('a', { class: 'button primary', href: `#/folders/folder?dir=${enc(dir)}` }, 'review and push')
     ]);
 }
+/** The answer a folder's sync routes give while another sync of it runs, or null for any other error. */
+const busyOf = (e) => e instanceof ApiError && e.status === 409 && e.body?.busy === true ? e.body : null;
+const clock = (secs) => new Date(secs * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+/** "a sync of this folder is already running (applying a plan, started 16:25:35)". */
+export function busyText(b) {
+    const since = b.started ? `, started ${clock(b.started)}` : '';
+    return `a sync of this folder is already running (${b.what || 'syncing'}${since})`;
+}
+// Another sync has the folder (a plan being applied from another window, the background watch):
+// nothing failed, so this is said calmly, with that sync's progress, and the folder is looked at
+// again once it ends. There is nothing to press: a retry could only queue a second sync.
+function busyWindows(dir, b, onDone) {
+    let ended = false;
+    const running = (a) => a.busy.some((x) => sameDir(x.folder, dir)) || a.jobs.some((j) => sameDir(j.folder, dir));
+    const band = activityBand((a) => { if (!ended && !running(a)) {
+        ended = true;
+        onDone();
+    } });
+    return [band, windowBox('sync in progress', [
+            h('p', { class: 'ls-busy', role: 'status' }, busyText(b), '.'),
+            h('p', { class: 'muted' }, 'nothing has gone wrong and nothing needs doing. this page follows it and looks at the folder again when it finishes.')
+        ])];
+}
 // The plan's contents, from one preview call: what will be deleted, what needs a choice, and
 // what is added or replaced without one.
 function planWindows(r, choices, onChoose) {
@@ -61,23 +85,71 @@ export async function planView(root, dir, kind) {
     root.append(h('div', { class: 'muted' }, h('a', { href: '#/folders' }, 'sync'), ' / ', h('a', { href: folderLink }, basename(dir)), ' / plan'), h('h1', null, reapply ? 'put your stash back' : 'review before anything changes'), h('p', null, 'this is exactly what will happen to ', h('span', { class: 'ls-path' }, dir), '. nothing has happened yet. anything that would be replaced and that the node has never seen is kept in the recovery folder first.'), err);
     const body = h('div');
     root.append(body);
-    const choose = (path, value) => { choices[path] = value; draw().catch((e) => { err.textContent = e.message; }); };
+    // Set from the click until the answer: the plan cannot change, or be sent twice, while it is applied.
+    let applying = false;
+    const choose = (path, value) => {
+        if (applying)
+            return;
+        choices[path] = value;
+        draw().catch((e) => { err.textContent = e.message; });
+    };
+    const showBusy = (b) => {
+        err.textContent = '';
+        clear(body);
+        body.append(...busyWindows(dir, b, () => { recheck().catch((e) => { err.textContent = e.message; }); }));
+    };
+    // After another sync of the folder ends: the fresh plan if there is still something to bring in,
+    // otherwise where the folder stands now.
+    async function recheck() {
+        const now = await get(`/api/local/folder?dir=${enc(dir)}`);
+        const pending = reapply ? !!now.stash : now.state === 'behind' || now.state === 'diverged';
+        if (pending) {
+            await draw();
+            return;
+        }
+        clear(body);
+        body.append(windowBox('the other sync finished', [
+            h('p', null, `this folder is now ${stateLabel(now.state)}. there is no plan left to apply here.`),
+            h('a', { class: 'button primary', href: folderLink }, 'open the folder')
+        ]));
+    }
     const applyNow = async () => {
+        if (applying)
+            return;
+        applying = true;
         let done;
         try {
             done = await post(endpoint, { dir, choices, label, yes: true });
         }
         catch (e) {
+            const busy = busyOf(e);
+            if (busy) {
+                showBusy(busy);
+                return;
+            }
             if (!await wasCutOff(dir))
                 throw e;
             location.hash = folderLink; // the folder's page says what arrived and offers resume
             return;
         }
+        finally {
+            applying = false;
+        }
         clear(body);
         body.append(appliedWindow(done, dir));
     };
     async function draw() {
-        const r = await post(endpoint, { dir, choices, label });
+        let r;
+        try {
+            r = await post(endpoint, { dir, choices, label });
+        }
+        catch (e) {
+            const busy = busyOf(e);
+            if (!busy)
+                throw e;
+            showBusy(busy);
+            return;
+        }
         const open = r.unresolved.length;
         const go = h('button', { class: 'button primary', type: 'button', disabled: open > 0 ? true : null, onclick: () => act(go, err, applyNow) }, open > 0 ? `choose for ${plural(open, 'file')} first` : 'apply this plan');
         clear(body);

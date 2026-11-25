@@ -298,6 +298,12 @@ export interface ActivityBusy {
 export interface LocalActivity { jobs: ActivityJob[]; busy: ActivityBusy[] }
 export interface CompareFile { path: string; status: 'same' | 'node_only' | 'local_only' | 'differs' }
 export interface FolderBrowse { path: string; parent?: string | null; home: string; dirs: string[] }
+/** 409 from a folder's sync routes when another sync of it is running: nothing failed, it is not this one's turn. */
+export interface FolderBusy {
+  busy: true; error: string;
+  /** What the running sync is doing ("applying a plan"), the program running it, since when (unix s). */
+  what: string | null; by: string | null; started: number | null;
+}
 export interface ApplyPlan { items: PlanItem[]; conflicts: PlanConflict[]; unresolved: string[] }
 export interface ApplyDone {
   /** `moved`: of those added or replaced, files copied from elsewhere in the folder (moved or renamed), not downloaded. */

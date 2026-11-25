@@ -15,6 +15,8 @@ pub struct ApiError {
     pub retry_after: Option<u64>,
     /// An ordinary answer, not a refusal: kept out of the log (see `request_log::Expected`).
     pub expected: bool,
+    /// More to say than the message, merged into the JSON body beside `error`.
+    pub fields: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 impl ApiError {
@@ -24,6 +26,17 @@ impl ApiError {
             message: message.into(),
             retry_after: None,
             expected: false,
+            fields: None,
+        }
+    }
+    /// The same answer, with `fields` (a JSON object) in its body beside `error`.
+    pub fn with_fields(self, fields: serde_json::Value) -> Self {
+        Self {
+            fields: match fields {
+                serde_json::Value::Object(m) => Some(m),
+                _ => None,
+            },
+            ..self
         }
     }
     /// The same answer, marked as an ordinary one that the log need not hold.
@@ -106,7 +119,9 @@ impl From<StoreError> for ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let mut res = (self.status, Json(json!({ "error": &self.message }))).into_response();
+        let mut body = self.fields.unwrap_or_default();
+        body.insert("error".into(), json!(&self.message));
+        let mut res = (self.status, Json(serde_json::Value::Object(body))).into_response();
         res.extensions_mut()
             .insert(super::request_log::LoggedError(self.message));
         if self.expected {

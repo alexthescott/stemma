@@ -179,3 +179,79 @@ pub(super) async fn post_push(
     .await?;
     Ok(Json(v))
 }
+
+#[cfg(test)]
+mod busy_tests {
+    use super::*;
+    use crate::client::links::{self, link_id};
+    use crate::client::lock;
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    use std::time::{Duration, Instant};
+
+    /// Opening the plan page while an apply was still writing files used to wait 10 s for the
+    /// lock and then answer a plain error, which the page showed as "something went wrong".
+    #[tokio::test]
+    async fn a_plan_asked_for_while_another_sync_runs_is_busy_at_once() {
+        crate::logging::capture();
+        let cfg = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path().to_string_lossy().into_owned();
+        links::update(cfg.path(), |all| {
+            all.add(Link {
+                dir: dir.clone(),
+                server: "http://127.0.0.1:9".into(),
+                project: "p".into(),
+                line: "main".into(),
+                last_synced: Some("v1".into()),
+                last_synced_at: None,
+            })
+        })
+        .unwrap();
+        let holder = "applying a plan (busy test 5d1f)";
+        let _held = lock::lock_link(cfg.path(), &link_id(&dir), holder).unwrap();
+
+        let st = LocalState::new(cfg.path().to_path_buf());
+        let body = ChoicesBody {
+            dir: dir.clone(),
+            choices: [("secret-choice-91ac.wav".to_owned(), "mine".to_owned())].into(),
+            label: None,
+            yes: false,
+        };
+        let began = Instant::now();
+        let err = post_apply(Extension(st), Json(body)).await.unwrap_err();
+        let took = began.elapsed();
+        assert!(took < Duration::from_secs(2), "answered in {took:?}");
+        assert_eq!(err.status, StatusCode::CONFLICT);
+        // Not a refusal for the request log: the lock's own line is the only one.
+        assert_eq!(
+            crate::server::request_log::level_for(err.status, true, err.expected, took),
+            crate::logging::Level::Debug
+        );
+
+        let res = err.into_response();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 16)
+            .await
+            .unwrap();
+        let v: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["busy"], true, "{v}");
+        assert_eq!(v["what"], holder, "{v}");
+        assert!(v["by"].is_string() && v["started"].is_u64(), "{v}");
+        assert!(
+            v["error"].as_str().unwrap().contains("already running"),
+            "{v}"
+        );
+
+        let lines = crate::logging::captured();
+        let ours: Vec<_> = lines
+            .iter()
+            .filter(|l| l.contains("busy test 5d1f"))
+            .collect();
+        assert_eq!(ours.len(), 1, "one line for the busy answer: {ours:#?}");
+        assert!(ours[0].contains(" INFO "), "{}", ours[0]);
+        assert!(
+            !lines.iter().any(|l| l.contains("secret-choice-91ac")),
+            "the request's body is never logged"
+        );
+    }
+}

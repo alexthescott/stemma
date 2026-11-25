@@ -1,7 +1,7 @@
 //! The per-folder sync lock: only one sync of a linked folder runs at a time (a manual run while
 //! `watch` is going, say), and other processes can see that one is running.
 
-use super::error::{ClientError, ClientResult};
+use super::error::{Busy, ClientError, ClientResult};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
@@ -24,14 +24,21 @@ pub(super) fn holder_path(cfg: &Path, id: &str) -> PathBuf {
 }
 
 /// How long a sync waits for another one of the same folder to finish before giving up. Long
-/// enough to cover the tail of a sync that has just written its result (a plan page opened as a
-/// bring-in finishes, say), short enough that nobody waits on a real long-running one.
+/// enough to cover the tail of a sync that has just written its result, short enough that nobody
+/// waits on a real long-running one. A plan preview does not wait at all ([`lock_link_now`]): the
+/// page follows the running sync instead.
 const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Takes the folder's sync lock for `what` ("a sync", "bringing in the node's version", ...),
 /// waiting up to [`LOCK_WAIT`] for another holder to finish.
 pub(crate) fn lock_link(cfg: &Path, id: &str, what: &str) -> ClientResult<LinkLock> {
     lock_link_waiting(cfg, id, what, LOCK_WAIT)
+}
+
+/// [`lock_link`] without waiting: busy at once if another sync holds the folder. For a page that
+/// only looks (a plan preview), which then follows the running sync instead.
+pub(crate) fn lock_link_now(cfg: &Path, id: &str, what: &str) -> ClientResult<LinkLock> {
+    lock_link_waiting(cfg, id, what, std::time::Duration::ZERO)
 }
 
 pub(super) fn lock_link_waiting(
@@ -67,12 +74,10 @@ pub(super) fn lock_link_waiting(
                 std::thread::sleep(std::time::Duration::from_millis(200));
             }
             Err(fs::TryLockError::WouldBlock) => {
-                let msg = format!(
-                    "another sync of this folder is already running ({})",
-                    holder_text(&note_path)
-                );
-                log_warn!("sync", "{what} refused: {msg}");
-                return Err(ClientError::Refused(msg));
+                let busy = busy_error(&note_path);
+                // One line, and not a warning: nothing is wrong, another sync just has the folder.
+                log_info!("sync", "{what} not started: {busy}");
+                return Err(busy);
             }
             Err(fs::TryLockError::Error(e)) => {
                 return Err(ClientError::local("cannot lock this folder's sync", e))
@@ -138,14 +143,28 @@ pub fn holder(cfg: &Path, id: &str) -> Option<(String, String, u64)> {
     Some((h.what, h.process, h.started))
 }
 
+/// The answer for a sync that found the folder held by another: who holds it, from its note.
+fn busy_error(note_path: &Path) -> ClientError {
+    let h = read_holder(note_path);
+    ClientError::Busy(Box::new(Busy {
+        message: format!(
+            "another sync of this folder is already running ({})",
+            holder_text(note_path)
+        ),
+        what: h.as_ref().map(|h| h.what.clone()),
+        by: h.as_ref().map(|h| h.process.clone()),
+        started: h.map(|h| h.started),
+    }))
+}
+
+fn read_holder(note_path: &Path) -> Option<Holder> {
+    Holder::parse(&fs::read_to_string(note_path).ok()?)
+}
+
 /// "bringing in the node's version, started 19:44:58 by `stemma serve`, process 57784", or a
 /// plain note when the holder (an older stemma) left nothing to read.
 fn holder_text(note_path: &Path) -> String {
-    match fs::read_to_string(note_path)
-        .ok()
-        .as_deref()
-        .and_then(Holder::parse)
-    {
+    match read_holder(note_path) {
         Some(h) => format!(
             "{}, started {} by `{}`, process {}",
             h.what,
@@ -188,8 +207,8 @@ mod tests {
         assert!(!is_busy(cfg, "other"), "only this folder");
         // A second sync of the same folder is still refused, as before.
         assert!(matches!(
-            lock_link_waiting(cfg, "abc", "a sync", Duration::ZERO),
-            Err(ClientError::Refused(_))
+            lock_link_now(cfg, "abc", "a sync"),
+            Err(ClientError::Busy(_))
         ));
         drop(held);
         assert!(!is_busy(cfg, "abc"));
@@ -200,16 +219,22 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let cfg = d.path();
         let _held = lock_link(cfg, "abc", "bringing in the node's version").unwrap();
-        let Err(ClientError::Refused(msg)) =
-            lock_link_waiting(cfg, "abc", "a plan preview", Duration::from_millis(300))
-        else {
-            panic!("the second lock is refused");
+        let started = std::time::Instant::now();
+        let Err(ClientError::Busy(b)) = lock_link_now(cfg, "abc", "a plan preview") else {
+            panic!("the second lock is refused as busy");
         };
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "answered at once"
+        );
+        let msg = &b.message;
         assert!(msg.contains("bringing in the node's version"), "{msg}");
         assert!(
             msg.contains(&format!("process {}", std::process::id())),
             "{msg}"
         );
+        assert_eq!(b.what.as_deref(), Some("bringing in the node's version"));
+        assert!(b.by.is_some() && b.started.is_some(), "{b:?}");
     }
 
     /// The plan page used to fail when opened while a bring-in was writing its last files.

@@ -17,6 +17,22 @@ pub enum ClientError {
     Invalid(String),
     /// Not safe or not allowed here, so nothing was changed.
     Refused(String),
+    /// Another sync of the same folder is running. Nothing failed and nothing was changed: it is
+    /// not this one's turn yet.
+    Busy(Box<Busy>),
+}
+
+/// Who is syncing a folder that another sync found busy, as the holder of its lock wrote it down.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Busy {
+    /// The whole sentence, as shown to a person.
+    pub message: String,
+    /// What the holder is doing ("applying a plan"), when it said.
+    pub what: Option<String>,
+    /// The program holding it (`stemma serve`, `stemma watch`, ...).
+    pub by: Option<String>,
+    /// When it started (unix seconds).
+    pub started: Option<u64>,
 }
 
 pub type ClientResult<T> = Result<T, ClientError>;
@@ -44,6 +60,10 @@ impl ClientError {
             ClientError::Local(m) => ClientError::Local(f(m)),
             ClientError::Invalid(m) => ClientError::Invalid(f(m)),
             ClientError::Refused(m) => ClientError::Refused(f(m)),
+            ClientError::Busy(mut b) => {
+                b.message = f(b.message);
+                ClientError::Busy(b)
+            }
         }
     }
 
@@ -69,7 +89,7 @@ impl ClientError {
             ClientError::Server { status, .. } => {
                 (400..500).contains(status) && !matches!(status, 408 | 429)
             }
-            ClientError::Unreachable(_) | ClientError::Local(_) => false,
+            ClientError::Unreachable(_) | ClientError::Local(_) | ClientError::Busy(_) => false,
         }
     }
 
@@ -81,6 +101,7 @@ impl ClientError {
             | ClientError::Invalid(m)
             | ClientError::Refused(m) => m,
             ClientError::Server { message, .. } => message,
+            ClientError::Busy(b) => &b.message,
         }
     }
 }
@@ -131,6 +152,12 @@ mod tests {
             server(503),
             server(429),
             server(408),
+            ClientError::Busy(Box::new(Busy {
+                message: "x".into(),
+                what: None,
+                by: None,
+                started: None,
+            })),
         ] {
             assert!(!e.needs_attention(), "{e:?}");
         }

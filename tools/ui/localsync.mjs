@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { writeFileSync, readFileSync, mkdirSync, existsSync, rmSync, realpathSync, readdirSync, renameSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { check, sleep, cli, noise, folder, waitHttp, mod, PASSWORD, LOCAL_PORT, BIN, tmp, keep, procs } from './harness.mjs';
+import { planBusy } from './planbusy.mjs';
 
 export async function localsync(ctx) {
   const { page, A, aUrl } = ctx;
@@ -176,6 +177,11 @@ export async function localsync(ctx) {
     check(true, 'selecting a conflicting audio file shows this folder\'s and the node\'s versions side by side');
     await page.shot('local-reconcile.png');
     check(readFileSync(join(frReal, 'idea.txt'), 'utf8') === 'only here\n' && !existsSync(join(frReal, 'wind.wav')), 'looking changed nothing in the folder');
+
+    // Opened while another sync of the folder runs: calm, with its progress, then the fresh plan.
+    await planBusy(ctx, frReal);
+    await page.eval('history.back()');
+    await page.waitFor("document.querySelector('.ls-files')", 'the reconcile screen again');
 
     // The plan: a conflict needs a choice before it can be applied.
     await page.click('a', 'review plan');

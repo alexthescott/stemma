@@ -435,6 +435,7 @@ impl LocalState {
 
 fn api_err(e: ClientError) -> ApiError {
     let status = match &e {
+        ClientError::Busy(b) => return busy_answer(b),
         ClientError::Refused(_) => StatusCode::CONFLICT,
         ClientError::Invalid(_) => StatusCode::BAD_REQUEST,
         ClientError::SignIn(_) => StatusCode::FORBIDDEN,
@@ -442,6 +443,20 @@ fn api_err(e: ClientError) -> ApiError {
         ClientError::Unreachable(_) | ClientError::Server { .. } => StatusCode::BAD_GATEWAY,
     };
     ApiError::new(status, e.to_string())
+}
+
+/// 409 `{ error, busy: true, what, by, started }`: another sync of the folder holds it. Nothing
+/// failed, so the page shows a sync in progress rather than an error, and the request log leaves it
+/// to the one line the lock already wrote.
+fn busy_answer(b: &crate::net::error::Busy) -> ApiError {
+    ApiError::new(StatusCode::CONFLICT, b.message.clone())
+        .expected()
+        .with_fields(json!({
+            "busy": true,
+            "what": b.what,
+            "by": b.by,
+            "started": b.started,
+        }))
 }
 
 async fn blocking<T: Send + 'static>(
