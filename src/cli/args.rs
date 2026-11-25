@@ -78,9 +78,6 @@ pub(super) enum Command {
         /// How long the sign-in lasts (default 365, at most 3650).
         #[arg(long)]
         expires_days: Option<u64>,
-        /// Allow plain http:// to a server on the public internet (your password would be readable).
-        #[arg(long)]
-        insecure: bool,
     },
     /// Sign this computer out of a server and revoke its token.
     Logout {

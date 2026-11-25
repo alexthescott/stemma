@@ -201,6 +201,11 @@ Carried over from `docs/archive/BUILD_PLAN.md`, which has the context for each.
 * **Pinned lines on the history rail.** The rail draws your line, diverged copies and the two most
   recently touched lines, so what folds changes from day to day. Letting a person pin lines would keep
   the drawing steady for those who want it.
+* **Naming a private network the address check can't recognise.** Plain http to a public address is
+  refused with no override (`--insecure` was removed 2026-11-24). Headscale or ZeroTier names on a real
+  domain, a home LAN reached by global IPv6, or a site-to-site VPN with public addressing look public
+  to it; a `private_hosts` list in the config would let a person say otherwise. Add it when someone
+  hits it.
 
 
 ## Follow-ups from the desktop-resilience branch (reconnect, events, tray settings)

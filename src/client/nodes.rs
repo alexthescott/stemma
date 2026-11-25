@@ -234,7 +234,7 @@ pub fn reachable(server: &str, entry: &Entry) -> ClientResult<ServerUrl> {
             .iter()
             .filter(|a| a.as_str() != home.base)
             .filter_map(|a| parse_server_url(a).ok())
-            .filter(|u| check_transport(u, false).is_ok())
+            .filter(|u| check_transport(u).is_ok())
             .find(|u| answers_as_node(u))
             .unwrap_or_else(|| home.clone())
     };
@@ -255,7 +255,7 @@ pub fn reachable(server: &str, entry: &Entry) -> ClientResult<ServerUrl> {
 /// A client for the node signed in at `server`, at whichever of its addresses answers.
 pub fn http_for(server: &str, entry: &Entry) -> ClientResult<Http> {
     let url = reachable(server, entry)?;
-    check_transport(&url, false)?;
+    check_transport(&url)?;
     Ok(Http::new(&url, Some(entry.token.clone())))
 }
 

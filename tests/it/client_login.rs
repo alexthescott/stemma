@@ -121,7 +121,9 @@ fn the_client_refuses_cleartext_to_the_public_internet_and_reports_unreachable_s
     let out = login("http://files.example.com", "x", "pw", None, &dir);
     assert!(!out.status.success());
     assert!(
-        text(&out).contains("--insecure") && text(&out).contains("files.example.com"),
+        text(&out).contains("https://")
+            && text(&out).contains("files.example.com")
+            && !text(&out).contains("--insecure"),
         "{}",
         text(&out)
     );

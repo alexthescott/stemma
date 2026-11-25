@@ -22,8 +22,6 @@ pub(super) struct ConnectBody {
     url: String,
     user: String,
     password: String,
-    #[serde(default)]
-    insecure: bool,
 }
 
 pub(super) async fn post_connect(
@@ -31,19 +29,11 @@ pub(super) async fn post_connect(
     Json(b): Json<ConnectBody>,
 ) -> Result<Json<Value>, ApiError> {
     let s = tokio::task::spawn_blocking(move || {
-        crate::client::login_with(
-            &b.url,
-            &b.user,
-            &b.password,
-            None,
-            None,
-            b.insecure,
-            st.cfg(),
-        )
-        .inspect(|_| {
-            st.refresh();
-        })
-        .map_err(|e| e.to_string())
+        crate::client::login_with(&b.url, &b.user, &b.password, None, None, st.cfg())
+            .inspect(|_| {
+                st.refresh();
+            })
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(ApiError::internal)?

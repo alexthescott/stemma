@@ -62,7 +62,6 @@ pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> Cli
             password_stdin,
             device,
             expires_days,
-            insecure,
         } => client::login(
             client::LoginRequest {
                 url,
@@ -70,7 +69,6 @@ pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> Cli
                 password_stdin,
                 device,
                 expires_days,
-                insecure,
             },
             &cfg,
         ),

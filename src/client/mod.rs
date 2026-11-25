@@ -48,7 +48,6 @@ pub struct LoginRequest {
     pub password_stdin: bool,
     pub device: Option<String>,
     pub expires_days: Option<u64>,
-    pub insecure: bool,
 }
 
 pub(crate) use crate::platform::now_secs;
@@ -126,11 +125,10 @@ pub fn login_with(
     password: &str,
     device: Option<String>,
     expires_days: Option<u64>,
-    insecure: bool,
     dir: &Path,
 ) -> Result<SignedIn, Box<dyn Error>> {
     let server = parse_server_url(url)?;
-    check_transport(&server, insecure)?;
+    check_transport(&server)?;
     if user.is_empty() {
         return Err("no name given".into());
     }
@@ -215,7 +213,6 @@ pub fn login(req: LoginRequest, dir: &Path) -> CliResult {
         &password,
         req.device,
         req.expires_days,
-        req.insecure,
         dir,
     )?;
     let days = s.expires_at.saturating_sub(now_secs()) / 86_400;

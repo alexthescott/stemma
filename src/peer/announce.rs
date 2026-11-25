@@ -47,7 +47,7 @@ pub fn announce(
     addresses: &[String],
 ) -> Result<(), String> {
     let server = parse_server_url(peer_url).map_err(|e| e.to_string())?;
-    check_transport(&server, false).map_err(|e| e.to_string())?;
+    check_transport(&server).map_err(|e| e.to_string())?;
     let reply = Http::new(&server, None)
         .signed(
             "POST",

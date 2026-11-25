@@ -85,9 +85,16 @@ fn parse_port(p: &str) -> Option<u16> {
     p.parse::<u16>().ok().filter(|p| *p != 0)
 }
 
+/// Suffixes routers give machines on a home network. `.home.arpa` is the one RFC 8375 sets
+/// aside; `.lan` and `.home` are common router defaults that ICANN will not delegate; `.internal`
+/// is reserved for private use.
+const LAN_SUFFIXES: [&str; 4] = [".lan", ".home", ".home.arpa", ".internal"];
+
 /// True for hosts whose traffic stays on a private network: loopback, RFC 1918, link-local,
 /// Tailscale's 100.64.0.0/10, IPv6 loopback/unique-local/link-local, `localhost`, `*.local`
-/// (Bonjour/mDNS), `*.ts.net` (Tailscale) and single-label names (a LAN host called `stemma`).
+/// (Bonjour/mDNS), `*.ts.net` (Tailscale), the names home routers hand out (`*.lan`, `*.home`,
+/// `*.home.arpa`, `*.internal`; none of them can be registered on the internet) and single-label
+/// names (a LAN host called `stemma`).
 pub fn is_private_host(host: &str) -> bool {
     let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
     if let Ok(ip) = host.parse::<IpAddr>() {
@@ -101,6 +108,7 @@ pub fn is_private_host(host: &str) -> bool {
         || host.ends_with(".localhost")
         || host.ends_with(".local")
         || host.ends_with(".ts.net")
+        || LAN_SUFFIXES.iter().any(|s| host.ends_with(s))
         || !host.contains('.')
 }
 
@@ -120,22 +128,16 @@ fn private_v6(ip: Ipv6Addr) -> bool {
     ip.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
 }
 
-/// Refuses cleartext HTTP to public hosts unless the person explicitly accepts the risk.
-pub fn check_transport(url: &ServerUrl, insecure: bool) -> ClientResult<()> {
+/// Refuses cleartext HTTP to public hosts. There is no override: a public node is reached through
+/// https (Caddy, Cloudflare Tunnel; see docs/hosting.md) or a private network such as Tailscale.
+pub fn check_transport(url: &ServerUrl) -> ClientResult<()> {
     if url.https || is_private_host(&url.host) {
         return Ok(());
     }
-    if insecure {
-        eprintln!(
-            "WARNING: {} is on the public internet and not using HTTPS. Your password and token \
-             can be read by anyone on the path.",
-            url.base
-        );
-        return Ok(());
-    }
     Err(ClientError::Refused(format!(
-        "refusing to use plain http:// to {} (it is not on a private network, so your password and token \
-         would travel in the clear). Use https://, Tailscale, or pass --insecure if you really mean it.",
+        "refusing to use plain http:// to {}: it is not on a private network, so your password, \
+         token and files would cross the internet unencrypted. Use its https:// address, or reach \
+         it over a private network such as Tailscale.",
         url.host
     )))
 }
@@ -212,6 +214,11 @@ mod tests {
             "mini.tail1234.ts.net",
             "foo.localhost",
             "STEMMA.LOCAL",
+            "studio.lan",
+            "nas.home",
+            "studio.home.arpa",
+            "mini.internal",
+            "Studio.LAN.",
         ] {
             assert!(is_private_host(private), "{private} should be private");
         }
@@ -227,6 +234,9 @@ mod tests {
             "example.com",
             "evil.local.example.com",
             "localhost.example.com",
+            "lan.example.com",
+            "studio.lan.example.com",
+            "homelab.example.com",
         ] {
             assert!(!is_private_host(public), "{public} should be public");
         }
@@ -234,14 +244,15 @@ mod tests {
 
     #[test]
     fn plain_http_is_only_allowed_on_private_networks() {
-        assert!(check_transport(&ok("https://files.example.com"), false).is_ok());
-        assert!(check_transport(&ok("http://stemma.local:8090"), false).is_ok());
-        assert!(check_transport(&ok("http://192.168.1.5:8080"), false).is_ok());
-        let err = check_transport(&ok("http://files.example.com"), false)
+        assert!(check_transport(&ok("https://files.example.com")).is_ok());
+        assert!(check_transport(&ok("http://stemma.local:8090")).is_ok());
+        assert!(check_transport(&ok("http://192.168.1.5:8080")).is_ok());
+        assert!(check_transport(&ok("http://studio.home.arpa:9000")).is_ok());
+        let err = check_transport(&ok("http://files.example.com"))
             .unwrap_err()
             .to_string();
-        assert!(err.contains("--insecure") && err.contains("files.example.com"));
-        assert!(check_transport(&ok("http://203.0.113.9"), false).is_err());
-        assert!(check_transport(&ok("http://203.0.113.9"), true).is_ok());
+        assert!(err.contains("https://") && err.contains("files.example.com"));
+        assert!(!err.contains("--insecure"), "{err}");
+        assert!(check_transport(&ok("http://203.0.113.9")).is_err());
     }
 }

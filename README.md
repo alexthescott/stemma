@@ -209,7 +209,8 @@ stemma logout                                         # forget the token and rev
 * It acts as you: same role, same project access. It lasts a year by default (`--expires-days`), and changing your password
   or being removed signs every device out.
 * The client refuses plain `http://` to a host on the public internet (so your password and token never cross it in
-  cleartext). LAN names, `*.local`, loopback and Tailscale addresses are fine; `--insecure` overrides.
+  cleartext), with no override. LAN addresses and names (`*.local`, `*.lan`, `*.home.arpa`, `*.internal`, a name with
+  no dot), loopback and Tailscale addresses are fine.
 * To sync a folder, see the next section.
 
 ### Signing in with your account from another node

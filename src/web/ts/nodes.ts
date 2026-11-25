@@ -49,7 +49,6 @@ function thisNode(node: ThisNode, refresh: Refresh) {
   const code = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', required: true });
   const name = h('input', { type: 'text', autocomplete: 'off', placeholder: 'optional' });
   const mine = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: 'optional: how they can reach this node' });
-  const insecure = h('input', { type: 'checkbox' });
   const err = h('p', { class: 'error', role: 'alert' });
   const joinBtn = h('button', { class: 'button primary', type: 'submit' }, 'link');
   const join = h('form', { class: 'stack join-form', onsubmit: async (e) => {
@@ -57,7 +56,7 @@ function thisNode(node: ThisNode, refresh: Refresh) {
     err.textContent = '';
     joinBtn.disabled = true;
     try {
-      await post(nodeUrls.join, { url: url.value.trim(), code: code.value.trim(), name: name.value.trim() || undefined, my_url: mine.value.trim() || undefined, insecure: insecure.checked });
+      await post(nodeUrls.join, { url: url.value.trim(), code: code.value.trim(), name: name.value.trim() || undefined, my_url: mine.value.trim() || undefined });
       refresh();
     } catch (er) { err.textContent = errorText(er); joinBtn.disabled = false; }
   } },
@@ -66,7 +65,6 @@ function thisNode(node: ThisNode, refresh: Refresh) {
     h('label', null, '> call it (optional)', name),
     h('label', null, '> your address (optional)', mine),
     h('p', { class: 'muted' }, 'give your address if the other node should also be able to fetch from and push to this one. leave it empty if only this node will start transfers (a laptop behind a router, say).'),
-    h('label', { class: 'check' }, insecure, ' allow an unencrypted connection to a public address (the code could be read on the way; prefer https or a private network such as Tailscale)'),
     err, joinBtn);
 
   return windowBox('this node', [

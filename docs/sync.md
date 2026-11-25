@@ -35,9 +35,10 @@ moves whole versions (snapshots).
 3. Both sides print the other's fingerprint. Compare it with `stemma node show` on the other
    machine for certainty.
 
-Transport: use https or a private network (Tailscale). Plain http to a public address is refused
-unless you pass `--insecure`; the pairing code is a secret, and request signatures prevent
-tampering but not eavesdropping. Nothing is encrypted by Stemma itself.
+Transport: use https or a private network (Tailscale). Plain http to a public address is always
+refused, with no override: the pairing code never crosses the wire, and request signatures prevent
+tampering, but nothing stops someone on the path reading the files themselves. Nothing is
+encrypted by Stemma itself.
 
 ## Requests
 

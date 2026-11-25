@@ -358,9 +358,14 @@ pub struct PreviewQuery {
     retry: Option<String>,
 }
 
+/// A preview's state (being made, failed, unsupported, switched off): a report, not a refusal,
+/// so the request log leaves it out. The worker logs a real failure once, when it happens.
 fn status_reply(code: axum::http::StatusCode, status: &str) -> Response {
     use axum::response::IntoResponse;
-    (code, Json(json!({ "status": status }))).into_response()
+    let mut res = (code, Json(json!({ "status": status }))).into_response();
+    res.extensions_mut()
+        .insert(crate::server::request_log::Expected);
+    res
 }
 
 /// 200 = ready (the data), 202 = being generated (poll), 424 = generation failed

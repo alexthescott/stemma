@@ -121,9 +121,6 @@ pub struct AddArgs {
     /// from and push to you too. Without it, only you can start a transfer.
     #[arg(long)]
     pub my_url: Option<String>,
-    /// Allow plain http:// to a public address (the code is a secret; prefer https or a VPN).
-    #[arg(long)]
-    pub insecure: bool,
 }
 
 use crate::platform::now_secs as now;
@@ -263,13 +260,12 @@ fn add(dd: &DataDir, repo: &mut Repo, args: AddArgs) -> CliResult {
         as_name,
         name,
         my_url,
-        insecure,
     } = args;
     let key = node_key(dd)?;
     let me = as_name.unwrap_or_else(crate::client::default_device_name);
     // The other node can only start a transfer if it knows where we are.
     let my_url = my_url.or_else(|| dd.config.public_urls.first().cloned());
-    let joined = crate::peer::pairing::join(&key, &url, &code, &me, my_url.as_deref(), insecure)?;
+    let joined = crate::peer::pairing::join(&key, &url, &code, &me, my_url.as_deref())?;
     let local = name.as_deref().unwrap_or(&joined.name).to_owned();
     repo.add_peer(&local, &joined.pubkey, Some(&joined.url))?;
     let (pubkey, server) = (joined.pubkey, joined.url);
@@ -336,7 +332,7 @@ fn connect(
          with `peer invite` / `peer add` to reach it",
     )?;
     let server = parse_server_url(url)?;
-    check_transport(&server, false)?;
+    check_transport(&server)?;
     let key = node_key(dd)?;
     Ok((p, Http::new(&server, None), key))
 }

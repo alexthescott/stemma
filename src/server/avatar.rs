@@ -69,7 +69,8 @@ pub async fn get_for_name(
 
 fn picture(found: Option<(Vec<u8>, u64)>, headers: &HeaderMap) -> ApiResult<Response> {
     let Some((png, version)) = found else {
-        return Err(ApiError::not_found("no picture"));
+        // Most people have none, and the page asks on every visit.
+        return Err(ApiError::not_found("no picture").expected());
     };
     let etag = format!("avatar-{version}");
     if files::client_has(headers, &format!("\"{etag}\"")) {

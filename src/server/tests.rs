@@ -1077,6 +1077,7 @@ async fn image_thumbnails_are_generated_cached_and_regenerated() {
 
 #[tokio::test]
 async fn failed_previews_are_recorded_and_not_retried_automatically() {
+    crate::logging::capture();
     let e = media_env(vec![]);
     let (tok, _) = login(&e.app).await;
     let url = preview_url("bad.png", "thumb256");
@@ -1090,6 +1091,12 @@ async fn failed_previews_are_recorded_and_not_retried_automatically() {
         let r = get(&e.app, &url, &tok).await;
         assert_eq!(r.status, StatusCode::FAILED_DEPENDENCY);
     }
+    // The worker logged the failure when it happened; the page asking again is not news.
+    let lines = crate::logging::captured();
+    assert!(
+        !lines.iter().any(|l| l.contains("/preview → 424")),
+        "a known failed preview is not logged on every request: {lines:#?}"
+    );
     let repo = Repo::open(&e.dd).unwrap();
     let pid = repo.project_id("media").unwrap();
     let snap = repo.resolve(pid, "main").unwrap();

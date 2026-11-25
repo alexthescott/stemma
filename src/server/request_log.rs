@@ -20,6 +20,13 @@ pub const SLOW: Duration = Duration::from_secs(2);
 #[derive(Clone, Debug)]
 pub struct LoggedError(pub String);
 
+/// Marks an answer that reports how things are rather than refusing anything: a person with no
+/// picture, a file with no cover art, a preview that could not be made. The page asks for these
+/// on every visit, so they are logged like a success (only when slow, or with `STEMMA_LOG=debug`).
+/// A preview's actual failure is logged once, by the worker, when it happens.
+#[derive(Clone, Copy, Debug)]
+pub struct Expected;
+
 pub async fn log_requests(req: Request, next: Next) -> Response {
     let method = req.method().clone();
     let route = req
@@ -31,7 +38,8 @@ pub async fn log_requests(req: Request, next: Next) -> Response {
     let res = next.run(req).await;
     let took = began.elapsed();
     let status = res.status();
-    let level = level_for(status, is_api, took);
+    let expected = res.extensions().get::<Expected>().is_some();
+    let level = level_for(status, is_api, expected, took);
     if crate::logging::enabled(level) {
         let route = route.as_deref().unwrap_or("(page or asset)");
         let why = res
@@ -53,7 +61,7 @@ pub async fn log_requests(req: Request, next: Next) -> Response {
 }
 
 /// How loudly a finished request is logged (`Debug` for the routine ones).
-pub fn level_for(status: StatusCode, is_api: bool, took: Duration) -> Level {
+pub fn level_for(status: StatusCode, is_api: bool, expected: bool, took: Duration) -> Level {
     if status == StatusCode::SERVICE_UNAVAILABLE {
         return Level::Warn;
     }
@@ -64,7 +72,7 @@ pub fn level_for(status: StatusCode, is_api: bool, took: Duration) -> Level {
     let routine = status == StatusCode::UNAUTHORIZED
         || (status == StatusCode::NOT_FOUND && !is_api)
         || status == StatusCode::NOT_MODIFIED;
-    if status.is_client_error() && !routine {
+    if status.is_client_error() && !routine && !expected {
         return Level::Warn;
     }
     if took > SLOW {
@@ -82,7 +90,7 @@ mod tests {
     #[test]
     fn refusals_and_failures_are_logged_and_routine_answers_are_not() {
         let l = |s: u16, api: bool, took: Duration| {
-            level_for(StatusCode::from_u16(s).unwrap(), api, took)
+            level_for(StatusCode::from_u16(s).unwrap(), api, false, took)
         };
         assert_eq!(l(500, true, QUICK), Level::Error);
         assert_eq!(l(503, true, QUICK), Level::Warn);
@@ -96,5 +104,15 @@ mod tests {
         assert_eq!(l(404, false, QUICK), Level::Debug);
         assert_eq!(l(304, false, QUICK), Level::Debug);
         assert_eq!(l(200, true, SLOW + Duration::from_millis(1)), Level::Info);
+    }
+
+    #[test]
+    fn an_expected_absence_is_quiet_but_a_failure_or_a_slow_answer_is_not() {
+        let l = |s: u16, took: Duration| level_for(StatusCode::from_u16(s).unwrap(), true, true, took);
+        assert_eq!(l(404, QUICK), Level::Debug);
+        assert_eq!(l(424, QUICK), Level::Debug);
+        assert_eq!(l(500, QUICK), Level::Error);
+        assert_eq!(l(503, QUICK), Level::Warn);
+        assert_eq!(l(404, SLOW + Duration::from_millis(1)), Level::Info);
     }
 }

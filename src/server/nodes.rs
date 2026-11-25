@@ -142,8 +142,6 @@ pub struct JoinBody {
     /// transfers).
     #[serde(default)]
     my_url: Option<String>,
-    #[serde(default)]
-    insecure: bool,
 }
 
 /// `POST /api/nodes/join`: pair with another node using the code it made.
@@ -163,7 +161,7 @@ pub async fn join(
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| state.node_name().to_owned());
     let st = state.clone();
-    let (url, code, insecure) = (body.url, body.code, body.insecure);
+    let (url, code) = (body.url, body.code);
     // Without an address of ours the other node could never start a transfer; offer the widest
     // one this node answers at unless the page named one.
     let my_url = body
@@ -172,7 +170,7 @@ pub async fn join(
         .or_else(|| super::node_info::advertised(&state).into_iter().next());
     // The call to the other node is slow and must not hold the database.
     let joined = blocking(move || {
-        crate::peer::pairing::join(st.node(), &url, &code, &me, my_url.as_deref(), insecure)
+        crate::peer::pairing::join(st.node(), &url, &code, &me, my_url.as_deref())
     })
     .await?
     .map_err(ApiError::bad_request)?;
@@ -528,7 +526,7 @@ pub async fn remote(
     let to = p.pubkey.clone();
     let reply = blocking(move || -> Result<Value, String> {
         let server = crate::net::host::parse_server_url(&url).map_err(|e| e.to_string())?;
-        crate::net::host::check_transport(&server, false).map_err(|e| e.to_string())?;
+        crate::net::host::check_transport(&server).map_err(|e| e.to_string())?;
         let http = crate::net::http::Http::new(&server, None);
         let r = http
             .signed(

@@ -13,6 +13,8 @@ pub struct ApiError {
     pub message: String,
     /// Sent as `Retry-After` (seconds) on rate-limit responses.
     pub retry_after: Option<u64>,
+    /// An ordinary answer, not a refusal: kept out of the log (see `request_log::Expected`).
+    pub expected: bool,
 }
 
 impl ApiError {
@@ -21,6 +23,14 @@ impl ApiError {
             status,
             message: message.into(),
             retry_after: None,
+            expected: false,
+        }
+    }
+    /// The same answer, marked as an ordinary one that the log need not hold.
+    pub fn expected(self) -> Self {
+        Self {
+            expected: true,
+            ..self
         }
     }
     pub fn too_many(message: impl Into<String>, retry_after_secs: u64) -> Self {
@@ -99,6 +109,9 @@ impl IntoResponse for ApiError {
         let mut res = (self.status, Json(json!({ "error": &self.message }))).into_response();
         res.extensions_mut()
             .insert(super::request_log::LoggedError(self.message));
+        if self.expected {
+            res.extensions_mut().insert(super::request_log::Expected);
+        }
         if let Some(wait) = self.retry_after {
             res.headers_mut()
                 .insert(axum::http::header::RETRY_AFTER, wait.into());

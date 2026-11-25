@@ -39,10 +39,9 @@ pub fn join(
     code: &str,
     me: &str,
     my_url: Option<&str>,
-    insecure: bool,
 ) -> Result<Joined, String> {
     let server = parse_server_url(url).map_err(|e| e.to_string())?;
-    check_transport(&server, insecure).map_err(|e| e.to_string())?;
+    check_transport(&server).map_err(|e| e.to_string())?;
     let secret = pairing_secret(code.trim());
     let reply = Http::new(&server, None)
         .signed(

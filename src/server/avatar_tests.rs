@@ -110,6 +110,7 @@ async fn signed_out_callers_cannot_read_pictures() {
 
 #[tokio::test]
 async fn pictures_are_found_by_name_and_a_stranger_has_none() {
+    crate::logging::capture();
     let w = world().await;
     send_raw(&w, "vera", Method::PUT, Some(photo(120, 90))).await;
     let (tok, _) = who(&w, "eddie");
@@ -124,4 +125,10 @@ async fn pictures_are_found_by_name_and_a_stranger_has_none() {
         let r = get(&w.e.app, &format!("/api/people/{name}/avatar"), tok).await;
         assert_eq!(r.status, StatusCode::NOT_FOUND, "{name}");
     }
+    // Asked for on every page; most people have none. Not a warning.
+    let lines = crate::logging::captured();
+    assert!(
+        !lines.iter().any(|l| l.contains("/avatar → 404")),
+        "no picture is not logged: {lines:#?}"
+    );
 }
