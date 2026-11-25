@@ -4,7 +4,7 @@ use super::super::error::ApiResult;
 use super::super::session::Session;
 use super::super::AppState;
 use super::hex;
-use crate::repo::Access;
+use crate::repo::{Access, LineRemoval};
 use axum::extract::{Path, State};
 use axum::{Extension, Json};
 use serde::Deserialize;
@@ -52,7 +52,14 @@ pub async fn delete_line(
     state
         .with_repo(move |r| {
             let pid = r.require(&project, sess.user_id, sess.role, Access::Editor)?;
-            r.require_line_removal(pid, sess.user_id, sess.role, &sess.name, &body.line, false)?;
+            r.require_line_removal(
+                pid,
+                sess.user_id,
+                sess.role,
+                &sess.name,
+                &body.line,
+                LineRemoval::Delete,
+            )?;
             let only_here = r
                 .line_standings(pid)?
                 .into_iter()
@@ -108,7 +115,14 @@ pub async fn restore_line(
     state
         .with_repo(move |r| {
             let pid = r.require(&project, sess.user_id, sess.role, Access::Editor)?;
-            r.require_line_removal(pid, sess.user_id, sess.role, &sess.name, &body.line, true)?;
+            r.require_line_removal(
+                pid,
+                sess.user_id,
+                sess.role,
+                &sess.name,
+                &body.line,
+                LineRemoval::RestoreOrPurge,
+            )?;
             let name = r.restore_line(pid, &body.line, body.as_name.as_deref())?;
             Ok(json!({ "ok": true, "line": name }))
         })
@@ -126,7 +140,14 @@ pub async fn purge_line(
     state
         .with_repo(move |r| {
             let pid = r.require(&project, sess.user_id, sess.role, Access::Editor)?;
-            r.require_line_removal(pid, sess.user_id, sess.role, &sess.name, &body.line, true)?;
+            r.require_line_removal(
+                pid,
+                sess.user_id,
+                sess.role,
+                &sess.name,
+                &body.line,
+                LineRemoval::RestoreOrPurge,
+            )?;
             r.purge_deleted_line(pid, &body.line)?;
             Ok(json!({ "ok": true }))
         })

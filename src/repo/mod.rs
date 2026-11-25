@@ -47,6 +47,7 @@ pub use edit::{
 };
 pub use filemeta::{MetaMerge, MetaSet, Note, LABEL_COLORS, MAX_NOTE_CHARS};
 pub use gc::{gc_execute, gc_plan};
+pub use lines::LineRemoval;
 pub use merge::{fit_dirs, AutoKind, MergePreview, MergeState, Resolution};
 pub use peers::{pairing_proof, pairing_secret, Peer, PeerKind, INVITE_TTL_SECS};
 pub use remote::{LineSync, MirrorStatus};

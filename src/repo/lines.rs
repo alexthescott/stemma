@@ -37,6 +37,15 @@ pub struct DeletedLine {
     pub merged_into: Option<String>,
 }
 
+/// What [`Repo::require_line_removal`] is asked to allow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineRemoval {
+    /// Deleting a live line (hidden for 14 days).
+    Delete,
+    /// Restoring, or permanently removing, a line that is already deleted.
+    RestoreOrPurge,
+}
+
 impl Repo {
     fn ancestors_of(&self, head: &Hash) -> Result<HashSet<Hash>> {
         let map = self.edges_from(&[*head])?;
@@ -99,7 +108,7 @@ impl Repo {
         Ok(out)
     }
 
-    /// May this user delete (or restore, or permanently delete) `line`?
+    /// May this user do `what` to `line`?
     /// Owners: any line but `main`. Editors: the line named after them, once merged elsewhere
     /// (restoring or purging an already-deleted line of theirs needs no merge).
     pub fn require_line_removal(
@@ -109,7 +118,7 @@ impl Repo {
         role: super::Role,
         user_name: &str,
         line: &str,
-        already_deleted: bool,
+        what: LineRemoval,
     ) -> Result<()> {
         if line == MAIN_LINE {
             return Err(RepoError::Invalid("main cannot be deleted".into()));
@@ -128,7 +137,7 @@ impl Repo {
                 "you can remove your own line ({user_name:?}); ask an owner to remove {line:?}"
             )));
         }
-        if already_deleted {
+        if what == LineRemoval::RestoreOrPurge {
             return Ok(());
         }
         let merged = self
