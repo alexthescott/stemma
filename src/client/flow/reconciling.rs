@@ -55,6 +55,26 @@ impl ApplyReport {
     }
 }
 
+/// Whether a plan is only reported or carried out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Report what would be done; change nothing and never wait for another sync.
+    Preview,
+    /// Do it. Every conflict needs a choice.
+    Apply,
+}
+
+impl Mode {
+    /// The `--yes` flag (or a page's `yes`) applies; without it, only a preview.
+    pub fn from_yes(yes: bool) -> Self {
+        if yes {
+            Mode::Apply
+        } else {
+            Mode::Preview
+        }
+    }
+}
+
 pub(super) fn stamp() -> String {
     down::utc_stamp(super::super::now_secs())
 }
@@ -63,25 +83,27 @@ fn unresolved(e: reconcile::PlanError) -> ClientError {
     ClientError::Invalid(e.to_string())
 }
 
-/// Settles the conflicts in `p` with `choices`. A preview (`yes` false) may leave some open and
-/// then reports them; applying needs every one decided.
+/// Settles the conflicts in `p` with `choices`. A preview may leave some open and then reports
+/// them; applying needs every one decided.
 pub(super) fn settle(
     p: &Plan,
     choices: &BTreeMap<String, Choice>,
     label: &str,
     local: &BTreeMap<String, String>,
     incoming: &[Entry],
-    yes: bool,
+    mode: Mode,
 ) -> ClientResult<(Vec<PlanItem>, Vec<String>)> {
     match reconcile::resolve(p, choices, label, local, incoming) {
         Ok(items) => Ok((items, Vec::new())),
-        Err(reconcile::PlanError::Unresolved(open)) if !yes => Ok((p.apply.clone(), open)),
+        Err(reconcile::PlanError::Unresolved(open)) if mode == Mode::Preview => {
+            Ok((p.apply.clone(), open))
+        }
         Err(e) => Err(unresolved(e)),
     }
 }
 
 /// Brings the node's newer version into the folder without losing local changes. Every conflict
-/// needs a choice. Without `yes` it only reports the plan. The folder then counts as being at
+/// needs a choice. A [`Mode::Preview`] only reports the plan. The folder then counts as being at
 /// the node's version, so what remains different is exactly what was kept of this folder's own
 /// work, ready to push.
 pub fn apply(
@@ -89,9 +111,9 @@ pub fn apply(
     cfg: &Path,
     choices: &BTreeMap<String, Choice>,
     label: &str,
-    yes: bool,
+    mode: Mode,
 ) -> ClientResult<ApplyReport> {
-    apply_with(link, cfg, choices, label, yes, None)
+    apply_with(link, cfg, choices, label, mode, None)
 }
 
 /// [`apply`], telling `progress` how far it has got.
@@ -100,16 +122,15 @@ pub fn apply_with(
     cfg: &Path,
     choices: &BTreeMap<String, Choice>,
     label: &str,
-    yes: bool,
+    mode: Mode,
     progress: Option<std::sync::Arc<Progress>>,
 ) -> ClientResult<ApplyReport> {
     let id = link_id(&link.dir);
     // A preview never waits: a page asking while another sync runs is told so at once, and
     // follows that one instead.
-    let _lock = if yes {
-        lock_link(cfg, &id, "applying a plan")?
-    } else {
-        lock_link_now(cfg, &id, "a plan preview")?
+    let _lock = match mode {
+        Mode::Apply => lock_link(cfg, &id, "applying a plan")?,
+        Mode::Preview => lock_link_now(cfg, &id, "a plan preview")?,
     };
     let last = link.last_synced.clone().ok_or_else(|| {
         ClientError::Refused(
@@ -129,9 +150,9 @@ pub fn apply_with(
     let theirs = down::fetch_manifest(&http, &link.project, &head)?;
     let local = scan_local(link, cfg, Some(&detail["ignore"]))?.hashes;
     let p = reconcile::plan(&base, &theirs, &local);
-    let (items, open) = settle(&p, choices, label, &local, &theirs, yes)?;
+    let (items, open) = settle(&p, choices, label, &local, &theirs, mode)?;
     let mut report = ApplyReport::preview(items.clone(), p.conflicts, open, false);
-    if !yes {
+    if mode == Mode::Preview {
         return Ok(report);
     }
     let root = Path::new(&link.dir);
@@ -236,13 +257,12 @@ pub fn reapply(
     link: &mut Link,
     cfg: &Path,
     choices: &BTreeMap<String, Choice>,
-    yes: bool,
+    mode: Mode,
 ) -> ClientResult<ApplyReport> {
     let id = link_id(&link.dir);
-    let _lock = if yes {
-        lock_link(cfg, &id, "putting changes back")?
-    } else {
-        lock_link_now(cfg, &id, "a preview of putting changes back")?
+    let _lock = match mode {
+        Mode::Apply => lock_link(cfg, &id, "putting changes back")?,
+        Mode::Preview => lock_link_now(cfg, &id, "a preview of putting changes back")?,
     };
     let rec = stash::load(cfg, &id)
         .ok_or_else(|| ClientError::Refused("there is no stash waiting for this folder".into()))?;
@@ -253,9 +273,9 @@ pub fn reapply(
     let flipped: BTreeMap<String, Choice> =
         choices.iter().map(|(k, v)| (k.clone(), flip(*v))).collect();
     let incoming = stash::incoming(&rec, &base);
-    let (items, open) = settle(&p, &flipped, "mine", &local, &incoming, yes)?;
+    let (items, open) = settle(&p, &flipped, "mine", &local, &incoming, mode)?;
     let mut report = ApplyReport::preview(items.clone(), p.conflicts, open, true);
-    if !yes {
+    if mode == Mode::Preview {
         return Ok(report);
     }
     let root = Path::new(&link.dir);

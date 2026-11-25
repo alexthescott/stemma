@@ -35,13 +35,14 @@ pub(super) fn parse_choices(
         .collect()
 }
 
-/// Brings changes into a folder: a preview unless `yes`. `op` is `flow::apply` or `flow::reapply`.
+/// Brings changes into a folder: a preview unless the body says `yes`. `op` is `flow::apply` or
+/// `flow::reapply`.
 type Reconcile = fn(
     &mut Link,
     &Path,
     &BTreeMap<String, Choice>,
     &str,
-    bool,
+    flow::Mode,
 ) -> Result<flow::ApplyReport, ClientError>;
 
 async fn reconcile(st: LocalState, b: ChoicesBody, op: Reconcile) -> Result<Json<Value>, ApiError> {
@@ -49,7 +50,7 @@ async fn reconcile(st: LocalState, b: ChoicesBody, op: Reconcile) -> Result<Json
     let label = b.label.unwrap_or_else(|| "theirs".to_owned());
     let v = blocking(move || {
         let r = with_link(st.cfg(), &b.dir, |l| {
-            op(l, st.cfg(), &choices, &label, b.yes)
+            op(l, st.cfg(), &choices, &label, flow::Mode::from_yes(b.yes))
         })?;
         if b.yes {
             st.refresh();
@@ -71,8 +72,8 @@ pub(super) async fn post_reapply(
     Extension(st): Extension<LocalState>,
     Json(b): Json<ChoicesBody>,
 ) -> Result<Json<Value>, ApiError> {
-    reconcile(st, b, |l, cfg, choices, _label, yes| {
-        flow::reapply(l, cfg, choices, yes)
+    reconcile(st, b, |l, cfg, choices, _label, mode| {
+        flow::reapply(l, cfg, choices, mode)
     })
     .await
 }

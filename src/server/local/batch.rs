@@ -81,7 +81,7 @@ fn plan(st: &LocalState) -> Result<Plan, ClientError> {
         }
         // Behind: only when bringing the node's versions in replaces nothing of the person's.
         let report = with_link(st.cfg(), dir, |l| {
-            flow::apply(l, st.cfg(), &BTreeMap::new(), "theirs", false)
+            flow::apply(l, st.cfg(), &BTreeMap::new(), "theirs", flow::Mode::Preview)
         })?;
         let deletes = report.items.iter().filter(|i| i.op == Op::Delete).count();
         if deletes > 0 || !report.conflicts.is_empty() || !report.unresolved.is_empty() {
@@ -148,7 +148,8 @@ pub(super) async fn post_batch_run(
                     )
                     .map(|_| ())
                 } else {
-                    flow::apply(l, st.cfg(), &BTreeMap::new(), "theirs", true).map(|_| ())
+                    flow::apply(l, st.cfg(), &BTreeMap::new(), "theirs", flow::Mode::Apply)
+                        .map(|_| ())
                 }
             });
             // One folder failing does not stop the rest: each is reported on its own.

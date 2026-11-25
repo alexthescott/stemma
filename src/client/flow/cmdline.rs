@@ -3,7 +3,7 @@
 use super::super::links::Link;
 use super::super::reconcile::Choice;
 use super::inspecting::inspect;
-use super::reconciling::{apply, discard_stash, reapply, stash_update, take_theirs};
+use super::reconciling::{apply, discard_stash, reapply, stash_update, take_theirs, Mode};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -62,8 +62,8 @@ fn run_action(
     let choices = parse_choices(&req.choices)?;
     Ok(match req.action {
         Action::Inspect => inspect(link, cfg)?.to_json(),
-        Action::Apply => apply(link, cfg, &choices, &req.label, req.yes)?.to_json(),
-        Action::Reapply => reapply(link, cfg, &choices, req.yes)?.to_json(),
+        Action::Apply => apply(link, cfg, &choices, &req.label, Mode::from_yes(req.yes))?.to_json(),
+        Action::Reapply => reapply(link, cfg, &choices, Mode::from_yes(req.yes))?.to_json(),
         Action::Stash => {
             let rec = stash_update(link, cfg)?;
             serde_json::json!({ "stashed": rec.files.len() + rec.removed.len(), "dir": rec.dir })

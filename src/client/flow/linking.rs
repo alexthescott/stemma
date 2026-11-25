@@ -15,7 +15,7 @@ use super::super::scan;
 use super::super::stash::{self};
 use super::super::sync::connect;
 use super::inspecting::{cache_name, line_exists, save_base_cache, scan_local};
-use super::reconciling::{settle, stamp};
+use super::reconciling::{settle, stamp, Mode};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -215,7 +215,7 @@ pub fn adopt(
     let theirs = down::fetch_manifest(&http, &link.project, &head)?;
     let local = scan_local(link, cfg, Some(&detail["ignore"]))?.hashes;
     let p = reconcile::plan(&[], &theirs, &local);
-    let (items, _open) = settle(&p, choices, "node", &local, &theirs, true)?;
+    let (items, _open) = settle(&p, choices, "node", &local, &theirs, Mode::Apply)?;
     let root = Path::new(&link.dir);
     let trash = root.join(TRASH_DIR).join(stamp());
     let src = HttpSource {

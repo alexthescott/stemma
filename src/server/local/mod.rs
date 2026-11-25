@@ -334,7 +334,7 @@ impl LocalState {
                     resume::Op::Pull => down::pull_with(l, cfg, true, p).map(drop),
                     resume::Op::Adopt { choices } => flow::adopt(l, cfg, &choices, p),
                     resume::Op::Apply { choices, label } => {
-                        flow::apply_with(l, cfg, &choices, &label, true, p).map(drop)
+                        flow::apply_with(l, cfg, &choices, &label, flow::Mode::Apply, p).map(drop)
                     }
                     resume::Op::Push { force } => sync::sync_once(
                         l,
