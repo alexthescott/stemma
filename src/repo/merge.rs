@@ -372,59 +372,14 @@ impl Repo {
             }
             MergeState::Diverged => {
                 let ours = preview.ours.expect("diverged implies a head");
-                let unresolved: Vec<&str> = preview
-                    .conflicts
-                    .iter()
-                    .filter(|c| !resolutions.contains_key(&c.path))
-                    .map(|c| c.path.as_str())
-                    .collect();
-                if !unresolved.is_empty() {
-                    return Err(RepoError::Invalid(format!(
-                        "{} conflicting file(s) need a decision: {}",
-                        unresolved.len(),
-                        unresolved.join(", ")
-                    )));
-                }
+                require_resolved(&preview.conflicts, resolutions)?;
                 let base = preview.base.map(|b| self.manifest_of(&b)).transpose()?;
                 let result = three_way(
                     base.as_ref(),
                     &self.manifest_of(&ours)?,
                     &self.manifest_of(&preview.theirs)?,
                 );
-
-                let mut entries = result.merged;
-                let mut taken: HashSet<String> = entries.iter().map(|e| e.path.clone()).collect();
-                taken.extend(result.conflicts.iter().map(|c| c.path.clone()));
-                for c in &result.conflicts {
-                    let pick = |e: &Option<ManifestEntry>| e.clone();
-                    match resolutions[&c.path] {
-                        Resolution::Ours => entries.extend(pick(&c.ours)),
-                        Resolution::Theirs => entries.extend(pick(&c.theirs)),
-                        Resolution::Both => {
-                            entries.extend(pick(&c.ours));
-                            if let Some(t) = &c.theirs {
-                                let mut copy = t.clone();
-                                copy.path = conflict_copy_name(&c.path, from, &taken);
-                                taken.insert(copy.path.clone());
-                                entries.push(copy);
-                            }
-                        }
-                    }
-                }
-                let paths: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
-                let problems = validate_paths(&paths);
-                if !problems.is_empty() {
-                    return Err(RepoError::Invalid(
-                        problems
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect::<Vec<_>>()
-                            .join("; "),
-                    ));
-                }
-                // A folder that a merged file now sits in or on is no longer empty/needed.
-                let dirs = fit_dirs(result.dirs, &entries);
-                let manifest = Manifest::with_dirs(entries, dirs)?;
+                let manifest = resolve(result, resolutions, from)?;
                 let snapshot =
                     self.commit_merge(project, into, preview.theirs, &manifest, author, message)?;
                 Ok(MergeOutcome {
@@ -434,4 +389,65 @@ impl Repo {
             }
         }
     }
+}
+
+/// Fails, naming them, if any conflict has no resolution.
+fn require_resolved(
+    conflicts: &[Conflict],
+    resolutions: &HashMap<String, Resolution>,
+) -> Result<()> {
+    let unresolved: Vec<&str> = conflicts
+        .iter()
+        .filter(|c| !resolutions.contains_key(&c.path))
+        .map(|c| c.path.as_str())
+        .collect();
+    if unresolved.is_empty() {
+        return Ok(());
+    }
+    Err(RepoError::Invalid(format!(
+        "{} conflicting file(s) need a decision: {}",
+        unresolved.len(),
+        unresolved.join(", ")
+    )))
+}
+
+/// The merged manifest: the settled files plus each conflict as resolved. "Both" keeps theirs
+/// beside ours under a name marked with `from` (the line it came from).
+fn resolve(
+    result: ThreeWay,
+    resolutions: &HashMap<String, Resolution>,
+    from: &str,
+) -> Result<Manifest> {
+    let mut entries = result.merged;
+    let mut taken: HashSet<String> = entries.iter().map(|e| e.path.clone()).collect();
+    taken.extend(result.conflicts.iter().map(|c| c.path.clone()));
+    for c in &result.conflicts {
+        match resolutions[&c.path] {
+            Resolution::Ours => entries.extend(c.ours.clone()),
+            Resolution::Theirs => entries.extend(c.theirs.clone()),
+            Resolution::Both => {
+                entries.extend(c.ours.clone());
+                if let Some(t) = &c.theirs {
+                    let mut copy = t.clone();
+                    copy.path = conflict_copy_name(&c.path, from, &taken);
+                    taken.insert(copy.path.clone());
+                    entries.push(copy);
+                }
+            }
+        }
+    }
+    let paths: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
+    let problems = validate_paths(&paths);
+    if !problems.is_empty() {
+        return Err(RepoError::Invalid(
+            problems
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("; "),
+        ));
+    }
+    // A folder that a merged file now sits in or on is no longer empty/needed.
+    let dirs = fit_dirs(result.dirs, &entries);
+    Ok(Manifest::with_dirs(entries, dirs)?)
 }
