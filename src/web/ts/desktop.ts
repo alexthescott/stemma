@@ -3,7 +3,7 @@
 // as you make them. They collect in a "pending changes" bar and become one new version when you
 // press "save version" (see editmodel.js and src/repo/edit.rs).
 import { h, clear, fmtBytes } from './dom.js';
-import { urls, ApiError } from './api.js';
+import { urls } from './api.js';
 import { icon } from './viewer.js';
 import { getTrack, onChange as onTrackChange } from './player.js';
 import { trackKey } from './queue.js';
@@ -13,7 +13,10 @@ import { keptHere } from './localplay.js';
 import type { Kept } from './localplay.js';
 import { openMenu } from './contextmenu.js';
 import { applyAll, parentOf, join, within } from './editmodel.js';
-import { kindLabel, plural, lazyThumbnail } from './deskutil.js';
+import { kindLabel, plural, lazyThumbnail, flashMessage } from './deskutil.js';
+import { whereAll, whereMark } from './deskwhere.js';
+import type { Where } from './deskwhere.js';
+import { errorText } from './util.js';
 import { uiPref, saveUiPref } from './prefs.js';
 import { buildListing } from './deskplan.js';
 import { drawPendingBar } from './pendingbar.js';
@@ -85,16 +88,8 @@ export function fileDesktop(ctx: FileDesktopContext) {
   const selected = desk.selected;
 
   // ---- parts of the page ----
-  const flashEl = h('p', { class: 'flash', role: 'status', 'aria-live': 'polite', hidden: true });
-  let flashTimer = 0;
-  const flash = (text: string, bad = false) => {
-    flashEl.textContent = text;
-    flashEl.classList.toggle('bad', bad);
-    flashEl.hidden = !text;
-    clearTimeout(flashTimer);
-    if (text) flashTimer = setTimeout(() => { flashEl.hidden = true; }, bad ? 7000 : 3500);
-  };
-  const fail = (err: unknown) => flash(err instanceof ApiError ? err.message : ((err as Error | null)?.message || 'something went wrong'), true);
+  const { el: flashEl, flash } = flashMessage();
+  const fail = (err: unknown) => flash(errorText(err, (err as Error | null)?.message || 'something went wrong'), true);
 
   const surface = h('div', { class: 'surface', role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': 'Files', tabindex: '0' });
   const crumbs = h('nav', { class: 'crumbs', 'aria-label': 'Folder' });
@@ -118,52 +113,14 @@ export function fileDesktop(ctx: FileDesktopContext) {
 
   const STATE_MARK: Record<string, [string, string]> = { new: ['+', 'New, not saved yet'], edited: ['~', 'Edited, not saved yet'], moved: ['→', 'Moved or renamed, not saved yet'] };
 
-  // ---- kept on this computer, or only on the node ----
-  // On this computer's own server, a project a folder here follows marks each saved file (by its
-  // content) and each folder (by what is under it). Pending new or edited files have no mark, nor
-  // do files the folder holds whose content isn't known yet.
+  // ---- kept on this computer, or only on the node (see deskwhere.ts) ----
   let kept: Kept | null = null;
-  type Where = 'here' | 'some' | 'node';
-  const WHERE: Record<Where, [string, string]> = {
-    here: ['\u25cf', 'on this computer'],
-    some: ['\u25d0', 'partly on this computer'],
-    node: ['\u25cb', 'only on the node'],
-  };
-  const savedHash = (f: { file_hash?: string | null; content?: string; edited?: boolean; origin?: string | null }) =>
-    (f.content == null && !f.edited && f.origin ? f.file_hash ?? null : null);
-  /** Where each item in the shown folder is, in one pass over the files under it. */
-  function whereAll(): Map<string, Where> {
-    const out = new Map<string, Where>();
-    if (!kept) return out;
-    const prefix = ctx.dir ? `${ctx.dir}/` : '';
-    const dirs = new Map<string, { here: number; node: number }>();
-    for (const f of desk.staged.files.values()) {
-      if (!f.path.startsWith(prefix)) continue;
-      const hash = savedHash(f);
-      if (!hash) continue;
-      const here = kept.hashes.has(hash);
-      if (!here && kept.unsure.has(f.origin!)) continue;
-      const rest = f.path.slice(prefix.length);
-      const cut = rest.indexOf('/');
-      if (cut < 0) { out.set(f.path, here ? 'here' : 'node'); continue; }
-      const d = prefix + rest.slice(0, cut);
-      const t = dirs.get(d) ?? { here: 0, node: 0 };
-      if (here) t.here++; else t.node++;
-      dirs.set(d, t);
-    }
-    for (const [d, t] of dirs) out.set(d, t.node === 0 ? 'here' : t.here === 0 ? 'node' : 'some');
-    return out;
-  }
-  function whereMark(where: Where | undefined) {
-    const el = h('span', { class: `where${where ? ` is-${where}` : ''}` });
-    if (where) el.append(h('span', { 'aria-hidden': 'true', title: WHERE[where][1] }, WHERE[where][0]), h('span', { class: 'sr-only' }, ` (${WHERE[where][1]})`));
-    return el;
-  }
+  const whereHere = () => whereAll(desk.staged.files.values(), ctx.dir, kept);
   let whereNow = new Map<string, Where>();
   keptHere(project).then((k) => {
     if (!k) return;
     kept = k;
-    whereNow = whereAll();
+    whereNow = whereHere();
     for (const it of desk.items) it.el.querySelector('.where')?.replaceWith(whereMark(whereNow.get(it.path)));
   });
 
@@ -219,7 +176,7 @@ export function fileDesktop(ctx: FileDesktopContext) {
     if (dir !== ctx.dir) { ctx.dir = dir; if (!desk.renaming) ctx.go(dir); }
 
     desk.items = listing() as DrawnItem[];
-    whereNow = whereAll();
+    whereNow = whereHere();
     desk.byPath = new Map(desk.items.map((i) => [i.path, i]));
     desk.painted = null;
     for (const p of [...selected]) if (!desk.items.some((i) => i.path === p)) selected.delete(p);
@@ -327,28 +284,13 @@ export function fileDesktop(ctx: FileDesktopContext) {
   const drawBar = () => drawPendingBar(barBox, { pending, project, edit: ctx.edit });
 
   // ---- toolbar ----
-  const seg = (key: DeskView, label: string, group: string, get: () => DeskView, set: (view: DeskView) => void) => h('button', {
-    type: 'button', class: 'button small', 'aria-pressed': String(get() === key), onclick: () => set(key),
-  }, label);
   function setView(v: DeskView) { desk.view = v; saveUiPref('fileView', v); render(); toolbar(); }
   function setSort(s: SortKey) { desk.sort = s; saveUiPref('fileSort', s); render(); toolbar(); }
   const toolbarEl = h('div', { class: 'desk-toolbar' });
-  function toolbar() {
-    clear(toolbarEl);
-    toolbarEl.append(
-      h('div', { class: 'view-toggle', role: 'group', 'aria-label': 'Layout' },
-        seg('icons', 'icons', 'view', () => desk.view, setView), seg('list', 'list', 'view', () => desk.view, setView)),
-      h('label', { class: 'picker' }, 'sort ',
-        h('select', { 'aria-label': 'Sort by', onchange: (e) => setSort(e.target.value) },
-          (['name', 'size', 'kind'] as SortKey[]).map((k) => h('option', { value: k, selected: k === desk.sort }, k)))),
-      h('span', { class: 'spacer' }));
-    if (canEdit) {
-      toolbarEl.append(
-        h('button', { type: 'button', class: 'button small', onclick: () => newFolder() }, 'new folder'),
-        h('button', { type: 'button', class: 'button small', onclick: () => newTextFile() }, 'new text file'),
-        ctx.upload! && h('button', { type: 'button', class: 'button small', onclick: () => ctx.upload!(ctx.dir) }, 'upload here'));
-    }
-  }
+  const toolbar = () => drawToolbar(toolbarEl, {
+    view: desk.view, sort: desk.sort, setView, setSort,
+    edit: canEdit ? { newFolder, newTextFile, upload: ctx.upload && (() => ctx.upload!(ctx.dir)) } : null,
+  });
 
   // What the parts built from here on share with this one.
   Object.assign(desk, {
@@ -398,4 +340,33 @@ export function fileDesktop(ctx: FileDesktopContext) {
   window.addEventListener('beforeunload', guard);
 
   return { el, staged: () => desk.staged, currentDir: () => ctx.dir, editText, canEditText };
+}
+
+interface ToolbarState {
+  view: DeskView;
+  sort: SortKey;
+  setView(view: DeskView): void;
+  setSort(sort: SortKey): void;
+  /** The buttons that change the version; `null` when it can't be changed. */
+  edit: { newFolder(): void; newTextFile(): void; upload: (() => void) | null } | null;
+}
+
+/** Layout and sort controls, then the new-folder, new-file and upload buttons where allowed. */
+function drawToolbar(box: HTMLElement, { view, sort, setView, setSort, edit }: ToolbarState) {
+  const layout = (key: DeskView) => h('button', {
+    type: 'button', class: 'button small', 'aria-pressed': String(view === key), onclick: () => setView(key),
+  }, key);
+  clear(box);
+  box.append(
+    h('div', { class: 'view-toggle', role: 'group', 'aria-label': 'Layout' }, layout('icons'), layout('list')),
+    h('label', { class: 'picker' }, 'sort ',
+      h('select', { 'aria-label': 'Sort by', onchange: (e) => setSort(e.target.value) },
+        (['name', 'size', 'kind'] as SortKey[]).map((k) => h('option', { value: k, selected: k === sort }, k)))),
+    h('span', { class: 'spacer' }));
+  if (edit) {
+    box.append(
+      h('button', { type: 'button', class: 'button small', onclick: () => edit.newFolder() }, 'new folder'),
+      h('button', { type: 'button', class: 'button small', onclick: () => edit.newTextFile() }, 'new text file'));
+    if (edit.upload) box.append(h('button', { type: 'button', class: 'button small', onclick: edit.upload }, 'upload here'));
+  }
 }

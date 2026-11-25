@@ -28,3 +28,22 @@ assert.equal(knownNames().length, 4, 'at most four');
 store.set('stemma-known-names', '{not json');
 assert.deepEqual(knownNames(), [], 'a damaged entry is ignored');
 console.log('known names ok');
+
+// Kept on this computer: files by content, folders by what is under them.
+const { whereAll } = await import('../src/web/assets/deskwhere.js');
+const file = (path, hash, extra = {}) => ({ path, file_hash: hash, origin: `o-${hash}`, edited: false, ...extra });
+const tree = [
+  file('a.wav', 'h1'), file('b.wav', 'h2'),
+  file('stems/kick.wav', 'h1'), file('stems/snare.wav', 'h3'),
+  file('bounces/mix.wav', 'h1'),
+  file('new.txt', null, { origin: null, content: 'hi' }),
+  file('edited.wav', 'h1', { edited: true }),
+  file('unsure.wav', 'h9'),
+];
+const kept = { hashes: new Set(['h1']), unsure: new Set(['o-h9']) };
+assert.deepEqual(whereAll(tree, '', null).size, 0, 'nothing marked until the folder answers');
+assert.deepEqual(Object.fromEntries(whereAll(tree, '', kept)), {
+  'a.wav': 'here', 'b.wav': 'node', stems: 'some', bounces: 'here',
+}, 'pending, edited and not-yet-known files have no mark');
+assert.deepEqual(Object.fromEntries(whereAll(tree, 'stems', kept)), { 'stems/kick.wav': 'here', 'stems/snare.wav': 'node' });
+console.log('where marks ok');

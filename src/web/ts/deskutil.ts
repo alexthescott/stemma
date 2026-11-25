@@ -15,6 +15,20 @@ const KIND_NAMES: Record<string, string> = { image: 'image', audio: 'audio', vid
 export const kindLabel = (it: { name: string; isDir?: boolean; kind?: string }) => (it.isDir ? 'folder' : (KIND_NAMES[it.kind!] || (extOf(it.name) ? `${extOf(it.name)} file` : 'file')));
 export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
+/** A one-line status message that hides itself: after 3.5 s, or 7 s when it reports a problem. */
+export function flashMessage() {
+  const el = h('p', { class: 'flash', role: 'status', 'aria-live': 'polite', hidden: true });
+  let timer = 0;
+  const flash = (text: string, bad = false) => {
+    el.textContent = text;
+    el.classList.toggle('bad', bad);
+    el.hidden = !text;
+    clearTimeout(timer);
+    if (text) timer = setTimeout(() => { el.hidden = true; }, bad ? 7000 : 3500);
+  };
+  return { el, flash };
+}
+
 // How each thumbnail this page has already asked for ended. Opening a file redraws the whole page,
 // and these go straight back as they were (the image from the browser's cache) instead of each
 // loading again behind the dither. A preview URL names one version's file, and the server keeps a
