@@ -6,8 +6,6 @@
 * An option to *store with a mapped name* for Windows-invalid names instead of rejecting the folder (needs a format decision).
 * Windows: a `stemma agent` that runs every link's watch loop plus status for a future tray, with a
   single-instance guard (named mutex) and a named pipe for "sync now" / "pause" (BUILD_PLAN I2).
-* Interrupted writes of the client hash cache leave `cache-*.json.<pid>-<n>.tmp` files in the config folder;
-  sweep ones older than a day when a sync starts.
 * Client web cache: a setting for its size limit (fixed at 512 MiB), and keeping playback copies of tracks already played.
 * Windows: the hash cache (`cache-*.json`) lives with the credentials in `%APPDATA%\stemma` (roaming);
   moving it to `%LOCALAPPDATA%` only matters for roaming profiles.
@@ -69,7 +67,6 @@ Found by reading the code; the speed-ups below were not measured, so measure bef
 * Storage: per-snapshot "added bytes" in the history list.
 * Push: pushing a project the receiver has never seen (create it from the push, behind an explicit grant), and resuming a single huge chunk mid-object.
 * Nodes: show the name the other node uses for this one in the push preview (today: "line@(your name there)"); a "paused" state per node.
-* Storage: refuse (not just warn) a local `stemma snapshot` that would pass the limit, behind a flag.
 * Plan screen: untick single files to leave them as they are (today a plan is applied whole).
 * A "clear recovery folder" button once its contents are pushed or no longer wanted.
 * Choose the line a folder follows when bringing a project in (it follows `main`).
@@ -196,8 +193,9 @@ Carried over from `docs/archive/BUILD_PLAN.md`, which has the context for each.
 * **Passkey labels per address.** The passkeys list could say which address each passkey works at
   (`localhost` or the public name); that needs the relying party stored with each credential (a schema
   migration).
-* **History rail on phones.** Under the files on a narrow screen the rail is a tall thin column with no
-  hover; a horizontal strip (newest on the left) would fit better, with a tap opening the full history.
+* **History rail on phones.** Under the files on a phone the rail now takes the full width with each
+  version's message and date beside the graph (2026-11-24). Still open: it can push the files' neighbours
+  far down on a long history; a collapsed "last 5" with "+N" could keep it short.
 * **Pinned lines on the history rail.** The rail draws your line, diverged copies and the two most
   recently touched lines, so what folds changes from day to day. Letting a person pin lines would keep
   the drawing steady for those who want it.

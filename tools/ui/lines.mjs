@@ -45,6 +45,20 @@ export async function lines(ctx) {
   await page.click('.win.history .rail-close');
   await page.waitFor("document.querySelector('.history-rail .rail-row')", 'the rail again');
   check(true, 'the full history closes back to the rail');
+  // On a phone the history is under the files: the rail takes the full width and says what each version is.
+  await page.size(390, 844, true);
+  await page.waitFor("document.querySelector('.history-rail .rail-item')?.getBoundingClientRect().height >= 44", 'the rail redrawn for a phone');
+  check(await page.eval("document.querySelector('.history-rail').getBoundingClientRect().width >= 300"), 'on a phone the history rail takes the full width');
+  const phoneMsgs = await page.eval("[...document.querySelectorAll('.history-rail .rail-line-msg')].filter((m) => m.getBoundingClientRect().width > 0).map((m) => m.textContent).sort().join('|')");
+  check(phoneMsgs === 'base|main edit|take edit', `on a phone each rail row shows its message, with no hover needed (${phoneMsgs})`);
+  check(await page.eval("document.documentElement.scrollWidth <= innerWidth + 1"), 'the project page with its rail fits a phone with no horizontal scroll');
+  await page.click('.history-rail .rail-open');
+  await page.waitFor("document.querySelector('.win.history')", 'the full history on a phone');
+  check(await page.eval("document.querySelector('.history-col').getBoundingClientRect().width >= 300"), 'on a phone the full history takes the full width (it was squeezed to 42vw)');
+  await page.click('.win.history .rail-close');
+  await page.size(1280, 900);
+  await page.waitFor("document.querySelector('.history-rail .rail-item')?.getBoundingClientRect().height === 30", 'the rail redrawn for a wide screen');
+  check(await page.eval("document.querySelector('.history-rail').getBoundingClientRect().width <= 120 && [...document.querySelectorAll('.history-rail .rail-line')].every((l) => l.getBoundingClientRect().width === 0)"), 'back on a wide screen the rail is narrow again, with no row text');
   // A file's history lists only the versions that changed it: kick.txt is the same in "main edit".
   await page.go('#/p/Lines%20Test?line=main&path=kick.txt');
   await fullHistory(page);

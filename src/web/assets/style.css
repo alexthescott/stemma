@@ -507,9 +507,6 @@ dialog.push-dialog { width: min(560px, 94vw); }
 /* ---- phones ---- */
 @media (max-width: 900px) {
   .project-layout, .settings-layout { grid-template-columns: minmax(0, 1fr); }
-  /* Under the files there is no room to the left for the card, and no hover on a phone: a tap opens the full history. */
-  .history-col.wide { width: auto; }
-  .rail-item:hover .rail-tip, .rail-item:focus-within .rail-tip { display: none; }
 }
 @media (max-width: 600px) {
   :root { --gutter: 16px; }
@@ -1084,7 +1081,7 @@ dialog.merge-flow { width: min(960px, 96vw); }
 .history-top { display: flex; align-items: flex-start; gap: 8px; padding: 0 14px 0 0; }
 .history-top .view-toggle { flex: 1; }
 .rail-close { width: 36px; min-height: 36px; padding: 0; flex: none; }
-.history-rail { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0 14px; box-sizing: border-box; min-width: 72px; }
+.history-rail { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0 14px; box-sizing: border-box; min-width: 72px; width: var(--rail-w, 72px); }
 .rail-open { width: 44px; padding: 0; border-color: transparent; }
 .rail-open:hover { border-color: var(--ink); }
 .rail-body { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; }
@@ -1103,7 +1100,7 @@ dialog.merge-flow { width: min(960px, 96vw); }
 .r-stub { fill: var(--paper); stroke: var(--ink); stroke-width: 1; }
 .r-stub-tick { stroke: var(--ink); stroke-width: 1; }
 .rail-rows { list-style: none; margin: 0; padding: 0; position: relative; }
-.rail-item { position: relative; height: 30px; }
+.rail-item { position: relative; height: var(--rail-row-h, 30px); }
 .rail-row { all: unset; box-sizing: border-box; display: block; width: 100%; height: 100%; cursor: pointer; }
 .rail-row:hover { outline: 1px solid var(--ink); outline-offset: -1px; }
 .rail-row:focus-visible { outline: 2px solid var(--sig); outline-offset: -2px; }
@@ -1119,6 +1116,23 @@ dialog.merge-flow { width: min(960px, 96vw); }
 .rail-item:hover .rail-tip, .rail-item:focus-within .rail-tip { display: flex; }
 .rail-more { min-height: 36px; padding: 0 8px; font-size: .8rem; }
 .rail-label { writing-mode: vertical-rl; transform: rotate(180deg); margin-top: 6px; font-size: .75rem; letter-spacing: .08em; }
+.rail-line { display: none; }
+/* Phones (after the rules above, so these win): the history sits under the files at full width.
+   No room to the left for the card and no hover: each row says what it is, and a tap opens the full history. */
+@media (max-width: 900px) {
+  .history-col.wide { width: auto; }
+  .rail-item:hover .rail-tip, .rail-item:focus-within .rail-tip { display: none; }
+  /* The rail takes the full width under the files, and each row says what it is beside the graph. */
+  .history-rail { width: auto; align-items: stretch; padding: 6px 0 12px; }
+  .rail-open { align-self: flex-end; margin-right: 6px; }
+  .rail-body { align-items: stretch; }
+  .rail-line { display: flex; flex-direction: column; justify-content: center; height: 100%; min-width: 0; padding: 0 12px 0 var(--rail-w, 72px); }
+  .rail-line-msg { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rail-line-meta { display: flex; align-items: center; gap: 6px; font-size: .8rem; overflow: hidden; white-space: nowrap; }
+  .rail-line-meta .badge { margin: 0; }
+  .rail-more { align-self: center; }
+  .rail-label { writing-mode: horizontal-tb; transform: none; align-self: center; }
+}
 .graph-row.picked { outline: 2px solid var(--sig); outline-offset: -2px; }
 .undo-toast { position: fixed; z-index: 60; left: 50%; bottom: 1.25rem; transform: translateX(-50%); display: flex; align-items: center; gap: .6rem; flex-wrap: wrap;
   max-width: 94vw; padding: .5rem .8rem; background: var(--paper); border: 1px solid var(--ink); box-shadow: 6px 6px 0 var(--ink); }

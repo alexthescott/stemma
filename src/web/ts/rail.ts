@@ -1,6 +1,8 @@
 // The narrow history rail beside the files: the project's versions as a graph to glance at.
 // Hovering (or focusing) a version shows a card with what it is; clicking opens the full
 // history with that version picked. Which lines are drawn is decided in raillayout.js.
+// On a phone the rail sits under the files at full width, and with no hover each row says
+// what it is beside the graph, in rows tall enough to tap.
 // All text goes through textContent.
 import { h, fmtDate, shortId } from './dom.js';
 import { get, urls } from './api.js';
@@ -20,6 +22,9 @@ export interface RailOptions {
 
 const COL_W = 14;
 const ROW_H = 30;
+const ROW_H_PHONE = 44; // a touch target
+/** Matches the stylesheet's phone layout (style.css, "phones"). */
+const PHONE = '(max-width: 900px)';
 const GUTTER = 16; // room for the markers of folded lines
 const PAD = 10;
 const MIN_W = 72;
@@ -39,13 +44,21 @@ export function historyRail(o: RailOptions) {
   const el = h('section', { class: 'win history-rail', 'aria-label': 'History' },
     h('button', { type: 'button', class: 'button icon-only rail-open', 'aria-label': 'Open the full history, every line', title: 'full history', onclick: () => o.onOpen() }, icon('widen')),
     body);
+  const phone = matchMedia(PHONE);
+  let snapshots: Snapshot[] | null = null;
+  const draw = () => {
+    // Redrawn when the width crosses the phone layout (rows change height); stop once the rail is gone.
+    if (!el.isConnected && snapshots) { phone.removeEventListener('change', draw); return; }
+    if (snapshots) body.replaceChildren(...drawRail(snapshots, o, el, phone.matches ? ROW_H_PHONE : ROW_H));
+  };
+  phone.addEventListener('change', draw);
   get<ProjectLog>(urls.log(o.project, o.line, true)).then(
-    (log) => body.replaceChildren(...drawRail(log.snapshots, o, el)),
+    (log) => { snapshots = log.snapshots; draw(); },
     () => body.replaceChildren(h('p', { class: 'error rail-wait' }, 'could not load')));
   return el;
 }
 
-function drawRail(all: Snapshot[], o: RailOptions, frame: HTMLElement) {
+function drawRail(all: Snapshot[], o: RailOptions, frame: HTMLElement, ROW_H: number) {
   if (!all.length) return [h('p', { class: 'muted rail-wait' }, 'no versions yet')];
   const lines = o.detail.lines;
   const owner = lineOwners(all, lines, o.line);
@@ -54,7 +67,9 @@ function drawRail(all: Snapshot[], o: RailOptions, frame: HTMLElement) {
   const g = layoutGraph(versions);
   const left = PAD + (rail.folded.length ? GUTTER : 0);
   const width = Math.max(MIN_W, left + g.lanes * COL_W + PAD);
-  frame.style.width = `${width}px`;
+  // The rail's width beside the files; on a phone, where each row's text starts.
+  frame.style.setProperty('--rail-w', `${width}px`);
+  frame.style.setProperty('--rail-row-h', `${ROW_H}px`);
   const x = (c: number) => left + COL_W / 2 + c * COL_W;
   const y = (r: number) => r * ROW_H + ROW_H / 2;
 
@@ -104,7 +119,13 @@ function drawRail(all: Snapshot[], o: RailOptions, frame: HTMLElement) {
         type: 'button', class: 'rail-row', 'data-snap': s.id,
         'aria-label': `${own ? `${own}: ` : ''}${msg}, ${s.author}, ${when}${stub.length ? `; ${stub.join(', ')} branch here` : ''}`,
         onclick: () => o.onOpen(s.id),
-      }),
+      },
+      // Shown on a phone only (no hover there for the card).
+      h('span', { class: 'rail-line', 'aria-hidden': 'true' },
+        h('span', { class: 'rail-line-msg' }, msg),
+        h('span', { class: 'rail-line-meta muted' },
+          own && own !== o.line && h('span', { class: `badge${diverged.has(own) ? ' warn' : ''}` }, own),
+          when))),
       h('div', { class: 'rail-tip', 'aria-hidden': 'true' },
         h('p', { class: 'rail-tip-top' },
           (heads.length ? heads : own ? [own] : []).map((l) => h('span', { class: `badge${l === o.line ? ' line' : diverged.has(l) ? ' warn' : ''}` }, l)),
