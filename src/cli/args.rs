@@ -145,24 +145,8 @@ pub(super) enum Command {
     Reconcile {
         /// Folder path or project name of the link.
         target: String,
-        /// Bring the node's newer version in without losing local changes (preview without --yes).
-        #[arg(long)]
-        apply: bool,
-        /// Set this folder's changes aside and bring it to the node's newest version.
-        #[arg(long, conflicts_with_all = ["apply", "reapply"])]
-        stash: bool,
-        /// Put a stash back on top of the folder (preview without --yes).
-        #[arg(long)]
-        reapply: bool,
-        /// Forget the waiting stash (the copies stay in `.stemma-trash/`).
-        #[arg(long)]
-        discard_stash: bool,
-        /// Make the folder match the node's newest version. Pushes local changes first.
-        #[arg(long)]
-        take_theirs: bool,
-        /// With --take-theirs: do not push local changes first (they stay in `.stemma-trash/`).
-        #[arg(long, requires = "take_theirs")]
-        no_push: bool,
+        #[command(flatten)]
+        action: ReconcileFlags,
         /// Actually change the folder.
         #[arg(long)]
         yes: bool,
@@ -394,6 +378,30 @@ pub(super) struct MergeArgs {
     /// Defaults to $USER.
     #[arg(long)]
     pub(super) author: Option<String>,
+}
+
+/// The `reconcile` action flags. When several are set, they win in this order: `stash`,
+/// `reapply`, `discard_stash`, `take_theirs`, `apply`.
+#[derive(Args)]
+pub(super) struct ReconcileFlags {
+    /// Bring the node's newer version in without losing local changes (preview without --yes).
+    #[arg(long)]
+    pub(super) apply: bool,
+    /// Set this folder's changes aside and bring it to the node's newest version.
+    #[arg(long, conflicts_with_all = ["apply", "reapply"])]
+    pub(super) stash: bool,
+    /// Put a stash back on top of the folder (preview without --yes).
+    #[arg(long)]
+    pub(super) reapply: bool,
+    /// Forget the waiting stash (the copies stay in `.stemma-trash/`).
+    #[arg(long)]
+    pub(super) discard_stash: bool,
+    /// Make the folder match the node's newest version. Pushes local changes first.
+    #[arg(long)]
+    pub(super) take_theirs: bool,
+    /// With --take-theirs: do not push local changes first (they stay in `.stemma-trash/`).
+    #[arg(long, requires = "take_theirs")]
+    pub(super) no_push: bool,
 }
 
 #[derive(Args, Clone)]

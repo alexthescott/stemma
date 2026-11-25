@@ -124,12 +124,7 @@ pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> Cli
         ),
         Command::Reconcile {
             target,
-            apply,
-            stash,
-            reapply,
-            discard_stash,
-            take_theirs,
-            no_push,
+            action,
             yes,
             label,
             choices,
@@ -137,14 +132,7 @@ pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> Cli
         } => client::flow::cli(
             client::flow::CliRequest {
                 target,
-                action: reconcile_action(
-                    apply,
-                    stash,
-                    reapply,
-                    discard_stash,
-                    take_theirs,
-                    no_push,
-                ),
+                action: action.action(),
                 yes,
                 label,
                 choices,
@@ -171,32 +159,27 @@ pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> Cli
     }
 }
 
-/// The one action the `reconcile` flags ask for. The first flag set wins, in the order a person
-/// would reach for them: set changes aside, put them back, forget them, take the node's, bring
-/// the node's in; with none it only looks.
-fn reconcile_action(
-    apply: bool,
-    stash: bool,
-    reapply: bool,
-    discard_stash: bool,
-    take_theirs: bool,
-    no_push: bool,
-) -> crate::client::flow::Action {
-    use crate::client::flow::Action;
-    if stash {
-        Action::Stash
-    } else if reapply {
-        Action::Reapply
-    } else if discard_stash {
-        Action::DiscardStash
-    } else if take_theirs {
-        Action::TakeTheirs {
-            push_first: !no_push,
+impl super::args::ReconcileFlags {
+    /// The one action these flags ask for. The first flag set wins, in the order a person would
+    /// reach for them: set changes aside, put them back, forget them, take the node's, bring the
+    /// node's in; with none it only looks.
+    fn action(&self) -> crate::client::flow::Action {
+        use crate::client::flow::Action;
+        if self.stash {
+            Action::Stash
+        } else if self.reapply {
+            Action::Reapply
+        } else if self.discard_stash {
+            Action::DiscardStash
+        } else if self.take_theirs {
+            Action::TakeTheirs {
+                push_first: !self.no_push,
+            }
+        } else if self.apply {
+            Action::Apply
+        } else {
+            Action::Inspect
         }
-    } else if apply {
-        Action::Apply
-    } else {
-        Action::Inspect
     }
 }
 
