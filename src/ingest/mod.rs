@@ -118,21 +118,22 @@ pub fn ingest_dir(
         .filter_map(|p| p.canonicalize().ok())
         .collect();
 
-    let mut warnings = Vec::new();
-    let mut problems = Vec::new();
-    let mut found = Vec::new();
-    walk(
-        root,
-        "",
-        rules,
-        &exclude,
-        &mut found,
-        &mut warnings,
-        &mut problems,
-    )?;
+    let walked = Walk::run(root, rules, &exclude)?;
+    reject_bad_paths(&walked.found, walked.problems)?;
+    let (entries, bytes) = store_files(blobs, &walked.found)?;
+    Ok(IngestOutput {
+        files: entries.len(),
+        manifest: Manifest::new(entries)?,
+        warnings: walked.warnings,
+        bytes,
+    })
+}
 
+/// Fails with every problem the walk met, plus any two files that became the same path once
+/// normalized and any path that is not valid in a manifest.
+fn reject_bad_paths(found: &[Found], mut problems: Vec<Problem>) -> Result<(), IngestError> {
     let mut seen: BTreeMap<&str, ()> = BTreeMap::new();
-    for f in &found {
+    for f in found {
         if seen.insert(&f.rel, ()).is_some() {
             problems.push(Problem::NormalizationCollision {
                 path: f.rel.clone(),
@@ -142,10 +143,19 @@ pub fn ingest_dir(
     problems.extend(path::validate_paths(
         &found.iter().map(|f| f.rel.clone()).collect::<Vec<_>>(),
     ));
-    if !problems.is_empty() {
-        return Err(IngestError::Rejected(problems));
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(IngestError::Rejected(problems))
     }
+}
 
+/// Reads, chunks and stores every file, returning their manifest entries (in `found` order) and
+/// the total bytes.
+fn store_files(
+    blobs: &dyn BlobStore,
+    found: &[Found],
+) -> Result<(Vec<ManifestEntry>, u64), IngestError> {
     // Files are independent, so several are read, chunked and hashed at once. Hashing is CPU
     // bound and the store's flushes wait on the disk; doing both for different files overlaps
     // them. Results are collected by position, so the output order does not depend on timing.
@@ -153,7 +163,7 @@ pub fn ingest_dir(
         .map_or(2, std::num::NonZero::get)
         .clamp(2, 6)
         .min(found.len().max(1));
-    let slots = crate::parallel::try_map(&found, workers, |f| {
+    let slots = crate::parallel::try_map(found, workers, |f| {
         File::open(&f.abs)
             .map_err(IngestError::from)
             .and_then(|file| {
@@ -179,74 +189,83 @@ pub fn ingest_dir(
             chunks: rec.chunks,
         });
     }
-    Ok(IngestOutput {
-        files: entries.len(),
-        manifest: Manifest::new(entries)?,
-        warnings,
-        bytes,
-    })
+    Ok((entries, bytes))
 }
 
-fn walk(
-    dir: &Path,
-    rel_prefix: &str,
-    rules: &IgnoreRules,
-    exclude: &[PathBuf],
-    found: &mut Vec<Found>,
-    warnings: &mut Vec<Warning>,
-    problems: &mut Vec<Problem>,
-) -> Result<(), IngestError> {
-    let mut children: Vec<_> = fs::read_dir(dir)?.collect::<io::Result<_>>()?;
-    children.sort_by_key(std::fs::DirEntry::file_name);
+/// One pass over a folder tree: what to store, what was skipped, and what makes it unstorable.
+struct Walk<'a> {
+    rules: &'a IgnoreRules,
+    exclude: &'a [PathBuf],
+    found: Vec<Found>,
+    warnings: Vec<Warning>,
+    problems: Vec<Problem>,
+}
 
-    for entry in children {
-        let name = match path::component_to_nfc(&entry.file_name()) {
-            Ok(n) => n,
-            Err(display) => {
-                problems.push(Problem::NonUtf8 {
-                    display: format!("{}{display}", rel_prefix),
-                });
-                continue;
-            }
+impl<'a> Walk<'a> {
+    fn run(
+        root: &Path,
+        rules: &'a IgnoreRules,
+        exclude: &'a [PathBuf],
+    ) -> Result<Self, IngestError> {
+        let mut walk = Walk {
+            rules,
+            exclude,
+            found: Vec::new(),
+            warnings: Vec::new(),
+            problems: Vec::new(),
         };
-        let rel = format!("{rel_prefix}{name}");
-        // file_type() does not follow symlinks.
-        let ft = entry.file_type()?;
+        walk.visit(root, "")?;
+        Ok(walk)
+    }
 
-        if ft.is_symlink() {
-            warnings.push(Warning::SkippedSymlink(rel));
-        } else if ft.is_dir() {
-            if rules.is_ignored(&name, true) || ALWAYS_EXCLUDED_DIRS.contains(&name.as_str()) {
-                continue;
-            }
-            if let Ok(canon) = entry.path().canonicalize() {
-                if exclude.contains(&canon) {
+    /// Visits `dir`, whose files are named `rel_prefix` + their name, in name order.
+    fn visit(&mut self, dir: &Path, rel_prefix: &str) -> Result<(), IngestError> {
+        let mut children: Vec<_> = fs::read_dir(dir)?.collect::<io::Result<_>>()?;
+        children.sort_by_key(std::fs::DirEntry::file_name);
+
+        for entry in children {
+            let name = match path::component_to_nfc(&entry.file_name()) {
+                Ok(n) => n,
+                Err(display) => {
+                    self.problems.push(Problem::NonUtf8 {
+                        display: format!("{rel_prefix}{display}"),
+                    });
                     continue;
                 }
+            };
+            let rel = format!("{rel_prefix}{name}");
+            // file_type() does not follow symlinks.
+            let ft = entry.file_type()?;
+
+            if ft.is_symlink() {
+                self.warnings.push(Warning::SkippedSymlink(rel));
+            } else if ft.is_dir() {
+                if !self.skips_dir(&name, &entry.path()) {
+                    self.visit(&entry.path(), &format!("{rel}/"))?;
+                }
+            } else if ft.is_file() {
+                if !self.rules.is_ignored(&name, false) {
+                    self.found.push(Found {
+                        executable: is_executable(&entry.metadata()?),
+                        abs: entry.path(),
+                        rel,
+                    });
+                }
+            } else {
+                self.warnings.push(Warning::SkippedSpecial(rel));
             }
-            walk(
-                &entry.path(),
-                &format!("{rel}/"),
-                rules,
-                exclude,
-                found,
-                warnings,
-                problems,
-            )?;
-        } else if ft.is_file() {
-            if rules.is_ignored(&name, false) {
-                continue;
-            }
-            found.push(Found {
-                executable: is_executable(&entry.metadata()?),
-                abs: entry.path(),
-                rel,
-            });
-        } else {
-            warnings.push(Warning::SkippedSpecial(rel));
         }
+        Ok(())
     }
-    Ok(())
+
+    /// An ignored folder, one never stored, or one of the excluded folders (e.g. the data dir).
+    fn skips_dir(&self, name: &str, path: &Path) -> bool {
+        self.rules.is_ignored(name, true)
+            || ALWAYS_EXCLUDED_DIRS.contains(&name)
+            || path
+                .canonicalize()
+                .is_ok_and(|canon| self.exclude.contains(&canon))
+    }
 }
 
 /// Whether this OS records the executable bit. Where it does not (Windows), a scan reports every
