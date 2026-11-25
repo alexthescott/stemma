@@ -4,10 +4,11 @@
 import { machineAdmin } from './instance.js';
 import { h, clear, windowBox, ditherBand, tabStrip } from './dom.js';
 import { storageView } from './storage.js';
-import { ApiError, get, post } from './api.js';
+import { get, post } from './api.js';
 import { passwordDialog, nameDialog, passkeysDialog, devicesDialog } from './accounts.js';
 import { loadPrefs, savePrefs, currentPrefs } from './prefs.js';
 import { avatarEditor } from './avatar.js';
+import { errorText } from './util.js';
 const THEMES = [['light', 'light'], ['dark', 'dark'], ['system', 'follow system']];
 const sections = (current) => tabStrip('Settings', [
     { href: '#/settings', label: 'look & account', current: current === 'look' },
@@ -35,7 +36,7 @@ export async function settingsView(root, user, role = 'member', section = '') {
             say(`saved \u00b7 ${said}`, false);
         }
         catch (err) {
-            say(err instanceof ApiError ? err.message : 'could not save. is the server running?', true);
+            say(errorText(err, 'could not save. is the server running?'), true);
         }
     };
     // ---- highlight ----
@@ -123,7 +124,7 @@ async function aboutBox(role) {
                     : `you have the newest release (${r.current}).`);
             }
             catch (err) {
-                result.textContent = err instanceof ApiError ? err.message : 'could not reach the release list.';
+                result.textContent = errorText(err, 'could not reach the release list.');
             }
             finally {
                 btn.disabled = false;

@@ -27,6 +27,7 @@ import type { FileMeta } from './filemeta.js';
 import type { Project, ProjectLine, ProjectLog, Snapshot, SnapshotSignature, VersionTree } from './model.js';
 import type { AudioSibling, ViewedEntry } from './viewer.js';
 import { byline } from './avatar.js';
+import { errorText } from './util.js';
 
 export interface PageTarget { line?: string; snap?: string; path?: string }
 type Go = (next: PageTarget) => void;
@@ -358,7 +359,7 @@ function header(o: HeaderOptions) {
     tidy.length > 1 && { label: `tidy up merged lines (${tidy.length})\u2026`, onclick: () => openTidyDialog({ project: name, lines: tidy, onDone: () => onDone() }) },
     (detail.deleted_lines || 0) > 0 && canEdit && { label: `deleted lines (${detail.deleted_lines})\u2026`, onclick: () => openDeletedLinesDialog({ project: name, onDone: () => onDone() }) },
     canEdit && { label: detail.cover ? 'change cover photo\u2026' : 'set cover photo\u2026', onclick: () => pickCover(name, onDone) },
-    canEdit && detail.cover && { label: 'remove cover photo', onclick: async () => { try { await del(urls.cover(name)); onDone(); } catch (err) { alert(err instanceof ApiError ? err.message : 'something went wrong'); } } },
+    canEdit && detail.cover && { label: 'remove cover photo', onclick: async () => { try { await del(urls.cover(name)); onDone(); } catch (err) { alert(errorText(err)); } } },
     detail.access === 'owner' && { label: 'share', onclick: () => openShareDialog(name, me) },
     detail.access === 'owner' && { label: 'archive\u2026', onclick: () => archiveDialog(name) },
     detail.access === 'owner' && { label: 'delete permanently\u2026', danger: true, onclick: () => deleteDialog(name, detail) },
@@ -400,7 +401,7 @@ function pickCover(name: string, onDone: OnDone) {
     const file = input.files![0];
     input.remove();
     if (!file) return;
-    try { await sendFile('PUT', urls.cover(name), file); onDone(); } catch (err) { alert(err instanceof ApiError ? err.message : 'something went wrong'); }
+    try { await sendFile('PUT', urls.cover(name), file); onDone(); } catch (err) { alert(errorText(err)); }
   } });
   document.body.append(input);
   input.click();
@@ -638,7 +639,7 @@ function archiveDialog(name: string) {
         dialog.close();
         location.hash = '#/';
       } catch (err) {
-        error.textContent = err instanceof ApiError ? err.message : 'something went wrong';
+        error.textContent = errorText(err);
         confirmBtn.disabled = false;
       }
     } },
@@ -671,7 +672,7 @@ export function deleteDialog(name: string, detail: Project | null, onDone: () =>
         dialog.close();
         onDone();
       } catch (err) {
-        error.textContent = err instanceof ApiError ? err.message : 'something went wrong';
+        error.textContent = errorText(err);
         confirmBtn.disabled = input.value !== name;
       }
     } },
@@ -713,7 +714,7 @@ function forkDialog(project: string, snapshotId: string, currentLine: string | n
           if (location.hash === hashFor(project, { line: name })) location.reload();
         }
       } catch (err) {
-        error.textContent = err instanceof ApiError ? err.message : 'something went wrong';
+        error.textContent = errorText(err);
       }
     } },
       h('h2', null, `Fork from ${shortId(snapshotId)}`),

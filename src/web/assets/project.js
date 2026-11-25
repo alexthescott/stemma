@@ -21,6 +21,7 @@ import { buildTree, applyAll, pendingFor, parentOf, baseName } from './editmodel
 import { renderMarkdown } from './markdown.js';
 import { uiPref, saveUiPref } from './prefs.js';
 import { byline } from './avatar.js';
+import { errorText } from './util.js';
 const COVER_NAMES = new Set(['cover', 'folder', 'front', 'album', 'albumart', 'artwork']);
 const COVER_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp']);
 /** An image named like cover art next to `f`: the stored path (origin) to ask the server for, or null. */
@@ -302,7 +303,7 @@ function header(o) {
                 onDone();
             }
             catch (err) {
-                alert(err instanceof ApiError ? err.message : 'something went wrong');
+                alert(errorText(err));
             } } },
         detail.access === 'owner' && { label: 'share', onclick: () => openShareDialog(name, me) },
         detail.access === 'owner' && { label: 'archive\u2026', onclick: () => archiveDialog(name) },
@@ -341,7 +342,7 @@ function pickCover(name, onDone) {
                 onDone();
             }
             catch (err) {
-                alert(err instanceof ApiError ? err.message : 'something went wrong');
+                alert(errorText(err));
             }
         } });
     document.body.append(input);
@@ -582,7 +583,7 @@ function archiveDialog(name) {
                 location.hash = '#/';
             }
             catch (err) {
-                error.textContent = err instanceof ApiError ? err.message : 'something went wrong';
+                error.textContent = errorText(err);
                 confirmBtn.disabled = false;
             }
         } }, h('h2', null, `Archive \u201C${name}\u201D?`), h('p', null, 'it disappears from the project list and becomes read-only (no uploads or syncing) for everyone. all of its history and files are kept on this node.'), h('p', { class: 'muted' }, 'folders on your computers that are linked to it are not touched. you can restore it from \u201CArchived\u201D on the project list at any time.'), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), confirmBtn)));
@@ -608,7 +609,7 @@ export function deleteDialog(name, detail, onDone = () => { location.hash = '#/'
                 onDone();
             }
             catch (err) {
-                error.textContent = err instanceof ApiError ? err.message : 'something went wrong';
+                error.textContent = errorText(err);
                 confirmBtn.disabled = input.value !== name;
             }
         } }, h('h2', null, `Delete \u201C${name}\u201D permanently?`), h('p', null, 'this removes the project and its whole version history from this node, for everyone, and frees the files only it used. it can\u2019t be undone.'), h('p', { class: 'muted' }, 'want to keep the history? use \u201CArchive\u201D instead. projects forked from this one keep working and keep their own copy of the history. folders on your computers that were synced to it are not touched.'), detail?.forked_from && h('p', { class: 'muted' }, 'the project it was forked from is not affected.'), h('label', null, `Type \u201C${name}\u201D to confirm`, input), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), confirmBtn)));
@@ -641,7 +642,7 @@ function forkDialog(project, snapshotId, currentLine, canEdit) {
                 }
             }
             catch (err) {
-                error.textContent = err instanceof ApiError ? err.message : 'something went wrong';
+                error.textContent = errorText(err);
             }
         } }, h('h2', null, `Fork from ${shortId(snapshotId)}`), h('p', { class: 'muted' }, 'nothing is copied: the fork shares all data with the original.'), mode('project', 'New project', 'Carry on in a new direction with its own history.', true), canEdit && mode('line', 'New line in this project', 'A named branch next to the others (advanced).', false), h('label', null, 'Name', nameInput), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'fork'))));
     whenClosed(dialog);

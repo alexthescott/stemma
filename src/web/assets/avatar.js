@@ -2,7 +2,8 @@
 // and the settings control to change or remove your own. The server stores one small square PNG
 // per person and never the original photo.
 import { h } from './dom.js';
-import { sendFile, del, ApiError } from './api.js';
+import { sendFile, del } from './api.js';
+import { errorText } from './util.js';
 // Names already known to have no picture, so a long history by someone without one asks once.
 const missing = new Set();
 // Raised when your own picture changes, so this page fetches the new one instead of reusing the old.
@@ -55,7 +56,7 @@ export function avatarEditor(name, onChange) {
                 changed();
             }
             catch (err) {
-                error.textContent = err instanceof ApiError ? err.message : 'could not save that picture.';
+                error.textContent = errorText(err, 'could not save that picture.');
             }
         } });
     const remove = h('button', { type: 'button', class: 'button small', onclick: async () => {
@@ -65,7 +66,7 @@ export function avatarEditor(name, onChange) {
                 changed();
             }
             catch (err) {
-                error.textContent = err instanceof ApiError ? err.message : 'could not remove the picture.';
+                error.textContent = errorText(err, 'could not remove the picture.');
             }
         } }, 'remove picture');
     return h('div', { class: 'avatar-editor' }, preview, h('div', null, h('button', { type: 'button', class: 'button', onclick: () => file.click() }, 'change picture'), ' ', remove, file, error, h('p', { class: 'muted' }, 'shown next to your name on this node. any photo works; it is cropped to a square.')));

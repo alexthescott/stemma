@@ -4,6 +4,7 @@ import { post, urls, ApiError } from './api.js';
 import { closeMenu } from './contextmenu.js';
 import { describeOp } from './editmodel.js';
 import { KEYS, plural } from './deskutil.js';
+import { errorText } from './util.js';
 /**
  * Redraws the bar into `box` (empty when nothing is pending).
  * pending: the shared pending changes; edit: { line, base, createFrom, saved(line) }.
@@ -43,7 +44,7 @@ export function drawPendingBar(box, { pending, project, edit }) {
         catch (e) {
             err.textContent = e instanceof ApiError && e.status === 409
                 ? `${e.message}. Discard your changes to see the newest version, or copy what you need first.`
-                : (e instanceof ApiError ? e.message : 'could not save.');
+                : errorText(e, 'could not save.');
             saveBtn.disabled = false;
         }
     });

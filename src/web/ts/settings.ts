@@ -4,12 +4,13 @@
 import { machineAdmin } from './instance.js';
 import { h, clear, windowBox, ditherBand, tabStrip } from './dom.js';
 import { storageView } from './storage.js';
-import { ApiError, get, post } from './api.js';
+import { get, post } from './api.js';
 import { passwordDialog, nameDialog, passkeysDialog, devicesDialog } from './accounts.js';
 import { loadPrefs, savePrefs, currentPrefs } from './prefs.js';
 import { avatarEditor } from './avatar.js';
 import type { Role, ServerStatus, UpdateCheck } from './model.js';
 import type { Prefs } from './prefs.js';
+import { errorText } from './util.js';
 
 const THEMES = [['light', 'light'], ['dark', 'dark'], ['system', 'follow system']];
 
@@ -39,7 +40,7 @@ export async function settingsView(root: HTMLElement, user: string, role: Role =
   const save = async (change: { accent?: string; theme?: string }, said: string) => {
     say('', false);
     try { paint(await savePrefs(change)); say(`saved \u00b7 ${said}`, false); } catch (err) {
-      say(err instanceof ApiError ? err.message : 'could not save. is the server running?', true);
+      say(errorText(err, 'could not save. is the server running?'), true);
     }
   };
 
@@ -158,7 +159,7 @@ async function aboutBox(role: Role) {
           ? h('span', null, `${r.latest} is out. `, r.page ? h('a', { href: r.page, target: '_blank', rel: 'noopener noreferrer' }, 'release notes') : '')
           : `you have the newest release (${r.current}).`);
       } catch (err) {
-        result.textContent = err instanceof ApiError ? err.message : 'could not reach the release list.';
+        result.textContent = errorText(err, 'could not reach the release list.');
       } finally { btn.disabled = false; }
     });
     kids.push(h('p', { class: 'tagline' }, 'Stemma never looks for updates by itself. This asks github.com once, now, and sends nothing about you or this node.'), btn);

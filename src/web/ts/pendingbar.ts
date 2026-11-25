@@ -6,6 +6,7 @@ import { describeOp } from './editmodel.js';
 import { KEYS, plural } from './deskutil.js';
 import type { PendingChanges } from './editmodel.js';
 import type { SavedEdit } from './model.js';
+import { errorText } from './util.js';
 
 export interface EditTarget { line: string; base: string; createFrom: string | null; saved(line?: string): void }
 
@@ -43,7 +44,7 @@ export function drawPendingBar(box: HTMLElement, { pending, project, edit }: { p
     } catch (e) {
       err.textContent = e instanceof ApiError && e.status === 409
         ? `${e.message}. Discard your changes to see the newest version, or copy what you need first.`
-        : (e instanceof ApiError ? e.message : 'could not save.');
+        : errorText(e, 'could not save.');
       saveBtn.disabled = false;
     }
   });

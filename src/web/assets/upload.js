@@ -4,6 +4,7 @@ import { get, post, del, uploadUrls, ApiError } from './api.js';
 import { uploadQueue, uploadZip } from './uploadtransfer.js';
 import { planNames } from './names.js';
 import { applyNameChoice, createProjectNamed, failuresView, nameChoiceView, radio, summaryView } from './uploadviews.js';
+import { errorText } from './util.js';
 // ---- collecting what the user dropped or picked ----
 const readBatch = (reader) => new Promise((res, rej) => reader.readEntries(res, rej));
 const fileOf = (entry) => new Promise((res, rej) => entry.file(res, rej));
@@ -192,7 +193,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
         return sessionId;
     }
     function showError(err) {
-        error.textContent = err instanceof ApiError ? err.message : 'something went wrong';
+        error.textContent = errorText(err);
     }
     async function add(newItems) {
         if (busy || !newItems.length)

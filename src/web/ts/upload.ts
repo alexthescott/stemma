@@ -5,6 +5,7 @@ import { uploadQueue, uploadZip } from './uploadtransfer.js';
 import { planNames } from './names.js';
 import type { UploadSummary } from './model.js';
 import { applyNameChoice, createProjectNamed, failuresView, nameChoiceView, radio, summaryView } from './uploadviews.js';
+import { errorText } from './util.js';
 
 export interface UploadItem { file: File; path: string; zip?: boolean }
 export interface UploadContext {
@@ -221,7 +222,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
   }
 
   function showError(err: unknown) {
-    error.textContent = err instanceof ApiError ? err.message : 'something went wrong';
+    error.textContent = errorText(err);
   }
 
   async function add(newItems: UploadItem[]) {

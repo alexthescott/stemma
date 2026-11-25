@@ -2,7 +2,7 @@
 // admin lets sign people in; the browser goes to that node (the home node), where the person
 // confirms, and comes back with a signed answer. See src/server/vouch.rs.
 import { h, clear, windowBox } from './dom.js';
-import { get, post, setCsrf, ApiError } from './api.js';
+import { get, post, setCsrf } from './api.js';
 import { errorText } from './util.js';
 /** Where to go once signed in, when sign-in interrupted something (a node asking to vouch). */
 const AFTER_KEY = 'stemma:after-signin';
@@ -130,7 +130,7 @@ export async function signinFromView(root, assertion, onSignedIn) {
     }
     catch (err) {
         status.className = 'error';
-        status.textContent = err instanceof ApiError ? err.message : errorText(err);
+        status.textContent = errorText(err);
         status.after(h('a', { class: 'button', href: '#/login' }, 'back to sign in'));
     }
 }

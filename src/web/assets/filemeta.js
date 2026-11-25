@@ -1,8 +1,9 @@
 // Labels, notes and favorites on files. They belong to the file's content within this project, so
 // they follow the same file across versions and lines. Everything user-written goes in as text.
 import { h, fmtDate } from './dom.js';
-import { get, post, del, ApiError } from './api.js';
+import { get, post, del } from './api.js';
 import { byline } from './avatar.js';
+import { errorText } from './util.js';
 const base = (project) => `/api/projects/${encodeURIComponent(project)}/filemeta`;
 /** Loads the project's file metadata. `null` if it can't be read: the page works without it. */
 export async function loadFileMeta(project) {
@@ -100,7 +101,7 @@ export function fileMetaPanel(meta, hash) {
             await fn();
         }
         catch (err) {
-            error.textContent = err instanceof ApiError ? err.message : 'something went wrong';
+            error.textContent = errorText(err);
         }
         finally {
             if (btn && btn.isConnected)

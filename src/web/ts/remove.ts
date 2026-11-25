@@ -1,8 +1,9 @@
 // "Remove from this version": a new version without a file or folder, with an optional
 // permanent erase from every earlier version.
 import { h, clear, fmtBytes, whenClosed } from './dom.js';
-import { post, urls, ApiError } from './api.js';
+import { post, urls } from './api.js';
 import type { PurgePlan } from './model.js';
+import { errorText } from './util.js';
 
 export interface RemoveOptions { project: string; line: string; path: string; isDir: boolean; canErase: boolean; onDone: () => void }
 
@@ -50,7 +51,7 @@ export function openRemoveDialog({ project, line, path, isDir, canErase, onDone 
       planned = true;
     } catch (err) {
       clear(preview);
-      preview.append(h('p', { class: 'error' }, err instanceof ApiError ? err.message : 'something went wrong'));
+      preview.append(h('p', { class: 'error' }, errorText(err)));
     }
     refresh();
   };
@@ -71,7 +72,7 @@ export function openRemoveDialog({ project, line, path, isDir, canErase, onDone 
         dialog.close();
         onDone();
       } catch (err) {
-        error.textContent = err instanceof ApiError ? err.message : 'something went wrong';
+        error.textContent = errorText(err);
         refresh();
       }
     } },

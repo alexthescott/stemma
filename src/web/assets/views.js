@@ -1,6 +1,6 @@
 // Login and project list views.
 import { h, clear, logoMark, windowBox, ditherBand, fmtBytes, fmtDate, nameHash, whenClosed } from './dom.js';
-import { get, post, login, urls, ApiError } from './api.js';
+import { get, post, login, urls } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
 import { openUploadDialog, setUploadContext, collectPicked } from './upload.js';
 import { localLook, followsFrom, followLine } from './localfolders.js';
@@ -8,6 +8,7 @@ import { summarize } from './syncsummary.js';
 import { knownNames, rememberName } from './knownnames.js';
 import { passkeysSupported, loginWithPasskey, PasskeyCancelled } from './webauthn.js';
 import { homeButtons } from './vouch.js';
+import { errorText } from './util.js';
 export function loginView(root, signedIn) {
     const onLoggedIn = (r) => { rememberName(r.user); signedIn(r); };
     const error = h('p', { class: 'error', role: 'alert' });
@@ -23,7 +24,7 @@ export function loginView(root, signedIn) {
             }
             catch (err) {
                 if (!(err instanceof PasskeyCancelled)) {
-                    error.textContent = err instanceof ApiError ? err.message : 'passkey sign-in failed';
+                    error.textContent = errorText(err, 'passkey sign-in failed');
                 }
                 passkey.disabled = false;
             }
@@ -51,7 +52,7 @@ export function loginView(root, signedIn) {
                     onLoggedIn(r);
                 }
                 catch (err) {
-                    error.textContent = err instanceof ApiError ? err.message : 'could not reach the server';
+                    error.textContent = errorText(err, 'could not reach the server');
                     submit.disabled = false;
                 }
             } }, h('label', null, '> name', name), h('label', null, '> password', password), error, submit, passkeyRow, homeButtons(error))
@@ -179,7 +180,7 @@ function archivedSection(archived, refresh) {
             }
             catch (err) {
                 e.target.disabled = false;
-                alert(err instanceof ApiError ? err.message : 'something went wrong');
+                alert(errorText(err));
             }
         } }, 'Restore'), h('button', { class: 'button small danger', onclick: () => deleteDialog(p.name, null, refresh) }, 'delete permanently\u2026')));
     return h('details', { class: 'archived' }, h('summary', null, `archived (${archived.length})`), h('ul', { class: 'archived-list' }, archived.map(row)));
@@ -195,7 +196,7 @@ function newProjectDialog() {
                 location.hash = hashFor(input.value.trim());
             }
             catch (err) {
-                error.textContent = err instanceof ApiError ? err.message : 'something went wrong';
+                error.textContent = errorText(err);
             }
         } }, h('h2', null, 'new project'), h('label', null, 'Name', input), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'create'))));
     whenClosed(dialog);

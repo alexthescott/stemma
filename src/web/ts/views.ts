@@ -1,6 +1,6 @@
 // Login and project list views.
 import { h, clear, logoMark, windowBox, ditherBand, fmtBytes, fmtDate, nameHash, whenClosed } from './dom.js';
-import { get, post, login, urls, ApiError } from './api.js';
+import { get, post, login, urls } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
 import { openUploadDialog, setUploadContext, collectPicked } from './upload.js';
 import { localLook, followsFrom, followLine } from './localfolders.js';
@@ -10,6 +10,7 @@ import { passkeysSupported, loginWithPasskey, PasskeyCancelled } from './webauth
 import { homeButtons } from './vouch.js';
 import type { ArchivedProject, ArrivingProject, Project, SignedIn } from './model.js';
 import type { UploadItem } from './upload.js';
+import { errorText } from './util.js';
 
 export function loginView(root: HTMLElement, signedIn: (session: SignedIn) => void) {
   const onLoggedIn = (r: SignedIn) => { rememberName(r.user); signedIn(r); };
@@ -25,7 +26,7 @@ export function loginView(root: HTMLElement, signedIn: (session: SignedIn) => vo
       onLoggedIn(await loginWithPasskey());
     } catch (err) {
       if (!(err instanceof PasskeyCancelled)) {
-        error.textContent = err instanceof ApiError ? err.message : 'passkey sign-in failed';
+        error.textContent = errorText(err, 'passkey sign-in failed');
       }
       passkey.disabled = false;
     }
@@ -52,7 +53,7 @@ export function loginView(root: HTMLElement, signedIn: (session: SignedIn) => vo
           const r = await login(name.value, password.value);
           onLoggedIn(r);
         } catch (err) {
-          error.textContent = err instanceof ApiError ? err.message : 'could not reach the server';
+          error.textContent = errorText(err, 'could not reach the server');
           submit.disabled = false;
         }
       } },
@@ -202,7 +203,7 @@ function archivedSection(archived: ArchivedProject[], refresh: () => void) {
     p.access === 'owner' && h('span', { class: 'row' },
       h('button', { class: 'button small', onclick: async (e) => {
         e.target.disabled = true;
-        try { await post(urls.restore(p.name)); refresh(); } catch (err) { e.target.disabled = false; alert(err instanceof ApiError ? err.message : 'something went wrong'); }
+        try { await post(urls.restore(p.name)); refresh(); } catch (err) { e.target.disabled = false; alert(errorText(err)); }
       } }, 'Restore'),
       h('button', { class: 'button small danger', onclick: () => deleteDialog(p.name, null, refresh) }, 'delete permanently\u2026')));
   return h('details', { class: 'archived' },
@@ -219,7 +220,7 @@ function newProjectDialog() {
       await post('/api/projects', { name: input.value.trim() });
       dialog.close();
       location.hash = hashFor(input.value.trim());
-    } catch (err) { error.textContent = err instanceof ApiError ? err.message : 'something went wrong'; }
+    } catch (err) { error.textContent = errorText(err); }
   } },
     h('h2', null, 'new project'), h('label', null, 'Name', input), error,
     h('div', { class: 'row end' },
