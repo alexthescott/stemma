@@ -1,8 +1,10 @@
 //! Per-user signing keys in the repository. The key lifecycle follows the password: a key is
 //! sealed under it, so changing the password re-seals the same key, and an admin reset (no old
-//! password to open it with) retires the old key and makes a new one. See `peer::userkey` for
+//! password to open it with) retires the old key and makes a new one. See `identity::userkey` for
 //! the cryptography and `docs/sync-model.md` for the rules.
-#![allow(dead_code)] // the server and CLI calls for these land in the next step
+// Parked: built and tested, but the server, CLI and peer wiring is not done yet (status at the
+// top of `docs/sync-model.md`). Delete this allowance when that lands, or delete the module.
+#![allow(dead_code)]
 
 use super::{sigs, Repo, RepoError, Result};
 use crate::identity::userkey::{attest, verify_attestation, UserKey};

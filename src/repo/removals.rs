@@ -1,4 +1,3 @@
-#![allow(dead_code)] // the pull and the project page use these in the next stages
 //! What a pull saw another node remove. Nothing here deletes anything: the copy, the mirror line
 //! and every old version stay on this node. A project admin sees the event until they dismiss it.
 
