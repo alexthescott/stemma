@@ -298,9 +298,9 @@ stemma serve --bind 127.0.0.1:9000   # no data dir configured: sync-only. Prints
 |---|---|
 | ![Connecting and choosing what to follow](docs/screenshots/local-setup.png) | ![A plan of every file operation](docs/screenshots/local-plan.png) |
 
-| Bringing a project into a folder |
-|---|
-| ![Choosing a folder and seeing what will happen before bringing a project in](docs/screenshots/local-bring.png) |
+| Bringing a project into a folder | The plan while another sync of the folder runs |
+|---|---|
+| ![Choosing a folder and seeing what will happen before bringing a project in](docs/screenshots/local-bring.png) | ![A calm "already running" note with that sync's progress](docs/screenshots/local-plan-busy.png) |
 
 The folders page shows which folders are followed and where each stands (in sync, changed here, node is ahead, diverged, node not reachable,
 folder not found), the projects the node shares that you are not following (nothing downloads until you bring one in), and a
@@ -309,7 +309,9 @@ node's versions side by side, and four ways forward:
 
 * **bring in theirs and merge**: a three-way merge in the folder. Files only the node changed are brought in; files only you
   changed are left alone; for a file both changed you choose mine, theirs or keep both. A plan lists every file operation first.
-  Anything it replaces that the node has never seen is kept in `.stemma-trash/` first.
+  Anything it replaces that the node has never seen is kept in `.stemma-trash/` first. A file the node only moved or renamed is
+  copied from where it already is in the folder, not downloaded again. If another sync of the folder is already running, the
+  plan page says so and follows its progress, then shows the fresh plan once it ends.
 * **push mine alongside**: send the folder to the node on a line of its own; its `main` is not touched.
 * **stash my changes**: set your changed files aside, bring the folder to the node's newest version, reapply later.
 * **take theirs**: make the folder match the node. Your changes are pushed to their own line first, so nothing is lost.
