@@ -5,7 +5,10 @@
 //! so it keeps the same rules:
 //!
 //! * **Fetch everything first.** Every file to write is downloaded to a temporary file beside
-//!   its destination and checked against its hash before anything real is touched.
+//!   its destination and checked against its hash before anything real is touched. A file the
+//!   folder already holds under another name (it was moved or renamed) is copied from there
+//!   instead, and checked the same way; its original is left for the delete step, so it is
+//!   removed (or kept in the recovery folder) by the usual rules.
 //! * **Nothing the person made is lost.** Before a file whose bytes the node has never seen (it
 //!   differs from the base version) is replaced or deleted, it is kept in the recovery folder
 //!   (`.stemma-trash/<time>/`). It is linked, not moved, so the destination is replaced in one
@@ -17,8 +20,9 @@
 
 use super::down::{
     announce, current_hash, failed, fetch_one, in_use_or_failed, install_new, prune_empty_parents,
-    safe_join, sync_dir, temp_path, ApplyOptions, Changes, DownError, Entry, Source,
+    safe_join, sync_dir, temp_path, ApplyOptions, Changes, DownError, Entry, Got, Source,
 };
+use super::localcopy::InFolder;
 use super::reconcile::{Op, PlanItem};
 use std::collections::BTreeMap;
 use std::fs;
@@ -34,6 +38,9 @@ pub struct PlanApplied {
     pub deleted: usize,
     /// Of those, files kept in the recovery folder first.
     pub kept: usize,
+    /// Of the files added or replaced, those copied from another file in the folder (it was moved
+    /// or renamed) instead of downloaded.
+    pub moved: usize,
     pub bytes: u64,
 }
 
@@ -89,6 +96,7 @@ struct Staged<'a> {
     item: &'a PlanItem,
     dest: PathBuf,
     tmp: PathBuf,
+    got: Got,
 }
 
 /// Step 0. Looks before touching anything: names are safe and nothing unseen is in the way.
@@ -120,11 +128,14 @@ fn check_plan(target: &Target, items: &[PlanItem]) -> Result<(), DownError> {
     Ok(())
 }
 
-/// Step 1. Fetches and verifies every file to write, beside where it will go. Nothing real is
-/// touched; what was fetched stays for the next run if this fails part way.
+/// Step 1. Fetches and verifies every file to write, beside where it will go: copied from a file
+/// in the folder with the same content when there is one, downloaded otherwise. Nothing real is
+/// touched (sources included, so none is gone before every copy is made); what was fetched stays
+/// for the next run if this fails part way.
 fn fetch_all<'a>(target: &Target, items: &'a [PlanItem]) -> Result<Vec<Staged<'a>>, DownError> {
     let Target {
         root,
+        local,
         snapshot,
         src,
         opts,
@@ -139,6 +150,11 @@ fn fetch_all<'a>(target: &Target, items: &'a [PlanItem]) -> Result<Vec<Staged<'a
     };
     announce(progress, to_write());
     super::down::clear_stale_parts(root, &super::down::parts_for(root, to_write()));
+    let leaving = items
+        .iter()
+        .filter(|i| i.op != Op::Add)
+        .map(|i| i.path.as_str());
+    let mut near = InFolder::new(root, local, leaving);
     let mut staged = Vec::new();
     for it in items.iter().filter(|i| i.op != Op::Delete) {
         let Some(entry) = &it.source else { continue };
@@ -148,11 +164,12 @@ fn fetch_all<'a>(target: &Target, items: &'a [PlanItem]) -> Result<Vec<Staged<'a
             fs::create_dir_all(parent)
                 .map_err(|x| failed(&format!("cannot create {}", parent.display()), x))?;
         }
-        fetch_one(src, snapshot, entry, &tmp, progress)?;
+        let got = fetch_one(src, snapshot, entry, &tmp, progress, Some(&mut near))?;
         staged.push(Staged {
             item: it,
             dest,
             tmp,
+            got,
         });
     }
     Ok(staged)
@@ -194,6 +211,7 @@ impl<'a, 't> Applying<'a, 't> {
             item: it,
             dest,
             tmp,
+            got,
         } in staged
         {
             let Some(entry) = &it.source else { continue };
@@ -223,6 +241,7 @@ impl<'a, 't> Applying<'a, 't> {
             if let Some(parent) = dest.parent() {
                 sync_dir(parent);
             }
+            self.done.moved += usize::from(*got == Got::Local);
             self.done.bytes += entry.size;
             self.changes.count()?;
         }
@@ -545,5 +564,188 @@ mod tests {
         let p = plan(&c.base, &c.theirs, &local);
         assert!(p.apply.is_empty());
         assert_eq!(tree(c.dir.path()), after);
+    }
+
+    /// The folder at `r` against `base`, brought to `theirs` by a plan, with nothing to choose.
+    fn bring_in(r: &Path, base: &[Entry], theirs: &[Entry], src: &Fake) -> PlanApplied {
+        let local = local_of(r);
+        bring_in_scanned(r, &local, base, theirs, src)
+    }
+
+    /// The same, with the folder as it was scanned earlier (it may have changed since).
+    fn bring_in_scanned(
+        r: &Path,
+        local: &BTreeMap<String, String>,
+        base: &[Entry],
+        theirs: &[Entry],
+        src: &Fake,
+    ) -> PlanApplied {
+        let p = plan(base, theirs, local);
+        assert!(p.conflicts.is_empty(), "{:?}", p.conflicts);
+        let items = resolve(&p, &BTreeMap::new(), "sam", local, theirs).unwrap();
+        apply_plan(
+            &Target {
+                root: r,
+                local,
+                base,
+                snapshot: "snap",
+                src,
+                trash: &r.join(super::super::down::TRASH_DIR).join("t1"),
+                opts: &ApplyOptions::default(),
+            },
+            &items,
+        )
+        .unwrap()
+    }
+
+    #[cfg(unix)]
+    fn names(p: &Path) -> u64 {
+        std::os::unix::fs::MetadataExt::nlink(&fs::metadata(p).unwrap())
+    }
+
+    /// Reorganising a sample folder on the node used to download every moved file again.
+    #[test]
+    fn a_moved_file_is_copied_here_not_downloaded() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        let kick = vec![3u8; 4096];
+        write(r, "drums/kick.wav", &kick);
+        let base = vec![entry("drums/kick.wav", &kick)];
+        let theirs = vec![entry("samples/drums/kick-01.wav", &kick)];
+        let src = fake(&[&kick]);
+        let done = bring_in(r, &base, &theirs, &src);
+        assert_eq!(src.served(), 0, "nothing was asked of the node");
+        assert_eq!(tree(r), s(&[("samples/drums/kick-01.wav", &kick)]));
+        assert_eq!((done.added, done.deleted, done.moved), (1, 1, 1));
+        assert!(trashed(r).is_empty(), "the node has the old file");
+        #[cfg(unix)]
+        assert_eq!(names(&r.join("samples/drums/kick-01.wav")), 1);
+        // Nothing temporary is left behind.
+        assert_eq!(every_file(r).len(), 1, "{:?}", every_file(r).keys());
+    }
+
+    #[test]
+    fn a_file_moved_and_edited_is_downloaded() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        write(r, "take.wav", b"take one");
+        let base = vec![entry("take.wav", b"take one")];
+        let theirs = vec![entry("mix/take.wav", b"take one, edited")];
+        let src = fake(&[b"take one, edited"]);
+        let done = bring_in(r, &base, &theirs, &src);
+        assert_eq!(src.served(), 16);
+        assert_eq!(tree(r), s(&[("mix/take.wav", b"take one, edited")]));
+        assert_eq!(done.moved, 0);
+    }
+
+    #[test]
+    fn a_source_changed_since_the_scan_is_downloaded_instead() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        write(r, "loop.wav", b"loop v1!");
+        let base = vec![entry("loop.wav", b"loop v1!")];
+        // The node keeps the loop and adds a copy of it under another name.
+        let theirs = vec![
+            entry("loop.wav", b"loop v1!"),
+            entry("copy.wav", b"loop v1!"),
+        ];
+        let src = fake(&[b"loop v1!"]);
+        let scanned = local_of(r);
+        write(r, "loop.wav", b"loop v2?"); // same size, other bytes, after the scan
+        let done = bring_in_scanned(r, &scanned, &base, &theirs, &src);
+        assert_eq!(src.served(), 8, "fell back to the node");
+        assert_eq!(done.moved, 0);
+        assert_eq!(fs::read(r.join("copy.wav")).unwrap(), b"loop v1!");
+        assert_eq!(
+            fs::read(r.join("loop.wav")).unwrap(),
+            b"loop v2?",
+            "left alone"
+        );
+    }
+
+    #[test]
+    fn a_file_copied_to_a_new_name_and_kept_at_the_old_one_is_in_both() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        write(r, "vox.wav", b"vocal take");
+        let base = vec![entry("vox.wav", b"vocal take")];
+        let theirs = vec![
+            entry("vox.wav", b"vocal take"),
+            entry("bounces/vox.wav", b"vocal take"),
+        ];
+        let src = fake(&[b"vocal take"]);
+        let done = bring_in(r, &base, &theirs, &src);
+        assert_eq!(src.served(), 0);
+        assert_eq!(done.moved, 1);
+        assert_eq!(
+            tree(r),
+            s(&[
+                ("vox.wav", b"vocal take"),
+                ("bounces/vox.wav", b"vocal take")
+            ])
+        );
+        // Two files, not two names for one: editing one in place leaves the other alone.
+        fs::OpenOptions::new()
+            .write(true)
+            .open(r.join("vox.wav"))
+            .and_then(|mut f| std::io::Write::write_all(&mut f, b"VOCAL"))
+            .unwrap();
+        assert_eq!(fs::read(r.join("bounces/vox.wav")).unwrap(), b"vocal take");
+    }
+
+    /// One file moved to two places: the copies never share bytes with each other.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_moved_to_two_places_makes_two_separate_files() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        write(r, "snare.wav", b"snare");
+        let base = vec![entry("snare.wav", b"snare")];
+        let theirs = vec![
+            entry("a/snare.wav", b"snare"),
+            entry("b/snare.wav", b"snare"),
+        ];
+        let src = fake(&[b"snare"]);
+        let done = bring_in(r, &base, &theirs, &src);
+        assert_eq!((src.served(), done.moved, done.deleted), (0, 2, 1));
+        assert_eq!(names(&r.join("a/snare.wav")), 1);
+        assert_eq!(names(&r.join("b/snare.wav")), 1);
+    }
+
+    /// A moved file whose old name held something the node never saw (a local edit since) is
+    /// still kept in the recovery folder when its name goes.
+    #[test]
+    fn a_moved_file_shares_bytes_but_the_recovery_rules_still_hold() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        write(r, "a.wav", b"same bytes");
+        // Base had other bytes at a.wav: the folder's a.wav is unseen at that path.
+        let base = vec![entry("a.wav", b"older!")];
+        let theirs = vec![entry("b.wav", b"same bytes")];
+        let local = local_of(r);
+        let p = plan(&base, &theirs, &local);
+        let mut ch = BTreeMap::new();
+        for c in &p.conflicts {
+            ch.insert(c.path.clone(), Choice::Theirs);
+        }
+        let items = resolve(&p, &ch, "sam", &local, &theirs).unwrap();
+        let src = fake(&[b"same bytes"]);
+        let done = apply_plan(
+            &Target {
+                root: r,
+                local: &local,
+                base: &base,
+                snapshot: "snap",
+                src: &src,
+                trash: &r.join(super::super::down::TRASH_DIR).join("t1"),
+                opts: &ApplyOptions::default(),
+            },
+            &items,
+        )
+        .unwrap();
+        assert_eq!(src.served(), 0);
+        assert_eq!(done.kept, 1);
+        assert_eq!(trashed(r), s(&[("a.wav", b"same bytes")]));
+        assert_eq!(tree(r), s(&[("b.wav", b"same bytes")]));
     }
 }

@@ -42,6 +42,7 @@ function appliedWindow(done: ApplyDone, dir: string) {
   const a = done.applied;
   return windowBox('done', [
     h('p', null, `${plural(a.added, 'file')} added, ${plural(a.replaced, 'file')} replaced, ${plural(a.deleted, 'file')} deleted.`),
+    a.moved ? h('p', { class: 'muted' }, `${plural(a.moved, 'file')} moved within the folder, copied here instead of downloaded.`) : null,
     done.trash ? h('p', { class: 'muted' }, `your own versions of ${plural(a.kept, 'file')} were kept in ${done.trash}`) : null,
     h('p', null, 'this folder now includes the node\'s changes plus what you kept. pushing is a separate step.'),
     h('a', { class: 'button primary', href: `#/folders/folder?dir=${enc(dir)}` }, 'review and push')]);

@@ -2,12 +2,13 @@
 
 use super::super::error::{ClientError, ClientResult};
 use super::super::links::{link_id, Link};
+use super::super::localcopy::InFolder;
 use super::super::lock::lock_link;
 use super::super::scan;
 use super::super::sync::connect;
 use super::applying::{in_use_or_failed, install_new, journal_name};
 use super::localfiles::{current_hash, prune_empty_parents, safe_join, sync_dir, write_path};
-use super::transfer::{fetch_manifest, stage_all, HttpSource};
+use super::transfer::{fetch_manifest, stage_all, Got, HttpSource};
 use super::{failed, ApplyOptions, Changes, DownError, Entry, Source};
 use std::collections::BTreeMap;
 use std::fs::{self};
@@ -44,6 +45,8 @@ impl MirrorPlan {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Mirrored {
     pub written: usize,
+    /// Of those written, files copied from another file in the folder instead of downloaded.
+    pub moved: usize,
     pub trashed: usize,
     pub bytes: u64,
 }
@@ -128,7 +131,14 @@ pub fn mirror_apply(
     // 1. Fetch and verify every needed file. Nothing real is touched yet.
     let progress = opts.progress.as_deref();
     let wanted: Vec<&Entry> = plan.new_files.iter().chain(&plan.overwrites).collect();
-    let temps = stage_all(root, &wanted, src, target_snapshot, progress)?;
+    // What is replaced or extra leaves the folder (for the trash), so its bytes may be shared.
+    let leaving = plan
+        .overwrites
+        .iter()
+        .map(|e| e.path.as_str())
+        .chain(plan.extras.iter().map(String::as_str));
+    let mut near = InFolder::new(root, local, leaving);
+    let temps = stage_all(root, &wanted, src, target_snapshot, progress, &mut near)?;
 
     let changed_meanwhile = |p: &str| {
         DownError::Refused(format!(
@@ -139,7 +149,7 @@ pub fn mirror_apply(
     let mut done = Mirrored::default();
     let mut changes = Changes::new(opts);
     // 2. Put the version's files in place; a differing local copy goes to the trash first.
-    for (e, dest, tmp) in &temps {
+    for (e, dest, tmp, got) in &temps {
         let cur = current_hash(dest)?;
         if cur.as_deref() == Some(e.hash.as_str()) {
             let _ = fs::remove_file(tmp);
@@ -157,6 +167,7 @@ pub fn mirror_apply(
             sync_dir(parent);
         }
         done.written += 1;
+        done.moved += usize::from(*got == Got::Local);
         done.bytes += e.size;
         changes.count()?;
     }
@@ -370,7 +381,12 @@ pub fn print_mirror_report(link: &Link, r: &MirrorReport) {
             TRASH_DIR
         ),
         (Some(a), t) => {
-            println!("\nDone: {} file(s) written, {} moved to the trash.", a.written, a.trashed);
+            println!(
+                "\nDone: {} file(s) written{}, {} moved to the trash.",
+                a.written,
+                super::pulling::moved_note(a.moved),
+                a.trashed
+            );
             if let Some(t) = t {
                 println!("Trash: {} (delete it yourself once you are sure)", t.display());
             }

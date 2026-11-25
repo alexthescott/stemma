@@ -1,9 +1,11 @@
 //! Finding a node's file in this computer's linked folders, so the web UI can play the copy on
-//! disk instead of fetching the same bytes from the node.
+//! disk instead of fetching the same bytes from the node, and so a transfer into a folder can copy
+//! a file it already holds under another name ([`InFolder`]) instead of downloading it again.
 //!
 //! A file counts only when its content hash is the one asked for, so whatever state the folder is
-//! in (behind, ahead, diverged), what is served is exactly the node's file. Read-only: nothing
-//! here writes to a folder or to the hash cache that syncing keeps.
+//! in (behind, ahead, diverged), what is served is exactly the node's file. [`find`] and
+//! [`present`] are read-only: they write nothing to a folder or to the hash cache that syncing
+//! keeps. [`InFolder`] writes only the transfer's own temporary file.
 
 use super::error::{ClientError, ClientResult};
 use super::links::{self, link_id, Link};
@@ -229,6 +231,123 @@ pub fn present(
         }
     }
     Ok(Some(out))
+}
+
+/// The files already in one folder, by content, so a transfer into it can take a file it already
+/// has (moved or renamed since) from there instead of downloading the same bytes again.
+///
+/// It goes by the hashes the transfer's own scan found and hashes nothing but the copies it makes,
+/// each checked like a download: a file that changed since the scan is simply not used.
+pub(in crate::client) struct InFolder<'a> {
+    root: &'a Path,
+    by_hash: HashMap<&'a str, Vec<&'a str>>,
+    /// Files this transfer replaces or removes. Their name goes away, so a copy may share their
+    /// bytes (a hard link) instead of taking more space.
+    leaving: BTreeSet<&'a str>,
+    /// Of those, the ones already shared once: two new files never share one set of bytes.
+    shared: BTreeSet<&'a str>,
+}
+
+impl<'a> InFolder<'a> {
+    /// `local` is the folder as the transfer scanned it (path -> content hash).
+    pub(in crate::client) fn new(
+        root: &'a Path,
+        local: &'a std::collections::BTreeMap<String, String>,
+        leaving: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
+        let mut by_hash: HashMap<&str, Vec<&str>> = HashMap::new();
+        for (path, hash) in local {
+            by_hash.entry(hash).or_default().push(path);
+        }
+        InFolder {
+            root,
+            by_hash,
+            leaving: leaving.into_iter().collect(),
+            shared: BTreeSet::new(),
+        }
+    }
+
+    /// Puts the bytes of `e` into `tmp` (its temporary file, beside where it goes) from a file in
+    /// this folder with the same content, and checks them exactly as a download is checked. False
+    /// when no file here has them now; `tmp` is then left absent for a download to fill.
+    pub(in crate::client) fn copy_into(&mut self, e: &super::down::Entry, tmp: &Path) -> bool {
+        let candidates = self
+            .by_hash
+            .get(e.hash.as_str())
+            .cloned()
+            .unwrap_or_default();
+        for rel in candidates {
+            if rel == e.path {
+                continue; // that is where it goes; the transfer would not be fetching it
+            }
+            let Some((file, meta)) = file_in(self.root, rel) else {
+                continue;
+            };
+            if meta.len() != e.size {
+                continue; // changed since the scan
+            }
+            let share = self.may_share(rel, &meta, e.executable);
+            match stage_copy(&file, tmp, share, e) {
+                Ok(true) => {
+                    if share {
+                        self.shared.insert(rel);
+                    }
+                    return true;
+                }
+                // Not the bytes the scan saw (edited since), or not readable: try the next one, or
+                // let the download fetch it.
+                Ok(false) | Err(_) => {
+                    let _ = fs::remove_file(tmp);
+                }
+            }
+        }
+        false
+    }
+
+    /// A hard link only for a file whose name this transfer takes away, once, and only where the
+    /// permissions already match: changing them would change the original too. Never on Windows,
+    /// where an open file with two names is harder to replace.
+    fn may_share(&self, rel: &str, meta: &fs::Metadata, executable: bool) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let exec = meta.permissions().mode() & 0o111 != 0;
+            self.leaving.contains(rel) && !self.shared.contains(rel) && exec == executable
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (rel, meta, executable);
+            false
+        }
+    }
+}
+
+/// Copies (or, when `share`, hard-links) `from` to `tmp` and checks the result against `e`. Never
+/// a rename: `from` stays where it is for the rest of the transfer to deal with in the usual way.
+fn stage_copy(
+    from: &Path,
+    tmp: &Path,
+    share: bool,
+    e: &super::down::Entry,
+) -> std::io::Result<bool> {
+    // Whatever is at `tmp` goes first: writing into it could write into a file it shares bytes with.
+    match fs::remove_file(tmp) {
+        Err(x) if x.kind() != std::io::ErrorKind::NotFound => return Err(x),
+        _ => {}
+    }
+    let linked = share && fs::hard_link(from, tmp).is_ok();
+    if !linked {
+        // Streamed by the OS; a copy-on-write clone where the filesystem has one (APFS, btrfs).
+        fs::copy(from, tmp)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = if e.executable { 0o755 } else { 0o644 };
+            fs::set_permissions(tmp, fs::Permissions::from_mode(mode))?;
+        }
+        fs::File::open(tmp)?.sync_all()?;
+    }
+    Ok(fs::metadata(tmp)?.len() == e.size && hash_file(tmp)? == e.hash)
 }
 
 /// True when a folder linked to `project` last matched `snapshot` on its node.

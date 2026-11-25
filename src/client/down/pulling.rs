@@ -159,11 +159,12 @@ pub fn print_report(link: &Link, r: &Report) {
         return;
     }
     println!(
-        "Downloaded into {}: {} file{} written ({}), {} removed.{}",
+        "Downloaded into {}: {} file{} written ({}{}), {} removed.{}",
         link.dir,
         r.applied.written,
         if r.applied.written == 1 { "" } else { "s" },
         crate::human::bytes(r.applied.bytes),
+        moved_note(r.applied.moved),
         r.applied.removed,
         if r.resumed {
             " (finished an interrupted download)"
@@ -173,5 +174,13 @@ pub fn print_report(link: &Link, r: &Report) {
     );
     if r.more_on_server {
         println!("The line has moved on again meanwhile; run `stemma sync --down` once more to catch up.");
+    }
+}
+
+/// ", 3 moved here without downloading" when files were copied from elsewhere in the folder.
+pub(in crate::client) fn moved_note(moved: usize) -> String {
+    match moved {
+        0 => String::new(),
+        n => format!(", {n} moved here without downloading"),
     }
 }

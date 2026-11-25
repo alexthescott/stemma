@@ -215,6 +215,16 @@ is only reused while every file it was told about is still in the folder, so a f
 restarted, its session is gone and the push starts again. A first bring-in that is cut off keeps its link, so the folder stays listed.
 Temporary files that no longer belong to what is being fetched are removed by the next transfer.
 
+A moved or renamed file is not downloaded again. A move arrives as a delete at the old path and an add at the new one, and
+before fetching the add, the transfer (bring in, take theirs, `sync --down`) looks in the folder for a file whose content hash
+(from its own scan) is the one wanted, and copies it into the temporary file instead: a hard link when the old name is going
+away in this run and the permissions match (Unix only, and never two new files sharing one set of bytes), otherwise a copy
+(a copy-on-write clone on APFS or btrfs). The copy is checked against the hash exactly as a download is; a file that changed
+since the scan is not used and the file is downloaded. Every copy is made before anything is deleted, and the old name is
+then removed (or kept in `.stemma-trash/`) by the usual rules. Progress counts these bytes as already here, not as download
+speed, and the result says how many files were "moved within the folder". A download never writes into a temporary file that
+shares its bytes with another file; it starts that file over.
+
 Nothing the person made is lost: before a file the node has never seen is replaced or deleted, it is kept in
 `.stemma-trash/<time>/` (a hard link where the filesystem allows). Each file is re-checked right before it changes, and an
 interrupted apply is finished by planning again from the folder as it is. After a merge the folder counts as being at the

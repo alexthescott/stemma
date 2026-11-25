@@ -137,6 +137,9 @@ impl Changes {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Applied {
     pub written: usize,
+    /// Of those written, files copied from another file in the folder (moved or renamed) instead
+    /// of downloaded.
+    pub moved: usize,
     pub removed: usize,
     pub bytes: u64,
 }
@@ -293,6 +296,60 @@ mod tests {
         temp_path(&root.join(&e.path), e)
     }
 
+    /// A pull that only moved a file copies it from where it was instead of downloading it.
+    #[test]
+    fn a_pull_copies_a_moved_file_from_where_it_was() {
+        let d = tempfile::tempdir().unwrap();
+        let data = vec![4u8; 2048];
+        write(d.path(), "kick.wav", &data);
+        let base = vec![entry("kick.wav", &data)];
+        let target = vec![entry("drums/kick.wav", &data)];
+        let src = fake(&[&data]);
+        let progress = std::sync::Arc::new(Progress::default());
+        let opts = ApplyOptions {
+            progress: Some(std::sync::Arc::clone(&progress)),
+            ..ApplyOptions::default()
+        };
+        let done = run(d.path(), &base, &target, &src, false, &opts).unwrap();
+        assert_eq!(src.served(), 0);
+        assert_eq!((done.written, done.moved, done.removed), (1, 1, 1));
+        assert_eq!(
+            every_file(d.path()).keys().collect::<Vec<_>>(),
+            ["drums/kick.wav"]
+        );
+        // Counted as bytes already here, so no download speed is made up from it.
+        let v = progress.view();
+        assert_eq!(
+            (v.bytes_done, v.bytes_resumed, v.files_done),
+            (2048, 2048, 1)
+        );
+    }
+
+    /// A temporary file can share its bytes with a file in the folder (a moved file, linked while
+    /// a run was cut off). Carrying on a download in it must never write into that file.
+    #[cfg(unix)]
+    #[test]
+    fn a_download_never_writes_into_a_temporary_file_that_shares_its_bytes() {
+        let d = tempfile::tempdir().unwrap();
+        let data = vec![6u8; 1000];
+        let e = entry("new.wav", &data);
+        write(d.path(), "mine.wav", b"my own take, shorter");
+        let tmp = temp_of(d.path(), &e);
+        fs::hard_link(d.path().join("mine.wav"), &tmp).unwrap();
+        let src = Flaky::new(&[&data], 0, true);
+        fetch_one(&src, "s", &e, &tmp, None, None).unwrap();
+        assert_eq!(fs::read(&tmp).unwrap(), data);
+        assert_eq!(
+            fs::read(d.path().join("mine.wav")).unwrap(),
+            b"my own take, shorter"
+        );
+        assert_eq!(
+            src.opened(),
+            vec![("new.wav".to_owned(), 0)],
+            "started over"
+        );
+    }
+
     #[test]
     fn a_partly_downloaded_file_carries_on_from_where_it_stopped() {
         let d = tempfile::tempdir().unwrap();
@@ -301,13 +358,13 @@ mod tests {
         let src = Flaky::new(&[&data], 300, true);
         src.broken.lock().unwrap().push("big.wav".into());
         let tmp = temp_of(d.path(), &e);
-        assert!(fetch_one(&src, "s", &e, &tmp, None).is_err());
+        assert!(fetch_one(&src, "s", &e, &tmp, None, None).is_err());
         let kept = fs::metadata(&tmp).expect("what arrived is kept").len();
         assert!(kept > 0 && kept < 1000, "{kept}");
 
         src.broken.lock().unwrap().clear();
         let progress = Progress::default();
-        fetch_one(&src, "s", &e, &tmp, Some(&progress)).unwrap();
+        fetch_one(&src, "s", &e, &tmp, Some(&progress), None).unwrap();
         assert_eq!(fs::read(&tmp).unwrap(), data);
         assert_eq!(
             src.opened().last().unwrap().1,
@@ -327,7 +384,7 @@ mod tests {
         fs::write(&tmp, &data[..200]).unwrap();
         let src = Flaky::new(&[&data], 0, false);
         let progress = Progress::default();
-        fetch_one(&src, "s", &e, &tmp, Some(&progress)).unwrap();
+        fetch_one(&src, "s", &e, &tmp, Some(&progress), None).unwrap();
         assert_eq!(fs::read(&tmp).unwrap(), data);
         assert_eq!(progress.view().bytes_done, 500);
     }
@@ -340,7 +397,7 @@ mod tests {
         let tmp = temp_of(d.path(), &e);
         fs::write(&tmp, vec![1u8; 300]).unwrap();
         let src = Flaky::new(&[&data], 0, true);
-        fetch_one(&src, "s", &e, &tmp, None).unwrap();
+        fetch_one(&src, "s", &e, &tmp, None, None).unwrap();
         assert_eq!(fs::read(&tmp).unwrap(), data);
         assert_eq!(
             src.opened(),
@@ -756,6 +813,26 @@ mod mirror_tests {
         let trash = root.join(TRASH_DIR).join("t1");
         let done = mirror_apply(root, &local, &plan, "snap", src, &trash, opts)?;
         Ok((plan, done))
+    }
+
+    #[test]
+    fn a_hard_pull_copies_a_moved_file_instead_of_downloading_it() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        write(root, "a.txt", b"A");
+        write(root, "c.txt", b"C");
+        write(root, "b-old-name.txt", b"B"); // dir/b.txt, under its old name
+        let synced: BTreeMap<String, String> = local_of(root);
+        let src = fake(&[b"A", b"B", b"C"]);
+        let (_, done) = run(root, &synced, &src, &ApplyOptions::default()).unwrap();
+        assert_eq!(src.served(), 0);
+        assert_eq!((done.written, done.moved, done.trashed), (1, 1, 1));
+        assert_eq!(tree(root)["dir/b.txt"], b"B");
+        assert_eq!(
+            trashed(root)["b-old-name.txt"],
+            b"B",
+            "the old name still goes to the trash"
+        );
     }
 
     #[test]

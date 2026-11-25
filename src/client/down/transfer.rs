@@ -2,6 +2,7 @@
 
 use super::super::error::{ClientError, ClientResult};
 use super::super::http::{enc, Http};
+use super::super::localcopy::InFolder;
 use super::super::progress::Progress;
 use super::localfiles::{clear_stale_parts, current_hash, parts_for, temp_path, write_path};
 use super::{failed, DownError, Entry, Source};
@@ -13,12 +14,27 @@ use std::time::Duration;
 
 const DOWNLOAD_ATTEMPTS: u32 = 3;
 
+/// True for a file with more than one name. A temporary file can share its bytes with a file in
+/// the folder (see [`InFolder`]), and writing into it would then change that file too.
+fn shares_bytes(m: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        m.nlink() > 1
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = m;
+        false // nothing here makes hard links on Windows
+    }
+}
+
 /// How many bytes of an earlier attempt can be carried on from. A file already at full size is
 /// not partial: it was either verified (and reused before getting here) or is wrong.
 fn partial_len(tmp: &Path, size: u64) -> u64 {
     fs::symlink_metadata(tmp)
         .ok()
-        .filter(|m| m.is_file() && m.len() < size)
+        .filter(|m| m.is_file() && m.len() < size && !shares_bytes(m))
         .map_or(0, |m| m.len())
 }
 
@@ -26,6 +42,11 @@ fn partial_len(tmp: &Path, size: u64) -> u64 {
 fn open_part(tmp: &Path, start: u64) -> std::io::Result<(File, blake3::Hasher)> {
     let mut hasher = blake3::Hasher::new();
     if start == 0 {
+        // Removed, not truncated: truncating a name that shares its bytes would empty the other.
+        match fs::remove_file(tmp) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
         return Ok((File::create(tmp)?, hasher));
     }
     let copied = std::io::copy(&mut File::open(tmp)?.take(start), &mut hasher)?;
@@ -135,44 +156,64 @@ pub(super) fn download(
     Err(DownError::Failed(format!("{}: {last}", e.path)))
 }
 
+/// How a file got into its temporary file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::client) enum Got {
+    /// From the node.
+    Downloaded,
+    /// Already there and checked, left by an interrupted run.
+    Reused,
+    /// Copied from another file in the folder with the same content (it moved or was renamed).
+    Local,
+}
+
 /// Fetches `e` into `tmp` and checks it, unless a verified copy is already there (left by an
-/// interrupted run). Reports progress either way.
+/// interrupted run) or `near` holds the same bytes under another name, which are then copied
+/// instead. Reports progress either way; only a download counts as bytes moved now.
 pub(in crate::client) fn fetch_one(
     src: &dyn Source,
     snapshot: &str,
     e: &Entry,
     tmp: &Path,
     progress: Option<&Progress>,
-) -> Result<(), DownError> {
+    near: Option<&mut InFolder>,
+) -> Result<Got, DownError> {
     if let Some(p) = progress {
         p.start_file(&e.path);
     }
     let reusable = fs::metadata(tmp).is_ok_and(|m| m.len() == e.size)
         && current_hash(tmp).ok().flatten().as_deref() == Some(e.hash.as_str());
-    if reusable {
-        if let Some(p) = progress {
-            p.add_resumed(e.size);
-        }
+    let got = if reusable {
+        Got::Reused
+    } else if near.is_some_and(|n| n.copy_into(e, tmp)) {
+        Got::Local
     } else {
         download(src, snapshot, e, tmp, progress)?;
-    }
+        Got::Downloaded
+    };
     if let Some(p) = progress {
+        if got != Got::Downloaded {
+            p.add_resumed(e.size);
+        }
         p.finish_file(&e.path);
     }
-    Ok(())
+    Ok(got)
 }
 
-/// A fetched and verified file, waiting in `tmp` beside `dest` (the real file, under the folder).
-pub(in crate::client) type Staged<'a> = (&'a Entry, PathBuf, PathBuf);
+/// A fetched and verified file, waiting in `tmp` beside `dest` (the real file, under the folder),
+/// and how it got there.
+pub(in crate::client) type Staged<'a> = (&'a Entry, PathBuf, PathBuf, Got);
 
 /// Fetches and verifies every entry of `snapshot` into a temporary file beside where it goes in
-/// `root`. Nothing real is touched; whatever was fetched before a failure stays for the next run.
+/// `root`, copying what `near` already holds under another name. Nothing real is touched;
+/// whatever was fetched before a failure stays for the next run.
 pub(in crate::client) fn stage_all<'a>(
     root: &Path,
     entries: &[&'a Entry],
     src: &dyn Source,
     snapshot: &str,
     progress: Option<&Progress>,
+    near: &mut InFolder,
 ) -> Result<Vec<Staged<'a>>, DownError> {
     announce(progress, entries.iter().copied());
     clear_stale_parts(root, &parts_for(root, entries.iter().copied()));
@@ -184,8 +225,8 @@ pub(in crate::client) fn stage_all<'a>(
             fs::create_dir_all(parent)
                 .map_err(|x| failed(&format!("cannot create {}", parent.display()), x))?;
         }
-        fetch_one(src, snapshot, e, &tmp, progress)?;
-        staged.push((e, dest, tmp));
+        let got = fetch_one(src, snapshot, e, &tmp, progress, Some(&mut *near))?;
+        staged.push((e, dest, tmp, got));
     }
     Ok(staged)
 }

@@ -1,7 +1,8 @@
 //! Changing the folder to match a version, safely and resumably.
 
+use super::super::localcopy::InFolder;
 use super::localfiles::{current_hash, prune_empty_parents, safe_join, sync_dir, write_path};
-use super::transfer::stage_all;
+use super::transfer::{stage_all, Got};
 use super::{failed, Applied, ApplyOptions, Changes, DownError, Entry, Source};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -176,16 +177,23 @@ pub fn apply(
         .copied()
         .collect();
 
-    // 1. Fetch and verify everything. Nothing real is touched yet.
+    // 1. Fetch and verify everything. Nothing real is touched yet. A file the folder already has
+    //    under another name (moved) is copied from there instead of downloaded.
     let progress = opts.progress.as_deref();
-    let temps = stage_all(root, &writes, src, target_snapshot, progress)?;
+    let leaving = writes
+        .iter()
+        .chain(&deletes)
+        .map(|e| e.path.as_str())
+        .filter(|p| local.contains_key(*p));
+    let mut near = InFolder::new(root, local, leaving);
+    let temps = stage_all(root, &writes, src, target_snapshot, progress, &mut near)?;
 
     before_commit().map_err(DownError::Failed)?;
 
     // 2. Commit, one file at a time, re-checking each file right before changing it.
     let mut done = Applied::default();
     let mut changes = Changes::new(opts);
-    for (e, dest, tmp) in &temps {
+    for (e, dest, tmp, got) in &temps {
         let cur = current_hash(dest)?;
         if cur.as_deref() == Some(e.hash.as_str()) {
             let _ = fs::remove_file(tmp); // already in place
@@ -210,6 +218,7 @@ pub fn apply(
             sync_dir(parent);
         }
         done.written += 1;
+        done.moved += usize::from(*got == Got::Local);
         done.bytes += e.size;
         changes.count()?;
     }

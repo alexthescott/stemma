@@ -313,7 +313,7 @@ impl ApplyReport {
             "unresolved": self.unresolved,
             "applied": self.applied.as_ref().map(|a| serde_json::json!({
                 "added": a.added, "replaced": a.replaced, "deleted": a.deleted,
-                "kept": a.kept, "bytes": a.bytes,
+                "kept": a.kept, "moved": a.moved, "bytes": a.bytes,
             })),
             "trash": self.trash.as_ref().map(|p| p.display().to_string()),
         })

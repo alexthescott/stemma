@@ -14,6 +14,14 @@ pub struct Fake {
     pub blobs: HashMap<String, Vec<u8>>,
     /// Serve wrong bytes for these hashes.
     pub corrupt: Vec<String>,
+    /// How many bytes it has been asked for, so a test can tell a download from a local copy.
+    pub served: std::sync::atomic::AtomicU64,
+}
+
+impl Fake {
+    pub fn served(&self) -> u64 {
+        self.served.load(std::sync::atomic::Ordering::Relaxed)
+    }
 }
 
 impl Source for Fake {
@@ -22,6 +30,8 @@ impl Source for Fake {
         if self.corrupt.contains(&e.hash) {
             data[0] ^= 0xff;
         }
+        self.served
+            .fetch_add(data.len() as u64, std::sync::atomic::Ordering::Relaxed);
         Ok(Box::new(Cursor::new(data)))
     }
 }
@@ -31,6 +41,7 @@ pub fn fake(files: &[&[u8]]) -> Fake {
     Fake {
         blobs: files.iter().map(|d| (hash(d), d.to_vec())).collect(),
         corrupt: vec![],
+        served: Default::default(),
     }
 }
 

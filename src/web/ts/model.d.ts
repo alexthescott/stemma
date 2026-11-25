@@ -300,7 +300,8 @@ export interface CompareFile { path: string; status: 'same' | 'node_only' | 'loc
 export interface FolderBrowse { path: string; parent?: string | null; home: string; dirs: string[] }
 export interface ApplyPlan { items: PlanItem[]; conflicts: PlanConflict[]; unresolved: string[] }
 export interface ApplyDone {
-  applied: { added: number; replaced: number; deleted: number; kept: number };
+  /** `moved`: of those added or replaced, files copied from elsewhere in the folder (moved or renamed), not downloaded. */
+  applied: { added: number; replaced: number; deleted: number; kept: number; moved: number; bytes: number };
   trash?: string | null;
 }
 export interface LocalNode { server: string; user: string; rank: number; reachable: boolean; in_use?: boolean }
