@@ -96,6 +96,8 @@ export async function planView(root: HTMLElement, dir: string, kind: string | nu
   const choices: Choices = {};
   const label = (f.theirs[0] && f.theirs[0].author) || 'theirs';
   const folderLink = `#/folders/folder?dir=${enc(dir)}`;
+  const hasPlan = (now: FolderDetail) => reapply ? !!now.stash : now.state === 'behind' || now.state === 'diverged';
+  const settled = (now: FolderDetail) => reapply ? !now.stash : now.state === 'synced' || now.state === 'pending';
 
   root.append(
     h('div', { class: 'muted' }, h('a', { href: '#/folders' }, 'sync'), ' / ', h('a', { href: folderLink }, basename(dir)), ' / plan'),
@@ -117,16 +119,20 @@ export async function planView(root: HTMLElement, dir: string, kind: string | nu
     clear(body);
     body.append(...busyWindows(dir, b, () => { recheck().catch((e) => { err.textContent = (e as Error).message; }); }));
   };
+  // Where the folder stands when there is no plan to show: it was applied already (the page
+  // reloaded, or opened again from history), or another sync brought the changes in.
+  const nothingLeft = (now: FolderDetail, title: string) => {
+    clear(body);
+    body.append(windowBox(title, [
+      h('p', { class: 'ls-noplan' }, `this folder is ${stateLabel(now.state)}. there is no plan left to apply here.`),
+      h('a', { class: 'button primary', href: folderLink }, 'open the folder')]));
+  };
   // After another sync of the folder ends: the fresh plan if there is still something to bring in,
   // otherwise where the folder stands now.
   async function recheck() {
     const now = await get<FolderDetail>(`/api/local/folder?dir=${enc(dir)}`);
-    const pending = reapply ? !!now.stash : now.state === 'behind' || now.state === 'diverged';
-    if (pending) { await draw(); return; }
-    clear(body);
-    body.append(windowBox('the other sync finished', [
-      h('p', null, `this folder is now ${stateLabel(now.state)}. there is no plan left to apply here.`),
-      h('a', { class: 'button primary', href: folderLink }, 'open the folder')]));
+    if (hasPlan(now)) { await draw(); return; }
+    nothingLeft(now, 'the other sync finished');
   }
   const applyNow = async () => {
     if (applying) return;
@@ -157,5 +163,9 @@ export async function planView(root: HTMLElement, dir: string, kind: string | nu
     body.append(...planWindows(r, choices, choose).filter(Boolean) as Node[],
       windowBox('apply', h('div', { class: 'ls-row' }, go, h('a', { class: 'button', href: folderLink }, 'cancel, change nothing'))));
   }
+  // Asking for a plan the node has nothing for is refused, so a folder already at the node's
+  // version is told so calmly instead. Any other state (offline, line gone...) asks, and the
+  // refusal says why.
+  if (settled(f)) { nothingLeft(f, 'nothing to bring in'); return; }
   await draw();
 }

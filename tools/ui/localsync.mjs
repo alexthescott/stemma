@@ -197,6 +197,13 @@ export async function localsync(ctx) {
     check(existsSync(join(frReal, 'wind.wav')) && readFileSync(join(frReal, 'idea.txt'), 'utf8') === 'only here\n', 'applying brings in the node\'s file and keeps mine');
     check(readdirSync(frReal).some((n) => /^rain \(.+\)\.flac$/.test(n)), 'keep both saves the node\'s version beside mine, named for its author');
 
+    // The plan page opened again once applied (reload, back button): calm, not an error.
+    await page.go('#/folders');
+    await page.go(`#/folders/plan?dir=${encodeURIComponent(frReal)}`);
+    await page.waitFor("document.querySelector('.ls-noplan') || /something went wrong/i.test(document.body.innerText)", 'the plan page after applying');
+    t = await page.text();
+    check(!/something went wrong/i.test(t) && /nothing to bring in/.test(t), 'the plan page after the changes are in says there is nothing to bring in, not an error');
+
     // The folder has changes of its own now: pushing them is offered as one safe move, shown as a
     // plan first. Cancelling the plan changes nothing.
     await page.go('#/folders');
