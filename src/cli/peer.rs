@@ -5,7 +5,7 @@ use crate::identity::SignFor;
 use crate::identity::{fingerprint, NodeKey};
 use crate::net::host::{check_transport, parse_server_url};
 use crate::net::http::Http;
-use crate::peer::pull::{preview_pull, HttpSource, RemoteProject, Source};
+use crate::peer::pull::{preview_pull, HttpSource, ProjectPull, RemoteProject, Source};
 use crate::peer::push::{plan_push, push_with_plan, HttpSink};
 use crate::peer::PeerRef;
 use crate::repo::{DataDir, Repo, INVITE_TTL_SECS};
@@ -438,64 +438,74 @@ fn pull_from(
             repo.note_peer_activity(p.id, pid, "fetch")?;
         }
         if json {
-            reports.push(serde_json::json!({
-                "project": r.name, "created": r.created, "snapshots": r.snapshots,
-                "chunks": r.chunks, "bytes": r.bytes,
-                "unsigned": r.unsigned, "unknown_signer": r.unknown_signer,
-                "access": {"set": r.access.set, "removed": r.access.removed, "waiting": r.access.waiting},
-                "lines": r.lines.iter().map(|(l, h)| json!({"line": l, "head": h.to_hex()})).collect::<Vec<_>>(),
-                "removals": r.removals.iter().map(|x| json!({
-                    "kind": x.kind.as_str(), "line": x.line, "lost": x.lost,
-                    "old_head": x.old_head.map(|h| h.to_hex()), "new_head": x.new_head.map(|h| h.to_hex()),
-                })).collect::<Vec<_>>(),
-            }));
-            continue;
-        }
-        println!(
-            "{}{}: {} new version(s), {} chunk(s), {}",
-            r.name,
-            if r.created { " (new here)" } else { "" },
-            r.snapshots,
-            r.chunks,
-            crate::human::bytes(r.bytes)
-        );
-        if r.unsigned > 0 || r.unknown_signer > 0 {
-            println!(
-                "  note: {} new version(s) are unsigned and {} are signed only by keys you have not paired with",
-                r.unsigned, r.unknown_signer
-            );
-        }
-        let m = r.meta;
-        if m.labels + m.notes_added + m.notes_deleted > 0 {
-            println!(
-                "  {} label(s) updated, {} note(s) added, {} note(s) deleted",
-                m.labels, m.notes_added, m.notes_deleted
-            );
-        }
-        if let Some(why) = &r.meta_skipped {
-            println!("  labels and notes were not synced this time: {why}");
-        }
-        let a = &r.access;
-        if a.set + a.removed + a.waiting > 0 {
-            println!(
-                "  access from {peer}: {} set, {} ended, {} waiting for a first sign-in",
-                a.set, a.removed, a.waiting
-            );
-        }
-        if let Some(why) = &r.access_skipped {
-            println!("  access was not brought in step this time: {why}");
-        }
-        for x in &r.removals {
-            println!("  {}", x.describe(peer));
-        }
-        for (line, head) in r.lines {
-            println!("  {line} -> {}", &head.to_hex()[..12]);
+            reports.push(pull_report_json(&r));
+        } else {
+            print_pull_report(&r, peer);
         }
     }
     if json {
         println!("{}", json!({ "projects": reports }));
     }
     Ok(())
+}
+
+/// One project's pull, as `peer pull --json` reports it.
+fn pull_report_json(r: &ProjectPull) -> serde_json::Value {
+    json!({
+        "project": r.name, "created": r.created, "snapshots": r.snapshots,
+        "chunks": r.chunks, "bytes": r.bytes,
+        "unsigned": r.unsigned, "unknown_signer": r.unknown_signer,
+        "access": {"set": r.access.set, "removed": r.access.removed, "waiting": r.access.waiting},
+        "lines": r.lines.iter().map(|(l, h)| json!({"line": l, "head": h.to_hex()})).collect::<Vec<_>>(),
+        "removals": r.removals.iter().map(|x| json!({
+            "kind": x.kind.as_str(), "line": x.line, "lost": x.lost,
+            "old_head": x.old_head.map(|h| h.to_hex()), "new_head": x.new_head.map(|h| h.to_hex()),
+        })).collect::<Vec<_>>(),
+    })
+}
+
+/// One project's pull, for a person reading the terminal.
+fn print_pull_report(r: &ProjectPull, peer: &str) {
+    println!(
+        "{}{}: {} new version(s), {} chunk(s), {}",
+        r.name,
+        if r.created { " (new here)" } else { "" },
+        r.snapshots,
+        r.chunks,
+        crate::human::bytes(r.bytes)
+    );
+    if r.unsigned > 0 || r.unknown_signer > 0 {
+        println!(
+            "  note: {} new version(s) are unsigned and {} are signed only by keys you have not paired with",
+            r.unsigned, r.unknown_signer
+        );
+    }
+    let m = r.meta;
+    if m.labels + m.notes_added + m.notes_deleted > 0 {
+        println!(
+            "  {} label(s) updated, {} note(s) added, {} note(s) deleted",
+            m.labels, m.notes_added, m.notes_deleted
+        );
+    }
+    if let Some(why) = &r.meta_skipped {
+        println!("  labels and notes were not synced this time: {why}");
+    }
+    let a = &r.access;
+    if a.set + a.removed + a.waiting > 0 {
+        println!(
+            "  access from {peer}: {} set, {} ended, {} waiting for a first sign-in",
+            a.set, a.removed, a.waiting
+        );
+    }
+    if let Some(why) = &r.access_skipped {
+        println!("  access was not brought in step this time: {why}");
+    }
+    for x in &r.removals {
+        println!("  {}", x.describe(peer));
+    }
+    for (line, head) in &r.lines {
+        println!("  {line} -> {}", &head.to_hex()[..12]);
+    }
 }
 
 /// What a fetch from this peer would bring, without downloading or changing anything.
