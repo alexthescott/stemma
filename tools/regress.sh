@@ -2,7 +2,8 @@
 # Regression battery. Everything runs against throwaway data in temp dirs on spare ports;
 # it never touches the live store or port 9000.
 #
-#   tools/regress.sh           quick: fmt, clippy, unit+integration tests, TypeScript, JS syntax
+#   tools/regress.sh           quick: fmt, clippy, unit+integration tests, TypeScript, JS syntax,
+#                              the log checker's doctests
 #   tools/regress.sh --full    quick + headless-browser UI check (tools/ui_check.mjs), the
 #                              exposure probe (tools/exposure_check.py, throwaway nodes only),
 #                              the dependency advisory scan (cargo audit) and the performance
@@ -58,6 +59,7 @@ stage "tests"          cargo test --all-targets
 stage "typescript"     ts_build
 stage "js syntax"      js_syntax
 stage "web unit"       node tools/web_unit.mjs
+stage "log checker"    env PYTHONDONTWRITEBYTECODE=1 python3 -m doctest tools/check_logs.py
 if [[ "$mode" == "--full" || "$mode" == "--slow" ]]; then
   stage "build (debug)" cargo build
   stage "ui e2e"        node tools/ui_check.mjs

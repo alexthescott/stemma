@@ -527,7 +527,8 @@ pub async fn remote(
     let reply = blocking(move || -> Result<Value, String> {
         let server = crate::net::host::parse_server_url(&url).map_err(|e| e.to_string())?;
         crate::net::host::check_transport(&server).map_err(|e| e.to_string())?;
-        let http = crate::net::http::Http::new(&server, None);
+        // The Nodes page waits on this: an offline node is reported in seconds, not after 15.
+        let http = crate::net::http::Http::quick(&server, None);
         let r = http
             .signed(
                 "GET",
@@ -554,7 +555,10 @@ pub async fn remote(
             "may_fetch": b["projects"],
             "may_push": b["push"],
         }),
-        Err(e) => json!({ "reachable": false, "error": e }),
+        Err(e) => {
+            log_warn!("nodes", "{} did not answer a check: {e}", p.name);
+            json!({ "reachable": false, "error": e })
+        }
     }))
 }
 

@@ -62,7 +62,27 @@ fn build_agent(per_read: Option<Duration>) -> ureq::Agent {
         .into()
 }
 
+/// How long a quick question someone is waiting on (does that node answer?) may take, all told.
+pub const CHECK_TIMEOUT: Duration = Duration::from_secs(6);
+
 impl Http {
+    /// For a small request a person is watching a page wait on: gives up after [`CHECK_TIMEOUT`],
+    /// where `new` waits 15 s just to connect and much longer for an answer (it moves files).
+    pub fn quick(server: &ServerUrl, token: Option<String>) -> Self {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(CHECK_TIMEOUT))
+            .user_agent(format!("stemma/{}", env!("CARGO_PKG_VERSION")))
+            .build()
+            .into();
+        Self {
+            stream: agent.clone(),
+            agent,
+            base: server.base.clone(),
+            token,
+        }
+    }
+
     pub fn new(server: &ServerUrl, token: Option<String>) -> Self {
         Self::with_stall_limit(server, token, Duration::from_secs(90))
     }

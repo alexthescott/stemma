@@ -30,7 +30,7 @@ python3 tools/check_logs.py --lines 3000      # look further back (default 400 l
 python3 tools/check_logs.py --json            # the same findings as JSON
 ```
 
-It exits 1 on an ERROR, a panic or a crash loop (5 starts within 10 minutes); WARNs alone exit 0. It is read-only. Mac service state comes from `launchctl list` (a `-` PID or non-zero status means crashed or not running) and the store check; Windows from `stemma service status`.
+It exits 1 on an ERROR, a panic or a crash loop (5 starts within 10 minutes); WARNs alone exit 0. It is read-only. Mac service state comes from `launchctl list` (a `-` PID means not running; a running service's last exit status, `-15` after a redeploy, is the previous copy's and not a crash) and the store check; Windows from `stemma service status`.
 
 Your part is the judgment, from its output:
 

@@ -128,7 +128,9 @@ async fn pictures_are_found_by_name_and_a_stranger_has_none() {
     // Asked for on every page; most people have none. Not a warning.
     let lines = crate::logging::captured();
     assert!(
-        !lines.iter().any(|l| l.contains("/avatar → 404")),
+        !lines
+            .iter()
+            .any(|l| l.contains("GET /api/people/{name}/avatar → 404")),
         "no picture is not logged: {lines:#?}"
     );
 }

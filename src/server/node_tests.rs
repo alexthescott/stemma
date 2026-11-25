@@ -425,6 +425,26 @@ async fn a_node_without_an_address_says_so_instead_of_failing() {
 }
 
 #[tokio::test]
+async fn a_node_that_never_answers_is_reported_unreachable_within_seconds() {
+    // Accepts the connection (the OS does) and never says a word: a node that hangs.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = silent.local_addr().unwrap();
+    let e = env_with(move |r| {
+        r.add_peer("bob", &"ef".repeat(32), Some(&format!("http://{addr}")))
+            .unwrap();
+    });
+    let (tok, _csrf) = e.admin().await;
+    let began = std::time::Instant::now();
+    let limit = crate::net::http::CHECK_TIMEOUT + std::time::Duration::from_secs(4);
+    let r = tokio::time::timeout(limit, get(&e.app, "/api/nodes/bob/remote", &tok)).await;
+    drop(silent); // ends the connection, so a check still waiting finishes too
+    let r = r.unwrap_or_else(|_| panic!("the check was still waiting after {limit:?}"));
+    assert_eq!(r.status, StatusCode::OK);
+    assert_eq!(r.json()["reachable"], false);
+    assert!(began.elapsed() < limit);
+}
+
+#[tokio::test]
 async fn a_nodes_address_can_be_changed_cleared_and_must_be_valid() {
     let e = env_with(|r| {
         r.add_peer("bob", &"ab".repeat(32), Some("http://100.64.0.2:8080"))

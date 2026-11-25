@@ -108,7 +108,8 @@ mod tests {
 
     #[test]
     fn an_expected_absence_is_quiet_but_a_failure_or_a_slow_answer_is_not() {
-        let l = |s: u16, took: Duration| level_for(StatusCode::from_u16(s).unwrap(), true, true, took);
+        let l =
+            |s: u16, took: Duration| level_for(StatusCode::from_u16(s).unwrap(), true, true, took);
         assert_eq!(l(404, QUICK), Level::Debug);
         assert_eq!(l(424, QUICK), Level::Debug);
         assert_eq!(l(500, QUICK), Level::Error);

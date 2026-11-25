@@ -28,6 +28,23 @@ LOOP_WINDOW_MIN = 10
 LOOP_STARTS = 5  # a redeploy or two in ten minutes is normal; launchd and the supervisor restart faster than this
 
 
+
+def launchd_running(row):
+    """A `launchctl list` row is PID, last exit status, label. A service with a PID is running;
+    its last exit status is that of the copy before it (-15 after every redeploy, which stops
+    it with SIGTERM), not a crash. A crash shows as no PID, or as a crash loop in its log.
+
+    >>> launchd_running("87804\t-15\tapp.stemma.serve")
+    True
+    >>> launchd_running("87804\t0\tapp.stemma.serve")
+    True
+    >>> launchd_running("-\t1\tapp.stemma.serve")
+    False
+    >>> launchd_running("-\t0\tapp.stemma.watch")
+    False
+    """
+    return row.split()[0] != "-"
+
 def default_log_dir():
     if sys.platform == "win32":
         return os.path.join(os.environ.get("LOCALAPPDATA", ""), "stemma", "logs")
@@ -78,8 +95,7 @@ def service_state():
             r = subprocess.run(["launchctl", "list"], capture_output=True, text=True, timeout=20)
             rows = [ln for ln in r.stdout.splitlines() if "app.stemma" in ln]
             out["launchctl"] = rows or ["no app.stemma services loaded"]
-            # columns: PID, last exit status, label. A '-' PID or non-zero status means not running or crashed.
-            out["not running"] = [ln for ln in rows if ln.split()[0] == "-" or ln.split()[1] not in ("0", "-")]
+            out["not running"] = [ln for ln in rows if not launchd_running(ln)]
         except (OSError, subprocess.SubprocessError) as e:
             out["launchctl"] = [f"could not run launchctl: {e}"]
         out["store present"] = os.path.isdir(STORE_MAC)
@@ -179,7 +195,9 @@ def main():
 def print_text(report, args):
     print(f"log dir: {report['log_dir']}")
     for k, v in report["state"].items():
-        if isinstance(v, list):
+        if isinstance(v, list) and not v:
+            print(f"{k}: none")
+        elif isinstance(v, list):
             print(f"{k}:")
             for row in v:
                 print(f"  {row}")
