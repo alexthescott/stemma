@@ -153,14 +153,61 @@ function dialogIntro({ creating, project, line, createFrom }: { creating: boolea
   return `To ${project}, line ${line}. Nothing changes until you save.`;
 }
 
+/** One upload on the node, opened on first use. Until it is committed, closing the dialog or
+ * starting over abandons it, so the node can let go of what was sent. */
+class UploadSession {
+  private id: string | null = null;
+  private committed = false;
+  private readonly line: string;
+  private readonly createFrom: string | null;
+  constructor(line: string, createFrom: string | null) {
+    this.line = line;
+    this.createFrom = createFrom;
+  }
+
+  get started() { return this.id !== null; }
+
+  /** The upload's id, opening it in `project` the first time. */
+  async open(project: string): Promise<string> {
+    if (!this.id) this.id = (await post<{ id: string }>(uploadUrls.create(project), { line: this.line, create_from: this.createFrom })).id;
+    return this.id;
+  }
+
+  summary(mode: string) { return get<UploadSummary>(uploadUrls.summary(this.id!, mode)); }
+
+  async commit(message: string, mode: string) {
+    await post(uploadUrls.commit(this.id!), { message, mode });
+    this.committed = true;
+  }
+
+  /** Tells the node to drop the upload (it may have already) and forgets it here. */
+  async abandon() {
+    if (this.id && !this.committed) { try { await del(uploadUrls.abort(this.id)); } catch { /* expired or already gone */ } }
+    this.id = null;
+  }
+}
+
+/** Merge into the current version (the default) or replace it. */
+function modeChoices(onChange: (value: string) => void) {
+  return [h('legend', null, 'How should this upload apply?'),
+    radio('mode', 'merge', 'Add or overwrite only these files', 'Everything else in the current version is kept.', true, onChange),
+    radio('mode', 'replace', 'Replace the whole version', 'The new version contains exactly what you uploaded; files you did not upload are left out of it (older versions keep them).', false, onChange)];
+}
+
+/** For a lone .zip: unpack it (the default) or store it as it is. */
+function zipChoices(onChange: (value: string) => void) {
+  return [h('legend', null, 'This is a .zip file'),
+    radio('zip', 'unpack', 'Unpack it', 'Use the files inside the zip.', true, onChange),
+    radio('zip', 'keep', 'Keep it as a file', 'Store the .zip itself in the project.', false, onChange)];
+}
+
 export function openUploadDialog({ project = null, line = 'main', createFrom = null, onDone, items = [], newProject = false, into = '' }: UploadOptions) {
   // With no project yet, the dialog creates one (named after the folder) when the upload starts.
   const creating = !project;
   let nameTouched = false;
-  let sessionId: string | null = null;
+  const session = new UploadSession(line, createFrom);
   let aborted = false;
   let busy = false;
-  let committed = false;
   let mode = 'merge'; // the non-destructive default: replacing removes files you didn't upload
   let zipChoice = 'unpack';
   let nameChoice = 'rename'; // what to do with names Windows can't have: keep every file, or leave them out
@@ -177,7 +224,8 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
   const modeBox = h('fieldset', { class: 'modes', hidden: true });
   const zipBox = h('fieldset', { class: 'modes', hidden: true });
   const namesBox = h('fieldset', { class: 'modes', hidden: true });
-  let phase = 'save'; // 'upload' = a lone .zip waiting for the go-ahead
+  // 'upload': waiting for the go-ahead (a lone .zip, a new project's name, or names to settle).
+  let phase: 'upload' | 'save' = 'save';
   const saveBtn = h('button', { type: 'button', class: 'button primary', disabled: true, onclick: () => (phase === 'upload' ? startUpload() : save()) }, 'save version');
   const cancelBtn: HTMLButtonElement = h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel');
 
@@ -185,12 +233,22 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
   const nameBox = h('label', { hidden: !creating }, 'Project name', nameInput);
   const zone = dropZone((picked) => add(picked));
 
-  modeBox.append(h('legend', null, 'How should this upload apply?'),
-    radio('mode', 'merge', 'Add or overwrite only these files', 'Everything else in the current version is kept.', true, (v) => { mode = v; refresh(); }),
-    radio('mode', 'replace', 'Replace the whole version', 'The new version contains exactly what you uploaded; files you did not upload are left out of it (older versions keep them).', false, (v) => { mode = v; refresh(); }));
-  zipBox.append(h('legend', null, 'This is a .zip file'),
-    radio('zip', 'unpack', 'Unpack it', 'Use the files inside the zip.', true, (v) => { zipChoice = v; }),
-    radio('zip', 'keep', 'Keep it as a file', 'Store the .zip itself in the project.', false, (v) => { zipChoice = v; }));
+  modeBox.append(...modeChoices((v) => { mode = v; refresh(); }));
+  zipBox.append(...zipChoices((v) => { zipChoice = v; }));
+
+  /** The button starts the upload once the person has looked. */
+  function askToUpload(enabled: boolean) {
+    phase = 'upload';
+    saveBtn.textContent = creating ? 'create project and upload' : 'upload';
+    saveBtn.disabled = !enabled;
+  }
+
+  /** The button saves the uploaded files as a version (enabled once the summary allows it). */
+  function askToSave() {
+    phase = 'save';
+    saveBtn.textContent = creating ? 'save first version' : 'save version';
+    saveBtn.disabled = true;
+  }
 
   function showNameChoice(plan: NamePlan) {
     clear(namesBox);
@@ -207,18 +265,16 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
 
   whenClosed(dialog, async () => {
     aborted = true;
-    if (sessionId && !committed) { try { await del(uploadUrls.abort(sessionId)); } catch { /* expired */ } }
+    await session.abandon();
   });
   document.body.append(dialog);
   dialog.showModal();
   if (items.length) add(items);
 
+  /** The upload to send into, creating the project first when this dialog starts one. */
   async function ensureSession(): Promise<string> {
-    if (sessionId) return sessionId;
-    if (!project) { project = await createProjectNamed(nameInput.value.trim()); nameInput.value = project; }
-    const r = await post<{ id: string }>(uploadUrls.create(project), { line, create_from: createFrom });
-    sessionId = r.id;
-    return sessionId!;
+    if (!session.started && !project) { project = await createProjectNamed(nameInput.value.trim()); nameInput.value = project; }
+    return session.open(project!);
   }
 
   function showError(err: unknown) {
@@ -234,9 +290,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
       zipBox.hidden = false;
       state.queue = newItems.map((i) => ({ ...i, zip: true }));
       note.textContent = `${newItems[0].file.name} · ${fmtBytes(newItems[0].file.size)}` + (into ? ` · a .zip is unpacked at the top level, not inside “${into}”` : '');
-      phase = 'upload';
-      saveBtn.textContent = creating ? 'create project and upload' : 'upload';
-      saveBtn.disabled = false;
+      askToUpload(true);
       return;
     }
     const { items: unplaced, root } = stripCommonRoot(newItems);
@@ -251,9 +305,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
     else namesBox.hidden = true;
     if (creating || state.namePlan.bad.length) {
       // Wait for the person: confirm the project name and/or choose what happens to bad names.
-      phase = 'upload';
-      saveBtn.textContent = creating ? 'create project and upload' : 'upload';
-      saveBtn.disabled = false;
+      askToUpload(true);
       if (creating) { nameInput.focus(); nameInput.select(); }
       return;
     }
@@ -264,9 +316,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
     if (busy) return;
     busy = true;
     zone.classList.add('disabled');
-    saveBtn.disabled = true;
-    phase = 'save';
-    saveBtn.textContent = creating ? 'save first version' : 'save version';
+    askToSave();
     zipBox.hidden = true;
     namesBox.hidden = true;
     applyNameChoice(state, nameChoice);
@@ -279,13 +329,11 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
       await transfer(id, state.queue);
     } catch (err) {
       showError(err);
-      nameInput.disabled = !!sessionId;
-      if (!sessionId) {
+      nameInput.disabled = session.started;
+      if (!session.started) {
         // Nothing was sent yet: let the person fix the problem and try again (or drop something else).
         zone.classList.remove('disabled');
-        saveBtn.textContent = creating ? 'create project and upload' : 'upload';
-        phase = 'upload';
-        saveBtn.disabled = !state.queue.length;
+        askToUpload(state.queue.length > 0);
       }
     } finally {
       busy = false;
@@ -343,12 +391,11 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
   }
 
   async function refresh() {
-    if (!sessionId || aborted) return;
+    if (!session.started || aborted) return;
     renderFailures();
     if (state.lost) { clear(summary); saveBtn.disabled = true; return; }
     try {
-      const s = await get<UploadSummary>(uploadUrls.summary(sessionId, mode));
-      renderSummary(s);
+      renderSummary(await session.summary(mode));
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) { markLost(); await refresh(); return; }
       showError(err);
@@ -368,8 +415,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
     error.textContent = '';
     let items = state.failures.map((f) => f.item);
     if (state.lost) {
-      if (sessionId) { try { await del(uploadUrls.abort(sessionId)); } catch { /* already gone */ } }
-      sessionId = null;
+      await session.abandon();
       items = state.queue;
     }
     state.failures = [];
@@ -392,13 +438,12 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
   }
 
   async function save() {
-    if (busy || !sessionId) return;
+    if (busy || !session.started) return;
     busy = true;
     saveBtn.disabled = true;
     error.textContent = '';
     try {
-      await post(uploadUrls.commit(sessionId), { message: message.value, mode });
-      committed = true;
+      await session.commit(message.value, mode);
       dialog.close();
       onDone?.(line, project!);
     } catch (err) {
