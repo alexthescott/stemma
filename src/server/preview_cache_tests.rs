@@ -37,7 +37,7 @@ async fn the_cache_is_listed_by_kind_and_cleared_without_touching_anything_else(
     );
     // Every kind is listed (so a switched-off one can be switched on), biggest first.
     let kinds = j["kinds"].as_array().unwrap();
-    assert_eq!(kinds.len(), crate::preview::KINDS.len());
+    assert_eq!(kinds.len(), crate::preview::Kind::ALL.len());
     assert_eq!(kinds[0]["kind"], "thumb256");
     assert_eq!(kinds[1]["kind"], "waveform");
     assert!(kinds

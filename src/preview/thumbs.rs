@@ -11,7 +11,8 @@ use std::path::Path;
 use std::time::Duration;
 
 /// Longest side of each thumbnail kind.
-pub const SIZES: [(&str, u32); 2] = [("thumb256", 256), ("thumb1024", 1024)];
+pub const SIZES: [(super::Kind, u32); 2] =
+    [(super::Kind::Thumb256, 256), (super::Kind::Thumb1024, 1024)];
 
 /// Most pixels we decode into memory (about 400 MB as RGBA). A tiny file can declare enormous
 /// dimensions, and four preview workers decode at once.

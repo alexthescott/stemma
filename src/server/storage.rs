@@ -10,6 +10,7 @@ use super::error::{ApiError, ApiResult};
 use super::session::Session;
 use super::AppState;
 use crate::locks::LockOrRecover;
+use crate::preview::Kind;
 use crate::repo::storage::{self, Capacity, StorageReport};
 use crate::repo::{DataDir, Role};
 use crate::server::error::blocking;
@@ -195,12 +196,12 @@ pub async fn previews(
     let files: usize = kinds.iter().map(|k| k.files).sum();
     let bytes: u64 = kinds.iter().map(|k| k.bytes).sum();
     // Every kind, so one that is off (or empty) can be switched back on; biggest first.
-    let mut rows: Vec<Value> = crate::preview::KINDS
-        .iter()
+    let mut rows: Vec<Value> = Kind::ALL
+        .into_iter()
         .map(|kind| {
-            let t = kinds.iter().find(|k| k.kind == *kind);
+            let t = kinds.iter().find(|k| k.kind == kind);
             json!({
-                "kind": kind,
+                "kind": kind.as_str(),
                 "files": t.map_or(0, |k| k.files),
                 "bytes": t.map_or(0, |k| k.bytes),
                 "enabled": state.previews().allows(kind),
@@ -236,11 +237,7 @@ pub async fn set_preview_settings(
     Json(body): Json<PreviewSettingsBody>,
 ) -> ApiResult<Json<Value>> {
     require_admin_browser(&sess)?;
-    if body
-        .kinds
-        .keys()
-        .any(|k| !crate::preview::KINDS.contains(&k.as_str()))
-    {
+    if body.kinds.keys().any(|k| Kind::parse(k).is_none()) {
         return Err(ApiError::bad_request("unknown kind of preview"));
     }
     let root = state.0.data_root.clone();
@@ -281,21 +278,18 @@ pub async fn clear_previews(
     Json(body): Json<ClearBody>,
 ) -> ApiResult<Json<Value>> {
     require_admin_browser(&sess)?;
-    if let Some(k) = &body.kind {
-        if !crate::preview::KINDS.contains(&k.as_str()) {
-            return Err(ApiError::bad_request("unknown kind of preview"));
-        }
-    }
+    let kind = body
+        .kind
+        .as_deref()
+        .map(|k| Kind::parse(k).ok_or_else(|| ApiError::bad_request("unknown kind of preview")))
+        .transpose()?;
     let dir = state.0.previews_dir.clone();
-    let kind = body.kind.clone();
     // Files first, without the writer lock; then the records.
-    let (files, bytes) =
-        blocking(move || crate::preview::prune::clear_files(&dir, kind.as_deref()))
-            .await?
-            .map_err(ApiError::internal)?;
-    let kind = body.kind;
+    let (files, bytes) = blocking(move || crate::preview::prune::clear_files(&dir, kind))
+        .await?
+        .map_err(ApiError::internal)?;
     state
-        .with_repo(move |r| r.previews_clear(kind.as_deref()))
+        .with_repo(move |r| r.previews_clear(kind.map(Kind::as_str)))
         .await?;
     state.previews().note_cleared();
     Ok(Json(json!({ "files": files, "bytes": bytes })))

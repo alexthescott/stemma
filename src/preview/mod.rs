@@ -28,14 +28,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, RwLock};
 
-pub const KINDS: [&str; 6] = [
-    "thumb256",
-    "thumb1024",
-    "waveform",
-    "audio",
-    "meta",
-    "cover",
-];
 /// Long side of the cover art served for media controls and lock screens.
 const COVER_SIZE: u32 = 512;
 const QUEUE_DEPTH: usize = 256;
@@ -45,21 +37,70 @@ const MAX_NATIVE_IMAGE_BYTES: u64 = 512 * 1024 * 1024;
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// A kind of preview. Its name is stored (the database, `config.toml`, the cache's file names)
+/// and sent in URLs, so a name, once used, never changes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Thumb256,
+    Thumb1024,
+    Waveform,
+    /// A copy of the audio in a format every browser plays.
+    Audio,
+    /// Duration, tags and the like, as JSON.
+    Meta,
+    /// Embedded album art.
+    Cover,
+}
+
+impl Kind {
+    /// Every kind, in the order the settings screen lists them.
+    pub const ALL: [Kind; 6] = [
+        Kind::Thumb256,
+        Kind::Thumb1024,
+        Kind::Waveform,
+        Kind::Audio,
+        Kind::Meta,
+        Kind::Cover,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Thumb256 => "thumb256",
+            Kind::Thumb1024 => "thumb1024",
+            Kind::Waveform => "waveform",
+            Kind::Audio => "audio",
+            Kind::Meta => "meta",
+            Kind::Cover => "cover",
+        }
+    }
+
+    /// The kind with this name, if there is one.
+    pub fn parse(name: &str) -> Option<Kind> {
+        Kind::ALL.into_iter().find(|k| k.as_str() == name)
+    }
+
+    /// Which job makes this kind.
+    pub fn class(self) -> Class {
+        match self {
+            Kind::Thumb256 | Kind::Thumb1024 => Class::Image,
+            Kind::Waveform | Kind::Audio | Kind::Meta => Class::Audio,
+            Kind::Cover => Class::Cover,
+        }
+    }
+}
+
+impl std::fmt::Display for Kind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Class {
     Image,
     Audio,
     /// Embedded album art. Its own class: most audio has none, and that must not redo the waveform.
     Cover,
-}
-
-pub fn class_of(kind: &str) -> Option<Class> {
-    match kind {
-        "thumb256" | "thumb1024" => Some(Class::Image),
-        "waveform" | "audio" | "meta" => Some(Class::Audio),
-        "cover" => Some(Class::Cover),
-        _ => None,
-    }
 }
 
 pub fn content_type_for(rel_path: &str) -> &'static str {
@@ -154,7 +195,7 @@ impl PreviewService {
     }
 
     /// May this kind be made now? (Whether the server *can* make it is [`Self::supports`].)
-    pub fn allows(&self, kind: &str) -> bool {
+    pub fn allows(&self, kind: Kind) -> bool {
         self.shared.allows(kind)
     }
 
@@ -178,18 +219,16 @@ impl PreviewService {
     }
 
     /// Can this kind be produced for a file with this extension on this server?
-    pub fn supports(&self, kind: &str, ext: &str) -> bool {
+    pub fn supports(&self, kind: Kind, ext: &str) -> bool {
         let ffmpeg = self.shared.tools.has_ffmpeg();
         match kind {
-            "thumb256" | "thumb1024" => {
+            Kind::Thumb256 | Kind::Thumb1024 => {
                 thumbs::decodable_natively(ext)
                     || (ffmpeg && matches!(ext, "tif" | "tiff" | "heic" | "heif" | "avif"))
             }
-            "waveform" => ffmpeg && audio::is_audio_ext(ext),
-            "audio" => ffmpeg && audio::is_audio_ext(ext) && !audio::browser_friendly(ext),
-            "cover" => ffmpeg && audio::is_audio_ext(ext),
-            "meta" => self.shared.tools.ffprobe.is_some() && audio::is_audio_ext(ext),
-            _ => false,
+            Kind::Waveform | Kind::Cover => ffmpeg && audio::is_audio_ext(ext),
+            Kind::Audio => ffmpeg && audio::is_audio_ext(ext) && !audio::browser_friendly(ext),
+            Kind::Meta => self.shared.tools.ffprobe.is_some() && audio::is_audio_ext(ext),
         }
     }
 
@@ -209,7 +248,7 @@ impl PreviewService {
         // Nothing of this class is switched on: there is nothing to make, so nothing to wait for.
         if !kinds_for(job.class, &job.ext)
             .iter()
-            .any(|k| self.shared.allows(k))
+            .any(|k| self.shared.allows(*k))
         {
             return true;
         }
@@ -260,41 +299,41 @@ impl Shared {
         self.policy.read_or_recover().enabled
     }
 
-    fn allows(&self, kind: &str) -> bool {
+    fn allows(&self, kind: Kind) -> bool {
         let p = self.policy.read_or_recover();
-        p.enabled && !p.off.contains(kind)
+        p.enabled && !p.off.contains(kind.as_str())
     }
 }
 
 /// Which kind of preview this server can make for a file extension, if any.
 pub fn class_of_ext(svc: &PreviewService, ext: &str) -> Option<Class> {
-    if svc.supports("thumb256", ext) {
+    if svc.supports(Kind::Thumb256, ext) {
         Some(Class::Image)
-    } else if svc.supports("waveform", ext) {
+    } else if svc.supports(Kind::Waveform, ext) {
         Some(Class::Audio)
     } else {
         None
     }
 }
 
-fn kinds_for(class: Class, ext: &str) -> Vec<&'static str> {
+fn kinds_for(class: Class, ext: &str) -> Vec<Kind> {
     match class {
-        Class::Image => vec!["thumb256", "thumb1024"],
-        Class::Audio if audio::browser_friendly(ext) => vec!["waveform", "meta"],
-        Class::Audio => vec!["waveform", "audio", "meta"],
-        Class::Cover => vec!["cover"],
+        Class::Image => vec![Kind::Thumb256, Kind::Thumb1024],
+        Class::Audio if audio::browser_friendly(ext) => vec![Kind::Waveform, Kind::Meta],
+        Class::Audio => vec![Kind::Waveform, Kind::Audio, Kind::Meta],
+        Class::Cover => vec![Kind::Cover],
     }
 }
 
-fn record(shared: &Shared, content: &Hash, kind: &str, result: Result<String, Failure>) {
+fn record(shared: &Shared, content: &Hash, kind: Kind, result: Result<String, Failure>) {
     // Most audio has no embedded art; that is an answer, not something to log.
-    if let (Err(msg), true) = (&result, kind != "cover") {
+    if let (Err(msg), true) = (&result, kind != Kind::Cover) {
         log_warn!("preview", "{kind} for {content} failed: {msg}");
     }
     let mut repo = shared.repo.lock_or_recover();
     let outcome = match &result {
-        Ok(rel) => repo.preview_set(content, kind, "ok", Some(rel)),
-        Err(_) => repo.preview_set(content, kind, "failed", None),
+        Ok(rel) => repo.preview_set(content, kind.as_str(), "ok", Some(rel)),
+        Err(_) => repo.preview_set(content, kind.as_str(), "failed", None),
     };
     if let Err(e) = outcome {
         log_warn!("preview", "could not record preview status: {e}");
@@ -310,7 +349,7 @@ fn safe_ext(ext: &str) -> &str {
     }
 }
 
-fn final_path(shared: &Shared, content: &Hash, kind: &str, ext: &str) -> (String, PathBuf) {
+fn final_path(shared: &Shared, content: &Hash, kind: Kind, ext: &str) -> (String, PathBuf) {
     let hex = content.to_hex();
     let rel = format!("{}/{hex}.{kind}.{ext}", &hex[..2]);
     let full = shared.dir.join(&rel);
@@ -321,7 +360,7 @@ fn final_path(shared: &Shared, content: &Hash, kind: &str, ext: &str) -> (String
 fn publish(
     shared: &Shared,
     content: &Hash,
-    kind: &str,
+    kind: Kind,
     produced: &Path,
     ext: &str,
 ) -> Result<String, Failure> {
@@ -359,7 +398,7 @@ fn process(shared: &Shared, job: &Job) {
 
 /// The embedded cover art of an audio file, as an image.
 fn build_cover(shared: &Shared, job: &Job, input: &Path, stem: &str) {
-    if !shared.allows("cover") {
+    if !shared.allows(Kind::Cover) {
         return;
     }
     let result = match shared.tools.ffmpeg.as_deref() {
@@ -368,13 +407,13 @@ fn build_cover(shared: &Shared, job: &Job, input: &Path, stem: &str) {
             let stem = shared.tmp.join(format!("{stem}-cover"));
             thumbs::thumbnail_ffmpeg(bin, input, &stem, COVER_SIZE).and_then(|ext| {
                 let produced = stem.with_extension(ext);
-                publish(shared, &job.content, "cover", &produced, ext).inspect_err(|_| {
+                publish(shared, &job.content, Kind::Cover, &produced, ext).inspect_err(|_| {
                     let _ = fs::remove_file(&produced);
                 })
             })
         }
     };
-    record(shared, &job.content, "cover", result);
+    record(shared, &job.content, Kind::Cover, result);
 }
 
 /// Every thumbnail size that is switched on.
@@ -402,16 +441,17 @@ fn build_audio(shared: &Shared, job: &Job, input: &Path, stem: &str) {
         .tools
         .ffprobe
         .as_deref()
-        .filter(|_| shared.allows("meta"))
+        .filter(|_| shared.allows(Kind::Meta))
     {
-        let meta = audio::probe_json(probe, input)
-            .and_then(|json| publish_json(shared, job, "meta", &format!("{stem}-meta.json"), json));
-        record(shared, &job.content, "meta", meta);
+        let meta = audio::probe_json(probe, input).and_then(|json| {
+            publish_json(shared, job, Kind::Meta, &format!("{stem}-meta.json"), json)
+        });
+        record(shared, &job.content, Kind::Meta, meta);
     }
     let Some(bin) = shared.tools.ffmpeg.as_deref() else {
         for kind in kinds_for(job.class, &job.ext)
             .into_iter()
-            .filter(|k| shared.allows(k))
+            .filter(|k| shared.allows(*k))
         {
             record(
                 shared,
@@ -422,20 +462,26 @@ fn build_audio(shared: &Shared, job: &Job, input: &Path, stem: &str) {
         }
         return;
     };
-    if shared.allows("waveform") {
+    if shared.allows(Kind::Waveform) {
         let wave = audio::waveform_json(bin, input).and_then(|json| {
-            publish_json(shared, job, "waveform", &format!("{stem}-wave.json"), json)
+            publish_json(
+                shared,
+                job,
+                Kind::Waveform,
+                &format!("{stem}-wave.json"),
+                json,
+            )
         });
-        record(shared, &job.content, "waveform", wave);
+        record(shared, &job.content, Kind::Waveform, wave);
     }
-    if !audio::browser_friendly(&job.ext) && shared.allows("audio") {
+    if !audio::browser_friendly(&job.ext) && shared.allows(Kind::Audio) {
         let produced = shared.tmp.join(format!("{stem}-proxy.m4a"));
         let proxy = audio::make_proxy(bin, input, &produced)
-            .and_then(|()| publish(shared, &job.content, "audio", &produced, "m4a"));
+            .and_then(|()| publish(shared, &job.content, Kind::Audio, &produced, "m4a"));
         if proxy.is_err() {
             let _ = fs::remove_file(&produced);
         }
-        record(shared, &job.content, "audio", proxy);
+        record(shared, &job.content, Kind::Audio, proxy);
     }
 }
 
@@ -443,7 +489,7 @@ fn build_audio(shared: &Shared, job: &Job, input: &Path, stem: &str) {
 fn publish_json(
     shared: &Shared,
     job: &Job,
-    kind: &str,
+    kind: Kind,
     tmp_name: &str,
     json: String,
 ) -> Result<String, Failure> {
@@ -476,4 +522,39 @@ fn make_thumb(
         thumbs::thumbnail_ffmpeg(bin, input, stem, size)?
     };
     Ok((stem.with_extension(ext), ext))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Class, Kind};
+
+    /// These names are in databases, config files and cache file names already: they must not change.
+    #[test]
+    fn kind_names_are_pinned_and_round_trip() {
+        let names: Vec<&str> = Kind::ALL.iter().map(|k| k.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "thumb256",
+                "thumb1024",
+                "waveform",
+                "audio",
+                "meta",
+                "cover"
+            ]
+        );
+        for kind in Kind::ALL {
+            assert_eq!(Kind::parse(kind.as_str()), Some(kind));
+            assert_eq!(kind.to_string(), kind.as_str());
+        }
+        assert_eq!(Kind::parse("thumb512"), None);
+        assert_eq!(Kind::parse("Waveform"), None);
+    }
+
+    #[test]
+    fn each_kind_belongs_to_the_job_that_makes_it() {
+        assert_eq!(Kind::Thumb1024.class(), Class::Image);
+        assert_eq!(Kind::Meta.class(), Class::Audio);
+        assert_eq!(Kind::Cover.class(), Class::Cover);
+    }
 }

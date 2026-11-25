@@ -378,11 +378,11 @@ pub async fn preview(
     headers: HeaderMap,
 ) -> ApiResult<Response> {
     use axum::http::StatusCode;
-    let class = crate::preview::class_of(&q.kind)
+    let kind = crate::preview::Kind::parse(&q.kind)
         .ok_or_else(|| ApiError::bad_request("unknown preview kind"))?;
     let entry = requested_entry(&state, &sess, project, q.reference.clone(), &q.path).await?;
     let ext = files::extension(&q.path);
-    if !state.previews().supports(&q.kind, &ext) {
+    if !state.previews().supports(kind, &ext) {
         return Ok(status_reply(StatusCode::NOT_FOUND, "unsupported"));
     }
 
@@ -394,7 +394,7 @@ pub async fn preview(
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v.eq_ignore_ascii_case("cross-site"));
     let retry = q.retry.is_some() && !cross_site;
-    let (content, kind) = (entry.file_hash, q.kind.clone());
+    let content = entry.file_hash;
     // Same trick as `file`: the validator is `<content hash>-<kind>`, so a client
     // that already holds this preview needs no DB lookup to be told it is current.
     // (A forced retry must still reach the lookup below.)
@@ -403,15 +403,11 @@ pub async fn preview(
         return Ok(files::not_modified(&preview_etag));
     }
     let mut recorded = state
-        .with_read({
-            let kind = kind.clone();
-            move |r| r.preview_get(&content, &kind)
-        })
+        .with_read(move |r| r.preview_get(&content, kind.as_str()))
         .await?;
     if recorded.as_ref().is_some_and(|(s, _)| s == "failed") && retry {
-        let kind = kind.clone();
         state
-            .with_repo(move |r| r.preview_clear(&content, &kind))
+            .with_repo(move |r| r.preview_clear(&content, kind.as_str()))
             .await?;
         recorded = None;
     }
@@ -454,14 +450,14 @@ pub async fn preview(
     }
 
     // Switched off in settings: what is cached is still served (above), nothing new is made.
-    if !state.previews().allows(&kind) {
+    if !state.previews().allows(kind) {
         return Ok(status_reply(StatusCode::NOT_FOUND, "disabled"));
     }
     // Make sure the data is local before queueing (a missing chunk answers 503 here).
     files::chunk_source(&state, &entry.chunks, entry.size).await?;
     state.previews().enqueue(crate::preview::Job {
         content,
-        class,
+        class: kind.class(),
         ext,
         chunks: entry.chunks.clone(),
     });

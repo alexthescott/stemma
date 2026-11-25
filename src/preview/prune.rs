@@ -2,6 +2,7 @@
 //! fits a size budget. Safe because previews are regenerable; the matching
 //! `previews` rows are cleared so they get rebuilt on next view.
 
+use super::Kind;
 use crate::model::Hash;
 use crate::repo::Repo;
 use std::fs;
@@ -13,7 +14,7 @@ use std::time::SystemTime;
 pub struct Entry {
     pub path: PathBuf,
     pub content: Hash,
-    pub kind: String,
+    pub kind: Kind,
     pub size: u64,
     pub modified: SystemTime,
 }
@@ -32,14 +33,12 @@ impl PrunePlan {
 }
 
 /// `<hex>.<kind>.<ext>` -> (content hash, kind). Anything else is not ours: leave it alone.
-fn parse_name(name: &str) -> Option<(Hash, String)> {
+fn parse_name(name: &str) -> Option<(Hash, Kind)> {
     let mut parts = name.splitn(3, '.');
     let content = Hash::from_str(parts.next()?).ok()?;
-    let kind = parts.next()?;
+    let kind = Kind::parse(parts.next()?)?;
     parts.next()?;
-    super::KINDS
-        .contains(&kind)
-        .then(|| (content, kind.to_owned()))
+    Some((content, kind))
 }
 
 fn scan(dir: &Path) -> Vec<Entry> {
@@ -79,24 +78,20 @@ fn scan(dir: &Path) -> Vec<Entry> {
 /// What the cache holds for one kind of preview.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KindTotal {
-    pub kind: String,
+    pub kind: Kind,
     pub files: usize,
     pub bytes: u64,
 }
 
-/// File counts and sizes per kind, in the order of [`super::KINDS`]; kinds with nothing are left out.
+/// File counts and sizes per kind, in the order of [`Kind::ALL`]; kinds with nothing are left out.
 pub fn summarize(dir: &Path) -> Vec<KindTotal> {
     let entries = scan(dir);
-    super::KINDS
-        .iter()
+    Kind::ALL
+        .into_iter()
         .filter_map(|kind| {
-            let mine = entries.iter().filter(|e| e.kind == *kind);
+            let mine = entries.iter().filter(|e| e.kind == kind);
             let (files, bytes) = mine.fold((0, 0), |(n, b), e| (n + 1, b + e.size));
-            (files > 0).then(|| KindTotal {
-                kind: (*kind).to_owned(),
-                files,
-                bytes,
-            })
+            (files > 0).then_some(KindTotal { kind, files, bytes })
         })
         .collect()
 }
@@ -104,7 +99,7 @@ pub fn summarize(dir: &Path) -> Vec<KindTotal> {
 /// Deletes the derived files (all of them, or one kind) without touching the database, so the
 /// writer lock is not held while thousands of files go. Returns (files removed, bytes freed).
 /// Only files named like previews are touched.
-pub fn clear_files(dir: &Path, kind: Option<&str>) -> std::io::Result<(usize, u64)> {
+pub fn clear_files(dir: &Path, kind: Option<Kind>) -> std::io::Result<(usize, u64)> {
     let (mut files, mut bytes) = (0, 0);
     for e in scan(dir)
         .into_iter()
@@ -153,7 +148,7 @@ pub fn execute(repo: &mut Repo, plan: &PrunePlan) -> Result<usize, Box<dyn std::
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => return Err(err.into()),
         }
-        repo.preview_clear(&e.content, &e.kind)?;
+        repo.preview_clear(&e.content, e.kind.as_str())?;
     }
     Ok(removed)
 }
@@ -178,8 +173,8 @@ pub fn remove_contents(
         }
     }
     for c in contents {
-        for kind in super::KINDS {
-            repo.preview_clear(c, kind)?;
+        for kind in Kind::ALL {
+            repo.preview_clear(c, kind.as_str())?;
         }
     }
     Ok(removed)
@@ -229,7 +224,10 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![("thumb256", 2, 150), ("waveform", 1, 10)]
         );
-        assert_eq!(clear_files(tmp.path(), Some("waveform")).unwrap(), (1, 10));
+        assert_eq!(
+            clear_files(tmp.path(), Some(Kind::Waveform)).unwrap(),
+            (1, 10)
+        );
         assert!(!wave.exists() && thumb.exists());
         assert_eq!(clear_files(tmp.path(), None).unwrap(), (2, 150));
         assert!(tmp.path().join("stray.bin").exists());

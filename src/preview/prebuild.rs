@@ -82,8 +82,8 @@ pub fn discover(
                 let repo = lock();
                 kinds_for(class, &ext)
                     .iter()
-                    .filter(|k| svc.allows(k))
-                    .any(|k| matches!(repo.preview_get(&entry.file_hash, k), Ok(None)))
+                    .filter(|k| svc.allows(**k))
+                    .any(|k| matches!(repo.preview_get(&entry.file_hash, k.as_str()), Ok(None)))
             };
             if missing {
                 jobs.push(Job {
