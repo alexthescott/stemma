@@ -3,9 +3,11 @@
 
 mod chunk;
 mod loose;
+mod measure;
 
 pub use chunk::{ingest_reader, ingest_reader_unsynced, write_file, MAX_CHUNK};
 pub use loose::LooseFileStore;
+pub use measure::Measure;
 
 use crate::model::Hash;
 use std::fmt;

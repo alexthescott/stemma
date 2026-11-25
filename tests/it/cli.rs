@@ -526,3 +526,77 @@ fn merge_fast_forwards_and_take_settles_every_conflict() {
     );
     assert_eq!(fs::read_to_string(to.join("a.txt")).unwrap(), "main3");
 }
+
+#[test]
+fn snapshot_within_limit_refuses_before_storing_anything() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("store");
+    let src = tmp.path().join("session");
+    fs::create_dir_all(&src).unwrap();
+    // Bytes that do not repeat, so chunking cannot deduplicate them.
+    let noise = |seed: u64, n: usize| -> Vec<u8> {
+        let mut x = seed;
+        (0..n)
+            .map(|_| {
+                x = x
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                (x >> 56) as u8
+            })
+            .collect()
+    };
+    fs::write(src.join("take1.wav"), noise(1, 600_000)).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_stemma"))
+        .arg("--data-dir")
+        .arg(&data)
+        .args(["init", "--password-stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"longenoughpw\n")
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    ok(&data, &["project", "create", "p"]);
+    ok(&data, &["storage", "--limit", "1MB"]);
+    let dir = src.to_str().unwrap();
+    let snap = |msg: &str, flag: bool| {
+        let mut args = vec!["snapshot", "p", "--dir", dir, "-m", msg];
+        if flag {
+            args.push("--within-limit");
+        }
+        stemma(&data, &args)
+    };
+    assert!(snap("one", true).status.success(), "600 kB fits under 1 MB");
+
+    // Another 600 kB would pass the limit: refused, and the store is exactly as it was.
+    fs::write(src.join("take2.wav"), noise(2, 600_000)).unwrap();
+    let before = walk(&data.join("objects"));
+    let out = snap("two", true);
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("nothing stored") && err.contains("Not enough room"),
+        "{err}"
+    );
+    assert_eq!(walk(&data.join("objects")), before, "nothing was written");
+    let log = ok(&data, &["log", "p"]);
+    assert!(
+        log.contains("one") && !log.contains("two"),
+        "no new version: {log}"
+    );
+
+    // Only new bytes count: the same folder as the last version adds nothing.
+    fs::remove_file(src.join("take2.wav")).unwrap();
+    assert!(snap("same", true).status.success());
+
+    // Without the flag the owner's snapshot is kept, with a warning.
+    fs::write(src.join("take2.wav"), noise(2, 600_000)).unwrap();
+    let out = snap("two anyway", false);
+    assert!(out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("warning: the store now holds"));
+}

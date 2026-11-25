@@ -287,7 +287,16 @@ fn snapshot_command(root: &Path, args: SnapshotArgs) -> CliResult {
     let (dd, mut repo) = open_repo(root)?;
     let pid = repo.project_id(&args.project)?;
     let rules = repo.ignore_rules(pid)?;
-    let mut out = ingest_dir(repo.blobs(), &args.dir, &rules, &[dd.root().to_owned()])?;
+    let exclude = [dd.root().to_owned()];
+    if args.within_limit {
+        // A dry run first: hash the folder without writing, so a refusal leaves the store as it was.
+        let measure = crate::store::Measure::new(repo.blobs());
+        ingest_dir(&measure, &args.dir, &rules, &exclude)?;
+        crate::repo::storage::capacity_now(repo.blobs(), dd.config.storage_limit_bytes, dd.root())?
+            .check(measure.new_bytes())
+            .map_err(|why| format!("snapshot refused, nothing stored. {why}"))?;
+    }
+    let mut out = ingest_dir(repo.blobs(), &args.dir, &rules, &exclude)?;
     for w in &out.warnings {
         eprintln!("warning: {w}");
     }
@@ -300,7 +309,8 @@ fn snapshot_command(root: &Path, args: SnapshotArgs) -> CliResult {
     let author = author_or_user(args.author);
     let id = repo.commit(pid, &args.line, &out.manifest, &author, &args.message)?;
     println!("{}  {} files, {} bytes", id, out.files, out.bytes);
-    // A local snapshot is the owner's own act and is never refused, but say so if it went over.
+    // A local snapshot is the owner's own act and is only refused when asked (`--within-limit`),
+    // but say so if it went over.
     if let Some(limit) = dd.config.storage_limit_bytes {
         if let Ok(used) = crate::repo::storage::used_bytes(repo.blobs()) {
             if used > limit {

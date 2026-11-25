@@ -474,7 +474,8 @@ A new store gets a **500 GB limit** (change it on the storage tab of settings, o
 an upload, a fetch or a push that would pass it is refused **before anything is written**, with the numbers in the
 message. Nothing already stored is ever removed because of it. Stemma also keeps 1 GiB of the drive free
 no matter what, so the database and previews are never starved. A local `stemma snapshot` is your own act and is not
-refused; it prints a warning if the store ends up over its limit.
+refused; it prints a warning if the store ends up over its limit. Add `--within-limit` to have it refuse instead,
+before writing anything (it reads the folder twice to count only what is new).
 
 ![Over the storage limit](docs/screenshots/storage-over-limit.png)
 

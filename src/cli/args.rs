@@ -359,6 +359,11 @@ pub(super) struct SnapshotArgs {
     /// Defaults to $USER.
     #[arg(long)]
     pub(super) author: Option<String>,
+    /// Refuse, and store nothing, if the new files would take the store past its storage limit
+    /// or the drive below its free-space floor. Reads the folder twice. Without it a snapshot
+    /// past the limit is kept with a warning.
+    #[arg(long)]
+    pub(super) within_limit: bool,
 }
 
 #[derive(Args)]
