@@ -131,6 +131,8 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> ClientResult<Re
     };
     let id = link_id(&link.dir);
     let _lock = lock_link(cfg, &id, "a sync")?;
+    // Interrupted writes of the hash cache (or any config file) leave temp files behind.
+    creds::sweep_stale_tmp(cfg, creds::STALE_TMP_AGE);
     let progress = opts.progress.clone().unwrap_or_default();
     let _mirror = super::progress::mirror(
         super::progress::mirror_path(cfg, &id),

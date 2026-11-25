@@ -244,6 +244,54 @@ pub fn write_private(dir: &Path, name: &str, text: &str) -> ClientResult<()> {
     written
 }
 
+/// How old a temp file of [`write_private`] must be before [`sweep_stale_tmp`] removes it. A
+/// write takes milliseconds, so one this old was left by a process that died mid-write.
+pub const STALE_TMP_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// Whether `name` is a temp file [`write_private`] makes: `<name>.<pid>-<n>.tmp`.
+fn is_write_private_tmp(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".tmp") else {
+        return false;
+    };
+    let Some((base, tag)) = stem.rsplit_once('.') else {
+        return false;
+    };
+    let Some((pid, n)) = tag.split_once('-') else {
+        return false;
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    !base.is_empty() && digits(pid) && digits(n)
+}
+
+/// Removes temp files [`write_private`] left in `dir` (an interrupted write) that are older than
+/// `older_than`. Only touches plain files named like its temp files; anything it cannot read or
+/// remove is left alone. Returns how many it removed.
+pub fn sweep_stale_tmp(dir: &Path, older_than: std::time::Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let now = std::time::SystemTime::now();
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.to_str().is_some_and(is_write_private_tmp) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        let age = meta
+            .modified()
+            .ok()
+            .and_then(|m| now.duration_since(m).ok());
+        if meta.is_file()
+            && age.is_some_and(|a| a >= older_than)
+            && std::fs::remove_file(entry.path()).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 #[cfg(unix)]
 pub(crate) fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -335,6 +383,50 @@ mod tests {
         assert!(std::fs::read_to_string(dir.path().join("x.toml"))
             .unwrap()
             .contains('-'));
+    }
+
+    #[test]
+    fn sweep_removes_only_old_interrupted_temp_files() {
+        use std::time::{Duration, SystemTime};
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let file = |name: &str, age_hours: u64| {
+            let path = d.join(name);
+            std::fs::write(&path, "x").unwrap();
+            let when = SystemTime::now() - Duration::from_secs(age_hours * 3600);
+            std::fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(when)
+                .unwrap();
+        };
+        file("cache-abc.json.4242-7.tmp", 48); // interrupted, old: goes
+        file("links.toml.1-0.tmp", 25); // any write_private file, old: goes
+        file("cache-def.json.4242-8.tmp", 1); // may still be being written: stays
+        file("cache-abc.json", 48); // the real file: stays
+        file("notes.tmp", 48); // not ours: stays
+        file("cache.json.12-x.tmp", 48); // not ours: stays
+        std::fs::create_dir(d.join("dir.toml.1-2.tmp")).unwrap(); // a directory: stays
+
+        assert_eq!(sweep_stale_tmp(d, STALE_TMP_AGE), 2);
+        let mut left: Vec<_> = std::fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                "cache-abc.json",
+                "cache-def.json.4242-8.tmp",
+                "cache.json.12-x.tmp",
+                "dir.toml.1-2.tmp",
+                "notes.tmp"
+            ]
+        );
+        // A missing folder is nothing to sweep.
+        assert_eq!(sweep_stale_tmp(&d.join("gone"), STALE_TMP_AGE), 0);
     }
 
     #[cfg(unix)]

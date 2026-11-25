@@ -70,6 +70,8 @@ pub fn pull_with(
     };
     let id = link_id(&link.dir);
     let _lock = lock_link(cfg, &id, "a pull")?;
+    // Interrupted writes of the hash cache (or any config file) leave temp files behind.
+    creds::sweep_stale_tmp(cfg, creds::STALE_TMP_AGE);
     // Whatever the transfer counts is also written for the tray and `status`, while it runs.
     let progress = progress.unwrap_or_default();
     let _mirror = super::super::progress::mirror(
