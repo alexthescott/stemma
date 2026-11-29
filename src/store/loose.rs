@@ -4,7 +4,7 @@ use super::{BlobStore, ObjectStat, Put, StoreError};
 use crate::locks::LockOrRecover;
 use crate::model::Hash;
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -74,9 +74,19 @@ impl LooseFileStore {
         self.objects.join(&hex[..2]).join(&hex[2..])
     }
 
-    fn tmp_path(&self) -> PathBuf {
-        let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        self.tmp.join(format!("{}-{n}.tmp", std::process::id()))
+    /// A new temp file of our own. A name already taken is left by an earlier process that had
+    /// the same pid and crashed (counting restarts at 0 in every process): skip it, never open it.
+    fn new_tmp(&self) -> io::Result<(PathBuf, File)> {
+        let mut tries = 0;
+        loop {
+            let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = self.tmp.join(format!("{}-{n}.tmp", std::process::id()));
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(f) => return Ok((path, f)),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists && tries < 10_000 => tries += 1,
+                Err(e) => return Err(e),
+            }
+        }
     }
 
     /// Flushes and publishes every waiting object: fsync the files (in parallel), rename each
@@ -209,17 +219,10 @@ impl BlobStore for LooseFileStore {
             }
         }
 
-        let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let tmp_path = self.tmp.join(format!("{}-{n}.tmp", std::process::id()));
-        let write = || -> io::Result<()> {
-            let mut f = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&tmp_path)?;
-            f.write_all(bytes)?;
-            f.sync_all()
-        };
-        if let Err(e) = write() {
+        let (tmp_path, mut f) = self.new_tmp()?;
+        let written = f.write_all(bytes).and_then(|()| f.sync_all());
+        drop(f); // closed before the rename: Windows refuses to rename an open file
+        if let Err(e) = written {
             let _ = fs::remove_file(&tmp_path);
             return Err(e.into());
         }
@@ -255,15 +258,10 @@ impl BlobStore for LooseFileStore {
                 return Ok(Put { id, created: false });
             }
         }
-        let tmp_path = self.tmp_path();
-        let write = || -> io::Result<()> {
-            let mut f = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&tmp_path)?;
-            f.write_all(bytes)
-        };
-        if let Err(e) = write() {
+        let (tmp_path, mut f) = self.new_tmp()?;
+        let written = f.write_all(bytes);
+        drop(f);
+        if let Err(e) = written {
             let _ = fs::remove_file(&tmp_path);
             return Err(e.into());
         }
@@ -369,6 +367,29 @@ mod tests {
         assert!(
             age < Duration::from_secs(60),
             "grace periods now protect it, got {age:?}"
+        );
+    }
+
+    #[test]
+    fn a_temp_file_left_by_an_earlier_process_with_the_same_pid_does_not_fail_a_write() {
+        let d = tempfile::tempdir().unwrap();
+        let store = LooseFileStore::new(d.path().join("objects"), d.path().join("tmp")).unwrap();
+        // A crash leaves `{pid}-{n}.tmp`; after a reboot (or in a container, where the pid is
+        // often the same every run) the next process starts counting at the same numbers.
+        let next = TMP_COUNTER.load(Ordering::Relaxed);
+        for n in next..next + 64 {
+            fs::write(
+                store.tmp.join(format!("{}-{n}.tmp", std::process::id())),
+                b"torn",
+            )
+            .unwrap();
+        }
+        assert!(store.put(b"first write").unwrap().created);
+        assert!(store.put_deferred(b"queued write").unwrap().created);
+        store.sync_barrier().unwrap();
+        assert_eq!(
+            store.get(&Hash::of(b"queued write")).unwrap(),
+            b"queued write"
         );
     }
 }
