@@ -586,6 +586,48 @@ async fn a_zip_entry_longer_than_it_claims_is_a_problem_not_a_cut_off_file() {
 }
 
 #[tokio::test]
+async fn zip_names_that_escape_or_cannot_exist_on_windows_are_problems() {
+    for bad in [
+        "..\\evil.txt",
+        "C:\\x.txt",
+        "C:/x.txt",
+        "CON.txt",
+        "a/aux.wav",
+        "take?.wav",
+    ] {
+        let c = ctx(|r| {
+            r.create_project("p").unwrap();
+        })
+        .await;
+        let id = c.create("p").await;
+        let r = c
+            .zip(&id, make_zip(&[("ok.txt", b"fine"), (bad, b"nope")]))
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{bad}");
+        let commit = c.commit(&id, "x", "replace").await;
+        if commit.status == StatusCode::UNPROCESSABLE_ENTITY {
+            let log = get(&c.e.app, "/api/projects/p/log", &c.tok).await.json();
+            assert!(log["snapshots"].as_array().unwrap().is_empty(), "{bad}");
+            continue;
+        }
+        // Or the name was made safe on the way in (the zip reader drops a drive prefix): then
+        // what was stored stays inside the project and can exist on every system.
+        assert_eq!(commit.status, StatusCode::OK, "{bad}");
+        let tree = get(&c.e.app, "/api/projects/p/tree?ref=main", &c.tok)
+            .await
+            .json();
+        for e in tree["entries"].as_array().unwrap() {
+            let path = e["path"].as_str().unwrap();
+            assert!(
+                path.split('/')
+                    .all(|p| p != ".." && crate::ingest::windows_problem(p).is_none()),
+                "{bad} was stored as {path:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn non_zip_bytes_are_a_clean_400() {
     let c = ctx(|r| {
         r.create_project("p").unwrap();
