@@ -12,6 +12,8 @@ pub const DATA_DIR_ENV: &str = "STEMMA_DATA_DIR";
 pub enum DataDirError {
     NotInitialized(PathBuf),
     AlreadyInitialized(PathBuf),
+    /// The store is there but a file it cannot do without is gone (`meta.db`).
+    Damaged(PathBuf, &'static str),
     Locked(PathBuf),
     NoDataDir,
     BadConfig(String),
@@ -30,6 +32,12 @@ impl std::fmt::Display for DataDirError {
             Self::AlreadyInitialized(p) => {
                 write!(f, "{} already contains a Stemma store", p.display())
             }
+            Self::Damaged(p, what) => write!(
+                f,
+                "{} is a Stemma store but its {what} is missing. Nothing was changed. Check that the \
+                 whole drive copied over, or restore {what} from a backup of this store.",
+                p.display()
+            ),
             Self::Locked(p) => write!(
                 f,
                 "another Stemma process is using {} (LOCK is held)",
@@ -182,6 +190,9 @@ impl DataDir {
         // The folder holds password hashes, session tokens, the node key and every stored file,
         // so keep other accounts out of it. (The mode of the folder governs what is inside.)
         crate::platform::set_mode(root, 0o700)?;
+        // The database exists from the start, so a store without one is known to be damaged.
+        crate::db::open(&root.join("meta.db"))
+            .map_err(|e| DataDirError::BadConfig(format!("could not create meta.db: {e}")))?;
         // config.toml is written last: its presence marks the store as initialized.
         let text =
             toml::to_string_pretty(&config).map_err(|e| DataDirError::BadConfig(e.to_string()))?;
@@ -198,6 +209,11 @@ impl DataDir {
         let cfg_path = Self::config_path(root);
         if !root.is_dir() || !cfg_path.is_file() || !root.join("objects").is_dir() {
             return Err(DataDirError::NotInitialized(root.to_owned()));
+        }
+        // Opening a missing database would quietly make an empty one: the store would come up
+        // with no projects and no accounts.
+        if !root.join("meta.db").is_file() {
+            return Err(DataDirError::Damaged(root.to_owned(), "meta.db"));
         }
         let config: StoreConfig = toml::from_str(&fs::read_to_string(&cfg_path)?)
             .map_err(|e| DataDirError::BadConfig(e.to_string()))?;
@@ -555,6 +571,36 @@ mod tests {
             DataDir::init(&root),
             Err(DataDirError::AlreadyInitialized(_))
         ));
+    }
+
+    #[test]
+    fn a_store_whose_database_is_gone_is_refused_not_started_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("store");
+        DataDir::init(&root).unwrap();
+        let dd = DataDir::open(&root).unwrap();
+        drop(crate::repo::Repo::open(&dd).unwrap());
+        fs::remove_file(root.join("meta.db")).unwrap();
+        for side in ["-wal", "-shm"] {
+            let _ = fs::remove_file(root.join(format!("meta.db{side}")));
+        }
+        assert!(matches!(
+            DataDir::open(&root),
+            Err(DataDirError::Damaged(_, _))
+        ));
+        assert!(
+            !root.join("meta.db").exists(),
+            "open must not make a new one"
+        );
+    }
+
+    #[test]
+    fn a_new_store_has_its_database_from_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("store");
+        DataDir::init(&root).unwrap();
+        assert!(root.join("meta.db").is_file());
+        DataDir::open(&root).unwrap();
     }
 
     #[test]
