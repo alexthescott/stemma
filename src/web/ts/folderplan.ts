@@ -16,9 +16,31 @@ const conflictText: Record<string, string> = {
 
 const stat = (n: number, text: string) => h('div', { class: 'ls-stat' }, h('strong', null, String(n)), text);
 
+// A move is a delete and an add copied from the deleted name; both halves count once, as moved.
+// A copy whose original stays is an add (that says where it came from).
+function moveTest(items: PlanItem[]) {
+  const gone = new Set(items.filter((i) => i.op === 'delete' && i.moved).map((i) => i.path));
+  return (i: PlanItem) => (i.op === 'add' && !!i.from && gone.has(i.from)) || (i.op === 'delete' && !!i.moved);
+}
+
 function planStats(items: PlanItem[], conflicts: PlanConflict[]) {
-  const n = (op: string) => items.filter((i) => i.op === op).length;
-  return h('div', { class: 'ls-stats' }, stat(n('add'), 'added'), stat(n('replace'), 'replaced'), stat(n('delete'), 'deleted'), stat(conflicts.length, 'your choice'));
+  const isMove = moveTest(items);
+  const n = (op: string) => items.filter((i) => i.op === op && !isMove(i)).length;
+  const moved = items.filter((i) => i.op === 'add' && isMove(i)).length;
+  return h('div', { class: 'ls-stats' }, stat(n('add'), 'added'), moved ? stat(moved, 'moved') : null, stat(n('replace'), 'replaced'), stat(n('delete'), 'deleted'), stat(conflicts.length, 'your choice'));
+}
+
+/** "nothing to download" / "2.1 MB to download", or null when nothing comes from the node (a stash). */
+function downloadLine(r: ApplyPlan) {
+  if (r.download_bytes == null) return null;
+  const copied = r.items.filter((i) => i.from).length;
+  const what = r.download_bytes ? `${fmtBytes(r.download_bytes)} to download` : 'nothing to download';
+  return h('p', { class: 'muted ls-download' }, copied ? `${what}. ${plural(copied, 'file')} the folder already has ${copied === 1 ? 'is' : 'are'} copied from where ${copied === 1 ? 'it is' : 'they are'}.` : `${what}.`);
+}
+
+function movesWindow(items: PlanItem[]) {
+  const row = (i: PlanItem) => h('li', null, h('span', { class: 'muted' }, `${i.from} → `), i.path);
+  return windowBox(`will be moved within the folder · ${items.length}`, h('ul', { class: 'plain' }, items.map(row)));
 }
 
 const CHOICES = [['mine', 'mine'], ['theirs', 'theirs'], ['both', 'keep both']];
@@ -35,7 +57,8 @@ function conflictsWindow(conflicts: PlanConflict[], choices: Choices, onChoose: 
 }
 
 function fileListWindow(title: string, items: PlanItem[], cls = 'plain') {
-  const row = (i: PlanItem) => h('li', null, i.path, i.size != null ? h('span', { class: 'muted' }, ` · ${fmtBytes(i.size)}`) : null);
+  const row = (i: PlanItem) => h('li', null, i.path, i.size != null ? h('span', { class: 'muted' }, ` · ${fmtBytes(i.size)}`) : null,
+    i.from ? h('span', { class: 'muted' }, ` · from ${i.from}, not downloaded`) : null);
   return windowBox(`${title} · ${items.length}`, h('ul', { class: cls }, items.map(row)));
 }
 
@@ -78,11 +101,16 @@ function busyWindows(dir: string, b: FolderBusy, onDone: () => void) {
 function planWindows(r: ApplyPlan, choices: Choices, onChoose: OnChoose) {
   const ops = (op: string) => r.items.filter((i) => i.op === op);
   const decided = new Set(r.conflicts.map((c) => c.path));
-  const plain = (op: string) => ops(op).filter((i) => !decided.has(i.path));
+  const isMove = moveTest(r.items);
+  const plain = (op: string) => ops(op).filter((i) => !decided.has(i.path) && !isMove(i));
+  const moves = ops('add').filter((i) => isMove(i) && !decided.has(i.path));
+  const deletes = ops('delete').filter((i) => !i.moved);
   return [
     planStats(r.items, r.conflicts),
-    ops('delete').length ? fileListWindow('will be deleted', ops('delete'), 'plain ls-del') : null,
+    downloadLine(r),
+    deletes.length ? fileListWindow('will be deleted', deletes, 'plain ls-del') : null,
     r.conflicts.length ? conflictsWindow(r.conflicts, choices, onChoose) : null,
+    moves.length ? movesWindow(moves) : null,
     plain('add').length ? fileListWindow('will be added', plain('add')) : null,
     plain('replace').length ? fileListWindow('will be replaced', plain('replace')) : null,
   ];

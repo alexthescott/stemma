@@ -301,6 +301,67 @@ pub fn resolve(
     Ok(items)
 }
 
+/// What a plan can take from the folder itself instead of the node, as far as the scan shows.
+/// A move arrives as a delete and an add; the add is copied from the old name (see
+/// `localcopy::InFolder`), so it costs no download and loses nothing. This is the prediction a
+/// preview shows; the apply checks every copy again and downloads whatever no longer matches.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct FromFolder {
+    /// Files to write whose bytes the folder already holds under another name: where it goes ->
+    /// the name it is copied from.
+    pub copied: BTreeMap<String, String>,
+    /// Files to delete whose bytes live on in the folder under a name the plan writes. They were
+    /// moved, not lost.
+    pub moved_away: BTreeSet<String>,
+    /// What has to come from the node.
+    pub download_bytes: u64,
+}
+
+/// See [`FromFolder`]. `local` is the folder as scanned (path -> hash).
+pub fn from_folder(items: &[PlanItem], local: &BTreeMap<String, String>) -> FromFolder {
+    let mut by_hash: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (path, hash) in local {
+        by_hash.entry(hash).or_default().push(path);
+    }
+    let deleting: BTreeSet<&str> = items
+        .iter()
+        .filter(|i| i.op == Op::Delete)
+        .map(|i| i.path.as_str())
+        .collect();
+    let mut out = FromFolder::default();
+    let mut written: BTreeSet<&str> = BTreeSet::new();
+    let mut paired: BTreeSet<&str> = BTreeSet::new();
+    for it in items {
+        let Some(src) = &it.source else { continue };
+        let others: Vec<&str> = by_hash
+            .get(src.hash.as_str())
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|p| *p != it.path)
+            .collect();
+        // Prefer the name that goes away, once each, so a move reads as old -> new.
+        let from = others
+            .iter()
+            .find(|p| deleting.contains(**p) && !paired.contains(**p))
+            .or(others.first());
+        match from {
+            Some(from) => {
+                paired.insert(from);
+                written.insert(src.hash.as_str());
+                out.copied.insert(it.path.clone(), (*from).to_owned());
+            }
+            None => out.download_bytes += src.size,
+        }
+    }
+    for d in &deleting {
+        if local.get(*d).is_some_and(|h| written.contains(h.as_str())) {
+            out.moved_away.insert((*d).to_owned());
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,6 +380,72 @@ mod tests {
             .iter()
             .map(|(p, h)| ((*p).into(), (*h).into()))
             .collect()
+    }
+
+    fn add(path: &str, hash: &str) -> PlanItem {
+        PlanItem {
+            path: path.into(),
+            op: Op::Add,
+            source: Some(e(path, hash)),
+        }
+    }
+
+    fn del(path: &str) -> PlanItem {
+        PlanItem {
+            path: path.into(),
+            op: Op::Delete,
+            source: None,
+        }
+    }
+
+    #[test]
+    fn a_move_is_copied_from_its_old_name_and_its_delete_loses_nothing() {
+        let base = [e("drums/kick.wav", "k"), e("pad.wav", "p")];
+        let theirs = [
+            e("samples/drums/kick.wav", "k"),
+            e("pad.wav", "p"),
+            e("new.wav", "n"),
+        ];
+        let local = m(&[("drums/kick.wav", "k"), ("pad.wav", "p")]);
+        let p = plan(&base, &theirs, &local);
+        let f = from_folder(&p.apply, &local);
+        assert_eq!(f.copied, m(&[("samples/drums/kick.wav", "drums/kick.wav")]));
+        assert_eq!(f.moved_away, BTreeSet::from(["drums/kick.wav".to_owned()]));
+        assert_eq!(f.download_bytes, 10, "only new.wav comes from the node");
+    }
+
+    #[test]
+    fn a_plain_delete_is_not_a_move_and_an_edited_move_is_downloaded() {
+        let local = m(&[("gone.wav", "g"), ("take.wav", "t1")]);
+        let items = [del("gone.wav"), del("take.wav"), add("mix/take.wav", "t2")];
+        let f = from_folder(&items, &local);
+        assert!(f.copied.is_empty() && f.moved_away.is_empty());
+        assert_eq!(f.download_bytes, 10);
+    }
+
+    #[test]
+    fn one_file_moved_to_two_places_pairs_once_and_copies_twice() {
+        let local = m(&[("snare.wav", "s")]);
+        let items = [
+            add("a/snare.wav", "s"),
+            add("b/snare.wav", "s"),
+            del("snare.wav"),
+        ];
+        let f = from_folder(&items, &local);
+        assert_eq!(
+            f.copied,
+            m(&[("a/snare.wav", "snare.wav"), ("b/snare.wav", "snare.wav")])
+        );
+        assert_eq!(f.moved_away.len(), 1);
+        assert_eq!(f.download_bytes, 0);
+    }
+
+    #[test]
+    fn a_copy_kept_at_its_old_name_too_is_copied_not_moved() {
+        let local = m(&[("vox.wav", "v")]);
+        let f = from_folder(&[add("bounces/vox.wav", "v")], &local);
+        assert_eq!(f.copied, m(&[("bounces/vox.wav", "vox.wav")]));
+        assert!(f.moved_away.is_empty());
     }
 
     #[test]

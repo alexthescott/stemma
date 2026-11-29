@@ -217,7 +217,8 @@ export type ChangeKind = 'added' | 'modified' | 'deleted';
 export interface ChangedFile { path: string; kind: ChangeKind }
 export interface NodeVersion { message?: string; author: string; timestamp: number }
 export interface PlanConflict { path: string; kind: string }
-export interface PlanItem { path: string; op: string; size?: number | null }
+/** `from`: copied from that name in the folder (a move), not downloaded. `moved`: a delete whose bytes live on under a new name. */
+export interface PlanItem { path: string; op: string; size?: number | null; from?: string; moved?: boolean }
 export interface FolderPlan { conflicts: PlanConflict[]; apply: PlanItem[]; mine_only: ChangedFile[] }
 export interface FolderStash { files: number; removed?: number; taken_at: number }
 export interface Interrupted {
@@ -304,7 +305,8 @@ export interface FolderBusy {
   /** What the running sync is doing ("applying a plan"), the program running it, since when (unix s). */
   what: string | null; by: string | null; started: number | null;
 }
-export interface ApplyPlan { items: PlanItem[]; conflicts: PlanConflict[]; unresolved: string[] }
+/** `download_bytes`: what has to come from the node (null when putting a stash back). */
+export interface ApplyPlan { items: PlanItem[]; conflicts: PlanConflict[]; unresolved: string[]; download_bytes?: number | null }
 export interface ApplyDone {
   /** `moved`: of those added or replaced, files copied from elsewhere in the folder (moved or renamed), not downloaded. */
   applied: { added: number; replaced: number; deleted: number; kept: number; moved: number; bytes: number };

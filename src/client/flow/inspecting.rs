@@ -278,7 +278,7 @@ impl Inspect {
             "stash": self.stash,
             "merged_into": self.merged_into,
             "plan": self.plan.as_ref().map(|p| serde_json::json!({
-                "apply": items_json(&p.apply),
+                "apply": items_json(&p.apply, None),
                 "conflicts": conflicts_json(&p.conflicts, false),
                 "mine_only": changes_json(&p.mine_only),
             })),

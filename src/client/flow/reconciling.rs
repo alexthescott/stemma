@@ -8,7 +8,7 @@ use super::super::links::{link_id, Link};
 use super::super::lock::{lock_link, lock_link_now};
 use super::super::mergeapply::{apply_plan, PlanApplied, Target};
 use super::super::progress::Progress;
-use super::super::reconcile::{self, Choice, Conflict, Plan, PlanItem};
+use super::super::reconcile::{self, Choice, Conflict, FromFolder, Plan, PlanItem};
 use super::super::resume;
 use super::super::stash::{self, StashRecord, StashSource};
 use super::super::sync::connect;
@@ -34,6 +34,10 @@ pub struct ApplyReport {
     /// `None` for a preview.
     pub applied: Option<PlanApplied>,
     pub trash: Option<PathBuf>,
+    /// For bringing the node's version in: what the folder already holds of it (moved or
+    /// renamed files) and what has to be downloaded. `None` when putting a stash back, where
+    /// nothing comes from the node.
+    pub here: Option<FromFolder>,
 }
 
 impl ApplyReport {
@@ -51,6 +55,7 @@ impl ApplyReport {
             swapped,
             applied: None,
             trash: None,
+            here: None,
         }
     }
 }
@@ -152,6 +157,7 @@ pub fn apply_with(
     let p = reconcile::plan(&base, &theirs, &local);
     let (items, open) = settle(&p, choices, label, &local, &theirs, mode)?;
     let mut report = ApplyReport::preview(items.clone(), p.conflicts, open, false);
+    report.here = Some(reconcile::from_folder(&items, &local));
     if mode == Mode::Preview {
         return Ok(report);
     }
@@ -339,7 +345,8 @@ pub fn take_theirs(
 impl ApplyReport {
     pub fn to_json(&self) -> Value {
         serde_json::json!({
-            "items": items_json(&self.items),
+            "items": items_json(&self.items, self.here.as_ref()),
+            "download_bytes": self.here.as_ref().map(|f| f.download_bytes),
             "conflicts": conflicts_json(&self.conflicts, self.swapped),
             "unresolved": self.unresolved,
             "applied": self.applied.as_ref().map(|a| serde_json::json!({

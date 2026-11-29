@@ -222,7 +222,10 @@ away in this run and the permissions match (Unix only, and never two new files s
 (a copy-on-write clone on APFS or btrfs). The copy is checked against the hash exactly as a download is; a file that changed
 since the scan is not used and the file is downloaded. Every copy is made before anything is deleted, and the old name is
 then removed (or kept in `.stemma-trash/`) by the usual rules. Progress counts these bytes as already here, not as download
-speed, and the result says how many files were "moved within the folder". A download never writes into a temporary file that
+speed, and the result says how many files were "moved within the folder". The plan shown first says so too: a delete whose bytes
+live on under a new name is listed as a move (old → new), not under "will be deleted", beside how much will actually be
+downloaded (`reconcile::from_folder`). For the same reason a folder that is only behind, where every delete is such a move,
+is still offered as a safe move. A download never writes into a temporary file that
 shares its bytes with another file; it starts that file over.
 
 Nothing the person made is lost: before a file the node has never seen is replaced or deleted, it is kept in

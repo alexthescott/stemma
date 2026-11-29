@@ -124,3 +124,57 @@ pub fn stored_token(client_dir: &Path) -> String {
         .map(|t| t.trim_matches('"').to_owned())
         .expect("a token is stored")
 }
+
+/// A plain TCP relay in front of a test node that counts the bytes the node sends back. A client
+/// that talks to the node through it shows how much it actually downloaded.
+pub struct CountingProxy {
+    pub port: u16,
+    from_node: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl CountingProxy {
+    pub fn new(upstream: u16) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use std::sync::Arc;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let from_node = Arc::new(AtomicU64::new(0));
+        let counter = Arc::clone(&from_node);
+        std::thread::spawn(move || {
+            for client in listener.incoming().flatten() {
+                let Ok(node) = TcpStream::connect(("127.0.0.1", upstream)) else {
+                    continue;
+                };
+                let (mut c_in, mut n_out) =
+                    (client.try_clone().unwrap(), node.try_clone().unwrap());
+                std::thread::spawn(move || {
+                    let _ = std::io::copy(&mut c_in, &mut n_out);
+                    let _ = n_out.shutdown(std::net::Shutdown::Write);
+                });
+                let counter = Arc::clone(&counter);
+                let (mut n_in, mut c_out) = (node, client);
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 64 * 1024];
+                    loop {
+                        match n_in.read(&mut buf) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => {
+                                counter.fetch_add(n as u64, Ordering::SeqCst);
+                                if c_out.write_all(&buf[..n]).is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    let _ = c_out.shutdown(std::net::Shutdown::Write);
+                });
+            }
+        });
+        CountingProxy { port, from_node }
+    }
+
+    /// Bytes the node has sent through the relay so far.
+    pub fn received(&self) -> u64 {
+        self.from_node.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}

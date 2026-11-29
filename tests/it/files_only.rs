@@ -13,6 +13,8 @@ struct World {
     client_dir: PathBuf,
     server: Option<Server>,
     url: String,
+    /// Every client call goes through this, so a test can see what was downloaded.
+    proxy: CountingProxy,
     a: PathBuf,
     b: PathBuf,
 }
@@ -167,7 +169,8 @@ fn paths(v: &Value) -> Vec<String> {
 /// Both computers start from the same version: song.als, kick.wav, notes.md on `main`.
 fn world() -> World {
     let (tmp, client_dir, server) = start();
-    let url = format!("http://127.0.0.1:{}", server.port);
+    let proxy = CountingProxy::new(server.port);
+    let url = format!("http://127.0.0.1:{}", proxy.port);
     let a = tmp.path().join("laptop");
     let b = tmp.path().join("mac");
     fs::create_dir_all(&a).unwrap();
@@ -177,6 +180,7 @@ fn world() -> World {
         client_dir,
         server: Some(server),
         url,
+        proxy,
         a,
         b,
     };
@@ -447,4 +451,177 @@ fn offline_the_cached_base_still_lists_what_changed_here() {
         vec!["new.wav:added", "song.als:modified"]
     );
     assert!(v["detail"].is_string());
+}
+
+// Moves. Reorganising a project on one computer must not make the others download what they
+// already hold: a move arrives as a delete and an add, and the add is copied from the folder.
+// The proxy counts what the node sent, so each test pins the network cost, not only the result.
+
+/// Big enough that downloading even one of them would dwarf every manifest and reply.
+const SAMPLE: usize = 400_000;
+/// What a follow may cost without fetching a sample: manifests, the project, a little JSON.
+const CHATTER: u64 = SAMPLE as u64 / 4;
+
+/// Both folders also hold three samples, synced. Returns the world with the proxy count at zero
+/// for what follows (read `w.proxy.received()` before and after).
+fn world_with_samples() -> World {
+    let w = world();
+    for (i, name) in ["drums/kick.wav", "drums/snare.wav", "keys/pad.wav"]
+        .iter()
+        .enumerate()
+    {
+        w.put(&w.a, name, &pattern(SAMPLE, 10 + i));
+    }
+    w.sync(&w.a);
+    let before = w.proxy.received();
+    w.down(&w.b);
+    assert!(
+        w.proxy.received() - before >= 3 * SAMPLE as u64,
+        "a first download is counted (the proxy sees the transfer)"
+    );
+    assert_eq!(tree(&w.a), tree(&w.b));
+    w
+}
+
+/// The laptop moves `drums/` under `samples/` and renames the pad, then pushes.
+fn reorganise_on_a(w: &World) {
+    fs::create_dir_all(w.a.join("samples")).unwrap();
+    fs::rename(w.a.join("drums"), w.a.join("samples/drums")).unwrap();
+    fs::rename(w.a.join("keys/pad.wav"), w.a.join("keys/pad-warm.wav")).unwrap();
+    let out = w.sync(&w.a);
+    assert!(
+        out.contains("sent 0 files (0 B)"),
+        "a move uploads nothing: {out}"
+    );
+}
+
+#[test]
+fn a_followed_move_is_copied_not_downloaded() {
+    let w = world_with_samples();
+    reorganise_on_a(&w);
+    let before = w.proxy.received();
+    let out = w.down(&w.b);
+    let cost = w.proxy.received() - before;
+    assert_eq!(tree(&w.b), tree(&w.a));
+    assert!(out.contains("3 moved here without downloading"), "{out}");
+    assert!(cost < CHATTER, "downloaded {cost} bytes for a move: {out}");
+    assert!(
+        !w.b.join("drums").exists(),
+        "the emptied folder is tidied away"
+    );
+    assert!(w.sync(&w.b).contains("Up to date"), "no phantom changes");
+}
+
+#[test]
+fn a_move_on_a_cold_hash_cache_is_still_free() {
+    let w = world_with_samples();
+    reorganise_on_a(&w);
+    // Whatever the client remembers about file hashes is gone: the scan must hash again.
+    for e in fs::read_dir(&w.client_dir).unwrap().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.contains("hash") || name.contains("cache") {
+            let _ = fs::remove_file(e.path());
+            let _ = fs::remove_dir_all(e.path());
+        }
+    }
+    let before = w.proxy.received();
+    let out = w.down(&w.b);
+    let cost = w.proxy.received() - before;
+    assert_eq!(tree(&w.b), tree(&w.a));
+    assert!(cost < CHATTER, "downloaded {cost} bytes for a move: {out}");
+}
+
+#[test]
+fn bringing_in_a_move_keeps_my_work_and_downloads_nothing_moved() {
+    let w = world_with_samples();
+    reorganise_on_a(&w);
+    // The mac has its own work: an edit to a file the laptop left alone, and a new file.
+    w.put(&w.b, "notes.md", b"# notes\nmac's idea\n");
+    w.put(&w.b, "idea.wav", b"hum");
+    let preview = w.rec(&w.b, &["--apply"]);
+    assert!(preview["applied"].is_null());
+    let before = w.proxy.received();
+    let done = w.rec(&w.b, &["--apply", "--yes"]);
+    let cost = w.proxy.received() - before;
+    assert_eq!(done["applied"]["moved"], 3, "{done}");
+    assert_eq!(done["applied"]["deleted"], 3, "{done}");
+    assert_eq!(done["applied"]["kept"], 0, "the node has the old names");
+    assert!(cost < CHATTER, "downloaded {cost} bytes for a move: {done}");
+    let t = tree(&w.b);
+    assert_eq!(t["notes.md"], b"# notes\nmac's idea\n");
+    assert_eq!(t["idea.wav"], b"hum");
+    assert_eq!(t["samples/drums/kick.wav"], pattern(SAMPLE, 10));
+    assert_eq!(t["keys/pad-warm.wav"], pattern(SAMPLE, 12));
+    assert!(!t.contains_key("drums/kick.wav") && !t.contains_key("keys/pad.wav"));
+}
+
+#[test]
+fn take_theirs_after_a_move_downloads_nothing_moved() {
+    let w = world_with_samples();
+    reorganise_on_a(&w);
+    w.put(&w.b, "notes.md", b"# notes\nmac's idea\n");
+    let before = w.proxy.received();
+    w.rec(&w.b, &["--take-theirs", "--no-push", "--yes"]);
+    let cost = w.proxy.received() - before;
+    assert_eq!(tree(&w.b), w.server_tree("main"));
+    assert!(cost < CHATTER, "downloaded {cost} bytes for a move");
+}
+
+/// The laptop moves a sample the mac has edited in place. The mac's bytes are not the node's, so
+/// the new name has to be downloaded; the old name is a choice, and choosing theirs keeps the
+/// mac's edit in the recovery folder.
+#[test]
+fn a_move_of_a_file_i_edited_is_a_conflict_and_my_edit_is_kept() {
+    let w = world_with_samples();
+    reorganise_on_a(&w);
+    let mine = pattern(SAMPLE, 99);
+    w.put(&w.b, "keys/pad.wav", &mine);
+    let v = w.rec(&w.b, &["--apply"]);
+    let conflicts = paths(&v["conflicts"]);
+    assert_eq!(conflicts, vec!["keys/pad.wav:theirs_deleted"], "{v}");
+    let before = w.proxy.received();
+    let done = w.rec(
+        &w.b,
+        &["--apply", "--choose", "keys/pad.wav=theirs", "--yes"],
+    );
+    let cost = w.proxy.received() - before;
+    assert_eq!(done["applied"]["kept"], 1, "{done}");
+    assert_eq!(
+        done["applied"]["moved"], 2,
+        "the drums still move for free: {done}"
+    );
+    assert!(
+        cost >= SAMPLE as u64,
+        "the pad is fetched: the folder lacks its bytes"
+    );
+    assert!(cost < SAMPLE as u64 + CHATTER, "and only the pad: {cost}");
+    let trash = done["trash"].as_str().unwrap();
+    assert_eq!(
+        fs::read(Path::new(trash).join("keys/pad.wav")).unwrap(),
+        mine
+    );
+    assert_eq!(tree(&w.b)["keys/pad-warm.wav"], pattern(SAMPLE, 12));
+}
+
+/// Both computers moved the same sample, to different places. Nothing is downloaded and nothing
+/// needs a choice: the folder ends up with the sample in both places, theirs and mine.
+#[test]
+fn both_sides_moved_the_same_file() {
+    let w = world_with_samples();
+    fs::create_dir_all(w.a.join("a")).unwrap();
+    fs::rename(w.a.join("keys/pad.wav"), w.a.join("a/pad.wav")).unwrap();
+    w.sync(&w.a);
+    fs::create_dir_all(w.b.join("b")).unwrap();
+    fs::rename(w.b.join("keys/pad.wav"), w.b.join("b/pad.wav")).unwrap();
+    let v = w.rec(&w.b, &["--apply"]);
+    assert!(paths(&v["conflicts"]).is_empty(), "{v}");
+    let before = w.proxy.received();
+    let done = w.rec(&w.b, &["--apply", "--yes"]);
+    let cost = w.proxy.received() - before;
+    assert_eq!(done["applied"]["moved"], 1, "{done}");
+    assert!(cost < CHATTER, "downloaded {cost} bytes");
+    let t = tree(&w.b);
+    assert_eq!(t["a/pad.wav"], pattern(SAMPLE, 12));
+    assert_eq!(t["b/pad.wav"], pattern(SAMPLE, 12));
+    assert!(!t.contains_key("keys/pad.wav"));
 }

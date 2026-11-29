@@ -83,10 +83,20 @@ fn plan(st: &LocalState) -> Result<Plan, ClientError> {
         let report = with_link(st.cfg(), dir, |l| {
             flow::apply(l, st.cfg(), &BTreeMap::new(), "theirs", flow::Mode::Preview)
         })?;
-        let deletes = report.items.iter().filter(|i| i.op == Op::Delete).count();
+        // A file the node moved is a delete whose bytes live on under the new name: copied
+        // there, not lost, so it does not make bringing it in need a review.
+        let moved = report.here.as_ref().map(|f| &f.moved_away);
+        let deletes = report
+            .items
+            .iter()
+            .filter(|i| i.op == Op::Delete && !moved.is_some_and(|m| m.contains(&i.path)))
+            .count();
         if deletes > 0 || !report.conflicts.is_empty() || !report.unresolved.is_empty() {
             let why = if deletes > 0 {
-                format!("bringing it in would delete {deletes} files; review it")
+                format!(
+                    "bringing it in would delete {deletes} file{}; review it",
+                    if deletes == 1 { "" } else { "s" }
+                )
             } else {
                 "bringing it in needs a choice from you".to_owned()
             };

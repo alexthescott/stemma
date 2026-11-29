@@ -157,7 +157,8 @@ export async function localsync(ctx) {
     }
 
     // The node saves new work; the folder changes too, one file on both sides.
-    const fieldNode = folder('field2', { 'rain.flac': noise(3_100_000, 14), 'notes.md': '# field recordings\n', 'wind.wav': noise(500_000, 15) });
+    // It also moves pier.txt into a folder: the plan copies that from the folder, not the node.
+    const fieldNode = folder('field2', { 'rain.flac': noise(3_100_000, 14), 'notes.md': '# field recordings\n', 'wind.wav': noise(500_000, 15), 'pier/pier.txt': 'more from the pier\n' });
     cli(A, ['snapshot', 'Field Recordings', '--dir', fieldNode, '-m', 'wind at the pier']);
     writeFileSync(join(frReal, 'rain.flac'), noise(3_100_000, 16));
     writeFileSync(join(frReal, 'idea.txt'), 'only here\n');
@@ -191,10 +192,13 @@ export async function localsync(ctx) {
     await page.waitFor("[...document.querySelectorAll('button')].some((b) => /apply this plan/.test(b.textContent) && !b.disabled)", 'apply enabled');
     t = await page.text();
     check(/will be added/.test(t) && /wind\.wav/.test(t), 'the plan lists the node\'s new file as an addition');
+    check(/will be moved within the folder/.test(t) && /pier\.txt → pier\/pier\.txt/.test(t) && !/will be deleted/.test(t), 'a file the node moved is shown as a move, not as a deletion');
+    check(/\d.* to download\. 1 file the folder already has is copied from where it is/.test(t), `the plan says how much it downloads and what it copies instead (${t.match(/[^\n]*to download[^\n]*/)?.[0]})`);
     await page.shot('local-plan.png');
     await page.click('button', 'apply this plan');
     await page.waitFor("document.body.innerText.includes('review and push')", 'the plan applied', 30000);
     check(existsSync(join(frReal, 'wind.wav')) && readFileSync(join(frReal, 'idea.txt'), 'utf8') === 'only here\n', 'applying brings in the node\'s file and keeps mine');
+    check(readFileSync(join(frReal, 'pier/pier.txt'), 'utf8') === 'more from the pier\n' && !existsSync(join(frReal, 'pier.txt')), 'the moved file is at its new name and gone from the old one');
     check(readdirSync(frReal).some((n) => /^rain \(.+\)\.flac$/.test(n)), 'keep both saves the node\'s version beside mine, named for its author');
 
     // The plan page opened again once applied (reload, back button): calm, not an error.

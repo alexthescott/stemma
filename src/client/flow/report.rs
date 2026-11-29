@@ -37,15 +37,26 @@ pub(super) fn changes_json(c: &[Change]) -> Value {
         .collect()
 }
 
-pub(super) fn items_json(items: &[PlanItem]) -> Value {
+/// The plan's files. With `here` (what the folder already holds, see [`reconcile::from_folder`])
+/// a file copied from another name says `from`, and a delete whose bytes live on says `moved`.
+pub(super) fn items_json(items: &[PlanItem], here: Option<&reconcile::FromFolder>) -> Value {
     items
         .iter()
         .map(|i| {
-            serde_json::json!({
+            let mut v = serde_json::json!({
                 "path": i.path,
                 "op": op_name(i.op),
                 "size": i.source.as_ref().map(|s| s.size),
-            })
+            });
+            if let Some(f) = here {
+                if let Some(from) = f.copied.get(&i.path) {
+                    v["from"] = from.as_str().into();
+                }
+                if f.moved_away.contains(&i.path) {
+                    v["moved"] = true.into();
+                }
+            }
+            v
         })
         .collect()
 }

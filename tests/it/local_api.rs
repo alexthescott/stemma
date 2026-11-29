@@ -1721,3 +1721,97 @@ fn safe_moves_are_planned_together_and_run_only_as_planned() {
     assert_eq!(run.json()["results"][0]["ok"], true, "{}", run.body);
     assert_eq!(fs::read(laptop.join("bass.wav")).unwrap(), b"bass");
 }
+
+/// The node reorganised the project. For a folder that only fell behind, that is a safe move:
+/// the moved files are copied from where they are, so the batch brings it in without a review,
+/// and the plan names each move instead of listing the old names under "will be deleted".
+#[test]
+fn a_move_on_the_node_is_a_safe_move_and_the_plan_says_moved() {
+    let w = world();
+    let ui = &w.ui;
+    let r = ui.post(
+        "/api/local/connect",
+        json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
+    );
+    assert_eq!(r.status, 200, "{}", r.body);
+    let laptop = w.tmp.path().join("laptop");
+    let dir = ui
+        .post(
+            "/api/local/follow",
+            json!({"server": w.node_url(), "project": "scotty", "dir": laptop.to_str().unwrap()}),
+        )
+        .json()["dir"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    w.node_save(
+        &[
+            ("song.als", b"v1"),
+            ("notes.md", b"# notes\n"),
+            ("samples/drums/kick.wav", b"kick-v1"),
+            ("new.wav", b"brand new"),
+        ],
+        "reorganised",
+    );
+    ui.post("/api/local/check", json!({}));
+
+    let preview = ui.post("/api/local/apply", json!({"dir": dir}));
+    assert_eq!(preview.status, 200, "{}", preview.body);
+    let p = preview.json();
+    let item = |path: &str| {
+        p["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["path"] == path)
+            .cloned()
+            .unwrap_or_else(|| panic!("{path} in {p}"))
+    };
+    assert_eq!(item("samples/drums/kick.wav")["from"], "kick.wav");
+    assert_eq!(item("kick.wav")["moved"], true);
+    assert!(item("new.wav")["from"].is_null());
+    assert_eq!(p["download_bytes"], 9, "only new.wav comes from the node");
+
+    let plan = ui.post("/api/local/batch/plan", json!({})).json();
+    assert_eq!(plan["skipped"], json!([]), "{plan}");
+    assert_eq!(plan["moves"][0]["kind"], "bring_in", "{plan}");
+    let r = ui.post("/api/local/batch/run", json!({"moves": plan["moves"]}));
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(r.json()["results"][0]["ok"], true, "{}", r.body);
+    assert_eq!(
+        fs::read(laptop.join("samples/drums/kick.wav")).unwrap(),
+        b"kick-v1"
+    );
+    assert!(!laptop.join("kick.wav").exists());
+    assert_eq!(fs::read(laptop.join("new.wav")).unwrap(), b"brand new");
+}
+
+/// A real removal on the node still waits for the person to look.
+#[test]
+fn a_removal_on_the_node_still_needs_a_review() {
+    let w = world();
+    let ui = &w.ui;
+    ui.post(
+        "/api/local/connect",
+        json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
+    );
+    let laptop = w.tmp.path().join("laptop");
+    ui.post(
+        "/api/local/follow",
+        json!({"server": w.node_url(), "project": "scotty", "dir": laptop.to_str().unwrap()}),
+    );
+    w.node_save(
+        &[("song.als", b"v1"), ("notes.md", b"# notes\n")],
+        "no kick",
+    );
+    ui.post("/api/local/check", json!({}));
+    let plan = ui.post("/api/local/batch/plan", json!({})).json();
+    assert_eq!(plan["moves"], json!([]), "{plan}");
+    assert!(
+        plan["skipped"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("delete 1 file"),
+        "{plan}"
+    );
+}
