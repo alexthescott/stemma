@@ -801,6 +801,33 @@ fn down_follows_the_line_only_onto_a_clean_folder() {
 }
 
 #[test]
+fn down_leaves_files_the_project_ignores_alone() {
+    let w = signed_in_world();
+    let a = w.folder.clone();
+    let b = w.tmp.path().join("second-computer");
+    fs::create_dir_all(&b).unwrap();
+    let (a_str, b_str) = (a.to_str().unwrap(), b.to_str().unwrap());
+    w.put("song.als", b"v1");
+    w.ok(&[
+        "link", "duet", "--dir", a_str, "--create", "--line", "shared",
+    ]);
+    w.ok(&["sync", a_str]);
+    w.ok(&["link", "duet", "--dir", b_str, "--line", "shared"]);
+    w.ok(&["sync", "--down", b_str]);
+    w.store_ok(&["project", "ignore", "duet", "--add", "*.asd"]);
+
+    // The DAW leaves an analysis file the project skips: it is not unsynced work.
+    fs::write(b.join("song.asd"), b"peaks").unwrap();
+    assert!(w.ok(&["sync", b_str]).contains("Up to date"));
+    w.put("song.als", b"v2");
+    w.ok(&["sync", a_str]);
+    let out = w.ok(&["sync", "--down", b_str]);
+    assert!(out.contains("1 file written"), "{out}");
+    assert_eq!(fs::read(b.join("song.als")).unwrap(), b"v2");
+    assert_eq!(fs::read(b.join("song.asd")).unwrap(), b"peaks");
+}
+
+#[test]
 fn down_needs_a_line_with_versions_and_rejects_force() {
     let w = signed_in_world();
     w.put("a.txt", b"a");

@@ -11,7 +11,6 @@ use super::super::sync::connect;
 use super::applying::{apply, journal_name, read_journal, Journal, Transition};
 use super::transfer::{fetch_manifest, line_head, HttpSource};
 use super::{Applied, ApplyOptions};
-use crate::ingest::IgnoreRules;
 use std::fs::{self};
 use std::path::Path;
 
@@ -103,7 +102,9 @@ pub fn pull_with(
     // What is in the folder right now.
     let root = Path::new(&link.dir);
     say(format!("Checking {} ...", link.dir));
-    let (_, local) = scan::scan_and_hash(root, &IgnoreRules::default(), cfg, &id)?;
+    // The project's own rules, as syncing up uses: a file it skips is not unsynced work.
+    let rules = scan::project_rules(detail.get("ignore"));
+    let (_, local) = scan::scan_and_hash(root, &rules, cfg, &id)?;
 
     say(format!(
         "Downloading {} ...",
