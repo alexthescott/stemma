@@ -498,6 +498,53 @@ mod tests {
         );
     }
 
+    /// The start of each shipped migration's hash. A store that ran an entry never runs it again,
+    /// so editing one leaves old and new stores with different schemas under the same version.
+    /// When a migration ships, add its hash here; never change one that is here.
+    const SHIPPED: &[&str] = &[
+        "1f7e8341434d73ea",
+        "e345c60931e6ad98",
+        "0d83d8ab939a895f",
+        "944f295b90257165",
+        "7f54e969e0926e18",
+        "ef03e3e5e08a6c43",
+        "f5f02cb09d6b59d1",
+        "a9d11774cd05383c",
+        "73c4f27748490db6",
+        "0478a93f244b1035",
+        "f69ccf051669dd6a",
+        "f416b18f5eeb6ab8",
+        "db2d21333695981b",
+        "04b38a13c70d45d4",
+        "2b604ad188dd11e4",
+        "d94c7815ceae35dc",
+        "3a3274ff1b312af3",
+        "06493f8b75c77a32",
+        "6a94f4516e556092",
+        "94973a75a9f74277",
+        "55193b29d0e360e9",
+        "d5b3bb486b375e25",
+        "4103f5135b6d29d5",
+        "c932e7d610c39f20",
+        "d418e28acd05b5c7",
+        "20a7a622563a15fe",
+    ];
+
+    #[test]
+    fn shipped_migrations_are_never_edited() {
+        assert!(
+            MIGRATIONS.len() >= SHIPPED.len(),
+            "a shipped migration was removed"
+        );
+        for (i, (sql, want)) in MIGRATIONS.iter().zip(SHIPPED).enumerate() {
+            let got = &blake3::hash(sql.as_bytes()).to_hex()[..16];
+            assert_eq!(
+                got, *want,
+                "migration {i} has shipped and must not be edited"
+            );
+        }
+    }
+
     #[test]
     fn migrates_fresh_db_and_is_reopenable() {
         let dir = tempfile::tempdir().unwrap();

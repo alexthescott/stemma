@@ -213,3 +213,31 @@ fn get_range_reads_only_the_slice_and_clamps() {
     let vid = v.put(&data).unwrap().id;
     assert_eq!(v.get_range(&vid, 100, 200).unwrap(), &data[100..200]);
 }
+
+/// Chunk boundaries decide chunk ids, and chunk ids are how versions and nodes share storage:
+/// changing the chunker's settings (or the `fastcdc` version under it) would silently stop new
+/// copies of a file from deduplicating against old ones. Pin where the cuts fall.
+#[test]
+fn chunk_boundaries_are_pinned() {
+    let (_d, s) = store();
+    let data = pseudo_random(10 * 1024 * 1024, 1);
+    let rec = ingest_reader(&s, &data[..]).unwrap();
+    let sizes: Vec<usize> = rec.chunks.iter().map(|c| s.get(c).unwrap().len()).collect();
+    let (last, rest) = sizes.split_last().unwrap();
+    assert!(rest
+        .iter()
+        .all(|n| (MIN_CHUNK as usize..=chunk::MAX_CHUNK as usize).contains(n)));
+    assert!(*last <= chunk::MAX_CHUNK as usize);
+    let mut all = crate::model::Hasher::new();
+    for c in &rec.chunks {
+        all.update(c.to_hex().as_bytes());
+    }
+    assert_eq!(
+        sizes,
+        [362_950, 2_149_465, 1_548_734, 1_167_288, 1_463_489, 1_286_690, 2_507_144]
+    );
+    assert_eq!(
+        all.finalize().to_hex(),
+        "e21b7797e314e454e237f7d475233a621dd5f2860e1da537b9e542dea3333e2b"
+    );
+}
