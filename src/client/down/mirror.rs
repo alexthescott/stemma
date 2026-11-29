@@ -7,7 +7,10 @@ use super::super::lock::lock_link;
 use super::super::scan;
 use super::super::sync::connect;
 use super::applying::{in_use_or_failed, install_new, journal_name};
-use super::localfiles::{current_hash, prune_empty_parents, safe_join, sync_dir, write_path};
+use super::localfiles::{
+    current_hash, prune_empty_parents, rename_case, safe_join, same_file_by_case, sync_dir,
+    write_path,
+};
 use super::transfer::{fetch_manifest, stage_all, Got, HttpSource};
 use super::{failed, ApplyOptions, Changes, DownError, Entry, Source};
 use std::collections::BTreeMap;
@@ -148,6 +151,24 @@ pub fn mirror_apply(
     };
     let mut done = Mirrored::default();
     let mut changes = Changes::new(opts);
+    // A file renamed only in case (`Kick.wav` -> `kick.wav`) on a drive that ignores case: the
+    // extra old name and the new one are the same file here, so it is renamed in place rather
+    // than counted as present under the new name and then moved to the trash under the old.
+    // New name -> old name.
+    let mut case_renamed: BTreeMap<&str, &str> = BTreeMap::new();
+    for e in &plan.new_files {
+        let old = plan.extras.iter().find(|p| {
+            !case_renamed.values().any(|o| o == p) && same_file_by_case(root, p, &e.path)
+        });
+        if let Some(old) = old {
+            if current_hash(&write_path(root, old)?)?.as_ref() != local.get(old) {
+                return Err(changed_meanwhile(old));
+            }
+            rename_case(root, old, &e.path)?;
+            case_renamed.insert(&e.path, old);
+            done.moved += 1;
+        }
+    }
     // 2. Put the version's files in place; a differing local copy goes to the trash first.
     for (e, dest, tmp, got) in &temps {
         let cur = current_hash(dest)?;
@@ -155,7 +176,11 @@ pub fn mirror_apply(
             let _ = fs::remove_file(tmp);
             continue;
         }
-        if cur.as_ref() != local.get(&e.path) {
+        let was = case_renamed
+            .get(e.path.as_str())
+            .copied()
+            .unwrap_or(&e.path);
+        if cur.as_ref() != local.get(was) {
             return Err(changed_meanwhile(&e.path));
         }
         if cur.is_some() {
@@ -173,6 +198,9 @@ pub fn mirror_apply(
     }
     // 3. Move what the version does not have out of the way.
     for p in &plan.extras {
+        if case_renamed.values().any(|o| o == p) {
+            continue; // it is the new name now
+        }
         let dest = write_path(root, p)?;
         match current_hash(&dest)? {
             None => continue,

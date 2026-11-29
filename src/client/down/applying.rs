@@ -1,7 +1,10 @@
 //! Changing the folder to match a version, safely and resumably.
 
 use super::super::localcopy::InFolder;
-use super::localfiles::{current_hash, prune_empty_parents, safe_join, sync_dir, write_path};
+use super::localfiles::{
+    current_hash, prune_empty_parents, rename_case, safe_join, same_file_by_case, sync_dir,
+    write_path,
+};
 use super::transfer::{stage_all, Got};
 use super::{failed, Applied, ApplyOptions, Changes, DownError, Entry, Source};
 use serde::{Deserialize, Serialize};
@@ -26,6 +29,7 @@ fn check_state(
     base: &BTreeMap<&str, &Entry>,
     target: &BTreeMap<&str, &Entry>,
     resuming: bool,
+    case_renamed: &BTreeMap<&str, &Entry>,
 ) -> Result<(), DownError> {
     if resuming {
         // Mid-way is fine: each file may be old, new, or (if it is being added/removed) absent.
@@ -78,7 +82,8 @@ fn check_state(
     // A brand-new file must not land on something we don't know about (an ignored junk file,
     // say): the scan can't see those, so look at the disk.
     for (p, e) in target {
-        if !base.contains_key(p) && local.get(*p) != Some(&e.hash) {
+        if !base.contains_key(p) && !case_renamed.contains_key(p) && local.get(*p) != Some(&e.hash)
+        {
             let dest = safe_join(root, p)?;
             if fs::symlink_metadata(&dest).is_ok() {
                 return Err(DownError::Refused(format!(
@@ -164,7 +169,23 @@ pub fn apply(
     } = step;
     let b: BTreeMap<&str, &Entry> = base.iter().map(|e| (e.path.as_str(), e)).collect();
     let t: BTreeMap<&str, &Entry> = target.iter().map(|e| (e.path.as_str(), e)).collect();
-    check_state(root, local, &b, &t, resuming)?;
+    // A file renamed only in case (`Kick.wav` -> `kick.wav`) on a drive that ignores case: both
+    // names are the one file here, so it is renamed in place, never written and then removed.
+    // New name -> the old entry.
+    let case_renamed: BTreeMap<&str, &Entry> = t
+        .keys()
+        .filter(|p| !b.contains_key(*p))
+        .filter_map(|new| {
+            b.values()
+                .find(|old| {
+                    !t.contains_key(old.path.as_str())
+                        && local.get(&old.path) == Some(&old.hash)
+                        && same_file_by_case(root, &old.path, new)
+                })
+                .map(|old| (*new, *old))
+        })
+        .collect();
+    check_state(root, local, &b, &t, resuming, &case_renamed)?;
 
     let writes: Vec<&Entry> = t
         .values()
@@ -174,6 +195,7 @@ pub fn apply(
     let deletes: Vec<&Entry> = b
         .values()
         .filter(|e| !t.contains_key(e.path.as_str()) && local.contains_key(&e.path))
+        .filter(|e| !case_renamed.values().any(|old| old.path == e.path))
         .copied()
         .collect();
 
@@ -193,13 +215,20 @@ pub fn apply(
     // 2. Commit, one file at a time, re-checking each file right before changing it.
     let mut done = Applied::default();
     let mut changes = Changes::new(opts);
+    for (new, old) in &case_renamed {
+        rename_case(root, &old.path, new)?;
+        done.moved += 1;
+    }
     for (e, dest, tmp, got) in &temps {
         let cur = current_hash(dest)?;
         if cur.as_deref() == Some(e.hash.as_str()) {
             let _ = fs::remove_file(tmp); // already in place
             continue;
         }
-        let expected = b.get(e.path.as_str()).map(|x| x.hash.clone());
+        let expected = b
+            .get(e.path.as_str())
+            .or_else(|| case_renamed.get(e.path.as_str()))
+            .map(|x| x.hash.clone());
         if cur != expected {
             return Err(DownError::Refused(format!(
                 "{} was changed on this computer while the download was being applied, so it was not \

@@ -43,6 +43,53 @@ pub fn write_path(root: &Path, rel: &str) -> Result<PathBuf, DownError> {
     Ok(dest)
 }
 
+/// Whether `old` and `new` (folder-relative, differing only in case, in the same folder) are
+/// one file on this drive: APFS and NTFS by default ignore case, so writing `new` and then
+/// removing `old` would remove the only copy. Read from the folder's listing, which keeps the
+/// name as it was written, so it needs no inode numbers and works the same on every system.
+pub(in crate::client) fn same_file_by_case(root: &Path, old: &str, new: &str) -> bool {
+    if old == new || old.to_lowercase() != new.to_lowercase() {
+        return false;
+    }
+    fn split(p: &str) -> (&str, &str) {
+        p.rsplit_once('/').unwrap_or(("", p))
+    }
+    let ((old_dir, old_name), (new_dir, new_name)) = (split(old), split(new));
+    // A folder whose name changed case is left to the ordinary path: only a file's own name.
+    if old_dir != new_dir {
+        return false;
+    }
+    let dir = if old_dir.is_empty() {
+        Ok(root.to_path_buf())
+    } else {
+        safe_join(root, old_dir)
+    };
+    let (Ok(dir), Ok(_)) = (dir, safe_join(root, new)) else {
+        return false;
+    };
+    let Ok(listing) = fs::read_dir(&dir) else {
+        return false;
+    };
+    let names: HashSet<String> = listing
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.contains(old_name)
+        && !names.contains(new_name)
+        && fs::symlink_metadata(dir.join(new_name)).is_ok()
+}
+
+/// Gives `old` the name `new`, which differs only in case (see [`same_file_by_case`]).
+pub(in crate::client) fn rename_case(root: &Path, old: &str, new: &str) -> Result<(), DownError> {
+    let (from, to) = (write_path(root, old)?, write_path(root, new)?);
+    crate::platform::retry_in_use(|| fs::rename(&from, &to))
+        .map_err(|x| super::applying::in_use_or_failed("rename", &from, x))?;
+    if let Some(parent) = to.parent() {
+        sync_dir(parent);
+    }
+    Ok(())
+}
+
 pub(in crate::client) fn temp_path(dest: &Path, e: &Entry) -> PathBuf {
     let path_id = &blake3::hash(e.path.as_bytes()).to_hex()[..8];
     let name = format!(

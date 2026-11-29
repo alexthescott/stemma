@@ -827,6 +827,74 @@ fn down_leaves_files_the_project_ignores_alone() {
     assert_eq!(fs::read(b.join("song.asd")).unwrap(), b"peaks");
 }
 
+/// Whether names that differ only in case are the same file here (APFS and NTFS by default).
+fn case_insensitive(dir: &Path) -> bool {
+    let probe = dir.join("CaseProbe");
+    fs::write(&probe, b"").unwrap();
+    let same = dir.join("caseprobe").exists();
+    fs::remove_file(probe).unwrap();
+    same
+}
+
+/// Another computer renames `Kick.wav` to `kick.wav`. On a case-insensitive drive the old and
+/// new names are the same file: following the rename must not delete it.
+#[test]
+fn a_case_only_rename_from_elsewhere_keeps_the_file() {
+    let w = signed_in_world();
+    if !case_insensitive(w.tmp.path()) {
+        eprintln!("skipped: this drive tells names apart by case");
+        return;
+    }
+    let a = w.folder.clone();
+    let b = w.tmp.path().join("second-computer");
+    let c = w.tmp.path().join("third-computer");
+    let kick = pattern(300_000, 21);
+    w.put("Kick.wav", &kick);
+    w.put("song.als", b"v1");
+    let a_str = a.to_str().unwrap();
+    w.ok(&[
+        "link", "duet", "--dir", a_str, "--create", "--line", "shared",
+    ]);
+    w.ok(&["sync", a_str]);
+    for d in [&b, &c] {
+        fs::create_dir_all(d).unwrap();
+        let s = d.to_str().unwrap();
+        w.ok(&["link", "duet", "--dir", s, "--line", "shared"]);
+        w.ok(&["sync", "--down", s]);
+    }
+
+    fs::rename(a.join("Kick.wav"), a.join("kick.wav")).unwrap();
+    w.ok(&["sync", a_str]);
+    assert!(w.server_tree("duet", "shared").contains_key("kick.wav"));
+
+    let names = |d: &Path| -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| !n.starts_with('.'))
+            .collect();
+        v.sort();
+        v
+    };
+    // Following the line (soft), and making the folder match (hard).
+    w.ok(&["sync", "--down", b.to_str().unwrap()]);
+    w.ok(&["sync", "--down", "--hard", "--yes", c.to_str().unwrap()]);
+    for d in [&b, &c] {
+        assert!(
+            fs::read(d.join("kick.wav")).ok().as_deref() == Some(&kick[..]),
+            "{}: {:?}",
+            d.display(),
+            names(d)
+        );
+        assert_eq!(names(d), ["kick.wav", "song.als"], "{}", d.display());
+        assert!(
+            w.ok(&["sync", d.to_str().unwrap()]).contains("Up to date"),
+            "{}",
+            d.display()
+        );
+    }
+}
+
 #[test]
 fn down_needs_a_line_with_versions_and_rejects_force() {
     let w = signed_in_world();

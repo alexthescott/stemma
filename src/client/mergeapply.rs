@@ -20,7 +20,8 @@
 
 use super::down::{
     announce, current_hash, failed, fetch_one, in_use_or_failed, install_new, prune_empty_parents,
-    safe_join, sync_dir, temp_path, ApplyOptions, Changes, DownError, Entry, Got, Source,
+    rename_case, safe_join, same_file_by_case, sync_dir, temp_path, ApplyOptions, Changes,
+    DownError, Entry, Got, Source,
 };
 use super::localcopy::InFolder;
 use super::reconcile::{Op, PlanItem};
@@ -99,8 +100,30 @@ struct Staged<'a> {
     got: Got,
 }
 
+/// New name -> old name, for files renamed only in case.
+type Renames = BTreeMap<String, String>;
+
+/// Files renamed only in case (`Kick.wav` -> `kick.wav`) on a drive that ignores case: the old
+/// and new names are one file here, so writing the new one and deleting the old would delete
+/// it. These are renamed in place instead.
+fn case_renames(target: &Target, items: &[PlanItem]) -> Renames {
+    let mut out = Renames::new();
+    for add in items.iter().filter(|i| i.op == Op::Add) {
+        let old = items.iter().find(|d| {
+            d.op == Op::Delete
+                && target.local.contains_key(&d.path)
+                && !out.values().any(|o| *o == d.path)
+                && same_file_by_case(target.root, &d.path, &add.path)
+        });
+        if let Some(d) = old {
+            out.insert(add.path.clone(), d.path.clone());
+        }
+    }
+    out
+}
+
 /// Step 0. Looks before touching anything: names are safe and nothing unseen is in the way.
-fn check_plan(target: &Target, items: &[PlanItem]) -> Result<(), DownError> {
+fn check_plan(target: &Target, items: &[PlanItem], renamed: &Renames) -> Result<(), DownError> {
     let Target { root, local, .. } = *target;
     for it in items {
         let dest = super::down::write_path(root, &it.path)?;
@@ -108,6 +131,7 @@ fn check_plan(target: &Target, items: &[PlanItem]) -> Result<(), DownError> {
         match it.op {
             Op::Add => {
                 if local.get(&it.path).is_none()
+                    && !renamed.contains_key(&it.path)
                     && fs::symlink_metadata(&dest).is_ok()
                     && current_hash(&dest)?.as_deref() != source_hash
                 {
@@ -179,13 +203,14 @@ fn fetch_all<'a>(target: &Target, items: &'a [PlanItem]) -> Result<Vec<Staged<'a
 /// is touched, and anything the node has never seen goes to the trash first.
 struct Applying<'a, 't> {
     target: &'t Target<'a>,
+    renamed: &'t Renames,
     base: BTreeMap<&'t str, &'t str>,
     done: PlanApplied,
     changes: Changes,
 }
 
 impl<'a, 't> Applying<'a, 't> {
-    fn new(target: &'t Target<'a>) -> Self {
+    fn new(target: &'t Target<'a>, renamed: &'t Renames) -> Self {
         let base = target
             .base
             .iter()
@@ -193,6 +218,7 @@ impl<'a, 't> Applying<'a, 't> {
             .collect();
         Applying {
             target,
+            renamed,
             base,
             done: PlanApplied::default(),
             changes: Changes::new(target.opts),
@@ -207,6 +233,14 @@ impl<'a, 't> Applying<'a, 't> {
     /// Step 2.
     fn write(&mut self, staged: &[Staged]) -> Result<(), DownError> {
         let local = self.target.local;
+        for (new, old) in self.renamed {
+            if current_hash(&super::down::write_path(self.target.root, old)?)?.as_ref()
+                != local.get(old)
+            {
+                return Err(changed_meanwhile(old));
+            }
+            rename_case(self.target.root, old, new)?;
+        }
         for Staged {
             item: it,
             dest,
@@ -220,12 +254,14 @@ impl<'a, 't> Applying<'a, 't> {
                 let _ = fs::remove_file(tmp); // already in place
                 continue;
             }
-            if cur.as_ref() != local.get(&it.path) {
+            // A case-only rename was just done: the file here is the old name's.
+            let was = self.renamed.get(&it.path).unwrap_or(&it.path);
+            if cur.as_ref() != local.get(was) {
                 return Err(changed_meanwhile(&it.path));
             }
             match (it.op, &cur) {
-                (Op::Replace, Some(h)) => {
-                    if self.unsynced(&it.path, h) {
+                (Op::Replace | Op::Add, Some(h)) if was != &it.path || it.op == Op::Replace => {
+                    if self.unsynced(was, h) {
                         keep_in_trash(self.target.trash, &it.path, dest)?;
                         self.done.kept += 1;
                     }
@@ -252,6 +288,9 @@ impl<'a, 't> Applying<'a, 't> {
     fn remove(&mut self, items: &[PlanItem]) -> Result<(), DownError> {
         let (root, local) = (self.target.root, self.target.local);
         for it in items.iter().filter(|i| i.op == Op::Delete) {
+            if self.renamed.values().any(|old| *old == it.path) {
+                continue; // renamed in place: the same file is under its new name now
+            }
             let dest = safe_join(root, &it.path)?;
             let Some(cur) = current_hash(&dest)? else {
                 continue;
@@ -275,9 +314,10 @@ impl<'a, 't> Applying<'a, 't> {
 
 /// Applies `items` to the folder in `target`: look first, fetch everything, then write and remove.
 pub fn apply_plan(target: &Target, items: &[PlanItem]) -> Result<PlanApplied, DownError> {
-    check_plan(target, items)?;
+    let renamed = case_renames(target, items);
+    check_plan(target, items, &renamed)?;
     let staged = fetch_all(target, items)?;
-    let mut applying = Applying::new(target);
+    let mut applying = Applying::new(target, &renamed);
     applying.write(&staged)?;
     applying.remove(items)?;
     Ok(applying.done)
@@ -405,6 +445,45 @@ mod tests {
         assert_eq!(t["both.wav"], b"both-mine");
         assert_eq!(t["both (sam).wav"], b"both-theirs");
         assert!(trashed(c.dir.path()).is_empty());
+    }
+
+    fn case_insensitive(dir: &Path) -> bool {
+        write(dir, "CaseProbe", b"");
+        let same = dir.join("caseprobe").exists();
+        fs::remove_file(dir.join("CaseProbe")).unwrap();
+        same
+    }
+
+    /// They renamed `Kick.wav` to `kick.wav` (and, the second time, also changed it). On a drive
+    /// that ignores case both names are one file here: it must end up under the new name.
+    #[test]
+    fn a_case_only_rename_is_renamed_in_place_never_deleted() {
+        for theirs in [&b"kick"[..], &b"kick v2"[..]] {
+            let dir = tempfile::tempdir().unwrap();
+            let r = dir.path().to_path_buf();
+            let r = r.as_path();
+            if !case_insensitive(r) {
+                return; // a drive that tells the names apart takes the ordinary path
+            }
+            write(r, "Kick.wav", b"kick");
+            let base = vec![entry("Kick.wav", b"kick")];
+            let after = vec![entry("kick.wav", theirs)];
+            let c = Case {
+                dir,
+                base,
+                theirs: after,
+                src: fake(&[theirs]),
+            };
+            let done = run(&c, &[], &ApplyOptions::default()).unwrap();
+            let names: Vec<String> = fs::read_dir(r)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|n| !n.starts_with('.'))
+                .collect();
+            assert_eq!(names, ["kick.wav"]);
+            assert_eq!(fs::read(r.join("kick.wav")).unwrap(), theirs);
+            assert_eq!(done.kept, 0, "the old content was synced: nothing to keep");
+        }
     }
 
     #[test]
