@@ -94,6 +94,25 @@ fn unpack_zip(
                 // Never read past what the entry declared, whatever its stream claims.
                 let limit = entry.size();
                 let rec = ingest_reader(blobs, &mut (&mut entry).take(limit)).map_err(store_err)?;
+                // Read on to the end of the entry: there must be nothing left, and reaching the
+                // end is what makes the zip reader check the entry's CRC. Stopping at `limit`
+                // would store a cut-off file without a word.
+                let mut past = [0u8; 1];
+                match entry.read(&mut past) {
+                    Ok(0) => {}
+                    Ok(_) => {
+                        out.problems.push(format!(
+                            "{p}: the zip says it is {limit} bytes but it holds more; the archive \
+                             is damaged"
+                        ));
+                        continue;
+                    }
+                    Err(e) => {
+                        out.problems
+                            .push(format!("{p}: the zip entry is damaged ({e})"));
+                        continue;
+                    }
+                }
                 out.files.push((
                     p,
                     Staged {

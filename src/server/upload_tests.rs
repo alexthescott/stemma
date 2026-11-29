@@ -550,6 +550,41 @@ async fn zip_slip_entries_are_rejected() {
     );
 }
 
+/// Rewrites the uncompressed size of the zip's only entry, in both the local header and the
+/// central directory, as a damaged or hostile archive would have it.
+fn claim_size(zip: &mut [u8], size: u32) {
+    let find = |sig: &[u8]| zip.windows(4).position(|w| w == sig).unwrap();
+    let (local, central) = (find(b"PK\x03\x04"), find(b"PK\x01\x02"));
+    zip[local + 22..local + 26].copy_from_slice(&size.to_le_bytes());
+    zip[central + 24..central + 28].copy_from_slice(&size.to_le_bytes());
+}
+
+#[tokio::test]
+async fn a_zip_entry_longer_than_it_claims_is_a_problem_not_a_cut_off_file() {
+    let c = ctx(|r| {
+        r.create_project("p").unwrap();
+    })
+    .await;
+    let id = c.create("p").await;
+    let mut zip = make_zip(&[("take.wav", b"the whole take, every second")]);
+    claim_size(&mut zip, 8);
+    let r = c.zip(&id, zip).await;
+    assert_eq!(
+        r.status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+    let commit = c.commit(&id, "x", "replace").await;
+    assert_eq!(
+        commit.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "an eight-byte take.wav must not be stored: {}",
+        String::from_utf8_lossy(&commit.body)
+    );
+    assert!(commit.json()["problems"].to_string().contains("take.wav"));
+}
+
 #[tokio::test]
 async fn non_zip_bytes_are_a_clean_400() {
     let c = ctx(|r| {
