@@ -84,6 +84,8 @@ pub async fn part_create(
                 len: AtomicU64::new(0),
                 busy: AtomicBool::new(false),
                 zip: body.zip,
+                room: Arc::downgrade(&state.0),
+                staged: AtomicBool::new(false),
             });
             let pid = part_id.clone();
             with_upload(&state, &id, sess.user_id, move |u| {
@@ -286,11 +288,14 @@ pub async fn part_finish(
         chunks: rec.chunks,
     };
     let (path, size, file_hash) = (p.path.clone(), staged.size, staged.file_hash.to_hex());
+    let done = p.clone();
     with_upload(&state, &id, sess.user_id, move |u| {
         if u.files.len() >= MAX_FILES_PER_UPLOAD && !u.files.contains_key(&path) {
             return Err(ApiError::bad_request("too many files in one upload"));
         }
         u.files.insert(path.clone(), staged);
+        // Its bytes are in the store now, so the room it took stays taken.
+        done.staged.store(true, Ordering::Release);
         u.parts.remove(&part); // the temp file goes with the last reference
         Ok(())
     })?;

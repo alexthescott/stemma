@@ -78,11 +78,20 @@ struct PartFile {
     /// comes in pieces like any big file, so no single request is larger than a piece (proxies
     /// such as Cloudflare refuse request bodies over 100 MB).
     zip: bool,
+    /// The room reserved for `declared` bytes is handed back when the part goes without its
+    /// bytes being staged (given up, expired, refused). Weak: the part lives inside the state.
+    room: std::sync::Weak<super::state::Inner>,
+    staged: AtomicBool,
 }
 
 impl Drop for PartFile {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.file);
+        if !self.staged.load(Ordering::Acquire) {
+            if let Some(inner) = self.room.upgrade() {
+                AppState(inner).release_room(self.declared);
+            }
+        }
     }
 }
 

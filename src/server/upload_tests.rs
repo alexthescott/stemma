@@ -1228,3 +1228,71 @@ async fn a_part_whose_bytes_are_not_the_declared_file_is_refused_and_dropped() {
     assert_ne!(again["part"].as_str().unwrap(), part);
     assert_eq!(again["offset"], 0);
 }
+
+impl Ctx {
+    async fn delete(&self, uri: &str) -> Reply {
+        send(
+            &self.e.app,
+            Method::DELETE,
+            uri,
+            Req {
+                cookie: Some(&self.tok),
+                csrf: Some(&self.csrf),
+                ..Default::default()
+            },
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn room_held_for_a_part_comes_back_when_the_part_is_given_up() {
+    let c = ctx(|r| {
+        r.create_project("p").unwrap();
+    })
+    .await;
+    // Room is counted from announced sizes until the store is measured again (a minute later),
+    // so a part that never arrives must hand its share back or it blocks everyone's uploads.
+    crate::repo::DataDir::open(c.e.dd.root())
+        .unwrap()
+        .set_storage_limit(Some(1_000_000))
+        .unwrap();
+    let big = 600_000;
+
+    let id = c.create("p").await;
+    let part = new_part(&c, &id, "a.wav", big).await;
+    let del = c.delete(&format!("/api/uploads/{id}/parts/{part}")).await;
+    assert_eq!(del.status, StatusCode::OK);
+    // Given up piece by piece.
+    let part = new_part(&c, &id, "a.wav", big).await;
+    // A part whose bytes turned out not to be the announced file.
+    c.part_patch(&id, &part, 0, &vec![1u8; big]).await;
+    let refused = post(
+        &c.e.app,
+        &format!("/api/uploads/{id}/parts"),
+        &c.tok,
+        &c.csrf,
+        json!({"path": "b.wav", "size": big, "file_hash": blake(&vec![2u8; big])}),
+    )
+    .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::INSUFFICIENT_STORAGE,
+        "two big parts do not fit"
+    );
+    // The whole upload cancelled with a part still in it.
+    assert_eq!(
+        c.delete(&format!("/api/uploads/{id}")).await.status,
+        StatusCode::OK
+    );
+    let id = c.create("p").await;
+    let wrong = c.part_with_hash(&id, "b.wav", &vec![2u8; big]).await;
+    let wrong = wrong["part"].as_str().unwrap().to_owned();
+    c.part_patch(&id, &wrong, 0, &vec![3u8; big]).await;
+    assert_eq!(
+        c.part_finish(&id, &wrong).await.status,
+        StatusCode::CONFLICT
+    );
+    // After all that, one more big part still fits.
+    new_part(&c, &id, "c.wav", big).await;
+}
