@@ -227,8 +227,10 @@ pub fn pull_project_reporting(
 
     // Objects first, each checked against its hash: snapshots (parents included), their
     // signatures, manifests, then every chunk we don't hold.
-    let snaps = fetch_snapshots(repo, src, uid, wanted, Fetch::Store)?;
+    let here = history_here(repo, existing)?;
+    let snaps = fetch_snapshots(repo, src, uid, wanted, &here, Fetch::Store)?;
     let ids: Vec<Hash> = snaps.iter().map(|(h, _)| *h).collect();
+    check_heads(&refs, &ids, &here)?;
     let sigs = fetch_signatures(src, uid, &ids)?;
     let (chunk_via, estimate) = missing_chunks(repo.blobs(), src, uid, &snaps, Fetch::Store)?;
     if let Some(room) = room {
@@ -263,6 +265,7 @@ pub fn pull_project_reporting(
     } else {
         Vec::new()
     };
+    let known: HashSet<Hash> = known.union(&here).copied().collect();
     let lines = record_mirror_lines(repo, pid, peer, refs, &known)?;
     let mut report = ProjectPull {
         name,
@@ -551,8 +554,42 @@ pub fn note_unshared(
     Ok(names)
 }
 
+/// Every version already in this project's history. Snapshot ids resolve across projects, so a
+/// version that is here only in another project counts as missing: the peer must send it.
+/// Otherwise a peer could name a version of a project it can't see and have it read through
+/// the mirrored one (by pointing a line at it, or naming it as a parent).
+fn history_here(
+    repo: &Repo,
+    existing: Option<crate::repo::ProjectId>,
+) -> Result<HashSet<Hash>, Failure> {
+    Ok(match existing {
+        Some(pid) => repo.project_history(pid)?.0,
+        None => HashSet::new(),
+    })
+}
+
+/// Refuses, before anything is recorded, a line head the peer neither sent nor that is already
+/// in this project.
+fn check_heads(
+    refs: &[(String, Option<Hash>)],
+    sent: &[Hash],
+    here: &HashSet<Hash>,
+) -> Result<(), Failure> {
+    for (line, head) in refs {
+        if let Some(h) = head {
+            if !here.contains(h) && !sent.contains(h) {
+                return Err(format!(
+                    "the peer's line {line:?} points at a version it did not send; nothing was recorded"
+                )
+                .into());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Points a `<line>@<peer>` mirror at each of the peer's line heads, all of which must be in
-/// `known` (just pulled) or already here.
+/// `known` (just pulled, or already in this project).
 fn record_mirror_lines(
     repo: &mut Repo,
     pid: crate::repo::ProjectId,
@@ -567,7 +604,7 @@ fn record_mirror_lines(
         if line.is_empty() || line.len() > 200 || line.chars().any(char::is_control) {
             return Err("the peer sent a line with an unusable name; nothing was recorded".into());
         }
-        if !known.contains(&head) && !repo.has_snapshot(&head)? {
+        if !known.contains(&head) {
             return Err(
                 format!("the peer's line {line:?} points at a version it did not send").into(),
             );
@@ -586,6 +623,7 @@ fn fetch_snapshots(
     src: &dyn Source,
     uid: &str,
     wanted: Vec<Hash>,
+    here: &HashSet<Hash>,
     fetch: Fetch,
 ) -> Result<Vec<(Hash, Snapshot)>, Failure> {
     let mut fetched: HashMap<Hash, Snapshot> = HashMap::new();
@@ -594,7 +632,7 @@ fn fetch_snapshots(
         let mut todo = Vec::new();
         let mut queued: HashSet<Hash> = HashSet::new();
         for id in queue.drain(..) {
-            if !fetched.contains_key(&id) && queued.insert(id) && !repo.has_snapshot(&id)? {
+            if !fetched.contains_key(&id) && queued.insert(id) && !here.contains(&id) {
                 todo.push(id);
             }
         }
@@ -706,7 +744,8 @@ pub fn preview_pull(
         None => HashMap::new(),
     };
     let wanted = src.since(uid, &have)?;
-    let snaps = fetch_snapshots(repo, src, uid, wanted, Fetch::ReadOnly)?;
+    let here = history_here(repo, existing.as_ref().map(|(pid, _)| *pid))?;
+    let snaps = fetch_snapshots(repo, src, uid, wanted, &here, Fetch::ReadOnly)?;
     let (chunk_via, estimate) = missing_chunks(repo.blobs(), src, uid, &snaps, Fetch::ReadOnly)?;
     let lines = refs
         .into_iter()
@@ -1008,6 +1047,8 @@ mod tests {
         /// Answers who may use the project as a pairing of this kind would be told; `None` is a
         /// node too old to have the route.
         members_kind: Mutex<Option<PeerKind>>,
+        /// One more line to report, pointing wherever the test says.
+        extra_ref: Mutex<Option<(String, Hash)>>,
     }
 
     impl Fake {
@@ -1024,6 +1065,7 @@ mod tests {
                 drop_signatures: AtomicBool::new(false),
                 fail_meta: AtomicBool::new(false),
                 members_kind: Mutex::new(None),
+                extra_ref: Mutex::new(None),
             }
         }
         fn pid(&self, r: &Repo) -> ProjectId {
@@ -1041,7 +1083,11 @@ mod tests {
         }
         fn refs(&self, _: &str) -> Result<Vec<(String, Option<Hash>)>, String> {
             let r = self.repo.lock().unwrap();
-            r.local_refs(self.pid(&r)).map_err(|e| e.to_string())
+            let mut refs = r.local_refs(self.pid(&r)).map_err(|e| e.to_string())?;
+            if let Some((name, head)) = self.extra_ref.lock().unwrap().clone() {
+                refs.push((name, Some(head)));
+            }
+            Ok(refs)
         }
         fn since(&self, _: &str, have: &[Hash]) -> Result<Vec<Hash>, String> {
             let r = self.repo.lock().unwrap();
@@ -1265,6 +1311,29 @@ mod tests {
         // With enough room the same pull works, including exactly-enough.
         let r = pull_project(&mut bob, &src, ALICE, album(&src), Some(10_000_000)).unwrap();
         assert_eq!(r.snapshots, 2);
+    }
+
+    #[test]
+    fn a_pulled_line_cannot_point_at_another_projects_version() {
+        let (_a, src, _) = alice();
+        let (_b, mut bob) = node("bob");
+        let secret = bob.create_project("secret").unwrap();
+        let m = manifest(&bob, &[("private.txt", b"private".to_vec())]);
+        let foreign = bob.commit(secret, "main", &m, "bob", "private").unwrap();
+        // Snapshot ids resolve across projects: a line in the mirrored project pointing here
+        // would let anyone who can see `album` read `secret`.
+        *src.extra_ref.lock().unwrap() = Some(("stolen".into(), foreign));
+        let err = pull(&mut bob, &src).unwrap_err();
+        assert!(err.to_string().contains("did not send"), "{err}");
+        assert!(bob_has_nothing_of(&bob, &src.uid));
+
+        // Nor on a later pull, once the project is here.
+        *src.extra_ref.lock().unwrap() = None;
+        pull(&mut bob, &src).unwrap();
+        *src.extra_ref.lock().unwrap() = Some(("stolen".into(), foreign));
+        assert!(pull(&mut bob, &src).is_err());
+        let pid = bob.project_by_uid(&src.uid).unwrap().unwrap().0;
+        assert!(bob.line_head(pid, "stolen@alice").is_err(), "no such line");
     }
 
     #[test]
