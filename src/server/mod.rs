@@ -169,6 +169,9 @@ mod prefs_tests;
 mod preview_cache_tests;
 
 #[cfg(test)]
+mod route_walk_tests;
+
+#[cfg(test)]
 mod security_tests;
 
 #[cfg(test)]
