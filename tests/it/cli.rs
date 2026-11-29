@@ -600,3 +600,79 @@ fn snapshot_within_limit_refuses_before_storing_anything() {
     assert!(out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("warning: the store now holds"));
 }
+
+/// Puts an object no snapshot refers to into the store, as an interrupted commit would leave.
+fn plant_orphan(data: &Path, bytes: &[u8]) -> PathBuf {
+    let hex = blake3::hash(bytes).to_hex();
+    let dir = data.join("objects").join(&hex[..2]);
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(&hex[2..]);
+    fs::write(&path, bytes).unwrap();
+    path
+}
+
+#[test]
+fn gc_deletes_nothing_unless_asked_and_never_what_is_under_an_hour_old() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("store");
+    let mut init = Command::new(env!("CARGO_BIN_EXE_stemma"))
+        .arg("--data-dir")
+        .arg(&data)
+        .args(["init", "--password-stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    init.stdin
+        .take()
+        .unwrap()
+        .write_all(b"correct horse battery\n")
+        .unwrap();
+    assert!(init.wait().unwrap().success());
+    let src = tmp.path().join("session");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("song.als"), b"v1").unwrap();
+    ok(&data, &["project", "create", "album"]);
+    let dir = src.to_str().unwrap();
+    ok(
+        &data,
+        &[
+            "snapshot", "album", "--dir", dir, "-m", "v1", "--author", "A",
+        ],
+    );
+    let orphan = plant_orphan(&data, b"left by an interrupted commit");
+
+    // No --delete: a report only, even with no grace at all.
+    let out = ok(&data, &["gc", "--grace-secs", "0"]);
+    assert!(
+        orphan.exists(),
+        "gc without --delete removed something: {out}"
+    );
+    // --delete with the default grace: the orphan is minutes old, so it may be about to be used.
+    ok(&data, &["gc", "--delete"]);
+    assert!(
+        orphan.exists(),
+        "the default grace must protect a fresh object"
+    );
+    // Only both together remove it, and nothing else goes with it.
+    ok(&data, &["gc", "--delete", "--grace-secs", "0"]);
+    assert!(!orphan.exists());
+    assert!(ok(&data, &["verify"]).contains("all OK"));
+}
+
+#[test]
+fn store_commands_refuse_a_missing_store_and_create_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("not-mounted");
+    for args in [
+        &["verify"][..],
+        &["gc"],
+        &["gc", "--delete", "--grace-secs", "0"],
+        &["previews", "prune"],
+        &["project", "list"],
+    ] {
+        let out = stemma(&data, args);
+        assert!(!out.status.success(), "stemma {args:?} succeeded");
+        assert!(!data.exists(), "stemma {args:?} created the folder");
+    }
+}

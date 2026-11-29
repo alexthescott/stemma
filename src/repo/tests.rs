@@ -2648,3 +2648,67 @@ fn a_folders_history_counts_changes_anywhere_inside_it_and_merges_count_once() {
     let log = r.log(p, "main").unwrap();
     assert_eq!(r.log_touching(log, "stems").unwrap().len(), 2);
 }
+
+// ---- a damaged history never leads to deleting what it might still need ----
+
+/// Two projects sharing a file; the other project's manifest object is then lost.
+fn shared_with_a_damaged_neighbour() -> (TempDir, Repo, ProjectId, Vec<Hash>) {
+    let (d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    let m1 = manifest(
+        &r,
+        &[("a.txt", b"only mine"), ("b.txt", b"shared with live")],
+    );
+    r.commit(p, MAIN_LINE, &m1, "Alex", "first").unwrap();
+    let live = r.create_project("live").unwrap();
+    let m2 = manifest(&r, &[("b.txt", b"shared with live")]);
+    let s2 = r.commit(live, MAIN_LINE, &m2, "Alex", "kept").unwrap();
+    let mid = r.snapshot(&s2).unwrap().snapshot.manifest_id;
+    fs::remove_file(object_path(&d, &mid)).unwrap();
+    let all = r.blobs().list().unwrap();
+    (d, r, p, all)
+}
+
+#[test]
+fn gc_refuses_when_an_indexed_snapshot_object_is_missing() {
+    let (d, r, _p, s, _m) = committed();
+    fs::remove_file(object_path(&d, &s)).unwrap();
+    let before = r.blobs().list().unwrap().len();
+    assert!(matches!(
+        gc_plan(&r, Duration::ZERO),
+        Err(RepoError::Invalid(m)) if m.contains("missing")
+    ));
+    assert_eq!(r.blobs().list().unwrap().len(), before);
+}
+
+#[test]
+fn deleting_a_project_frees_nothing_while_another_projects_history_is_unreadable() {
+    let (_d, mut r, p, all) = shared_with_a_damaged_neighbour();
+    let (plan, freed) = r
+        .delete_project_and_reclaim(p, &Default::default(), Duration::ZERO)
+        .unwrap();
+    assert_eq!(plan.snapshots_removed, 1, "the delete itself goes ahead");
+    assert!(freed.skipped.is_some(), "{freed:?}");
+    assert_eq!(freed.objects_removed, 0);
+    for id in &all {
+        assert!(r.blobs().has(id).unwrap(), "{id} was removed");
+    }
+}
+
+#[test]
+fn a_purge_refuses_while_another_projects_history_is_unreadable() {
+    let (_d, mut r, p, all) = shared_with_a_damaged_neighbour();
+    let head = r.line_head(p, MAIN_LINE).unwrap();
+    let err = r
+        .purge(p, &["b.txt".into()], &no_protect(), Duration::ZERO)
+        .unwrap_err();
+    assert!(err.to_string().contains("refusing to purge"), "{err}");
+    assert_eq!(
+        r.line_head(p, MAIN_LINE).unwrap(),
+        head,
+        "history untouched"
+    );
+    for id in &all {
+        assert!(r.blobs().has(id).unwrap(), "{id} was removed");
+    }
+}
