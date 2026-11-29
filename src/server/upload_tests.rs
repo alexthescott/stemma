@@ -1196,3 +1196,35 @@ async fn a_big_file_cut_off_carries_on_with_the_same_part() {
     let unnamed = c.part_create(&id, "big.wav", 100).await.json();
     assert_ne!(unnamed["part"].as_str().unwrap(), part);
 }
+
+#[tokio::test]
+async fn a_part_whose_bytes_are_not_the_declared_file_is_refused_and_dropped() {
+    let c = ctx(|r| {
+        r.create_project("p").unwrap();
+    })
+    .await;
+    let id = c.create("p").await;
+    let declared = vec![3u8; 100];
+    let made = c.part_with_hash(&id, "big.wav", &declared).await;
+    let part = made["part"].as_str().unwrap().to_owned();
+    // A resumed attempt that picked up the wrong file, or bytes damaged on the way.
+    c.part_patch(&id, &part, 0, &[4u8; 100]).await;
+
+    let r = c.part_finish(&id, &part).await;
+    assert_eq!(
+        r.status,
+        StatusCode::CONFLICT,
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+    // Not staged, and never carried on again under the declared content.
+    let summary = get(&c.e.app, &format!("/api/uploads/{id}"), &c.tok).await;
+    assert!(
+        !summary.json().to_string().contains("big.wav"),
+        "{}",
+        summary.json()
+    );
+    let again = c.part_with_hash(&id, "big.wav", &declared).await;
+    assert_ne!(again["part"].as_str().unwrap(), part);
+    assert_eq!(again["offset"], 0);
+}

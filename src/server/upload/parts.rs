@@ -263,6 +263,23 @@ pub async fn part_finish(
     })
     .await?
     .map_err(|e: ApiError| e)?;
+    // The declared hash is what lets a cut-off attempt carry on with this part, so bytes that
+    // are not that file are never staged, and the part goes so nothing resumes it again.
+    if let Some(want) = &p.file_hash {
+        if !want.eq_ignore_ascii_case(&rec.file_hash.to_hex()) {
+            with_upload(&state, &id, sess.user_id, move |u| {
+                u.parts.remove(&part);
+                Ok(())
+            })?;
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                format!(
+                    "{} arrived different from the file that was announced; send it again",
+                    p.path
+                ),
+            ));
+        }
+    }
     let staged = Staged {
         size: rec.size,
         file_hash: rec.file_hash,
