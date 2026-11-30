@@ -393,6 +393,8 @@ their own that the owner reviews and merges.
   `--data-dir` at it or copy it back. Options: `--verify` rehashes the whole backup afterwards, `--deep`
   rereads what is already in it, `--mirror` also removes objects the live store has since dropped (after
   `gc`, `purge` or a permanent delete); without it a backup only grows, which is the safer default.
+  `--mirror` removes nothing if the live store is missing anything its history needs (a lost file, or
+  the wrong store), so damage on the live drive is never copied over the backup's good copies.
   `backup` will not write into a folder that is not empty and not already a backup, and will not create
   a folder whose parent is missing (an unplugged drive).
 * To copy it offsite instead (rsync, Backblaze B2, ...), copy the backup folder, not the live store.

@@ -589,6 +589,26 @@ fn backup_command(root: &Path, args: BackupArgs) -> CliResult {
             String::new()
         }
     );
+    if !report.missing.is_empty() {
+        for id in report.missing.iter().take(20) {
+            println!(
+                "PROBLEM: object {id} is needed by the store's history but is not in the store"
+            );
+        }
+        if report.missing.len() > 20 {
+            println!(
+                "PROBLEM: and {} more missing objects",
+                report.missing.len() - 20
+            );
+        }
+        return Err(format!(
+            "the store is missing {} objects its history needs, so --mirror removed nothing from \
+             the backup and kept its previous database (the backup may hold the only good copies). \
+             Run `stemma verify`, and check that this is the right store",
+            report.missing.len()
+        )
+        .into());
+    }
     if !report.is_ok() {
         for id in &report.corrupt {
             println!("PROBLEM: object {id} in the store is corrupt; not copied");

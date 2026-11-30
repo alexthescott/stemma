@@ -43,11 +43,14 @@ pub struct BackupReport {
     /// Source objects that failed their hash while being copied (not copied). Any entry means
     /// the store itself is damaged: run `stemma verify`.
     pub corrupt: Vec<Hash>,
+    /// Mirror mode only: objects the store's history needs but the store does not have (a lost
+    /// file). Any entry means nothing was removed and the previous database stays.
+    pub missing: Vec<Hash>,
 }
 
 impl BackupReport {
     pub fn is_ok(&self) -> bool {
-        self.corrupt.is_empty()
+        self.corrupt.is_empty() && self.missing.is_empty()
     }
 }
 
@@ -180,11 +183,58 @@ pub fn backup(
         return Ok(report);
     }
 
+    if opts.mirror {
+        // Pruning makes the backup match the store, so the store must be whole first: a store
+        // that lost files (or the wrong store) would otherwise take the backup's good copies
+        // with it.
+        report.missing = missing_from_source(&new_db, &to, &ids)?;
+        if !report.missing.is_empty() {
+            let _ = fs::remove_file(&new_db);
+            return Ok(report);
+        }
+    }
     install_database(&new_db, &dest_real)?;
     if opts.mirror {
         report.removed = prune_removed(&to, &ids)?;
     }
     Ok(report)
+}
+
+/// The objects the database snapshot `db` refers to (each version, its file list, and every
+/// chunk) that are not among the store's `listed` objects. File lists are read from the backup,
+/// which by now holds every listed object.
+fn missing_from_source(
+    db: &Path,
+    backup: &LooseFileStore,
+    listed: &[Hash],
+) -> Result<Vec<Hash>, RepoError> {
+    let have: HashSet<Hash> = listed.iter().copied().collect();
+    let conn =
+        rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut stmt = conn.prepare("SELECT id, manifest_id FROM snapshots ORDER BY id")?;
+    let rows: Vec<(String, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let parse = |s: &str| {
+        s.parse::<Hash>()
+            .map_err(|_| invalid(format!("the database names a bad object id {s}")))
+    };
+    let mut missing = std::collections::BTreeSet::new();
+    for (sid, mid) in rows {
+        let (sid, mid) = (parse(&sid)?, parse(&mid)?);
+        if !have.contains(&sid) {
+            missing.insert(sid);
+        }
+        if !have.contains(&mid) {
+            missing.insert(mid);
+            continue;
+        }
+        let manifest = crate::model::Manifest::decode(&backup.get(&mid)?)?;
+        for e in manifest.entries() {
+            missing.extend(e.chunks.iter().filter(|c| !have.contains(c)));
+        }
+    }
+    Ok(missing.into_iter().collect())
 }
 
 /// Checks that `dest` is a safe place to back up to and lays out its folders. Returns the real
@@ -534,10 +584,14 @@ mod tests {
         let pid = repo.create_project("album").unwrap();
         commit(&mut repo, pid, &[("a.txt", b"alpha")], "v1");
         let dest = d.path().join("bk");
+
+        // An object nothing refers to any more, as gc or purge would leave and then delete.
+        let orphan = ingest_reader(repo.blobs(), &b"orphan"[..])
+            .unwrap()
+            .file_hash;
         run(&dd, &dest, &BackupOptions::default()).unwrap();
         let before = object_store(&dest).list().unwrap().len();
-
-        assert!(repo.blobs().delete(&Hash::of(b"alpha")).unwrap()); // as gc or purge would
+        assert!(repo.blobs().delete(&orphan).unwrap());
         run(&dd, &dest, &BackupOptions::default()).unwrap();
         assert_eq!(
             object_store(&dest).list().unwrap().len(),
@@ -551,5 +605,39 @@ mod tests {
         let r = run(&dd, &dest, &mirror).unwrap();
         assert_eq!(r.removed, 1);
         assert_eq!(object_store(&dest).list().unwrap().len(), before - 1);
+    }
+
+    #[test]
+    fn mirror_from_a_store_that_lost_objects_removes_nothing_and_keeps_the_old_database() {
+        let (d, dd, mut repo) = store();
+        let pid = repo.create_project("album").unwrap();
+        commit(&mut repo, pid, &[("a.txt", b"alpha")], "v1");
+        let dest = d.path().join("bk");
+        run(&dd, &dest, &BackupOptions::default()).unwrap();
+        let good_db = fs::read(dest.join("meta.db")).unwrap();
+        let before = object_store(&dest).list().unwrap();
+
+        // The drive lost a file the history still needs (a crash, a disk repair).
+        commit(
+            &mut repo,
+            pid,
+            &[("a.txt", b"alpha"), ("b.txt", b"bravo")],
+            "v2",
+        );
+        let lost = Hash::of(b"alpha");
+        fs::remove_file(object_store(dd.root()).path_for(&lost)).unwrap();
+
+        let mirror = BackupOptions {
+            mirror: true,
+            ..Default::default()
+        };
+        let r = run(&dd, &dest, &mirror).unwrap();
+        assert_eq!(r.missing, vec![lost]);
+        assert!(!r.is_ok());
+        assert_eq!(r.removed, 0);
+        for id in &before {
+            assert!(object_store(&dest).has(id).unwrap(), "{id} was pruned");
+        }
+        assert_eq!(fs::read(dest.join("meta.db")).unwrap(), good_db);
     }
 }
