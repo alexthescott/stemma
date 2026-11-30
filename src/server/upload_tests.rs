@@ -1,5 +1,6 @@
 use super::tests::*;
 use crate::net::http::enc;
+use crate::repo::CommitInfo;
 use crate::repo::Repo;
 use axum::http::Method;
 use axum::http::StatusCode;
@@ -1145,8 +1146,16 @@ fn album_with_folders(r: &mut Repo) {
     };
     let m = crate::model::Manifest::with_dirs(vec![entry], vec!["Bounces".into()]).unwrap();
     let pid = r.create_project("album").unwrap();
-    r.commit(pid, crate::repo::MAIN_LINE, &m, "Alex", "first take")
-        .unwrap();
+    r.commit(
+        pid,
+        crate::repo::MAIN_LINE,
+        &m,
+        CommitInfo {
+            author: "Alex",
+            message: "first take",
+        },
+    )
+    .unwrap();
 }
 
 #[tokio::test]

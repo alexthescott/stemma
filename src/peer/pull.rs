@@ -991,6 +991,7 @@ mod tests {
     use super::super::testkit::{manifest, node, noise};
     use super::*;
     use crate::model::ManifestEntry;
+    use crate::repo::CommitInfo;
     use crate::repo::ProjectId;
 
     use std::sync::atomic::AtomicBool;
@@ -1185,7 +1186,16 @@ mod tests {
                 ("notes.txt", b"v1".to_vec()),
             ],
         );
-        r.commit(p, "main", &m1, "alice", "first").unwrap();
+        r.commit(
+            p,
+            "main",
+            &m1,
+            CommitInfo {
+                author: "alice",
+                message: "first",
+            },
+        )
+        .unwrap();
         let m2 = manifest(
             &r,
             &[
@@ -1193,7 +1203,17 @@ mod tests {
                 ("notes.txt", b"v2".to_vec()),
             ],
         );
-        let head = r.commit(p, "main", &m2, "alice", "second").unwrap();
+        let head = r
+            .commit(
+                p,
+                "main",
+                &m2,
+                CommitInfo {
+                    author: "alice",
+                    message: "second",
+                },
+            )
+            .unwrap();
         r.fork_line(p, "main", "alt").unwrap();
         (d, Fake::new(r, "album"), head)
     }
@@ -1284,7 +1304,16 @@ mod tests {
                     ("notes.txt", b"v3".to_vec()),
                 ],
             );
-            a.commit(pid, "main", &m, "alice", "third").unwrap();
+            a.commit(
+                pid,
+                "main",
+                &m,
+                CommitInfo {
+                    author: "alice",
+                    message: "third",
+                },
+            )
+            .unwrap();
         }
         let next = preview_pull(&bob, &src, KEY, album(&src)).unwrap();
         assert_eq!(next.snapshots, 1);
@@ -1316,7 +1345,17 @@ mod tests {
         let (_b, mut bob) = node("bob");
         let secret = bob.create_project("secret").unwrap();
         let m = manifest(&bob, &[("private.txt", b"private".to_vec())]);
-        let foreign = bob.commit(secret, "main", &m, "bob", "private").unwrap();
+        let foreign = bob
+            .commit(
+                secret,
+                "main",
+                &m,
+                CommitInfo {
+                    author: "bob",
+                    message: "private",
+                },
+            )
+            .unwrap();
         // Snapshot ids resolve across projects: a line in the mirrored project pointing here
         // would let anyone who can see `album` read `secret`.
         *src.extra_ref.lock().unwrap() = Some(("stolen".into(), foreign));
@@ -1352,7 +1391,16 @@ mod tests {
                     ("cover.png", noise(5000, 9)),
                 ],
             );
-            r.commit(p, "main", &m, "alice", "third").unwrap()
+            r.commit(
+                p,
+                "main",
+                &m,
+                CommitInfo {
+                    author: "alice",
+                    message: "third",
+                },
+            )
+            .unwrap()
         };
         let r = pull(&mut bob, &src).unwrap();
         assert_eq!(r.snapshots, 1);
@@ -1373,13 +1421,32 @@ mod tests {
         pull(&mut bob, &src).unwrap();
         let pid = bob.project_by_uid(&src.uid).unwrap().unwrap().0;
         let mine = manifest(&bob, &[("my.txt", b"mine".to_vec())]);
-        let my_head = bob.commit(pid, "main", &mine, "bob", "my take").unwrap();
+        let my_head = bob
+            .commit(
+                pid,
+                "main",
+                &mine,
+                CommitInfo {
+                    author: "bob",
+                    message: "my take",
+                },
+            )
+            .unwrap();
         // Alice moves on; Bob pulls again.
         {
             let mut r = src.repo.lock().unwrap();
             let p = src.pid(&r);
             let m = manifest(&r, &[("other.txt", b"x".to_vec())]);
-            r.commit(p, "main", &m, "alice", "diverge").unwrap();
+            r.commit(
+                p,
+                "main",
+                &m,
+                CommitInfo {
+                    author: "alice",
+                    message: "diverge",
+                },
+            )
+            .unwrap();
         }
         pull(&mut bob, &src).unwrap();
         assert_eq!(
@@ -1400,7 +1467,15 @@ mod tests {
         let pid = bob.project_by_uid(&src.uid).unwrap().unwrap().0;
         let m = manifest(&bob, &[("x.txt", b"x".to_vec())]);
         let err = bob
-            .commit(pid, "main@alice", &m, "bob", "nope")
+            .commit(
+                pid,
+                "main@alice",
+                &m,
+                CommitInfo {
+                    author: "bob",
+                    message: "nope",
+                },
+            )
             .unwrap_err();
         assert!(err.to_string().contains("mirrors another node"), "{err}");
         let head = bob.line_head(pid, "main@alice").unwrap();
@@ -1490,7 +1565,16 @@ mod tests {
         // Bob has a device-style local line that happens to look like a mirror name.
         bob.fork_line(pid, "main@alice", "alt-copy").unwrap();
         let m = manifest(&bob, &[("z.txt", b"z".to_vec())]);
-        bob.commit(pid, "alt-copy", &m, "bob", "mine").unwrap();
+        bob.commit(
+            pid,
+            "alt-copy",
+            &m,
+            CommitInfo {
+                author: "bob",
+                message: "mine",
+            },
+        )
+        .unwrap();
         // A different peer's key can't take over alice's mirror.
         let head = bob.line_head(pid, "alt-copy").unwrap().unwrap();
         assert!(bob
@@ -1531,19 +1615,46 @@ mod tests {
         assert_eq!(st[1].peer_name.as_deref(), None, "unpaired in this fixture");
 
         // Move forward: in sync.
-        bob.apply_merge(pid, "main", "main@alice", &HashMap::new(), "bob", "ff")
-            .unwrap();
+        bob.apply_merge(
+            pid,
+            "main",
+            "main@alice",
+            &HashMap::new(),
+            CommitInfo {
+                author: "bob",
+                message: "ff",
+            },
+        )
+        .unwrap();
         assert_eq!(states(&bob, pid)[1].1, InSync);
         // Bob works on: ahead.
         let m = manifest(&bob, &[("mine.txt", b"x".to_vec())]);
-        bob.commit(pid, "main", &m, "bob", "mine").unwrap();
+        bob.commit(
+            pid,
+            "main",
+            &m,
+            CommitInfo {
+                author: "bob",
+                message: "mine",
+            },
+        )
+        .unwrap();
         assert_eq!(states(&bob, pid)[1].1, Ahead);
         // Alice works on too: diverged, and nothing was moved by pulling.
         {
             let mut r = src.repo.lock().unwrap();
             let p = src.pid(&r);
             let m = manifest(&r, &[("hers.txt", b"y".to_vec())]);
-            r.commit(p, "main", &m, "alice", "hers").unwrap();
+            r.commit(
+                p,
+                "main",
+                &m,
+                CommitInfo {
+                    author: "alice",
+                    message: "hers",
+                },
+            )
+            .unwrap();
         }
         pull(&mut bob, &src).unwrap();
         assert_eq!(states(&bob, pid)[1].1, Diverged);
@@ -1569,8 +1680,10 @@ mod tests {
             "main",
             "main@alice",
             &std::collections::HashMap::new(),
-            "bob",
-            "ff",
+            CommitInfo {
+                author: "bob",
+                message: "ff",
+            },
         )
         .unwrap();
         // Both sides add byte-identical cover art on their own.
@@ -1586,7 +1699,16 @@ mod tests {
                     ("cover.png", cover.clone()),
                 ],
             );
-            r.commit(p, "main", &m, "alice", "cover").unwrap();
+            r.commit(
+                p,
+                "main",
+                &m,
+                CommitInfo {
+                    author: "alice",
+                    message: "cover",
+                },
+            )
+            .unwrap();
         }
         let m = manifest(
             &bob,
@@ -1596,7 +1718,16 @@ mod tests {
                 ("cover.png", cover),
             ],
         );
-        bob.commit(pid, "main", &m, "bob", "cover").unwrap();
+        bob.commit(
+            pid,
+            "main",
+            &m,
+            CommitInfo {
+                author: "bob",
+                message: "cover",
+            },
+        )
+        .unwrap();
         let before = bob.blobs().list().unwrap().len();
         let r = pull(&mut bob, &src).unwrap();
         assert_eq!(
@@ -1617,8 +1748,10 @@ mod tests {
             "main",
             "main@alice",
             &std::collections::HashMap::new(),
-            "bob",
-            "merge",
+            CommitInfo {
+                author: "bob",
+                message: "merge",
+            },
         )
         .unwrap();
         assert_eq!(states(&bob, pid)[1].1, crate::repo::LineSync::Ahead);
@@ -1849,7 +1982,16 @@ mod tests {
         a.set_member_by_id(pid, alex, Access::Owner).unwrap();
         a.set_member_by_id(pid, eve, Access::Editor).unwrap();
         let m = manifest(&a, &[("notes.txt", b"v1".to_vec())]);
-        a.commit(pid, "main", &m, "alex", "first").unwrap();
+        a.commit(
+            pid,
+            "main",
+            &m,
+            CommitInfo {
+                author: "alex",
+                message: "first",
+            },
+        )
+        .unwrap();
         let a_key = a.identity_of(alex).unwrap().0;
         let src = Fake::new(a, "album");
         let mut names = Vec::new();

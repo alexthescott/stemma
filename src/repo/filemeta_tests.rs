@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::{Manifest, ManifestEntry};
+use crate::repo::CommitInfo;
 use crate::repo::{DataDir, Role, MAIN_LINE};
 use crate::store::ingest_reader;
 use std::collections::HashSet;
@@ -290,7 +291,16 @@ fn a_forked_project_starts_with_a_copy_and_then_goes_its_own_way() {
     let alex = user(&mut r, "alex");
     let m = manifest(&r, &[("kick.wav", b"kick")]);
     let kick = m.entries()[0].file_hash;
-    r.commit(p, MAIN_LINE, &m, "alex", "one").unwrap();
+    r.commit(
+        p,
+        MAIN_LINE,
+        &m,
+        CommitInfo {
+            author: "alex",
+            message: "one",
+        },
+    )
+    .unwrap();
     r.set_label(p, &kick, Some("green"), "alex").unwrap();
     r.add_note(p, &kick, alex, "alex", "keep").unwrap();
     let gone = r.add_note(p, &kick, alex, "alex", "deleted").unwrap();
@@ -355,7 +365,16 @@ fn purging_a_file_erases_its_metadata_as_tombstones() {
         .find(|e| e.path == "secret.wav")
         .unwrap()
         .file_hash;
-    r.commit(p, MAIN_LINE, &m, "alex", "one").unwrap();
+    r.commit(
+        p,
+        MAIN_LINE,
+        &m,
+        CommitInfo {
+            author: "alex",
+            message: "one",
+        },
+    )
+    .unwrap();
     for f in [&keep, &secret] {
         r.set_label(p, f, Some("red"), "alex").unwrap();
         r.add_note(p, f, alex, "alex", "note").unwrap();

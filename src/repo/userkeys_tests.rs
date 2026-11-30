@@ -22,7 +22,16 @@ fn commit(r: &mut Repo, pid: ProjectId, text: &[u8]) -> Hash {
         chunks: rec.chunks,
     }])
     .unwrap();
-    r.commit(pid, MAIN_LINE, &m, "alex", "m").unwrap()
+    r.commit(
+        pid,
+        MAIN_LINE,
+        &m,
+        CommitInfo {
+            author: "alex",
+            message: "m",
+        },
+    )
+    .unwrap()
 }
 
 #[test]

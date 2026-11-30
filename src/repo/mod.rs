@@ -66,6 +66,13 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::fmt;
 use std::sync::Arc;
 
+/// What a new version says about itself: who made it and why.
+#[derive(Clone, Copy, Debug)]
+pub struct CommitInfo<'a> {
+    pub author: &'a str,
+    pub message: &'a str,
+}
+
 pub type ProjectId = i64;
 pub const MAIN_LINE: &str = "main";
 const MIN_PREFIX: usize = 6;
@@ -315,10 +322,9 @@ impl Repo {
         project: ProjectId,
         line: &str,
         manifest: &Manifest,
-        author: &str,
-        message: &str,
+        info: CommitInfo,
     ) -> Result<Hash> {
-        self.commit_inner(project, line, None, manifest, author, message)
+        self.commit_inner(project, line, None, manifest, info)
     }
 
     /// A merge: the new snapshot has two parents, the line's head and `theirs`.
@@ -328,10 +334,9 @@ impl Repo {
         line: &str,
         theirs: Hash,
         manifest: &Manifest,
-        author: &str,
-        message: &str,
+        info: CommitInfo,
     ) -> Result<Hash> {
-        self.commit_inner(project, line, Some(theirs), manifest, author, message)
+        self.commit_inner(project, line, Some(theirs), manifest, info)
     }
 
     fn commit_inner(
@@ -340,8 +345,7 @@ impl Repo {
         line: &str,
         second_parent: Option<Hash>,
         manifest: &Manifest,
-        author: &str,
-        message: &str,
+        info: CommitInfo,
     ) -> Result<Hash> {
         self.ensure_local_line(project, line)?;
         let head = self.line_head(project, line)?;
@@ -349,9 +353,9 @@ impl Repo {
         let snapshot = Snapshot {
             manifest_id,
             parents: head.into_iter().chain(second_parent).collect(),
-            author: author.to_owned(),
+            author: info.author.to_owned(),
             timestamp: (self.clock)(),
-            message: message.to_owned(),
+            message: info.message.to_owned(),
         };
         let id = self.blobs.put(&snapshot.encode())?.id;
 

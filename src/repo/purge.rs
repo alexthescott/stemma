@@ -19,6 +19,7 @@ use super::{hash_col, insert_snapshot, ProjectId, Repo, RepoError, Result};
 use crate::db::to_sql_int;
 use crate::ingest::normalize_relative;
 use crate::model::{Hash, Manifest, ManifestEntry, Snapshot};
+use crate::repo::CommitInfo;
 use rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::{Duration, SystemTime};
@@ -213,7 +214,7 @@ impl Repo {
             kept.into_iter().cloned().collect(),
             surviving_dirs(&manifest, &patterns),
         )?;
-        self.commit(project, line, &new, author, message)
+        self.commit(project, line, &new, CommitInfo { author, message })
     }
 
     /// Works out a purge without changing anything. `protect` are objects that must not be freed

@@ -5,6 +5,7 @@ use super::super::session::Session;
 use super::super::AppState;
 use super::hex;
 use crate::repo::Access;
+use crate::repo::CommitInfo;
 use axum::extract::{Path, Query, State};
 use axum::{Extension, Json};
 use serde::Deserialize;
@@ -120,8 +121,16 @@ pub async fn merge(
         .with_repo(move |r| {
             let pid = require_merge_into(r, &sess, &project, &body.into)?;
             let previous = r.line_head(pid, &body.into)?;
-            let out =
-                r.apply_merge(pid, &body.into, &body.from, &resolutions, &author, &message)?;
+            let out = r.apply_merge(
+                pid,
+                &body.into,
+                &body.from,
+                &resolutions,
+                CommitInfo {
+                    author: &author,
+                    message: &message,
+                },
+            )?;
             Ok((out, previous))
         })
         .await?;

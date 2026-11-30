@@ -6,6 +6,7 @@ use super::super::AppState;
 use super::diffing::{plan, Diff, Mode};
 use super::{not_found, Upload};
 use crate::model::{Hash, Manifest};
+use crate::repo::CommitInfo;
 use crate::repo::{Access, Repo, RepoError};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -170,7 +171,15 @@ fn save_upload(
         req.message
     };
     let manifest = Manifest::with_dirs(p.entries, p.dirs).map_err(RepoError::from)?;
-    let snapshot = r.commit(pid, &target, &manifest, &sess.name, &message)?;
+    let snapshot = r.commit(
+        pid,
+        &target,
+        &manifest,
+        CommitInfo {
+            author: &sess.name,
+            message: &message,
+        },
+    )?;
     Ok(Outcome::Done {
         snapshot,
         diff: p.diff,

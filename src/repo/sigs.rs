@@ -126,6 +126,7 @@ mod tests {
     use super::*;
     use crate::identity::NodeKey;
     use crate::model::{Manifest, ManifestEntry};
+    use crate::repo::CommitInfo;
     use crate::repo::{DataDir, MAIN_LINE};
     use crate::store::ingest_reader;
 
@@ -145,7 +146,16 @@ mod tests {
             chunks: rec.chunks,
         }])
         .unwrap();
-        r.commit(pid, MAIN_LINE, &m, "alex", "m").unwrap()
+        r.commit(
+            pid,
+            MAIN_LINE,
+            &m,
+            CommitInfo {
+                author: "alex",
+                message: "m",
+            },
+        )
+        .unwrap()
     }
 
     #[test]

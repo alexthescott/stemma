@@ -279,6 +279,7 @@ pub fn parse_size(text: &str) -> std::result::Result<u64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::repo::CommitInfo;
 
     #[test]
     fn sizes_are_read_in_the_units_people_type() {
@@ -327,7 +328,16 @@ mod tests {
             })
             .collect();
         let m = crate::model::Manifest::new(entries).unwrap();
-        r.commit(pid, line, &m, "t", "m").unwrap();
+        r.commit(
+            pid,
+            line,
+            &m,
+            CommitInfo {
+                author: "t",
+                message: "m",
+            },
+        )
+        .unwrap();
     }
 
     fn measure(r: &Repo) -> StorageReport {

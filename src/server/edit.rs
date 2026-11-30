@@ -6,6 +6,7 @@ use super::error::{ApiError, ApiResult};
 use super::session::Session;
 use super::AppState;
 use crate::model::Hash;
+use crate::repo::CommitInfo;
 use crate::repo::{
     apply_edits, describe_edits, Access, EditOp, Repo, RepoError, Role, StoredFile, MAX_EDIT_OPS,
 };
@@ -174,7 +175,15 @@ impl Save {
         } else {
             message
         };
-        let snapshot = r.commit(pid, &line, &manifest, &author, &message)?;
+        let snapshot = r.commit(
+            pid,
+            &line,
+            &manifest,
+            CommitInfo {
+                author: &author,
+                message: &message,
+            },
+        )?;
         Ok(Saved::Made {
             snapshot,
             line,

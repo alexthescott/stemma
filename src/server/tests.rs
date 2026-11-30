@@ -1,5 +1,6 @@
 use super::*;
 use crate::model::Manifest;
+use crate::repo::CommitInfo;
 use crate::repo::{DataDir, Repo};
 use axum::body::Body;
 use axum::http::{HeaderMap, StatusCode};
@@ -480,8 +481,16 @@ pub fn commit_samples(repo: &mut Repo, project: &str, files: &[(&str, Vec<u8>)])
         .collect();
     let m = Manifest::new(entries).unwrap();
     let pid = repo.create_project(project).unwrap();
-    repo.commit(pid, MAIN_LINE, &m, "Alex", "first take")
-        .unwrap();
+    repo.commit(
+        pid,
+        MAIN_LINE,
+        &m,
+        CommitInfo {
+            author: "Alex",
+            message: "first take",
+        },
+    )
+    .unwrap();
 }
 
 fn album_env() -> Env {

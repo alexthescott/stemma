@@ -146,6 +146,7 @@ mod tests {
     use super::*;
     use crate::model::{Manifest, ManifestEntry};
     use crate::preview::ffmpeg::MediaTools;
+    use crate::repo::CommitInfo;
     use crate::repo::{DataDir, MAIN_LINE};
     use crate::store::{ingest_reader, LooseFileStore};
     use std::io::Cursor;
@@ -207,7 +208,15 @@ mod tests {
         e.repo
             .lock()
             .unwrap()
-            .commit(e.pid, MAIN_LINE, &Manifest::new(entries).unwrap(), "t", "m")
+            .commit(
+                e.pid,
+                MAIN_LINE,
+                &Manifest::new(entries).unwrap(),
+                CommitInfo {
+                    author: "t",
+                    message: "m",
+                },
+            )
             .unwrap();
     }
 

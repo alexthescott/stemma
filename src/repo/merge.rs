@@ -355,8 +355,7 @@ impl Repo {
         into: &str,
         from: &str,
         resolutions: &HashMap<String, Resolution>,
-        author: &str,
-        message: &str,
+        info: super::CommitInfo,
     ) -> Result<MergeOutcome> {
         let preview = self.merge_preview(project, into, from)?;
         match preview.state {
@@ -380,8 +379,7 @@ impl Repo {
                     &self.manifest_of(&preview.theirs)?,
                 );
                 let manifest = resolve(result, resolutions, from)?;
-                let snapshot =
-                    self.commit_merge(project, into, preview.theirs, &manifest, author, message)?;
+                let snapshot = self.commit_merge(project, into, preview.theirs, &manifest, info)?;
                 Ok(MergeOutcome {
                     snapshot,
                     fast_forward: false,

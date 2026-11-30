@@ -7,6 +7,7 @@ use super::peer;
 use super::users::{init, user_command};
 use super::{open_repo, short, CliResult};
 use crate::ingest::{ingest_dir, IgnoreRules};
+use crate::repo::CommitInfo;
 use crate::repo::{checkout, gc_execute, gc_plan, verify, DataDir, Repo, MAIN_LINE};
 use std::error::Error;
 use std::path::Path;
@@ -344,7 +345,15 @@ fn snapshot_command(root: &Path, args: SnapshotArgs) -> CliResult {
         }
     }
     let author = author_or_user(args.author);
-    let id = repo.commit(pid, &args.line, &out.manifest, &author, &args.message)?;
+    let id = repo.commit(
+        pid,
+        &args.line,
+        &out.manifest,
+        CommitInfo {
+            author: &author,
+            message: &args.message,
+        },
+    )?;
     println!("{}  {} files, {} bytes", id, out.files, out.bytes);
     // A local snapshot is the owner's own act and is only refused when asked (`--within-limit`),
     // but say so if it went over.
@@ -493,7 +502,16 @@ fn merge_command(root: &Path, args: MergeArgs) -> CliResult {
     let message = args
         .message
         .unwrap_or_else(|| format!("Merge {from} into {into}"));
-    let out = repo.apply_merge(pid, into, from, &resolutions, &author, &message)?;
+    let out = repo.apply_merge(
+        pid,
+        into,
+        from,
+        &resolutions,
+        CommitInfo {
+            author: &author,
+            message: &message,
+        },
+    )?;
     if out.fast_forward {
         println!("{into:?} moved forward to {}", short(&out.snapshot));
     } else {

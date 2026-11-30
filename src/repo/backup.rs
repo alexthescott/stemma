@@ -427,6 +427,7 @@ fn prune_removed(to: &LooseFileStore, kept: &[Hash]) -> Result<usize, RepoError>
 mod tests {
     use super::*;
     use crate::model::{Manifest, ManifestEntry};
+    use crate::repo::CommitInfo;
     use crate::repo::{Repo, MAIN_LINE};
     use crate::store::ingest_reader;
     use tempfile::TempDir;
@@ -452,8 +453,16 @@ mod tests {
                 }
             })
             .collect();
-        repo.commit(pid, MAIN_LINE, &Manifest::new(entries).unwrap(), "t", msg)
-            .unwrap();
+        repo.commit(
+            pid,
+            MAIN_LINE,
+            &Manifest::new(entries).unwrap(),
+            CommitInfo {
+                author: "t",
+                message: msg,
+            },
+        )
+        .unwrap();
     }
 
     fn run(dd: &DataDir, dest: &Path, opts: &BackupOptions) -> Result<BackupReport, RepoError> {
