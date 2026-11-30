@@ -123,10 +123,9 @@ async fn instance(State(state): State<AppState>, parts: axum::http::request::Par
         .into_response()
 }
 
-pub fn router(state: AppState) -> Router {
-    let local = local_routes(&state);
-    let machine = machine_routes(&state);
-    let public = Router::new()
+/// Answers anyone: health, sign-in in its forms, and accepting an invite.
+fn public_routes() -> Router<AppState> {
+    Router::new()
         .route("/healthz", get(healthz))
         .route("/api/instance", get(instance))
         .route("/theme.js", get(prefs::theme_js))
@@ -141,8 +140,12 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/api/invites/{token}",
             get(accounts::invite_info).post(accounts::accept_invite),
-        );
-    // Upload bodies are streamed to disk, never buffered, so no size cap applies.
+        )
+}
+
+/// Uploads, from opening one to committing it. Bodies are streamed to disk, never buffered, so
+/// the routes that take a file's bytes have no size cap.
+fn upload_routes() -> Router<AppState> {
     let streaming = Router::new()
         .route("/api/uploads/{id}/file", put(upload::put_file))
         .route("/api/uploads/{id}/zip", post(upload::zip))
@@ -151,7 +154,7 @@ pub fn router(state: AppState) -> Router {
             axum::routing::patch(upload::part_append),
         )
         .layer(DefaultBodyLimit::disable());
-    let private = Router::new()
+    Router::new()
         .merge(streaming)
         .route("/api/projects/{project}/uploads", post(upload::create))
         .route(
@@ -169,9 +172,13 @@ pub fn router(state: AppState) -> Router {
             "/api/uploads/{id}/parts/{part}/finish",
             post(upload::part_finish),
         )
+}
+
+/// The signed-in person: their account, preferences, picture, passkeys, tokens and sign-ins.
+fn me_routes() -> Router<AppState> {
+    Router::new()
         .route("/api/me", get(me))
         .route("/api/node", get(node_info::get))
-        .merge(local)
         .route("/api/me/prefs", get(prefs::get).post(prefs::set))
         .route(
             "/api/me/avatar",
@@ -204,7 +211,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/signin/vouch", post(vouch::vouch))
         .route("/api/me/password", post(accounts::change_password))
         .route("/api/me/name", post(accounts::change_name))
-        .merge(machine)
+}
+
+/// Projects and what is in them, people and their access, and the node's own status.
+fn project_routes() -> Router<AppState> {
+    Router::new()
         .route("/api/status", get(status))
         .route("/api/events", get(events::stream))
         .route("/api/update-check", post(node_info::update_check))
@@ -303,13 +314,22 @@ pub fn router(state: AppState) -> Router {
             "/api/projects/{project}/members/{user}",
             axum::routing::delete(api::remove_member),
         )
+}
+
+pub fn router(state: AppState) -> Router {
+    let private = Router::new()
+        .merge(upload_routes())
+        .merge(me_routes())
+        .merge(local_routes(&state))
+        .merge(machine_routes(&state))
+        .merge(project_routes())
         .layer(middleware::from_fn_with_state(
             state.clone(),
             session::require_auth,
         ));
 
     Router::new()
-        .merge(public)
+        .merge(public_routes())
         .merge(peer::routes(state.clone()))
         .merge(private)
         .fallback(assets::serve_asset)

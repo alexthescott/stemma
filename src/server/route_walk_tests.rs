@@ -81,7 +81,7 @@ fn all_routes() -> Vec<Route> {
         (a, a + src[a..].find(to).unwrap())
     };
     let machine = span("fn machine_routes", "\n}\n");
-    let public = span("let public = Router::new()", ";\n");
+    let public = span("fn public_routes", "\n}\n");
     let local = span("fn local_routes", "\n}\n");
     let mut out = routes_in(src, |i| {
         if (machine.0..machine.1).contains(&i) {
