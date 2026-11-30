@@ -1,11 +1,6 @@
-//! How this computer takes part, chosen once and remembered in the user config (beside
-//! `data_dir`): only syncing folders with a node, or hosting a node; and, for a host, who can
-//! reach it.
-//!
-//! Every reach keeps `stemma serve` on loopback. A tailnet or public address is put in front of it
-//! by something else on this computer (`tailscale serve`, a Cloudflare Tunnel, Caddy), so the
-//! server never listens on a network interface unless someone asks for that by hand
-//! (`--bind ... --allow-remote`).
+//! This computer's role (sync-only client or host) and reach, kept in the user config beside
+//! `data_dir`. Every reach keeps `stemma serve` on loopback; `tailscale serve`, a tunnel or Caddy
+//! sits in front. Listening on a network interface takes `--bind ... --allow-remote` by hand.
 //!
 //! ```toml
 //! data_dir = "/Volumes/Stemma/stemma"
@@ -24,7 +19,6 @@ use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
 
-/// The port `stemma serve` listens on when nothing else is said.
 pub const DEFAULT_PORT: u16 = 8080;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,11 +47,9 @@ impl Role {
     }
 }
 
-/// Who can reach a node.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ReachMode {
-    /// Only this computer.
     #[default]
     Local,
     /// Devices on the same Tailscale network, through `tailscale serve`.
@@ -91,18 +83,16 @@ pub struct Reach {
     pub mode: ReachMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
-    /// The public address a tunnel or proxy serves this node at (`mode = "public"`).
+    /// Only for `mode = "public"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub public_url: Option<String>,
 }
 
-/// What the user config says about this computer's part. A missing `role` is read from whether a
-/// store is remembered: a computer that has one hosts it.
+/// A missing `role` means host when a store is remembered.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Hosting {
     pub role: Option<Role>,
     pub reach: Reach,
-    /// Whether the config remembers a store (`data_dir`).
     pub has_store: bool,
 }
 
@@ -119,7 +109,7 @@ impl Hosting {
         self.reach.port.unwrap_or(DEFAULT_PORT)
     }
 
-    /// Where `stemma serve` listens: always loopback (see the module notes).
+    /// Always loopback.
     pub fn bind(&self) -> SocketAddr {
         SocketAddr::from(([127, 0, 0, 1], self.port()))
     }
@@ -143,7 +133,7 @@ fn read_table(config: &Path) -> Result<toml::Table, DataDirError> {
     }
 }
 
-/// Reads the role and reach from the user config. A missing file is a fresh computer.
+/// A missing file is a fresh computer.
 pub fn load(config: &Path) -> Result<Hosting, DataDirError> {
     let text = match fs::read_to_string(config) {
         Ok(t) => t,
@@ -215,7 +205,6 @@ mod tests {
         assert_eq!(h.role, Some(Role::Host));
         assert_eq!(h.reach, reach);
         assert_eq!(h.bind().to_string(), "127.0.0.1:9000");
-        // The store is still remembered.
         let text = fs::read_to_string(&config).unwrap();
         assert!(text.contains("/Volumes/Stemma/stemma"), "{text}");
     }

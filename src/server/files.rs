@@ -1,6 +1,3 @@
-//! Serving stored files: content types, safe disposition, HTTP Range, streaming
-//! out of the chunk store (or a local derived file) without buffering whole files.
-
 use super::error::{ApiError, ApiResult};
 use super::AppState;
 use crate::model::Hash;
@@ -42,9 +39,8 @@ pub fn extension(name: &str) -> String {
         .unwrap_or_default()
 }
 
-/// `(mime type, kind, safe to display inline)`. Anything not listed is an
-/// opaque download. HTML/JS/XML are deliberately served as plain text so user
-/// files can never run in the app's origin.
+/// `(mime type, kind, safe inline)`. HTML/JS/XML are served as plain text so user files never run
+/// in the app's origin.
 pub fn classify(name: &str) -> (&'static str, Kind, bool) {
     match extension(name).as_str() {
         "png" => ("image/png", Kind::Image, true),
@@ -74,7 +70,6 @@ pub fn classify(name: &str) -> (&'static str, Kind, bool) {
     }
 }
 
-/// Whether the browser should show a file in place or save it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Disposition {
     Inline,
@@ -261,12 +256,9 @@ pub fn respond(
     res
 }
 
-/// `(Content-Security-Policy, X-Frame-Options)` for a served file.
-///
-/// Everything is sandboxed and unframeable, except PDFs: browsers refuse to run their built-in
-/// PDF viewer inside a sandboxed document, so a PDF gets no `sandbox` but may be framed by the
-/// app itself (the viewer embeds it). The PDF still loads nothing else and runs no page script;
-/// any script inside the PDF runs only in the browser's isolated viewer, never in the app origin.
+/// Everything is sandboxed and unframeable except PDFs: built-in viewers refuse sandboxed
+/// documents, so the app may frame one. A PDF still loads nothing else; its scripts run only in the
+/// browser's isolated viewer.
 pub fn file_policy(content_type: &str) -> (&'static str, &'static str) {
     if content_type == "application/pdf" {
         (

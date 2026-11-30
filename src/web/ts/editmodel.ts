@@ -1,14 +1,8 @@
-// The desktop's model: a version's files and folders, plus the changes waiting to be saved.
-//
-// Nothing here touches the page. `applyAll` plays pending operations over a version and returns
-// the tree you would get, with enough provenance (where each file came from, whether it was
-// edited) to draw "new", "moved" and "edited" marks. The rules mirror src/repo/edit.rs, which
-// is what actually saves them: a move or copy never overwrites, a folder can't go inside itself,
-// nothing goes under a file, and taking the last file out of a folder leaves the folder.
+// Rules mirror src/repo/edit.rs, which does the saving: a move or copy never overwrites, a folder
+// can't go inside itself, nothing goes under a file, and emptying a folder leaves the folder.
 
 import type { TreeEntry } from './model.js';
 
-/** A file of a version, plus where it came from and what the pending changes did to it. */
 export interface StagedFile extends Omit<TreeEntry, 'file_hash'> {
   file_hash: string | null;
   origin: string | null;
@@ -32,7 +26,7 @@ export function splitName(name: string) {
 
 const RESERVED = new Set(['CON', 'PRN', 'AUX', 'NUL', ...Array.from({ length: 9 }, (_, i) => `COM${i + 1}`), ...Array.from({ length: 9 }, (_, i) => `LPT${i + 1}`)]);
 
-/** Why a single file or folder name can't be used, or null. Same rules the server enforces. */
+/** null if usable; the same rules the server enforces. */
 export function nameProblem(name: string) {
   if (!name || !name.trim()) return 'Give it a name.';
   if (name === '.' || name === '..') return 'That name is not allowed.';
@@ -52,7 +46,7 @@ export class Tree {
   declare dirs: Set<string>;
 
   constructor(files = new Map<string, StagedFile>(), dirs = new Set<string>()) {
-    this.files = files; // path -> entry
+    this.files = files;
     this.dirs = dirs; // folders that exist on their own (empty, or just made)
   }
 
@@ -171,7 +165,7 @@ export function buildTree(entries: TreeEntry[], dirs: string[] = []) {
   return new Tree(files, new Set(dirs));
 }
 
-/** Plays `ops` over `base` (a Tree, left untouched). Throws with a plain message if one fails. */
+/** `base` is left untouched. Throws with a plain message if an op fails. */
 export function applyAll(base: Tree, ops: EditOp[]) {
   const t = base.clone();
   ops.forEach((op, i) => {
@@ -182,9 +176,9 @@ export function applyAll(base: Tree, ops: EditOp[]) {
   return t;
 }
 
-/** What is directly inside `dir`, as folders then files. `baseDirs` marks folders made since. */
 export interface ListedDir { name: string; path: string; count: number; size: number; hasOrigin?: boolean; state?: string }
 
+/** Folders then files. `baseDirs`: the version's own folders, to tell new ones apart. */
 export function listDir(tree: Tree, dir: string, baseDirs: Set<string>) {
   const prefix = dir ? `${dir}/` : '';
   const dirs = new Map<string, ListedDir>();
@@ -224,7 +218,6 @@ export function uniqueName(tree: Tree, dir: string, name: string, suffix = '') {
   for (let n = 1; ; n++) if (!taken.has(candidate(n).toLowerCase())) return candidate(n);
 }
 
-/** Plain words for one pending change, for the list of what is about to be saved. */
 export function describeOp(op: EditOp) {
   const n = baseName;
   switch (op.op) {
@@ -241,11 +234,8 @@ export function describeOp(op: EditOp) {
 
 const touches = (op: { path?: string; from?: string; to?: string }, path: string) => [op.path, op.from, op.to].some((p) => p && (p === path || within(p, path) || within(path, p)));
 
-/**
- * Pending changes for one version of one line. Shared across page renders (navigating into a
- * folder rebuilds the page, but the list must survive), and kept in sessionStorage so a reload
- * doesn't lose it either. Storage can be blocked; then it simply lives in memory.
- */
+/** Shared across page renders (opening a folder rebuilds the page) and kept in sessionStorage so a
+  *  reload keeps it; with storage blocked it lives in memory. */
 const stores = new Map<string, PendingChanges>();
 
 export interface PendingChanges {
@@ -283,12 +273,11 @@ export function pendingFor(key: string): PendingChanges {
     get ops() { return ops; },
     get message() { return message; },
     set message(m) { message = m; persist(); },
-    /** The list as it would be with these added / this rename applied (nothing is changed yet). */
+    /** The list with these added / this rename applied; nothing is changed yet. */
     withAdded(...more) {
       let next = ops;
       for (const op of more) {
-        // Writing a file again (a second edit, or text typed into a file made in this batch) replaces
-        // the earlier write instead of stacking another on top of it.
+        // Writing a file again replaces the earlier write instead of stacking another on top.
         const i = op.op === 'write' ? next.findIndex((o) => o.op === 'write' && o.path === (op as { path: string }).path) : -1;
         if (i !== -1 && !next.slice(i + 1).some((o) => touches(o, (op as { path: string }).path))) next = next.map((o, j) => (j === i ? op : o));
         else next = [...next, op];

@@ -1,7 +1,5 @@
-// "this device": what this browser or home-screen app keeps for Stemma, as opposed to the node's own
-// preview cache. The service worker (sw.ts) fills these caches; the page may read and empty them
-// because they live on the same origin. Sizes are what the browser will tell us: iOS in particular
-// reports only rough totals, so the figures here are estimates.
+// The service worker (sw.ts) fills these caches; the page may read and empty them (same origin).
+// iOS reports only rough totals, so the sizes are estimates.
 
 import { h, windowBox, fmtBytes } from './dom.js';
 import { plural } from './jobs.js';
@@ -77,7 +75,6 @@ export async function deviceCacheWindow(refresh: () => void) {
   };
   const files = GROUPS.reduce((n, [g]) => n + totals[g].files, 0);
   const bytes = GROUPS.reduce((n, [g]) => n + totals[g].bytes, 0);
-  // Biggest first, like the node's cache.
   const rows = [...GROUPS].sort((a, b) => totals[b[0]].bytes - totals[a[0]].bytes).map(([g, name]) => {
     const btn: HTMLButtonElement = h('button', { class: 'button small', type: 'button', 'aria-label': `Clear ${name} on this device`, disabled: totals[g].files === 0,
       onclick: () => clearing(btn, g, `Clear ${plural(totals[g].files, 'saved item')} (${name}) on this device? They are fetched again when you next look, and nothing on the node is touched.`) }, 'clear…');

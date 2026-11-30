@@ -1,11 +1,8 @@
-// Pointer gestures on the file desktop's surface that need nothing from it but a few callbacks.
 import { h } from './dom.js';
 const LONG_PRESS_MS = 550;
 const DRAG_THRESHOLD_PX = 4;
-/**
- * Long-press opens the menu on touch screens, where there is no right button.
- * `onPress(event, node)` gets the pressed `.item` element, or null for empty space.
- */
+/** For touch screens, where there is no right button. `node` is the pressed `.item`, or null for
+  *  empty space. */
 export function attachLongPress(surface, onPress) {
     let timer = null;
     const cancel = () => { clearTimeout(timer); timer = null; };
@@ -33,12 +30,7 @@ const rectOf = (a, b) => ({
     x1: Math.min(a.x, b.x), x2: Math.max(a.x, b.x), y1: Math.min(a.y, b.y), y2: Math.max(a.y, b.y),
 });
 const overlaps = (r, box) => r.left < box.x2 && r.right > box.x1 && r.top < box.y2 && r.bottom > box.y1;
-/**
- * Rubber band: drag on empty space to select what you sweep over.
- * `selected` is the shared Set of paths; `getItems()` the current items (each with `el`, `path`);
- * `paint()` redraws the selection; `onClickAway()` runs when the pointer never moved (a plain
- * click on empty space, which clears the selection).
- */
+/** `onClickAway()` runs when the pointer never moved (a plain click on empty space). */
 export function attachRubberBand(surface, { selected, getItems, paint, onClickAway }) {
     surface.addEventListener('pointerdown', (e) => {
         if (e.button !== 0 || e.pointerType === 'touch' || e.target.closest('.item,.colhead,input'))

@@ -1,11 +1,5 @@
-//! Looking at a local folder: what files are in it, and what is each one's hash.
-//!
-//! Rules (docs/spec.md §8): symlinks are never followed, junk is skipped, names that can't exist
-//! on every platform are reported and skipped (never silently renamed), and names that differ
-//! only by case are an error because they could not be checked out on macOS or Windows.
-//!
-//! Hashing every file on every sync would make a big folder unusable, so each file's hash is
-//! cached against its size and modification time and only recomputed when one of them changes.
+//! Rules: docs/spec.md §8. Each file's hash is cached against its size and mtime and only
+//! recomputed when one of them changes.
 
 use super::error::{ClientError, ClientResult};
 use crate::ingest::{component_to_nfc, validate_paths, windows_problem, IgnoreRules};
@@ -207,7 +201,6 @@ impl Cache {
     }
 }
 
-/// The hash cache's file in the config directory.
 pub(super) fn cache_name(id: &str) -> String {
     format!("cache-{id}.json")
 }
@@ -240,8 +233,7 @@ pub fn hash_file(path: &Path) -> std::io::Result<String> {
     Ok(h.finalize().to_hex().to_string())
 }
 
-/// Scans `root` and hashes every file, reusing and refreshing the folder's saved hash cache (`id`
-/// names it under `cfg`). Gives the scan too, for callers that need sizes or full paths.
+/// Reuses and refreshes the folder's saved hash cache (`id` names it under `cfg`).
 pub fn scan_and_hash(
     root: &Path,
     rules: &IgnoreRules,
@@ -257,8 +249,7 @@ pub fn scan_and_hash(
     Ok((sc, hashes))
 }
 
-/// The project's own ignore rules, from its `ignore` list on the node: they decide what counts as
-/// "not part of the project".
+/// From the project's `ignore` list on the node.
 pub fn project_rules(ignore: Option<&serde_json::Value>) -> IgnoreRules {
     match ignore.and_then(serde_json::Value::as_array) {
         Some(a) => IgnoreRules::new(a.iter().filter_map(|v| v.as_str().map(str::to_owned))),

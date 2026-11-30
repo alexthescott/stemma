@@ -1,8 +1,5 @@
-//! Tailscale on this computer: is it here and signed in, what is this computer's tailnet name, and
-//! putting `tailscale serve` in front of Stemma so devices on the tailnet reach it over HTTPS.
-//!
-//! Only the `tailscale` command line is used, with fixed arguments (never a shell line). Nothing
-//! here installs Tailscale or signs in to it; that is the person's to do.
+//! Runs only the `tailscale` command line with fixed arguments, never a shell; it never
+//! installs Tailscale or signs in to it.
 
 use serde_json::Value;
 use std::path::PathBuf;
@@ -11,7 +8,6 @@ use std::process::Command;
 /// Points at a `tailscale` program to use instead of looking for one (tests use a stand-in).
 pub const TAILSCALE_ENV: &str = "STEMMA_TAILSCALE";
 
-/// Where Tailscale puts its command line when it isn't on `PATH`.
 fn known_places() -> Vec<PathBuf> {
     if cfg!(windows) {
         let mut v = Vec::new();
@@ -35,7 +31,6 @@ fn known_places() -> Vec<PathBuf> {
     }
 }
 
-/// The `tailscale` program, if this computer has one.
 pub fn find() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os(TAILSCALE_ENV).filter(|p| !p.is_empty()) {
         return Some(PathBuf::from(p));
@@ -53,14 +48,12 @@ pub fn find() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// What Tailscale says about this computer.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Status {
     /// Signed in and connected.
     pub running: bool,
-    /// This computer's MagicDNS name, without the trailing dot (`scotty.tail1234.ts.net`).
+    /// MagicDNS name, lowercase, no trailing dot.
     pub dns_name: Option<String>,
-    /// This computer's tailnet addresses.
     pub ips: Vec<String>,
 }
 
@@ -108,15 +101,13 @@ fn run(args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// This computer's Tailscale state. `Err` when Tailscale isn't installed or doesn't answer.
 pub fn status() -> Result<Status, String> {
     let text = run(&["status", "--json"])?;
     let json: Value = serde_json::from_str(&text).map_err(|e| format!("tailscale status: {e}"))?;
     Ok(parse_status(&json))
 }
 
-/// Whether `tailscale serve` already sends HTTPS on this computer's tailnet name to `port` on
-/// loopback, read from `tailscale serve status --json`.
+/// `json` is `tailscale serve status --json`; true if it proxies to `port` on loopback.
 pub fn serves_port(json: &Value, port: u16) -> bool {
     let targets = [
         format!("http://127.0.0.1:{port}"),
@@ -132,7 +123,6 @@ pub fn serves_port(json: &Value, port: u16) -> bool {
         .any(|p| targets.iter().any(|t| p.trim_end_matches('/') == t))
 }
 
-/// Whether `tailscale serve` sends this computer's tailnet name to `port` now.
 pub fn serving(port: u16) -> bool {
     run(&["serve", "status", "--json"])
         .ok()
@@ -140,8 +130,7 @@ pub fn serving(port: u16) -> bool {
         .is_some_and(|j| serves_port(&j, port))
 }
 
-/// Puts `tailscale serve` in front of Stemma on `port` (HTTPS on this computer's tailnet name,
-/// kept across restarts), unless it already is. Returns the tailnet address.
+/// `--bg` keeps it across restarts; does nothing if already serving. Returns the tailnet URL.
 pub fn serve(port: u16) -> Result<String, String> {
     let st = status()?;
     if !st.running {
@@ -160,7 +149,6 @@ pub fn serve(port: u16) -> Result<String, String> {
     Ok(url)
 }
 
-/// Stops `tailscale serve` sending this computer's tailnet name to Stemma.
 pub fn unserve() -> Result<(), String> {
     run(&["serve", "--https=443", "off"]).map(|_| ())
 }

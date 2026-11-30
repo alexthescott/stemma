@@ -1,7 +1,5 @@
-//! Folder ingest: walk, normalize, validate, then chunk into the store.
-//!
-//! Validation happens before any content is read, so a rejected folder writes
-//! nothing. Symlinks are never followed.
+//! Validation happens before any content is read, so a rejected folder writes nothing.
+//! Symlinks are never followed.
 
 mod ignore;
 mod path;
@@ -19,12 +17,11 @@ use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// Directory names that are never ingested, wherever they appear.
 const ALWAYS_EXCLUDED_DIRS: &[&str] = &[".stemma", ".stemma-trash"];
 
 #[derive(Debug)]
 pub enum IngestError {
-    /// The folder can't be stored as-is; nothing was written. Lists every problem.
+    /// Nothing was written; lists every problem.
     Rejected(Vec<Problem>),
     NotADirectory(PathBuf),
     Store(StoreError),
@@ -102,8 +99,7 @@ struct Found {
     executable: bool,
 }
 
-/// Ingests `root` into `blobs`. `exclude` lists directories (e.g. the data dir)
-/// that must be skipped if they sit inside `root`.
+/// `exclude`: directories (e.g. the data dir) to skip if they sit inside `root`.
 pub fn ingest_dir(
     blobs: &dyn BlobStore,
     root: &Path,
@@ -129,8 +125,6 @@ pub fn ingest_dir(
     })
 }
 
-/// Fails with every problem the walk met, plus any two files that became the same path once
-/// normalized and any path that is not valid in a manifest.
 fn reject_bad_paths(found: &[Found], mut problems: Vec<Problem>) -> Result<(), IngestError> {
     let mut seen: BTreeMap<&str, ()> = BTreeMap::new();
     for f in found {
@@ -150,15 +144,11 @@ fn reject_bad_paths(found: &[Found], mut problems: Vec<Problem>) -> Result<(), I
     }
 }
 
-/// Reads, chunks and stores every file, returning their manifest entries (in `found` order) and
-/// the total bytes.
 fn store_files(
     blobs: &dyn BlobStore,
     found: &[Found],
 ) -> Result<(Vec<ManifestEntry>, u64), IngestError> {
-    // Files are independent, so several are read, chunked and hashed at once. Hashing is CPU
-    // bound and the store's flushes wait on the disk; doing both for different files overlaps
-    // them. Results are collected by position, so the output order does not depend on timing.
+    // Overlaps CPU-bound hashing with disk-bound flushes; results keep `found` order.
     let workers = std::thread::available_parallelism()
         .map_or(2, std::num::NonZero::get)
         .clamp(2, 6)
@@ -192,7 +182,6 @@ fn store_files(
     Ok((entries, bytes))
 }
 
-/// One pass over a folder tree: what to store, what was skipped, and what makes it unstorable.
 struct Walk<'a> {
     rules: &'a IgnoreRules,
     exclude: &'a [PathBuf],
@@ -218,7 +207,6 @@ impl<'a> Walk<'a> {
         Ok(walk)
     }
 
-    /// Visits `dir`, whose files are named `rel_prefix` + their name, in name order.
     fn visit(&mut self, dir: &Path, rel_prefix: &str) -> Result<(), IngestError> {
         let mut children: Vec<_> = fs::read_dir(dir)?.collect::<io::Result<_>>()?;
         children.sort_by_key(std::fs::DirEntry::file_name);
@@ -258,7 +246,6 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    /// An ignored folder, one never stored, or one of the excluded folders (e.g. the data dir).
     fn skips_dir(&self, name: &str, path: &Path) -> bool {
         self.rules.is_ignored(name, true)
             || ALWAYS_EXCLUDED_DIRS.contains(&name)
@@ -268,14 +255,11 @@ impl<'a> Walk<'a> {
     }
 }
 
-/// Whether this OS records the executable bit. Where it does not (Windows), a scan reports every
-/// file as not executable, so [`inherit_executable`] keeps the bit a file already had.
+/// Where false (Windows), a scan reports every file non-executable; see [`inherit_executable`].
 pub const TRACKS_EXECUTABLE: bool = cfg!(unix);
 
-/// For a scan made where the executable bit does not exist: a file whose path and contents are
-/// unchanged since `previous` keeps the bit it had there, so re-saving a folder on Windows that
-/// came from a Mac does not record "every script lost its executable bit" as a change. New or
-/// edited files stay non-executable.
+/// Files unchanged since `previous` keep its executable bit, so re-saving a Mac folder on Windows
+/// doesn't record every script losing it. New or edited files stay non-executable.
 pub fn inherit_executable(scanned: Manifest, previous: &Manifest) -> Result<Manifest, ModelError> {
     let before: BTreeMap<&str, &ManifestEntry> = previous
         .entries()

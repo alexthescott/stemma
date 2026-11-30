@@ -1,9 +1,4 @@
-// The narrow history rail beside the files: the project's versions as a graph to glance at.
-// Hovering (or focusing) a version shows a card with what it is; clicking opens the full
-// history with that version picked. Which lines are drawn is decided in raillayout.js.
-// On a phone the rail sits under the files at full width, and with no hover each row says
-// what it is beside the graph, in rows tall enough to tap.
-// All text goes through textContent.
+// Which lines are drawn is decided in raillayout.ts. All text goes through textContent.
 import { h, fmtDate, shortId } from './dom.js';
 import { get, urls } from './api.js';
 import { layoutGraph, edgePath } from './graphlayout.js';
@@ -16,7 +11,6 @@ export interface RailOptions {
   detail: Project;
   line: string;
   currentSnap?: string;
-  /** Open the full history, with `snap` picked if a version was clicked. */
   onOpen(snap?: string): void;
 }
 

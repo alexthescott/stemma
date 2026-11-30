@@ -1,5 +1,3 @@
-//! Signing in on one node (B) with an account of another (A), end to end through both servers.
-
 use super::tests::*;
 use axum::http::{Method, StatusCode};
 use serde_json::json;
@@ -140,7 +138,6 @@ async fn a_person_signs_in_at_b_through_a_and_gets_their_own_account() {
     assert_eq!(done.json()["role"], "member");
     let me = get(&b.app, "/api/me", &session_of(&done)).await;
     assert_eq!(me.json()["user"], "alex@mac");
-    // A day at most, then A is asked again.
     let left: i64 = rusqlite::Connection::open(b.dd.root().join("meta.db"))
         .unwrap()
         .query_row(
@@ -154,12 +151,10 @@ async fn a_person_signs_in_at_b_through_a_and_gets_their_own_account() {
         "{left}"
     );
 
-    // The same link again does nothing: the nonce is spent.
     assert_eq!(
         finish(&b, &assertion, Some(&cookie)).await.status,
         StatusCode::FORBIDDEN
     );
-    // No password opens the linked account.
     let pw = send(
         &b.app,
         Method::POST,
@@ -172,7 +167,6 @@ async fn a_person_signs_in_at_b_through_a_and_gets_their_own_account() {
     .await;
     assert_eq!(pw.status, StatusCode::UNAUTHORIZED);
 
-    // Unpairing A ends the session at once.
     b.state.with_repo(|r| r.remove_peer("mac")).await.unwrap();
     assert_eq!(
         get(&b.app, "/api/me", &session_of(&done)).await.status,
@@ -204,13 +198,11 @@ async fn an_assertion_only_works_in_the_browser_that_asked_and_at_the_node_it_na
             .status,
         StatusCode::FORBIDDEN
     );
-    // A third node refuses it outright.
     let c = env();
     assert_eq!(
         finish(&c, &assertion, Some(&cookie)).await.status,
         StatusCode::BAD_REQUEST
     );
-    // And it still works where it belongs.
     assert_eq!(
         finish(&b, &assertion, Some(&cookie)).await.status,
         StatusCode::OK
@@ -336,8 +328,6 @@ async fn a_new_password_at_home_signs_the_person_out_here_too() {
     );
 }
 
-// ---- pairing two nodes as one person's own, through the home node ----
-
 /// B starts, A's admin agrees: returns (A, B, B's admin session, the agreement text).
 async fn agreed() -> (Env, Env, (String, String), String) {
     let (a, b) = pair(false).await;
@@ -429,7 +419,6 @@ async fn peer_of(e: &Env, name: &'static str) -> crate::repo::Peer {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pairing_as_ones_own_node_goes_through_the_home_node_and_ends_up_same_on_both_sides() {
     let (a, b, admin_b, assertion) = agreed().await;
-    // A answers over real HTTP, like two computers.
     let a_url = listen(&a);
     b.state
         .with_repo(move |r| r.set_peer_url("mac", Some(&a_url)))
@@ -471,7 +460,6 @@ async fn pairing_as_ones_own_node_goes_through_the_home_node_and_ends_up_same_on
         .await
         .unwrap();
 
-    // Used once: the same agreement cannot be replayed.
     let again = post_from(
         &b,
         &admin_b,
@@ -570,7 +558,6 @@ async fn a_pairing_agreement_is_never_a_sign_in_and_a_sign_in_is_never_a_pairing
     // At the sign-in address it is refused for its purpose, whatever else is right.
     let r = finish(&b, &assertion, Some("0123456789abcdef0123456789abcdef")).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.json());
-    // At the pairing address, a third node refuses it.
     let c = env();
     let cadmin = c.admin().await;
     let r = post_from(
@@ -582,7 +569,6 @@ async fn a_pairing_agreement_is_never_a_sign_in_and_a_sign_in_is_never_a_pairing
     )
     .await;
     assert_ne!(r.status, StatusCode::OK);
-    // A plain sign-in answer is refused at the pairing address.
     b.state
         .with_repo(|r| r.set_peer_signin("mac", true))
         .await
@@ -603,14 +589,12 @@ async fn a_pairing_agreement_is_never_a_sign_in_and_a_sign_in_is_never_a_pairing
     )
     .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.json());
-    // Nothing changed on B.
     assert_eq!(peer_of(&b, "mac").await.kind, crate::repo::PeerKind::Other);
 }
 
 #[tokio::test]
 async fn pairing_starts_only_at_the_node_and_needs_an_address_to_send_the_browser_to() {
     let (_a, b) = pair(false).await;
-    // From another device, even a signed-in admin is refused.
     let (cookie, csrf) = login(&b.app).await;
     let r = send(
         &b.app,
@@ -629,7 +613,6 @@ async fn pairing_starts_only_at_the_node_and_needs_an_address_to_send_the_browse
     )
     .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
-    // A node with no address on record cannot be signed in at.
     b.state
         .with_repo(|r| r.set_peer_url("mac", None))
         .await
@@ -690,7 +673,6 @@ async fn an_admin_who_signs_in_through_their_own_node_at_this_computer_may_chang
     // Another person's node: a member, however they got there.
     let first = sign_in_from(&a, &b, "localhost").await;
     assert_eq!(first.json()["role"], "member");
-    // The person's own node: B's admin makes them an admin here.
     b.state
         .with_repo(|r| {
             r.set_peer_kind("mac", crate::repo::PeerKind::Same)?;
@@ -708,7 +690,6 @@ async fn an_admin_who_signs_in_through_their_own_node_at_this_computer_may_chang
     assert_eq!(there.json()["role"], "admin");
     let me = get(&b.app, "/api/me", &session_of(&there)).await.json();
     assert_eq!(me["admin_mode_secs"], 0, "{me}");
-    // Without a passkey made here, asking for the confirmation says how to get it.
     let ask = post(
         &b.app,
         "/api/webauthn/confirm/start",

@@ -5,14 +5,13 @@ use crate::failure::Failure;
 use image::{DynamicImage, ImageDecoder, ImageReader};
 use std::io::Cursor;
 
-/// Largest photo accepted.
 pub const MAX_BYTES: usize = 25 * 1024 * 1024;
 
 /// Largest edge, and most pixels, we will decode (a guard against decompression bombs).
 const MAX_DIMENSION: u32 = 16_000;
 const MAX_PIXELS: u64 = 100_000_000;
 
-/// Decodes `bytes` (JPEG, PNG, GIF, WebP or BMP), turned the way the camera's EXIF says it was held.
+/// JPEG, PNG, GIF, WebP or BMP, turned upright per the EXIF orientation.
 pub fn decode_upright(bytes: &[u8]) -> Result<DynamicImage, Failure> {
     let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     let mut decoder = reader.into_decoder().map_err(|_| {

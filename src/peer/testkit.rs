@@ -1,11 +1,8 @@
-//! Nodes and project contents for the pull and push tests.
-
 use crate::model::{Manifest, ManifestEntry};
 use crate::repo::{DataDir, Repo};
 use crate::store::ingest_reader;
 use tempfile::TempDir;
 
-/// A fresh node called `name`, with a fixed clock.
 pub fn node(name: &str) -> (TempDir, Repo) {
     let dir = TempDir::new().unwrap();
     let dd = DataDir::init(&dir.path().join(name)).unwrap();
@@ -13,7 +10,6 @@ pub fn node(name: &str) -> (TempDir, Repo) {
     (dir, repo)
 }
 
-/// A manifest of `files`, their contents stored in `repo`.
 pub fn manifest(repo: &Repo, files: &[(&str, Vec<u8>)]) -> Manifest {
     let entries = files
         .iter()

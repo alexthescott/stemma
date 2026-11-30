@@ -1,5 +1,3 @@
-// The docked mini player and the full "now playing" sheet it opens. Both are views of the one
-// audio element and track that player.ts owns; a docked bar shows whenever a track is loaded.
 import { h, fmtDuration } from './dom.js';
 import { visibleBars } from './wavemath.js';
 import { audio, autoNextButton, clearTrack, getQueue, getTrack, onChange, playKey, resume, stepButton } from './player.js';
@@ -12,7 +10,7 @@ export const refreshDock = () => dockRefresh();
 let themeEpoch = 0;
 new MutationObserver(() => { themeEpoch++; })
     .observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] });
-/** Draws the current track's peaks into `canvas`, the played part in the highlight. Returns draw(fraction). */
+/** The played part in the highlight. Returns draw(fraction). */
 function waveDrawer(canvas, bar) {
     let wc = null; // cached layout: only changes with the track, the canvas width or the theme
     let colors = null;
@@ -44,7 +42,7 @@ function waveDrawer(canvas, bar) {
         }
         const playedBars = Math.floor(frac * wc.bars.length + 0.5);
         if (playedBars === wc.played)
-            return; // nothing visible changed
+            return;
         wc.played = playedBars;
         if (!colors) {
             const css = getComputedStyle(document.documentElement);
@@ -91,8 +89,7 @@ else
 const trackTitle = (t) => t.tagTitle || t.title || '';
 const artSrc = (t) => t?.artwork?.[0]?.src || '';
 const byline = (t) => [t.artist, t.album].filter(Boolean).join(' · ');
-// The cover when the file has one; otherwise a picture made here (see trackart.ts): the track's
-// sound as dither once its peaks are known, a seeded plate until then. Never a blank square.
+// The cover, else a picture made here (trackart.ts): never a blank square.
 const setArt = (el, t) => {
     const src = artSrc(t);
     const id = src || `plate:${t.key}:${t.peaks ? t.peaks.length : 0}:${themeEpoch}`;
@@ -115,7 +112,6 @@ const setArt = (el, t) => {
     }
 };
 const setWidth = (fill, frac, duration) => { fill.style.width = duration ? `${frac * 100}%` : '0'; };
-/** The bar that sits at the bottom of the page while a track is loaded. */
 function createMiniPlayer() {
     const art = h('div', { class: 'dock-art', 'aria-hidden': 'true' });
     const title = h('div', { class: 'dock-title' });
@@ -125,7 +121,6 @@ function createMiniPlayer() {
     const bar = h('div', { class: 'dock-bar' }, wave, fill);
     seekable(bar);
     const play = h('button', { type: 'button', class: 'button primary round', onclick: togglePlay }, PLAY);
-    // The cover opens the queue sheet; the title is a link to the file's page (full waveform and info).
     const open = h('button', { type: 'button', class: 'dock-open', 'aria-label': 'Open the player' }, art);
     const link = h('a', { class: 'dock-link', title: 'Show this file in the project' }, title);
     const info = h('div', { class: 'dock-info' }, open, h('div', { class: 'dock-text' }, link, sub));
@@ -146,7 +141,6 @@ function createMiniPlayer() {
         showTime(frac, duration) { drawWave(frac); setWidth(fill, frac, duration); },
     };
 }
-/** The full-screen player: art, title, a seek bar, the controls and the queue. */
 function createSheet(onOpened) {
     const art = h('div', { class: 'sheet-art', 'aria-hidden': 'true' });
     const link = h('a', { class: 'sheet-link', title: 'Show this file in the project', onclick: () => close() });
@@ -247,7 +241,6 @@ export function mountDock() {
     };
     const paintAll = () => {
         const track = getTrack();
-        // The mini player is live whenever a track is loaded, on every page and screen size.
         const shown = !!track;
         mini.el.hidden = !shown;
         document.body.classList.toggle('has-dock', shown);

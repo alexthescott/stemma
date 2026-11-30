@@ -1,8 +1,6 @@
-//! Per-file labels, notes and favorites for the web UI (see `repo::filemeta`).
-//!
-//! Who may do what: anyone who can see the project may keep favorites and write notes; changing
-//! a shared label needs editor access; a note can be deleted by whoever wrote it here, or by an
-//! owner. Archived projects are read-only, like everything else about them.
+//! Per-file labels, notes and favorites (see `repo::filemeta`). Anyone who can see the project may
+//! favorite and note; labels need editor access; a note is deleted by its author here or an owner.
+//! Archived projects are read-only.
 
 use super::error::{ApiError, ApiResult};
 use super::session::Session;

@@ -1,8 +1,5 @@
-//! Merging lines. History is a DAG; two lines that diverged are reconciled by an
-//! explicit, file-level three-way merge against their best common ancestor. Files
-//! changed on only one side are taken automatically; files changed differently on
-//! both sides are *conflicts* that a person must resolve. Nothing is ever silently
-//! overwritten, and the result is a snapshot with two parents.
+//! File-level three-way merge against the best common ancestor. Files changed differently on both
+//! sides are conflicts a person resolves; nothing is silently overwritten.
 
 use super::{ProjectId, Repo, RepoError};
 use crate::ingest::validate_paths;
@@ -14,11 +11,9 @@ type Result<T> = std::result::Result<T, RepoError>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MergeState {
-    /// The other side is already part of this line's history.
     UpToDate,
     /// This line is an ancestor of the other: just move the head, no new snapshot.
     FastForward,
-    /// Both sides have changes the other lacks.
     Diverged,
 }
 
@@ -58,7 +53,7 @@ pub struct MergePreview {
     pub state: MergeState,
     pub ours: Option<Hash>,
     pub theirs: Hash,
-    /// Best common ancestor; `None` for unrelated histories.
+    /// `None` for unrelated histories.
     pub base: Option<Hash>,
     pub auto: Vec<AutoChange>,
     pub conflicts: Vec<Conflict>,
@@ -93,8 +88,8 @@ fn dir_set(m: Option<&Manifest>) -> BTreeSet<&str> {
         .unwrap_or_default()
 }
 
-/// File-level three-way merge. `base` is the common ancestor's manifest (`None` for
-/// unrelated histories, where any path present on both sides with different content conflicts).
+/// `base` is `None` for unrelated histories, where any path on both sides with different content
+/// conflicts.
 pub fn three_way(base: Option<&Manifest>, ours: &Manifest, theirs: &Manifest) -> ThreeWay {
     let index = |m: Option<&Manifest>| -> BTreeMap<String, ManifestEntry> {
         m.map(|m| {
@@ -150,7 +145,8 @@ pub fn three_way(base: Option<&Manifest>, ours: &Manifest, theirs: &Manifest) ->
     out
 }
 
-/// Drops empty folders that would clash with a file: one with the same path as a file, or inside one.
+/// Drops empty folders that would clash with a file: one with the same path as a file, or inside
+/// one.
 pub fn fit_dirs(dirs: Vec<String>, entries: &[ManifestEntry]) -> Vec<String> {
     let files: HashSet<&str> = entries.iter().map(|e| e.path.as_str()).collect();
     dirs.into_iter()
@@ -326,8 +322,7 @@ impl Repo {
         })
     }
 
-    /// Moves `line` to `to` without creating a snapshot. Only allowed when the line's
-    /// current head is part of `to`'s history (or the line is empty).
+    /// Only allowed when the line's head is part of `to`'s history (or the line is empty).
     pub fn fast_forward(&mut self, project: ProjectId, line: &str, to: &Hash) -> Result<()> {
         self.ensure_local_line(project, line)?;
         if let Some(head) = self.line_head(project, line)? {

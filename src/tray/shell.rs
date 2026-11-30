@@ -1,6 +1,4 @@
-//! The tray shell around [`super::model`]: icon, menu, event loop and a polling thread. The same
-//! code runs as the macOS menu-bar icon and the Windows notification-area icon; only opening a
-//! URL, notifications and "Restart" differ (see the `os` module at the bottom).
+//! What the tray reads, and when: docs/sync-model.md, "Live status".
 
 use super::model::{self, Dot};
 use crate::client::status::Status;
@@ -14,11 +12,8 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
-/// How often the tray looks on its own (owner-decided 2026-11-24; `stemma watch` stays hourly).
-/// Reading only: it asks where each folder stands and changes nothing.
 const POLL: Duration = Duration::from_secs(15 * 60);
-/// How long the event stream may stay silent before the tray stops trusting it. The server sends a
-/// keep-alive every 15 s, so this is three missed in a row.
+/// Three missed keep-alives (the server sends one every 15 s).
 const EVENTS_SILENCE: Duration = Duration::from_secs(45);
 const REFRESH: &str = "refresh";
 const OPEN: &str = "open-web";
@@ -29,28 +24,21 @@ const LOGIN: &str = "toggle-login";
 const LOGS: &str = "open-logs";
 const QUIT: &str = "quit";
 
-/// What wakes the polling thread before its wait is over.
 enum Wake {
-    /// "Check now": look at every folder again.
     CheckNow,
-    /// The server said something changed (or its event stream opened or closed): read activity.
     Heard,
 }
 
 enum Msg {
     Status(Box<Result<Status, String>>),
     Menu(MenuId),
-    /// "Restart" has done its part; this tray should now exit.
     Restarted,
-    /// "Quit" has stopped the server and the watcher; this tray should now exit.
     Quit,
-    /// Something to tell the person, unless they turned notifications off.
     Notice(String),
-    /// Something the menu shows changed; draw it again from the last status.
     Redraw,
 }
 
-/// The file that, while it exists, keeps the tray from sending notifications.
+/// While this file exists, the tray sends no notifications.
 const QUIET_FILE: &str = "tray-notifications-off";
 
 fn quiet_path() -> Option<std::path::PathBuf> {
@@ -70,8 +58,7 @@ fn set_notifications(on: bool) {
     };
 }
 
-/// Whether Stemma starts when this person logs in. Asking runs the service manager a few times,
-/// and the menu is drawn on every status, so the answer is kept until "Start at login" changes it.
+/// Cached: asking runs the service manager a few times, and the menu is redrawn on every status.
 static AT_LOGIN: std::sync::Mutex<Option<AtLogin>> = std::sync::Mutex::new(None);
 
 fn at_login() -> AtLogin {
@@ -81,8 +68,6 @@ fn at_login() -> AtLogin {
     })
 }
 
-/// "Start at login": turns it off when it is on, on otherwise, for every installed agent, off
-/// the event loop. Nothing is uninstalled or stopped; it decides only what starts at next login.
 fn toggle_at_login(redraw: impl FnOnce() + Send + 'static) {
     let on = at_login() != AtLogin::On;
     std::thread::spawn(move || {
@@ -95,7 +80,6 @@ fn toggle_at_login(redraw: impl FnOnce() + Send + 'static) {
     });
 }
 
-/// "Open logs": the folder the service logs are written to.
 fn open_logs() {
     let dir = crate::platform::log_dir().or_else(|| {
         let home = crate::service::home_dir().ok()?;
@@ -108,8 +92,7 @@ fn open_logs() {
     }
 }
 
-/// "Check for updates": asks once, off the event loop, and says what it found. A person pressed
-/// the button, so the answer is shown even with notifications turned off.
+/// A person pressed it, so the answer is shown even with notifications off.
 fn check_for_updates() {
     std::thread::spawn(|| {
         let current = env!("CARGO_PKG_VERSION");
@@ -126,7 +109,6 @@ fn check_for_updates() {
     });
 }
 
-/// A filled circle on a transparent square.
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -149,7 +131,6 @@ fn icon(dot: Dot) -> Icon {
     Icon::from_rgba(px, N, N).expect("a generated icon is always valid")
 }
 
-/// This same binary with `args`, with no console window of its own on Windows.
 fn stemma(args: &[&str]) -> std::io::Result<Command> {
     let mut cmd = Command::new(std::env::current_exe()?);
     cmd.args(args).stdin(Stdio::null());
@@ -157,15 +138,14 @@ fn stemma(args: &[&str]) -> std::io::Result<Command> {
     Ok(cmd)
 }
 
-/// The address `stemma serve` left when it runs without a store (it includes its access token).
+/// Includes the local server's access token.
 fn client_mode_url() -> Option<String> {
     let dir = crate::client::creds::config_dir().ok()?;
     let url = std::fs::read_to_string(dir.join(crate::client::URL_FILE)).ok()?;
     Some(url.trim().to_owned()).filter(|u| !u.is_empty())
 }
 
-/// The local server the tray can read activity from: its address and access token, from the
-/// `local-url` file `stemma serve` leaves while it runs. Loopback only.
+/// Loopback only.
 struct Local {
     host: String,
     token: String,
@@ -186,7 +166,6 @@ impl Local {
         format!("stemma_local={}", self.token)
     }
 
-    /// `GET /api/local/activity`; `None` when the server is gone or does not answer.
     fn activity(&self) -> Option<model::Activity> {
         self.agent
             .get(&format!("http://{}/api/local/activity", self.host))
@@ -198,9 +177,7 @@ impl Local {
             .ok()
     }
 
-    /// Reads `GET /api/local/events` until it ends, is silent for [`EVENTS_SILENCE`], or the polling
-    /// thread is gone, waking that thread for every event. False when the stream never opened (the
-    /// server is down, or is an older one without it).
+    /// False when the stream never opened (the server is down, or older than the stream).
     fn events(&self, wake: &std::sync::mpsc::Sender<Wake>, listening: &AtomicBool) -> bool {
         use std::io::BufRead;
         let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -227,8 +204,6 @@ impl Local {
         true
     }
 
-    /// `POST /api/local/check`: has the server look at every folder now. The answer is not used;
-    /// the tray reads the same look with `stemma status`, and the page shows what the server saw.
     fn check(&self) {
         let _ = self
             .agent
@@ -239,10 +214,7 @@ impl Local {
     }
 }
 
-/// Holds the local server's `/api/local/events` open and wakes the polling thread whenever the
-/// server says something, and when the stream opens or ends, so idle activity is read on news and
-/// not every few seconds. Reconnects with a growing pause (the token changes when the server
-/// restarts, so `local-url` is read again each time). Returns when the polling thread is gone.
+/// Each reconnect reads `local-url` again: the token changes when the server restarts.
 fn listen_for_events(wake: &std::sync::mpsc::Sender<Wake>, listening: &AtomicBool) {
     const FIRST_PAUSE: Duration = Duration::from_secs(2);
     let mut pause = FIRST_PAUSE;
@@ -261,8 +233,7 @@ fn listen_for_events(wake: &std::sync::mpsc::Sender<Wake>, listening: &AtomicBoo
     }
 }
 
-/// Whether something answers HTTP at `base` (this computer's own server). Any answer counts, even
-/// an error status: it is up. Only no answer at all is a miss.
+/// Any answer counts, even an error status; only no answer at all is a miss.
 fn answering(base: &str) -> bool {
     if !model::is_web_address(base) {
         return false;
@@ -282,7 +253,6 @@ fn answering(base: &str) -> bool {
     )
 }
 
-/// Runs this same binary as `stemma status --json --remote`.
 fn fetch_status() -> Result<Status, String> {
     let out = stemma(&["status", "--json", "--remote"])
         .and_then(|mut c| c.output())
@@ -349,8 +319,7 @@ fn show(tray: &TrayIcon, result: &Result<Status, String>) {
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     #[allow(unused_mut)]
     let mut builder = EventLoopBuilder::<Msg>::with_user_event();
-    // `main` runs the CLI on a big-stack thread, so this is never the process's first thread.
-    // Windows message loops belong to whichever thread creates them, so allow it there.
+    // `main` runs the CLI on a big-stack thread; a Windows message loop belongs to its thread.
     #[cfg(target_os = "windows")]
     {
         use tao::platform::windows::EventLoopBuilderExtWindows;
@@ -431,9 +400,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             Event::UserEvent(Msg::Menu(id)) => match id.as_ref() {
                 QUIT => {
-                    // Quitting quits Stemma, not only its icon: the server and the watcher stop
-                    // too (they start again at next login). The icon goes first so it does not
-                    // linger while they wind down.
+                    // The icon goes first, so it does not linger while the server and watcher stop.
                     tray = None;
                     let p = proxy.clone();
                     os::quit(move || {
@@ -445,7 +412,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 NOTIFY => {
                     set_notifications(!notifications_on());
-                    // The menu says which it is now.
                     if let (Some(t), Some(r)) = (&tray, &last) {
                         show(t, r);
                     }
@@ -472,10 +438,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     })
 }
 
-/// Sends the status to the event loop: the full look (`stemma status --remote`) at start, every 15 minutes,
-/// on "Check now" (a message on `wake`) and when a transfer ends. What is moving right now is read
-/// from the local server every second while something moves; while idle, when its event stream
-/// says so (`listening`), or every few seconds without one. Returns when the event loop is gone.
+/// Returns when the event loop is gone.
 fn poll_status(
     p: &EventLoopProxy<Msg>,
     wake: &std::sync::mpsc::Receiver<Wake>,
@@ -500,8 +463,7 @@ fn poll_status(
             forced = false;
         }
         let act = local.as_ref().and_then(Local::activity);
-        // The local server answering is the sign it is up. With no address on record (it is not
-        // running, or it keeps no such file) there is nothing to ask, and nothing is said.
+        // With no local address on record there is nothing to ask, and nothing is said.
         let alive = match (&local, &base) {
             (Some(_), _) => Some(act.is_some()),
             // A node serving a store here keeps no local address: ask the address it was set up at.
@@ -532,7 +494,7 @@ fn poll_status(
         }
         was_moving = moving;
         if p.send_event(Msg::Status(Box::new(shown))).is_err() {
-            return; // the event loop is gone
+            return;
         }
         let wait = liveness.wait(model::idle_wait(
             moving,
@@ -548,7 +510,6 @@ fn poll_status(
     }
 }
 
-/// Opens the page that fits the last status: this node's, or the sync-only client's.
 fn open_web_ui(last: Option<&Result<Status, String>>) {
     let client_url = client_mode_url();
     let url = match last {
@@ -571,7 +532,6 @@ mod os {
         open(std::ffi::OsStr::new(url));
     }
 
-    /// Shows a folder in the Finder.
     pub fn open_folder(dir: &std::path::Path) {
         open(dir.as_os_str());
     }
@@ -580,8 +540,7 @@ mod os {
         let _ = Command::new("open").arg(what).spawn();
     }
 
-    /// A macOS notification via `osascript`. The text is passed as arguments, never spliced
-    /// into the script, so a folder name can't inject anything.
+    /// The text is an argument, never spliced into the script: a folder name can't inject.
     pub fn notify(text: &str) {
         let _ = Command::new("osascript")
             .args([
@@ -599,7 +558,7 @@ mod os {
             .spawn();
     }
 
-    /// Stops the server and the watcher, then calls `exit`. A failure is told, and the tray still goes.
+    /// A failure is told, and the tray still goes.
     pub fn quit(exit: impl FnOnce() + Send + 'static) {
         std::thread::spawn(move || {
             if let Ok(home) = crate::service::home_dir() {
@@ -611,8 +570,7 @@ mod os {
         });
     }
 
-    /// Under launchd: restart every installed agent (the tray last, which replaces this
-    /// process). Run by hand: start a fresh tray and call `exit` so this one quits.
+    /// Under launchd the tray restarts last, replacing this process; by hand, a fresh one starts.
     pub fn restart(exit: impl FnOnce() + Send + 'static) {
         let installed = crate::service::home_dir()
             .map(|h| crate::service::launchd::plist_path(&h, crate::service::Kind::Tray).is_file())
@@ -661,14 +619,12 @@ mod os {
         let _ = cmd.spawn();
     }
 
-    /// Shows a folder in File Explorer.
     pub fn open_folder(dir: &std::path::Path) {
         let _ = Command::new("explorer.exe").arg(dir).spawn();
     }
 
-    /// A Windows toast, shown through PowerShell's own app identity so no installer or
-    /// registration is needed. The text travels in an environment variable and is put into the
-    /// XML with `SecurityElement::Escape`, never spliced into the script.
+    /// Uses PowerShell's app identity, so nothing is registered. The text travels in an environment
+    /// variable, escaped with `SecurityElement::Escape`, never spliced into the script.
     pub fn notify(text: &str) {
         const SCRIPT: &str = r#"
 $ErrorActionPreference = 'Stop'
@@ -700,8 +656,7 @@ $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell
         let _ = cmd.spawn();
     }
 
-    /// Stops the server and the watcher tasks, then calls `exit`. A failure is told, and the tray
-    /// still goes. The tasks stay registered, so they start again at the next log on.
+    /// A failure is told, and the tray still goes.
     pub fn quit(exit: impl FnOnce() + Send + 'static) {
         std::thread::spawn(move || {
             for kind in crate::service::QUIT_STOPS {
@@ -713,9 +668,8 @@ $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell
         });
     }
 
-    /// Restarts the installed server and watcher tasks, then this tray: under the login task
-    /// the supervisor starts a tray again at once when it sees [`super::super::RESTART_EXIT_CODE`];
-    /// run by hand, a fresh tray is started here. Calls `exit` when this tray should quit.
+    /// Under the login task the supervisor restarts the tray on
+    /// [`super::super::RESTART_EXIT_CODE`]; run by hand, a fresh tray is started here.
     pub fn restart(exit: impl FnOnce() + Send + 'static) {
         std::thread::spawn(move || {
             for kind in [Kind::Serve, Kind::Watch] {

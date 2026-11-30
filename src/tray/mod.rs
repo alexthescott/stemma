@@ -1,18 +1,13 @@
-//! `stemma tray`: a status icon (the macOS menu bar, the Windows notification area). A thin view
-//! over `stemma status --json --remote`; it runs that command on a timer and shows the answer. No
-//! sync logic lives here, and nothing here changes a folder: it opens the web UI, where every push,
-//! bring-in and reconcile is an explicit action.
+//! A thin view over `stemma status --json --remote`: nothing here changes a folder.
 
-// Off macOS and Windows only the launchd text is used; the rest is shared with (and tested for)
-// the tray.
+// Off macOS and Windows only the launchd text is used.
 #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 pub mod model;
 
 #[cfg(any(target_os = "macos", windows))]
 mod shell;
 
-/// The tray exits with this after "Restart Stemma"; the Windows login-task supervisor starts it
-/// again at once instead of treating it as a crash (or, for exit 0, as Quit).
+/// After "Restart Stemma"; the Windows supervisor starts the tray again at once.
 #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 pub const RESTART_EXIT_CODE: i32 = 75;
 

@@ -1,12 +1,5 @@
-//! How much room the store takes, and whether there is room for more.
-//!
-//! Chunks are shared between versions, forks and (after a pull) projects, so a project's size
-//! can't be a plain sum of its files. Each project is reported as the bytes **only it** keeps
-//! alive (`unique`: deleting the project would free them) and the bytes it **shares** with at least
-//! one other project (`shared`). Bytes no project refers to (`unreferenced`) are what `stemma gc`
-//! would collect.
-//!
-//! The accounting is read-only. The limit never deletes anything; it only refuses new data.
+//! Chunks are shared, so each project reports the bytes only it keeps alive (`unique`) and those it
+//! shares (`shared`). Read-only; the limit never deletes anything, it only refuses new data.
 
 use super::{ProjectId, Repo, Result};
 use crate::model::{Hash, Manifest};
@@ -19,7 +12,6 @@ use std::sync::Arc;
 /// the operating system itself can't be starved by a transfer.
 pub const FREE_FLOOR_BYTES: u64 = 1 << 30;
 
-/// What one project needs to be measured: its versions and the manifests they point at.
 pub struct ProjectInputs {
     pub id: ProjectId,
     pub name: String,
@@ -45,7 +37,6 @@ pub struct ProjectStorage {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct StorageReport {
     pub objects: usize,
-    /// Every stored object.
     pub bytes: u64,
     /// Stored but referred to by no project: what `stemma gc` would remove.
     pub unreferenced_bytes: u64,
@@ -53,8 +44,8 @@ pub struct StorageReport {
 }
 
 impl Repo {
-    /// Every project with its versions, for [`compute`]. Quick (database only), so the repo lock
-    /// is held briefly; the slow part (reading manifests and sizes off the drive) happens after.
+    /// Database only, so the repo lock is held briefly; [`compute`] does the slow drive reads
+    /// after.
     pub fn storage_inputs(&self) -> Result<Vec<ProjectInputs>> {
         let mut st = self
             .conn
@@ -167,8 +158,7 @@ pub struct Capacity {
 }
 
 impl Capacity {
-    /// Whether `incoming` more bytes fit. The message is shown to people, so it names the numbers
-    /// and what to do about it.
+    /// The message is shown to people, so it names the numbers and what to do.
     pub fn check(&self, incoming: u64) -> std::result::Result<(), String> {
         if let Some(limit) = self.limit {
             if self.used.saturating_add(incoming) > limit {
@@ -212,7 +202,6 @@ pub fn used_bytes(blobs: &dyn BlobStore) -> std::result::Result<u64, StoreError>
     Ok(blobs.list_sized()?.iter().map(|(_, s)| s).sum())
 }
 
-/// Capacity as the CLI sees it: measured now.
 pub fn capacity_now(
     blobs: &dyn BlobStore,
     limit: Option<u64>,

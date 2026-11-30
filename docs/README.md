@@ -1,0 +1,63 @@
+# Docs: where each rule lives
+
+These docs are the source of truth for *why* the code is the way it is. Source comments hold only
+what must sit beside a line (a hazard, a contract), and point here for the rest:
+
+```rust
+// why: docs/sync-model.md, "Files-only mode"
+//! Rules: docs/spec.md §8.
+```
+
+A pointer names a file and, where it helps, a heading of it (`"<Heading>"`, matched from its
+start) or a spec section (`§N`). `tools/comment_check.py` (the `comments` stage of
+`tools/regress.sh`) fails when a pointer's file or heading no longer exists, so renaming a heading
+means updating its pointers. When a rule changes, change the doc first; the comment follows.
+
+## Design
+
+| doc | owns |
+|---|---|
+| [spec.md](spec.md) | the original design; §4, §5 and §8 are file-format and cross-platform commitments |
+| [encoding.md](encoding.md) | canonical JSON for manifests and snapshots (what gets hashed) |
+| [architecture.md](architecture.md) | how the layers fit, storage and database choices |
+| [sync.md](sync.md) | node-to-node pull and push, mirrors, labels and notes |
+| [sync-model.md](sync-model.md) | accounts across nodes, signing, files-only folder sync, the local web UI |
+| [people-and-nodes.md](people-and-nodes.md) | how people, nodes and accounts relate and move between each other |
+| [hosting.md](hosting.md) | the ways to run a node, reach, start at login, public addresses |
+| [threat-model.md](threat-model.md) | who can reach what, and what Stemma does not protect |
+| [acceptance.md](acceptance.md) | the spec's acceptance tests and the tests that cover them |
+
+## Decisions
+
+[decisions/](decisions/) holds one record per decision that came out of the code rather than a
+design doc: context, decision, consequences, affected files. Add one when a *why* runs past two
+lines (`/comment-audit` does this); name it `YYYY-MM-DD-<area>-<topic>.md`.
+
+| record | decision |
+|---|---|
+| [cli-install-model](decisions/2026-11-30-cli-install-model.md) | what `stemma install` sets up |
+| [cli-windows-running-binary](decisions/2026-11-30-cli-windows-running-binary.md) | replacing a running program on Windows |
+| [client-case-only-renames](decisions/2026-11-30-client-case-only-renames.md) | case-only renames on drives that ignore case |
+| [client-down-sync-safety](decisions/2026-11-30-client-down-sync-safety.md) | the rules for bringing a folder down |
+| [peer-project-scoped-references](decisions/2026-11-30-peer-project-scoped-references.md) | a pull or push refers only to what the project holds |
+| [preview-prebuild](decisions/2026-11-30-preview-prebuild.md) | pre-building previews in the background |
+| [preview-waveform-peaks](decisions/2026-11-30-preview-waveform-peaks.md) | how many peaks a waveform keeps |
+| [repo-history-purge](decisions/2026-11-30-repo-history-purge.md) | purge rewrites one project's history and nothing else |
+| [repo-live-backup](decisions/2026-11-30-repo-live-backup.md) | backups run while the server is serving |
+| [repo-project-deletion](decisions/2026-11-30-repo-project-deletion.md) | deleting a project removes index rows, re-homes shared snapshots |
+| [repo-ui-prefs](decisions/2026-11-30-repo-ui-prefs.md) | per-user preferences and highlight colors |
+| [server-event-stream](decisions/2026-11-30-server-event-stream.md) | the event stream says only "look again" |
+| [server-first-run-setup](decisions/2026-11-30-server-first-run-setup.md) | first-run setup hands over to the real server |
+| [server-local-look-timing](decisions/2026-11-30-server-local-look-timing.md) | how often the local sync API looks at folders |
+| [server-node-proxy](decisions/2026-11-30-server-node-proxy.md) | client mode forwards the API and keeps some answers offline |
+| [service-per-user-agents](decisions/2026-11-30-service-per-user-agents.md) | background services are per-user agents |
+| [service-windows-supervisor](decisions/2026-11-30-service-windows-supervisor.md) | the Windows task runs a supervisor |
+| [web-audio-player](decisions/2026-11-30-web-audio-player.md) | one audio element for the whole app |
+| [web-project-page](decisions/2026-11-30-web-project-page.md) | the project page's header and history |
+| [web-sync-page](decisions/2026-11-30-web-sync-page.md) | the sync page, ordered by urgency |
+
+## Working notes
+
+[ideas.md](ideas.md) (later ideas, out of scope), [known-bugs.md](known-bugs.md) (open problems),
+[build-plan-nodes.md](build-plan-nodes.md) and [archive/](archive/) (finished build plans, kept as
+the record).

@@ -1,8 +1,5 @@
-//! Parsing server addresses and deciding whether plain HTTP is acceptable for them.
-//!
-//! The client sends a password once and then a long-lived token with every request, so it
-//! refuses plain `http://` to a host that is on the public internet. Private networks (your
-//! LAN, loopback, Tailscale) are fine: nothing crosses the open internet in cleartext there.
+//! The client sends a password, then a long-lived token on every request, so plain `http://` is
+//! allowed only to private networks (LAN, loopback, Tailscale).
 
 use super::error::{ClientError, ClientResult};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -84,16 +81,12 @@ fn parse_port(p: &str) -> Option<u16> {
     p.parse::<u16>().ok().filter(|p| *p != 0)
 }
 
-/// Suffixes routers give machines on a home network. `.home.arpa` is the one RFC 8375 sets
-/// aside; `.lan` and `.home` are common router defaults that ICANN will not delegate; `.internal`
-/// is reserved for private use.
+/// Home-router suffixes nobody can register publicly: `.home.arpa` (RFC 8375), `.lan` and `.home`
+/// (undelegated router defaults), `.internal` (reserved for private use).
 const LAN_SUFFIXES: [&str; 4] = [".lan", ".home", ".home.arpa", ".internal"];
 
-/// True for hosts whose traffic stays on a private network: loopback, RFC 1918, link-local,
-/// Tailscale's 100.64.0.0/10, IPv6 loopback/unique-local/link-local, `localhost`, `*.local`
-/// (Bonjour/mDNS), `*.ts.net` (Tailscale), the names home routers hand out (`*.lan`, `*.home`,
-/// `*.home.arpa`, `*.internal`; none of them can be registered on the internet) and single-label
-/// names (a LAN host called `stemma`).
+/// Beyond std's checks: Tailscale's 100.64.0.0/10, IPv6 unique-local and link-local, `*.local`
+/// (mDNS), `*.ts.net`, `LAN_SUFFIXES` and single-label names (a LAN host called `stemma`).
 pub fn is_private_host(host: &str) -> bool {
     let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
     if let Ok(ip) = host.parse::<IpAddr>() {

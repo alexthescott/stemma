@@ -1,6 +1,4 @@
-// How a person drives the desktop: mouse and touch (select, open, right-click, long-press, rubber
-// band), drag and drop (move, copy with Alt, drop files to upload), and the keyboard. Each handler
-// only decides *what* the person meant and calls a command; the commands are in deskcommands.ts.
+// Handlers only decide what the person meant and call a command (deskcommands.ts).
 import { clipboard } from './deskstate.js';
 import { navIndex, rangeBetween, typedSoFar } from './deskplan.js';
 import { attachLongPress, attachRubberBand } from './deskgestures.js';
@@ -8,7 +6,6 @@ import type { Desk } from './deskstate.js';
 import type { makeCommands } from './deskcommands.js';
 import type { Clipboard } from './deskplan.js';
 
-/** The desktop with its commands and menu in place: everything input needs. */
 export type InputDesk = Desk & ReturnType<typeof makeCommands> & {
   showMenu(x: number, y: number, restore?: Element | null): void;
 };
@@ -18,7 +15,6 @@ export function attachInput(d: InputDesk) {
     ctx, project, line, canEdit, pending, surface, flash, select, paintSelection, itemOf, targets,
     open, startRename, removeSelected, copyToClip, pasteInto, duplicate, openInfo, moveTo, copyTo, showMenu,
   } = d;
-  // ---- mouse and touch ----
   surface.addEventListener('pointerdown', (e) => { d.lastPointer = e.pointerType || 'mouse'; }, true);
 
   surface.addEventListener('click', (e) => {
@@ -78,7 +74,6 @@ export function attachInput(d: InputDesk) {
     onClickAway: () => { d.selected.clear(); paintSelection(); surface.focus({ preventScroll: true }); },
   });
 
-  // ---- drag and drop ----
   const MIME = 'application/x-stemma-paths';
   surface.addEventListener('dragstart', (e) => {
     const node = (e.target as Element).closest?.<HTMLElement>('.item');
@@ -126,7 +121,6 @@ export function attachInput(d: InputDesk) {
   // The surface itself means "this folder"; folder tiles arm themselves as they are made.
   armDropTarget(surface, ctx.dir);
 
-  // ---- keyboard ----
   surface.addEventListener('keydown', (e) => {
     if ((e.target as Element).closest('input,textarea') || d.renaming) return;
     const mod = e.metaKey || e.ctrlKey;
@@ -173,7 +167,6 @@ export function attachInput(d: InputDesk) {
     else if (mod && k.toLowerCase() === 'i') { e.preventDefault(); openInfo(d.selected.size ? targets() : [ctx.dir]); }
     else if (mod && k.toLowerCase() === 'z' && !e.shiftKey && pending.ops.length) { e.preventDefault(); pending.set(pending.ops.slice(0, -1)); }
     else if (!mod && !e.altKey && k.length === 1) {
-      // Type a few letters to jump to a name.
       const now = Date.now();
       d.typed = typedSoFar(d.typed, d.typedAt, k, now);
       d.typedAt = now;

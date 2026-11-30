@@ -1,13 +1,9 @@
-// The settings half of the sync page, one plain section each: what this computer is, and who is
-// signed in where. (Reach and nodes have their own sections: reach.ts and nodes.ts.)
 import { h, windowBox } from './dom.js';
 import { get, post } from './api.js';
 import { thisComputerWindows } from './foldersetup.js';
 import { signinRow } from './nodes.js';
 import { instance } from './instance.js';
 import { errorText } from './util.js';
-/** What this computer is for, said first and plainly, then (on its own computer) the choices for
- *  its folders: which node they sync with and what it keeps. */
 export async function computerSection(mine) {
     const host = instance().kind !== 'client' && instance().store;
     const card = h('div', { class: 'ls-card sel role-card' }, h('span', null, h('strong', null, host ? 'hosting a node' : 'syncing folders only'), h('br'), h('span', { class: 'muted' }, host
@@ -22,7 +18,6 @@ export async function computerSection(mine) {
     const err = h('p', { class: 'error', role: 'alert' });
     return [role, err, h('div', { class: 'hub-this-computer' }, ...await thisComputerWindows(err))];
 }
-/** One node this computer is signed in to: as whom, and which of its projects show here. */
 function remoteRow(r, refresh) {
     const err = h('p', { class: 'error', role: 'alert' });
     const pick = (value, title, text) => h('label', { class: `ls-card${r.scope === value ? ' sel' : ''}` }, h('input', { type: 'radio', name: `scope-${r.server}`, value, checked: r.scope === value ? true : null, onchange: async () => {
@@ -54,8 +49,6 @@ function remoteRow(r, refresh) {
     const also = r.addresses?.length ? h('p', { class: 'muted ls-path' }, `also answers at ${r.addresses.join(', ')}`) : null;
     return h('div', { class: 'stack account-remote' }, h('div', { class: 'ls-row' }, h('span', null, h('strong', null, r.server), ' ', h('span', { class: 'muted' }, `signed in as ${r.user}`), state === 'signed_in' ? null : h('span', { class: 'sync-state ls-offline' }, ` ${label}`)), signOut), state === 'sign_in_again' ? h('p', { class: 'muted' }, 'the node no longer accepts this computer, for example because the password changed there. sign out, then sign in again under this computer.') : null, also, r.error ? h('p', { class: 'error' }, r.error) : null, h('div', { class: 'ls-cards' }, pick('projects', 'projects i bring in', 'the sync page lists only what this computer follows; anything else shared stays out of the way.'), pick('node', 'everything shared with me', 'every project the node shares with you is listed, ready to bring in. nothing downloads until you ask.')), err);
 }
-/** Who is signed in where: this computer's sign-ins (on its own computer), and for a node's admin,
- *  which paired nodes may sign their people in here. */
 export async function accountsSection(opts) {
     const out = [];
     if (opts.mine) {

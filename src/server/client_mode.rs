@@ -1,9 +1,6 @@
-//! Client mode: `stemma serve` on a computer that has no store.
-//!
-//! A laptop that only syncs folders to a node has no data directory. It still gets the web UI,
-//! but only the sync screens and the local API (`/api/local/*`), served on loopback and reachable
-//! only with a token that stays on this computer. Nothing here opens or creates a store; a
-//! computer that has a store configured never comes this way (a missing drive stays an error).
+//! Client mode: `stemma serve` with no store, serving the sync screens and `/api/local/*` on
+//! loopback behind a per-run token. Nothing here opens or creates a store; a computer with a store
+//! configured never comes this way.
 
 use super::client_setup::{self, Setup};
 use super::{assets, files, local, locality, node_proxy, session};
@@ -19,12 +16,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 const COOKIE: &str = "stemma_local";
-/// Where the person lands after opening the address.
 pub const HOME_PAGE: &str = "/#/folders";
 
-/// The access token for the local UI. A new one for every run of the server: it lives in memory
-/// and in the `local-url` file the tray reads, so a restart locks out any address or cookie that
-/// leaked (browser history, a backup of the config directory) and the tray simply reads the new one.
+/// New for every run, kept in memory and the `local-url` file: a restart locks out any leaked
+/// address or cookie.
 pub fn new_token() -> String {
     session::generate_token()
 }
@@ -54,9 +49,8 @@ impl Gate {
     }
 }
 
-/// Keeps other sites and other computers out: only a loopback host name (stops DNS rebinding),
-/// only with the token cookie, and changes only from our own page (a custom header a cross-site
-/// form cannot send, and a same-host `Origin` when the browser sends one).
+/// Only a loopback host name (DNS rebinding), only with the token cookie, and changes only from our
+/// page (custom header, same-host `Origin`).
 async fn gate(State(g): State<Gate>, req: Request, next: Next) -> Response {
     if !g.host_ok(req.headers()) {
         return (StatusCode::FORBIDDEN, "wrong host").into_response();
@@ -104,9 +98,8 @@ async fn gate(State(g): State<Gate>, req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
-/// Headers for every response. Whatever comes back under `/api/` is a node's answer or a person's
-/// file, shown on the origin that can change this computer's folders, so it gets the same sandbox
-/// a node gives its stored files. The policy is set here, never taken from the node.
+/// `/api/` answers are a node's or a person's content on an origin that can change local folders: a
+/// node's file sandbox, never the node's policy.
 async fn safe_headers(req: Request, next: Next) -> Response {
     let is_api = req.uri().path().starts_with("/api/");
     let mut res = next.run(req).await;
@@ -127,20 +120,18 @@ async fn safe_headers(req: Request, next: Next) -> Response {
     res
 }
 
-/// The main app asks for the signed-in user's theme here. With no accounts there is none, so it
-/// gets an empty script and the browser's own light or dark setting applies.
+/// No accounts here, so an empty script; the browser's own light or dark setting applies.
 async fn no_theme() -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "text/javascript")], "")
 }
 
-/// This server keeps the node's listings and previews on disk itself, so a service worker in the
-/// browser would only keep them twice. A browser that asks for one is told there is none.
+/// Listings and previews are already kept on disk here; a service worker would only keep them
+/// twice.
 async fn no_service_worker() -> StatusCode {
     StatusCode::NOT_FOUND
 }
 
-/// Answered here, never by the node: this page is on this computer and has no store of its own,
-/// whether or not a node is reachable.
+/// Answered here, never by the node, whether or not one is reachable.
 async fn instance() -> Response {
     let body = locality::Instance {
         kind: locality::Kind::Client,
@@ -179,8 +170,7 @@ pub fn router(
         .layer(middleware::from_fn(super::request_log::log_requests))
 }
 
-/// The line printed at startup. It carries no access token: the log is readable by anyone who
-/// can read the file, so the token goes only to the owner-only URL file.
+/// Carries no access token: the log is readable by anyone who can read the file.
 fn open_message(addr: &SocketAddr) -> String {
     format!("Open: http://{addr}/ (the tray opens it with the access token)")
 }
@@ -201,8 +191,6 @@ pub async fn serve(
         crate::APP_NAME,
         env!("CARGO_PKG_VERSION")
     );
-    // The log is not private: the token goes only to the owner-only URL file the tray reads,
-    // never to stdout.
     let url = format!("{}/?t={token}", crate::client::status::local_web_url(addr));
     log_info!("serve", "{}", open_message(&addr));
     // The tray opens this address; it is only good while this runs.
@@ -263,7 +251,6 @@ mod tests {
         b.body(Body::empty()).unwrap()
     }
 
-    /// The tray's event stream is behind the same token as the rest of the local API.
     #[tokio::test]
     async fn the_event_stream_needs_the_token_and_says_hello_first() {
         let (app, token, _cfg) = app();
@@ -294,7 +281,6 @@ mod tests {
         assert!(String::from_utf8_lossy(&first).starts_with("event: hello"));
     }
 
-    /// Regression: the startup log printed `?t=<token>`, which left a usable login in a log file.
     #[test]
     fn startup_log_line_has_no_token() {
         let addr: SocketAddr = "127.0.0.1:8080".parse().unwrap();
@@ -310,8 +296,7 @@ mod tests {
         assert_ne!(a, b);
     }
 
-    /// The page asks what it is before anything else. With no node signed in every other `/api/`
-    /// call is a 503, so this one must be answered here and never forwarded.
+    /// With no node signed in every other `/api/` call is a 503, so this must be answered locally.
     #[tokio::test]
     async fn the_page_learns_it_is_a_client_without_a_node() {
         let (app, token, _c) = app();
@@ -510,7 +495,6 @@ mod tests {
         // No marker header: refused before the handler.
         let r = app.clone().oneshot(post(&[])).await.unwrap();
         assert_eq!(r.status(), StatusCode::FORBIDDEN);
-        // A page on another site: refused even with the marker.
         let r = app
             .clone()
             .oneshot(post(&[

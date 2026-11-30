@@ -1,4 +1,3 @@
-// Entry point: hash router, session bootstrap, status banner.
 import { h, logoMark } from './dom.js';
 import { get, post, restoreSession, setUnauthorizedHandler, setPasskeyConfirmer, ApiError, forgetSeen } from './api.js';
 import { confirmWithPasskey, PasskeyCancelled } from './webauthn.js';
@@ -29,8 +28,7 @@ type Topbar = HTMLElement & { setCurrent(view: string, route?: Route): void };
 const app = document.getElementById('app')!;
 let user: string | null = null;
 let role: Role = 'member';
-// True when this computer's sync-only server has no node to show (see instance.ts): there are no
-// accounts or projects, only the folders screens, so the page skips sign-in and shows a short nav.
+// A sync-only server with no node to show (instance.ts): no accounts or projects, only folders.
 let clientMode = false;
 
 function parseHash(): { view: string; name?: string; token?: string; sub?: string; params?: Record<string, string> } {
@@ -89,7 +87,6 @@ function nodeBannerElement() {
     };
     startConn();
     onConn(draw);
-    // Back: show what changed while it was away.
     window.addEventListener('stemma:reconnected', () => { void render(); });
   }
   return nodeBannerEl;
@@ -106,10 +103,9 @@ async function banner() {
   return null;
 }
 
-// The frame (top bar + page slot) is built once per sign-in and stays in place. Each navigation
-// builds the next page off-screen and swaps it in whole, so the old page stays up until the new
-// one is ready: no blank moment, and the audio element (see player.js) is never touched.
-let frame: { page: HTMLDivElement; topbar: Topbar; note: HTMLDivElement | null } | null = null; // { topbar, page, note }
+// Built once per sign-in; each navigation builds the next page off-screen and swaps it in whole:
+// no blank moment, and the audio element (player.ts) is never touched.
+let frame: { page: HTMLDivElement; topbar: Topbar; note: HTMLDivElement | null } | null = null;
 let renderSeq = 0;
 
 function signOut() {
@@ -124,7 +120,6 @@ function signOut() {
   if (typeof caches !== 'undefined') caches.delete('stemma-data-v1').catch(() => {});
 }
 
-// The short nav for a computer with no store: its folders, and setting them up.
 function buildClientTopbar() {
   const folders = h('a', { href: '#/folders', class: 'toplink' }, 'folders');
   const setup = h('a', { href: '#/folders/setup', class: 'toplink' }, 'set up');
@@ -138,8 +133,7 @@ function buildClientTopbar() {
   return bar;
 }
 
-/** Admin power is a mode you enter with a passkey at this computer and leave again, not something
- * a signed-in browser simply has. Shows whether it is on and for how long. */
+/** Admin mode is entered with a passkey at this computer and runs out; shows whether it is on. */
 function adminModeButton() {
   let left = 0;
   const btn = h('button', { type: 'button', class: 'button small admin-mode-btn' }) as HTMLButtonElement;
@@ -192,7 +186,6 @@ function buildTopbar() {
       signOut();
       location.hash = '#/login';
     } }, 'log out')) as Topbar;
-  // Marks the current section; called on every navigation.
   bar.setCurrent = (view) => {
     const key = view === 'project' ? 'projects' : (view === 'folders' || view === 'nodes') ? 'sync' : view === 'storage' ? 'settings' : view;
     for (const [k, a] of Object.entries(links)) {
@@ -202,8 +195,7 @@ function buildTopbar() {
   return bar;
 }
 
-// A page that takes a moment to arrive shows a bar across the top (the old page stays up meanwhile),
-// so a click never looks like it did nothing. Quick pages never show it.
+// A slow page shows a bar across the top (the old page stays up) so a click never looks ignored.
 let busyTimer: number | undefined;
 function setBusy(on: boolean) {
   clearTimeout(busyTimer);
@@ -255,9 +247,8 @@ async function renderPage() {
       await loadPrefs();
     } catch (err) {
       if (err instanceof ApiError && err.status === 503) {
-        // No node answers. On this computer's own sync-only server with no node signed in there
-        // is nothing else to show; with one, the page stays whole and the banner says it is
-        // offline. On a node this is a phone's service worker answering for it: keep the page.
+        // No node answers. A sync-only server with no node signed in has nothing else to show; otherwise
+        // (including a phone's service worker answering for a node) keep the page; the banner says offline.
         if (inst.kind === 'client') {
           const nodes = await get<{ nodes: LocalNode[] }>('/api/local/nodes').catch(() => ({ nodes: [] }));
           if (!nodes.nodes.length) clientMode = true;
@@ -275,7 +266,7 @@ async function renderPage() {
     }
     if (stale()) return;
   }
-  if (clientMode && route.view !== 'folders' && route.view !== 'welcome') { location.hash = '#/folders'; return; } // the only things to show
+  if (clientMode && route.view !== 'folders' && route.view !== 'welcome') { location.hash = '#/folders'; return; }
   // Opened from another device: that device's folders are not this server's to see or change.
   if (route.view === 'folders' && !localFolders()) { location.replace('#/sync'); return; }
   // On a node the folders list is a section of the sync page (the drill-down screens keep their routes).
@@ -314,8 +305,7 @@ async function renderPage() {
   refreshDock();
 }
 
-// Keeps the app and what it has shown for when the node cannot be reached (see sw.ts). Needs HTTPS
-// or localhost; without it the app simply works online only.
+// Offline support (sw.ts) needs HTTPS or localhost; without it the app works online only.
 async function startOfflineSupport() {
   if (!window.isSecureContext || !('serviceWorker' in navigator)) return;
   try {

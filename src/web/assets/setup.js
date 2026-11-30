@@ -1,6 +1,5 @@
-// First run on a computer with no store (served by `stemma serve` in client mode, see
-// src/server/client_setup.rs): say what this computer is for, and make it a node if that is what
-// the person wants. The other choice, joining someone else's node, is the connect form in folders.ts.
+// First run in client mode (src/server/client_setup.rs). The other choice, joining someone else's
+// node, is the connect form in folders.ts.
 import { h, clear, windowBox, fmtBytes } from './dom.js';
 import { get, post, login, ApiError } from './api.js';
 import { errorText, poll } from './util.js';
@@ -17,7 +16,6 @@ export async function welcomeView(root, sub) {
         h('a', { class: 'button', href: '#/folders/setup' }, 'connect to a node')
     ]));
 }
-/** What the person sees of a place: its name, how much room it has, and anything wrong with it. */
 function placeLabel(p) {
     const notes = [`${fmtBytes(p.free_bytes)} free`, p.fs, p.internal ? 'this computer’s own disk' : null].filter(Boolean).join(' · ');
     return [h('strong', null, p.name), h('br'), h('span', { class: 'muted' }, notes),

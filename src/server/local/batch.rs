@@ -1,12 +1,6 @@
-//! Safe moves: the pushes and bring-ins that lose nothing, planned together and run only as planned.
-//!
-//! `plan` looks at every folder again and lists what could be done in one press: a push of a
-//! folder whose only change is its own, a bring-in of a folder the node is ahead of, when applying
-//! it would replace or delete nothing the person has not seen and ask no question. A diverged
-//! folder, a bring-in that would delete files, and a transfer that was cut off are never in it
-//! (they are listed as skipped, with the reason). `run` takes the plan the person approved, looks
-//! again, and refuses (409) unless every move in it is still exactly what is there now; so a
-//! folder that changed since the plan was shown is never moved on the strength of the old one.
+//! Safe moves: pushes and bring-ins that lose nothing
+//! (docs/sync-model.md, "Policies are labels"). `run` refuses (409) unless every move is still
+//! exactly what is there now, so a changed folder is never moved on an old plan.
 
 use super::super::error::ApiError;
 use super::{blocking, with_interrupted, with_link, LocalState};
@@ -47,7 +41,6 @@ fn skip(dir: &str, project: &str, reason: &str) -> Value {
     json!({ "dir": dir, "project": project, "reason": reason })
 }
 
-/// Looks at every folder now and sorts them into moves and reasons not to move.
 fn plan(st: &LocalState) -> Result<Plan, ClientError> {
     let view = with_interrupted(st.cfg(), st.refresh());
     let mut out = Plan {

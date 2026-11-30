@@ -1,13 +1,10 @@
-//! A store that writes nothing: it answers what storing a batch *would* add to another store.
-
 use super::{BlobStore, ObjectStat, Put, StoreError};
 use crate::model::Hash;
 use std::collections::HashSet;
 use std::sync::Mutex;
 
-/// Wraps a store for a dry run. Puts are hashed and counted, never written: an object the inner
-/// store lacks (and this run has not counted yet) adds its length to [`new_bytes`](Self::new_bytes).
-/// Reads go to the inner store, so an object only this run has "stored" reads as missing.
+/// Dry-run store: puts are counted, never written. Reads go to the inner store, so an object
+/// only this run has "stored" reads as missing.
 pub struct Measure<'a> {
     inner: &'a dyn BlobStore,
     counted: Mutex<(HashSet<Hash>, u64)>,
@@ -49,7 +46,6 @@ impl BlobStore for Measure<'_> {
         }
         Ok(Put { id, created })
     }
-    /// A dry run never removes anything.
     fn delete(&self, _: &Hash) -> Result<bool, StoreError> {
         Ok(false)
     }

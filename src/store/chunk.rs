@@ -9,7 +9,6 @@ pub const MIN_CHUNK: u32 = 256 * 1024;
 pub const AVG_CHUNK: u32 = 1024 * 1024;
 pub const MAX_CHUNK: u32 = 4 * 1024 * 1024;
 
-/// What a manifest entry needs to know about one stored file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileRecord {
     pub size: u64,
@@ -17,19 +16,16 @@ pub struct FileRecord {
     pub chunks: Vec<Hash>,
 }
 
-/// Chunks `reader`, stores every chunk, and returns the file's record.
 /// An empty file has zero chunks.
 pub fn ingest_reader(store: &dyn BlobStore, reader: impl Read) -> Result<FileRecord, StoreError> {
     let rec = ingest_reader_unsynced(store, reader)?;
-    // Everything this file refers to must be durable before the record is returned: callers go
-    // on to write a manifest that names these chunks.
+    // Durable before returning: callers go on to write a manifest naming these chunks.
     store.sync_barrier()?;
     Ok(rec)
 }
 
-/// Like [`ingest_reader`], but the chunks may not be durable yet. The caller must call
-/// `store.sync_barrier()` before recording anything that refers to them. For ingesting many
-/// files, where one barrier at the end replaces one per file.
+/// Chunks may not be durable yet: call `store.sync_barrier()` before recording anything that
+/// refers to them.
 pub fn ingest_reader_unsynced(
     store: &dyn BlobStore,
     reader: impl Read,
@@ -54,8 +50,7 @@ pub fn ingest_reader_unsynced(
     })
 }
 
-/// Streams the chunks, in order, to `out`. Returns bytes written.
-/// A missing chunk surfaces as `StoreError::Missing` (the caller decides what to do).
+/// Returns bytes written; a missing chunk is `StoreError::Missing`, for the caller to handle.
 pub fn write_file(
     store: &dyn BlobStore,
     chunks: &[Hash],

@@ -1,7 +1,5 @@
-// The files of one version, laid out like a desktop: icons or a list, click to select, double-click
-// to open, right-click for the menu, drag to move, F2 to rename. Changes don't touch the store
-// as you make them. They collect in a "pending changes" bar and become one new version when you
-// press "save version" (see editmodel.js and src/repo/edit.rs).
+// Edits collect as pending changes and become one new version on "save version" (editmodel.ts,
+// src/repo/edit.rs); nothing touches the store before that.
 import { h, clear, fmtBytes } from './dom.js';
 import { urls } from './api.js';
 import { icon } from './viewer.js';
@@ -52,21 +50,8 @@ export type FileDesktop = ReturnType<typeof fileDesktop>;
 type MoveOp = Extract<EditOp, { to: string }>;
 
 
-/**
- * ctx: {
- *   project, line, ref,            which version is shown (ref: full snapshot id)
- *   base: Tree, baseDirs: Set,     that version's files, and every folder in it
- *   pending,                       the shared list of pending changes (editmodel.pendingFor)
- *   dir, viewed,                   folder being shown; file open in the viewer, if any
- *   hrefFor(path), go(path),       link to / navigate to a folder or file
- *   edit: null | { line, createFrom, base, saved(line) },   null = read only
- *   readOnlyWhy,                   shown when edit is null
- *   meta, eraseFrom(path, isDir),  labels/notes; owner-only "erase from history"
- *   upload(dir, items?),           open the upload dialog aimed at a folder
- *   viewChanged()                  called after the pending changes change
- * }
- * Returns { el, staged(), currentDir(), editText(path), canEditText(entry) }.
- */
+/** `ref`: the full snapshot id. `viewed`: the file open in the viewer, if any. `edit` null means
+  *  read only, and `readOnlyWhy` says why. */
 export function fileDesktop(ctx: FileDesktopContext) {
   const { project, line, base, baseDirs, pending } = ctx;
   const canEdit = !!ctx.edit;
@@ -87,7 +72,6 @@ export function fileDesktop(ctx: FileDesktopContext) {
   } as unknown as Desk; // the services are added below, before anything uses them
   const selected = desk.selected;
 
-  // ---- parts of the page ----
   const { el: flashEl, flash } = flashMessage();
   const fail = (err: unknown) => flash(errorText(err, (err as Error | null)?.message || 'something went wrong'), true);
 
@@ -97,8 +81,6 @@ export function fileDesktop(ctx: FileDesktopContext) {
   const barBox = h('div', { class: 'pending-bar-box' });
   const el = h('div', { class: 'desktop' });
 
-  // ---- staging a change ----
-  /** Checks a new list of changes against the version; shows why not, or keeps it. */
   const commit = (next: EditOp[], okText?: string) => {
     try { applyAll(base, next); } catch (e) { flash((e as Error).message, true); return false; }
     pending.set(next);
@@ -108,12 +90,10 @@ export function fileDesktop(ctx: FileDesktopContext) {
   const stage = (...ops: EditOp[]) => canEdit && ops.length > 0 && commit(pending.withAdded(...ops));
   const refuse = () => { flash(ctx.readOnlyWhy || 'you can’t change this version.', true); };
 
-  // ---- the shown list ----
   const listing = () => buildListing(desk.staged, ctx.dir, baseDirs, desk.sort);
 
   const STATE_MARK: Record<string, [string, string]> = { new: ['+', 'New, not saved yet'], edited: ['~', 'Edited, not saved yet'], moved: ['→', 'Moved or renamed, not saved yet'] };
 
-  // ---- kept on this computer, or only on the node (see deskwhere.ts) ----
   let kept: Kept | null = null;
   const whereHere = () => whereAll(desk.staged.files.values(), ctx.dir, kept);
   let whereNow = new Map<string, Where>();
@@ -131,7 +111,6 @@ export function fileDesktop(ctx: FileDesktopContext) {
   function itemEl(it: DeskItem) {
     const thumb = h('span', { class: 'thumb', 'aria-hidden': 'true' }, icon(it.isDir ? 'dir' : it.kind));
     if (!it.isDir && it.kind === 'image' && it.origin && !it.content) lazyThumbnail(thumb, urls.preview(project, ctx.ref, it.origin, 'thumb256'));
-    // Audio shows its embedded cover art when it has some, the plain icon otherwise.
     if (!it.isDir && it.kind === 'audio' && it.origin && !it.content) lazyThumbnail(thumb, urls.preview(project, ctx.ref, it.origin, 'cover'), { quiet: true });
     const mark = STATE_MARK[it.state];
     const text = h('span', { class: 'fname-text' }, it.name);
@@ -223,12 +202,11 @@ export function fileDesktop(ctx: FileDesktopContext) {
   let wasShown = false;
   const offTrack = onTrackChange(() => {
     if (surface.isConnected) wasShown = true;
-    else if (wasShown) { offTrack(); return; } // the page moved on: stop listening
+    else if (wasShown) { offTrack(); return; }
     desk.items.forEach(markCurrent);
   });
 
-  // Applies selection / cut / keyboard-focus state to the item elements. After the first paint
-  // only the items whose state changed are touched, so a click costs O(changed), not O(folder).
+  // After the first paint only items whose state changed are touched: O(changed), not O(folder).
   function paintSelection() {
     const cutNow = clipboard.value && clipboard.value.mode === 'cut' && clipboard.value.project === project && clipboard.value.line === line ? new Set(clipboard.value.paths) : new Set<string>();
     const tabStop = desk.current || desk.items[0]?.path;
@@ -261,7 +239,6 @@ export function fileDesktop(ctx: FileDesktopContext) {
   const itemOf = (path: string) => desk.byPath.get(path);
   const selectedItems = () => desk.items.filter((i) => selected.has(i.path));
 
-  /** What a command applies to: the selection, minus anything inside another selected folder. */
   const targets = () => {
     const paths = [...selected];
     return paths.filter((p) => !paths.some((q) => q !== p && within(p, q)));
@@ -280,10 +257,8 @@ export function fileDesktop(ctx: FileDesktopContext) {
     for (const part of parts) { acc = join(acc, part); crumbs.append(' / ', mk(part, acc)); }
   }
 
-  // ---- pending changes bar ----
   const drawBar = () => drawPendingBar(barBox, { pending, project, edit: ctx.edit });
 
-  // ---- toolbar ----
   function setView(v: DeskView) { desk.view = v; saveUiPref('fileView', v); render(); toolbar(); }
   function setSort(s: SortKey) { desk.sort = s; saveUiPref('fileSort', s); render(); toolbar(); }
   const toolbarEl = h('div', { class: 'desk-toolbar' });
@@ -292,20 +267,17 @@ export function fileDesktop(ctx: FileDesktopContext) {
     edit: canEdit ? { newFolder, newTextFile, upload: ctx.upload && (() => ctx.upload!(ctx.dir)) } : null,
   });
 
-  // What the parts built from here on share with this one.
   Object.assign(desk, {
     ctx, project, line, canEdit, base, pending, surface, el, flash, fail, commit, stage, refuse,
     itemOf, selectedItems, targets, select, paintSelection, render,
   });
 
-  // ---- commands ----
   const commands = makeCommands(desk);
   const {
     open, newFolder, newTextFile, removeSelected, copyToClip, pasteInto, duplicate, moveTo, copyTo,
     movePicker, startRename, canEditText, editText, openInfo, download,
   } = commands;
 
-  // ---- menus ----
   const menuActions = {
     newFolder, newTextFile, pasteInto, setView, setSort, openInfo, targets, copyToClip, movePicker,
     duplicate, removeSelected, open, editText, download, startRename, fail,
@@ -318,10 +290,8 @@ export function fileDesktop(ctx: FileDesktopContext) {
     openMenu({ x, y, items: fileMenuItems(state, menuActions), label: 'File actions', restore: restore || surface });
   }
 
-  // ---- mouse, touch, drag and drop, keyboard ----
   const { armDropTarget } = attachInput(Object.assign(desk, commands, { showMenu }));
 
-  // ---- put it together ----
   const unwatch = pending.onChange(() => {
     if (!el.isConnected) { unwatch(); return; }
     render();
@@ -347,11 +317,10 @@ interface ToolbarState {
   sort: SortKey;
   setView(view: DeskView): void;
   setSort(sort: SortKey): void;
-  /** The buttons that change the version; `null` when it can't be changed. */
+  /** null when the version can't be changed. */
   edit: { newFolder(): void; newTextFile(): void; upload: (() => void) | null } | null;
 }
 
-/** Layout and sort controls, then the new-folder, new-file and upload buttons where allowed. */
 function drawToolbar(box: HTMLElement, { view, sort, setView, setSort, edit }: ToolbarState) {
   const layout = (key: DeskView) => h('button', {
     type: 'button', class: 'button small', 'aria-pressed': String(view === key), onclick: () => setView(key),

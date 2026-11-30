@@ -1,9 +1,5 @@
-//! What a computer with no store keeps of the node's answers, so its web UI is quick and still
-//! shows what was already seen when no node answers.
-//!
-//! Only listings and small previews are kept, and only those named in [`classify`]: anything else
-//! (account data, original files, playback copies) always goes to the node. Everything here can be
-//! fetched again, so it lives in the system's cache folder and may vanish at any time.
+//! Kept answers live in the system's cache folder and may vanish at any time. Only what
+//! [`classify`] names is kept.
 //!
 //! ```text
 //! <cache>/web/<account>/urls/<hash of path and query>.json   what that address last answered
@@ -11,8 +7,7 @@
 //! <cache>/web/<account>/tmp/                                 bodies still arriving
 //! ```
 //!
-//! An account is one person on one node. Every name on disk is a hash, so nothing from a URL
-//! becomes part of a path, and a preview reached from two versions is stored once.
+//! Every name on disk is a hash, so nothing from a URL becomes part of a path.
 
 use super::creds;
 use crate::locks::LockOrRecover;
@@ -34,14 +29,12 @@ const STALE_TMP: Duration = Duration::from_secs(3600);
 /// The previews worth keeping. Playback copies are large and only worth having for a file you open.
 const PREVIEW_KINDS: [&str; 3] = ["thumb256", "thumb1024", "waveform"];
 
-/// How an address may be kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {
     /// Has a content ETag: asked about every time, and the bytes reused when the node says unchanged.
     Validated,
     /// No ETag: always fetched fresh, and the last answer is only used when no node answers.
     LastReceived,
-    /// Always goes to the node.
     Never,
 }
 
@@ -53,8 +46,7 @@ fn query_param<'a>(query: Option<&'a str>, name: &str) -> Option<&'a str> {
     })
 }
 
-/// Decides how a request may be kept. A list of what is allowed, so a new endpoint is never kept
-/// until someone adds it here.
+/// An allowlist: a new endpoint is never kept until it is named here.
 pub fn classify(is_get: bool, has_range: bool, path: &str, query: Option<&str>) -> Class {
     if !is_get || has_range {
         return Class::Never;
@@ -79,7 +71,6 @@ pub fn classify(is_get: bool, has_range: bool, path: &str, query: Option<&str>) 
     }
 }
 
-/// What is remembered about one address.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub etag: Option<String>,
@@ -185,8 +176,7 @@ impl Store {
         let _ = fs::remove_file(path);
     }
 
-    /// Starts keeping an answer. `None` when the cache cannot be written, which only means this
-    /// answer is not kept.
+    /// `None` when the cache can't be written, which only means this answer is not kept.
     pub fn writer(&self, key: Key<'_>, meta: Meta) -> Option<Writer<'_>> {
         let account = self.account(key.server, key.user);
         let tmp_dir = account.join("tmp");
@@ -297,7 +287,6 @@ impl Store {
     }
 }
 
-/// Whose answer this is, and to which address.
 #[derive(Clone, Copy)]
 pub struct Key<'a> {
     pub server: &'a str,
@@ -305,7 +294,6 @@ pub struct Key<'a> {
     pub url: &'a str,
 }
 
-/// The headers worth keeping with an answer.
 #[derive(Default)]
 pub struct Meta {
     pub etag: Option<String>,
@@ -365,7 +353,6 @@ impl Drop for Writer<'_> {
     }
 }
 
-/// Reads a kept answer whole, for a response that is not streamed.
 pub fn read_all(hit: &mut Hit) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(usize::try_from(hit.size).unwrap_or(0));
     hit.file.read_to_end(&mut out).ok()?;

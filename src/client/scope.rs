@@ -1,9 +1,5 @@
-//! What this computer follows on each node it is signed in to: every project the node shares
-//! (`node`), or only the projects it has been told to bring in (`projects`, the default).
-//!
-//! Following is always explicit either way: projects that are shared but not brought in are
-//! listed as "not following" and nothing is downloaded until the person asks. The scope only
-//! decides how that list is presented. It is kept in `scope.toml` in the client config directory.
+//! Which projects on each node are listed as followed (`scope.toml`). Display only: nothing is
+//! downloaded until the person brings a project in.
 
 use super::creds;
 use super::error::{ClientError, ClientResult};

@@ -1,11 +1,6 @@
-//! Per-user interface preferences over HTTP, plus `/theme.js`, which applies them before the
-//! page paints.
-//!
-//! `/theme.js` is a tiny classic script loaded from `<head>`. It reads the session cookie and
-//! sets the theme and highlight on `<html>`, so a dark-theme user never sees a white flash and a
-//! cobalt user never sees orange first. (A script, not inline markup: the CSP allows neither
-//! inline scripts nor style attributes, but setting properties through the CSSOM is fine.)
-//! Signed out, it applies the defaults. It reveals nothing but the caller's own two settings.
+//! `/theme.js` applies the theme before the page paints. A script, not inline markup: the CSP
+//! allows no inline scripts or style attributes. It reveals nothing but the caller's own two
+//! settings.
 
 use super::error::ApiResult;
 use super::session::{self, Session};

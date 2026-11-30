@@ -1,5 +1,3 @@
-//! Settling a folder that has diverged from its node.
-
 use super::super::error::ApiError;
 use super::{blocking, find_link, with_link, LocalState};
 use crate::client::flow;
@@ -190,8 +188,6 @@ mod busy_tests {
     use axum::response::IntoResponse;
     use std::time::{Duration, Instant};
 
-    /// Opening the plan page while an apply was still writing files used to wait 10 s for the
-    /// lock and then answer a plain error, which the page showed as "something went wrong".
     #[tokio::test]
     async fn a_plan_asked_for_while_another_sync_runs_is_busy_at_once() {
         crate::logging::capture();

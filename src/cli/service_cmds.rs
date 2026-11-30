@@ -1,5 +1,3 @@
-//! Installing and running Stemma as a background service.
-
 use super::args::{ServiceCommand, ServiceInstall};
 use super::{data_root, CliResult};
 use crate::repo::DataDir;
@@ -36,7 +34,7 @@ pub(super) fn service_command(command: ServiceCommand, data_dir: Option<PathBuf>
     Ok(())
 }
 
-/// Stops and removes one service. False when it was not installed.
+/// False when it was not installed.
 pub(super) fn uninstall_kind(
     kind: crate::service::Kind,
     home: &Path,
@@ -61,7 +59,6 @@ fn install_service(install: ServiceInstall, data_dir: Option<PathBuf>, home: &Pa
     install_service_of(&exe, &install, data_dir, home)
 }
 
-/// Installs one service that runs `exe` (the running program, or the copy `stemma install` made).
 pub(super) fn install_service_of(
     exe: &Path,
     install: &ServiceInstall,
@@ -114,7 +111,6 @@ fn warn_if_build_binary(exe: &str) {
     );
 }
 
-/// The command line the agent runs `stemma` with.
 fn service_args(
     install: &ServiceInstall,
     data_dir: Option<PathBuf>,
@@ -123,12 +119,9 @@ fn service_args(
     let mut args = Vec::new();
     match install.kind {
         Kind::Serve => {
-            // The agent runs with no shell, so the data directory must be spelled out
-            // and absolute. Refuse now (rather than fail at every login) if it is not a
-            // store, or if the drive is unplugged.
+            // No shell: the path must be absolute, and a non-store is refused now, not at every login.
             if install.sync_only {
-                // No `--data-dir`: `serve` then serves this computer's folders, and serves a store
-                // instead once one is remembered in the user config (see `init --remember`).
+                // why: docs/decisions/2026-11-30-cli-install-model.md
                 args.extend(["serve".into(), "--bind".into(), install.bind.to_string()]);
             } else {
                 let root = data_root(data_dir)?;

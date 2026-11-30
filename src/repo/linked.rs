@@ -1,7 +1,5 @@
-//! Accounts another node vouches for (signing in "with another node"). The home node checks the
-//! person's password or passkey and signs an assertion for this node; here the account is found by
-//! that node's public key and the account's id on it. Names are only a starting suggestion: a
-//! different "alex" made here is never the same person as the home node's "alex".
+//! Accounts another node vouches for, found by that node's key and the account's id there. Names
+//! are only a suggestion: a different "alex" made here is never the home node's "alex".
 
 use super::{validate_user_name, Repo, RepoError, Role};
 use crate::db::to_sql_int;
@@ -27,7 +25,7 @@ pub(super) fn demote_admins_from(tx: &Transaction<'_>, home_node: &str) -> Resul
     )?)
 }
 
-/// Signs out everyone `home_node` vouched for. Used when the node is unpaired or loses the right.
+/// Signs out everyone `home_node` vouched for.
 pub(super) fn end_sessions_from(tx: &Transaction<'_>, home_node: &str) -> Result<usize> {
     Ok(tx.execute(
         "DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE home_node = ?1)",
@@ -52,10 +50,8 @@ impl Repo {
         Ok(())
     }
 
-    /// The account here for `home_user` of node `home_node`, made the first time they sign in.
-    /// It is a member with no projects: an admin here shares projects with it like anyone else.
-    /// Returns `(id, name)`; the name is the home node's when free, else `name@peer`, then a
-    /// number.
+    /// Made at first sign-in, as a member with no projects. Returns `(id, name)`: the home node's
+    /// name when free, else `name@peer`, then a number.
     pub fn linked_user(
         &mut self,
         home_node: &str,
@@ -174,7 +170,6 @@ mod tests {
         let u = r.user_by_id(id).unwrap().unwrap();
         assert_eq!(u.role, Role::Member);
         assert!(!u.pending, "a linked account is not an unanswered invite");
-        // No password opens it.
         let (_, hash) = r.user_for_login("alex@macmini").unwrap().unwrap();
         assert_eq!(hash, super::LINKED_MARKER);
     }
@@ -187,20 +182,16 @@ mod tests {
             .unwrap();
         r.add_peer("macmini", HOME, None).unwrap();
         let (id, name) = r.linked_user(HOME, 7, "guest", "macmini").unwrap();
-        // Another person's node: refused, however it is asked.
         let err = r.set_role(&name, Role::Admin).unwrap_err().to_string();
         assert!(err.contains("paired as your own"), "{err}");
         assert_eq!(r.user_by_name(&name).unwrap().unwrap().role, Role::Member);
-        // A node that is the same person's own: allowed.
         r.set_peer_kind("macmini", PeerKind::Same).unwrap();
         r.set_role(&name, Role::Admin).unwrap();
         assert_eq!(r.user_by_name(&name).unwrap().unwrap().role, Role::Admin);
-        // Saying it is someone else's node takes it away, and signs them out of the admin session.
         r.create_session(id, "tok", r.now() + 100).unwrap();
         r.set_peer_kind("macmini", PeerKind::Other).unwrap();
         assert_eq!(r.user_by_name(&name).unwrap().unwrap().role, Role::Member);
         assert!(r.session_user("tok").unwrap().is_none());
-        // So does unpairing; and a local account is unaffected throughout.
         r.set_peer_kind("macmini", PeerKind::Same).unwrap();
         r.set_role(&name, Role::Admin).unwrap();
         r.remove_peer("macmini").unwrap();

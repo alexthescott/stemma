@@ -1,13 +1,9 @@
-//! The per-folder sync lock: only one sync of a linked folder runs at a time (a manual run while
-//! `watch` is going, say), and other processes can see that one is running.
-
 use super::error::{Busy, ClientError, ClientResult};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-/// Only one sync of a folder at a time (a manual run while `watch` is going, say).
-/// Held by a sync of one linked folder: the sync lock, and a busy mark that other processes (the
-/// tray, `watch`, the web page) can check. Both are released when this is dropped.
+/// Held by one sync of a linked folder: the sync lock plus a busy mark that other processes (the
+/// tray, `watch`, the web page) check. Both are released on drop.
 pub(crate) struct LinkLock {
     _link: File,
     _busy: File,
@@ -23,20 +19,16 @@ pub(super) fn holder_path(cfg: &Path, id: &str) -> PathBuf {
     cfg.join(format!("link-{id}.holder"))
 }
 
-/// How long a sync waits for another one of the same folder to finish before giving up. Long
-/// enough to cover the tail of a sync that has just written its result, short enough that nobody
-/// waits on a real long-running one. A plan preview does not wait at all ([`lock_link_now`]): the
-/// page follows the running sync instead.
+/// Covers the tail of a sync that has just written its result. A plan preview does not wait
+/// ([`lock_link_now`]).
 const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Takes the folder's sync lock for `what` ("a sync", "bringing in the node's version", ...),
-/// waiting up to [`LOCK_WAIT`] for another holder to finish.
+/// `what` ("a sync", "bringing in the node's version", ...) is shown to anyone refused.
 pub(crate) fn lock_link(cfg: &Path, id: &str, what: &str) -> ClientResult<LinkLock> {
     lock_link_waiting(cfg, id, what, LOCK_WAIT)
 }
 
-/// [`lock_link`] without waiting: busy at once if another sync holds the folder. For a page that
-/// only looks (a plan preview), which then follows the running sync instead.
+/// For a plan preview, which follows the running sync instead of waiting.
 pub(crate) fn lock_link_now(cfg: &Path, id: &str, what: &str) -> ClientResult<LinkLock> {
     lock_link_waiting(cfg, id, what, std::time::Duration::ZERO)
 }
@@ -104,7 +96,6 @@ pub(super) fn lock_link_waiting(
     })
 }
 
-/// Who holds a folder's sync lock, as written into its holder file by the holder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Holder {
     what: String,
@@ -136,14 +127,12 @@ impl Holder {
     }
 }
 
-/// Who holds a folder's sync: what it is doing, which program (`stemma sync`, `stemma serve`, the
-/// tray) and since when (unix seconds). Read from the note the holder left; `None` when there is none.
+/// (what, program, since in unix seconds) from the holder's note; `None` when there is none.
 pub fn holder(cfg: &Path, id: &str) -> Option<(String, String, u64)> {
     let h = Holder::parse(&fs::read_to_string(holder_path(cfg, id)).ok()?)?;
     Some((h.what, h.process, h.started))
 }
 
-/// The answer for a sync that found the folder held by another: who holds it, from its note.
 fn busy_error(note_path: &Path) -> ClientError {
     let h = read_holder(note_path);
     ClientError::Busy(Box::new(Busy {
@@ -161,8 +150,7 @@ fn read_holder(note_path: &Path) -> Option<Holder> {
     Holder::parse(&fs::read_to_string(note_path).ok()?)
 }
 
-/// "bringing in the node's version, started 19:44:58 by `stemma serve`, process 57784", or a
-/// plain note when the holder (an older stemma) left nothing to read.
+/// A plain note when the holder (an older stemma) left nothing to read.
 fn holder_text(note_path: &Path) -> String {
     match read_holder(note_path) {
         Some(h) => format!(
@@ -176,8 +164,7 @@ fn holder_text(note_path: &Path) -> String {
     }
 }
 
-/// Whether a sync of this linked folder is running in any process right now. Read-only: it only
-/// asks the OS whether the busy mark is held, and a folder that was never synced has no mark.
+/// Read-only: asks the OS whether the busy mark is held. A never-synced folder has no mark.
 pub fn is_busy(cfg: &Path, id: &str) -> bool {
     let Ok(f) = fs::File::open(busy_path(cfg, id)) else {
         return false;
@@ -205,7 +192,6 @@ mod tests {
         let held = lock_link(cfg, "abc", "a sync").unwrap();
         assert!(is_busy(cfg, "abc"));
         assert!(!is_busy(cfg, "other"), "only this folder");
-        // A second sync of the same folder is still refused, as before.
         assert!(matches!(
             lock_link_now(cfg, "abc", "a sync"),
             Err(ClientError::Busy(_))
@@ -237,7 +223,6 @@ mod tests {
         assert!(b.by.is_some() && b.started.is_some(), "{b:?}");
     }
 
-    /// The plan page used to fail when opened while a bring-in was writing its last files.
     #[test]
     fn a_sync_waits_for_one_that_is_just_finishing() {
         let d = tempfile::tempdir().unwrap();

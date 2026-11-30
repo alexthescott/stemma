@@ -1,12 +1,4 @@
-//! Pre-building previews in the background, so a waveform or thumbnail is usually ready before
-//! anyone opens the file.
-//!
-//! One low-priority thread. It looks at every snapshot it has not seen yet (newest first, so
-//! fresh uploads come before the backfill of old history), finds the audio and image files
-//! that have no recorded preview, and feeds them to the normal worker pool one at a time. It
-//! keeps at most [`MAX_INFLIGHT`] jobs queued, so a person opening a file never waits behind a
-//! long backlog, and it skips anything already recorded, failed ones included: nothing is
-//! retried automatically (docs/spec.md §6).
+//! Background preview pre-builder: docs/decisions/2026-11-30-preview-prebuild.md.
 
 use super::{class_of_ext, kinds_for, Job, PreviewService};
 use crate::locks::LockOrRecover;
@@ -17,20 +9,18 @@ use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// Jobs this thread may have in the pool at once (the pool has two workers).
+/// So a person opening a file never waits behind the backlog.
 pub const MAX_INFLIGHT: usize = 1;
 const FEED_POLL: Duration = Duration::from_millis(500);
 const DISCOVER_POLL: Duration = Duration::from_secs(15);
 
-/// What has already been looked at, so each snapshot is read once and each file queued once.
 #[derive(Default)]
 pub struct Seen {
     snapshots: HashSet<Hash>,
     contents: HashSet<Hash>,
 }
 
-/// Previews still missing for the files of snapshots not seen before, newest snapshot first.
-/// Takes the repo lock only for one snapshot at a time.
+/// Newest snapshot first. Takes the repo lock only for one snapshot at a time.
 pub fn discover(
     repo: &Mutex<Repo>,
     blobs: &dyn BlobStore,
@@ -55,7 +45,7 @@ pub fn discover(
             let repo = lock();
             match repo.manifest_of(&id) {
                 Ok(m) => m,
-                // Unreadable now; try again on a later pass rather than give up on it.
+                // Unreadable now; a later pass retries.
                 Err(_) => continue,
             }
         };
@@ -101,7 +91,6 @@ pub fn discover(
     jobs
 }
 
-/// Starts the thread. It runs for the life of the process.
 pub fn start(svc: PreviewService, repo: Arc<Mutex<Repo>>, blobs: Arc<dyn BlobStore>) {
     let spawned = std::thread::Builder::new()
         .name("preview-prebuild".into())
@@ -111,13 +100,12 @@ pub fn start(svc: PreviewService, repo: Arc<Mutex<Repo>>, blobs: Arc<dyn BlobSto
             let mut epoch = svc.epoch();
             loop {
                 if svc.epoch() != epoch {
-                    // The cache was cleared: forget what was already built and start over.
                     epoch = svc.epoch();
                     seen = Seen::default();
                     todo.clear();
                 }
                 if !svc.enabled() {
-                    // The cache is off: build nothing ahead. Turning it on bumps the epoch.
+                    // Turning the cache back on bumps the epoch, which resets `seen`.
                     todo.clear();
                     std::thread::sleep(FEED_POLL);
                     continue;
@@ -127,7 +115,6 @@ pub fn start(svc: PreviewService, repo: Arc<Mutex<Repo>>, blobs: Arc<dyn BlobSto
                     while svc.inflight_len() >= MAX_INFLIGHT {
                         std::thread::sleep(FEED_POLL);
                     }
-                    // A full queue means people are busy: put it back and wait.
                     if !svc.enqueue(job.clone()) {
                         todo.push_front(job);
                         std::thread::sleep(FEED_POLL);

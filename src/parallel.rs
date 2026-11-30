@@ -1,12 +1,8 @@
-//! One work queue for the places that run independent jobs on a few threads (ingesting files,
-//! fetching and sending objects, uploading a folder). Jobs are claimed in order, results come
-//! back in item order whatever the timing, and a failure stops new ones from starting.
-
 use crate::locks::LockOrRecover;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-/// Runs `job` over every item on up to `threads` threads; results come back in item order.
+/// Results come back in item order, whatever the timing.
 pub fn map<T: Sync, R: Send>(items: &[T], threads: usize, job: impl Fn(&T) -> R + Sync) -> Vec<R> {
     claim_in_order(items, threads, |_| false, job)
         .into_iter()
@@ -14,8 +10,7 @@ pub fn map<T: Sync, R: Send>(items: &[T], threads: usize, job: impl Fn(&T) -> R 
         .collect()
 }
 
-/// Like [`map`] for jobs that can fail: once one returns `Err`, no further item is started. Jobs
-/// already running finish; an item that was never started has `None`.
+/// Once a job returns `Err` no further item starts; running ones finish, unstarted are `None`.
 pub fn try_map<T: Sync, R: Send, E: Send>(
     items: &[T],
     threads: usize,
@@ -24,8 +19,6 @@ pub fn try_map<T: Sync, R: Send, E: Send>(
     claim_in_order(items, threads, Result::is_err, job)
 }
 
-/// The queue itself: workers claim the next unclaimed item until none are left or a result
-/// satisfies `stop`.
 fn claim_in_order<T: Sync, R: Send>(
     items: &[T],
     threads: usize,

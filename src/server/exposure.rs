@@ -1,21 +1,6 @@
 //! Which addresses this node answers at, and what the proxy in front of it may tell us.
-//!
-//! Stemma never terminates TLS itself. A node is reached in one of three ways, and the same rules
-//! cover all of them without knowing which proxy is in use:
-//!
-//! - on this computer or the home network (`http://localhost:9000`, `http://mac-mini.local:9000`,
-//!   `http://192.168.1.20:9000`): plain HTTP is fine, nothing leaves the network;
-//! - through a tailnet (`tailscale serve`), which adds HTTPS;
-//! - at a public address (Cloudflare Tunnel, or Caddy behind a forwarded port), which adds HTTPS.
-//!
-//! With no `public_urls` configured every host name is answered, as before. Once any is listed:
-//!
-//! - a request must name a listed address, a passkey origin, loopback, a private or tailnet IP
-//!   address, or a `.local` name; anything else (a DNS-rebinding page, someone else's domain
-//!   pointed at this machine, a public IP address) is refused;
-//! - a request for a listed address must have reached the proxy over HTTPS; a page load is sent to
-//!   the HTTPS address, anything else is refused. This catches a port forwarded straight to
-//!   Stemma, which would otherwise serve the public name over plain HTTP.
+//! Rules: docs/hosting.md (`public_urls`); a public address is only served over HTTPS, which
+//! catches a port forwarded straight here.
 
 use super::error::ApiError;
 use super::state::AppState;
@@ -58,13 +43,11 @@ fn https_authority(url: &str) -> Result<String, String> {
     Ok(normalize(rest))
 }
 
-/// Lower case, without the default HTTPS port.
 fn normalize(authority: &str) -> String {
     let a = authority.to_ascii_lowercase();
     a.strip_suffix(":443").map(str::to_owned).unwrap_or(a)
 }
 
-/// The host part of a `Host` value, without port or IPv6 brackets.
 fn host_name(authority: &str) -> &str {
     if let Some(v6) = authority.strip_prefix('[') {
         return v6.split(']').next().unwrap_or("");
@@ -120,7 +103,6 @@ impl Exposure {
         })
     }
 
-    /// Whether this node answers a request naming `host`.
     pub fn host_allowed(&self, host: &str) -> bool {
         if self.public.is_empty() {
             return true;

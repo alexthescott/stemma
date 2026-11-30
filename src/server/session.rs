@@ -1,5 +1,3 @@
-//! Sessions, CSRF protection and login rate limiting.
-//!
 //! Session tokens are 256-bit random values; only their BLAKE3 hash is stored.
 //! CSRF tokens are derived from the session token, so they need no storage.
 
@@ -57,7 +55,6 @@ pub struct Session {
     pub role: Role,
     /// Empty for token callers: CSRF only exists because browsers attach cookies by themselves.
     pub csrf: String,
-    /// Set when the caller authenticated with an API token (not a cookie).
     pub token_id: Option<i64>,
 }
 
@@ -125,7 +122,6 @@ pub fn is_https(headers: &HeaderMap, force: bool) -> bool {
             .is_some_and(|v| v.eq_ignore_ascii_case("https"))
 }
 
-/// The value of cookie `name`, if the request carries a non-empty one.
 pub(super) fn cookie_value<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     let raw = headers.get(header::COOKIE)?.to_str().ok()?;
     raw.split(';').find_map(|part| {
@@ -180,9 +176,8 @@ impl RateLimiter {
         Ok(())
     }
 
-    /// Counts one attempt against every key, unless any of them is already locked out. Checking
-    /// and counting are one step, made before the slow password check: counting only after a
-    /// failure lets a burst of parallel requests all pass before the first failure lands.
+    /// Checking and counting are one step, before the slow password check: counting only after a
+    /// failure lets a parallel burst all pass.
     pub fn begin_attempt(&mut self, keys: &[String], now: Instant) -> Result<(), u64> {
         for key in keys {
             self.check(key, now)?;
@@ -240,11 +235,9 @@ impl RateLimiter {
     }
 }
 
-/// Resolves the caller's IP from the connection, not from forwarded headers, which a client
-/// could forge to dodge the limiter. With `client_ip_header` configured, a connection from this
-/// computer (where the proxy runs) is believed about the visitor's address. Only with
-/// `trust_proxy` (we sit behind our own reverse proxy) is the last `X-Forwarded-For` entry used:
-/// the one the proxy itself appended.
+/// From the connection, not forgeable headers; with `client_ip_header`, a connection from this
+/// computer (the proxy) is believed. With `trust_proxy`, only the last `X-Forwarded-For` entry (the
+/// one our proxy appended) is used.
 pub async fn client_ip(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
     let peer_ip = req
         .extensions()
@@ -279,7 +272,6 @@ pub fn limiter_ip(ip: &str) -> String {
     }
 }
 
-/// Last entry of `X-Forwarded-For`, if it parses as an IP address.
 pub fn forwarded_ip(headers: &HeaderMap) -> Option<String> {
     let raw = headers.get("x-forwarded-for")?.to_str().ok()?;
     let last = raw.rsplit(',').next()?.trim();
@@ -312,10 +304,9 @@ pub fn generate_api_token() -> String {
     format!("{API_TOKEN_PREFIX}{}", generate_token())
 }
 
-/// Requires a live session (cookie) or API token (bearer). Cookie callers must also send a
-/// matching `X-CSRF-Token` on unsafe methods; token callers need not, since a browser never
-/// attaches an `Authorization` header by itself. If an `Authorization` header is present it is
-/// the only credential considered: a bad token is a 401, never a fallback to the cookie.
+/// Cookie callers also need a matching `X-CSRF-Token` on unsafe methods; bearer callers don't
+/// (browsers never attach one). With an `Authorization` header present it is the only credential: a
+/// bad token is a 401, never a cookie fallback.
 pub async fn require_auth(
     State(state): State<AppState>,
     mut req: Request,
@@ -392,9 +383,8 @@ pub async fn require_auth(
     Ok(next.run(req).await)
 }
 
-/// For routes that act on the host computer itself: its admin, at a browser.
-/// Only from a browser on that computer: the admin on a phone, or through `tailscale serve`, has
-/// no Stemma of their own on that side, and the host's disk is not theirs to browse from afar.
+/// Only from a browser on that computer: a remote admin has no Stemma on their side, and the host's
+/// disk is not theirs to browse.
 pub async fn require_host_admin(
     Extension(session): Extension<Session>,
     req: Request,
@@ -417,10 +407,8 @@ pub const NEEDS_PASSKEY: &str = "passkey";
 /// Largest body looked at to decide whether a change only reduces harm.
 const HARM_BODY_MAX: usize = 4096;
 
-/// Whether this change to a paired node only takes something away, so it may come from any device:
-/// turning "sign in with this node" off, turning cloning off for a pairing, setting a pairing back
-/// to a different person's, or unpairing. Returns the request (its body put back) and a short
-/// description when it qualifies. Turning anything on never qualifies.
+/// Turning things off or unpairing may come from any device; turning anything on never qualifies.
+/// Returns the request (body put back).
 async fn harm_reducing(req: Request) -> Result<(Request, Option<&'static str>), ApiError> {
     let path = req.uri().path().to_owned();
     let seg: Vec<&str> = path.trim_matches('/').split('/').collect();
@@ -458,13 +446,9 @@ async fn harm_reducing(req: Request) -> Result<(Request, Option<&'static str>), 
     Ok((req, reducing.then_some(what)))
 }
 
-/// For changes to this computer: its storage and previews, the nodes it trusts, its accounts and
-/// its linked folders. Reads pass through to the handler's own checks. A change needs an admin at
-/// a browser on this computer who confirmed with a `localhost` passkey in the last
-/// `CONFIRMATION_TTL`. Header checks alone cannot rule out a proxy on this machine that disguises
-/// a remote browser as a local one; a passkey made for `localhost` can only be used by a browser
-/// that really is at `localhost`. The command line, which needs the data folder itself, is the
-/// way in when no passkey is at hand.
+/// Changes need an admin at a browser here who confirmed with a `localhost` passkey within
+/// `CONFIRMATION_TTL`: headers can't rule out a local proxy disguising a remote browser. Reads pass
+/// through; without a passkey the command line is the way in.
 pub async fn require_machine_admin(
     State(state): State<AppState>,
     Extension(session): Extension<Session>,
@@ -475,9 +459,8 @@ pub async fn require_machine_admin(
         return Ok(next.run(req).await);
     }
     super::accounts::require_admin_browser(&session)?;
-    // Changes that only reduce harm and destroy nothing work from any device the admin is signed
-    // in on: they can't be used to take anything over, and being locked out of them on a phone is
-    // the wrong way round when something has gone wrong.
+    // Harm-reducing changes work from any device: they take nothing over, and a phone must be able
+    // to switch things off.
     let (req, reducing) = harm_reducing(req).await?;
     if let Some(what) = reducing {
         log_info!(
@@ -636,7 +619,6 @@ mod tests {
             forwarded_ip(&mk("203.0.113.9")).as_deref(),
             Some("203.0.113.9")
         );
-        // A client-supplied prefix is ignored; the proxy's appended entry wins.
         assert_eq!(
             forwarded_ip(&mk("1.1.1.1, 2.2.2.2, 203.0.113.9")).as_deref(),
             Some("203.0.113.9")
@@ -719,7 +701,6 @@ mod limiter_tests {
             l.record_failure(&format!("user:{i}"), t0);
         }
         assert!(l.tracked() <= MAX_TRACKED_KEYS, "{}", l.tracked());
-        // Aged-out keys go first.
         let mut l = RateLimiter::default();
         for i in 0..MAX_TRACKED_KEYS {
             l.record_failure(&format!("user:{i}"), t0);

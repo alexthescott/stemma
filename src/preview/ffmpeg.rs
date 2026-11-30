@@ -8,16 +8,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Placed before every `-i` that reads a user's file. ffmpeg picks a demuxer by sniffing content,
-/// not by file name, so a crafted "audio" file can be a playlist or script that names other
-/// files or URLs; with only `file` and `pipe` allowed it cannot reach the network.
+/// Before every `-i` of a user's file: ffmpeg sniffs content, so a crafted "audio" file can be a
+/// playlist naming files or URLs; with only `file` and `pipe` it cannot reach the network.
 pub const SAFE_INPUT: [&str; 2] = ["-protocol_whitelist", "file,pipe"];
 
 /// A hard limit on how long one media file may be decoded or encoded (6 hours of audio).
 pub const MAX_MEDIA_SECS: &str = "21600";
 
-/// Kills `child` if `done` is not set within `timeout`. Lets callers read the child's output
-/// directly while still being protected from a file that makes the decoder hang.
+/// Kills `child` if `done` is not set within `timeout`, so callers can read its output directly.
 pub fn watchdog(child: &Arc<Mutex<Child>>, timeout: Duration) -> Arc<AtomicBool> {
     let done = Arc::new(AtomicBool::new(false));
     let (child, flag) = (Arc::clone(child), Arc::clone(&done));
@@ -55,9 +53,7 @@ fn works(path: &Path) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-/// Where Windows package managers put ffmpeg: winget's links folder and its per-package folder
-/// (`Gyan.FFmpeg*\ffmpeg-*\bin`, used when it installs without admin rights), scoop and
-/// Chocolatey shims.
+/// Winget's per-package folder is where it installs without admin rights.
 fn windows_dirs() -> Vec<PathBuf> {
     let var = |k: &str| std::env::var_os(k).map(PathBuf::from);
     let mut dirs = Vec::new();
@@ -116,7 +112,7 @@ impl MediaTools {
     }
 }
 
-/// Runs ffmpeg with `args`, killing it after `timeout`. Returns stderr text on failure.
+/// The error carries ffmpeg's stderr.
 pub fn run(ffmpeg: &Path, args: &[&std::ffi::OsStr], timeout: Duration) -> Result<(), Failure> {
     let mut child = Command::new(ffmpeg)
         .args(["-nostdin", "-y", "-v", "error"])
@@ -126,8 +122,7 @@ pub fn run(ffmpeg: &Path, args: &[&std::ffi::OsStr], timeout: Duration) -> Resul
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("could not start ffmpeg: {e}"))?;
-    // Read stderr as it is written, keeping only the first few KB. If nobody reads it, a file
-    // that makes ffmpeg complain at length fills the pipe and stalls it until the timeout.
+    // Drain stderr (keeping a few KB): an unread pipe fills and stalls ffmpeg until the timeout.
     let stderr = child.stderr.take().map(|s| {
         std::thread::spawn(move || {
             use std::io::Read;

@@ -1,9 +1,3 @@
-//! Live counters for a transfer, read by the web UI while it runs.
-//!
-//! The download and apply code report into one of these when given one; nothing else about a
-//! transfer depends on it. Counters are plain atomics, so the page can read them at any moment
-//! without stopping the transfer.
-
 use crate::locks::LockOrRecover;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -24,7 +18,6 @@ pub struct Progress {
     finished: Mutex<Vec<String>>,
 }
 
-/// A copy of the counters at one moment.
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct View {
     pub files_total: u64,
@@ -33,14 +26,12 @@ pub struct View {
     pub bytes_done: u64,
     /// How much of `bytes_done` an earlier run had already moved, so it is not counted as speed.
     pub bytes_resumed: u64,
-    /// The file being fetched right now.
     pub current: String,
     /// Every file that has been fetched and checked so far, in order.
     pub finished: Vec<String>,
 }
 
 impl Progress {
-    /// What the whole transfer will move, once that is known.
     pub fn set_total(&self, files: u64, bytes: u64) {
         self.files_total.store(files, Relaxed);
         self.bytes_total.store(bytes, Relaxed);
@@ -60,7 +51,6 @@ impl Progress {
         self.bytes_resumed.fetch_add(n, Relaxed);
     }
 
-    /// Counts whole files an earlier run already moved.
     pub fn resume_files(&self, files: u64, bytes: u64) {
         self.files_done.fetch_add(files, Relaxed);
         self.add_resumed(bytes);
@@ -91,8 +81,7 @@ impl Progress {
     }
 }
 
-/// What another process needs to show a transfer: direction, counters, speed and time left. Written
-/// by [`Mirror`] while the transfer runs, and read by `status` for the tray.
+/// Written by [`Mirror`] while a transfer runs; read by `status` for the tray.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     /// `"down"` for a pull, `"up"` for a push.
@@ -113,8 +102,7 @@ pub struct Snapshot {
 /// A snapshot older than this is left over from a transfer that stopped without cleaning up.
 pub const FRESH_FOR: Duration = Duration::from_secs(5);
 
-/// Where a folder's live transfer is written: `<cfg>/transfers/<link id>.json`.
-/// Mirrors `progress` for the folder `link_id` while the returned guard lives (see [`mirror`]).
+/// Mirrors `progress` to `<cfg>/transfers/<link id>.json` while the returned guard lives.
 pub fn mirror_for(
     cfg: &Path,
     link_id: &str,
@@ -172,7 +160,6 @@ pub struct Mirror {
     thread: Option<JoinHandle<()>>,
 }
 
-/// Starts mirroring `progress` to `path` as a `direction` transfer ("down" or "up").
 pub fn mirror(path: PathBuf, direction: &'static str, progress: Arc<Progress>) -> Mirror {
     let stop = Arc::new(AtomicBool::new(false));
     let (stop2, path2) = (Arc::clone(&stop), path.clone());

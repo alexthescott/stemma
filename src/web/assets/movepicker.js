@@ -1,4 +1,3 @@
-// The "Move to…" dialog: pick a folder of the version for the selected items.
 import { h, whenClosed } from './dom.js';
 import { baseName, within } from './editmodel.js';
 import { byName } from './deskutil.js';

@@ -1,12 +1,5 @@
-//! Who can reach this node, read and changed from the page (the same choice as
-//! `stemma install --reach`).
-//!
-//! * `GET /api/reach`: what was chosen, what Tailscale says, and the addresses this node answers at.
-//! * `POST /api/reach` `{ "mode": "local" | "tailnet" | "public", "public_url"?: "https://…" }`:
-//!   puts the reach in place (`tailscale serve`, the store's public addresses), remembers it, applies
-//!   it without a restart and tells paired nodes. A machine change: an admin on this computer who
-//!   confirmed with a passkey.
-//!
+//! Who can reach this node, from the page (as `stemma install --reach`). A change is a machine
+//! change: a local admin with a passkey.
 //! The server itself always stays on loopback; see `repo::hosting`.
 
 use super::error::{blocking, ApiError, ApiResult};
@@ -23,7 +16,6 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-/// The port this server listens on now.
 fn serving_port(state: &AppState) -> u16 {
     crate::repo::DataDir::serving_addr(&state.0.data_root)
         .map(|a| a.port())
@@ -90,7 +82,6 @@ fn describe(state: &AppState) -> Value {
     })
 }
 
-/// `GET /api/reach`
 pub(super) async fn get(State(state): State<AppState>) -> ApiResult<Json<Value>> {
     let st = state.clone();
     Ok(Json(blocking(move || describe(&st)).await?))
@@ -107,7 +98,6 @@ pub(super) struct ReachBody {
     client_ip_header: Option<String>,
 }
 
-/// `POST /api/reach`
 pub(super) async fn set(
     State(state): State<AppState>,
     Json(body): Json<ReachBody>,
@@ -144,7 +134,6 @@ pub(super) async fn set(
     Ok(Json(out))
 }
 
-/// How this node should be reached from now on.
 struct ReachChange {
     mode: ReachMode,
     /// The https address a tunnel or proxy serves the node at (public mode only).

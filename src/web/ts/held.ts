@@ -1,5 +1,3 @@
-// The "held on" row of a project page: which paired nodes hold this project, how each copy
-// compares, and what the other nodes removed. Nothing here changes a line without a click.
 import { h } from './dom.js';
 import { get, post, urls } from './api.js';
 import { openPushDialog } from './push.js';

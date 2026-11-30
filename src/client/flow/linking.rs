@@ -1,5 +1,3 @@
-//! Linking, following and moving folders.
-
 use super::super::creds;
 use super::super::down::line_head;
 use super::super::down::{self, ApplyOptions, Entry, HttpSource, TRASH_DIR};
@@ -33,21 +31,19 @@ pub(super) fn state_files(id: &str) -> [String; 6] {
     ]
 }
 
-/// Forgets a folder's saved state (it is no longer followed). The folder itself is not touched.
+/// Forgets the folder's saved state in the config directory; the folder itself is not touched.
 pub fn forget(cfg: &Path, link: &Link) {
     for name in state_files(&link_id(&link.dir)) {
         let _ = fs::remove_file(cfg.join(name));
     }
 }
 
-/// Carries a folder's saved state over to its new id after the folder moved.
 pub(super) fn move_state(cfg: &Path, from: &str, to: &str) {
     for (old, new) in state_files(from).into_iter().zip(state_files(to)) {
         let _ = fs::rename(cfg.join(old), cfg.join(new));
     }
 }
 
-/// The link that follows the folder `dir`.
 fn followed(cfg: &Path, dir: &str) -> ClientResult<Link> {
     super::super::links::load(cfg)?
         .links
@@ -60,10 +56,8 @@ fn not_followed(dir: &str) -> ClientError {
     ClientError::Invalid(format!("{dir} is not a followed folder"))
 }
 
-/// Makes a folder follow another line of its project, keeping the version it last matched. Because
-/// that version is in both lines' history (the old line was merged into the new one, or both grew
-/// from it), the usual three-way rules then apply: nothing is lost, and what differs is shown
-/// before any file changes. Changes no file.
+/// Keeps the version the folder last matched, which is in both lines' history, so the usual
+/// three-way rules apply. Changes no file.
 pub fn follow_line(cfg: &Path, dir: &str, line: &str) -> ClientResult<Link> {
     let link = followed(cfg, dir)?;
     let (_, detail, _) = connect(&link, cfg)?;
@@ -98,9 +92,8 @@ pub fn restore_deleted_line(cfg: &Path, dir: &str) -> ClientResult<()> {
     }
 }
 
-/// Points a followed folder that was moved at its new place. The folder must exist and hold files:
-/// an empty one would look like every file had been deleted, so starting over is "stop
-/// following" and bringing the project in again.
+/// The new place must exist and hold files: an empty one would look like every file had been
+/// deleted (starting over is "stop following" and bringing the project in again).
 pub fn relink(cfg: &Path, old_dir: &str, new_dir: &Path) -> ClientResult<Link> {
     use super::super::links;
     let new = crate::platform::canonicalize(new_dir)
@@ -144,7 +137,7 @@ pub struct NewComparison {
     /// where every file in the folder is its own (the first push makes the first version).
     pub head: Option<String>,
     pub theirs: Vec<Entry>,
-    /// This folder's files: path to hash. Empty when the folder does not exist yet.
+    /// Path to hash; empty when the folder does not exist yet.
     pub local: BTreeMap<String, String>,
 }
 
@@ -189,11 +182,9 @@ pub fn compare_new(
     })
 }
 
-/// Brings the node's line into a folder that already has files, judged against nothing: files
-/// the node has and this folder lacks come in, identical files are simply matched, files only
-/// here stay as this folder's own work (ready to push), and files that differ need a choice in
-/// `choices`. Afterwards the folder counts as being at the node's version. `progress` is told
-/// what the transfer will move, so a page can show a bar instead of "preparing…".
+/// Judged against no base: missing files come in, identical ones match, files only here stay as
+/// this folder's own work, and differing ones need a choice in `choices`. Afterwards the folder
+/// counts as being at the node's version.
 pub fn adopt(
     link: &mut Link,
     cfg: &Path,
@@ -244,7 +235,6 @@ pub fn adopt(
     Ok(())
 }
 
-/// What to follow: a line of a project on a node, and the folder it lives in here.
 #[derive(Clone, Copy, Debug)]
 pub struct Follow<'a> {
     pub server: &'a str,
@@ -253,8 +243,7 @@ pub struct Follow<'a> {
     pub dir: &'a Path,
 }
 
-/// Starts following a project on the node in a folder, then brings it in. An empty or new folder
-/// is simply downloaded. A folder with files is reconciled with `choices` (see `compare_new`).
+/// An empty or new folder is downloaded; one with files is reconciled with `choices`.
 pub fn follow(
     cfg: &Path,
     what: &Follow,

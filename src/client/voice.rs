@@ -1,7 +1,4 @@
-//! Whether a client operation tells the person what it is doing.
-
-/// Whether a sync or pull tells the person what it is doing on stderr (the command line) or keeps
-/// quiet (the web UI and the tray, which show progress their own way).
+/// `Narrate` writes progress to stderr (the command line); the web UI and tray use `Quiet`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Voice {
     #[default]

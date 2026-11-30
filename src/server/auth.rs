@@ -22,9 +22,8 @@ pub fn hash_password(password: &str) -> Result<String, String> {
         .map_err(|e| e.to_string())
 }
 
-/// `dummy` is verified instead when `phc` is empty or unusable (an invited account that has not
-/// chosen a password yet), so such an account takes as long to reject as any other and its
-/// state can't be read off the response time.
+/// Verifies `dummy` when `phc` is empty or unusable (an invited account), so its state can't be
+/// read off the response time.
 pub fn verify_password_or_dummy(password: &str, phc: &str, dummy: &str) -> bool {
     if PasswordHash::new(phc).is_err() {
         let _ = verify_password(password, dummy);

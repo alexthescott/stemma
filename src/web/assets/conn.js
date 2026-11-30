@@ -6,20 +6,19 @@ let state = { offline: false, nextAt: 0, attempt: 0, probing: false };
 let timer;
 const listeners = new Set();
 const emit = () => listeners.forEach((fn) => fn({ ...state }));
-/** Hear every change of state. Returns a function that stops listening. */
 export function onConn(fn) {
     listeners.add(fn);
     fn({ ...state });
     return () => listeners.delete(fn);
 }
 export const connState = () => ({ ...state });
-/** Wait before attempt `n` (0 for the first), with a little jitter so tabs do not knock together. */
+/** `n` counts from 0; the jitter keeps tabs from knocking together. */
 export function backoffMs(n, rand = Math.random) {
     const base = Math.min(MAX_MS, MIN_MS * 2 ** n);
     return Math.round(base * (0.85 + rand() * 0.3));
 }
-// Whether the node answers. A 401 still means it does: the login wall is the node talking. Only a
-// network failure, a timeout, or this computer's server saying the node is gone counts as down.
+// A 401 means the node answers (the login wall is the node talking). Only a network failure, a
+// timeout, or this computer's server saying the node is gone counts as down.
 async function reachable() {
     const ctl = new AbortController();
     const t = window.setTimeout(() => ctl.abort(), PROBE_TIMEOUT_MS);
@@ -65,13 +64,12 @@ function setOffline(offline) {
     if (offline)
         schedule();
 }
-/** Look now instead of waiting out the countdown. */
 export function retryNow() {
     if (state.offline && !state.probing)
         void probe();
 }
 let started = false;
-/** Begin following the page's connection. Safe to call more than once. */
+/** Safe to call more than once. */
 export function startConn() {
     if (started)
         return;
@@ -85,11 +83,8 @@ export function startConn() {
     document.addEventListener('visibilitychange', () => { if (!document.hidden && state.offline)
         retryNow(); });
 }
-// ---- the event stream ----
-//
-// The node says "something changed" (see server/events.rs) and the page looks again, instead of
-// waiting for a focus. An event holds no data, so a missed one costs nothing: on every (re)connect
-// the page is told to look again anyway. A hidden tab closes the stream and opens it on return.
+// An event holds no data (server/events.rs), so a missed one costs nothing: every (re)connect
+// makes the page look again anyway. A hidden tab closes the stream and reopens it on return.
 const GIVE_UP_AFTER = 5;
 let source = null;
 let wanted = false;
@@ -99,7 +94,6 @@ let heardAt = 0;
 let everHeard = false;
 let visibilityHooked = false;
 let pending;
-/** Whether the stream is open and has said hello. */
 export const streamLive = () => !!source && source.readyState === EventSource.OPEN && heardAt > 0;
 // Several events close together (a change often brings a job event) make one "changed".
 function changed() {
@@ -150,7 +144,7 @@ function close() {
     source = null;
     heardAt = 0;
 }
-/** Listen for changes while signed in. Safe to call again. */
+/** Safe to call again. */
 export function startEvents() {
     if (wanted)
         return;
@@ -172,7 +166,6 @@ export function startEvents() {
         }
     });
 }
-/** Stop listening (signed out). */
 export function stopEvents() {
     wanted = false;
     close();

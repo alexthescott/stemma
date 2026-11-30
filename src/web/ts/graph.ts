@@ -1,5 +1,4 @@
-// The version graph: every line of a project drawn together, so forks and merges are visible.
-// Layout is in graphlayout.js; this only draws it. All text goes through textContent.
+// Layout is in graphlayout.ts. All text goes through textContent.
 import { h, fmtDate } from './dom.js';
 import { get, urls } from './api.js';
 import { layoutGraph, edgePath, simplifyHistory } from './graphlayout.js';
@@ -24,7 +23,7 @@ function svg(tag: string, attrs: Record<string, string | number>) {
   return el;
 }
 
-/** Fetches the whole graph and draws it. Returns the element immediately; it fills in when ready. */
+/** Returns the element at once; it fills in when ready. */
 export function graphPanel({ project, line, path, headsAt, currentSnap, snapParam, go, pick }: GraphPanelOptions) {
   const box = h('div', { class: 'graph' }, h('p', { class: 'muted' }, 'loading the graph…'));
   Promise.all([

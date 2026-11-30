@@ -1,5 +1,3 @@
-//! The command line itself: every command, flag and argument.
-
 use super::peer;
 use crate::repo::MAIN_LINE;
 use crate::APP_NAME;

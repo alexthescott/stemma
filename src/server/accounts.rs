@@ -1,5 +1,3 @@
-//! Accounts: invite links, admin user management, changing your own password or name.
-
 use super::error::{ApiError, ApiResult};
 use super::session::{self, ClientIp, Session};
 use super::{auth, issue_session, AppState};
@@ -26,9 +24,8 @@ pub(super) fn require_admin(s: &Session) -> ApiResult<()> {
     }
 }
 
-/// Admin, and signed in through a browser. Changing accounts (invites double as password
-/// resets) is for a person at the web page, not for a token left on a laptop: a lost token
-/// must not mean losing every account.
+/// Browser sessions only: invites double as password resets, so a token left on a laptop must not
+/// be able to take every account.
 pub(super) fn require_admin_browser(s: &Session) -> ApiResult<()> {
     require_admin(s)?;
     if s.token_id.is_some() {
@@ -79,8 +76,8 @@ pub async fn list_users(
     })))
 }
 
-/// Where an invite link can point, widest reach first: the page offers the first and lists the
-/// rest. Read when the invite is made, so it follows the address `stemma serve` is bound to now.
+/// Widest reach first. Read when the invite is made, so it follows the address the server is bound
+/// to now.
 fn invite_addresses(state: &AppState) -> Vec<Value> {
     super::node_info::addresses(state)
         .into_iter()
@@ -183,8 +180,8 @@ pub struct PasswordChange {
     new: String,
 }
 
-/// Checks `current` against the caller's password, rate-limited per account. Changes to your own
-/// account (password, name) ask for it so a session left open somewhere can't take the account.
+/// Rate-limited per account. Asked on changes to your own account so a session left open somewhere
+/// can't take it.
 async fn verify_current_password(state: &AppState, s: &Session, current: String) -> ApiResult<()> {
     let key = format!("pw:{}", s.user_id);
     begin_attempt(state, &key)?;
@@ -232,9 +229,8 @@ pub struct NameChange {
     name: String,
 }
 
-/// Renames the signed-in account, from any browser (the same as `stemma user rename`).
-/// Sessions, passkeys and tokens follow the account id, so nobody is signed out; earlier
-/// versions keep the old name as their author.
+/// Sessions, passkeys and tokens follow the account id, so nobody is signed out; earlier versions
+/// keep the old name as their author.
 pub async fn change_name(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
@@ -259,8 +255,6 @@ pub async fn change_name(
     }
     Ok(Json(json!({ "ok": true, "name": new })))
 }
-
-// ---- public: accepting an invite ----
 
 pub async fn invite_info(
     State(state): State<AppState>,

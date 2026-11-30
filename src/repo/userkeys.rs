@@ -1,9 +1,7 @@
-//! Per-user signing keys in the repository. The key lifecycle follows the password: a key is
-//! sealed under it, so changing the password re-seals the same key, and an admin reset (no old
-//! password to open it with) retires the old key and makes a new one. See `identity::userkey` for
-//! the cryptography and `docs/sync-model.md` for the rules.
-// Parked: built and tested, but the server, CLI and peer wiring is not done yet (status at the
-// top of `docs/sync-model.md`). Delete this allowance when that lands, or delete the module.
+//! Per-user signing keys, sealed under the password: a password change re-seals the same key, an
+//! admin reset retires it. Crypto: `identity::userkey`; rules: `docs/sync-model.md`.
+// TODO: wire into the server, CLI and peers (status atop `docs/sync-model.md`), then drop this
+// allowance, or delete the module. Built and tested; nothing calls it yet.
 #![allow(dead_code)]
 
 use super::{sigs, Repo, RepoError, Result};
@@ -13,7 +11,7 @@ use crate::model::Hash;
 use rusqlite::{params, OptionalExtension};
 
 impl Repo {
-    /// The public key of `name`, or `None` if the account has no key yet (accounts made before v23).
+    /// `None` if the account has no key yet.
     pub fn user_pubkey(&self, name: &str) -> Result<Option<String>> {
         let row: Option<Option<String>> = self
             .conn
@@ -38,9 +36,9 @@ impl Repo {
         self.make_user_key(id, password, None)
     }
 
-    /// Changes the key's password. With `old_password` the same key is re-sealed under the new
-    /// one, so everything it signed stays attributable. Without it (an admin reset) the old key
-    /// is revoked and a new one is made. Returns the public key now in use.
+    /// With `old_password` the same key is re-sealed, so what it signed stays attributable; without
+    /// it (an admin reset) the old key is revoked and a new one made. Returns the public key now in
+    /// use.
     pub fn rekey_user(
         &mut self,
         name: &str,
@@ -65,7 +63,6 @@ impl Repo {
         self.make_user_key(id, new_password, Some(&current))
     }
 
-    /// Opens `name`'s key with the password. Fails if the password is wrong.
     pub fn unlock_user_key(&self, name: &str, password: &str) -> Result<UserKey> {
         self.open_stored(name, password)
     }
@@ -121,9 +118,8 @@ impl Repo {
         Ok(())
     }
 
-    /// May `requester` (a key, reached through node `via`) ask this node to remove `snapshot`
-    /// from its copy? Only the snapshot's uploader (a key that signed it) or the project's owner.
-    /// The requester's key must be a live key `via` attested.
+    /// Only the snapshot's uploader (a key that signed it) or the project's owner, and only through
+    /// a node `via` that attested the requester's live key.
     pub fn may_delete_remotely(&self, requester: &str, via: &str, snapshot: &Hash) -> Result<bool> {
         if !self.key_attested_by(requester, via)? {
             return Ok(false);

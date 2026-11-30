@@ -1,10 +1,8 @@
-// Invite page, admin Users page, change-password and change-name dialogs.
 import { h, clear, fmtDate, whenClosed } from './dom.js';
 import { get, post, del, acceptInvite, accountUrls } from './api.js';
 import { passkeysSupported, registerPasskey, PasskeyCancelled } from './webauthn.js';
 import { avatar } from './avatar.js';
 import { errorText } from './util.js';
-/** Where a passkey can be added from the address this page is open at. */
 function passkeyAddressAdvice() {
     if (location.hostname === '127.0.0.1' || location.hostname === '[::1]') {
         const here = `${location.protocol}//localhost${location.port ? `:${location.port}` : ''}`;
@@ -192,7 +190,6 @@ export function nameDialog(user) {
     dialog.showModal();
     name.select();
 }
-// A friendly default name for a new passkey, based on the browser's platform.
 function deviceGuess() {
     const p = (navigator.userAgentData?.platform || navigator.platform || '').toLowerCase();
     if (p.includes('mac') || p.includes('iphone') || p.includes('ipad') || /ios/.test(p))
@@ -205,7 +202,6 @@ function deviceGuess() {
         return 'Linux device';
     return 'This device';
 }
-/** Passkeys (Touch ID / Face ID / Android) the signed-in user can use to log in. */
 export async function passkeysDialog() {
     const body = h('div', { class: 'stack' });
     const error = h('p', { class: 'error', role: 'alert' });
@@ -256,11 +252,11 @@ export async function passkeysDialog() {
         error.textContent = '';
         const raw = prompt('Name this passkey (e.g. the device it lives on):', deviceGuess());
         if (raw === null)
-            return; // cancelled
+            return;
         const name = raw.trim();
         const password = prompt('Enter your password to confirm it is you:');
         if (!password)
-            return; // cancelled
+            return;
         addBtn.disabled = true;
         try {
             await registerPasskey(name || undefined, password);
@@ -278,7 +274,6 @@ export async function passkeysDialog() {
     }
     await load();
 }
-/** Computers and apps signed in with `stemma login`; each can be revoked on its own. */
 export async function devicesDialog() {
     const body = h('div', { class: 'stack' });
     const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' }, h('h2', null, 'signed-in devices'), h('p', { class: 'muted' }, 'computers that sync with this server. to add one, run ', h('code', null, `stemma login ${location.origin}`), ' on it. Revoking signs that device out immediately.'), body, h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));

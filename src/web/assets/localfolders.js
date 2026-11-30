@@ -1,6 +1,4 @@
-// Folders on this computer that follow a project, shown where the project is: its own page shows
-// the node's version next to the local one, and the project list shows what follows what.
-// All of it is read-only decoration; changing anything happens in the folders screens.
+// Read-only decoration; changing anything happens in the folders screens.
 import { h, shortId } from './dom.js';
 import { get } from './api.js';
 import { plural, basename, tag } from './folderkit.js';
@@ -20,7 +18,6 @@ export async function localLook() {
         return null;
     }
 }
-/** project name -> [{ dir, state, mine, behind }] from a look. */
 export function followsFrom(ov) {
     const follows = new Map();
     for (const f of ov?.folders || []) {
@@ -30,7 +27,6 @@ export function followsFrom(ov) {
     }
     return follows;
 }
-/** One line for a project card: where it lives here, and how it stands. */
 export function followLine(folders) {
     return h('span', { class: 'ls-follow' }, folders.map((f, i) => h('span', null, i ? ' · ' : '', h('span', { class: 'muted' }, `on this computer: ${basename(f.dir)} `), tag(f.state))));
 }
@@ -63,9 +59,8 @@ function changedFiles(f) {
     const more = f.mine.length - SHOWN;
     return h('ul', { class: 'plain ls-changed' }, rows, more > 0 ? h('li', { class: 'muted' }, `and ${more} more`) : null);
 }
-// Row three of the project header: the node's copy on the left, the folder on this computer on the
-// right, and between them the state and the one action that fits it. The node's side is the project's
-// own newest version on the line the folder follows (`head`, from the log the page already has).
+// The node's side is the newest version on the line the folder follows (`head`, from the log the
+// page already has).
 function copiesRow(f, head) {
     const merged = f.merged_into && f.state !== 'line_gone' ? h('span', { class: 'badge line-note' }, `merged into ${f.merged_into}`) : null;
     const node = h('div', { class: 'copy node-copy' }, h('div', { class: 'muted' }, 'on the node'), f.state === 'line_gone'
@@ -77,18 +72,13 @@ function copiesRow(f, head) {
     const local = h('div', { class: 'copy local-copy' }, h('div', { class: 'muted' }, 'on this computer'), h('div', null, h('strong', null, basename(f.dir))), h('div', { class: 'muted ls-path' }, f.base ? `${f.dir} \u00b7 matched ${shortId(f.base)}` : f.dir), f.mine.length ? h('details', null, h('summary', null, plural(f.mine.length, 'file') + ' changed'), changedFiles(f)) : null);
     return h('div', { class: 'copies local-folder-win' }, node, middle, local);
 }
-// A project nobody here keeps a copy of: say so, and how to start.
 function notKeptRow(name, head, line) {
     return h('div', { class: 'copies local-folder-win not-kept' }, h('div', { class: 'copy node-copy' }, h('div', { class: 'muted' }, 'on the node'), head ? h('div', null, h('strong', null, line), ' \u00b7 ', head.message || '(no message)') : h('div', { class: 'muted' }, 'no versions yet')), h('div', { class: 'copy-mid' }, h('a', { class: 'button small', href: `#/folders/bring?project=${enc(name)}` }, 'bring in to a folder\u2026')), h('div', { class: 'copy local-copy muted' }, h('div', null, 'on this computer'), h('div', null, 'not kept here. the files stay on the node.')));
 }
 // Worst first: the state a project's chip shows when several folders follow it.
 const URGENCY = ['diverged', 'line_gone', 'folder_missing', 'error', 'offline', 'pending', 'behind', 'never_synced', 'synced'];
-/**
- * The rows for a project's sync drawer: one per folder here that follows it, or a "not kept here"
- * row if this computer can answer and none does (nothing if it cannot), and the one state that sums
- * them up: the most urgent of the folders, `not_kept`, or null. `headFor(line)` gives the newest
- * version of a line, since a folder follows its own line, which may not be the one the page shows.
- */
+/** State `not_kept` when this computer can answer and no folder follows. `headFor`: a folder
+  *  follows its own line, which may not be the one the page shows. */
 export async function localFolderStatus(name, headFor, currentLine = 'main') {
     const none = { rows: [], state: null };
     if (!localFolders())

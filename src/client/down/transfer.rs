@@ -1,5 +1,3 @@
-//! Fetching a file from the server, resuming where a transfer was cut off.
-
 use super::super::error::{ClientError, ClientResult};
 use super::super::http::{enc, Http};
 use super::super::localcopy::InFolder;
@@ -79,7 +77,6 @@ pub(super) fn download(
     Err(DownError::Failed(format!("{}: {last}", e.path)))
 }
 
-/// Why one try at a download did not finish.
 enum Attempt {
     /// The server or the connection: worth another go.
     Retry(String),
@@ -87,7 +84,6 @@ enum Attempt {
     Stop(DownError),
 }
 
-/// One try at fetching `e` into `tmp`, carrying on from what an earlier try left if it can.
 fn download_once(
     src: &dyn Source,
     snapshot: &str,
@@ -125,8 +121,7 @@ fn download_once(
     seal(&file, tmp, e).map_err(Attempt::Stop)
 }
 
-/// The file from byte `have` on when the source can do that, or from the start, and where it
-/// starts.
+/// From byte `have` when the source supports it, else from the start; returns where it starts.
 fn open_source(
     src: &dyn Source,
     snapshot: &str,
@@ -141,7 +136,6 @@ fn open_source(
     Ok((src.open(snapshot, e)?, 0))
 }
 
-/// Copies `reader` into `file` and `hasher`, counting into `progress`. Returns the bytes copied.
 fn copy_in(
     reader: &mut dyn Read,
     file: &mut File,
@@ -183,10 +177,8 @@ fn seal(file: &File, tmp: &Path, e: &Entry) -> Result<(), DownError> {
     Ok(())
 }
 
-/// How a file got into its temporary file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::client) enum Got {
-    /// From the node.
     Downloaded,
     /// Already there and checked, left by an interrupted run.
     Reused,
@@ -194,9 +186,8 @@ pub(in crate::client) enum Got {
     Local,
 }
 
-/// Fetches `e` into `tmp` and checks it, unless a verified copy is already there (left by an
-/// interrupted run) or `near` holds the same bytes under another name, which are then copied
-/// instead. Reports progress either way; only a download counts as bytes moved now.
+/// Reuses a verified temporary file left by an interrupted run, or copies the bytes from `near`
+/// under another name, else downloads. Only a download counts as bytes moved now.
 pub(in crate::client) fn fetch_one(
     src: &dyn Source,
     snapshot: &str,
@@ -258,7 +249,6 @@ pub(in crate::client) fn stage_all<'a>(
     Ok(staged)
 }
 
-/// Tells `progress`, if there is one, what a transfer of `entries` will move.
 pub(in crate::client) fn announce<'a>(
     progress: Option<&Progress>,
     entries: impl Iterator<Item = &'a Entry>,
@@ -269,7 +259,6 @@ pub(in crate::client) fn announce<'a>(
     }
 }
 
-/// The newest version of `line`, from a project's detail as the node sends it.
 pub(in crate::client) fn line_head(detail: &Value, line: &str) -> Option<String> {
     detail["lines"].as_array().and_then(|a| {
         a.iter()

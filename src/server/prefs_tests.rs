@@ -1,6 +1,3 @@
-//! Interface preferences over HTTP: per user, validated, CSRF-protected, and applied by
-//! `/theme.js` before the page paints.
-
 use super::auth;
 use super::tests::*;
 use axum::http::{Method, StatusCode};
@@ -109,7 +106,6 @@ async fn defaults_then_saved_values_and_presets_listed() {
     assert_eq!(v["accent"], "#3fd0c9");
     assert_eq!(v["theme"], "dark");
     assert_eq!(v["palette"]["dark"]["fill"], "#3fd0c9");
-    // Saving one setting leaves the other alone.
     let v = post(
         &e.app,
         "/api/me/prefs",
@@ -178,7 +174,6 @@ async fn prefs_are_per_user() {
 #[tokio::test]
 async fn theme_js_applies_the_callers_prefs_or_the_defaults() {
     let e = env();
-    // Signed out, or with a cookie that isn't a session: the defaults, no forced theme.
     for cookie in [None, Some("not-a-real-session")] {
         let r = theme_js(&e.app, cookie).await;
         assert_eq!(r.status, StatusCode::OK);
@@ -205,8 +200,6 @@ async fn theme_js_applies_the_callers_prefs_or_the_defaults() {
     assert!(js.contains("\"--sig-d\":\"#6b88ff\""), "{js}");
 }
 
-/// Device-independent settings follow the account: saved once, read back on every device, kept
-/// per person, and anything not on the list is refused.
 #[tokio::test]
 async fn ui_settings_follow_the_account_and_are_validated() {
     let e = two_users();
@@ -232,7 +225,6 @@ async fn ui_settings_follow_the_account_and_are_validated() {
     );
     assert_eq!(v["theme"], "system", "the colour settings are untouched");
 
-    // Another device, same account: the same answer. Another person: their own answer.
     assert_eq!(
         get(&e.app, "/api/me/prefs", &cookie).await.json()["ui"]["autoNext"],
         "off"
@@ -242,7 +234,6 @@ async fn ui_settings_follow_the_account_and_are_validated() {
         json!({})
     );
 
-    // A value off the list, or a name off the list, stores nothing at all.
     for bad in [
         json!({"ui": {"fileView": "mosaic"}}),
         json!({"ui": {"fileView": "list", "nope": "x"}}),

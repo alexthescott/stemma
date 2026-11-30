@@ -1,5 +1,3 @@
-//! Resumable uploads of one large file, in parts.
-
 use super::super::error::{ApiError, ApiResult};
 use super::super::session::Session;
 use super::super::AppState;
@@ -22,8 +20,6 @@ use std::io::{self, BufReader};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::sync::mpsc;
-
-// ---- resumable uploads: a big file arrives in pieces and survives dropped connections ----
 
 #[derive(Deserialize)]
 pub struct PartInit {
@@ -219,7 +215,6 @@ fn write_at(part: &PartFile, start: u64, reader: &mut impl io::Read) -> io::Resu
     result
 }
 
-/// The answer for a part that could not be written.
 fn write_error(e: io::Error) -> ApiError {
     match e.kind() {
         io::ErrorKind::InvalidData => ApiError::bad_request(e.to_string()),

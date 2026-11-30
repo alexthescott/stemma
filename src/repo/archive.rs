@@ -1,20 +1,16 @@
-//! Archiving: the gentle kind of delete.
-//!
-//! An archived project keeps its whole history, every line and every object. It is only hidden
-//! (from lists, peers, sync and uploads) and read-only until restored. Nothing is removed, so the
-//! node's history is untouched. The permanent kind of delete is in `delete.rs`.
+//! Archiving hides a project (from lists, peers, sync and uploads) and makes it read-only until
+//! restored. Nothing is removed; the permanent kind of delete is in `delete.rs`.
 
 use super::{ProjectId, ProjectInfo, Repo, RepoError, Result};
 use crate::db::to_sql_int;
 use crate::repo::access::Access;
 use rusqlite::{params, OptionalExtension};
 
-/// An archived project, as shown in the "Archived" list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArchivedProject {
     pub project: ProjectInfo,
     pub access: Access,
-    /// Unix seconds when it was archived.
+    /// Unix seconds.
     pub archived_at: i64,
 }
 
@@ -34,8 +30,7 @@ impl Repo {
         }
     }
 
-    /// Hides the project and makes it read-only. Keeps everything. Archiving twice is an error
-    /// so the original date is never silently replaced.
+    /// Keeps everything. Archiving twice is an error, so the original date is never replaced.
     pub fn archive_project(&mut self, project: ProjectId) -> Result<()> {
         let now = to_sql_int(self.now());
         let n = self.conn.execute(
@@ -59,12 +54,11 @@ impl Repo {
         Ok(())
     }
 
-    /// Archived projects this person can see, newest archive first.
+    /// Newest archive first.
     pub fn archived_projects_for(&self, who: super::Who) -> Result<Vec<ArchivedProject>> {
         self.archived_projects_impl(Some(who))
     }
 
-    /// Every archived project, for the local operator (the CLI), who is not a web user.
     pub fn archived_projects_all(&self) -> Result<Vec<ArchivedProject>> {
         self.archived_projects_impl(None)
     }

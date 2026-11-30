@@ -1,7 +1,3 @@
-//! Core operations tying the object store and the SQLite index together:
-//! projects, lines, snapshots and forks. No I/O policy lives here beyond that;
-//! ingest (folder walking) and the CLI/server sit on top.
-
 mod access;
 mod archive;
 mod avatars;
@@ -66,7 +62,6 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::fmt;
 use std::sync::Arc;
 
-/// What a new version says about itself: who made it and why.
 #[derive(Clone, Copy, Debug)]
 pub struct CommitInfo<'a> {
     pub author: &'a str,
@@ -140,7 +135,6 @@ type Result<T> = std::result::Result<T, RepoError>;
 pub struct ProjectInfo {
     pub id: ProjectId,
     pub name: String,
-    /// `(source project, snapshot)` when this project was forked.
     pub forked_from: Option<(ProjectId, Hash)>,
 }
 
@@ -156,7 +150,6 @@ pub(crate) fn validate_user_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-/// A snapshot together with its id, as read back from the index.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SnapshotInfo {
     pub id: Hash,
@@ -166,7 +159,6 @@ pub struct SnapshotInfo {
 pub struct Repo {
     conn: Connection,
     blobs: Arc<dyn BlobStore>,
-    /// Signs the snapshots this node creates.
     node: crate::identity::NodeKey,
     clock: Box<dyn Fn() -> u64 + Send>,
 }
@@ -190,7 +182,8 @@ fn validate_name(kind: &str, name: &str) -> Result<()> {
             "{kind} name contains control characters"
         )));
     }
-    // A project name is one URL/zip/folder path segment; line names may use '/' (e.g. "ideas/bridge").
+    // A project name is one URL/zip/folder path segment; line names may use '/' (e.g.
+    // "ideas/bridge").
     if kind == "project" && name.contains(['/', '\\']) {
         return Err(RepoError::Invalid(
             "project name cannot contain '/' or '\\'".to_owned(),
@@ -210,7 +203,6 @@ impl Repo {
         Self::with_connection(dd, db::open(&dd.db_path())?)
     }
 
-    /// A second handle on a store that is already open, which can only read.
     pub fn open_reader(dd: &DataDir) -> Result<Self> {
         Self::with_connection(dd, db::open_reader(&dd.db_path())?)
     }
@@ -231,7 +223,6 @@ impl Repo {
         })
     }
 
-    /// Tests inject a fixed clock so snapshot ids are reproducible.
     #[cfg(test)]
     pub fn with_clock(mut self, clock: impl Fn() -> u64 + Send + 'static) -> Self {
         self.clock = Box::new(clock);
@@ -268,7 +259,6 @@ impl Repo {
         Ok(id)
     }
 
-    /// Creates a project and makes `owner` its owner.
     pub fn create_project_owned(&mut self, name: &str, owner: i64) -> Result<ProjectId> {
         let id = self.create_project(name)?;
         self.set_member_by_id(id, owner, Access::Owner)?;
@@ -315,8 +305,6 @@ impl Repo {
         }
     }
 
-    /// Stores the manifest and a new snapshot, then advances `line`'s head.
-    /// The new snapshot's parent is the previous head (none for the first version).
     pub fn commit(
         &mut self,
         project: ProjectId,
@@ -430,7 +418,6 @@ impl Repo {
         }
     }
 
-    /// New line in the same project pointing at an existing snapshot. One DB row.
     pub fn fork_line(&mut self, project: ProjectId, from: &str, new_line: &str) -> Result<Hash> {
         validate_name("line", new_line)?;
         let snap = self.resolve_in(project, from)?;
@@ -456,8 +443,6 @@ impl Repo {
         Ok(snap)
     }
 
-    /// A line with no versions yet (a sync client's first upload into a project whose `main`
-    /// is still empty has nothing to start from).
     pub fn create_empty_line(&mut self, project: ProjectId, name: &str) -> Result<()> {
         validate_name("line", name)?;
         let now = to_sql_int((self.clock)());
@@ -482,8 +467,8 @@ impl Repo {
         Ok(())
     }
 
-    /// New project whose `main` line starts at the chosen snapshot. Lineage is
-    /// recorded; no objects are written, so no chunk is copied.
+    /// New project whose `main` starts at the chosen snapshot. Records lineage only; no objects are
+    /// copied.
     pub fn fork_project(
         &mut self,
         project: ProjectId,
@@ -574,8 +559,7 @@ impl Repo {
         self.history_from(vec![head])
     }
 
-    /// Every version reachable from any line of the project (its whole graph), newest first
-    /// with children always before their parents. The web UI's graph view draws this.
+    /// Every version reachable from any line of the project, newest first, children before parents.
     pub fn project_log(&self, project: ProjectId) -> Result<Vec<SnapshotInfo>> {
         let heads = self
             .lines(project)?
@@ -600,10 +584,9 @@ impl Repo {
         Ok(topological_newest_first(out))
     }
 
-    /// The versions of `log` (newest first, as [`Repo::log`] gives them) that changed `path`: a
-    /// file, or everything under a folder. A version counts when the path differs from its first
-    /// parent (the line it was made on), so a merge counts only for what it brought into this
-    /// line; the first version counts if the path is in it. Each manifest is read once.
+    /// The versions in `log` that changed `path` (a file, or everything under a folder). A version
+    /// counts when the path differs from its first parent, so a merge counts only for what it
+    /// brought in.
     pub fn log_touching(&self, log: Vec<SnapshotInfo>, path: &str) -> Result<Vec<SnapshotInfo>> {
         type State = Vec<(String, Hash, bool)>;
         let path = path.trim_matches('/');
@@ -696,15 +679,13 @@ impl Repo {
         Ok(out)
     }
 
-    /// Every snapshot in the index, across all projects.
     pub fn all_snapshot_ids(&self) -> Result<Vec<Hash>> {
         let mut stmt = self.conn.prepare("SELECT id FROM snapshots ORDER BY id")?;
         let rows = stmt.query_map([], |r| hash_col(r.get(0)?))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Snapshots reachable from any line head of `project` (its whole history,
-    /// including ancestors that came from a fork).
+    /// Includes ancestors that came from a fork.
     pub fn project_snapshot_ids(&self, project: ProjectId) -> Result<Vec<Hash>> {
         let mut seen = std::collections::BTreeSet::new();
         let mut stack: Vec<Hash> = self
@@ -737,7 +718,6 @@ impl Repo {
         (self.clock)()
     }
 
-    /// `(user id, password hash)` for a login name.
     pub fn user_for_login(&self, name: &str) -> Result<Option<(i64, String)>> {
         Ok(self
             .conn
@@ -762,7 +742,6 @@ impl Repo {
         Ok(())
     }
 
-    /// `(user id, user name)` for a live (unexpired) session.
     pub fn session_user(&self, token_hash: &str) -> Result<Option<(i64, String, Role)>> {
         let now = to_sql_int(self.now());
         Ok(self
@@ -829,8 +808,7 @@ impl Repo {
         Ok(())
     }
 
-    /// Forgets the recorded previews (all kinds, or one), failed ones included, so they are built
-    /// again when next wanted. Returns how many rows went.
+    /// Failed ones included. Returns how many rows went.
     pub fn previews_clear(&mut self, kind: Option<&str>) -> Result<usize> {
         Ok(match kind {
             Some(k) => self
@@ -840,7 +818,7 @@ impl Repo {
         })
     }
 
-    /// Per-project ignore rules; the built-in defaults until customized.
+    /// The built-in defaults until customized.
     pub fn ignore_rules(&self, project: ProjectId) -> Result<IgnoreRules> {
         let stored: Option<Option<String>> = self
             .conn
@@ -868,7 +846,6 @@ impl Repo {
         Ok(())
     }
 
-    /// Ownership of the project row, for display.
     pub fn project_lineage(&self, project: ProjectId) -> Result<Option<(ProjectId, Hash)>> {
         let row: Option<(Option<ProjectId>, Option<String>)> = self
             .conn
@@ -886,9 +863,8 @@ impl Repo {
     }
 }
 
-/// Orders history so a snapshot always comes before its parents (a merge is listed
-/// above the work it merged, even within the same second), and among independent
-/// branches the most recent comes first. Deterministic: ties fall back to the id.
+/// A snapshot always comes before its parents (even within the same second); among independent
+/// branches the newest comes first, ties broken by id.
 fn topological_newest_first(snaps: Vec<SnapshotInfo>) -> Vec<SnapshotInfo> {
     use std::collections::{BinaryHeap, HashMap};
     let by_id: HashMap<Hash, SnapshotInfo> = snaps.into_iter().map(|s| (s.id, s)).collect();

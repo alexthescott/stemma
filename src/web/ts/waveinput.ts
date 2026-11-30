@@ -1,9 +1,6 @@
-// What the person can do to a waveform: click to seek, drag to pan, scroll or pinch to zoom, and
-// the keys. It changes the view's window and asks the player to do the rest.
-
 const DRAG_PX = 4; // movement before a press counts as a pan instead of a click
 
-/** The visible window, as fractions of the whole file, and whether a drag is panning it. */
+/** Fractions of the whole file. */
 export interface WaveView { start: number; len: number; dragging: boolean }
 
 export interface WaveInputHooks {
@@ -12,7 +9,6 @@ export interface WaveInputHooks {
   maxZoom: () => number;
   clamp: () => void;
   draw: () => void;
-  /** Zoom by `factor` keeping the point at `anchor` under `ratio` (0..1 across the canvas). */
   zoomAt: (factor: number, anchor: number, ratio: number) => void;
   /** Zoom around the playhead (or the middle of the view). */
   zoomCentered: (factor: number) => void;
@@ -20,7 +16,6 @@ export interface WaveInputHooks {
   /** Seek to a position given as a fraction of the visible window. */
   seekInView: (ratio: number) => void;
   skip: (seconds: number) => void;
-  /** Arrow keys skip this many seconds, but never more than a tenth of a short clip. */
   stepFor: (seconds: number) => number;
   togglePlay: () => void;
 }
@@ -56,7 +51,7 @@ export function attachWaveInput(canvas: HTMLCanvasElement, view: WaveView, hooks
     if (!press) return;
     const dx = ev.clientX - press.x;
     if (!press.moved && Math.abs(dx) < DRAG_PX) return;
-    if (view.len >= 1) return; // nothing to pan
+    if (view.len >= 1) return;
     press.moved = true;
     view.dragging = true;
     view.start = press.start - (dx / width()) * view.len;

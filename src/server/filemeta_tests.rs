@@ -1,5 +1,3 @@
-//! Labels, notes and favorites over HTTP: who may do what, and what each person sees.
-
 use super::access_tests::world;
 use super::tests::*;
 use axum::http::{Method, StatusCode};
@@ -81,7 +79,6 @@ async fn labels_need_editor_access_and_everyone_who_can_see_sees_them() {
         meta(app, "shared", &w.sam).await.status,
         StatusCode::NOT_FOUND
     );
-    // Same content, other project: nothing.
     assert!(meta(app, "secret", &w.admin).await.json()["labels"]
         .as_object()
         .unwrap()

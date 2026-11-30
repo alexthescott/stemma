@@ -1,5 +1,3 @@
-//! One pull: fetch what changed and apply it.
-
 use super::super::creds;
 use super::super::error::{ClientError, ClientResult};
 use super::super::links::{link_id, Link};
@@ -21,12 +19,10 @@ pub struct Report {
     pub applied: Applied,
     /// An interrupted download was finished (the line may have moved on since).
     pub resumed: bool,
-    /// The line has newer work than what was just applied; run again for it.
     pub more_on_server: bool,
 }
 
-/// The version to download, and whether it finishes an interrupted download of the version
-/// `last` we are on (`head` is the line's newest on the node).
+/// The version to download, and whether it resumes an interrupted download of `last`.
 fn pick_target(
     cfg: &Path,
     id: &str,
@@ -55,7 +51,6 @@ pub fn pull_once(link: &mut Link, cfg: &Path, voice: Voice) -> ClientResult<Repo
     pull_with(link, cfg, voice, None)
 }
 
-/// `pull_once`, reporting how far the download has got into `progress`.
 pub fn pull_with(
     link: &mut Link,
     cfg: &Path,
@@ -90,7 +85,6 @@ pub fn pull_with(
     };
     let target_entries = fetch_manifest(&http, &link.project, &target)?;
 
-    // What is in the folder right now.
     let root = Path::new(&link.dir);
     voice.say(&format!("Checking {} ...", link.dir));
     // The project's own rules, as syncing up uses: a file it skips is not unsynced work.
@@ -169,7 +163,6 @@ pub fn print_report(link: &Link, r: &Report) {
     }
 }
 
-/// ", 3 moved here without downloading" when files were copied from elsewhere in the folder.
 pub(in crate::client) fn moved_note(moved: usize) -> String {
     match moved {
         0 => String::new(),

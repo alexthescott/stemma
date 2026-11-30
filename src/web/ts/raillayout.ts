@@ -1,9 +1,5 @@
-// What the narrow history rail draws. Pure functions, no DOM, so they are tested with Node.
-//
-// The rail is a glance at the whole project, not every line at once: it draws the line being
-// viewed, any copy of it that has diverged (that needs a decision), and the two lines touched most
-// recently. Every other line is folded: its versions are left out and a marker is left on the
-// version it branched from. The full graph, every line, is the wide history view.
+// Pure, tested with Node. Draws the viewed line, its diverged copies and the RECENT_LINES most
+// recently touched; every other line is folded to a marker where it branched off.
 
 import { simplifyHistory } from './graphlayout.js';
 import type { GraphVersion } from './graphlayout.js';
@@ -15,18 +11,13 @@ export interface RailLine {
   remote?: { local?: string | null; state: string } | null;
 }
 
-/** How many lines besides the one being viewed (and its diverged copies) stay drawn. */
 export const RECENT_LINES = 2;
 
 /** A copy of `current` from another node that has versions `current` lacks, and the reverse. */
 export const divergedFrom = (l: RailLine, current: string) => !!l.remote && l.remote.local === current && l.remote.state === 'diverged';
 
-/**
- * Which line each version belongs to: each line claims its head and the first parents below it,
- * until it reaches a version another line already claimed. The line being viewed claims first,
- * then lines by newest head, so a shared ancestor belongs to the line you are looking at.
- * A version no line reaches this way (only through a merge) belongs to none.
- */
+/** Each line claims its head and the first parents below it until one is already claimed; the
+  *  viewed line claims first, then lines by newest head. A version reached only through a merge has no line. */
 export function lineOwners(versions: RailVersion[], lines: RailLine[], current: string) {
   const byId = new Map(versions.map((v) => [v.id, v]));
   const time = (l: RailLine) => (l.head && byId.get(l.head)?.timestamp) || 0;
@@ -43,7 +34,6 @@ export function lineOwners(versions: RailVersion[], lines: RailLine[], current: 
   return owner;
 }
 
-/** The lines the rail draws: the current one, its diverged copies, and the most recently touched. */
 export function shownLines(versions: RailVersion[], lines: RailLine[], current: string, recent = RECENT_LINES) {
   const byId = new Map(versions.map((v) => [v.id, v]));
   const shown = new Set([current]);
@@ -64,7 +54,6 @@ export interface FoldedRail<T> {
   folded: string[];
 }
 
-/** Leaves out the versions of lines not in `shown`, and marks where each folded line branched off. */
 export function foldRail<T extends RailVersion>(versions: T[], owner: Map<string, string>, shown: Set<string>, lines: RailLine[]): FoldedRail<T> {
   const byId = new Map(versions.map((v) => [v.id, v]));
   const keep = new Set(versions.filter((v) => shown.has(owner.get(v.id) || '')).map((v) => v.id));

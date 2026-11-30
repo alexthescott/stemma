@@ -1,4 +1,3 @@
-// Login and project list views.
 import { h, clear, logoMark, windowBox, ditherBand, fmtBytes, fmtDate, nameHash, whenClosed } from './dom.js';
 import { get, post, login, urls } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
@@ -72,7 +71,6 @@ function card(p, follows) {
     }
     return h('li', null, h('a', { class: 'card project-card', href: hashFor(p.name) }, art, h('span', { class: 'card-body' }, h('span', { class: 'card-top' }, h('span', { class: 'card-title' }, p.name), p.forked_from && h('span', { class: 'badge fork' }, 'fork')), h('span', { class: 'muted' }, main?.head || p.lines.some((l) => l.head) ? lines : `${lines} \u00b7 empty`), p.forked_from && h('span', { class: 'muted' }, 'from ', p.forked_from.project || 'another project'), h('span', { class: 'muted' }, ownerLine(p)), follows.get(p.name) && followLine(follows.get(p.name)), p.access !== 'owner' && h('span', { class: 'badges' }, h('span', { class: 'badge' }, p.access === 'viewer' ? 'view only' : p.access)))));
 }
-// "owned by alice · just you" / "owned by alice, bob · shared with 3"
 function ownerLine(p) {
     const owners = p.owners || [];
     const who = owners.length ? `owned by ${owners.join(', ')}` : 'no owner';
@@ -117,7 +115,6 @@ export async function projectsView(root) {
         archived.length ? archivedSection(archived, () => projectsView(root)) : null
     ], 'library-win'));
 }
-/** Projects a running fetch is bringing in: shown while they download, replaced by the real ones when done. */
 function arrivingRows(rows) {
     return h('ul', { class: 'project-list arriving-list' }, rows.map((r) => {
         const total = r.total || 0;
@@ -127,7 +124,7 @@ function arrivingRows(rows) {
             : h('span', { class: 'muted' }, 'waiting for the one before it'));
     }));
 }
-/** Asks every couple of seconds (admins only; others stop at the first answer). When the last arrives, draws the list again. */
+/** Admins only; others stop at the first answer. Draws the list again when the last arrives. */
 function watchArriving(root, box) {
     let had = false;
     const timer = window.setInterval(async () => {
@@ -155,7 +152,7 @@ function watchArriving(root, box) {
         had = rows.length > 0;
     }, 2000);
 }
-/** Waits (a few tries, never forever) for the first look at this computer's folders, then draws the list again. */
+/** A few tries, never forever. */
 function waitForLook(root) {
     let tries = 0;
     const timer = window.setInterval(async () => {
@@ -170,7 +167,7 @@ function waitForLook(root) {
         }
     }, 1000);
 }
-// Archived projects: hidden from the list, history and files kept. Restore, or delete for good.
+// Hidden from the list; history and files are kept.
 function archivedSection(archived, refresh) {
     const row = (p) => h('li', { class: 'archived-row' }, h('span', { class: 'fname' }, p.name), h('span', { class: 'muted' }, `archived ${fmtDate(p.archived_at)}`), p.access === 'owner' && h('span', { class: 'row' }, h('button', { class: 'button small', onclick: async (e) => {
             e.target.disabled = true;

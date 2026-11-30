@@ -1,5 +1,3 @@
-//! API tokens: minting, using, revoking, and everything that must NOT work.
-
 use super::access_tests::world;
 use super::tests::*;
 use super::{auth, session};
@@ -23,7 +21,6 @@ async fn mint(app: &Router, name: &str, password: &str, device: &str) -> Reply {
     .await
 }
 
-/// A fresh token for `name`.
 async fn token_for(app: &Router, name: &str, password: &str) -> String {
     let r = mint(app, name, password, "test device").await;
     assert_eq!(
@@ -86,11 +83,9 @@ async fn minting_returns_a_secret_once_and_stores_only_its_hash() {
     assert_eq!(stored, vec![session::token_hash(token)]);
     assert!(!stored.iter().any(|h| h.contains(token)));
 
-    // Each sign-in is its own token.
     assert_ne!(token_for(&e.app, USER, PASSWORD).await, token);
 }
 
-/// A device learns which node it signed in to, so two addresses of one node are one node to it.
 /// This computer's own loopback address is never offered: on the device it means something else.
 #[tokio::test]
 async fn token_login_names_the_node_and_where_else_it_answers() {
@@ -116,7 +111,6 @@ async fn token_login_names_the_node_and_where_else_it_answers() {
 #[tokio::test]
 async fn token_login_is_as_strict_as_the_browser_login() {
     let e = env();
-    // Wrong password and unknown user look identical, and mint nothing.
     let a = mint(&e.app, USER, "not the password", "x").await;
     let b = mint(&e.app, "nobody", "not the password", "x").await;
     assert_eq!(a.status, StatusCode::UNAUTHORIZED);
@@ -126,7 +120,6 @@ async fn token_login_is_as_strict_as_the_browser_login() {
         .unwrap();
     assert_eq!(count, 0);
 
-    // Bad lifetimes and device names are refused before the password is even checked.
     for body in [
         json!({"name": USER, "password": PASSWORD, "expires_days": 0}),
         json!({"name": USER, "password": PASSWORD, "expires_days": 99999}),
@@ -147,7 +140,6 @@ async fn token_login_is_as_strict_as_the_browser_login() {
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{body}");
     }
 
-    // A browser on another site can't drive it.
     let r = send(
         &e.app,
         Method::POST,
@@ -178,7 +170,6 @@ async fn token_login_shares_the_login_rate_limit() {
         "even the right password waits"
     );
     assert!(r.header("retry-after").parse::<u64>().unwrap() > 0);
-    // Failures through the browser login count against the same budget.
     let e = env();
     for _ in 0..5 {
         let r = send(
@@ -208,7 +199,6 @@ async fn a_token_authenticates_without_csrf_and_cookies_still_need_it() {
     assert_eq!(me.json()["user"], USER);
     assert_eq!(me.json()["csrf"], "", "tokens have no CSRF token");
 
-    // Writes work with the token alone...
     let r = with_token(
         &e.app,
         Method::POST,
@@ -225,7 +215,6 @@ async fn a_token_authenticates_without_csrf_and_cookies_still_need_it() {
         StatusCode::OK
     );
 
-    // ...but a cookie session without the CSRF header is still refused.
     let (cookie, csrf) = e.admin().await;
     let r = send(
         &e.app,
@@ -288,7 +277,6 @@ async fn malformed_and_unknown_tokens_are_unauthorized() {
         assert_unauthorized(&e.app, &t).await;
     }
     assert_not_empty!(cookie2);
-    // The real one still works.
     assert_eq!(
         with_token(&e.app, Method::GET, "/api/me", &good, None)
             .await
@@ -325,7 +313,6 @@ async fn only_the_bearer_scheme_in_the_authorization_header_counts() {
     )
     .await;
     assert_eq!(r.status, StatusCode::OK);
-    // The token is not accepted in the query string or in a cookie.
     let r = send(
         &e.app,
         Method::GET,
@@ -366,7 +353,6 @@ async fn a_bad_token_beside_a_good_cookie_is_still_unauthorized() {
         StatusCode::UNAUTHORIZED,
         "no silent fallback to the cookie"
     );
-    // Without the bad header the cookie works.
     assert_eq!(get(&e.app, "/api/me", &cookie).await.status, StatusCode::OK);
 }
 
@@ -403,7 +389,6 @@ async fn expired_and_revoked_tokens_stop_working() {
     let b = token_for(&e.app, USER, PASSWORD).await;
     let (cookie, csrf) = e.admin().await;
 
-    // Revoke `a` by id from the list (a cookie session may manage tokens).
     let list = get(&e.app, "/api/tokens", &cookie).await.json();
     let id_of_a = db(&e)
         .query_row(
@@ -437,7 +422,6 @@ async fn expired_and_revoked_tokens_stop_working() {
             .status,
         StatusCode::OK
     );
-    // Revoking again is a clean 404.
     let del = send(
         &e.app,
         Method::DELETE,
@@ -451,7 +435,6 @@ async fn expired_and_revoked_tokens_stop_working() {
     .await;
     assert_eq!(del.status, StatusCode::NOT_FOUND);
 
-    // Expiry: push it into the past.
     db(&e)
         .execute("UPDATE api_tokens SET expires_at = 1", [])
         .unwrap();
@@ -486,7 +469,6 @@ async fn listing_never_leaks_secrets_and_tracks_use() {
     for field in ["id", "created_at", "expires_at"] {
         assert!(t.get(field).is_some(), "{field}");
     }
-    // The same listing from a cookie session marks nothing as current.
     let (cookie, _) = e.admin().await;
     assert_eq!(
         get(&e.app, "/api/tokens", &cookie).await.json()["tokens"][0]["current"],
@@ -561,12 +543,10 @@ async fn you_cannot_see_or_revoke_someone_elses_tokens() {
             |r| r.get(0),
         )
         .unwrap();
-    // The admin's list holds only the admin's tokens...
     let list = with_token(&e.app, Method::GET, "/api/tokens", &admin, None)
         .await
         .json();
     assert_eq!(list["tokens"].as_array().unwrap().len(), 1);
-    // ...and even an admin can't revoke the buddy's token through this endpoint.
     let r = with_token(
         &e.app,
         Method::DELETE,
@@ -596,7 +576,6 @@ async fn a_new_password_or_removing_the_user_ends_every_token() {
     let buddy_b = token_for(&e.app, "buddy", PW).await;
     let alex_a = token_for(&e.app, USER, PASSWORD).await;
 
-    // Alex changes their password (cookie session): all of Alex's tokens die, the buddy's don't.
     let (cookie, csrf) = e.admin().await;
     let r = post(
         &e.app,
@@ -622,7 +601,6 @@ async fn a_new_password_or_removing_the_user_ends_every_token() {
         StatusCode::OK
     );
 
-    // Admin removes the buddy: both their tokens die with them, and nothing is left behind.
     let (cookie, csrf) = {
         let r = send(
             &e.app,
@@ -694,7 +672,6 @@ async fn tokens_carry_exactly_their_owners_permissions() {
         let (tok, uri) = (tok.to_owned(), uri.to_owned());
         async move { with_token(app, method, &uri, &tok, body).await.status }
     };
-    // Reading: sam can't even tell "shared" exists; every member of it can read.
     for (who, tok, want) in [
         ("admin", &admin, 200),
         ("olga", &olga, 200),
@@ -710,7 +687,6 @@ async fn tokens_carry_exactly_their_owners_permissions() {
             "{who} read"
         );
     }
-    // The secret project is invisible to everyone but the admin.
     for tok in [&olga, &eddie, &vera, &sam] {
         assert_eq!(
             st(tok, Method::GET, "/api/projects/secret", None).await,
@@ -721,7 +697,6 @@ async fn tokens_carry_exactly_their_owners_permissions() {
         st(&admin, Method::GET, "/api/projects/secret", None).await,
         StatusCode::OK
     );
-    // Writing: a viewer can't start an upload, an editor can, a stranger gets a 404.
     let up = |tok: String| async move {
         with_token(
             app,
@@ -736,7 +711,6 @@ async fn tokens_carry_exactly_their_owners_permissions() {
     assert_eq!(up(vera.clone()).await, StatusCode::FORBIDDEN);
     assert_eq!(up(sam.clone()).await, StatusCode::NOT_FOUND);
     assert!(up(eddie.clone()).await.is_success());
-    // Sharing is owner-only; deleting is owner-only; user management is admin-only.
     assert_eq!(
         st(&eddie, Method::GET, "/api/projects/shared/members", None).await,
         StatusCode::FORBIDDEN
@@ -763,7 +737,6 @@ async fn tokens_carry_exactly_their_owners_permissions() {
         st(&admin, Method::GET, "/api/users", None).await,
         StatusCode::OK
     );
-    // The people list reveals nobody to a member beyond what the UI already shows (no tokens, no hashes).
     let body = String::from_utf8_lossy(
         &with_token(app, Method::GET, "/api/people", &sam, None)
             .await
@@ -777,7 +750,6 @@ async fn tokens_carry_exactly_their_owners_permissions() {
 async fn a_token_cannot_change_accounts_or_add_passkeys() {
     let e = env();
     let token = token_for(&e.app, USER, PASSWORD).await;
-    // Reading is fine for an admin token...
     let r = with_token(&e.app, Method::GET, "/api/users", &token, None).await;
     assert_eq!(r.status, StatusCode::OK);
     // ...but a reset link for any account, or a new way in, needs a person at a browser.

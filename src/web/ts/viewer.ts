@@ -1,4 +1,3 @@
-// File viewer: image, audio (waveform), video, PDF, text/markdown, or a download card.
 import { h, clear, fmtBytes, shortId } from './dom.js';
 import { answers, getText, urls } from './api.js';
 import { fetchPreview } from './previews.js';
@@ -91,7 +90,7 @@ async function showImage(body: HTMLElement, project: string, ref: string, entry:
 // is nothing to ask for (mirrors `browser_friendly` in src/preview/audio.rs).
 const BROWSER_AUDIO = new Set(['mp3', 'm4a', 'aac', 'ogg', 'oga', 'opus']);
 
-// One line of facts from ffprobe, plus any tags. Everything goes in via textContent.
+// Everything goes in via textContent.
 function audioDetails(m: AudioProbe) {
   const bits: string[] = [];
   if (m.codec) bits.push(String(m.codec).toUpperCase());
@@ -119,9 +118,8 @@ async function findArtwork(project: string, ref: string, path: string, folderCov
   return [{ src: abs(thumb), sizes: '1024x1024' }];
 }
 
-// What to play for an audio file: the synced folder's copy when this computer has one, else the
-// node's original, or its compressed copy for formats browsers can't play if one is already built.
-// (Asking is what makes the server build one, so this is only called for files about to play.)
+// The synced folder's copy if here, else the original, or the compressed copy for formats browsers
+// can't play. Asking makes the server build that copy: call only for a file about to play.
 async function playbackSource(project: string, ref: string, path: string, hash: string, size: number, pinned: boolean) {
   const local = await localSource({ project, path, hash, size, snapshot: ref, pinned });
   if (local) return local;
@@ -131,15 +129,14 @@ async function playbackSource(project: string, ref: string, path: string, hash: 
   return (await answers(proxy)) ? proxy : fileUrl;
 }
 
-/** Tells the player which files come before and after this one. `siblings`: [{ path, origin, file_hash, href }]. */
 function offerQueue(project: string, ref: string, siblings: AudioSibling[] | null, folderCover: string | null, pinned: boolean) {
   if (!siblings || siblings.length < 2) return;
   const id = [project, ref, ...siblings.map((s) => s.file_hash)].join('\u0000');
   const items = siblings.map((s) => ({
     key: trackKey(s.file_hash, s.origin), path: s.path, title: s.path.split('/').pop()!, href: s.href, origin: s.origin,
     load: async () => {
-      // Auto-next can move on while this page shows another file (or none), so the track brings its
-      // own artwork rather than relying on a viewer to open it. It never holds up playback.
+      // Auto-next can move on while this page shows another file, so the track brings its own artwork.
+      // It never holds up playback.
       findArtwork(project, ref, s.origin, folderCover)
         .then((artwork) => { if (artwork) setTrackInfo(trackKey(s.file_hash, s.origin), { artwork }); }).catch(() => {});
       const wave = peekWave(s.file_hash);
@@ -156,9 +153,7 @@ function offerQueue(project: string, ref: string, siblings: AudioSibling[] | nul
 
 async function showAudio(body: HTMLElement, project: string, ref: string, entry: ViewedEntry, fileUrl: string, current: () => boolean, folderCover: string | null, siblings: AudioSibling[] | null, pinned: boolean) {
   offerQueue(project, ref, siblings, folderCover, pinned);
-  // Everything this view will ever show gets its final size now (a player the right height, a strip
-  // for the file's details), so nothing below it moves as the data arrives or when you click on to
-  // the next file.
+  // Everything gets its final size now, so nothing moves as data arrives or on to the next file.
   const details = h('div', { class: 'audio-details' });
   const player = waveformPlayer({ key: trackKey(entry.file_hash, entry.path), status: 'Generating waveform\u2026', loading: true });
   body.append(player, details);
@@ -173,8 +168,7 @@ async function showAudio(body: HTMLElement, project: string, ref: string, entry:
     // Tags go to the lock screen / media controls; the file name stays the fallback title.
     setTrackInfo(trackKey(entry.file_hash, entry.path), { tagTitle: t.title, artist: t.artist, album: t.album });
   }).catch(() => {});
-  // Artwork for the lock screen: the file's embedded cover, else an image in its folder.
-  // Kept by track even if you've moved on: it is this file's art whenever it plays.
+  // Kept by track even after you move on: it is this file's art whenever it plays.
   findArtwork(project, ref, entry.path, folderCover).then((artwork) => {
     if (artwork) setTrackInfo(trackKey(entry.file_hash, entry.path), { artwork });
   }).catch(() => {});
@@ -204,7 +198,6 @@ async function showAudio(body: HTMLElement, project: string, ref: string, entry:
   const wave = await wavePromise!;
   if (!current()) return;
   if (wave.state !== 'ready') {
-    // No waveform, but the file still plays: a flat line, with the reason written on it.
     player.setData({ peaks: new Array(200).fill(0.04), duration: 0 });
     player.setStatus(wave.state === 'failed' ? 'Waveform unavailable (preview failed).' : 'Waveform unavailable.');
     refreshDock();

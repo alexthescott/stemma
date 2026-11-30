@@ -1,5 +1,3 @@
-//! Commands that work on this computer's linked folders, with no store of their own.
-
 use super::args::Command;
 use super::service_cmds::service_command;
 use super::{user_config_path, CliResult};
@@ -7,7 +5,6 @@ use crate::repo::{resolve_data_dir, DATA_DIR_ENV};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Commands that run on this computer and talk to a server; they never open a store.
 pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> CliResult {
     use crate::client;
     // These never read the sign-in folder.
@@ -151,9 +148,7 @@ pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> Cli
 }
 
 impl super::args::ReconcileFlags {
-    /// The one action these flags ask for. The first flag set wins, in the order a person would
-    /// reach for them: set changes aside, put them back, forget them, take the node's, bring the
-    /// node's in; with none it only looks.
+    /// The first flag set wins, in the order a person would reach for them.
     fn action(&self) -> crate::client::flow::Action {
         use crate::client::flow::Action;
         if self.stash {
@@ -174,14 +169,12 @@ impl super::args::ReconcileFlags {
     }
 }
 
-/// `stemma status`: this computer's folders, and the store's state when it has one.
 fn status_command(data_dir: Option<PathBuf>, json: bool, remote: bool, cfg: &Path) -> CliResult {
     let env = std::env::var(DATA_DIR_ENV).ok();
     let data = resolve_data_dir(data_dir, env, user_config_path().as_deref()).ok();
     crate::client::status::run(data.as_deref(), json, remote, cfg)
 }
 
-/// `stemma tray --print-launchd`: the macOS agent that starts the tray at login.
 fn print_tray_launchd() -> CliResult {
     let exe = std::env::current_exe()?;
     let log = crate::client::creds::config_dir()?.join("tray.log");

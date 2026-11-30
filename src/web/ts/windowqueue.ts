@@ -1,10 +1,5 @@
-// A sliding-window loader: it only ever works on what is near the viewport.
-//
-// The page tells it which items are currently wanted (the rows in view plus a buffer either side)
-// and how far each is from the middle of the screen. It loads the nearest first, a couple at a
-// time; when an item scrolls out of the window its request is cancelled and it is forgotten; and
-// finished results live in a small cache, so a folder of a thousand samples costs a fixed amount
-// of work and memory however fast you scroll. No DOM in here, so it can be tested with Node.
+// Loads only what is near the viewport, nearest first, a couple at a time; items that scroll away
+// are cancelled and results sit in a small LRU cache, so cost stays fixed however fast you scroll.
 
 interface Wanted<Ctx> { ctx: Ctx; distance: number }
 export interface WantedItem<Ctx> extends Wanted<Ctx> { key: string }
@@ -24,23 +19,19 @@ export class WindowLoader<Ctx, Value> {
   declare failed: Set<string>;
   declare stopped: boolean;
 
-  /**
-   * @param load        async (ctx, signal) => value. Should reject with an AbortError when aborted.
-   * @param concurrency requests in flight at once
-   * @param capacity    finished results kept (the least recently used go first)
-   */
+  /** `load` should reject with an AbortError when aborted. `capacity`: finished results kept (LRU). */
   constructor({ load, concurrency = 2, capacity = 48 }: WindowLoaderOptions<Ctx, Value>) {
     this.load = load;
     this.concurrency = concurrency;
     this.capacity = capacity;
-    this.wanted = new Map();   // key -> { ctx, distance }
-    this.inflight = new Map(); // key -> AbortController
+    this.wanted = new Map();
+    this.inflight = new Map();
     this.cache = new Map();    // key -> value, oldest first
     this.failed = new Set();   // keys that failed: not retried until stop()
     this.stopped = false;
   }
 
-  /** The finished result for `key`, if there is one (and counts as a use). */
+  /** Counts as a use. */
   peek(key: string) {
     if (!this.cache.has(key)) return undefined;
     const v = this.cache.get(key)!;
@@ -49,18 +40,16 @@ export class WindowLoader<Ctx, Value> {
     return v;
   }
 
-  /** Stores a result that arrived some other way (for example a click loaded it itself). */
   remember(key: string, value: Value) {
     this.cache.delete(key);
     this.cache.set(key, value);
     this.#evict();
   }
 
-  /** Replaces the wanted set. `items` is [{ key, ctx, distance }]; lower distance loads first. */
+  /** Lower distance loads first. */
   setWanted(items: WantedItem<Ctx>[]) {
     this.stopped = false;
     this.wanted = new Map(items.map((i) => [i.key, { ctx: i.ctx, distance: i.distance }]));
-    // Anything that scrolled away stops costing anything.
     for (const [key, ctl] of this.inflight) {
       if (!this.wanted.has(key)) { ctl.abort(); this.inflight.delete(key); }
     }
@@ -68,7 +57,6 @@ export class WindowLoader<Ctx, Value> {
     this.#pump();
   }
 
-  /** Cancels everything in flight and forgets what is wanted (a different page, say). */
   stop() {
     this.stopped = true;
     this.wanted = new Map();

@@ -195,7 +195,6 @@ async fn upload_summary_and_merge_commit() {
         (Some(1), Some(1))
     );
 
-    // History: new head, right parent, message and author.
     let log = get(&c.e.app, "/api/projects/album/log", &c.tok)
         .await
         .json();
@@ -204,7 +203,6 @@ async fn upload_summary_and_merge_commit() {
     assert_eq!(log["snapshots"][0]["author"], "alex");
     assert_eq!(log["snapshots"][0]["parents"][0], head_before.as_str());
 
-    // Merge kept the old files, added the new one, and content is byte-exact.
     let paths = c.tree_paths("album").await;
     assert_eq!(paths.len(), sample_files().len() + 1);
     assert!(
@@ -213,7 +211,6 @@ async fn upload_summary_and_merge_commit() {
     assert!(c.download("album", "new/track.wav").await == big);
     assert_eq!(c.download("album", "notes.txt").await, b"changed notes");
 
-    // The session is consumed.
     assert_eq!(
         c.commit(&id, "again", "merge").await.status,
         StatusCode::NOT_FOUND
@@ -285,7 +282,6 @@ async fn unchanged_upload_cannot_create_an_empty_version() {
         c.commit(&id, "nothing", "replace").await.status,
         StatusCode::CONFLICT
     );
-    // The session survives so the user can add more.
     c.put(&id, "extra.txt", b"x".to_vec()).await;
     assert_eq!(
         c.commit(&id, "extra", "replace").await.status,
@@ -413,7 +409,6 @@ async fn zip_upload_unpacks_strips_root_and_skips_junk() {
     assert_eq!(c.tree_paths("p").await, ["a.txt", "sub/b.bin"]);
     assert_eq!(c.download("p", "a.txt").await, b"alpha");
     assert!(c.download("p", "sub/b.bin").await == pseudo_random(2_000_000, 5));
-    // The spooled zip must not be left behind in tmp/.
     let leftovers = std::fs::read_dir(c.e.dd.tmp_dir())
         .unwrap()
         .filter_map(Result::ok)
@@ -422,8 +417,6 @@ async fn zip_upload_unpacks_strips_root_and_skips_junk() {
     assert_eq!(leftovers, 0);
 }
 
-/// A zip sent in pieces (so no request is bigger than a piece, under a proxy's body limit) unpacks
-/// exactly like one sent whole, and leaves nothing in tmp/.
 #[tokio::test]
 async fn a_zip_sent_in_pieces_is_unpacked_when_complete() {
     let c = ctx(|r| {
@@ -462,7 +455,7 @@ async fn a_zip_sent_in_pieces_is_unpacked_when_complete() {
     assert_eq!(c.part_files(), 0, "the pieces are gone once unpacked");
 }
 
-/// Zips from macOS, Windows and `zip` are deflate-compressed; stored-only zips would hide a missing decoder.
+/// Stored-only zips would hide a missing decoder.
 #[tokio::test]
 async fn deflate_compressed_zips_are_unpacked() {
     use zip::write::SimpleFileOptions;
@@ -642,7 +635,6 @@ async fn upload_endpoints_are_protected() {
     let c = ctx(album).await;
     let id = c.create("album").await;
 
-    // CSRF is required on every write.
     let no_csrf = send(
         &c.e.app,
         Method::PUT,
@@ -655,7 +647,6 @@ async fn upload_endpoints_are_protected() {
     )
     .await;
     assert_eq!(no_csrf.status, StatusCode::FORBIDDEN);
-    // Login is required.
     let anon = send(
         &c.e.app,
         Method::PUT,
@@ -679,7 +670,6 @@ async fn upload_endpoints_are_protected() {
     .await;
     assert_eq!(anon_create.status, StatusCode::UNAUTHORIZED);
 
-    // Unknown ids and unknown projects/lines.
     assert_eq!(
         c.put("0123456789abcdef0123456789abcdef", "a.txt", b"x".to_vec())
             .await
@@ -782,8 +772,6 @@ async fn uploading_to_a_specific_line_leaves_main_alone() {
         .json();
     assert!(alt_tree["entries"].to_string().contains("alt-only.txt"));
 }
-
-// ---- M15: resumable (piecewise) uploads ----
 
 impl Ctx {
     async fn part_create(&self, id: &str, path: &str, size: usize) -> Reply {
@@ -900,7 +888,6 @@ async fn upload_in_pieces_is_byte_exact_and_commits() {
         c.download("p", "Bounces/big.wav").await == data,
         "content differs"
     );
-    // Finishing twice isn't possible.
     assert_eq!(
         c.part_finish(&id, &part).await.status,
         StatusCode::NOT_FOUND
@@ -931,7 +918,6 @@ async fn a_stale_offset_tells_the_client_where_to_resume() {
     assert_eq!(ahead.status, StatusCode::CONFLICT, "can't skip ahead");
     assert_eq!(ahead.json()["offset"], 1_000_000);
 
-    // Resume from the reported offset and finish.
     assert_eq!(
         c.part_patch(&id, &part, 1_000_000, &data[1_000_000..])
             .await
@@ -1013,7 +999,6 @@ async fn temp_files_do_not_outlive_the_upload() {
         r.create_project("p").unwrap();
     })
     .await;
-    // Aborting one piece removes its file.
     let id = c.create("p").await;
     let part = new_part(&c, &id, "a.bin", 50).await;
     c.part_patch(&id, &part, 0, &[1u8; 10]).await;
@@ -1032,7 +1017,6 @@ async fn temp_files_do_not_outlive_the_upload() {
     assert_eq!(del.status, StatusCode::OK);
     assert_eq!(c.part_files(), 0);
 
-    // Cancelling the whole upload removes pieces still in flight.
     let p1 = new_part(&c, &id, "b.bin", 50).await;
     let _p2 = new_part(&c, &id, "c.bin", 50).await;
     c.part_patch(&id, &p1, 0, &[1u8; 10]).await;
@@ -1051,7 +1035,6 @@ async fn temp_files_do_not_outlive_the_upload() {
     assert_eq!(abort.status, StatusCode::OK);
     assert_eq!(c.part_files(), 0);
 
-    // Committing without finishing a piece drops it too.
     let id = c.create("p").await;
     c.put(&id, "real.txt", b"x".to_vec()).await;
     let _dangling = new_part(&c, &id, "never-finished.bin", 50).await;
@@ -1186,8 +1169,6 @@ async fn an_upload_keeps_the_empty_folders_unless_it_replaces_everything() {
     );
 }
 
-// ---- carrying on after a push was cut off ----
-
 fn blake(b: &[u8]) -> String {
     blake3::hash(b).to_hex().to_string()
 }
@@ -1239,7 +1220,6 @@ async fn declaring_a_file_the_session_already_received_does_not_ask_for_it_again
         (json!(1), json!(4))
     );
 
-    // Changed since: asked for, and the old content is not kept for it.
     let changed = c.declare(&id, "a.wav", b"edited").await;
     assert_eq!(changed["need"], json!(["a.wav"]));
     assert_eq!(changed["staged"], json!(0));
@@ -1271,11 +1251,9 @@ async fn a_big_file_cut_off_carries_on_with_the_same_part() {
     );
     assert_eq!(c.part_files(), 1, "no second copy on disk");
 
-    // Other content at the same path and size starts its own part.
     let other = c.part_with_hash(&id, "big.wav", &[4u8; 100]).await;
     assert_ne!(other["part"].as_str().unwrap(), part);
     assert_eq!(other["offset"], 0);
-    // And a client that does not say what the content is never carries on with anything.
     let unnamed = c.part_create(&id, "big.wav", 100).await.json();
     assert_ne!(unnamed["part"].as_str().unwrap(), part);
 }
@@ -1300,7 +1278,6 @@ async fn a_part_whose_bytes_are_not_the_declared_file_is_refused_and_dropped() {
         "{}",
         String::from_utf8_lossy(&r.body)
     );
-    // Not staged, and never carried on again under the declared content.
     let summary = get(&c.e.app, &format!("/api/uploads/{id}"), &c.tok).await;
     assert!(
         !summary.json().to_string().contains("big.wav"),
@@ -1346,7 +1323,6 @@ async fn room_held_for_a_part_comes_back_when_the_part_is_given_up() {
     let part = new_part(&c, &id, "a.wav", big).await;
     let del = c.delete(&format!("/api/uploads/{id}/parts/{part}")).await;
     assert_eq!(del.status, StatusCode::OK);
-    // Given up piece by piece.
     let part = new_part(&c, &id, "a.wav", big).await;
     // A part whose bytes turned out not to be the announced file.
     c.part_patch(&id, &part, 0, &vec![1u8; big]).await;
@@ -1363,7 +1339,6 @@ async fn room_held_for_a_part_comes_back_when_the_part_is_given_up() {
         StatusCode::INSUFFICIENT_STORAGE,
         "two big parts do not fit"
     );
-    // The whole upload cancelled with a part still in it.
     assert_eq!(
         c.delete(&format!("/api/uploads/{id}")).await.status,
         StatusCode::OK
@@ -1376,6 +1351,5 @@ async fn room_held_for_a_part_comes_back_when_the_part_is_given_up() {
         c.part_finish(&id, &wrong).await.status,
         StatusCode::CONFLICT
     );
-    // After all that, one more big part still fits.
     new_part(&c, &id, "c.wav", big).await;
 }

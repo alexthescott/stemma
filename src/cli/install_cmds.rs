@@ -1,10 +1,4 @@
-//! `stemma install`, `uninstall` and `open`: the way a person who never opens a terminal twice
-//! gets Stemma onto a computer and back to its page.
-//!
-//! `install` copies the program to a folder of the person's own, then starts it at every login:
-//! the page for this computer's folders (`serve` with no store, which serves a store instead once
-//! one is remembered in the user config) and, where there is one, the status icon. It never
-//! touches a store or a folder, and running it again upgrades.
+//! why: docs/decisions/2026-11-30-cli-install-model.md
 
 use super::args::ServiceInstall;
 use super::service_cmds::{install_service_of, uninstall_kind};
@@ -21,7 +15,6 @@ fn exe_name() -> &'static str {
     }
 }
 
-/// The services `install` sets up here: the page, and the status icon where the system has one.
 fn kinds() -> Vec<Kind> {
     let mut kinds = vec![Kind::Serve];
     if cfg!(any(target_os = "macos", windows)) {
@@ -30,8 +23,7 @@ fn kinds() -> Vec<Kind> {
     kinds
 }
 
-/// What `stemma install` was told about this computer's part; anything not given is kept from
-/// the last install (the user config), so an upgrade never changes how the node is reached.
+/// Anything not given is kept from the last install (the user config).
 #[derive(Default)]
 pub(super) struct Choice {
     pub role: Option<String>,
@@ -49,7 +41,6 @@ impl Choice {
     }
 }
 
-/// The saved choice with this install's flags applied, checked for sense.
 fn settle(saved: Hosting, choice: &Choice) -> Result<Hosting, Box<dyn std::error::Error>> {
     let mut h = saved;
     if let Some(r) = &choice.role {
@@ -105,9 +96,7 @@ fn request(kind: Kind, no_load: bool, print: bool, hosting: &Hosting) -> Service
     }
 }
 
-/// Puts the reach in place before the page starts: `tailscale serve` for a tailnet, and the
-/// address in the store's `public_urls` so the node answers at it and offers it to others.
-/// Returns the address other computers use, if there is one.
+/// Runs `tailscale serve` or writes `public_urls`; returns the address other computers use, if any.
 fn apply_reach(hosting: &Hosting) -> Result<Option<String>, Box<dyn std::error::Error>> {
     let url = match hosting.reach.mode {
         ReachMode::Local => return Ok(None),
@@ -124,8 +113,7 @@ fn apply_reach(hosting: &Hosting) -> Result<Option<String>, Box<dyn std::error::
     Ok(Some(url))
 }
 
-/// After the page starts: does the public address lead to this node? Asks both for the node's
-/// key and compares. Only says what it found; a tunnel set up later is fine.
+/// Only reports; a tunnel set up later is fine.
 fn check_reach(port: u16, url: &str) {
     use crate::net::host::parse_server_url;
     use crate::net::http::probe_node;
@@ -154,8 +142,7 @@ fn check_reach(port: u16, url: &str) {
     }
 }
 
-/// Copies the running program to `dest`, beside it first and then renamed, so a program that is
-/// already running from there is never half replaced. Does nothing when it already is `dest`.
+/// Writes beside `dest` then renames, so a running copy is never half replaced. No-op if already `dest`.
 fn copy_program(dest: &Path) -> CliResult {
     copy_program_from(&std::env::current_exe()?, dest)
 }
@@ -172,10 +159,7 @@ fn copy_program_from(me: &Path, dest: &Path) -> CliResult {
     #[cfg(windows)]
     sweep_set_aside(parent);
     if let Err(e) = std::fs::rename(&staged, dest) {
-        // Windows will not replace a program that is running (the page, the tray, a long
-        // `sync --down`), but it will rename one: set the running copy aside under a name no
-        // other running copy holds, then put the new one in its place. Set-aside copies go at
-        // a later install, once nothing runs them.
+        // why: docs/decisions/2026-11-30-cli-windows-running-binary.md
         #[cfg(windows)]
         if let Some(aside) = free_aside_name(parent) {
             if std::fs::rename(dest, &aside).is_ok() {
@@ -195,15 +179,13 @@ fn copy_program_from(me: &Path, dest: &Path) -> CliResult {
     Ok(())
 }
 
-/// Copies an earlier install set aside: `stemma.old.exe`, `stemma.old-1.exe`, ...
 #[cfg(windows)]
 fn set_aside_names(parent: &Path) -> impl Iterator<Item = PathBuf> + '_ {
     std::iter::once(parent.join("stemma.old.exe"))
         .chain((1..100).map(move |n| parent.join(format!("stemma.old-{n}.exe"))))
 }
 
-/// Removes the set-aside copies nothing runs any more; one still running stays (Windows
-/// refuses to delete it) and goes at a later install.
+/// One still running stays (Windows refuses to delete it) and goes at a later install.
 #[cfg(windows)]
 fn sweep_set_aside(parent: &Path) {
     for p in set_aside_names(parent) {
@@ -221,7 +203,7 @@ fn destination() -> Result<PathBuf, Box<dyn std::error::Error>> {
     Ok(dir.join(exe_name()))
 }
 
-/// `stemma install --print`: the service definitions install would write, changing nothing.
+/// Changes nothing.
 pub(super) fn print_install(choice: &Choice) -> CliResult {
     let home = service::home_dir()?;
     let dest = destination()?;
@@ -233,8 +215,6 @@ pub(super) fn print_install(choice: &Choice) -> CliResult {
     Ok(())
 }
 
-/// `stemma install`: copies the program into place, records the hosting choice, puts the
-/// reach in front, and installs and (unless `no_load`) starts the services.
 pub(super) fn install(no_load: bool, choice: &Choice) -> CliResult {
     let home = service::home_dir()?;
     let dest = destination()?;
@@ -300,8 +280,7 @@ pub(super) fn uninstall() -> CliResult {
     Ok(())
 }
 
-/// Opens this computer's page. The sync screens ask for an access token that `serve` leaves in
-/// the `local-url` file while it runs; a node serving a store here is opened at its own address.
+/// The sync screens need the access token `serve` leaves in the `local-url` file while it runs.
 pub(super) fn open() -> CliResult {
     let from_file = crate::client::creds::config_dir()
         .ok()
@@ -327,8 +306,6 @@ mod tests {
         }
     }
 
-    /// Running `stemma install` again (an upgrade) keeps how the node is reached: the saved
-    /// choice is used, not a fresh default.
     #[test]
     fn an_upgrade_keeps_the_reach_it_was_given() {
         let saved = settle(
@@ -383,8 +360,6 @@ mod tests {
         assert!(laptop.no_caffeinate, "a laptop that only syncs may sleep");
     }
 
-    /// Upgrading while the installed copy runs (the page and the tray start at log on) must
-    /// work: Windows refuses to overwrite a running program, so it is set aside instead.
     #[cfg(windows)]
     #[test]
     fn install_replaces_a_running_copy() {
@@ -409,8 +384,7 @@ mod tests {
         };
         let mut first = run();
         let one = copy_program_from(&me, &dest);
-        // A second upgrade while the first set-aside copy still runs (a long `sync --down`
-        // started before the last install) needs another name for the copy it sets aside.
+        // The first set-aside copy still runs (a long `sync --down`), so this one needs another name.
         let mut second = if one.is_ok() { Some(run()) } else { None };
         let two = copy_program_from(&me, &dest);
         for c in std::iter::once(&mut first).chain(second.as_mut()) {
@@ -422,7 +396,6 @@ mod tests {
         assert!(dest.exists());
         assert!(!d.path().join("stemma.exe.new").exists());
         assert!(d.path().join("stemma.old-1.exe").exists());
-        // The next install clears the copies set aside, now that nothing runs them.
         copy_program_from(&me, &dest).unwrap();
         assert!(!d.path().join("stemma.old.exe").exists());
         assert!(!d.path().join("stemma.old-1.exe").exists());

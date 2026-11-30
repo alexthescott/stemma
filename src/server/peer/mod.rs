@@ -1,11 +1,5 @@
-//! Node-to-node endpoints. They sit outside cookie and token sign-in: a caller is another node,
-//! proven by an ed25519 signature over the whole request (see `peer::identity`).
-//!
-//! * `POST /api/peer/pair`: a new node presents a one-time code and its public key.
-//! * `GET /api/peer/hello`: a paired node asks who we are and which projects it may read.
-//! * `/api/peer/projects/{uid}/…`: what a paired node pulls, behind the same check and only
-//!   for projects it was granted: `refs` (our lines), `since` (snapshots it lacks), `signatures`,
-//!   `filemeta` (labels and notes) and `objects/{hash}`.
+//! Node-to-node endpoints, outside cookie and token sign-in: a caller is another node, proven by an
+//! ed25519 signature over the whole request.
 
 use super::error::{ApiError, ApiResult};
 use super::session::ClientIp;
@@ -58,7 +52,6 @@ fn body_limit(method: &str, path: &str, query: Option<&str>) -> usize {
     MAX_BODY
 }
 
-/// The paired node a request came from (set by [`require_peer`]).
 #[derive(Clone)]
 pub struct PeerIdentity(pub Peer);
 
@@ -124,9 +117,8 @@ fn client_ip(req: &Request) -> String {
         .map_or_else(|| "unknown".to_owned(), |c| c.0.clone())
 }
 
-/// Checks the signature in the headers, for a request addressed to `audience`. The body's hash is
-/// part of what is signed, so this needs none of the body: nobody can make this node read a
-/// large body without first proving who they are.
+/// The body's hash is signed, so this needs no body: nobody can make this node read a large body
+/// before proving who they are.
 fn check_signed(
     parts: &axum::http::request::Parts,
     ip: &str,
@@ -231,7 +223,6 @@ pub async fn require_peer(
 struct PairBody {
     /// `pairing_proof` over the joiner's key. The code itself is never sent.
     proof: String,
-    /// What the new node calls itself; we store it under this name.
     name: String,
     #[serde(default)]
     url: Option<String>,
@@ -314,9 +305,8 @@ struct SameAccountBody {
     kind: Option<String>,
 }
 
-/// `POST /api/peer/same-account`: a paired node says the two are one person's. The proof is this
-/// node's own signed assertion for that node (purpose `same-account`, still live): a forged,
-/// stale or borrowed one changes nothing. Saying `other` is always believed: it takes away.
+/// The proof is this node's own live `same-account` assertion for the caller; anything else changes
+/// nothing. `other` is always believed: it takes away.
 async fn same_account(
     State(state): State<AppState>,
     Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
@@ -377,9 +367,8 @@ struct SignoutBody {
     user: i64,
 }
 
-/// `POST /api/peer/signout`: a paired node's account must sign in again (its password changed, or
-/// it is gone). Ends that account's sessions here; a node can only sign out the people it vouched
-/// for, since the account is found by the caller's own key.
+/// Ends that account's sessions here. The account is found by the caller's key, so a node signs out
+/// only people it vouched for.
 async fn signout(
     State(state): State<AppState>,
     Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
@@ -399,8 +388,7 @@ async fn signout(
     Ok(Json(json!({ "ended": ended })))
 }
 
-/// `POST /api/peer/addresses`: a paired node says where it can be reached now. Its address on
-/// record changes only when the one we have is no longer among them; loopback is never taken.
+/// The address on record changes only when it is no longer among them; loopback is never taken.
 async fn addresses(
     State(state): State<AppState>,
     Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
@@ -421,8 +409,7 @@ async fn addresses(
     Ok(Json(json!({ "url": url })))
 }
 
-/// The project, if this peer may read it. A project that exists but isn't shared looks exactly
-/// like one that doesn't exist.
+/// A project that exists but isn't shared looks exactly like one that doesn't.
 async fn granted(state: &AppState, peer: &Peer, uid: String) -> ApiResult<ProjectId> {
     if !peer.cloning_allowed() {
         return Err(ApiError::not_found("no such project"));

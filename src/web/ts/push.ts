@@ -1,6 +1,5 @@
-// "Push": send lines of your own to a node that has allowed pushes for the project. They arrive
-// there as copies named line@you; nothing of theirs moves, and the people there merge. A preview
-// comes first and sends nothing.
+// Lines arrive at the node as copies named line@you; nothing of theirs moves. The preview sends
+// nothing.
 import { machineAdmin } from './instance.js';
 import { h, whenClosed, fmtBytes } from './dom.js';
 import { get } from './api.js';
@@ -22,7 +21,6 @@ async function pushTargets(project: string) {
   return checked;
 }
 
-/** Opens the push dialog. `peer` and `lines` are optional starting choices. */
 export function openPushDialog({ project, peer = null, lines = null, onDone }: PushOptions) {
   const body = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'looking for nodes that accept pushes…'));
   const dialog = h('dialog', { class: 'push-dialog' }, h('h2', null, `Push “${project}”`), body);

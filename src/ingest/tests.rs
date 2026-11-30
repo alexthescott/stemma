@@ -148,8 +148,7 @@ fn executable_bit_is_recorded() {
     assert_eq!(exec, [("plain.txt", false), ("run.sh", true)]);
 }
 
-// Windows itself can't create these names, so this end-to-end case only runs elsewhere
-// (path.rs unit tests cover the rules on every platform).
+// Windows can't create these names; path.rs covers the rules on every platform.
 #[cfg(not(windows))]
 #[test]
 fn windows_invalid_names_reject_everything_and_write_nothing() {
@@ -169,8 +168,7 @@ fn windows_invalid_names_reject_everything_and_write_nothing() {
     );
 }
 
-/// Case-insensitive filesystems (default macOS) can't hold both files, so the
-/// end-to-end check only runs where they can coexist; path.rs covers the logic.
+/// Case-insensitive filesystems (default macOS) can't hold both files; path.rs covers the logic.
 #[test]
 fn case_collision_is_rejected_when_filesystem_allows_it() {
     let f = fixture();
@@ -201,8 +199,7 @@ fn non_utf8_name_is_rejected_when_filesystem_allows_it() {
     assert!(matches!(&err, IngestError::Rejected(p) if matches!(p[0], Problem::NonUtf8 { .. })));
 }
 
-/// Junctions need no special rights; file and directory symlinks need Developer Mode (or admin),
-/// so those are only checked when they can be made.
+/// Symlinks need Developer Mode (or admin), junctions don't: symlinks are checked only if made.
 #[cfg(windows)]
 #[test]
 fn windows_links_and_junctions_are_skipped_not_followed() {
@@ -235,8 +232,7 @@ fn windows_links_and_junctions_are_skipped_not_followed() {
         .all(|w| matches!(w, Warning::SkippedSymlink(_))));
 }
 
-/// Explorer can't make these names, but other tools (WSL, a `\\?\` path, a zip) can, and they
-/// must be refused the same way as on other systems.
+/// Explorer can't make these names, but WSL, a `\\?\` path or a zip can.
 #[cfg(windows)]
 #[test]
 fn windows_reserved_names_made_through_verbatim_paths_are_rejected() {
@@ -262,8 +258,7 @@ fn windows_reserved_names_made_through_verbatim_paths_are_rejected() {
     fs::remove_file(verbatim("take 1.")).unwrap();
 }
 
-/// Windows file names are UTF-16 and may hold an unpaired surrogate, which has no UTF-8 form:
-/// the Windows counterpart of a non-UTF-8 name.
+/// Windows names are UTF-16 and may hold an unpaired surrogate, which has no UTF-8 form.
 #[cfg(windows)]
 #[test]
 fn unpaired_surrogate_name_is_rejected() {

@@ -1,5 +1,3 @@
-// Sends the queued files of an upload session: a few at a time, big ones in pieces that resume
-// after a dropped connection. Knows nothing about the dialog; it reports through callbacks.
 import { get, post, sendFile, uploadUrls, ApiError } from './api.js';
 import { sleep } from './util.js';
 const CONCURRENCY = 3;
@@ -8,25 +6,17 @@ const PIECE_SIZE = 8 * 1024 * 1024;
 const PIECE_THRESHOLD = 32 * 1024 * 1024;
 const MAX_RETRIES = 6;
 const MAX_BACKOFF_MS = 15000;
-/**
- * Whether a failed request is worth repeating: the connection dropped (not an ApiError, or
- * status 0) or the server had a bad moment (5xx). `throttled` also counts "request timeout" and
- * "too many requests", which only make sense for requests that carry data.
- */
+/** A dropped connection (not an ApiError, or status 0) or a 5xx. `throttled` adds 408 and 429,
+  *  which only make sense for requests that carry data. */
 export function isRetryable(err, { throttled = false } = {}) {
     if (!(err instanceof ApiError))
         return true;
     return err.status === 0 || err.status >= 500 || (throttled && (err.status === 408 || err.status === 429));
 }
-/** How long to wait before retry number `failures` (1, 2, ...): doubling, capped. */
+/** `failures` counts from 1; doubling, capped. */
 export const backoffMs = (failures) => Math.min(MAX_BACKOFF_MS, 500 * 2 ** failures);
-/**
- * Uploads every item of `queue` ({ file, path }) into session `id`.
- * io.isAborted()                  true once the dialog was closed; stops starting new work
- * io.onProgress(loadedNow, size)  bytes in flight across all workers, and the size of the file just reported
- * io.onRetry(text)                a connection problem is being waited out
- * io.onItemDone(item, err)        one file finished (err is set when it failed)
- */
+/** `io.onProgress(loadedNow, size)`: bytes in flight across all workers, and the size of the file
+  *  just reported. `io.isAborted()` stops new work from starting. */
 export async function uploadQueue(id, queue, io) {
     let next = 0;
     const inflight = new Map();
@@ -55,18 +45,14 @@ export async function uploadQueue(id, queue, io) {
     };
     await Promise.all(Array.from({ length: CONCURRENCY }, worker));
 }
-/** Waits out one failure, telling the person; throws `err` when it should not be retried. */
+/** Throws `err` when it should not be retried. */
 async function waitToRetry(err, failures, io, retryOptions, wait = sleep) {
     if (!isRetryable(err, retryOptions) || failures > MAX_RETRIES)
         throw err;
     io.onRetry(`Connection problem, retrying (${failures}/${MAX_RETRIES})…`);
     await wait(backoffMs(failures));
 }
-/**
- * Runs `send` until it works, waiting out dropped connections and server restarts. Only safe for
- * requests that may be repeated: sending the same file to the same path just replaces it.
- * `wait` is the pause between tries (tests pass a quick one).
- */
+/** Only for requests safe to repeat (the same file to the same path just replaces it). */
 export async function withRetry(send, io, retryOptions = {}, wait = sleep) {
     for (let failures = 1;; failures++) {
         try {
@@ -77,15 +63,12 @@ export async function withRetry(send, io, retryOptions = {}, wait = sleep) {
         }
     }
 }
-/**
- * Sends a .zip to be unpacked into session `id`, in pieces like any big file, so no single request
- * is bigger than a piece (Cloudflare and other proxies refuse request bodies over 100 MB).
- */
+/** In pieces like any big file: Cloudflare and other proxies refuse request bodies over 100 MB. */
 export async function uploadZip(id, file, report, io) {
     const item = { file, path: file.name };
     await uploadInPieces(id, item, report, { ...io, onProgress: () => { }, onItemDone: () => { } }, true);
 }
-/** Appends the file piece by piece; after a failure asks the server how much it has and carries on. */
+/** After a failure, asks the server how much it has and carries on from there. */
 async function uploadInPieces(id, item, report, io, zip = false) {
     const size = item.file.size;
     const created = await withRetry(() => post(uploadUrls.parts(id), { path: item.path, size, ...(zip ? { zip: true } : {}) }), io);
@@ -116,7 +99,7 @@ async function uploadInPieces(id, item, report, io, zip = false) {
     if (!io.isAborted())
         await finishPart(id, part, io);
 }
-/** Safe to repeat: if an earlier attempt succeeded and only its reply was lost, the part is gone (404) and that means done. */
+/** Safe to repeat: if only an earlier reply was lost, the part is gone (404), which means done. */
 async function finishPart(id, part, io) {
     let failures = 0;
     for (;;) {

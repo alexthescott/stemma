@@ -1,5 +1,3 @@
-//! Who can see a project: people, members and access.
-
 use super::super::error::ApiResult;
 use super::super::session::Session;
 use super::super::AppState;
@@ -9,10 +7,7 @@ use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-// ---- sharing ----
-
-/// Everyone's name, so owners can pick who to share with. (A small trusted group;
-/// this is not meant for large or public deployments.)
+/// So owners can pick who to share with (small trusted groups, not public deployments).
 pub async fn people(State(state): State<AppState>) -> ApiResult<Json<Value>> {
     let users = state.with_read(crate::repo::Repo::list_users).await?;
     Ok(Json(
@@ -39,8 +34,7 @@ pub async fn members(
     })))
 }
 
-/// Who owns this project and who else can see it. Anyone who can see the project may ask:
-/// the answer to "who can see my work?" shouldn't depend on being an owner.
+/// Anyone who can see the project may ask, not only owners.
 pub async fn access_summary(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,

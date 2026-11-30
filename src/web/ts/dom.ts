@@ -1,8 +1,8 @@
 // Tiny DOM helpers. Everything user-controlled goes through textContent /
 // createTextNode, never innerHTML, so file names cannot inject markup.
 
-// `style` takes an object of CSS properties, applied through the CSSOM. A style *attribute*
-// would be silently dropped: the page's CSP is `style-src 'self'`.
+// `style` goes through the CSSOM: a style attribute would be silently dropped under the CSP
+// `style-src 'self'`.
 export type AttrValue = string | number | boolean | null | undefined | Partial<CSSStyleDeclaration> | ((event: any) => unknown);
 export type Attrs = Record<string, AttrValue>;
 export type Kid = Node | string | number | boolean | null | undefined | Kid[];
@@ -28,8 +28,7 @@ function applyStyle(el: HTMLElement, props: Partial<CSSStyleDeclaration>) {
   Object.assign(el.style, props);
 }
 
-// The stemma mark (tools/gen_icons.py): two masked layers, so it takes the theme ink and the
-// user's highlight color like the rest of the UI.
+// Two masked layers (tools/gen_icons.py), so it takes the theme ink and highlight color.
 export function logoMark(cls = '') {
   return h('span', { class: `logo ${cls}`.trim(), 'aria-hidden': 'true' },
     h('span', { class: 'logo-ink' }), h('span', { class: 'logo-sig' }));
@@ -60,14 +59,8 @@ export function fmtDuration(sec: number) {
 
 export const shortId = (id: string) => id.slice(0, 8);
 
-// A "window": a ruled box with its title set into the top border, ┤ like this ├.
-// The box-drawing ticks are decoration, hidden from screen readers.
-/**
- * Takes a dialog out of the page once it closes, however it was closed (a button, Escape, a form),
- * then runs `then` once. Watches the `open` attribute rather than waiting for the "close" event:
- * Chrome 156 does not fire it for `dialog.close()`, which left closed dialogs in the page and
- * skipped what was meant to run then (aborting an unfinished upload, refreshing after a merge).
- */
+/** Watches the `open` attribute rather than the "close" event: Chrome 156 does not fire it for
+  *  `dialog.close()`. Runs `then` once. */
 export function whenClosed(dialog: HTMLDialogElement, then: () => unknown = () => {}) {
   let done = false;
   const finish = () => {
@@ -87,6 +80,7 @@ export function whenClosed(dialog: HTMLDialogElement, then: () => unknown = () =
   dialog.addEventListener('close', finish);
 }
 
+// The box-drawing ticks around the title are decoration, hidden from screen readers.
 export function windowBox(title: Kid, body: Kid, cls = '') {
   return h('section', { class: `win ${cls}`.trim() },
     h('div', { class: 'titlebar' },
@@ -97,13 +91,12 @@ export function windowBox(title: Kid, body: Kid, cls = '') {
     h('div', { class: 'win-body' }, body));
 }
 
-// A strip of ordered dither, for edges and empty space. `density` is one of 6 12 25 50 75 88.
-/** A row of links that switch between the sections of one page; the current one is marked. */
 export function tabStrip(label: string, tabs: { href: string; label: string; current: boolean }[]) {
   return h('nav', { class: 'tabs', 'aria-label': label },
     tabs.map((t) => h('a', { href: t.href, class: 'tab', 'aria-current': t.current ? 'page' : null }, t.label)));
 }
 
+// A strip of ordered dither, for edges and empty space. `density` is one of 6 12 25 50 75 88.
 export function ditherBand(density = 25, cls = '') {
   return h('div', { class: `dz d${density} dither-band ${cls}`.trim(), 'aria-hidden': 'true' });
 }

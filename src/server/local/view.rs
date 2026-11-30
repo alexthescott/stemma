@@ -1,5 +1,3 @@
-//! Reading the state of this computer's folders.
-
 use super::super::error::ApiError;
 use super::{
     blocking, find_link, look_is_reusable, with_interrupted, DirQuery, LocalState, PAGE_LOOK_REUSE,
@@ -12,9 +10,6 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-// ---- overview -------------------------------------------------------------------------------
-
-/// Looks at every folder again, off the async threads.
 pub(super) async fn refreshed(st: LocalState) -> Result<Json<Value>, ApiError> {
     let v = tokio::task::spawn_blocking(move || st.refresh())
         .await
@@ -71,8 +66,7 @@ pub(super) struct ProjectQuery {
     name: String,
 }
 
-/// The folders on this computer that follow the project `name`, each with where it stands against
-/// the node: for a project's own page, which shows the node's version and the local one together.
+/// For a project's own page, which shows the node's version and the local one together.
 pub(super) async fn get_project(
     Extension(st): Extension<LocalState>,
     Query(q): Query<ProjectQuery>,
@@ -100,8 +94,6 @@ pub(super) async fn get_project(
     Ok(Json(v))
 }
 
-// ---- one folder -----------------------------------------------------------------------------
-
 pub(super) async fn get_folder(
     Extension(st): Extension<LocalState>,
     Query(q): Query<DirQuery>,
@@ -109,7 +101,6 @@ pub(super) async fn get_folder(
     let v = blocking(move || {
         let link = find_link(st.cfg(), &q.dir)?;
         let mut v = flow::inspect(&link, st.cfg())?.to_json();
-        // The page needs to know where the folder's project lives, to compare with the node.
         v["server"] = json!(link.server);
         v["project"] = json!(link.project);
         v["line"] = json!(link.line);

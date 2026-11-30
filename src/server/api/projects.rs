@@ -1,5 +1,3 @@
-//! Project routes: listing, creating, archiving, covers, removing files and history.
-
 use super::super::error::{ApiError, ApiResult};
 use super::super::files::{self};
 use super::super::session::Session;
@@ -38,8 +36,7 @@ pub async fn list_projects(
     Ok(Json(json!({ "projects": out })))
 }
 
-/// Names of the projects this caller can see. Names of projects they can't are never revealed,
-/// even as a fork origin.
+/// Names of projects the caller can't see are never revealed, even as a fork origin.
 fn project_names(projects: &[(ProjectInfo, Access)]) -> HashMap<ProjectId, String> {
     projects
         .iter()
@@ -47,7 +44,6 @@ fn project_names(projects: &[(ProjectInfo, Access)]) -> HashMap<ProjectId, Strin
         .collect()
 }
 
-/// One row of the project list.
 fn list_entry(
     r: &Repo,
     p: &ProjectInfo,
@@ -90,9 +86,8 @@ pub struct DeleteParams {
     confirm: Option<String>,
 }
 
-/// Permanent delete: removes the project from this node's history and frees the files only it
-/// used. (The gentle kind is [`archive_project`].) Owner (or admin) only, and the caller must
-/// repeat the project's name. Works on archived projects too.
+/// Frees the files only this project used. Owner (or admin) only, and the name must be repeated.
+/// Works on archived projects; [`archive_project`] is the gentle kind.
 pub async fn delete_project(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,
@@ -167,17 +162,14 @@ pub async fn remove_paths(
 #[derive(Deserialize)]
 pub struct PurgeBody {
     paths: Vec<String>,
-    /// Look but don't touch: say what would happen.
     #[serde(default)]
     dry_run: bool,
     /// The project's name, required to actually purge.
     confirm: Option<String>,
 }
 
-/// Erases files or folders from every version of a project, permanently (see `repo::purge`).
-/// Owner (or admin) only. With `dry_run` it only reports; otherwise the caller must repeat the
-/// project's name. Other projects, mirrored lines and peers are never touched; the response says
-/// which of them still hold the files.
+/// Owner (or admin) only; `dry_run` only reports, otherwise the name must be repeated. Never
+/// touches other projects, mirrored lines or peers; the response says which still hold the files.
 pub async fn purge_history(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,
@@ -278,8 +270,7 @@ pub async fn archive_project(
     Ok(Json(json!({ "archived": name })))
 }
 
-/// Sets the project's cover: any photo, dithered to a 1-bit plate here. The photo itself is
-/// not kept. Editors and owners may change it.
+/// Any photo, dithered to a 1-bit plate; the photo itself is not kept. Editors and owners.
 pub async fn put_cover(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,
@@ -412,7 +403,6 @@ pub async fn project_detail(
     Ok(Json(detail))
 }
 
-/// One project's detail, as the project page and the sync page read it.
 fn detail_json(
     r: &Repo,
     sess: &Session,
@@ -466,9 +456,8 @@ fn detail_json(
     )
 }
 
-/// Everything the sync page shows, for every project the caller can see, in one call: each
-/// project's row and detail, and the newest snapshot of each of its local lines (`heads`, keyed by
-/// line). The page used to ask for these one project and one line at a time.
+/// Everything the sync page shows, for every visible project, in one call; `heads` is keyed by
+/// line.
 pub async fn sync_overview(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,
@@ -500,7 +489,7 @@ pub async fn sync_overview(
     Ok(Json(json!({ "projects": out })))
 }
 
-/// A snapshot as the history and sync pages read it. `sig` is its signature standing, if known.
+/// `sig` is its signature standing, if known.
 fn snapshot_json(i: &SnapshotInfo, sig: Option<&SigStatus>) -> Value {
     let signature = match sig {
         Some(SigStatus::ThisNode) => json!({ "state": "this_node" }),

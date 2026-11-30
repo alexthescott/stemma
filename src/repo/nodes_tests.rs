@@ -1,6 +1,3 @@
-//! Schema v26: pairing kind, the cloning switch, access that arrives from another node, and the
-//! record of what other nodes removed.
-
 use super::*;
 use crate::db::MIGRATIONS;
 use tempfile::TempDir;
@@ -103,7 +100,6 @@ fn a_person_is_their_home_node_and_account_id_never_a_name() {
     assert_eq!(r.user_for_identity(KEY_A, 7).unwrap(), Some(vouched));
     assert_eq!(r.user_for_identity(KEY_A, 8).unwrap(), None);
     assert_eq!(r.user_for_identity(KEY_B, 7).unwrap(), None);
-    // A vouched account's id here is not mistaken for a local one.
     assert_eq!(r.user_for_identity(&own.0, vouched).unwrap(), None);
 }
 
@@ -146,7 +142,6 @@ fn carried_access_never_touches_grants_made_here_the_creator_or_the_last_owner()
         Access::Viewer
     );
 
-    // Carried access is added, changed and removed.
     assert!(r.set_member_via(pid, guest, Access::Editor, KEY_A).unwrap());
     assert_eq!(
         r.members_via(pid, KEY_A).unwrap(),
@@ -198,7 +193,6 @@ fn carried_access_never_touches_grants_made_here_the_creator_or_the_last_owner()
         Access::Owner
     );
 
-    // The last owner stays too.
     r.conn
         .execute("UPDATE projects SET created_by = NULL WHERE id = ?1", [pid])
         .unwrap();
@@ -247,7 +241,6 @@ fn access_waiting_for_a_person_arrives_the_first_time_they_sign_in() {
         [(KEY_A.to_owned(), 9)],
         "only theirs was used"
     );
-    // Signing in again changes nothing.
     r.linked_user(KEY_A, 7, "guest", "macmini").unwrap();
     assert_eq!(r.members_via(pid, KEY_B).unwrap().len(), 1);
 }

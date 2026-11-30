@@ -1,17 +1,6 @@
-// Lane layout for the version graph. Pure functions, no DOM, so they are tested with Node.
-//
-// Input: versions newest first, children always before their parents (the server guarantees it):
-//   [{ id, parents: [id, ...] }, ...]
-// Output: { rows, edges, lanes }
-//   rows[i]  = { id, col }                      where the dot of version i sits
-//   edges[]  = { from: row, to: row | null, fromCol, lane, toCol }
-//              from a child's dot, out along `lane`, to the parent's dot (to = null: the parent is
-//              not in the list, so the line simply runs off the bottom)
-//   lanes    = number of columns used
-//
-// A lane is a column waiting for one particular version. Each version takes the lane that was
-// waiting for it (the leftmost, if several were), and hands that lane to its first parent; further
-// parents (merges) get their own lanes, or join one already waiting for them.
+// Pure, tested with Node. Input: versions newest first, children before parents (server-guaranteed).
+// A lane is a column waiting for one version: each version takes the leftmost lane waiting for it and
+// hands it to its first parent; merge parents get their own lanes. An edge's `to` null: parent not listed.
 export function layoutGraph(versions) {
     const index = new Map(versions.map((v, i) => [v.id, i]));
     const waiting = []; // waiting[col] = id the lane is heading for, or null when free
@@ -28,7 +17,6 @@ export function layoutGraph(versions) {
     };
     const laneOf = (id) => waiting.indexOf(id);
     versions.forEach((v, row) => {
-        // Lanes already heading here; the leftmost becomes this version's column.
         const arriving = [];
         waiting.forEach((id, c) => { if (id === v.id)
             arriving.push(c); });
@@ -40,7 +28,6 @@ export function layoutGraph(versions) {
         v.parents.forEach((pid, k) => {
             let lane = laneOf(pid);
             if (lane === -1) {
-                // First parent continues in this column; others open a new one.
                 lane = k === 0 && waiting[col] === null ? col : freeLane();
                 waiting[lane] = pid;
             }
@@ -72,12 +59,8 @@ export function edgePath(e, { colW, rowH, pad = colW / 2 }) {
     d += xl === x1 ? ` L${x1} ${y1}` : ` ${bend(xl, Math.max(yJoin, yBend), x1, y1)}`;
     return d;
 }
-/**
- * Only the versions in `keep`, with each parent replaced by its nearest kept ancestors, so the
- * graph of a folder or file still joins up where the versions in between are left out (like
- * `git log -- <path>`). A parent missing from `versions` is passed through: history goes on
- * beyond what was loaded. Order is kept: newest first, children before parents.
- */
+/** Only versions in `keep`, each parent replaced by its nearest kept ancestors (like `git log -- <path>`).
+  *  A parent missing from `versions` passes through: history goes on beyond what was loaded. */
 export function simplifyHistory(versions, keep) {
     const known = new Set(versions.map((v) => v.id));
     const nearest = new Map(); // id -> the kept versions it stands for

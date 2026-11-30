@@ -1,5 +1,3 @@
-// What the person can do to a waveform: click to seek, drag to pan, scroll or pinch to zoom, and
-// the keys. It changes the view's window and asks the player to do the rest.
 const DRAG_PX = 4; // movement before a press counts as a pan instead of a click
 export function attachWaveInput(canvas, view, hooks) {
     const on = (ev, fn, opts) => canvas.addEventListener(ev, fn, { signal: hooks.signal, ...opts });
@@ -41,7 +39,7 @@ export function attachWaveInput(canvas, view, hooks) {
         if (!press.moved && Math.abs(dx) < DRAG_PX)
             return;
         if (view.len >= 1)
-            return; // nothing to pan
+            return;
         press.moved = true;
         view.dragging = true;
         view.start = press.start - (dx / width()) * view.len;

@@ -1,5 +1,3 @@
-//! Bringing a project into a folder, or resuming that.
-
 use super::super::error::ApiError;
 use super::linking::main_line;
 use super::reconciling::{parse_choices, DirBody};
@@ -15,7 +13,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// Carries on with a transfer that was cut off. `GET /api/local/job` reports how far it has got.
+/// Carries on with a cut-off transfer; `GET /api/local/job` reports how far it has got.
 pub(super) async fn post_resume(
     Extension(st): Extension<LocalState>,
     Json(b): Json<DirBody>,
@@ -47,9 +45,8 @@ pub(super) struct AdoptBody {
     choices: BTreeMap<String, String>,
 }
 
-/// Brings the node's line into a linked folder that has never been synced, in the background.
-/// The choices settle the files that differ. Refused once the folder has been synced, since it
-/// then follows the ordinary pull and push. `GET /api/local/job` reports how far it has got.
+/// Refused once the folder has been synced. Runs in the background; `GET /api/local/job` reports
+/// progress.
 pub(super) async fn post_adopt(
     Extension(st): Extension<LocalState>,
     Json(b): Json<AdoptBody>,

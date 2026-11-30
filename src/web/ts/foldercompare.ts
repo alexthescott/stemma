@@ -1,4 +1,3 @@
-// Compares a folder that is not followed yet with the node's line, and lets the person choose what to keep.
 import { h, clear } from './dom.js';
 import { get } from './api.js';
 import { enc } from './util.js';
@@ -7,14 +6,13 @@ import type { Choices } from './folderkit.js';
 
 type ComparePanel = ReturnType<typeof comparePanel>;
 
-// Compares a folder that is not followed yet with the node's line, and lets the person choose what
-// to keep where the two differ. Read-only until "bring in" is pressed.
 const COMPARE_LABEL: Record<string, string> = { same: 'same', node_only: 'node only', downloaded: 'downloaded', local_only: 'this folder only', differs: 'differs' };
 
+// Read-only until "bring in" is pressed.
 export function comparePanel(server: string, project: string, dirInput: { value: string }, line: string | null = null) {
   const box = h('div', { class: 'ls-compare' });
   const choices = new Map<string, string>();
-  const statusCells = new Map<string, { el: HTMLElement; status: string }>(); // path -> { el, status } of each row's compared cell
+  const statusCells = new Map<string, { el: HTMLElement; status: string }>();
   let differing: string[] = [];
   let noVersions = false; // the project has nothing saved yet: every file here is the folder's own
   const run = async () => {

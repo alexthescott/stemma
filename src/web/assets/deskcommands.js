@@ -1,6 +1,5 @@
-// The things a person can do to files on the desktop: open, create, delete, copy and paste,
-// duplicate, move, rename in place, edit text, see info, download. Each one stages a change (nothing
-// reaches the store until "save version"), so they all go through `d.stage`.
+// Each command stages a change (nothing reaches the store until "save version"), so they all go
+// through `d.stage`.
 import { h } from './dom.js';
 import { getText, urls } from './api.js';
 import { clipboard } from './deskstate.js';
@@ -12,7 +11,6 @@ import { pickFolder } from './movepicker.js';
 import { openInfo as showInfo } from './fileinfo.js';
 export function makeCommands(d) {
     const { ctx, project, line, canEdit, pending, surface, flash, stage, commit, refuse, select, paintSelection, itemOf, targets } = d;
-    // ---- commands ----
     function open(it) {
         if (!it)
             return;
@@ -60,7 +58,7 @@ export function makeCommands(d) {
         paintSelection();
         flash(`${plural(paths.length, 'item')} ${mode === 'cut' ? 'cut' : 'copied'}. Open a folder and paste.`);
     }
-    /** Stages `plan` (from deskplan.js) and selects what it made; says why when it can't. */
+    /** Selects what `plan` made; says why when it can't. */
     function stagePlan(plan, { emptyText, after }) {
         if (plan.error)
             return flash(plan.error, true);
@@ -109,7 +107,6 @@ export function makeCommands(d) {
             return;
         pickFolder(d.staged, paths, (dir) => moveTo(paths, dir));
     }
-    // ---- rename, in place ----
     function startRename(path) {
         if (!canEdit)
             return refuse();
@@ -178,7 +175,6 @@ export function makeCommands(d) {
         input.addEventListener('pointerdown', (e) => e.stopPropagation());
         input.addEventListener('dblclick', (e) => e.stopPropagation());
     }
-    // ---- text editing ----
     const canEditText = (entry) => canEdit && entry && entry.kind === 'text';
     function editText(path) {
         const f = d.staged.files.get(path);
@@ -197,7 +193,6 @@ export function makeCommands(d) {
                 flash('edit kept. it’s saved with the other changes.'); },
         });
     }
-    // ---- info ----
     const openInfo = (paths) => showInfo({ staged: d.staged, ref: ctx.ref, meta: ctx.meta, itemOf }, paths);
     function download(path) {
         const f = d.staged.files.get(path);

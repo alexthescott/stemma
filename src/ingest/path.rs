@@ -1,5 +1,4 @@
-//! Path normalization and cross-platform validity checks (docs/spec.md §8).
-//! Pure functions, so they are testable on any filesystem.
+//! Cross-platform path rules: docs/spec.md §8.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -8,13 +7,9 @@ use unicode_normalization::UnicodeNormalization;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Problem {
-    /// Names must be valid UTF-8; we reject rather than guess an encoding.
     NonUtf8 { display: String },
-    /// Not usable on Windows. Never silently renamed.
     WindowsInvalid { path: String, reason: String },
-    /// Paths that differ only by case; they cannot coexist on macOS/Windows.
     CaseCollision { paths: Vec<String> },
-    /// Different byte sequences that normalize to the same NFC path.
     NormalizationCollision { path: String },
 }
 
@@ -45,9 +40,7 @@ pub fn nfc(s: &str) -> String {
     s.nfc().collect()
 }
 
-/// Normalizes a client-supplied relative path (`a/b/c.wav`) to the stored form:
-/// NFC, `/`-separated, no empty/`.`/`..` components, no control characters.
-/// Windows-validity and collisions are checked separately.
+/// Windows validity and collisions are checked separately ([`validate_paths`]).
 pub fn normalize_relative(raw: &str) -> Result<String, String> {
     if raw.is_empty() || raw.len() > 4096 {
         return Err("path is empty or too long".into());
@@ -68,7 +61,7 @@ pub fn normalize_relative(raw: &str) -> Result<String, String> {
     Ok(parts.join("/"))
 }
 
-/// One path component to NFC UTF-8, or the lossy display form on failure.
+/// `Err` holds the lossy display form.
 pub fn component_to_nfc(c: &OsStr) -> Result<String, String> {
     match c.to_str() {
         Some(s) => Ok(nfc(s)),
@@ -81,7 +74,6 @@ const RESERVED: &[&str] = &[
     "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
 ];
 
-/// Why a single path component is invalid on Windows, if it is.
 pub fn windows_problem(component: &str) -> Option<String> {
     if let Some(c) = component
         .chars()
@@ -100,8 +92,7 @@ pub fn windows_problem(component: &str) -> Option<String> {
     None
 }
 
-/// Checks a full set of normalized file paths for Windows-invalid components and
-/// case collisions. Directory prefixes take part in collision detection.
+/// Directory prefixes take part in case-collision detection.
 pub fn validate_paths(paths: &[String]) -> Vec<Problem> {
     let mut problems = Vec::new();
 
@@ -141,14 +132,9 @@ pub fn validate_paths(paths: &[String]) -> Vec<Problem> {
     problems
 }
 
-/// Joins a stored path (`Samples/kick.wav`) onto `root`, refusing anything that could land
-/// outside it or mean something else on another OS: an empty path, empty, `.` or `..`
-/// components, a leading `/`, and any component [`windows_problem`] refuses (`\\`, a separator
-/// on Windows; `:`, a drive prefix; NUL; device names like `NUL` or `con.txt`; a trailing dot or
-/// space, which Windows strips, so `a.` would become `a`). Every way into the store already
-/// rejects these; this guards the read side, where a manifest comes back from disk, a server or
-/// a peer. It applies on every OS so a store behaves the same wherever it is checked out. The
-/// error names the path.
+/// Refuses anything that could land outside `root` or mean something else on another OS (`..`,
+/// a leading `/`, `\\`, `:`, device names, a trailing dot or space Windows strips). Guards the
+/// read side (manifests from disk, a server or a peer), on every OS alike.
 pub fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, String> {
     let unsafe_path = || format!("{rel:?}");
     if rel.is_empty() {

@@ -1,5 +1,3 @@
-//! The first admin account and managing users.
-
 use super::args::UserCommand;
 use super::CliResult;
 use crate::repo::{DataDir, Repo};
@@ -7,7 +5,7 @@ use crate::server::auth::hash_password;
 use std::error::Error;
 use std::path::Path;
 
-/// Password from stdin or an echo-free prompt (asked twice), checked against the policy.
+/// Asked twice when prompted; checked against the password policy.
 fn read_new_password(from_stdin: bool, who: &str) -> Result<String, Box<dyn Error>> {
     let password = if from_stdin {
         crate::platform::read_stdin_line()?
@@ -22,7 +20,7 @@ fn read_new_password(from_stdin: bool, who: &str) -> Result<String, Box<dyn Erro
     Ok(password)
 }
 
-/// Prints the invite link at `base_url`, or else at the address that reaches the most people.
+/// Without `base_url`, uses the address that reaches the most people.
 fn print_invite(dd: &DataDir, name: &str, token: &str, base_url: Option<&str>) {
     use crate::net::reach::{self, Reach};
     let chosen = if let Some(u) = base_url {
@@ -50,8 +48,7 @@ fn print_invite(dd: &DataDir, name: &str, token: &str, base_url: Option<&str>) {
     }
 }
 
-/// Asks every paired node to end the sessions it holds for account `id` (see `peer::signout`).
-/// A node that cannot be reached is named; its session still ends within a day.
+/// An unreachable node is named; its session still ends within a day.
 fn sign_out_elsewhere(dd: &DataDir, repo: &Repo, id: Option<i64>) {
     let (Some(id), Ok(peers)) = (id, repo.list_peers()) else {
         return;
@@ -128,8 +125,7 @@ pub(super) fn user_command(dd: &DataDir, repo: &mut Repo, command: UserCommand) 
     Ok(())
 }
 
-/// Environment variable naming a file whose first line is the admin password (for containers
-/// and provisioning scripts, where there is no terminal and a secret file beats a command line).
+/// Names a file whose first line is the admin password (containers, provisioning scripts).
 pub const ADMIN_PASSWORD_FILE_ENV: &str = "STEMMA_ADMIN_PASSWORD_FILE";
 
 /// First line of `path`, without the line ending, checked against the password policy.
@@ -172,7 +168,6 @@ pub(super) fn init(
     Ok(())
 }
 
-/// Writes the store's absolute location to the user config file.
 fn remember_location(root: &Path) -> CliResult {
     let config = super::user_config_path().ok_or("no config folder: HOME is not set")?;
     let absolute = crate::platform::canonicalize(root)?;

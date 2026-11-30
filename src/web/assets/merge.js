@@ -1,9 +1,5 @@
-// Merge flow: bring another line's work into this one, in three calm steps.
-//   1. preview: what comes in on its own, and how many files need a decision
-//   2. decide: each file changed on both sides, shown side by side
-//   3. done: the result, an undo, and an offer to tidy up the line that was merged
-// Nothing changes until the person presses merge, and merge makes one new version.
-// This file holds the dialog's state; mergeviews.ts draws each step.
+// Nothing changes until the person presses merge, which makes one new version. This file holds
+// the dialog's state; mergeviews.ts draws each step.
 import { h, clear, whenClosed } from './dom.js';
 import { get, post, mergeUrls } from './api.js';
 import { errorText } from './util.js';

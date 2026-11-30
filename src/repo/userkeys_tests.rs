@@ -70,7 +70,6 @@ fn password_change_keeps_the_same_key() {
     assert_eq!(r.rekey_user("sam", Some("old-pw"), "new-pw").unwrap(), pk);
     assert_eq!(r.unlock_user_key("sam", "new-pw").unwrap().public_hex(), pk);
     assert!(r.unlock_user_key("sam", "old-pw").is_err());
-    // A wrong old password can't re-seal anything.
     assert!(r.rekey_user("sam", Some("nope"), "x").is_err());
 }
 
@@ -104,7 +103,6 @@ fn only_live_keys_of_this_node_can_sign() {
     let sigs = r.signatures_of(&snap).unwrap();
     assert!(sigs.iter().any(|(signer, _)| *signer == sam.public_hex()));
 
-    // A key this node never made (a stranger's) is refused, and so is a revoked one.
     let stranger = crate::identity::userkey::UserKey::generate();
     assert!(r.sign_as_user(&snap, &stranger).is_err());
     r.rekey_user("sam", None, "pw2").unwrap();
@@ -142,10 +140,8 @@ fn remote_delete_is_for_uploader_or_owner_only() {
         !r.may_delete_remotely(&other, &node, &snap).unwrap(),
         "stranger"
     );
-    // The same key arriving through a node that did not attest it is refused.
     let elsewhere = NodeKey::generate().public_hex();
     assert!(!r.may_delete_remotely(&sam, &elsewhere, &snap).unwrap());
-    // Once retired, the uploader loses the right too.
     r.rekey_user("sam", None, "pw2").unwrap();
     assert!(!r.may_delete_remotely(&sam, &node, &snap).unwrap());
 }
@@ -170,7 +166,6 @@ fn a_friends_user_key_is_accepted_only_with_their_attestation() {
         .unwrap();
     let via = friend.public_hex();
     assert!(r.may_delete_remotely(&carla_pub, &via, &snap).unwrap());
-    // Through a node that didn't attest her, nothing is allowed.
     assert!(!r
         .may_delete_remotely(&carla_pub, &r.node_pubkey(), &snap)
         .unwrap());

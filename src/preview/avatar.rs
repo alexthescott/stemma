@@ -5,12 +5,10 @@ use image::imageops::FilterType;
 use image::DynamicImage;
 use std::io::Cursor;
 
-/// Side of the stored avatar in pixels. Shown at most ~64 px on screen, so 256 keeps it crisp
-/// on high-density displays and small (a few tens of KB).
+/// Pixels. Shown at most ~64 px, so 256 stays crisp on high-density displays.
 pub const SIDE: u32 = 256;
 
-/// Decodes `bytes` upright, centre-crops to a square, scales to [`SIDE`] and
-/// encodes PNG.
+/// Centre-cropped to a square.
 pub fn avatar_png(bytes: &[u8]) -> Result<Vec<u8>, Failure> {
     let img = super::photo::decode_upright(bytes)?;
     let (w, h) = (img.width(), img.height());

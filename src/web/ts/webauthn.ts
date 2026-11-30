@@ -1,7 +1,5 @@
-// Passkey (WebAuthn) ceremonies on the browser side. The server speaks the standard WebAuthn
-// JSON, where binary fields are base64url strings; `navigator.credentials` speaks ArrayBuffers.
-// These helpers convert between the two. (Native PublicKeyCredential.parse*/toJSON exist but are
-// too new to rely on, so we do it by hand.)
+// The server speaks WebAuthn JSON (binary fields as base64url); navigator.credentials speaks
+// ArrayBuffers. Native PublicKeyCredential.parse*/toJSON are too new to rely on.
 import { post, setCsrf } from './api.js';
 import type { PasskeyStart, SignedIn } from './model.js';
 
@@ -36,7 +34,6 @@ function bufToB64url(buf: ArrayBuffer) {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-// Server options object (the inner `publicKey`) -> navigator.credentials.create input.
 function toCreateOptions(pk: ServerCreationOptions): PublicKeyCredentialCreationOptions {
   return {
     ...pk,
@@ -46,7 +43,6 @@ function toCreateOptions(pk: ServerCreationOptions): PublicKeyCredentialCreation
   };
 }
 
-// Server options object (the inner `publicKey`) -> navigator.credentials.get input.
 function toRequestOptions(pk: ServerRequestOptions): PublicKeyCredentialRequestOptions {
   return {
     ...pk,
@@ -82,7 +78,7 @@ function assertionToJSON(cred: AssertionCredential) {
   };
 }
 
-/** Thrown when the OS prompt is dismissed or no passkey is offered; callers treat it as "cancelled". */
+/** The OS prompt was dismissed or no passkey was offered. */
 export class PasskeyCancelled extends Error {}
 
 function guardCeremony(err: any): never {

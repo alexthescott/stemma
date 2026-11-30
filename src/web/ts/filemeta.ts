@@ -1,5 +1,5 @@
-// Labels, notes and favorites on files. They belong to the file's content within this project, so
-// they follow the same file across versions and lines. Everything user-written goes in as text.
+// Labels, notes and favorites belong to the file's content within the project, so they follow it
+// across versions and lines. Everything user-written goes in as text.
 import { h, fmtDate } from './dom.js';
 import { get, post, del } from './api.js';
 import type { FileMetaData, FileNote } from './model.js';
@@ -10,7 +10,7 @@ export type FileMeta = NonNullable<Awaited<ReturnType<typeof loadFileMeta>>>;
 
 const base = (project: string) => `/api/projects/${encodeURIComponent(project)}/filemeta`;
 
-/** Loads the project's file metadata. `null` if it can't be read: the page works without it. */
+/** `null` if it can't be read: the page works without it. */
 export async function loadFileMeta(project: string) {
   let data: FileMetaData;
   try { data = await get<FileMetaData>(base(project)); } catch { return null; }
@@ -58,7 +58,6 @@ function swatch(color: string) {
   return h('span', { class: `swatch label-${color}`, 'aria-hidden': 'true' });
 }
 
-/** The small marks after a file's name in a list: label color, favorite star, note count. */
 export function fileMarks(meta: FileMeta | null, hash: string) {
   const el = h('span', { class: 'file-marks' });
   if (!meta) return el;
@@ -76,7 +75,6 @@ export function fileMarks(meta: FileMeta | null, hash: string) {
   return el;
 }
 
-/** Favorite, label and notes for the file being viewed. */
 export function fileMetaPanel(meta: FileMeta | null, hash: string) {
   const panel = h('section', { class: 'file-meta', 'aria-label': 'Label and notes' });
   if (!meta) return panel;

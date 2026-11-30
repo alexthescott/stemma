@@ -1,5 +1,3 @@
-//! Which handler answers which address.
-
 use super::signin::{login, logout, me, status};
 use super::state::AppState;
 use super::{
@@ -48,9 +46,8 @@ fn local_routes(state: &AppState) -> Router<AppState> {
         .route_layer(middleware::from_fn(session::require_host_admin))
 }
 
-/// Changes to this computer rather than to someone's projects: its storage and previews, the
-/// nodes it trusts and the accounts on it. Reading them works as before; changing them needs an
-/// admin at this computer who confirmed with a passkey (`session::require_machine_admin`).
+/// Changing these needs an admin at this computer who confirmed with a passkey
+/// (`session::require_machine_admin`).
 fn machine_routes(state: &AppState) -> Router<AppState> {
     Router::new()
         .route(
@@ -123,7 +120,6 @@ async fn instance(State(state): State<AppState>, parts: axum::http::request::Par
         .into_response()
 }
 
-/// Answers anyone: health, sign-in in its forms, and accepting an invite.
 fn public_routes() -> Router<AppState> {
     Router::new()
         .route("/healthz", get(healthz))
@@ -174,7 +170,6 @@ fn upload_routes() -> Router<AppState> {
         )
 }
 
-/// The signed-in person: their account, preferences, picture, passkeys, tokens and sign-ins.
 fn me_routes() -> Router<AppState> {
     Router::new()
         .route("/api/me", get(me))
@@ -213,7 +208,6 @@ fn me_routes() -> Router<AppState> {
         .route("/api/me/name", post(accounts::change_name))
 }
 
-/// Projects and what is in them, people and their access, and the node's own status.
 fn project_routes() -> Router<AppState> {
     Router::new()
         .route("/api/status", get(status))

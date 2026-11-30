@@ -1,4 +1,3 @@
-// A transfer in progress: its progress bar, the job watcher, the "syncing now" band, and a transfer that was cut off.
 import { h, clear, windowBox, fmtBytes, fmtDuration } from './dom.js';
 import { get, post } from './api.js';
 import { poll } from './util.js';
@@ -31,8 +30,7 @@ export function interruptedWindow(dir: string, i: Interrupted, err: HTMLElement,
     h('div', { class: 'ls-row' }, resumeButton(dir, err, redo, 'button primary'))]);
 }
 
-// Transfer speed from the byte counter: bytes per second over the last few seconds, so the number
-// settles instead of jumping with each poll. Each call takes the counter as it is now.
+// Bytes per second over the last few seconds, so the number settles instead of jumping each poll.
 function speedMeter() {
   const samples: { t: number; b: number }[] = [];
   return (bytesDone: number) => {
@@ -45,9 +43,7 @@ function speedMeter() {
   };
 }
 
-// A transfer, the way a download manager shows it: a bar, bytes and files moved, the speed, the
-// time left, and the file in hand. Before the totals are known (connecting, comparing) it says so
-// instead of showing an empty bar.
+// Before the totals are known (connecting, comparing) it says so instead of showing an empty bar.
 function transferView(p: TransferProgress, bps: number) {
   if (!p.files_total) return h('span', { class: 'muted' }, 'preparing…');
   const bar = p.bytes_total
@@ -64,9 +60,7 @@ function transferView(p: TransferProgress, bps: number) {
     p.current && p.files_done < p.files_total ? h('div', { class: 'muted ls-name' }, p.current) : null);
 }
 
-// Polls a background job, drawing its progress into `note`, until it finishes. `onTick` is given
-// each progress reading, so the page can update what the transfer has reached. Rejects with the
-// job's own error if it failed.
+// `onTick` gets each progress reading. Rejects with the job's own error if it failed.
 export async function watchJob(id: string, note: HTMLElement, onTick: (progress: TransferProgress) => void = () => {}) {
   const speed = speedMeter();
   const finished = await poll(async () => {
@@ -82,7 +76,6 @@ export async function watchJob(id: string, note: HTMLElement, onTick: (progress:
   return finished!;
 }
 
-/** Where a transfer this page did not start comes from, said plainly. */
 function whereFrom(process: string | undefined) {
   if (!process) return 'in the background, or in another window';
   if (/\b(sync|link|reconcile)\b/.test(process)) return 'from the command line';
@@ -100,9 +93,8 @@ export function elsewhereText(b: ActivityBusy) {
   return `${what} ${whereFrom(b.by?.process)}${since}`;
 }
 
-// One folder's transfer while this page waits on a request that runs it (applying a plan, putting
-// a stash back): the request answers only at the end, so the progress comes from the activity
-// feed, which the sync writes as it goes. Polls until `stop()` or the box leaves the page.
+// The request that runs the transfer answers only at the end, so progress comes from the activity
+// feed. Polls until `stop()` or the box leaves the page.
 export function folderProgress(dir: string) {
   const box = h('div', { class: 'ls-applying-progress' }, h('span', { class: 'muted' }, 'preparing…'));
   let stopped = false;
@@ -123,10 +115,8 @@ export function folderProgress(dir: string) {
   return { box, stop: () => { stopped = true; } };
 }
 
-// "Syncing now": every transfer this server is running, with its progress, and every folder a sync
-// is moving files for in another process (the background watch, the CLI). It polls, so a second
-// window on the same server sees what the first one started. `onProgress(project, progress)` is
-// told each reading, so a page can update the rows it shows for that project.
+// Polls, so a second window on the same server sees what the first started; also lists folders
+// another process (the background watch, the CLI) is syncing.
 export function activityBand(onActivity: (activity: LocalActivity) => void = () => {}, onProgress: (project: string, progress: TransferProgress) => void = () => {}) {
   const box = h('div', { class: 'ls-activity', role: 'status' });
   const meters = new Map<string, (bytesDone: number) => number>(); // job id -> speed meter, kept while the job runs

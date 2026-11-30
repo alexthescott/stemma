@@ -30,9 +30,8 @@ fn sample_snapshot() -> Snapshot {
     }
 }
 
-// ---- Golden tests: these hashes are a file-format commitment. ----
-// If one fails, the canonical encoding changed. Do not just update the
-// constant; bump FORMAT_VERSION and document the change in docs/encoding.md.
+// Golden hashes are a file-format commitment. If one fails, don't update the constant:
+// bump FORMAT_VERSION and document the change in docs/encoding.md.
 
 #[test]
 fn golden_empty_manifest() {
@@ -63,8 +62,6 @@ fn golden_unicode_path() {
     assert!(json.contains("caf\u{e9}/\u{1f3b5}.wav"));
     assert_eq!(m.id().to_hex(), GOLDEN_UNICODE_MANIFEST);
 }
-
-// ---- Determinism ----
 
 #[test]
 fn entry_input_order_does_not_matter() {
@@ -105,8 +102,6 @@ fn parent_order_is_significant() {
     b.parents.reverse();
     assert_ne!(a.id(), b.id());
 }
-
-// ---- Round trips and strictness ----
 
 #[test]
 fn manifest_round_trip() {
@@ -176,8 +171,6 @@ const GOLDEN_SNAPSHOT: &str = "dce02b3a136429455b370db7df6afc05149cb94cefca20551
 const GOLDEN_UNICODE_MANIFEST: &str =
     "c41d1bec4b64aac8408325beb0399eb32c292accfe17851f103745e6af326963";
 
-// ---- Empty directories (`dirs`) ----
-
 fn dir_manifest() -> Manifest {
     Manifest::with_dirs(
         vec![entry("a/x.txt", 1, false, b"x")],
@@ -244,7 +237,6 @@ fn a_directory_cannot_share_a_path_with_a_file_or_sit_inside_one() {
     let f = || vec![entry("a", 1, false, b"x")];
     assert!(Manifest::with_dirs(f(), vec!["a".into()]).is_err());
     assert!(Manifest::with_dirs(f(), vec!["a/b".into()]).is_err());
-    // Two files where one is a directory of the other are the same problem.
     assert!(Manifest::new(vec![
         entry("a", 1, false, b"x"),
         entry("a/b", 1, false, b"y")

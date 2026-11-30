@@ -1,5 +1,3 @@
-//! What a version holds: its file tree, downloads, zips and previews.
-
 use super::super::error::{ApiError, ApiResult};
 use super::super::files::{self, FileMeta};
 use super::super::session::Session;
@@ -60,9 +58,7 @@ pub async fn tree(
     let (snap, manifest) = state
         .resolve_manifest(sess.who(), project, q.reference())
         .await?;
-    // A version never changes, so its listing is identified by the version alone. Access was
-    // checked by `resolve_manifest`, so answering "unchanged" here reveals nothing new. A big
-    // tree is megabytes of JSON; a reload or a return to the page now costs a header.
+    // A version never changes and `resolve_manifest` checked access, so a 304 here reveals nothing.
     let etag = format!("tree-{}", hex(&snap));
     if files::client_has(&headers, &format!("\"{etag}\"")) {
         let mut res = files::not_modified(&etag);
@@ -108,7 +104,7 @@ pub struct FileQuery {
     download: Option<String>,
 }
 
-/// The file at `path` in the version `reference` names (the default line's head when none does).
+/// Defaults to the default line's head.
 async fn requested_entry(
     state: &AppState,
     sess: &Session,
@@ -168,7 +164,6 @@ pub async fn file(
     Ok(files::respond(&state, &headers, source, entry.size, &meta))
 }
 
-/// Forwards `Write` calls into an async channel so a blocking producer can feed a response body.
 struct ChannelWriter {
     tx: mpsc::Sender<io::Result<Bytes>>,
     buf: Vec<u8>,
@@ -202,8 +197,7 @@ pub struct ZipQuery {
     path: Option<String>,
 }
 
-/// The folder a zip is limited to, checked against the version's own listing. The text only
-/// ever selects manifest entries; it is never joined onto a filesystem path.
+/// Checked against the version's own listing; the text is never joined onto a filesystem path.
 fn zip_folder(manifest: &Manifest, requested: &str) -> ApiResult<String> {
     let folder = requested.trim_matches('/');
     if folder.is_empty()
@@ -298,8 +292,7 @@ pub async fn zip(
     Ok(res)
 }
 
-/// Writes the version (or just `folder` of it) as a zip. A folder's files sit under the folder's
-/// own name, so unzipping gives one tidy folder.
+/// A folder's files sit under the folder's own name, so unzipping gives one folder.
 fn write_zip(
     state: &AppState,
     manifest: &Arc<Manifest>,
@@ -309,8 +302,7 @@ fn write_zip(
     use zip::write::SimpleFileOptions;
     use zip::{CompressionMethod, ZipWriter};
     let mut zw = ZipWriter::new_stream(out);
-    // The part of a path to drop so `folder/x/y` becomes `folder/x/y` under its own name:
-    // `parent/` comes off, the folder's name stays.
+    // Drop `parent/` from `parent/folder/x/y`, so the folder keeps its own name in the zip.
     let strip = folder.map(|f| f.rfind('/').map_or(0, |i| i + 1));
     let wanted = |path: &str| match folder {
         None => true,
@@ -322,8 +314,8 @@ fn write_zip(
             .map_err(io::Error::other)?;
     }
     for e in manifest.entries().iter().filter(|e| wanted(&e.path)) {
-        // Belt and braces: ingest, upload and pull all validate paths, but an archive entry name
-        // is what a user's unzipper trusts, so never write one that could escape its folder.
+        // Whatever ingest validated, never write an entry name that could escape its folder: the
+        // user's unzipper trusts it.
         if e.path.contains('\\')
             || e.path.contains(':')
             || e.path.split('/').any(|c| c == ".." || c.is_empty())
@@ -354,12 +346,10 @@ pub struct PreviewQuery {
     reference: Option<String>,
     path: String,
     kind: String,
-    /// User-initiated retry of a failed preview.
     retry: Option<String>,
 }
 
-/// A preview's state (being made, failed, unsupported, switched off): a report, not a refusal,
-/// so the request log leaves it out. The worker logs a real failure once, when it happens.
+/// A report, not a refusal, so the request log leaves it out; the worker logs a real failure once.
 fn status_reply(code: axum::http::StatusCode, status: &str) -> Response {
     use axum::response::IntoResponse;
     let mut res = (code, Json(json!({ "status": status }))).into_response();
@@ -386,14 +376,12 @@ pub async fn preview(
         return Ok(status_reply(StatusCode::NOT_FOUND, "unsupported"));
     }
 
-    // A retry changes state (it clears a failure and queues work), so it must not be triggerable
-    // from another site by a link or an image: browsers label such requests, and those are served
-    // as an ordinary lookup instead.
+    // A retry changes state, so a cross-site request (a link, an image) is served as a plain
+    // lookup.
     let retry = q.retry.is_some() && !is_cross_site(&headers);
     let content = entry.file_hash;
-    // Same trick as `file`: the validator is `<content hash>-<kind>`, so a client
-    // that already holds this preview needs no DB lookup to be told it is current.
-    // (A forced retry must still reach the lookup below.)
+    // The validator is `<content hash>-<kind>`, so no DB lookup is needed; a forced retry must
+    // still reach the lookup.
     let preview_etag = format!("{}-{kind}", hex(&content));
     if !retry && files::client_has(&headers, &format!("\"{preview_etag}\"")) {
         return Ok(files::not_modified(&preview_etag));
@@ -435,7 +423,6 @@ pub async fn preview(
     Ok(status_reply(StatusCode::ACCEPTED, "pending"))
 }
 
-/// Whether the browser says the request came from another site (`Sec-Fetch-Site`).
 fn is_cross_site(headers: &HeaderMap) -> bool {
     headers
         .get("sec-fetch-site")
@@ -443,8 +430,7 @@ fn is_cross_site(headers: &HeaderMap) -> bool {
         .is_some_and(|v| v.eq_ignore_ascii_case("cross-site"))
 }
 
-/// The finished preview at `rel` in the cache, or `None` when the cache file is gone (it is
-/// disposable, and is then made again).
+/// `None` when the cache file is gone (it is disposable and gets made again).
 async fn serve_cached(
     state: &AppState,
     headers: &HeaderMap,

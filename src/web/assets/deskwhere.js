@@ -1,7 +1,5 @@
-// Kept on this computer, or only on the node: the mark beside each file and folder of a project
-// that a folder on this computer follows (shown only on this computer's own server). A saved file
-// is marked by its content; a folder by what is under it. Pending new or edited files have no
-// mark, nor do files the folder holds whose content isn't known yet.
+// Only on this computer's own server. A saved file is marked by its content, a folder by what is
+// under it; pending files, and ones whose content isn't known yet, get no mark.
 import { h } from './dom.js';
 const WHERE = {
     here: ['●', 'on this computer'],
@@ -10,7 +8,7 @@ const WHERE = {
 };
 /** The content a saved, unedited file has on the node; `null` for pending new or edited files. */
 const savedHash = (f) => (f.content == null && !f.edited && f.origin ? f.file_hash ?? null : null);
-/** Where each item directly inside `dir` is, in one pass over every file under it. */
+/** One pass over every file under `dir`. */
 export function whereAll(files, dir, kept) {
     const out = new Map();
     if (!kept)

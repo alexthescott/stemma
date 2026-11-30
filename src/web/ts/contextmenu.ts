@@ -1,11 +1,7 @@
-// A right-click menu, the 2004 kind: a little ruled box at the pointer with a few lines in it.
-//
-// items: [{ label, onclick, hint?, danger?, disabled?, checked? }, { sep: true }, { heading: 'text' }]
-// Arrow keys move, Enter runs, Escape (or a click anywhere else, a scroll, a resize) closes.
-// Only one menu is open at a time.
+// Arrow keys move, Enter runs, Escape (or a click elsewhere, a scroll, a resize) closes. One menu
+// is open at a time.
 import { h } from './dom.js';
 
-/** A line of a menu: an action, or a separator (`sep`), or a heading. */
 export interface MenuEntry {
   label?: string;
   onclick?: () => unknown;
@@ -64,7 +60,6 @@ export function openMenu({ x, y, items, label = 'Actions', restore = document.ac
   }
 
   document.body.append(el);
-  // Keep it on screen: flip left/up when it would run off the edge.
   const { innerWidth: vw, innerHeight: vh } = window;
   const r = el.getBoundingClientRect();
   el.style.left = `${Math.max(4, Math.min(x, vw - r.width - 4))}px`;

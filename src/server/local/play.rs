@@ -1,8 +1,5 @@
-//! Playing a node's audio from this computer's synced copy (`client::localcopy`).
-//!
-//! The page asks `play/check` first, waits a few seconds at most, and falls back to the node's own
-//! file when the copy is not here. `play` then streams the copy with byte ranges, so seeking
-//! works. Only audio is served, and only a file whose content hash is the one asked for.
+//! Playing audio from this computer's synced copy (docs/sync-model.md, "Playing from the synced
+//! folder"). Only audio, and only a file whose content hash is the one asked for.
 
 use super::super::error::ApiError;
 use super::super::files::{parse_range, produce_file, RangeSpec};
@@ -22,9 +19,7 @@ use tokio_stream::wrappers::ReceiverStream;
 #[derive(Deserialize)]
 pub(super) struct PlayQuery {
     project: String,
-    /// Where the file is in the project.
     path: String,
-    /// Its content hash and size, as the node lists them.
     hash: String,
     size: u64,
     /// The version the page shows, to say whether the folder last synced to it.

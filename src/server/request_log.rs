@@ -1,9 +1,5 @@
-//! One log line per request worth knowing about: anything refused or failed, and anything slow.
-//! Successful requests are not logged (set `STEMMA_LOG=debug` to see them all).
-//!
-//! A line names the route *pattern* (`/api/projects/{project}/zip`), never the address asked
-//! for, so tokens in a query (`?t=`) or invite links never reach the log. Bodies, cookies and
-//! headers are never logged.
+//! Logs only refused, failed or slow requests. A line names the route pattern, never the address
+//! (tokens in `?t=`, invite links), and never bodies, cookies or headers.
 
 use crate::logging::Level;
 use axum::extract::{MatchedPath, Request};
@@ -20,10 +16,8 @@ pub const SLOW: Duration = Duration::from_secs(2);
 #[derive(Clone, Debug)]
 pub struct LoggedError(pub String);
 
-/// Marks an answer that reports how things are rather than refusing anything: a person with no
-/// picture, a file with no cover art, a preview that could not be made. The page asks for these
-/// on every visit, so they are logged like a success (only when slow, or with `STEMMA_LOG=debug`).
-/// A preview's actual failure is logged once, by the worker, when it happens.
+/// Reports how things are rather than refusing (no picture, no cover art); the page asks on every
+/// visit, so it is logged like a success.
 #[derive(Clone, Copy, Debug)]
 pub struct Expected;
 
@@ -60,7 +54,6 @@ pub async fn log_requests(req: Request, next: Next) -> Response {
     res
 }
 
-/// How loudly a finished request is logged (`Debug` for the routine ones).
 pub fn level_for(status: StatusCode, is_api: bool, expected: bool, took: Duration) -> Level {
     if status == StatusCode::SERVICE_UNAVAILABLE {
         return Level::Warn;
@@ -98,7 +91,6 @@ mod tests {
         assert_eq!(l(400, true, QUICK), Level::Warn);
         assert_eq!(l(429, true, QUICK), Level::Warn);
         assert_eq!(l(404, true, QUICK), Level::Warn);
-        // Quiet unless STEMMA_LOG=debug.
         assert_eq!(l(200, true, QUICK), Level::Debug);
         assert_eq!(l(401, true, QUICK), Level::Debug);
         assert_eq!(l(404, false, QUICK), Level::Debug);

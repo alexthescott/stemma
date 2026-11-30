@@ -1,7 +1,5 @@
-//! Per-project access. Everyone, admins included, needs a membership row; a
-//! project is private to its members. Admins manage accounts, not other people's
-//! projects. "No access" is reported as not-found so the existence of a project
-//! is not revealed to people who can't see it.
+//! Per-project access: only a membership row grants it, admins included. No access is reported as
+//! not-found so a project's existence is not revealed.
 
 use super::{ProjectId, ProjectInfo, Repo, RepoError, Role};
 use crate::model::Hash;
@@ -52,17 +50,13 @@ pub struct Member {
     pub user: String,
     pub access: Access,
     pub pending: bool,
-    /// Created (or forked) the project: always an owner, so the UI offers no controls for them.
+    /// Always an owner, so the UI offers no controls for them.
     pub creator: bool,
 }
 
-/// The caller, as far as access checks are concerned.
 #[derive(Clone, Copy, Debug)]
 pub struct Who {
     pub user_id: i64,
-    /// Their account role. Today only a membership row grants project access (being an account
-    /// admin grants none), so [`Repo::access`] does not read it; it travels with the caller so a
-    /// policy that does need it changes no signature.
     #[expect(
         dead_code,
         reason = "kept for a future access policy; the first one to read it removes this"
@@ -71,8 +65,7 @@ pub struct Who {
 }
 
 impl Repo {
-    /// What this person may do to the project. Only a membership row counts: being an
-    /// account admin grants no access to anyone's projects.
+    /// Only a membership row counts: being an account admin grants no access to anyone's projects.
     pub fn access(&self, project: ProjectId, who: Who) -> Result<Access> {
         let stored: Option<String> = self
             .conn
@@ -85,7 +78,6 @@ impl Repo {
         Ok(stored.map_or(Access::None, |s| Access::parse_stored(&s)))
     }
 
-    /// Looks the project up and checks the caller may do `need` to it.
     /// No access at all is `NotFound`; some access but not enough is `Forbidden`.
     pub fn require(&self, project: &str, who: Who, need: Access) -> Result<ProjectId> {
         let id = self.require_incl_archived(project, who, need)?;
@@ -121,12 +113,10 @@ impl Repo {
         Ok(id)
     }
 
-    /// Whether `snapshot` is in this project's own history: reachable from the head of
-    /// any of its lines. Snapshot ids resolve globally, so without this check a bare id
-    /// from a project you can't see would be readable through a project you can.
+    /// Whether `snapshot` is reachable from any of this project's line heads. Ids resolve globally,
+    /// so without this a project you can't see would be readable through one you can.
     pub fn snapshot_in_project(&self, project: ProjectId, snapshot: &Hash) -> Result<bool> {
-        // Two cheap checks first; most requests are for a head or for a version this project made.
-        // Only a version inherited through a fork needs the walk back through history.
+        // Cheap checks first; only a version inherited through a fork needs the history walk.
         let hex = snapshot.to_hex();
         let direct: Option<i64> = self
             .conn
@@ -166,7 +156,6 @@ impl Repo {
         Ok(snap)
     }
 
-    /// The projects this person can see, with their access level.
     pub fn projects_for(&self, who: Who) -> Result<Vec<(ProjectInfo, Access)>> {
         let mut out = Vec::new();
         for p in self.projects()? {
@@ -178,9 +167,8 @@ impl Repo {
         Ok(out)
     }
 
-    /// Who should own a project made from the command line: the named user, or, when none is
-    /// named, the only admin. With several admins it must be named, so a project never ends up
-    /// owned by someone by accident (or by nobody, which would hide it from everyone).
+    /// The named user, or else the only admin. With several admins one must be named, so a project
+    /// is never owned by accident (or by nobody, which would hide it).
     pub fn cli_owner(&self, named: Option<&str>) -> Result<i64> {
         if let Some(name) = named {
             return Ok(self
@@ -202,7 +190,6 @@ impl Repo {
         }
     }
 
-    /// Makes every admin an owner (used for projects that arrive from a paired node).
     pub fn grant_admins_owner(&mut self, project: ProjectId) -> Result<()> {
         self.conn.execute(
             "INSERT OR IGNORE INTO project_members (project_id, user_id, role)
@@ -212,7 +199,6 @@ impl Repo {
         Ok(())
     }
 
-    /// Names of the project's owners.
     pub fn owners(&self, project: ProjectId) -> Result<Vec<String>> {
         let mut stmt = self.conn.prepare(
             "SELECT u.name FROM project_members m JOIN users u ON u.id = m.user_id
@@ -302,9 +288,8 @@ impl Repo {
         Ok(())
     }
 
-    /// Who a person is across nodes: `(home node key, account id on the home node)`. For an
-    /// account made here that is this node's own key and its id; for one another node vouches for
-    /// it is that node's key and the id there. Names are never used to match people.
+    /// `(home node key, account id there)`: this node's own for a local account, the vouching
+    /// node's for a visitor. Names are never used to match people.
     pub fn identity_of(&self, user_id: i64) -> Result<(String, i64)> {
         let home: Option<(Option<String>, Option<i64>)> = self
             .conn
@@ -321,7 +306,6 @@ impl Repo {
         }
     }
 
-    /// The account here for a cross-node identity, if there is one.
     pub fn user_for_identity(&self, home_node: &str, home_user: i64) -> Result<Option<i64>> {
         if home_node == self.node.public_hex() {
             return Ok(self
@@ -343,10 +327,8 @@ impl Repo {
             .optional()?)
     }
 
-    /// What this node tells a paired node about who may use a project: `(home node, account id
-    /// there, name, access)` for each member (see [`Repo::identity_of`]). For the same person's
-    /// node that is everyone; for another person's, only the project's owners, because member
-    /// lists are private.
+    /// `(home node, account id there, name, access)` per member: all of them for the same person's
+    /// node, only the owners for anyone else's (member lists are private).
     pub fn members_for_peer(
         &self,
         project: ProjectId,
@@ -372,9 +354,8 @@ impl Repo {
         Ok(out)
     }
 
-    /// Gives `user_id` access that came from `via_peer` (its public key). A grant made here is
-    /// never changed by this: it returns `false` and leaves the row alone. The project's creator
-    /// is never lowered. A grant from another peer is taken over.
+    /// Access from `via_peer` (its public key). Never changes a grant made here (returns `false`)
+    /// and never lowers the creator; a grant from another peer is taken over.
     pub fn set_member_via(
         &mut self,
         project: ProjectId,
@@ -412,7 +393,6 @@ impl Repo {
         Ok(true)
     }
 
-    /// `(user id, access)` of the grants that came from `via_peer`.
     pub fn members_via(&self, project: ProjectId, via_peer: &str) -> Result<Vec<(i64, Access)>> {
         let mut st = self.conn.prepare(
             "SELECT user_id, role FROM project_members WHERE project_id = ?1 AND via_peer = ?2
@@ -507,8 +487,7 @@ impl Repo {
         Ok(())
     }
 
-    /// Turns the claims waiting for this person into memberships and forgets them. Called when
-    /// their account here is made or found at sign-in.
+    /// Turns this person's waiting claims into memberships and forgets them.
     pub fn apply_claims_for(&mut self, user_id: i64) -> Result<usize> {
         let (node, user) = self.identity_of(user_id)?;
         let claims: Vec<(ProjectId, String, String)> = {

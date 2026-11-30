@@ -169,8 +169,6 @@ async fn nothing_but_the_public_routes_answers_someone_not_signed_in() {
     }
 }
 
-/// Every project address, asked by someone who may not see the project (`sam`, a member with no
-/// access to `secret`), must not succeed, and must not show what is in it.
 #[tokio::test]
 async fn no_project_route_answers_someone_without_access() {
     let w: World = world().await;
@@ -193,13 +191,10 @@ async fn no_project_route_answers_someone_without_access() {
             );
         }
     }
-    // And it is all still there for someone who may see it.
     let tree = get(&w.e.app, "/api/projects/secret/tree?ref=main", &w.admin.0).await;
     assert!(tree.json().to_string().contains("plans.txt"));
 }
 
-/// Changing this computer's settings is for admins: a member is refused every change, whatever
-/// the body says.
 #[tokio::test]
 async fn a_member_cannot_change_this_computer() {
     let w: World = world().await;

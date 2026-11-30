@@ -1,17 +1,6 @@
-//! The node this computer is signed in to, reached through this computer's own web UI.
-//!
-//! Client mode serves the whole app from this binary, but the app's data (projects, files, people,
-//! settings) lives on a node. This module forwards every `/api/*` request, except the local
-//! `/api/local/*` ones, to the first reachable node, with that node's device token added as a
-//! bearer header. The browser never sees the token, and node session cookies are dropped.
-//!
-//! Which node is tried first is a preference the person sets (`node-order.toml` in the config
-//! directory); the rest follow in sign-in order.
-//!
-//! Listings and small previews are kept on disk (see [`crate::client::webcache`] for which). While
-//! a node answers it is still asked every time, so what it refuses stays refused; what it says is
-//! unchanged comes from disk. When no node answers, what was kept is served marked
-//! `x-stemma-offline`, and everything else answers 503 with `"offline": true` so the page can say so.
+//! Forwards `/api/*` (not `/api/local/*`) to the first reachable node with its device token; the
+//! browser never sees the token. Node session cookies are dropped. Design:
+//! docs/decisions/2026-11-30-server-node-proxy.md
 
 use super::files::client_has;
 use crate::client::creds::{self, Entry};
@@ -48,9 +37,7 @@ struct OrderFile {
     order: Vec<String>,
 }
 
-/// The preferred order of nodes, as the person set it. Servers not listed follow, in sign-in order.
-/// Addresses no longer signed in to (signed out, or folded into another address of the same node)
-/// are left out, so an old address never comes back as a choice.
+/// Servers not listed follow in sign-in order; addresses no longer signed in to are left out.
 pub fn load_order(cfg: &Path) -> Vec<String> {
     let signed_in = creds::load(cfg).unwrap_or_default();
     std::fs::read_to_string(cfg.join(ORDER_FILE))
@@ -71,7 +58,6 @@ pub fn save_order(cfg: &Path, order: &[String]) -> std::io::Result<()> {
     creds::write_private(cfg, ORDER_FILE, &text).map_err(std::io::Error::other)
 }
 
-/// Signed-in nodes in the order to try them: the person's preference first, then the rest.
 pub fn candidates(cfg: &Path) -> Vec<(String, Entry)> {
     let signed_in = creds::load(cfg).unwrap_or_default();
     let order = load_order(cfg);
@@ -97,9 +83,8 @@ fn agent(timeout: Option<Duration>) -> ureq::Agent {
         .into()
 }
 
-/// Agents are built once and reused. A ureq agent keeps its open connections (TLS included) in its
-/// own pool, so a new agent per request paid a full handshake to the node every time; over a
-/// tailnet that was about half a second per call.
+/// Built once: a new agent per request paid a full TLS handshake every call
+/// (docs/decisions/2026-11-30-server-node-proxy.md).
 static PROBE_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
 static STREAM_AGENT: OnceLock<ureq::Agent> = OnceLock::new();
 
@@ -124,9 +109,8 @@ fn answers_elsewhere(server: &str, e: &Entry) -> bool {
     crate::client::nodes::reachable(server, e).is_ok_and(|u| u.base != server)
 }
 
-/// Which node to use right now. The answer is remembered for [`PROBE_TTL`]; once it is older, the
-/// answer already known is still used and a fresh round runs on a background thread, so no request
-/// waits on a probe after the first.
+/// Which node to use. Remembered for [`PROBE_TTL`]; after that the known answer is used while a
+/// fresh round runs in the background.
 pub struct Nodes {
     cfg: PathBuf,
     cache: Option<Arc<Store>>,
@@ -134,15 +118,13 @@ pub struct Nodes {
     refreshing: Arc<AtomicBool>,
 }
 
-/// The last round of asking the signed-in nodes, answered or not.
 struct Probe {
     at: Instant,
-    /// Who was asked. Signing in to another node makes the answer out of date.
+    /// Signing in to another node makes the answer out of date.
     asked: Vec<String>,
     found: Option<String>,
 }
 
-/// Asks each node in order and keeps the first that answers.
 fn probe(all: &[(String, Entry)]) -> Probe {
     Probe {
         at: Instant::now(),
@@ -173,12 +155,11 @@ impl Nodes {
         }
     }
 
-    /// Forgets the last answer, after the preference changes.
+    /// After the preference changes.
     pub fn forget(&self) {
         *self.last.lock_or_recover() = None;
     }
 
-    /// Starts a background probe unless one is already running.
     fn refresh(&self) {
         if self.refreshing.swap(true, Ordering::AcqRel) {
             return;
@@ -193,7 +174,6 @@ impl Nodes {
         });
     }
 
-    /// The first node that answers, in preference order, or `None` when none does.
     pub fn pick(&self) -> Option<(String, Entry)> {
         let all = candidates(&self.cfg);
         let asked: Vec<String> = all.iter().map(|(s, _)| s.clone()).collect();
@@ -218,7 +198,6 @@ impl Nodes {
         all.into_iter().find(|(s, _)| *s == server)
     }
 
-    /// The node list for the page: each signed-in node, its place in the order, and whether it answers.
     pub fn list(&self) -> Value {
         crate::client::nodes::tidy(&self.cfg);
         let all = candidates(&self.cfg);
@@ -325,7 +304,6 @@ const PASS_ON: &[&str] = &[
     "upload-offset",
 ];
 
-/// The request body, pulled from an async channel by the blocking HTTP client.
 struct ChanReader {
     rx: mpsc::Receiver<std::io::Result<Bytes>>,
     cur: Bytes,
@@ -348,13 +326,11 @@ impl Read for ChanReader {
     }
 }
 
-/// What the node answered: its status and the headers to pass on.
 struct Head {
     status: StatusCode,
     headers: HeaderMap,
 }
 
-/// One request to a node, as the browser made it.
 struct Upstream {
     /// The signed-in address: what kept answers are filed under.
     server: String,
@@ -367,7 +343,6 @@ struct Upstream {
     headers: HeaderMap,
 }
 
-/// Where the node's answer goes: its head first, then its body in chunks.
 struct Answer {
     head: tokio::sync::oneshot::Sender<Result<Head, String>>,
     chunks: mpsc::Sender<Result<Bytes, std::io::Error>>,
@@ -375,7 +350,6 @@ struct Answer {
     cache: Option<Plan>,
 }
 
-/// How one request uses the cache.
 struct Plan {
     store: Arc<Store>,
     user: String,
@@ -387,8 +361,7 @@ fn header_text(headers: &HeaderMap, name: HeaderName) -> Option<String> {
     headers.get(name)?.to_str().ok().map(str::to_owned)
 }
 
-/// Sends a body to the browser, keeping a copy if `copy` is set. The copy is published only when
-/// the whole body arrived and the browser stayed for all of it.
+/// The copy is published only when the whole body arrived and the browser stayed for all of it.
 fn pump(
     reader: &mut dyn Read,
     chunks: &mpsc::Sender<Result<Bytes, std::io::Error>>,
@@ -423,9 +396,8 @@ fn pump(
     }
 }
 
-/// Sends the browser's request to the node, with our token and whichever of the browser's headers
-/// are safe to pass on. With `own_validator` the question is about our copy, not the browser's: the
-/// browser's validator is left out, and `ours` (the kept copy's, if there is one) is sent instead.
+/// With `own_validator` the browser's validator is left out and our kept copy's (`ours`) is sent
+/// instead.
 fn send_to_node(
     up: &Upstream,
     url: &str,
@@ -464,7 +436,6 @@ fn send_to_node(
     }
 }
 
-/// The node's headers that go on to the browser.
 fn headers_for_browser(node: &ureq::http::HeaderMap) -> HeaderMap {
     let mut out = HeaderMap::new();
     for name in PASS_BACK {
@@ -480,7 +451,6 @@ fn headers_for_browser(node: &ureq::http::HeaderMap) -> HeaderMap {
     out
 }
 
-/// The headers of an answer that comes from our copy on disk.
 fn headers_of_kept(entry: &KeptEntry, size: u64) -> HeaderMap {
     let mut out = HeaderMap::new();
     let stored = [
@@ -497,8 +467,8 @@ fn headers_of_kept(entry: &KeptEntry, size: u64) -> HeaderMap {
     out
 }
 
-/// A writer to keep this answer, when this address is kept and the answer is worth keeping: a
-/// validated address is only useful with an ETag to ask about next time.
+/// Only when this address is kept and the answer is worth keeping: a validated address needs an
+/// ETag.
 fn copy_of_answer<'a>(
     plan: Option<&'a Plan>,
     server: &str,
@@ -521,7 +491,6 @@ fn copy_of_answer<'a>(
     p.store.writer(key, meta)
 }
 
-/// Makes the call to the node on a blocking thread and streams its answer back.
 fn call_node(up: Upstream, body_rx: mpsc::Receiver<std::io::Result<Bytes>>, answer: Answer) {
     let Answer {
         head: head_tx,
@@ -576,7 +545,6 @@ fn call_node(up: Upstream, body_rx: mpsc::Receiver<std::io::Result<Bytes>>, answ
     pump(&mut reader, &chunk_tx, copy, announced);
 }
 
-/// Whether (and how) an answer to `req` may be kept in the web cache.
 fn cache_class(nodes: &Nodes, req: &Request) -> Class {
     if nodes.cache.is_none() {
         return Class::Never;
@@ -589,7 +557,6 @@ fn cache_class(nodes: &Nodes, req: &Request) -> Class {
     )
 }
 
-/// Streams a request body to the blocking call that forwards it, stopping at the first error.
 fn relay_body(body: Body) -> mpsc::Receiver<std::io::Result<Bytes>> {
     let (body_tx, body_rx) = mpsc::channel::<std::io::Result<Bytes>>(8);
     let mut data = body.into_data_stream();
@@ -609,7 +576,6 @@ fn relay_body(body: Body) -> mpsc::Receiver<std::io::Result<Bytes>> {
     body_rx
 }
 
-/// Forwards one request to the first reachable node.
 async fn forward(State(nodes): State<Arc<Nodes>>, req: Request) -> Response {
     let path = req.uri().path().to_owned();
     if path == "/api/local" || path.starts_with("/api/local/") {
@@ -715,7 +681,6 @@ async fn put_order(State(nodes): State<Arc<Nodes>>, Json(b): Json<OrderBody>) ->
     StatusCode::NO_CONTENT.into_response()
 }
 
-/// The node list and the preference, under `/api/local/nodes`. These are local routes.
 pub fn local_routes<S>(nodes: Arc<Nodes>) -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
@@ -726,7 +691,6 @@ where
         .with_state(nodes)
 }
 
-/// Every other `/api` request goes to the node.
 pub fn proxy_routes<S>(nodes: Arc<Nodes>) -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
@@ -755,8 +719,6 @@ mod tests {
         assert_eq!(load_order(d.path()), order);
     }
 
-    /// An address left in the order after signing out of it (or after it was folded into another
-    /// address of the same node) is not offered again.
     #[test]
     fn an_address_no_longer_signed_in_drops_out_of_the_order() {
         let d = tempfile::tempdir().unwrap();
@@ -864,7 +826,6 @@ mod tests {
 
     const NODE: &str = "https://node.example";
 
-    /// A computer signed in to one node, with `urls` kept for it.
     fn signed_in(cfg: &Path, cache: &Path, urls: &[&str]) -> Nodes {
         let mut c = creds::Credentials::default();
         c.servers.insert(
@@ -912,7 +873,6 @@ mod tests {
     fn offline_anything_not_kept_answers_503_saying_no_node_answers() {
         let (cfg, cache) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let nodes = signed_in(cfg.path(), cache.path(), &["/api/projects"]);
-        // Never seen.
         assert_eq!(
             offline(&nodes, "/api/projects/other", Class::LastReceived).status(),
             StatusCode::SERVICE_UNAVAILABLE
@@ -1000,7 +960,6 @@ mod stale_probe_tests {
         }
         assert_eq!(nodes.pick().map(|(s, _)| s), Some(server));
 
-        // And a fresh round runs in the background.
         let deadline = Instant::now() + Duration::from_secs(5);
         while hits.load(SeqCst) < 2 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));

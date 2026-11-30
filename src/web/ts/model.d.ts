@@ -1,10 +1,7 @@
-// The shapes of the server's JSON. Declarations only: this file compiles to nothing.
-
 export type Access = 'owner' | 'editor' | 'viewer';
 export type Role = 'admin' | 'member';
 
-/** `GET /api/instance`: which kind of page this is (src/server/locality.rs). */
-/** A place a store could go, from `GET /api/local/setup/places`. */
+/** `GET /api/local/setup/places`. */
 export interface SetupPlace {
   name: string;
   path: string;
@@ -12,38 +9,36 @@ export interface SetupPlace {
   free_bytes: number;
   fs: string | null;
   internal: boolean;
-  /** Why this place cannot hold a store, when it cannot. */
   problem: string | null;
 }
 
-/** Whether a node's file is in this computer's synced folder (GET /api/local/play/check; src/server/local/play.rs). */
+/** `GET /api/local/play/check`. */
 export interface LocalPlayCheck { found: boolean; reason?: 'not-linked' | 'missing' | 'different'; synced_here?: boolean }
-/** The content hashes this computer's folders hold for a project (GET /api/local/present). */
+/** `GET /api/local/present`: the content hashes this computer's folders hold for the project. */
 export interface LocalPresent { linked: boolean; hashes: string[]; unsure: string[] }
+/** `GET /api/instance`. */
 export interface Instance { kind: 'host' | 'client' | 'remote'; store: boolean; local_folders: boolean; node?: string }
-/** Who can reach a node (GET/POST /api/reach; src/server/reach.rs). */
+/** `GET/POST /api/reach`. */
 export type ReachMode = 'local' | 'tailnet' | 'public';
 export interface ReachState {
   role: 'client' | 'host'; mode: ReachMode; chosen: boolean; port: number; public_url: string | null;
   tailscale: { installed: boolean; running: boolean; url: string | null; serving: boolean };
   public_urls: string[]; addresses: string[];
-  /** After a change: whether the new address leads back to this node (null: none to check). */
+  /** Whether the new address leads back to this node; null when there was none to check. */
   reaches?: boolean | null;
 }
-/** `GET /api/status`. */
 /** `POST /api/update-check`. */
 export interface UpdateCheck { current: string; latest: string; newer: boolean; page: string }
+/** `GET /api/status`. */
 export interface ServerStatus { version: string; ffmpeg: boolean; ffprobe: boolean }
 /** `admin_mode_secs`: how long this browser may still change the machine without another passkey check. */
 export interface SignedIn { user: string; role: Role; csrf?: string; id?: number | string | null; admin_mode_secs?: number }
-/** A paired node that may sign people in here (`GET /api/signin/homes`). */
+/** `GET /api/signin/homes`. */
 export interface SigninHome { name: string; node: string }
 
 /** A passkey ceremony the server has started: echo `state_id` back with the browser's answer. */
 export interface PasskeyStart { state_id: string; options: { publicKey: any } }
-/** A one-time code for linking another node. */
 export interface NodeInviteCode { code: string; expires_in_secs: number; fingerprint: string }
-/** The answer to starting a file in an upload session; a piece to send, or nothing to send. */
 export interface UploadPart { skipped?: boolean; part: number; offset: number }
 export interface UploadOffset { offset: number }
 export interface SavedEdit { line: string }
@@ -173,12 +168,11 @@ export interface MergeChange { path: string; kind: 'added' | 'modified' | 'delet
 export interface MergePreview { state: string; auto: MergeChange[]; conflicts: MergeConflict[]; base?: string | null; ours?: string | null; theirs?: string }
 export interface MergeResult { snapshot: string; fast_forward: boolean; previous?: string | null }
 
-/** Who can open an address: anyone, the tailnet, the wifi, or only this computer. */
 export type Reach = 'internet' | 'tailnet' | 'lan' | 'this-computer';
 export interface NodeAddress { url: string; reach: Reach }
-/** A new invite link. `addresses`: where the node can be opened, widest reach first. */
-/** `POST /api/me/name`: the account's name after the change. */
+/** `POST /api/me/name`. */
 export interface Renamed { ok: true; name: string }
+/** `addresses`: widest reach first. */
 export interface Invite { user: string; token: string; expires_at: number; addresses?: NodeAddress[] }
 export interface ProjectMember { user: string; access: Access; pending?: boolean; creator?: boolean }
 
@@ -210,8 +204,6 @@ export interface StorageReport { projects: ProjectStorage[]; store?: StoreStatus
 export interface AccountRow { name: string; role: Role; pending?: boolean; created_at: number; home?: string | null }
 export interface PasskeyRow { id: string; name: string; created_at: number; last_used?: number | null }
 export interface DeviceToken { id: string; name: string; current?: boolean; last_used?: number | null; expires_at: number }
-
-// ---- this computer's folders (/api/local/*) ----
 
 export type ChangeKind = 'added' | 'modified' | 'deleted';
 export interface ChangedFile { path: string; kind: ChangeKind }
@@ -314,10 +306,10 @@ export interface ApplyDone {
 }
 export interface LocalNode { server: string; user: string; rank: number; reachable: boolean; in_use?: boolean }
 
-/** `GET /api/projects/{project}/nodes`: the paired nodes that have to do with a project. */
 export interface HeldRemoval { id: number; kind: 'line_deleted' | 'history_rewritten' | 'unshared'; line: string | null; old_head: string | null; new_head: string | null; seen_at: number }
 export interface HeldNode {
   name: string; kind: 'same' | 'other'; cloning_allowed: boolean; may_read: boolean; may_push: boolean; has_copy: boolean;
   lines: { mirror: string; line: string; state: string }[]; activity: { kind: string; at: number }[]; removals: HeldRemoval[];
 }
+/** `GET /api/projects/{project}/nodes`: the paired nodes that have to do with a project. */
 export interface HeldNodes { you: string; nodes: HeldNode[] }

@@ -1,13 +1,6 @@
-//! First-run setup, served by the sync-only server (`client_mode`) on a computer with no store:
-//! pick where the music will live, name an admin, and this computer becomes a node.
-//!
-//! Creating the store is what `stemma init --remember` does, behind two routes. When it is done
-//! the server stops, and the command line starts the real server in the same process on the same
-//! address (`cli::serve_client_mode`), so the page only has to wait for it and sign in.
-//!
-//! The rules in CLAUDE.md hold here: a store is only created in a place the person chose, never
-//! on a drive that cannot be trusted with one (exFAT, FAT), and the computer's own disk needs an
-//! explicit second yes. The routes refuse when a data directory is already configured.
+//! First-run setup on a computer with no store (why:
+//! docs/decisions/2026-11-30-server-first-run-setup.md). Never creates a store on exFAT/FAT, or on
+//! the computer's own disk without a second yes; refuses if one is configured.
 
 use super::error::ApiError;
 use crate::platform::volumes::{self, Volume};
@@ -25,12 +18,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::Notify;
 
-/// What the first-run routes share with the server that mounts them.
 #[derive(Clone)]
 pub struct Setup(Arc<Shared>);
 
 struct Shared {
-    /// The user config file that learns where the new store is.
     user_config: PathBuf,
     done: Notify,
     created: AtomicBool,
@@ -63,7 +54,6 @@ pub fn routes(setup: Setup) -> Router {
         .with_state(setup)
 }
 
-/// What a person needs to choose a place by.
 fn place_json(v: &Volume) -> serde_json::Value {
     json!({
         "name": v.name,
@@ -94,7 +84,6 @@ struct HostRequest {
     internal_ok: bool,
 }
 
-/// What is known about the place a store would go.
 struct Place {
     fs: Option<String>,
     internal: bool,
@@ -109,15 +98,13 @@ fn probe(folder: &Path) -> Place {
 
 #[derive(Debug, PartialEq, Eq)]
 enum Refusal {
-    /// Something in the request has to change.
     Invalid(String),
-    /// This computer already has a store.
     AlreadySetUp(String),
     /// The chosen place is the computer's own disk and the person has not said yes to that.
     NeedsInternalOk(String),
 }
 
-/// Creates the store and records where it is. `probe` says what the chosen place is.
+/// `probe` says what the chosen place is.
 fn create_store(
     request: &HostRequest,
     user_config: &Path,

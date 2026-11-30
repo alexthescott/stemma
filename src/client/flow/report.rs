@@ -1,10 +1,5 @@
-//! The names and JSON the web UI and the command line show.
-
 use super::super::reconcile::{self, Change, Conflict, PlanItem};
 use serde_json::Value;
-
-// ---------------------------------------------------------------------------------------------
-// JSON views (the CLI's `--json` and the local web API share these)
 
 fn op_name(o: reconcile::Op) -> &'static str {
     match o {

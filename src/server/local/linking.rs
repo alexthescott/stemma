@@ -1,5 +1,3 @@
-//! Connecting to a node, following projects, and choosing folders.
-
 use super::super::error::ApiError;
 use super::reconciling::{parse_choices, DirBody};
 use super::{blocking, find_link, LocalState};
@@ -14,8 +12,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-
-// ---- setting up -----------------------------------------------------------------------------
 
 #[derive(Deserialize)]
 pub(super) struct ConnectBody {
@@ -151,9 +147,8 @@ pub(super) struct JobQuery {
     id: u64,
 }
 
-/// What is syncing right now. `jobs` are the transfers this server is running (with progress);
-/// `busy` are the linked folders a sync holds in any process (the tray, `watch`, the CLI). Live,
-/// never cached, so a page can poll it.
+/// `jobs`: transfers this server runs; `busy`: folders a sync holds in any process (tray, `watch`,
+/// CLI). Never cached.
 pub(super) async fn get_activity(
     Extension(st): Extension<LocalState>,
 ) -> Result<Json<Value>, ApiError> {
@@ -166,9 +161,8 @@ pub(super) async fn get_activity(
     Ok(Json(v))
 }
 
-/// The linked folders some process is syncing now, each with how far it has got (written by
-/// whichever process runs it, as the tray reads it) and who that is, so the page can say "first
-/// upload from the command line" instead of offering the opposite.
+/// Written by whichever process runs the sync, so the page can say who is syncing instead of
+/// offering the opposite.
 fn busy_json(cfg: &std::path::Path, now_ms: u64) -> crate::client::error::ClientResult<Vec<Value>> {
     use crate::client::{links::link_id, lock, progress};
     Ok(links::load(cfg)?
@@ -199,8 +193,6 @@ mod busy_tests {
     use super::*;
     use crate::client::{links, lock, progress};
 
-    /// The case behind "the page has no notion MP3_Library is being brought in": a first
-    /// `stemma sync` from the command line, seen from the page.
     #[test]
     fn a_first_upload_from_another_process_is_reported_with_its_progress() {
         let cfg = tempfile::tempdir().unwrap();
@@ -323,7 +315,6 @@ pub(super) struct RelinkBody {
     new_dir: String,
 }
 
-/// A followed folder was moved: point the link at where it is now.
 pub(super) async fn post_relink(
     Extension(st): Extension<LocalState>,
     Json(b): Json<RelinkBody>,
@@ -336,8 +327,6 @@ pub(super) async fn post_relink(
     .await?;
     Ok(Json(json!({ "dir": link.dir })))
 }
-
-// ---- choosing a folder ----------------------------------------------------------------------
 
 #[derive(Deserialize)]
 pub(super) struct BrowseQuery {

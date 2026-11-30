@@ -19,7 +19,6 @@ function release() {
     else
         active--;
 }
-/** Resolves to {state: 'ready'|'failed'|'none'|'timeout', res?}. */
 export async function fetchPreview(url, { tries = 60, delay = 1500, signal } = {}) {
     await acquire();
     try {
@@ -49,8 +48,8 @@ export async function fetchPreview(url, { tries = 60, delay = 1500, signal } = {
         release();
     }
 }
-/** Fills `img` with a thumbnail when ready; calls onState for placeholder updates. `final`: the
- * node's own lasting answer (ready, none, or a kept failure), not a missed connection or timeout. */
+/** `final`: the node's own lasting answer (ready, none, or a kept failure), not a missed
+  *  connection or timeout. */
 export async function loadThumbnail(img, url, onState) {
     onState?.('pending', false);
     const { state, res, status } = await fetchPreview(url);

@@ -1,4 +1,3 @@
-/** The states that need nothing from anyone. */
 const QUIET = new Set(['synced']);
 export function summarize(folders, checkedAt, now = Date.now() / 1000) {
     const total = folders.length;

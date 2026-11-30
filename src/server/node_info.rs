@@ -1,8 +1,5 @@
-//! Who this node is and where it can be reached.
-//!
-//! A node can be reached at several addresses (a tailnet name, a public name, a LAN address).
-//! Computers that sign in remember the node by its key, not by the address they typed, so that
-//! when one address stops answering they can try another one that leads to the same node.
+//! Computers remember a node by its key, not the address they typed, so they can try another
+//! address when one stops answering.
 
 use super::error::ApiResult;
 use super::session::Session;
@@ -12,8 +9,7 @@ use axum::extract::State;
 use axum::{Extension, Json};
 use serde_json::{json, Value};
 
-/// Every address this node answers on, widest reach first, read now (so it follows the address
-/// `stemma serve` is bound to at the moment).
+/// Widest reach first, read now so it follows the address `stemma serve` is bound to.
 pub(super) fn addresses(state: &AppState) -> Vec<reach::Address> {
     let bind = crate::repo::DataDir::serving_addr(&state.0.data_root).or_else(|| {
         let port = state.0.opts.passkey_localhost_port.unwrap_or(8080);
@@ -35,7 +31,6 @@ pub(super) fn advertised(state: &AppState) -> Vec<String> {
         .collect()
 }
 
-/// This node's key, name and the addresses other computers can use.
 pub(super) fn describe(state: &AppState) -> Value {
     json!({
         "node": state.node().public_hex(),
@@ -80,8 +75,6 @@ pub(super) fn announce_to_peers(state: &AppState) {
     });
 }
 
-/// `GET /api/node`: for a signed-in computer to learn (again) which node this is and where else
-/// it answers.
 pub(super) async fn get(
     State(state): State<AppState>,
     Extension(_s): Extension<Session>,

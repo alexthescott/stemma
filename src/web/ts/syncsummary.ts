@@ -1,16 +1,12 @@
-// What the project list says, in one line, about the folders on this computer that follow
-// projects: all matching, or how many want a look. Pure (no page, no network) so it can be tested.
 import type { FolderSummary } from './model.js';
 
 export interface SyncSummary {
-  /** Folders that follow a project here. */
   total: number;
   /** Folders whose state is not "in sync". */
   attention: number;
   text: string;
 }
 
-/** The states that need nothing from anyone. */
 const QUIET = new Set(['synced']);
 
 export function summarize(folders: FolderSummary[], checkedAt: number | null | undefined, now = Date.now() / 1000): SyncSummary {

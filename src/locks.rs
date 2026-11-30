@@ -1,6 +1,4 @@
-//! Locks that keep working after a holder panicked. A panic in one request handler or worker
-//! must not wedge every later caller, and none of the guarded state here is left half-written by
-//! a panic in a way that matters more than staying up.
+//! Locks that recover from poisoning: a panicked holder must not wedge every later caller.
 
 use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 

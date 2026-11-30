@@ -1,27 +1,23 @@
-//! The few places where Stemma has to know which operating system it runs on: where per-user
-//! config lives, how a real filesystem path is spelled and compared, and who the user is.
-//! Everything else stays portable and calls these.
-
 pub mod volumes;
 
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-/// Seconds since the Unix epoch; 0 if the system clock is set before it.
+/// 0 if the system clock is set before 1970.
 pub fn now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
 }
 
-/// Milliseconds since the Unix epoch; 0 if the system clock is set before it.
+/// 0 if the system clock is set before 1970.
 pub fn now_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, millis)
 }
 
-/// A duration in whole milliseconds, saturating (a u64 of them is 584 million years).
+/// Saturating.
 pub fn millis(d: std::time::Duration) -> u64 {
     u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
 }
@@ -36,9 +32,8 @@ pub fn sync_dir(dir: &Path) {
     let _ = dir;
 }
 
-/// Replaces `path` with `bytes` so a reader sees the old file or the new one, never half of either:
-/// the bytes go to `<path>.new` beside it, reach the disk, and are then renamed over it. Creates
-/// the parent folder if needed. For small files only (config, service definitions, status).
+/// Atomic replace (`<path>.new`, fsync, rename): a reader sees the old file or the new one, never
+/// half. Small files only (config, service definitions, status).
 pub fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write;
     let dir = path.parent().unwrap_or(Path::new("."));
@@ -56,7 +51,7 @@ pub fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     written
 }
 
-/// The person's home folder (`$HOME`, or `%USERPROFILE%` on Windows), or the filesystem root if neither is set.
+/// The filesystem root if neither `$HOME` nor `%USERPROFILE%` is set.
 pub fn home_dir() -> PathBuf {
     std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
@@ -64,8 +59,7 @@ pub fn home_dir() -> PathBuf {
         .map_or_else(|| PathBuf::from("/"), PathBuf::from)
 }
 
-/// Base folder for per-user config: `$XDG_CONFIG_HOME`, else `%APPDATA%` (Windows), else
-/// `~/.config`. Stemma's own folder is `<base>/stemma`.
+/// Stemma's own folder is `<base>/stemma`.
 pub fn config_base() -> Option<PathBuf> {
     let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
     var("XDG_CONFIG_HOME")
@@ -74,8 +68,6 @@ pub fn config_base() -> Option<PathBuf> {
         .or_else(|| var("HOME").map(|h| PathBuf::from(h).join(".config")))
 }
 
-/// Per-user folder for logs and other local, non-roaming state: `%LOCALAPPDATA%\stemma` on
-/// Windows, `~/Library/Logs` on macOS, `$XDG_STATE_HOME/stemma` or `~/.local/state/stemma` elsewhere.
 pub fn log_dir() -> Option<PathBuf> {
     let var = |k: &str| {
         std::env::var_os(k)
@@ -93,8 +85,7 @@ pub fn log_dir() -> Option<PathBuf> {
     }
 }
 
-/// Where `stemma install` puts the program: `%LOCALAPPDATA%\\Programs\\stemma` on Windows, else
-/// `~/.local/bin`. A folder of the person's own, so installing needs no administrator password.
+/// The person's own folder, so installing needs no administrator password.
 pub fn install_dir() -> Option<PathBuf> {
     let var = |k: &str| {
         std::env::var_os(k)
@@ -108,8 +99,7 @@ pub fn install_dir() -> Option<PathBuf> {
     }
 }
 
-/// Opens a web address in the person's browser. Only `http` and `https`: the system's opener
-/// also runs files and other kinds of address, and what reaches here may come from a file.
+/// Only `http(s)`: the system opener also runs files, and the address may come from a file.
 pub fn open_url(url: &str) -> io::Result<()> {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err(io::Error::new(
@@ -133,9 +123,7 @@ pub fn open_url(url: &str) -> io::Result<()> {
     cmd.spawn().map(drop)
 }
 
-/// Per-user folder for data that can always be fetched again: `%LOCALAPPDATA%\\stemma\\cache` on
-/// Windows, `~/Library/Caches/stemma` on macOS (not backed up), `$XDG_CACHE_HOME/stemma` or
-/// `~/.cache/stemma` elsewhere.
+/// Only for data that can always be fetched again: macOS does not back up `~/Library/Caches`.
 pub fn cache_dir() -> Option<PathBuf> {
     let var = |k: &str| {
         std::env::var_os(k)
@@ -153,22 +141,20 @@ pub fn cache_dir() -> Option<PathBuf> {
     }
 }
 
-/// The login name, for default authors and device names: `$USER`, else `%USERNAME%`.
 pub fn user_name() -> Option<String> {
     ["USER", "USERNAME"]
         .iter()
         .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
 }
 
-/// `fs::canonicalize`, but on Windows without the `\\?\` prefix whenever the plain form means the
-/// same thing. The verbatim form is correct but surprises people (and other programs) when shown,
-/// and it would never compare equal to the path someone types.
+/// Without Windows' `\\?\` prefix where the plain form means the same: a verbatim path never
+/// equals the one someone types.
 pub fn canonicalize(p: &Path) -> std::io::Result<PathBuf> {
     Ok(simplify(std::fs::canonicalize(p)?))
 }
 
-/// Drops a `\\?\` / `\\?\UNC\` prefix when the path is short enough and has no component the
-/// plain Win32 form would change (trailing dots or spaces). A no-op elsewhere.
+/// Keeps `\\?\` on a long path or one with a component the plain form would change (trailing dot
+/// or space).
 pub fn simplify(p: PathBuf) -> PathBuf {
     if !cfg!(windows) {
         return p;
@@ -195,23 +181,20 @@ pub fn simplify(p: PathBuf) -> PathBuf {
     PathBuf::from(plain)
 }
 
-/// Capacity of the drive that holds a path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DiskSpace {
     pub total: u64,
     pub free: u64,
 }
 
-/// Total and free bytes of the filesystem holding `path`, or `None` if the OS won't say (an
-/// unplugged drive, an unusual mount). Read-only.
+/// `None` if the OS won't say (an unplugged drive, an unusual mount).
 pub fn disk_space(path: &Path) -> Option<DiskSpace> {
     disk_space_impl(path)
 }
 
 #[cfg(unix)]
 fn disk_space_impl(path: &Path) -> Option<DiskSpace> {
-    // `df -Pk` is POSIX and identical on macOS and Linux; it avoids a libc dependency and the
-    // per-OS layout of `statvfs`.
+    // POSIX `df -Pk` is the same on macOS and Linux, unlike the per-OS layout of `statvfs`.
     let out = std::process::Command::new("df")
         .args(["-Pk"])
         .arg(path)
@@ -225,9 +208,7 @@ fn disk_space_impl(path: &Path) -> Option<DiskSpace> {
     parse_df(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// Reads the last line of `df -Pk` output. The filesystem and mount names can contain spaces,
-/// so the numbers are found by working back from the `NN%` column. Windows asks the OS directly,
-/// but the parser's tests still run there.
+/// Names can contain spaces, so the numbers are found by working back from the `NN%` column.
 #[cfg(any(unix, test))]
 pub fn parse_df(text: &str) -> Option<DiskSpace> {
     let line = text.lines().rfind(|l| !l.trim().is_empty())?;
@@ -266,14 +247,12 @@ fn disk_space_impl(_path: &Path) -> Option<DiskSpace> {
     None
 }
 
-/// Drops a leading byte-order mark. Windows PowerShell pipes text to programs as UTF-8 *with* a
-/// BOM, and Notepad can save one, so `'secret' | stemma init --password-stdin` would otherwise
-/// store an invisible U+FEFF as the first character of the password.
+/// Windows PowerShell pipes text as UTF-8 with a BOM (and Notepad saves one), which would
+/// otherwise become a piped password's first character.
 pub fn strip_bom(s: &str) -> &str {
     s.strip_prefix('\u{feff}').unwrap_or(s)
 }
 
-/// One line from stdin, without a byte-order mark or the line ending (`\n` or `\r\n`).
 pub fn read_stdin_line() -> std::io::Result<String> {
     use std::io::BufRead;
     let mut line = String::new();
@@ -281,14 +260,12 @@ pub fn read_stdin_line() -> std::io::Result<String> {
     Ok(strip_bom(line.trim_end_matches(['\r', '\n'])).to_owned())
 }
 
-/// Whether two real filesystem paths name the same place. Case-insensitive on Windows and macOS
-/// (their default filesystems are), exact elsewhere.
+/// Case-insensitive on Windows and macOS (as their default filesystems are), exact elsewhere.
 pub fn same_path(a: &Path, b: &Path) -> bool {
     key(a) == key(b)
 }
 
-/// True when `inner` is `outer` or inside it, comparing whole components with the platform's
-/// case rule.
+/// Compares whole components, with the platform's case rule.
 pub fn path_within(inner: &Path, outer: &Path) -> bool {
     let i = key(inner);
     let o = key(outer);
@@ -310,14 +287,11 @@ fn key(p: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Whether an I/O error means "another program has this file open" (Windows sharing or lock
-/// violation, or access denied, which is what a pending delete or an antivirus scan look like).
+/// Windows sharing or lock violation, or access denied (a pending delete or an antivirus scan).
 pub fn is_in_use(e: &std::io::Error) -> bool {
     cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33))
 }
 
-/// The text for an I/O error on a user's file: a Windows sharing or lock violation (another
-/// program has the file open and lets nobody else read it) becomes a plain sentence.
 pub fn io_text(e: &std::io::Error) -> String {
     if cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33)) {
         "it is open in another program that lets nobody else read it (a DAW or media player?). \
@@ -328,8 +302,6 @@ pub fn io_text(e: &std::io::Error) -> String {
     }
 }
 
-/// Runs `op` and, while it fails because the file is in use by another program, retries with a
-/// growing pause (about 5 seconds in total). Any other error, or the last one, is returned.
 pub fn retry_in_use<T>(mut op: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
     const PAUSES_MS: [u64; 6] = [100, 250, 500, 1000, 1500, 2000];
     let mut i = 0;
@@ -344,10 +316,7 @@ pub fn retry_in_use<T>(mut op: impl FnMut() -> std::io::Result<T>) -> std::io::R
     }
 }
 
-/// Windows: replaces the access list of `path` with one that lets only its owner (the user who
-/// created it) in, and stops it inheriting anything from its folder. For secret files (sign-in
-/// tokens, the node key) and their folder; the Windows counterpart of `chmod 600` / `700`.
-/// Unix needs no counterpart: callers set the mode when creating the file.
+/// Windows' `chmod 600`/`700` for secrets and their folder: an owner-only ACL, nothing inherited.
 #[cfg(not(unix))]
 pub fn restrict_to_owner(path: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
@@ -361,8 +330,7 @@ pub fn restrict_to_owner(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// The first 12 bytes of an id for display, without panicking on text from another machine that
-/// is shorter or has a multi-byte character at the cut.
+/// Never panics on short text or a multi-byte character at the cut.
 pub fn short12(s: &str) -> &str {
     let mut end = s.len().min(12);
     while !s.is_char_boundary(end) {
@@ -371,7 +339,6 @@ pub fn short12(s: &str) -> &str {
     &s[..end]
 }
 
-/// Unix: sets `path` to `mode` (0o700 for a folder of secrets, 0o600 for a file of them).
 /// A no-op on Windows, where `restrict_to_owner` is the counterpart.
 pub fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
     #[cfg(unix)]
@@ -386,7 +353,6 @@ pub fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
     }
 }
 
-/// Unix: true when group or others can read or enter `path`.
 pub fn is_shared(path: &Path) -> bool {
     #[cfg(unix)]
     {
@@ -428,9 +394,8 @@ pub mod win {
         };
         let sddl = wide(std::ffi::OsStr::new(sddl));
         let target = wide(path.as_os_str());
-        // SAFETY: every pointer passed is valid for the call; the descriptor allocated by
-        // ConvertString... is freed with LocalFree before returning, and the DACL pointer points
-        // into it, so it is used only before that.
+        // SAFETY: pointers are valid for each call; `dacl` points into `sd`, which is used before
+        // LocalFree frees it.
         unsafe {
             let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
             if ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -470,9 +435,7 @@ pub mod win {
     }
 }
 
-/// Resolves when the process is asked to stop: Ctrl+C everywhere, plus on Windows the console
-/// window being closed, the user logging off, or the machine shutting down (Windows gives a
-/// process a few seconds after those, enough for a graceful server shutdown).
+/// Ctrl+C, plus on Windows console close, log off and shutdown (which leave a few seconds).
 pub async fn shutdown_signal() {
     #[cfg(windows)]
     {
@@ -547,7 +510,6 @@ mod tests {
 
     #[test]
     fn user_config_is_under_the_app_folder() {
-        // Whatever the platform, the base must resolve on a normal developer machine.
         assert!(config_base().is_some());
     }
 

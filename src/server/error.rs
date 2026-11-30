@@ -1,5 +1,3 @@
-//! API error type: maps repo/store failures to HTTP statuses with JSON bodies.
-
 use crate::repo::RepoError;
 use crate::store::StoreError;
 use axum::http::StatusCode;
@@ -29,7 +27,6 @@ impl ApiError {
             fields: None,
         }
     }
-    /// The same answer, with `fields` (a JSON object) in its body beside `error`.
     pub fn with_fields(self, fields: serde_json::Value) -> Self {
         Self {
             fields: match fields {
@@ -39,7 +36,6 @@ impl ApiError {
             ..self
         }
     }
-    /// The same answer, marked as an ordinary one that the log need not hold.
     pub fn expected(self) -> Self {
         Self {
             expected: true,
@@ -77,8 +73,8 @@ impl ApiError {
     }
 }
 
-/// Runs blocking work (disk, hashing, SQLite) off the async threads. A task that panicked or was
-/// cancelled is an internal error; what `work` returns is passed through for the caller to judge.
+/// A task that panicked or was cancelled is an internal error; what `work` returns is passed
+/// through.
 pub async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, ApiError> {

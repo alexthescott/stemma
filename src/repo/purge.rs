@@ -1,19 +1,8 @@
-//! Purging: erasing chosen files or folders from a project's whole history.
-//!
-//! This is the one deliberately history-rewriting operation. Snapshots are immutable and
-//! content-addressed, so "removing a file from the past" means writing replacement snapshots
-//! whose manifests lack it, pointing the project's own lines at them, and then removing the old
-//! snapshots and every object nothing else still reaches.
-//!
-//! What it will never do:
-//! * touch another project. A fork keeps its own copy of the old history (so the files stay on
-//!   disk while anything still reaches them, and the plan says who still holds them);
-//! * touch a mirrored line (a read-only copy of a peer's work);
-//! * remove an object that any remaining snapshot, a staged upload (`protect`) or a recent write
-//!   (`grace`) still needs.
-//!
-//! [`Repo::plan_purge`] works out everything, including the new snapshot ids, without writing.
-//! [`Repo::purge`] applies exactly that plan.
+//! Purging erases files from a project's whole history: replacement snapshots, the project's lines
+//! moved onto them, then old snapshots and unreached objects removed. Never touches another project
+//! or a mirrored line, nor an object a remaining snapshot, `protect` or `grace` still needs.
+//! [`Repo::plan_purge`] writes nothing; [`Repo::purge`] applies exactly that plan.
+//! Why: docs/decisions/2026-11-30-repo-history-purge.md.
 
 use super::{hash_col, insert_snapshot, ProjectId, Repo, RepoError, Result};
 use crate::db::to_sql_int;
@@ -24,7 +13,6 @@ use rusqlite::params;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::{Duration, SystemTime};
 
-/// What a purge would do (or did).
 #[derive(Debug, Default)]
 pub struct PurgePlan {
     pub project: String,
@@ -42,8 +30,7 @@ pub struct PurgePlan {
     pub lines_updated: usize,
     /// Old versions that disappear from this node.
     pub versions_removed: usize,
-    /// Bytes on disk that would be freed (objects nothing remaining reaches; ignores the grace
-    /// period, so a real run can free slightly less).
+    /// Ignores the grace period, so a real run can free slightly less.
     pub bytes_freed: u64,
     pub objects_freed: usize,
     /// Other projects whose own history still contains a matched file. Those files stay on disk.
@@ -54,7 +41,6 @@ pub struct PurgePlan {
     /// Mirrored lines in this project (copies of a peer's work) that still contain a matched file.
     pub held_by_mirror_lines: Vec<String>,
 
-    // ---- what `purge` applies ----
     rewrites: Vec<Rewrite>,
     new_manifests: BTreeMap<Hash, Vec<u8>>,
     line_heads: Vec<(String, Hash)>,
@@ -74,13 +60,11 @@ struct Rewrite {
 }
 
 impl PurgePlan {
-    /// True when nothing in the history matches, so there is nothing to do.
     pub fn is_empty(&self) -> bool {
         self.files_matched == 0
     }
 }
 
-/// What a purge actually freed.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Purged {
     pub objects_removed: usize,
@@ -151,7 +135,6 @@ impl Repo {
         Ok(cur)
     }
 
-    /// Ancestors-first order of everything reachable from `heads`.
     fn ancestors_first(&self, heads: &[Hash]) -> Result<Vec<Hash>> {
         let mut order = Vec::new();
         let mut done: HashSet<Hash> = HashSet::new();
@@ -217,8 +200,8 @@ impl Repo {
         self.commit(project, line, &new, CommitInfo { author, message })
     }
 
-    /// Works out a purge without changing anything. `protect` are objects that must not be freed
-    /// (for example chunks of uploads still being assembled).
+    /// Changes nothing. `protect`: objects that must not be freed (e.g. chunks of uploads in
+    /// progress).
     pub fn plan_purge(
         &self,
         project: ProjectId,
@@ -257,8 +240,7 @@ impl Repo {
             .map_err(|_| RepoError::NotFound(format!("project #{project}")))
     }
 
-    /// The project's line heads. Local lines are rewritten; mirrored lines (a peer's work) are
-    /// left exactly as they are.
+    /// Local lines are rewritten; mirrored lines (a peer's work) are left exactly as they are.
     fn purge_heads(&self, project: ProjectId) -> Result<PurgeHeads> {
         let mut heads = PurgeHeads::default();
         let mut st = self.conn.prepare(
@@ -354,7 +336,6 @@ impl Repo {
         Ok(out)
     }
 
-    /// Names of the lines whose latest version contains a matched path.
     fn lines_holding(&self, heads: &[(String, Hash)], patterns: &[String]) -> Result<Vec<String>> {
         let mut out = Vec::new();
         for (line, head) in heads {
@@ -447,7 +428,6 @@ impl Repo {
         Ok(rehome)
     }
 
-    /// Every project except `project`, by id.
     fn other_projects(&self, project: ProjectId) -> Result<Vec<(ProjectId, String)>> {
         let mut st = self
             .conn
@@ -657,7 +637,6 @@ impl Repo {
         Ok(done)
     }
 
-    /// Which of `files` any of the snapshots `ids` still contains.
     fn matched_files_held_by(
         &self,
         ids: Vec<Hash>,
@@ -690,7 +669,6 @@ struct PurgeHeads {
     mirror: Vec<(String, Hash)>,
 }
 
-/// What [`Repo::rewrite_history`] worked out besides the plan's own fields.
 #[derive(Default)]
 struct HistoryRewrite {
     /// Each old version to its replacement (itself when nothing changed).
@@ -720,7 +698,6 @@ fn settle_rewrites(
     plan.lines_updated = plan.line_heads.len();
 }
 
-/// The members of `all` that are not in `held`, in order.
 fn not_in(all: &BTreeSet<Hash>, held: &HashSet<Hash>) -> Vec<Hash> {
     all.iter().filter(|f| !held.contains(f)).copied().collect()
 }

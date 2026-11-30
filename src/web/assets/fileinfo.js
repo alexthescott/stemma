@@ -1,4 +1,3 @@
-// The "Get info" dialog for one or more files and folders of the shown version.
 import { h, fmtBytes, whenClosed } from './dom.js';
 import { fileMetaPanel } from './filemeta.js';
 import { parentOf, baseName, within } from './editmodel.js';
@@ -21,10 +20,6 @@ export function summarize(staged, path) {
     return out;
 }
 const STATE_TEXT = { new: 'new, not saved yet', edited: 'edited, not saved yet', moved: 'moved or renamed, not saved yet' };
-/**
- * staged: the version with pending changes; ref: its snapshot id; meta: labels/notes (optional);
- * itemOf(path): the shown item for a path, if it is in the current folder.
- */
 export function openInfo({ staged, ref, meta, itemOf }, paths) {
     const rows = [];
     const add = (k, v) => rows.push(h('dt', null, k), h('dd', null, v));

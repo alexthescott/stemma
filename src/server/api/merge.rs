@@ -1,5 +1,3 @@
-//! Merging one line into another, and undoing it.
-
 use super::super::error::{ApiError, ApiResult};
 use super::super::session::Session;
 use super::super::AppState;
@@ -11,8 +9,6 @@ use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-
-// ---- merging lines ----
 
 /// Owners may merge into any line; editors only into the line named after them
 /// (so they can pull in updates from `main` but can't push their work into it).

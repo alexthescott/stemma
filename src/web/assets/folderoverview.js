@@ -1,4 +1,3 @@
-// The folders overview: every folder on this computer, what state it is in, and the nodes it uses.
 import { h, windowBox } from './dom.js';
 import { get, post } from './api.js';
 import { instance } from './instance.js';
@@ -20,9 +19,8 @@ function stateNoteBase(f) {
         default: return f.detail || '';
     }
 }
-// The overview keeps its "checked N ago" label current, and looks again when the person comes back
-// to the page after the look is more than a minute old. Only one overview is watched at a time: a
-// redraw replaces the previous watch first.
+// "checked N ago" stays current, and a look more than a minute old is redone when the person comes
+// back. One overview is watched at a time: a redraw replaces the previous watch first.
 const OVERVIEW_STALE_SECS = 60;
 let stopOverviewWatch = () => { };
 let lastOverviewReturn = 0;
@@ -50,8 +48,7 @@ export function watchOverview(root, checkedAt, label, redraw) {
     };
     document.addEventListener('visibilitychange', back);
     window.addEventListener('focus', back);
-    // The node says something changed (see conn.ts): look again, but not more than every 3 s, so a
-    // run of changes (an upload's parts) draws once.
+    // Look again when the node says something changed, at most every 3 s, so a run of changes draws once.
     let lastPushed = 0;
     let later;
     const pushed = () => {
@@ -61,8 +58,7 @@ export function watchOverview(root, checkedAt, label, redraw) {
         }
         if (document.visibilityState !== 'visible')
             return;
-        // A plan the person has open (or just ran) stays on screen until they close it: drawing the page
-        // again would wipe what it says.
+        // A plan the person has open (or just ran) stays until they close it: a redraw would wipe it.
         if (root.querySelector('.hub-plan-slot:not(:empty)'))
             return;
         const wait = lastPushed + 3_000 - Date.now();
@@ -87,8 +83,7 @@ export function watchOverview(root, checkedAt, label, redraw) {
 export async function overviewView(root) {
     const ov = await get('/api/local/overview');
     if (!ov.remotes.length && ov.folders.length) {
-        // Folders linked here (from the command line, or before signing out) but no node signed in:
-        // still list them, so it is clear what this computer follows and what it needs.
+        // Folders linked here but no node signed in: still list them, so it is clear what this computer follows.
         const err = h('p', { class: 'error' });
         root.append(activityBand(markLiveRows), windowBox('no node signed in', h('p', null, 'these folders follow a node this computer is not signed in to. ', h('a', { href: '#/folders/setup' }, 'sign in'), ' to sync them; nothing in them changes meanwhile.')), err, foldersWindow(ov, err, () => render()));
         return;
@@ -107,7 +102,7 @@ export async function overviewView(root) {
     const err = h('p', { class: 'error' });
     const count = (s) => ov.folders.filter((f) => f.state === s).length;
     const chip = (n, text) => h('span', { class: 'sync-chip' }, h('strong', null, String(n)), ' ', text);
-    // Looks at every folder now, then redraws. Reading only: nothing moves until a push or pull.
+    // Reading only: nothing moves until a push or pull.
     const refreshBtn = h('button', { class: 'button primary sync-refresh', type: 'button', onclick: () => act(refreshBtn, err, async () => { await post('/api/local/check'); refresh(); }) }, 'refresh');
     const checked = h('span', { class: 'sync-checked muted' }, `checked ${ago(ov.checked_at)}`);
     watchOverview(root, ov.checked_at ?? 0, checked, refresh);
@@ -125,7 +120,6 @@ export async function overviewView(root) {
         computerWindow(ov, root.classList.contains('hub-section')),
     ].filter(Boolean));
 }
-/** The one button a folder's row offers: the move its state calls for. */
 export function folderAction(f, err, refresh) {
     if (f.interrupted)
         return resumeButton(f.dir, err, refresh);
@@ -157,8 +151,7 @@ function foldersWindow(ov, err, refresh) {
     });
     return windowBox('synced folders', h('div', { class: 'sync-table-wrap' }, h('table', { class: 'sync-table' }, h('thead', null, h('tr', null, ['project and folder', 'state', 'last synced', ''].map((t) => h('th', null, t)))), h('tbody', null, rows))));
 }
-// Shows "syncing" on the folder rows whose project is moving files right now, and the stored state
-// again once it stops. Called on every activity reading, so the list agrees with the band above it.
+// Called on every activity reading, so the rows agree with the band above them.
 export function markLiveRows(a) {
     // By folder: two folders can follow one project, and only the one moving is "syncing".
     const busy = [...a.jobs.map((j) => j.folder), ...a.busy.map((b) => b.folder)];
@@ -188,8 +181,6 @@ function notFollowingWindow(ov) {
     const items = ov.not_following.map((p) => h('li', { class: 'ls-nf' }, h('span', null, h('strong', null, p.project), ' ', h('span', { class: 'sync-state' }, 'not following'), h('br'), h('span', { class: 'muted' }, 'nothing is downloaded until you bring it in')), h('a', { class: 'button small', href: `#/folders/bring?project=${enc(p.project)}` }, 'bring in…')));
     return windowBox(`shared with you, not following · ${ov.not_following.length}`, h('ul', { class: 'plain' }, items));
 }
-// Where this computer's settings live: the sync page's nodes section on a node, the set up page on
-// a computer with no store.
 function computerWindow(ov, inHub) {
     const r = ov.remotes[0];
     return windowBox('this computer', h('dl', { class: 'sync-kv' }, h('dt', null, 'node'), h('dd', null, r.server, r.error ? h('span', { class: 'error' }, ` · ${r.error}`) : null), h('dt', null, 'signed in as'), h('dd', null, `${r.user} on ${r.device}`), h('dt', null, 'keeps'), h('dd', null, ov.mode === 'node' ? 'files and full history (own node)' : 'files only (folder sync)'), h('dt', null, 'change'), h('dd', null, h('a', { href: inHub ? '#/sync/nodes' : '#/folders/setup' }, inHub ? 'nodes' : 'set up'))));

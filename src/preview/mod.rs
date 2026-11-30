@@ -1,9 +1,5 @@
-//! Derived previews (docs/spec.md §6): thumbnails, waveforms, audio proxies.
-//!
-//! Keyed by *content hash* + kind, so versions, forks and (later) nodes share
-//! them. Everything under `previews/` is regenerable and safe to delete. A
-//! bounded pool of worker threads does the work; failures are recorded and
-//! never retried automatically.
+//! Derived previews (docs/spec.md §6). Everything under `previews/` is regenerable and safe to
+//! delete; failures are recorded and never retried automatically.
 
 use crate::failure::Failure;
 use crate::locks::{LockOrRecover, RwLockOrRecover};
@@ -28,7 +24,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, RwLock};
 
-/// Long side of the cover art served for media controls and lock screens.
+/// Long side in px of the cover art for lock-screen media controls.
 const COVER_SIZE: u32 = 512;
 const QUEUE_DEPTH: usize = 256;
 const WORKERS: usize = 4;
@@ -74,12 +70,10 @@ impl Kind {
         }
     }
 
-    /// The kind with this name, if there is one.
     pub fn parse(name: &str) -> Option<Kind> {
         Kind::ALL.into_iter().find(|k| k.as_str() == name)
     }
 
-    /// Which job makes this kind.
     pub fn class(self) -> Class {
         match self {
             Kind::Thumb256 | Kind::Thumb1024 => Class::Image,
@@ -130,7 +124,6 @@ struct Shared {
     inflight: Mutex<HashSet<(Hash, Class)>>,
     /// Bumped when the cache is cleared, so the pre-builder starts over.
     epoch: AtomicU64,
-    /// What may be made: set from `config.toml` at start and by the settings screen.
     policy: RwLock<Policy>,
 }
 
@@ -179,8 +172,7 @@ impl PreviewService {
         Self { shared, tx }
     }
 
-    /// Sets what may be made: the cache as a whole, and kinds switched off one by one. Existing
-    /// files are untouched and still served. The pre-builder starts over so it sees the change.
+    /// Existing files are kept and still served; the pre-builder starts over.
     pub fn set_policy(&self, enabled: bool, off: &[String]) {
         *self.shared.policy.write_or_recover() = Policy {
             enabled,
@@ -189,27 +181,23 @@ impl PreviewService {
         self.note_cleared();
     }
 
-    /// Is the cache on at all?
     pub fn enabled(&self) -> bool {
         self.shared.allows_any()
     }
 
-    /// May this kind be made now? (Whether the server *can* make it is [`Self::supports`].)
+    /// Policy only; whether the server *can* make it is [`Self::supports`].
     pub fn allows(&self, kind: Kind) -> bool {
         self.shared.allows(kind)
     }
 
-    /// Changes whenever the cache is cleared.
     pub fn epoch(&self) -> u64 {
         self.shared.epoch.load(Ordering::Relaxed)
     }
 
-    /// Tells the pre-builder the cache was cleared, so it looks at everything again.
     pub fn note_cleared(&self) {
         self.shared.epoch.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Jobs queued or running right now.
     pub fn inflight_len(&self) -> usize {
         self.shared.inflight.lock_or_recover().len()
     }
@@ -218,7 +206,6 @@ impl PreviewService {
         &self.shared.tools
     }
 
-    /// Can this kind be produced for a file with this extension on this server?
     pub fn supports(&self, kind: Kind, ext: &str) -> bool {
         let ffmpeg = self.shared.tools.has_ffmpeg();
         match kind {
@@ -232,8 +219,7 @@ impl PreviewService {
         }
     }
 
-    /// Absolute path of a recorded preview, or `None` if the file is gone or the
-    /// stored path looks wrong (the cache is disposable, so we just regenerate).
+    /// `None` if the file is gone or `rel` is not plain relative components (callers regenerate).
     pub fn resolve(&self, rel: &str) -> Option<PathBuf> {
         let rel = Path::new(rel);
         if !rel.components().all(|c| matches!(c, Component::Normal(_))) {
@@ -245,7 +231,7 @@ impl PreviewService {
 
     /// Queues generation unless it is already running. `false` = queue full (caller retries on next poll).
     pub fn enqueue(&self, job: Job) -> bool {
-        // Nothing of this class is switched on: there is nothing to make, so nothing to wait for.
+        // Nothing of this class is switched on: report success so the caller doesn't wait.
         if !kinds_for(job.class, &job.ext)
             .iter()
             .any(|k| self.shared.allows(*k))
@@ -305,7 +291,6 @@ impl Shared {
     }
 }
 
-/// Which kind of preview this server can make for a file extension, if any.
 pub fn class_of_ext(svc: &PreviewService, ext: &str) -> Option<Class> {
     if svc.supports(Kind::Thumb256, ext) {
         Some(Class::Image)
@@ -396,7 +381,6 @@ fn process(shared: &Shared, job: &Job) {
     let _ = fs::remove_file(&input);
 }
 
-/// The embedded cover art of an audio file, as an image.
 fn build_cover(shared: &Shared, job: &Job, input: &Path, stem: &str) {
     if !shared.allows(Kind::Cover) {
         return;
@@ -416,7 +400,6 @@ fn build_cover(shared: &Shared, job: &Job, input: &Path, stem: &str) {
     record(shared, &job.content, Kind::Cover, &result);
 }
 
-/// Every thumbnail size that is switched on.
 fn build_thumbs(shared: &Shared, job: &Job, input: &Path, stem: &str) {
     for (kind, size) in thumbs::SIZES {
         if !shared.allows(kind) {
@@ -434,8 +417,7 @@ fn build_thumbs(shared: &Shared, job: &Job, input: &Path, stem: &str) {
     }
 }
 
-/// Metadata, waveform and (for formats browsers can't play) a playable copy. Metadata is
-/// independent of the others: either can fail without the other.
+/// Metadata is independent of the waveform and proxy: either can fail without the other.
 fn build_audio(shared: &Shared, job: &Job, input: &Path, stem: &str) {
     if let Some(probe) = shared
         .tools
@@ -485,7 +467,6 @@ fn build_audio(shared: &Shared, job: &Job, input: &Path, stem: &str) {
     }
 }
 
-/// Writes `json` to `tmp_name` in the temp folder and publishes it as `kind`.
 fn publish_json(
     shared: &Shared,
     job: &Job,
@@ -498,7 +479,6 @@ fn publish_json(
     publish(shared, &job.content, kind, &produced, "json")
 }
 
-/// Returns the produced file and its extension.
 fn make_thumb(
     shared: &Shared,
     job: &Job,
@@ -528,7 +508,6 @@ fn make_thumb(
 mod tests {
     use super::{Class, Kind};
 
-    /// These names are in databases, config files and cache file names already: they must not change.
     #[test]
     fn kind_names_are_pinned_and_round_trip() {
         let names: Vec<&str> = Kind::ALL.iter().map(|k| k.as_str()).collect();

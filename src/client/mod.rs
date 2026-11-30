@@ -1,6 +1,3 @@
-//! The command-line client: sign in to a server, keep a per-device API token, and (in later
-//! milestones) sync folders with it. Nothing here touches a local object store.
-
 pub mod creds;
 pub mod device;
 pub mod down;
@@ -43,7 +40,6 @@ use std::path::Path;
 
 type CliResult = Result<(), Box<dyn Error>>;
 
-/// What `stemma login` was asked to do.
 pub struct LoginRequest {
     pub url: String,
     pub user: Option<String>,
@@ -110,7 +106,6 @@ fn pick_server(
     }
 }
 
-/// The result of a successful sign-in.
 pub struct SignedIn {
     pub server: String,
     pub user: String,
@@ -119,8 +114,7 @@ pub struct SignedIn {
     pub expires_at: u64,
 }
 
-/// Signs in with a known name and password and stores the device token. No prompts, so the
-/// command line and the local web UI share it.
+/// No prompts, so the command line and the local web UI share it.
 pub fn login_with(
     url: &str,
     user: &str,
@@ -284,7 +278,6 @@ pub fn whoami(url: Option<&str>, dir: &Path) -> CliResult {
     Ok(())
 }
 
-/// `stemma projects` (alias `ls`): the projects this account can see on the server.
 pub fn list_projects(url: Option<&str>, dir: &Path) -> CliResult {
     let creds = creds::load(dir)?;
     let (server, entry) = pick_server(&creds, url)?;
@@ -323,7 +316,6 @@ pub fn list_projects(url: Option<&str>, dir: &Path) -> CliResult {
     Ok(())
 }
 
-/// What `stemma link` was asked to do.
 pub struct LinkRequest {
     pub project: String,
     pub dir: std::path::PathBuf,
@@ -339,7 +331,7 @@ fn not_signed_in_hint(server: &ServerUrl) -> String {
     )
 }
 
-/// Ties a local folder to a project on a server. Nothing is uploaded until `stemma sync`.
+/// Nothing is uploaded until `stemma sync`.
 pub fn link(req: LinkRequest, dir: &Path) -> CliResult {
     let creds = creds::load(dir)?;
     let (server, entry) = pick_server(&creds, req.server.as_deref())?;
@@ -516,7 +508,6 @@ fn print_report(link: &links::Link, r: &sync::Report) {
     }
 }
 
-/// What `stemma sync` does to each folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyncMode {
     /// Send the folder's changes up. `force` allows a version that removes most of the files;

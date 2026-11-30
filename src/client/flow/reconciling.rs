@@ -1,5 +1,3 @@
-//! Pushing, stashing and taking theirs: the explicit ways to settle a folder.
-
 use super::super::down::line_head;
 use super::super::down::{self, ApplyOptions, Entry, HttpSource, TRASH_DIR};
 use super::super::error::{ClientError, ClientResult};
@@ -18,25 +16,20 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-// ---------------------------------------------------------------------------------------------
-// Applying
-
 #[derive(Debug)]
 pub struct ApplyReport {
     /// Everything that was (or, for a preview, would be) done.
     pub items: Vec<PlanItem>,
     pub conflicts: Vec<Conflict>,
-    /// Conflicts still waiting for a choice. Only a preview can have any: applying needs every
-    /// one settled.
+    /// Only a preview can have any: applying needs every conflict settled.
     pub unresolved: Vec<String>,
     /// True when putting a stash back, where the folder's side is the node's version.
     pub swapped: bool,
     /// `None` for a preview.
     pub applied: Option<PlanApplied>,
     pub trash: Option<PathBuf>,
-    /// For bringing the node's version in: what the folder already holds of it (moved or
-    /// renamed files) and what has to be downloaded. `None` when putting a stash back, where
-    /// nothing comes from the node.
+    /// What the folder already holds of the node's version and what must be downloaded; `None` when
+    /// putting a stash back.
     pub here: Option<FromFolder>,
 }
 
@@ -60,7 +53,6 @@ impl ApplyReport {
     }
 }
 
-/// Whether a plan is only reported or carried out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     /// Report what would be done; change nothing and never wait for another sync.
@@ -88,8 +80,7 @@ fn unresolved(e: reconcile::PlanError) -> ClientError {
     ClientError::Invalid(e.to_string())
 }
 
-/// Settles the conflicts in `p` with `choices`. A preview may leave some open and then reports
-/// them; applying needs every one decided.
+/// A preview may leave conflicts open and reports them; applying needs every one decided.
 pub(super) fn settle(
     p: &Plan,
     choices: &BTreeMap<String, Choice>,
@@ -107,10 +98,8 @@ pub(super) fn settle(
     }
 }
 
-/// Brings the node's newer version into the folder without losing local changes. Every conflict
-/// needs a choice. A [`Mode::Preview`] only reports the plan. The folder then counts as being at
-/// the node's version, so what remains different is exactly what was kept of this folder's own
-/// work, ready to push.
+/// Never loses local changes; every conflict needs a choice. Afterwards the folder counts as at
+/// the node's version (docs/sync-model.md, "Files-only mode").
 pub fn apply(
     link: &mut Link,
     cfg: &Path,
@@ -121,7 +110,6 @@ pub fn apply(
     apply_with(link, cfg, choices, label, mode, None)
 }
 
-/// [`apply`], telling `progress` how far it has got.
 pub fn apply_with(
     link: &mut Link,
     cfg: &Path,
@@ -214,7 +202,6 @@ pub fn open_theirs(
     ))
 }
 
-/// Sets this folder's changes aside and brings it to the node's newest version.
 pub fn stash_update(link: &mut Link, cfg: &Path) -> ClientResult<StashRecord> {
     let id = link_id(&link.dir);
     let rec = {

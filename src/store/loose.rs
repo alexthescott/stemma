@@ -13,8 +13,7 @@ use std::sync::Mutex;
 /// A deferred object is flushed on its own once this many are waiting, or this many bytes.
 const FLUSH_COUNT: usize = 256;
 const FLUSH_BYTES: u64 = 128 << 20;
-/// Threads used to fsync a batch. A flush waits on the device, not the CPU, and drives (USB
-/// ones especially) do better with several requests in flight.
+/// fsync waits on the device; drives (USB especially) do better with several requests in flight.
 const SYNC_THREADS: usize = 8;
 
 /// A chunk written to `tmp/` and flushed, but not yet renamed to its final path.
@@ -29,7 +28,6 @@ struct Deferred {
     bytes: u64,
 }
 
-/// Sets a file's modified time to now.
 fn touch(path: &Path) -> io::Result<()> {
     OpenOptions::new()
         .write(true)
@@ -74,8 +72,7 @@ impl LooseFileStore {
         self.objects.join(&hex[..2]).join(&hex[2..])
     }
 
-    /// A new temp file of our own. A name already taken is left by an earlier process that had
-    /// the same pid and crashed (counting restarts at 0 in every process): skip it, never open it.
+    /// A taken name was left by a crashed process with the same pid: skip it, never open it.
     fn new_tmp(&self) -> io::Result<(PathBuf, File)> {
         let mut tries = 0;
         loop {
@@ -89,9 +86,7 @@ impl LooseFileStore {
         }
     }
 
-    /// Flushes and publishes every waiting object: fsync the files (in parallel), rename each
-    /// into place, then fsync each shard folder once. An object that fails stays queued so the
-    /// next barrier retries it, and the first error is returned.
+    /// An object that fails stays queued for the next barrier; the first error is returned.
     fn flush(&self) -> Result<(), StoreError> {
         let _flushing = self.flushing.lock_or_recover();
         let batch: Vec<(Hash, Pending)> = {
@@ -102,8 +97,7 @@ impl LooseFileStore {
         if batch.is_empty() {
             return Ok(());
         }
-        // 1. File contents to disk. This must precede the rename: a rename that reaches the disk
-        //    before the data would leave a torn object at its final path after a crash.
+        // Data before rename: a rename reaching the disk first leaves a torn object after a crash.
         let synced: Vec<io::Result<()>> = {
             let per = batch.len().div_ceil(SYNC_THREADS).max(1);
             std::thread::scope(|s| {
@@ -125,7 +119,6 @@ impl LooseFileStore {
                     .collect()
             })
         };
-        // 2. Publish.
         let mut first_err: Option<io::Error> = None;
         let mut shards: HashSet<PathBuf> = HashSet::new();
         let mut retry: Vec<(Hash, Pending)> = Vec::new();
@@ -211,8 +204,7 @@ impl BlobStore for LooseFileStore {
         let id = Hash::of(bytes);
         let dest = self.path_for(&id);
         if dest.is_file() {
-            // Writing something that already exists counts as using it: refresh its age so a
-            // reclaim/gc grace period protects it while a new snapshot is being assembled.
+            // Refresh its age so gc's grace period covers a snapshot being assembled.
             // If it vanished since the check, fall through and store it again.
             if touch(&dest).is_ok() || dest.is_file() {
                 return Ok(Put { id, created: false });
@@ -231,8 +223,7 @@ impl BlobStore for LooseFileStore {
         fs::create_dir_all(shard)?;
         match fs::rename(&tmp_path, &dest) {
             Ok(()) => {}
-            // Windows refuses to rename over an existing file; a concurrent
-            // writer already stored identical bytes, which is fine.
+            // Windows refuses to rename over an existing file; identical bytes are already there.
             Err(_) if dest.is_file() => {
                 let _ = fs::remove_file(&tmp_path);
                 return Ok(Put { id, created: false });
@@ -349,7 +340,6 @@ mod tests {
         let store = LooseFileStore::new(d.path().join("objects"), d.path().join("tmp")).unwrap();
         let put = store.put(b"hello").unwrap();
         assert!(put.created);
-        // Make it look old, as a chunk from long ago would.
         let path = store.path_for(&put.id);
         let old = SystemTime::now() - Duration::from_secs(7200);
         fs::OpenOptions::new()
@@ -374,8 +364,7 @@ mod tests {
     fn a_temp_file_left_by_an_earlier_process_with_the_same_pid_does_not_fail_a_write() {
         let d = tempfile::tempdir().unwrap();
         let store = LooseFileStore::new(d.path().join("objects"), d.path().join("tmp")).unwrap();
-        // A crash leaves `{pid}-{n}.tmp`; after a reboot (or in a container, where the pid is
-        // often the same every run) the next process starts counting at the same numbers.
+        // After a reboot or in a container the pid repeats, and counting restarts at 0.
         let next = TMP_COUNTER.load(Ordering::Relaxed);
         for n in next..next + 64 {
             fs::write(

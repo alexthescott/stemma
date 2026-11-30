@@ -1,6 +1,3 @@
-// Sync: what this node holds, where it came from, and what a pull or push would do. Read-only
-// until you press an action, and every action reuses the existing dialog (fetch, push, merge).
-// Nothing here moves data by itself.
 import { machineAdmin } from './instance.js';
 import { h, clear, windowBox, fmtDate } from './dom.js';
 import { get, lastSeen } from './api.js';
@@ -9,7 +6,6 @@ import { fetchPanel } from './fetchpanel.js';
 import { openPushDialog } from './push.js';
 import { openMergeDialog } from './merge.js';
 import { enc, errorText } from './util.js';
-// What each state means in words, and which action it offers.
 export const STATES = {
     in_sync: { label: 'in sync', help: 'Same version on both sides. Nothing to move.', action: null },
     fast_forward: { label: 'pull available', help: 'The peer is ahead and you have nothing it lacks. A pull brings its versions here; your line is not moved until you merge or fast-forward it.', action: 'pull' },
@@ -33,8 +29,7 @@ export async function loadSyncData(me) {
     }
     return { details, heads, nodes };
 }
-/** The state of a project against one linked node: the one that most needs a person, or null when
- *  that node holds no copy of it. */
+/** The state that most needs a person, or null when that node holds no copy. */
 export function peerState(p, peer) {
     const rank = ['diverged', 'fast_forward', 'new', 'ahead', 'in_sync', 'unknown'];
     let best = null;
@@ -109,7 +104,6 @@ function actions(project, copy, r, st, lineNames, refresh, slot) {
     }
     return out.length ? h('span', { class: 'sync-actions' }, ...out) : h('span', { class: 'muted' }, '—');
 }
-// Reference, not content: closed until asked for.
 export function legendPane() {
     return h('details', { class: 'info-pane' }, h('summary', null, 'ⓘ what the states mean'), h('dl', { class: 'sync-legend' }, ...Object.entries(STATES).flatMap(([k, s]) => [
         h('dt', null, h('span', { class: `sync-state sync-${k}` }, s.label)),

@@ -1,15 +1,5 @@
-//! What a transfer that was cut off leaves behind, so it can carry on instead of starting over.
-//!
-//! The bytes stay where they already are: fetched files as temporary files in the folder (see
-//! `down`), sent files in the node's upload session. This module keeps the note that says so,
-//! per folder, in the config directory:
-//!
-//! * `transfers/<id>.interrupted.json`: which operation stopped, why, and how far it had got. The
-//!   web UI shows it with a resume button, and it survives a restart.
-//! * `transfers/<id>.upload.json`: the upload session the next push of this folder can continue.
-//!
-//! Only failures worth retrying are noted (a timeout, a dropped connection, an outage). Something
-//! that needs a person first, such as a refusal or a lost sign-in, clears the note.
+//! Notes that let a cut-off transfer carry on (see docs/sync-model.md, "Files-only mode").
+//! Only failures worth retrying are noted; one that needs a person first clears the note.
 
 use super::creds;
 use super::error::{ClientError, ClientResult};
@@ -63,7 +53,7 @@ pub struct Record {
 }
 
 impl Record {
-    /// What the page is told. The choices stay here: they only matter when it runs again.
+    /// The choices stay out: they only matter when it runs again.
     pub fn to_json(&self) -> Value {
         json!({
             "direction": self.op.direction(),
@@ -77,15 +67,14 @@ impl Record {
     }
 }
 
-/// The node's upload session for a push that stopped.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct UploadState {
     pub server: String,
     pub project: String,
     pub line: String,
     pub session: String,
-    /// Every file the session was told about. One that has since gone from the folder would still
-    /// be in the session, so its presence decides whether the session can be used again.
+    /// A file gone from the folder since would still be in the session, so the session is reused
+    /// only while every one of these is present.
     pub paths: Vec<String>,
 }
 

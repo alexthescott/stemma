@@ -1,5 +1,3 @@
-//! Turning a finished upload into a version.
-
 use super::super::error::{ApiError, ApiResult};
 use super::super::session::Session;
 use super::super::AppState;
@@ -19,11 +17,9 @@ use serde_json::json;
 pub struct CommitBody {
     message: Option<String>,
     mode: Option<String>,
-    /// The version the line stood at when the client worked out its changes (`head` from
-    /// creating the upload; empty if the line had no versions). If the line has moved since,
-    /// replacing it would silently drop someone else's work, so the commit is refused (409) or,
-    /// with `on_mismatch: "branch"`, saved on a new line that starts from `base`. Without
-    /// `base` there is no check (a browser upload to the line being looked at).
+    /// The line head the client worked from (empty: no versions). If the line moved, replacing it
+    /// would drop someone's work: refused (409), or with `on_mismatch: "branch"` saved on a new
+    /// line from `base`. Without `base`, no check.
     base: Option<String>,
     on_mismatch: Option<String>,
 }
@@ -41,7 +37,6 @@ enum Outcome {
     },
 }
 
-/// A commit request, checked.
 struct CommitRequest {
     mode: Mode,
     message: String,
@@ -109,9 +104,6 @@ pub async fn commit(
     outcome_response(outcome?)
 }
 
-/// Saves the upload as a new version, unless it has problems, changes nothing, or its line
-/// moved (then either refused or, if asked, saved on a new line from the version it was based
-/// on).
 fn save_upload(
     r: &mut Repo,
     up: &Upload,

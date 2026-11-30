@@ -1,9 +1,7 @@
-// The parts of the upload dialog that are only a picture of some data: no state of their own.
 import { h } from './dom.js';
 import { ApiError, post } from './api.js';
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export const radio = (name, value, label, hint, checked, onchange) => h('label', { class: 'radio' }, h('input', { type: 'radio', name, value, checked, onchange: () => onchange(value) }), h('span', null, h('strong', null, label), h('br'), h('span', { class: 'muted' }, hint)));
-/** What the person is asked when some names can't exist on every platform: rename them, or leave them out. */
 export function nameChoiceView(plan, choice, onChange) {
     const n = plan.bad.length;
     const renames = plan.renames.slice(0, 12).map((r) => h('li', null, `${r.from}`, h('br'), h('span', { class: 'muted' }, `\u2192 ${r.to}`), r.files > 1 && h('span', { class: 'muted' }, ` (${r.files} files)`)));
@@ -15,7 +13,6 @@ export function nameChoiceView(plan, choice, onChange) {
         h('details', null, h('summary', null, 'Show the names'), h('ul', { class: 'mini-list' }, renames, plan.renames.length > 12 && h('li', { class: 'muted' }, `\u2026and ${plan.renames.length - 12} more`))),
     ];
 }
-/** Applies the name choice to the queue just before uploading, and notes what it did. */
 export function applyNameChoice(state, choice) {
     const plan = state.namePlan;
     if (!plan || !plan.bad.length)
@@ -31,11 +28,7 @@ export function applyNameChoice(state, choice) {
     }
     state.namePlan = null;
 }
-/**
- * Files that didn't arrive get their own box, apart from names to fix, with a way to send just
- * those again or to drop the whole upload. Nothing that did arrive is sent twice, unless the node
- * lost the upload (a restart), when a retry starts a fresh one.
- */
+/** Nothing that arrived is sent twice, unless the node lost the upload, when a retry starts afresh. */
 export function failuresView(state, onRetry, onDiscard) {
     const n = state.failures.length;
     return h('div', { class: 'error-box' }, h('strong', null, state.lost ? 'The node lost this upload' : `${plural(n, 'file')} didn\u2019t upload`), h('p', { class: 'muted' }, state.lost
@@ -47,7 +40,6 @@ function list(title, names, total) {
         return null;
     return h('details', null, h('summary', null, `${title} (${total})`), h('ul', { class: 'mini-list' }, names.map((n) => h('li', null, n)), total > names.length && h('li', { class: 'muted' }, `…and ${total - names.length} more`)));
 }
-/** What saving would change, and what stops it. */
 export function summaryView(s) {
     const parts = [];
     if (s.added)
@@ -69,7 +61,7 @@ export function summaryView(s) {
     }
     return view;
 }
-/** Creates the project, adding " 2", " 3"... when the name is taken. Resolves with the name it got. */
+/** Adds " 2", " 3"... when the name is taken; resolves with the name it got. */
 export async function createProjectNamed(base) {
     if (!base)
         throw new ApiError(400, 'give the project a name');

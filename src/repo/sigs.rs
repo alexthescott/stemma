@@ -1,6 +1,5 @@
-//! Detached snapshot signatures. A node signs the id of each snapshot it creates. Signatures
-//! are evidence, never permission: nothing is trusted or refused because of one. They only
-//! let a person see who vouched for a version and notice one nobody vouched for.
+//! Detached snapshot signatures: evidence, never permission. Nothing is trusted or refused because
+//! of one.
 
 use super::{Repo, RepoError, Result};
 use crate::identity::verify_snapshot;
@@ -11,9 +10,7 @@ use std::collections::HashMap;
 /// Who stands behind a snapshot, best first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SigStatus {
-    /// Signed by this node's own key.
     ThisNode,
-    /// Signed by a paired peer.
     Peer(String),
     /// Signed by a key this node has never paired with (public key hex).
     UnknownKey(String),
@@ -35,7 +32,6 @@ pub(super) fn insert_sig(
 }
 
 impl Repo {
-    /// This node's public key (hex).
     #[cfg(test)]
     pub fn node_pubkey(&self) -> String {
         self.node.public_hex()
@@ -193,12 +189,10 @@ mod tests {
         r.add_peer("friend", &friend.public_hex(), None).unwrap();
         let hex = id.to_hex();
 
-        // A signature that doesn't verify is refused outright and stores nothing.
         let bad = (id, friend.public_hex(), stranger.sign_snapshot(&hex));
         assert!(r.import_signatures(&[bad]).is_err());
         assert_eq!(r.signatures_of(&id).unwrap().len(), 1);
 
-        // Signatures by a peer and by an unknown key are kept, labelled as such.
         let other = commit(&mut r, pid, b"two");
         r.import_signatures(&[(
             other,
@@ -206,7 +200,6 @@ mod tests {
             friend.sign_snapshot(&other.to_hex()),
         )])
         .unwrap();
-        // An id nobody has signed yet.
         let unsigned = Hash::of(b"never seen");
         let st = r.signature_status(&[unsigned]).unwrap();
         assert_eq!(st[&unsigned], SigStatus::Unsigned);
@@ -220,7 +213,6 @@ mod tests {
             r.signature_status(&[unsigned]).unwrap()[&unsigned],
             SigStatus::UnknownKey(stranger.public_hex())
         );
-        // This node's own signature outranks a peer's on the same snapshot.
         assert_eq!(
             r.signature_status(&[other]).unwrap()[&other],
             SigStatus::ThisNode

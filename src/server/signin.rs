@@ -1,5 +1,3 @@
-//! Signing in and out, and who is asking.
-
 use super::error::{ApiError, ApiResult};
 use super::session::{ClientIp, Session};
 use super::state::AppState;
@@ -108,7 +106,6 @@ pub(super) async fn login(
     issue_session(&state, user_id, &body.name, &headers).await
 }
 
-/// Starts a session for `user_id` and returns the cookie + CSRF token response.
 pub(crate) async fn issue_session(
     state: &AppState,
     user_id: i64,
@@ -134,10 +131,8 @@ pub(crate) async fn issue_session(
     .await
 }
 
-/// [`issue_session`] for a session that ends after `ttl_secs` (one vouched for by another node).
-/// `at_this_computer` says the browser is on this computer: for an admin that came through another
-/// node, signing in there stands in for the passkey check (it has no passkey made here), so the
-/// session may change this computer's settings for `CONFIRMATION_TTL`.
+/// `at_this_computer`: for an admin signed in through another node, that stands in for the local
+/// passkey check, so the session may change this computer's settings for `CONFIRMATION_TTL`.
 pub(crate) async fn issue_session_for(
     state: &AppState,
     user_id: i64,

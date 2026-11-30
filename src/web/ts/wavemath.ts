@@ -1,12 +1,8 @@
-// The arithmetic behind the waveform view, kept free of the DOM so it can be tested with Node.
-//
-// The view is a window onto the file, in fractions of its length: `start` and `len` (1 = all of it).
-// What gets drawn depends on the window and on how wide the canvas is, never on how long the
-// audio is: the number of bars follows the pixels, and each bar is the loudest peak in its slice.
+// Tested with Node. A window is `start` and `len` as fractions of the file (1 = all of it).
 
-/** Zoom stops where there is about one peak per bar; further in there is nothing more to show. */
 export interface WaveWindow { start: number; len: number }
 
+/** Zoom stops where there is about one peak per bar; further in there is nothing more to show. */
 export function maxZoom(peakCount: number, barsAcross: number) {
   return Math.max(1, peakCount / Math.max(1, barsAcross));
 }

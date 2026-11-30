@@ -1,15 +1,6 @@
-//! The local sync API: `/api/local/*`.
-//!
-//! The browser only ever talks to the Stemma on this computer. These routes are that computer's
-//! side of syncing: they read and change the linked folders and talk to the node on the person's
-//! behalf using the device token in the client config directory. The browser never holds a node
-//! token or a path it could not already see.
-//!
-//! The same routes are mounted in two places: in client mode (`stemma serve` with no store),
-//! behind a local access token, and inside a node's own server, for its admin at a browser only.
-//! They reach the host's disk and sign-ins, which no other account on a node may touch.
-//!
-//! Everything that waits on the network or the disk runs off the async threads.
+//! The local sync API `/api/local/*`. The browser never holds a node token or a path it could not
+//! already see. Mounted in client mode behind a local token, and in a node's server for its admin
+//! at that computer only.
 
 use super::error::ApiError;
 use crate::client::flow;
@@ -51,14 +42,9 @@ use reconciling::{
 };
 use view::{check_now, get_folder, get_overview, get_project};
 
-/// How often the overview is refreshed on its own: a fetch, cheap enough to be left running (file
-/// hashes are cached by size and time, so a quiet folder costs one request). Reading only: it asks the node where its
-/// lines are and never changes a file.
+/// Read-only. Why this often: docs/decisions/2026-11-30-server-local-look-timing.md
 pub const CHECK_EVERY: Duration = Duration::from_secs(5 * 60);
 
-/// How old a look may be when the sync page asks for it and still be shown as it is. Opening the
-/// page or coming back to it after this long looks at the folders again, so a file added a minute
-/// ago shows up without pressing anything. Reading only, like every look.
 pub const PAGE_LOOK_REUSE: Duration = Duration::from_secs(60);
 
 /// Whether a look taken at `checked_at` (unix seconds) can still be shown at `now`, reusing it
@@ -79,15 +65,12 @@ pub struct LocalState {
     looked_at_config: Arc<Mutex<Option<std::time::SystemTime>>>,
     /// Hashes of folder files worked out for playing them (see `play`).
     memo: Arc<crate::client::localcopy::Memo>,
-    /// Who listens to `/api/local/events` (the tray): told when a job starts or ends, and when
-    /// another process starts or stops syncing a folder, so it reads activity then and not on a timer.
+    /// Told when a job starts or ends and when another process starts or stops syncing a folder.
     events: super::events::Bus,
 }
 
-/// A bring-in that runs in the background so the page can show how far it has got.
 struct Job {
     project: String,
-    /// The folder the job brings in or follows, as the page named it.
     folder: String,
     status: JobStatus,
     progress: Arc<Progress>,
@@ -122,8 +105,7 @@ impl LocalState {
         }
     }
 
-    /// Looks at every folder now, and again every `CHECK_EVERY`, without anyone visiting the page.
-    /// Read-only: a look asks the node where its lines are and never changes a file.
+    /// And again every `CHECK_EVERY`, without anyone visiting the page. Read-only.
     pub fn start_looking(&self) {
         let me = self.clone();
         std::thread::spawn(move || loop {
@@ -140,9 +122,8 @@ impl LocalState {
         });
     }
 
-    /// Compares which folders another process is syncing with `last` and announces `busy` when
-    /// that changed. With nobody listening nothing is read; a listener reads activity when it
-    /// connects, so the first reading after that is only remembered. Returns the reading.
+    /// With nobody listening nothing is read; the first reading after a listener connects is only
+    /// remembered.
     fn tell_if_busy_changed(&self, last: Option<&[String]>) -> Option<Vec<String>> {
         if !self.events.has_listeners() {
             return None;
@@ -154,8 +135,7 @@ impl LocalState {
         Some(now)
     }
 
-    /// Starts looking at every folder on another thread, unless a look is already running. For
-    /// callers that want the answer on their next visit and must not wait for it now.
+    /// Unless a look is already running; for callers that must not wait for it.
     fn look_in_background(&self) {
         use std::sync::atomic::Ordering::SeqCst;
         if self
@@ -176,7 +156,6 @@ impl LocalState {
         &self.cfg
     }
 
-    /// Looks at every folder again and remembers the result.
     pub fn refresh(&self) -> Value {
         // Read before looking: a change made during the look then shows up as out of date.
         let stamp = self.config_stamp();
@@ -210,12 +189,10 @@ impl LocalState {
         .max()
     }
 
-    /// Is the last look still based on the current links and sign-ins?
     fn look_is_current(&self) -> bool {
         *self.looked_at_config.lock_or_recover() == self.config_stamp()
     }
 
-    /// Runs `work` on its own thread as a job the page can follow, and returns the job's id.
     fn spawn_job(
         &self,
         what: &'static str,
@@ -270,7 +247,6 @@ impl LocalState {
         id
     }
 
-    /// Starts bringing a project in and returns the job's id.
     fn start_follow(&self, b: FollowBody, choices: BTreeMap<String, Choice>) -> u64 {
         let (project, folder) = (b.project.clone(), b.dir.clone());
         self.spawn_job(
@@ -291,7 +267,6 @@ impl LocalState {
         )
     }
 
-    /// Brings a never-synced folder in, reported through the same job endpoint.
     fn start_adopt(&self, project: String, dir: String, choices: BTreeMap<String, Choice>) -> u64 {
         self.spawn_job(
             "adopting a folder",
@@ -316,7 +291,6 @@ impl LocalState {
         )
     }
 
-    /// Carries on with a transfer that was cut off, reported through the same job endpoint.
     fn start_resume(&self, link: Link, record: resume::Record) -> u64 {
         let (project, dir) = (link.project, link.dir);
         self.spawn_job(
@@ -367,7 +341,6 @@ impl LocalState {
         )
     }
 
-    /// Every job that is still running, with where it is up to, for a page that did not start it.
     fn running_jobs_json(&self) -> Vec<Value> {
         let jobs = self.jobs.lock_or_recover();
         jobs.iter()
@@ -404,9 +377,6 @@ impl LocalState {
         }))
     }
 
-    /// Saves which projects of `server` are listed here. The scope is only a label in the
-    /// overview, so the last look is updated in place rather than looking at every folder again
-    /// (which, with many folders, takes long enough that the page seems to ignore the click).
     pub(super) fn set_scope(
         &self,
         server: &str,
@@ -444,9 +414,8 @@ fn api_err(e: ClientError) -> ApiError {
     ApiError::new(status, e.to_string())
 }
 
-/// 409 `{ error, busy: true, what, by, started }`: another sync of the folder holds it. Nothing
-/// failed, so the page shows a sync in progress rather than an error, and the request log leaves it
-/// to the one line the lock already wrote.
+/// Nothing failed: the page shows a sync in progress, and the request log leaves it to the lock's
+/// own line.
 fn busy_answer(b: &crate::net::error::Busy) -> ApiError {
     ApiError::new(StatusCode::CONFLICT, b.message.clone())
         .expected()
@@ -467,7 +436,6 @@ async fn blocking<T: Send + 'static>(
         .map_err(api_err)
 }
 
-/// Runs `f` on the linked folder at `dir` and saves whatever it changed about the link.
 fn with_link<T>(
     cfg: &Path,
     dir: &str,
@@ -479,15 +447,13 @@ fn with_link<T>(
     result
 }
 
-/// The folder's real path, if a transfer into it was cut off and can be carried on.
 fn resumable_dir(cfg: &Path, dir: &str) -> Option<String> {
     let real = crate::platform::canonicalize(Path::new(dir)).ok()?;
     let real = real.to_str()?;
     resume::load(cfg, &links::link_id(real)).map(|_| real.to_owned())
 }
 
-/// Adds what was cut off to each folder of an overview. Read fresh every time, because the
-/// overview itself is reused for up to an hour.
+/// Read fresh every time: the overview may be an earlier look.
 fn with_interrupted(cfg: &Path, mut v: Value) -> Value {
     for f in v["folders"].as_array_mut().into_iter().flatten() {
         let found = f["dir"]
@@ -512,11 +478,9 @@ struct DirQuery {
     dir: String,
 }
 
-/// How often the server checks whether another process started or stopped syncing a folder,
-/// while someone listens to `/api/local/events`. Local file reads only.
+/// While someone listens to `/api/local/events`. Local file reads only.
 const BUSY_EVERY: Duration = Duration::from_secs(2);
 
-/// The folders some process holds the sync lock on now (the same reading as `busy` in activity).
 fn busy_folders(cfg: &Path) -> Vec<String> {
     use crate::client::{links::link_id, lock};
     links::load(cfg)
@@ -530,8 +494,7 @@ fn busy_folders(cfg: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `GET /api/local/events`: tells the tray when to read activity, instead of it asking every few
-/// seconds. Says only `hello`, `job` and `busy`: no folder names, nothing to log.
+/// Says only `hello`, `job` and `busy`: no folder names, nothing to log.
 async fn get_events(
     Extension(st): Extension<LocalState>,
 ) -> axum::response::Sse<
@@ -540,8 +503,7 @@ async fn get_events(
     super::events::sse(&st.events)
 }
 
-/// All the routes. Generic over the surrounding router's state: nothing here uses it, the local
-/// state travels as an extension.
+/// The local state travels as an extension, so this is generic over the surrounding router's state.
 pub fn routes<S>(state: LocalState) -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
@@ -594,7 +556,6 @@ mod tests {
         std::fs::create_dir_all(d.path().join("Music")).unwrap();
         let missing = d.path().join("Music").join("MP3_Library").join("deeper");
         assert_eq!(nearest_existing_dir(&missing), d.path().join("Music"));
-        // One that exists is used as it is.
         assert_eq!(nearest_existing_dir(d.path()), d.path());
     }
 
@@ -691,8 +652,6 @@ mod look_tests {
 mod page_look_reuse_tests {
     use super::*;
 
-    /// A look from two minutes ago is no longer shown to a page visit. Before this change the
-    /// window was an hour, so a file added after a look stayed "in sync" for up to an hour.
     #[test]
     fn a_two_minute_old_look_is_not_reused_by_a_page_visit() {
         let now = 10_000;
@@ -708,8 +667,6 @@ mod hourly_look_tests {
 
     use std::time::Duration;
 
-    /// Without any visit to the page, a look still happens at startup: the first answer is ready
-    /// before anyone asks, so an open page never shows a look older than the last hour.
     #[test]
     fn a_look_happens_at_startup_without_a_visit() {
         let d = tempfile::tempdir().unwrap();
@@ -725,7 +682,6 @@ mod hourly_look_tests {
     }
 }
 
-/// The project a job was started for, to name it in the log.
 fn jobs_project(st: &LocalState, id: u64) -> String {
     st.jobs
         .lock_or_recover()
@@ -738,9 +694,8 @@ fn jobs_project(st: &LocalState, id: u64) -> String {
 mod fetch_cadence_tests {
     use super::*;
 
-    /// The background look is a read-only fetch, so it runs every few minutes and the project
-    /// list is never an hour out of date. It must stay far apart from the page-visit window, or a
-    /// busy page would turn it into a loop of looks.
+    /// It must stay far apart from the page-visit window, or a busy page would turn it into a loop
+    /// of looks.
     #[test]
     fn the_background_fetch_is_frequent_but_not_a_loop() {
         assert!(
@@ -767,8 +722,6 @@ mod events_tests {
         }
     }
 
-    /// The tray waits on `/api/local/events` instead of asking every few seconds, so a job must
-    /// say when it starts and when it ends.
     #[tokio::test]
     async fn a_job_is_announced_when_it_starts_and_when_it_ends() {
         let cfg = tempfile::tempdir().unwrap();
@@ -789,8 +742,6 @@ mod events_tests {
         assert!(matches!(ended, Ok(Some(_))), "end announced");
     }
 
-    /// A sync run by `stemma watch` or the command line is not a job of this server; the server
-    /// notices its lock and says `busy`, so the tray sees it without polling.
     #[test]
     fn another_process_syncing_a_folder_is_announced_once_it_starts_and_once_it_stops() {
         let cfg = tempfile::tempdir().unwrap();
@@ -827,7 +778,6 @@ mod events_tests {
         let idle = st.tell_if_busy_changed(same.as_deref());
         assert_eq!(idle, Some(vec![]));
 
-        // Exactly two announcements: busy, then idle again; the unchanged reading said nothing.
         let mut count = 0;
         rt.block_on(async {
             while let Ok(Some(_)) =

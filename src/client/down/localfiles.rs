@@ -1,5 +1,3 @@
-//! Safe paths, partial-download files and folder housekeeping on this computer.
-
 use super::super::scan;
 use super::mirror::TRASH_DIR;
 use super::{failed, DownError, Entry, PART_SUFFIX};
@@ -16,9 +14,8 @@ pub fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, DownError> {
     })
 }
 
-/// Where a file from the server may be written or removed: inside the folder, and not by way of a
-/// symlink in the folder, which could lead anywhere (a linked sample library, say). Scanning never
-/// follows symlinks, so a file behind one would look missing here and be fetched every time.
+/// Where a server file may be written or removed: inside the folder and never through a symlink
+/// in it. Scanning never follows symlinks, so a file behind one looks missing and is refetched.
 pub fn write_path(root: &Path, rel: &str) -> Result<PathBuf, DownError> {
     let dest = safe_join(root, rel)?;
     let mut at = root.to_path_buf();
@@ -43,10 +40,8 @@ pub fn write_path(root: &Path, rel: &str) -> Result<PathBuf, DownError> {
     Ok(dest)
 }
 
-/// Whether `old` and `new` (folder-relative, differing only in case, in any part of the path)
-/// are one file on this drive: APFS and NTFS by default ignore case, so writing `new` and then
-/// removing `old` would remove the only copy. Read from the folders' listings, which keep names
-/// as they were written, so it needs no inode numbers and works the same on every system.
+/// Whether `old` and `new` (differing only in case) are one file here: APFS and NTFS ignore case
+/// by default, so writing `new` then removing `old` would remove the only copy.
 pub(in crate::client) fn same_file_by_case(root: &Path, old: &str, new: &str) -> bool {
     if old == new || old.to_lowercase() != new.to_lowercase() {
         return false;
@@ -91,9 +86,8 @@ fn listed_as(dir: &Path, want: &str) -> Option<String> {
     found
 }
 
-/// Gives `old` the name `new`, which differs only in case (see [`same_file_by_case`]): each
-/// folder on the way, then the file. A folder already spelled as `new` (renamed for another file
-/// in it) is left as it is, so renaming several files from one folder works in any order.
+/// Renames each folder on the way, then the file. A folder already spelled as `new` is left as
+/// it is, so several renames out of one folder work in any order.
 pub(in crate::client) fn rename_case(root: &Path, old: &str, new: &str) -> Result<(), DownError> {
     write_path(root, old)?;
     write_path(root, new)?;
@@ -134,8 +128,7 @@ fn is_part_name(name: &str) -> bool {
         })
 }
 
-/// Removes temporary downloads from earlier runs that this one will not use: the version moved
-/// on, or the file is no longer wanted. Without this they would sit in the folder for good.
+/// Removes temporary downloads from earlier runs that this run won't use.
 pub(in crate::client) fn clear_stale_parts(root: &Path, keep: &HashSet<PathBuf>) {
     let Ok(entries) = fs::read_dir(root) else {
         return;
@@ -158,7 +151,6 @@ pub(in crate::client) fn clear_stale_parts(root: &Path, keep: &HashSet<PathBuf>)
     }
 }
 
-/// The temporary downloads a run over `entries` will use.
 pub(in crate::client) fn parts_for<'a>(
     root: &Path,
     entries: impl Iterator<Item = &'a Entry>,

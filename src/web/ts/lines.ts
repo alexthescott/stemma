@@ -1,5 +1,5 @@
-// Deleting a line and bringing it back. A deleted line is only hidden for 14 days: no version or
-// file is removed, and a line that held versions nobody else has asks for its name first.
+// A deleted line is only hidden for 14 days: no version or file is removed, and a line holding
+// versions nobody else has asks for its name first.
 import { h, clear, fmtDate, whenClosed } from './dom.js';
 import { get, post, lineUrls, ApiError } from './api.js';
 import type { DeletedLine, ProjectLine } from './model.js';
@@ -7,16 +7,14 @@ import { errorText } from './util.js';
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-/** "merged into main", "3 ahead": what a line is relative to the others, or '' if nothing to say.
- *  main is what the others are measured against, so it gets no note: "main · 15 ahead" would only
- *  count versions that copies of other nodes' lines have not caught up with. */
+/** '' if nothing to say. main gets no note: it is what the others are measured against, and its
+  *  count would only be versions other nodes' copies have not caught up with. */
 export function lineNote(l: Pick<ProjectLine, 'name' | 'merged_into' | 'only_here'>): string {
   if (l.name === 'main') return '';
   if (l.merged_into) return `merged into ${l.merged_into}`;
   return l.only_here ? `${l.only_here} ahead` : '';
 }
 
-/** Whether the viewer may delete this line, and if not, why not. */
 export function canDeleteLine(access: string, me: string, l: ProjectLine): { ok: boolean; why: string } {
   if (l.name === 'main') return { ok: false, why: 'main cannot be deleted' };
   if (l.remote) return { ok: false, why: 'this is a copy of another node’s line' };
@@ -27,8 +25,7 @@ export function canDeleteLine(access: string, me: string, l: ProjectLine): { ok:
   return { ok: false, why: 'ask an owner' };
 }
 
-/** "deleted line X · undo": stays on screen for a while, above whatever page is shown, so a delete
- * that was a slip can be taken back. `lines` are restored together. */
+/** Stays on screen for a while above whatever page is shown; `lines` are restored together. */
 export function showUndoToast(project: string, lines: string[]) {
   document.querySelector('.undo-toast')?.remove();
   const text = lines.length === 1 ? `deleted line \u201c${lines[0]}\u201d` : `deleted ${lines.length} lines`;

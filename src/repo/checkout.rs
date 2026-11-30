@@ -1,5 +1,3 @@
-//! Materialize a snapshot as real files (DAWs need real files on disk).
-
 use super::{Repo, RepoError};
 use crate::model::{Hash, Hasher};
 use crate::store::write_file;
@@ -35,9 +33,8 @@ fn safe_join(dest: &Path, rel: &str) -> Result<PathBuf, RepoError> {
         .map_err(|path| RepoError::Invalid(format!("unsafe path in manifest: {path}")))
 }
 
-/// Writes the snapshot's files under `dest`, which must not exist or be an empty
-/// directory. On error (e.g. a missing chunk) already-written files are left in
-/// place; they are in `dest`, never in the data directory.
+/// `dest` must not exist or be an empty directory. On error, already-written files stay in `dest`
+/// (never in the data directory).
 pub fn checkout(repo: &Repo, snapshot: &Hash, dest: &Path) -> Result<CheckoutReport, RepoError> {
     let manifest = repo.manifest_of(snapshot)?;
     match fs::read_dir(dest) {

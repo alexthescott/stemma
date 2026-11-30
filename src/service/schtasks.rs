@@ -1,30 +1,14 @@
-//! `stemma service` on Windows: a per-user Task Scheduler task that starts at log on.
-//!
-//! Task Scheduler's "restart on failure" only covers a task that cannot *start*, not a program
-//! that exits with an error, so it cannot do what launchd's KeepAlive does (bring the server back
-//! once the USB drive is plugged in again). The task therefore runs `stemma service run`, a small
-//! supervisor in this binary that keeps the agent running, writes its log, keeps the PC awake
-//! while serving, and ties the agent to itself so ending the task ends the agent too.
-//!
-//! Why a task and not a Windows Service: a service runs outside the user's session, so it cannot
-//! see the user's drive letters, mapped drives or credentials (BUILD_PLAN Part I2).
-//!
-//! The task XML and the command-line quoting are plain functions, tested everywhere. Only the
-//! calls to `schtasks.exe` and the process handling are Windows-specific.
+//! Why the task runs a supervisor: docs/decisions/2026-11-30-service-windows-supervisor.md.
 
 use super::{Kind, Res, Spec, State};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-/// Task Scheduler folder that holds Stemma's tasks.
 pub const FOLDER: &str = "Stemma";
 
-/// How long the supervisor waits before restarting an agent that stopped (launchd's
-/// ThrottleInterval in the macOS agent).
 pub const RESTART_PAUSE: Duration = Duration::from_secs(30);
 
-/// Windows 11: per-user Task Scheduler tasks.
 pub struct TaskScheduler;
 
 impl super::ServiceManager for TaskScheduler {
@@ -73,8 +57,7 @@ impl super::ServiceManager for TaskScheduler {
         ))
     }
 
-    /// A disabled task does not run at log on, and cannot be run by hand either until it is
-    /// enabled again; what is running now keeps running.
+    /// A disabled task can't be run by hand either; what runs now keeps running.
     fn set_starts_at_login(&self, kind: Kind, _home: &Path, on: bool) -> Res<()> {
         let flag = if on { "/ENABLE" } else { "/DISABLE" };
         check(
@@ -84,8 +67,7 @@ impl super::ServiceManager for TaskScheduler {
     }
 }
 
-/// Whether a task's XML (`schtasks /Query /XML`, not localized) says the task is enabled: its
-/// `<Settings>` hold `<Enabled>false</Enabled>` when it is not. Triggers have their own
+/// A disabled task's `<Settings>` hold `<Enabled>false</Enabled>`; triggers have their own
 /// `<Enabled>`, which is not this.
 fn task_enabled(xml: &str) -> bool {
     let settings = xml
@@ -106,8 +88,7 @@ fn xml(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// Quotes one argument the way the Microsoft C runtime (and Rust's `std::env::args`) splits a
-/// command line: quotes when needed, backslashes doubled only before a quote.
+/// As the Microsoft C runtime (and `std::env::args`) splits: `\` doubled only before a quote.
 pub fn quote_arg(a: &str) -> String {
     if !a.is_empty() && !a.contains([' ', '\t', '"']) {
         return a.to_owned();
@@ -134,7 +115,6 @@ pub fn quote_arg(a: &str) -> String {
     out
 }
 
-/// The supervisor's arguments: `service run <kind> [--keep-awake] --log <file> -- <agent args>`.
 pub fn supervisor_args(spec: &Spec) -> Vec<String> {
     let mut args = vec!["service".into(), "run".into(), spec.kind.name().into()];
     if spec.caffeinate {
@@ -145,11 +125,7 @@ pub fn supervisor_args(spec: &Spec) -> Vec<String> {
     args
 }
 
-/// The Task Scheduler definition for `spec`, for `user` (`DOMAIN\name`).
-///
-/// It runs through `conhost.exe --headless` so no console window opens at log on. No password is
-/// stored (`InteractiveToken`: it runs only while the user is logged on), it never times out, it
-/// runs on battery, and a second start while one is running is ignored.
+/// `user` is `DOMAIN\name`.
 pub fn task_xml(spec: &Spec, user: &str) -> String {
     let mut argv = vec!["--headless".to_owned(), quote_arg(&spec.exe)];
     argv.extend(supervisor_args(spec).iter().map(|a| quote_arg(a)));
@@ -217,7 +193,6 @@ pub fn task_xml(spec: &Spec, user: &str) -> String {
     )
 }
 
-/// The account tasks are registered for: `%USERDOMAIN%\%USERNAME%`.
 pub fn current_user() -> Res<String> {
     let name = std::env::var("USERNAME").map_err(|_| "USERNAME is not set")?;
     Ok(match std::env::var("USERDOMAIN") {
@@ -226,7 +201,6 @@ pub fn current_user() -> Res<String> {
     })
 }
 
-/// Where the supervisor records its process id, so `service status` can tell running from not.
 pub fn pid_path(log: &Path, kind: Kind) -> PathBuf {
     log.with_file_name(format!("stemma-{}.pid", kind.name()))
 }
@@ -258,7 +232,7 @@ fn utf16_file(text: &str) -> Vec<u8> {
     bytes
 }
 
-/// Registers (or replaces) the task and, with `start_now`, (re)starts it. Returns the task name.
+/// Replaces an existing task.
 pub fn install(spec: &Spec, start_now: bool) -> Res<String> {
     let name = task_name(spec.kind);
     if let Some(dir) = Path::new(&spec.log).parent() {
@@ -270,7 +244,7 @@ pub fn install(spec: &Spec, start_now: bool) -> Res<String> {
         std::process::id()
     ));
     std::fs::write(&staged, utf16_file(&task_xml(spec, &current_user()?)))?;
-    // Replacing a running task: stop the old one first so the new definition is what runs.
+    // Stop a running old task, so the new definition is what runs.
     if exists(spec.kind) {
         let _ = schtasks(&["/End", "/TN", &name]);
         wait_stopped(spec.kind)?;
@@ -286,14 +260,13 @@ pub fn install(spec: &Spec, start_now: bool) -> Res<String> {
     let _ = std::fs::remove_file(&staged);
     check(&created?, "registering the task")?;
     if start_now {
-        // The old supervisor may take a moment to exit and release the store's lock; the new
-        // one simply retries until it can (see `run`).
+        // The old supervisor may still hold the store's lock; the new one retries until it can.
         check(&schtasks(&["/Run", "/TN", &name])?, "starting the task")?;
     }
     Ok(name)
 }
 
-/// Stops and removes the task. Returns false if it was not installed.
+/// False if it was not installed.
 pub fn uninstall(kind: Kind) -> Res<bool> {
     let name = task_name(kind);
     if !exists(kind) {
@@ -308,8 +281,7 @@ pub fn uninstall(kind: Kind) -> Res<bool> {
     Ok(true)
 }
 
-/// Waits (up to 10 s) for the supervisor recorded in the pid file to exit, so a caller that
-/// says "stopped" is telling the truth and the store's lock is free again.
+/// Up to 10 s, so a caller that says "stopped" is right and the store's lock is free again.
 fn wait_stopped(kind: Kind) -> Res<()> {
     let log = super::log_path(&super::home_dir()?, kind);
     let Some(pid) = std::fs::read_to_string(pid_path(&log, kind))
@@ -344,7 +316,6 @@ pub fn state(kind: Kind, log: &Path) -> State {
     }
 }
 
-/// Logs over this size are moved to `<name>.old` when the supervisor starts.
 const LOG_ROTATE_BYTES: u64 = 10 << 20;
 
 fn open_log(log: &Path) -> std::io::Result<std::fs::File> {
@@ -360,16 +331,12 @@ fn open_log(log: &Path) -> std::io::Result<std::fs::File> {
         .open(log)
 }
 
-/// One supervisor line in the same shape as every other log line (local time, level,
-/// `[service]`), so `/check-logs` reads the supervisor and the agent alike.
 fn line(level: crate::logging::Level, msg: std::fmt::Arguments) -> String {
     let ts = crate::logging::timestamp(crate::platform::now_secs());
     crate::logging::format_line(&ts, level, "service", msg)
 }
 
-/// `stemma service run`: the supervisor the task starts. Runs `stemma <args>` and starts it
-/// again (after [`RESTART_PAUSE`]) whenever it stops, e.g. because the data drive is not
-/// plugged in yet. Never returns unless it cannot start at all.
+/// Returns only if it cannot start at all.
 pub fn run(kind: Kind, keep_awake: bool, log: &Path, args: &[String]) -> Res<()> {
     use crate::logging::Level;
     use std::io::Write;
@@ -380,9 +347,7 @@ pub fn run(kind: Kind, keep_awake: bool, log: &Path, args: &[String]) -> Res<()>
         imp::keep_awake();
     }
     let job = imp::Job::new()?;
-    // Ending the task (`schtasks /End`, uninstall, Task Scheduler at log off) kills only the
-    // task's own process, the headless conhost; it does not take us down with it. So leave when
-    // it goes: exiting closes the job, which stops the agent too.
+    // Ending the task kills only the headless conhost; leaving with it closes the job.
     imp::exit_with_parent();
     loop {
         writeln!(
@@ -433,17 +398,13 @@ pub fn run(kind: Kind, keep_awake: bool, log: &Path, args: &[String]) -> Res<()>
     }
 }
 
-/// Set in the agent's environment by the supervisor, so the tray knows a "Restart" will be
-/// handled by starting it again.
+/// Tells the tray that a "Restart" will be handled by starting it again.
 pub const SUPERVISED_ENV: &str = "STEMMA_SUPERVISED";
 
 #[derive(Debug, PartialEq, Eq)]
 enum Next {
-    /// Do not start it again (the tray was quit from its menu, like launchd's `SuccessfulExit`).
     Stop,
-    /// Start it again right away (the tray's "Restart Stemma").
     Now,
-    /// Start it again after [`RESTART_PAUSE`] (a crash, or the store's drive not mounted yet).
     Later,
 }
 
@@ -455,8 +416,7 @@ fn after_exit(kind: Kind, code: Option<i32>) -> Next {
     }
 }
 
-/// Ends an installed task and waits for it to be gone, leaving it registered so it starts again at
-/// the next log on ("Quit" in the tray). False when it is not installed.
+/// Leaves the task registered, so it starts again at next log on. False when not installed.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn stop(kind: Kind) -> Res<bool> {
     if !exists(kind) {
@@ -467,7 +427,6 @@ pub fn stop(kind: Kind) -> Res<bool> {
     Ok(true)
 }
 
-/// Stops an installed task and starts it again; a task that is not installed is left alone.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn restart(kind: Kind) -> Res<()> {
     if !exists(kind) {
@@ -479,15 +438,13 @@ pub fn restart(kind: Kind) -> Res<()> {
     check(&schtasks(&["/Run", "/TN", &name])?, "starting the task")
 }
 
-/// Starts `cmd` without a console window of its own (Windows; a no-op elsewhere).
 pub fn no_window(cmd: &mut Command) {
     imp::no_window(cmd);
 }
 
 #[cfg(windows)]
 mod imp {
-    /// The size of a Win32 struct, as the API wants it. Every one is far under 4 GiB; if one were
-    /// not, the call would refuse the saturated size rather than read past the struct.
+    /// Saturates, so a call would refuse the size rather than read past the struct.
     fn size_u32<T>() -> u32 {
         u32::try_from(std::mem::size_of::<T>()).unwrap_or(u32::MAX)
     }
@@ -508,8 +465,7 @@ mod imp {
         PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
     };
 
-    /// A job object that kills every process in it when the supervisor exits, so ending the
-    /// task (which kills the supervisor) also stops the server it started.
+    /// Kill-on-close: when the supervisor exits, the agent stops too.
     pub struct Job(HANDLE);
 
     impl Job {
@@ -558,7 +514,6 @@ mod imp {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    /// Keeps the PC from sleeping while this process runs (the Windows `caffeinate -s`).
     pub fn keep_awake() {
         // SAFETY: no pointers involved.
         unsafe {
@@ -566,8 +521,7 @@ mod imp {
         }
     }
 
-    /// Exits this process when its parent exits (see `run`). The handle is opened once and
-    /// kept, so a recycled process id can't fool it.
+    /// The parent's handle is kept open, so a recycled process id can't fool it.
     pub fn exit_with_parent() {
         let Some(parent) = parent_pid() else { return };
         // SAFETY: the handle is checked before use and lives for the rest of the process.

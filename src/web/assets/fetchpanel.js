@@ -1,14 +1,9 @@
-// "Fetch": look at what a node has that you don't, then download it if you choose. Looking
-// changes nothing; the download is a second, separate press. Used by the big Fetch button and
-// by each node's own section.
+// Looking changes nothing; the download is a second, separate press.
 import { h, fmtBytes } from './dom.js';
 import { runJob, describeCheck, plural } from './jobs.js';
 import { errorText } from './util.js';
-/**
- * @param {string} peer      the node's name here
- * @param {string|null} project  the node's name for one project, or null for everything it shares
- * @param {() => void} onDone  called after a download so the page can refresh
- */
+/** `peer`: the node's name here. `project`: the node's name for one project, or null for
+  *  everything it shares. */
 export function fetchPanel(peer, project, onDone) {
     const status = h('p', { class: 'muted', role: 'status', 'aria-live': 'polite' });
     const results = h('div', { class: 'fetch-results' });

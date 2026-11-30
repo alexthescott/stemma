@@ -1,17 +1,9 @@
-//! One round of syncing a linked folder up to the server.
-//!
-//! scan -> hash (cached) -> `declare` (the server adopts what it already has) -> upload only
-//! what it still needs -> check the summary -> commit "exactly this folder" on the device's
-//! own line, based on the version we last synced.
-//!
-//! Safety rules this module is built around:
+//! Pushing a linked folder. Safety rules:
 //! * Nothing local is ever modified or deleted.
 //! * A file that changed while being read or sent aborts the round; leaving it out would make
 //!   the new version look like the file had been deleted.
-//! * A folder that suddenly has far fewer files (an unplugged drive, a wrong path) is refused
-//!   unless `--force` says it is intended.
-//! * If the line moved on the server since our last sync, the commit goes to a new line
-//!   instead of replacing the newer work.
+//! * A folder that suddenly has far fewer files is refused unless `--force` says it is intended.
+//! * If the line moved since our last sync, the commit goes to a new line instead.
 
 use super::creds;
 use super::down::Entry;
@@ -41,7 +33,6 @@ pub struct Options {
     /// Allow a version that removes most of the files.
     pub force: bool,
     pub voice: Voice,
-    /// Told how far the upload has got, when the page or a caller wants to show it.
     pub progress: Option<Arc<Progress>>,
 }
 
@@ -84,8 +75,7 @@ impl Drop for Session<'_> {
     }
 }
 
-/// Signs in with the stored token and loads the project (checking it exists and is readable).
-/// Returns the client, the project detail, and this device's name.
+/// Returns the client, the project detail (checked readable), and this device's name.
 pub(super) fn connect(link: &Link, cfg: &Path) -> ClientResult<(Http, Value, String)> {
     let creds = creds::load(cfg)?;
     let entry = creds.servers.get(&link.server).ok_or_else(|| {
@@ -97,7 +87,6 @@ pub(super) fn connect(link: &Link, cfg: &Path) -> ClientResult<(Http, Value, Str
     let http = super::nodes::http_for(&link.server, entry)?;
     let project_url = format!("/api/projects/{}", enc(&link.project));
 
-    // The project must exist and be visible to us.
     let detail = http.get(&project_url)?;
     match detail.status {
         401 => {
@@ -217,8 +206,6 @@ fn upload_and_commit(
     Ok(std::mem::take(report))
 }
 
-/// What a push needs besides the link: where it talks, what it found in the folder, and what to
-/// call this computer in the version's message.
 struct Push<'a> {
     http: &'a Http,
     cfg: &'a Path,
@@ -379,15 +366,12 @@ fn project_lines(detail: &Value) -> Vec<(String, Option<String>)> {
         .unwrap_or_default()
 }
 
-/// What is in the folder.
 struct FolderScan {
     hashed: Vec<Hashed>,
-    /// Files found by the scan.
     files: usize,
     warnings: Vec<String>,
 }
 
-/// Scans and hashes the folder, reusing cached hashes.
 fn scan_folder(link: &Link, cfg: &Path, id: &str, voice: Voice) -> ClientResult<FolderScan> {
     let started = SystemTime::now();
     voice.say(&format!("Scanning {} ...", link.dir));
@@ -443,9 +427,7 @@ fn open_upload<'a>(
     Ok((session, r.body["head"].as_str().map(str::to_owned)))
 }
 
-/// What the server said about the folder's files.
 struct Declared {
-    /// Paths still to send.
     need: HashSet<String>,
     /// Files this session already received, in an attempt that was cut off.
     staged: u64,
@@ -539,10 +521,9 @@ fn count_lost(base: &[Entry], local: &[Hashed]) -> u64 {
         .count() as u64
 }
 
-/// The number the removal guard should judge. By path, reorganizing a folder looks like removing
-/// every file, so when the guard could trip it looks at what the previous version held and counts
-/// only content that is gone. If that version can't be read, the path count stands (the cautious
-/// answer).
+/// By path, reorganizing a folder looks like removing every file, so when the guard could trip
+/// this counts only content gone from the previous version. If that version can't be read, the
+/// path count stands.
 fn files_lost(http: &Http, link: &Link, base: &str, local: &[Hashed], report: &Report) -> u64 {
     if report.removed < BIG_REMOVAL || base.is_empty() || local.is_empty() {
         return report.removed;
@@ -568,10 +549,9 @@ fn record_commit(link: &mut Link, body: &Value, report: &mut Report) {
     report.snapshot = snapshot;
 }
 
-/// A purge on the server rewrites versions and so changes their ids. If the version this folder
-/// last matched was one of them, move the memory to its replacement so the folder is not
-/// mistaken for out of date. Best effort: on any problem the old id is kept (and the server
-/// still recognises it when a commit names it as its base).
+/// A purge rewrites versions and changes their ids; if this folder's base was one, follow it to
+/// its replacement so the folder isn't mistaken for out of date. Best effort: on any problem the
+/// old id is kept (the server still recognises it as a base).
 pub(super) fn follow_purges(http: &Http, link: &mut Link) {
     let Some(last) = link.last_synced.clone() else {
         return;
@@ -586,7 +566,6 @@ pub(super) fn follow_purges(http: &Http, link: &mut Link) {
     }
 }
 
-/// True when the line's head is not the version this folder last matched.
 fn line_moved(link: &Link, head: Option<&str>) -> bool {
     link.last_synced
         .as_deref()
@@ -653,7 +632,6 @@ mod tests {
             here("c.mp3", "h3"),
         ];
         assert_eq!(count_lost(&base, &same), 0);
-        // An emptied folder loses everything.
         assert_eq!(count_lost(&base, &[]), 3);
     }
 }

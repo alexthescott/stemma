@@ -1,5 +1,4 @@
 import type { SignedIn } from './model.js';
-// Thin fetch wrapper: JSON in/out, CSRF header on writes, 401 -> login.
 
 let csrf = '';
 /** Names this page to the node, so the change events its own work causes can be told from others'. */
@@ -22,8 +21,8 @@ export function setUnauthorizedHandler(fn: () => void) { onUnauthorized = fn; }
 let confirmPasskey: (() => Promise<unknown>) | null = null;
 export function setPasskeyConfirmer(fn: () => Promise<unknown>) { confirmPasskey = fn; }
 
-/** The headers every change carries: the CSRF token, and the mark this computer's own server asks
- * for (with no store the page is served by it, and it accepts changes only from its own page). */
+/** The CSRF token, and the mark this computer's own server asks for: with no store it serves the
+  *  page and accepts changes only from its own page. */
 function changeHeaders(): Record<string, string> {
   return { 'x-csrf-token': csrf, 'x-stemma-local': '1', 'x-stemma-page': pageId };
 }
@@ -57,7 +56,6 @@ async function send(method: string, url: string, opts: RequestInit): Promise<Res
       return await fetchOnce(url, opts);
     } catch (e) {
       if (attempt >= retries) {
-        // Tell the banner; it keeps asking until the node answers (conn.ts).
         window.dispatchEvent(new CustomEvent('stemma:node', { detail: { offline: true } }));
         throw e;
       }
@@ -104,7 +102,6 @@ async function request<T = unknown>(method: string, url: string, body?: unknown,
 // The last answer this page got for each GET. A tab switch paints from it at once while the fresh
 // answer is on its way; sign-out forgets it (see app.ts).
 const seen = new Map<string, unknown>();
-/** The last answer for `url` from this page, if there was one. */
 export const lastSeen = <T = unknown>(url: string): T | undefined => seen.get(url) as T | undefined;
 export function forgetSeen() { seen.clear(); }
 
@@ -113,13 +110,12 @@ export const get = async <T = unknown>(url: string): Promise<T> => {
   seen.set(url, body);
   return body;
 };
-// ---- reads that are not JSON ----
 
 /** A read of something that is not an API answer (a file, a preview, a HEAD probe): same origin,
  * and the caller looks at the status itself. */
 export const raw = (url: string, init: RequestInit = {}) => fetch(url, { credentials: 'same-origin', ...init });
 
-/** The text of a file. Rejects with the node's status when it says no. */
+/** Rejects with the node's status when it says no. */
 export async function getText(url: string, init?: RequestInit): Promise<string> {
   const res = await raw(url, init);
   if (!res.ok) throw new ApiError(res.status, res.statusText);
@@ -169,8 +165,6 @@ export const urls = {
   projectNode: (project: string, peer: string) => `${proj(project)}/nodes/${encodeURIComponent(peer)}`,
   dismissRemoval: (project: string, id: number) => `${proj(project)}/removals/${id}/dismiss`,
 };
-
-// ---- uploads ----
 
 /** PUT/POST a raw file body with progress callbacks (fetch can't report upload progress). */
 export function sendFile(method: string, url: string, file: XMLHttpRequestBodyInit, onProgress?: (loaded: number) => void): Promise<any> {

@@ -1,4 +1,3 @@
-// The plan: what bringing a node's changes in (or taking theirs) would do, shown before anything is touched.
 import { h, clear, windowBox, fmtBytes } from './dom.js';
 import { ApiError, get, post } from './api.js';
 import { enc } from './util.js';
@@ -23,7 +22,7 @@ function planStats(items, conflicts) {
     const moved = items.filter((i) => i.op === 'add' && isMove(i)).length;
     return h('div', { class: 'ls-stats' }, stat(n('add'), 'added'), moved ? stat(moved, 'moved') : null, stat(n('replace'), 'replaced'), stat(n('delete'), 'deleted'), stat(conflicts.length, 'your choice'));
 }
-/** "nothing to download" / "2.1 MB to download", or null when nothing comes from the node (a stash). */
+/** null when nothing comes from the node (a stash). */
 function downloadLine(r) {
     if (r.download_bytes == null)
         return null;
@@ -57,7 +56,6 @@ function appliedWindow(done, dir) {
         h('a', { class: 'button primary', href: `#/folders/folder?dir=${enc(dir)}` }, 'review and push')
     ]);
 }
-/** The answer a folder's sync routes give while another sync of it runs, or null for any other error. */
 const busyOf = (e) => e instanceof ApiError && e.status === 409 && e.body?.busy === true ? e.body : null;
 const clock = (secs) => new Date(secs * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 /** "a sync of this folder is already running (applying a plan, started 16:25:35)". */
@@ -65,9 +63,8 @@ export function busyText(b) {
     const since = b.started ? `, started ${clock(b.started)}` : '';
     return `a sync of this folder is already running (${b.what || 'syncing'}${since})`;
 }
-// Another sync has the folder (a plan being applied from another window, the background watch):
-// nothing failed, so this is said calmly, with that sync's progress, and the folder is looked at
-// again once it ends. There is nothing to press: a retry could only queue a second sync.
+// Another sync has the folder: nothing failed, so say it calmly and look again when it ends. No
+// button: a retry could only queue a second sync.
 function busyWindows(dir, b, onDone) {
     let ended = false;
     const running = (a) => a.busy.some((x) => sameDir(x.folder, dir)) || a.jobs.some((j) => sameDir(j.folder, dir));
@@ -80,8 +77,6 @@ function busyWindows(dir, b, onDone) {
             h('p', { class: 'muted' }, 'nothing has gone wrong and nothing needs doing. this page follows it and looks at the folder again when it finishes.')
         ])];
 }
-// The plan's contents, from one preview call: what will be deleted, what needs a choice, and
-// what is added or replaced without one.
 function planWindows(r, choices, onChoose) {
     const ops = (op) => r.items.filter((i) => i.op === op);
     const decided = new Set(r.conflicts.map((c) => c.path));
@@ -125,8 +120,7 @@ export async function planView(root, dir, kind) {
         clear(body);
         body.append(...busyWindows(dir, b, () => { recheck().catch((e) => { err.textContent = e.message; }); }));
     };
-    // Where the folder stands when there is no plan to show: it was applied already (the page
-    // reloaded, or opened again from history), or another sync brought the changes in.
+    // No plan to show: it was applied already (a reload, or opened from history), or another sync did it.
     const nothingLeft = (now, title) => {
         clear(body);
         body.append(windowBox(title, [
@@ -134,8 +128,6 @@ export async function planView(root, dir, kind) {
             h('a', { class: 'button primary', href: folderLink }, 'open the folder')
         ]));
     };
-    // After another sync of the folder ends: the fresh plan if there is still something to bring in,
-    // otherwise where the folder stands now.
     async function recheck() {
         const now = await get(`/api/local/folder?dir=${enc(dir)}`);
         if (hasPlan(now)) {
@@ -198,9 +190,8 @@ export async function planView(root, dir, kind) {
         clear(body);
         body.append(...planWindows(r, choices, choose).filter(Boolean), windowBox('apply', h('div', { class: 'ls-row' }, go, h('a', { class: 'button', href: folderLink }, 'cancel, change nothing'))));
     }
-    // Asking for a plan the node has nothing for is refused, so a folder already at the node's
-    // version is told so calmly instead. Any other state (offline, line gone...) asks, and the
-    // refusal says why.
+    // Asking for a plan the node has nothing for is refused, so a folder already at the node's version
+    // is told so calmly; any other state asks, and the refusal says why.
     if (settled(f)) {
         nothingLeft(f, 'nothing to bring in');
         return;

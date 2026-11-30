@@ -1,9 +1,6 @@
-//! Storage numbers for the web UI, and the check that keeps new data inside the limit.
-//!
-//! Measuring a 1 TB drive takes a while, so the numbers are cached: the full per-project report
-//! for two minutes, and the single "bytes in use" figure the limit check needs for one minute plus
-//! whatever has been accepted since. The limit is read from `config.toml` at each refresh, so
-//! `stemma storage --limit` takes effect on a running server without a restart.
+//! Measuring a big drive is slow: the report is cached two minutes, the in-use figure one minute
+//! plus what was accepted since. The limit is re-read from `config.toml` at each refresh, so
+//! `stemma storage --limit` applies without a restart.
 
 use super::accounts::require_admin_browser;
 use super::error::{ApiError, ApiResult};
@@ -54,7 +51,6 @@ fn read_limit(root: &std::path::Path) -> Option<u64> {
 }
 
 impl AppState {
-    /// Current capacity: bytes in use (cached), the limit, and the drive's free space.
     pub(super) async fn capacity(&self) -> ApiResult<Capacity> {
         let (stale, limit_stale) = {
             let m = self.0.storage.lock();
@@ -106,7 +102,6 @@ impl AppState {
         m.added = m.added.saturating_sub(unused);
     }
 
-    /// The per-project report, from the cache unless `refresh`.
     pub(super) async fn storage_report(&self, refresh: bool) -> ApiResult<Arc<StorageReport>> {
         if !refresh {
             if let Some((at, r)) = &self.0.storage.lock().report {
@@ -136,8 +131,7 @@ pub struct StorageQuery {
     refresh: bool,
 }
 
-/// `GET /api/storage`. Admins get the whole store and the drive; everyone else only the projects
-/// they can see (sizes of projects you can't see are not revealed).
+/// Admins get the whole store and the drive; others only the projects they can see.
 pub async fn get(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,
@@ -184,8 +178,7 @@ pub async fn get(
     })))
 }
 
-/// `GET /api/storage/previews`: what the preview cache holds, by kind. Admin only. The cache is
-/// derived data (thumbnails, waveforms, playback copies), always rebuilt from the stored files.
+/// Admin only. Derived data, always rebuilt from the stored files.
 pub async fn previews(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,
@@ -228,9 +221,7 @@ pub struct PreviewSettingsBody {
     kinds: std::collections::BTreeMap<String, bool>,
 }
 
-/// `POST /api/storage/previews/settings`: the global switch and the per-kind switches. Saved in
-/// `config.toml`, applied at once. Switching off makes nothing new and builds nothing ahead; it
-/// never deletes what is cached (that is "clear").
+/// Saved in `config.toml`, applied at once. Switching off never deletes what is cached.
 pub async fn set_preview_settings(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,
@@ -270,8 +261,8 @@ pub struct ClearBody {
     kind: Option<String>,
 }
 
-/// `POST /api/storage/previews/clear`: deletes derived previews only (never chunks, manifests or
-/// snapshots) and forgets their records, failed ones too, so they are built again when wanted.
+/// Deletes derived previews only (never chunks, manifests or snapshots) and their records, failed
+/// ones too.
 pub async fn clear_previews(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,
@@ -301,8 +292,7 @@ pub struct LimitBody {
     limit_bytes: Option<u64>,
 }
 
-/// `POST /api/storage/limit`: an admin at the web page sets or clears the limit. It never removes
-/// data; it only decides what new data is accepted.
+/// It never removes data; it only decides what new data is accepted.
 pub async fn set_limit(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,
@@ -331,8 +321,7 @@ pub async fn set_limit(
     Ok(Json(json!({ "limit_bytes": limit })))
 }
 
-/// `GET /api/storage/copies`: the projects here that came from another node, with what is only
-/// held here (versions on local lines that no copy line has). Admin only.
+/// With what is only held here (versions on local lines that no copy line has). Admin only.
 pub async fn copies(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,
@@ -360,14 +349,11 @@ pub async fn copies(
 
 #[derive(Deserialize)]
 pub struct RemoveCopyBody {
-    /// The copy's name, typed to confirm.
     confirm: String,
 }
 
-/// `POST /api/storage/copies/{uid}/remove`: a node admin deletes a project that came from another
-/// node, for good, from this drive, whether or not they have any access to it (a friend can always
-/// clear a clone off their own disk). Only copies: a project made here is its project admins' to
-/// delete. The source is never touched. The name must be typed, as for any permanent delete.
+/// Copies only (a project made here is its admins' to delete), with or without access to it.
+/// The source is never touched, and the name must be typed.
 pub async fn remove_copy(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,

@@ -1,6 +1,4 @@
-// Settings: the highlight color and theme, per user (this node). Changes save and apply at once;
-// there is no separate save step. The server validates every value (see repo/prefs.rs) and
-// computes readable text shades for custom colors, so this page only shows and sends choices.
+// The server validates every value (repo/prefs.rs) and computes text shades for custom colors.
 import { machineAdmin } from './instance.js';
 import { h, clear, windowBox, ditherBand, tabStrip } from './dom.js';
 import { storageView } from './storage.js';
@@ -34,7 +32,6 @@ export async function settingsView(root: HTMLElement, user: string, role: Role =
   if (!prefs) throw new Error('Could not load your settings.');
   clear(root);
 
-  // One message line under the choices: what was saved, or why it was refused. Hidden when empty.
   const msg = h('p', { class: 'settings-msg', role: 'status', 'aria-live': 'polite' });
   const say = (text: string, isError: boolean) => { msg.textContent = text; msg.classList.toggle('error', isError); };
   const save = async (change: { accent?: string; theme?: string }, said: string) => {
@@ -44,7 +41,6 @@ export async function settingsView(root: HTMLElement, user: string, role: Role =
     }
   };
 
-  // ---- highlight ----
   const picks = prefs.presets.map((p) => {
     const light = h('span');
     light.style.background = p.palette.light.fill;
@@ -80,7 +76,6 @@ export async function settingsView(root: HTMLElement, user: string, role: Role =
     h('p', { class: 'muted' }, 'small text uses a darker or lighter shade of your color so it stays readable (4.5:1) in both themes. a color too close to either background is refused, with a note.'),
   ]);
 
-  // ---- theme ----
   const themeBtns = THEMES.map(([id, label]) => ({
     id,
     btn: h('button', { type: 'button', class: 'button', 'aria-pressed': 'false', onclick: () => save({ theme: id }, `theme: ${label}`) }, label),
@@ -90,7 +85,6 @@ export async function settingsView(root: HTMLElement, user: string, role: Role =
     h('p', { class: 'muted' }, 'the ◐ button in the top bar switches between light and dark at any time.'),
   ]);
 
-  // ---- account (moved here from the top bar) ----
   const account = windowBox('account', [
     avatarEditor(user),
     h('p', { class: 'tagline' }, `Signed in as ${user}.`),
@@ -141,7 +135,6 @@ function previewPane(theme: string) {
       ditherBand(25)));
 }
 
-// Which version this node runs, and (for an admin, when asked) whether a newer release exists.
 // Nothing is checked until the button is pressed, and nothing is downloaded or installed: the
 // answer links to the release page.
 async function aboutBox(role: Role) {

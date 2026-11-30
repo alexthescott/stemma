@@ -1,5 +1,3 @@
-//! Changing the folder to match a version, safely and resumably.
-
 use super::super::localcopy::InFolder;
 use super::localfiles::{
     current_hash, prune_empty_parents, rename_case, safe_join, same_file_by_case, sync_dir,
@@ -22,7 +20,6 @@ fn describe(paths: &[String]) -> String {
     }
 }
 
-/// Is the folder in a state this download may be applied to?
 fn check_state(
     root: &Path,
     local: &BTreeMap<String, String>,
@@ -135,22 +132,18 @@ pub(in crate::client) fn install_new(tmp: &Path, dest: &Path) -> Result<(), Down
     }
 }
 
-/// Which version a folder is moving from and to.
 #[derive(Clone, Copy)]
 pub struct Transition<'a> {
     /// What the folder last synced to.
     pub base: &'a [Entry],
-    /// What it should become.
     pub target: &'a [Entry],
-    /// The id of the target version.
     pub target_snapshot: &'a str,
     /// True when finishing an interrupted move (some files may already be in place).
     pub resuming: bool,
 }
 
-/// Moves `root` from `step.base` to `step.target`. `local` is the folder's current content
-/// (path -> hash). `before_commit` runs after every download is verified and before the first
-/// real file is touched (the journal is written there).
+/// `local` is path -> hash. `before_commit` runs after every download is verified and before the
+/// first real file is touched (the journal is written there).
 pub fn apply(
     root: &Path,
     local: &BTreeMap<String, String>,
@@ -166,8 +159,8 @@ pub fn apply(
     let writes = files_to_write(local, &target);
     let deletes = files_to_remove(local, &base, &target, &case_renamed);
 
-    // 1. Fetch and verify everything. Nothing real is touched yet. A file the folder already has
-    //    under another name (moved) is copied from there instead of downloaded.
+    // Nothing real is touched until every file is fetched and verified. A file the folder already
+    // has under another name is copied from there instead of downloaded.
     let leaving = writes
         .iter()
         .chain(&deletes)
@@ -186,7 +179,7 @@ pub fn apply(
 
     before_commit().map_err(DownError::Failed)?;
 
-    // 2. Commit, one file at a time, re-checking each file right before changing it.
+    // One file at a time, each re-checked right before it changes.
     let mut done = Applied::default();
     let mut changes = Changes::new(opts);
     for (new, old) in &case_renamed {
@@ -220,9 +213,8 @@ fn by_path(entries: &[Entry]) -> BTreeMap<&str, &Entry> {
     entries.iter().map(|e| (e.path.as_str(), e)).collect()
 }
 
-/// Files renamed only in case (`Kick.wav` -> `kick.wav`) on a drive that ignores case: both names
-/// are the one file here, so it is renamed in place, never written and then removed.
-/// New name -> the old entry.
+/// Case-only renames on a drive that ignores case: both names are one file here, so it is renamed
+/// in place, never written and then removed. New name -> the old entry.
 fn case_renames<'a>(
     root: &Path,
     local: &BTreeMap<String, String>,
@@ -327,9 +319,6 @@ fn commit_remove(root: &Path, e: &Entry) -> Result<bool, DownError> {
     prune_empty_parents(root, &dest);
     Ok(true)
 }
-
-// ---------------------------------------------------------------------------------------------
-// Talking to the server
 
 #[derive(Serialize, Deserialize, Debug)]
 pub(super) struct Journal {

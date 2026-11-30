@@ -1,5 +1,3 @@
-//! `stemma node` and `stemma peer`: this node's identity, and pairing with other nodes.
-
 use super::CliResult;
 use crate::identity::SignFor;
 use crate::identity::{fingerprint, NodeKey};
@@ -231,7 +229,6 @@ fn set_cloning(repo: &mut Repo, peer: &str, setting: Cloning) -> CliResult {
     Ok(())
 }
 
-/// `peer allow`: lets a peer read a project, once cloning to it is on.
 fn allow_reading(repo: &mut Repo, peer: &str, project: &str) -> CliResult {
     if !repo.cloning_allowed(peer)? {
         return Err(format!(
@@ -244,8 +241,6 @@ fn allow_reading(repo: &mut Repo, peer: &str, project: &str) -> CliResult {
     Ok(())
 }
 
-/// `peer sync`: pulls from the peer, then says how each mirrored line stands (moving those that
-/// are simply behind, with `--ff`).
 fn sync_with(dd: &DataDir, repo: &mut Repo, peer: &str, ff: bool) -> CliResult {
     pull_from(dd, repo, peer, None, false)?;
     println!();
@@ -257,7 +252,6 @@ fn sync_with(dd: &DataDir, repo: &mut Repo, peer: &str, ff: bool) -> CliResult {
     print_status(repo, Some(peer), behind)
 }
 
-/// `stemma peer invite`: a one-time pairing code, and the command to run on the other node.
 fn invite(dd: &DataDir, repo: &mut Repo, address: Option<String>) -> CliResult {
     let key = node_key(dd)?;
     let address = address
@@ -280,7 +274,6 @@ fn invite(dd: &DataDir, repo: &mut Repo, address: Option<String>) -> CliResult {
     Ok(())
 }
 
-/// `stemma peer add`: pairs with the node at `url` using the code it printed.
 fn add(dd: &DataDir, repo: &mut Repo, args: AddArgs) -> CliResult {
     let AddArgs {
         url,
@@ -306,7 +299,6 @@ fn add(dd: &DataDir, repo: &mut Repo, args: AddArgs) -> CliResult {
     Ok(())
 }
 
-/// `stemma peer list`: each paired node, and what it may read and push into.
 fn list(repo: &Repo) -> CliResult {
     let peers = repo.list_peers()?;
     if peers.is_empty() {
@@ -348,7 +340,6 @@ fn names_or_nothing(names: &[String]) -> String {
     }
 }
 
-/// Opens the connection to a paired peer.
 fn connect(
     dd: &DataDir,
     repo: &Repo,
@@ -365,7 +356,6 @@ fn connect(
     Ok((p, Http::new(&server, None), key))
 }
 
-/// The room a transfer into this store has left: the storage limit and the drive's free space.
 fn room_for_new_data(dd: &DataDir, repo: &Repo) -> Result<Option<u64>, Box<dyn std::error::Error>> {
     Ok(
         crate::repo::storage::capacity_now(repo.blobs(), dd.config.storage_limit_bytes, dd.root())?
@@ -421,8 +411,7 @@ fn pull_from(
         }
     }
     let chosen = chosen_projects(listed, peer, project)?;
-    // When the server started this pull, it shows the projects still arriving; only new ones are
-    // "arriving" (a project already here is just updated).
+    // Set when the server started this pull; only projects new here count as arriving.
     let arrivals = crate::peer::arriving::ArrivalFile::from_env();
     let mut waiting: Vec<String> = Vec::new();
     if arrivals.is_some() {
@@ -477,7 +466,6 @@ fn pull_from(
     Ok(())
 }
 
-/// One project's pull, as `peer pull --json` reports it.
 fn pull_report_json(r: &ProjectPull) -> serde_json::Value {
     json!({
         "project": r.name, "created": r.created, "snapshots": r.snapshots,
@@ -492,7 +480,6 @@ fn pull_report_json(r: &ProjectPull) -> serde_json::Value {
     })
 }
 
-/// One project's pull, for a person reading the terminal.
 fn print_pull_report(r: &ProjectPull, peer: &str) {
     println!(
         "{}{}: {} new version(s), {} chunk(s), {}",
@@ -536,7 +523,7 @@ fn print_pull_report(r: &ProjectPull, peer: &str) {
     }
 }
 
-/// What a fetch from this peer would bring, without downloading or changing anything.
+/// Downloads and changes nothing.
 fn check_peer(
     dd: &DataDir,
     repo: &Repo,
@@ -623,7 +610,6 @@ fn push_to(
     Ok(())
 }
 
-/// `peer push --dry-run`: what a push would send, without sending it.
 fn print_push_plan(plan: &PushPlan, json: bool) -> CliResult {
     if json {
         println!("{}", serde_json::to_string(plan)?);
@@ -648,9 +634,7 @@ fn print_push_plan(plan: &PushPlan, json: bool) -> CliResult {
 /// What `peer status` / `peer sync` does with a local line that is simply behind its mirror.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Behind {
-    /// Say so, and how to move it.
     Report,
-    /// Move it forward (`peer sync --ff`).
     FastForward,
 }
 
@@ -662,7 +646,6 @@ fn peer_key(repo: &Repo, peer: Option<&str>) -> Result<Option<String>, Box<dyn s
     })
 }
 
-/// `peer status --json`: one row per mirror line.
 fn print_status_json(repo: &mut Repo, peer: Option<&str>) -> CliResult {
     let key = peer_key(repo, peer)?;
     let mut rows = Vec::new();
@@ -685,7 +668,6 @@ fn print_status_json(repo: &mut Repo, peer: Option<&str>) -> CliResult {
     Ok(())
 }
 
-/// Prints each mirror's state, project by project, after what the other node removed.
 fn print_status(repo: &mut Repo, peer: Option<&str>, behind: Behind) -> CliResult {
     let key = peer_key(repo, peer)?;
     let mut any = false;
@@ -738,7 +720,6 @@ fn print_removals(repo: &mut Repo, project: ProjectId, key: Option<&String>) -> 
     Ok(())
 }
 
-/// How the local line `local` stands against `mirror`, and what to do about it.
 fn describe_line(state: LineSync, local: &str, mirror: &str, project: &str) -> String {
     match state {
         LineSync::InSync => format!("same as {mirror}"),

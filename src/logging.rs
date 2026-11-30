@@ -1,14 +1,5 @@
-//! The services' log lines (`serve`, `watch`, `tray`): one format, local time with its offset, a
-//! level, and the part of Stemma that is speaking. Everything goes to this process's stderr, which
-//! launchd (or the Windows task) points at `stemma-<name>.log`; nothing ever leaves the computer.
-//!
-//! ```text
-//! 2026-11-11T19:45:02-08:00 WARN [sync] another sync of this folder is already running (...)
-//! ```
-//!
-//! What to log: anything refused or failed, background work starting and finishing, and slow
-//! requests. Never tokens, cookies, passwords or request bodies. Quiet by default;
-//! `STEMMA_LOG=debug` adds detail while chasing a bug.
+//! Service logs go to stderr, which launchd (or the Windows task) points at `stemma-<name>.log`.
+//! Never log tokens, cookies, passwords or request bodies.
 
 use crate::locks::LockOrRecover;
 use std::collections::HashSet;
@@ -41,7 +32,6 @@ macro_rules! log_error {
     };
 }
 
-/// A warning written only the first time its text is seen in this process.
 macro_rules! log_warn_once {
     ($component:expr, $($arg:tt)*) => {{
         let msg = format!($($arg)*);
@@ -80,7 +70,6 @@ impl Level {
     }
 }
 
-/// The quietest level written: `STEMMA_LOG`, else info.
 fn threshold() -> Level {
     static T: OnceLock<Level> = OnceLock::new();
     *T.get_or_init(|| {
@@ -95,7 +84,7 @@ pub fn enabled(level: Level) -> bool {
     level >= threshold()
 }
 
-/// Writes one line. Use the macros (`log_info!` and friends) rather than calling this.
+/// Call through the macros (`log_info!` and friends).
 pub fn write(level: Level, component: &str, args: fmt::Arguments) {
     if !enabled(level) {
         return;
@@ -119,8 +108,7 @@ pub fn format_line(ts: &str, level: Level, component: &str, args: fmt::Arguments
     format!("{ts} {} [{component}] {msg}", level.name())
 }
 
-/// True the first time `key` is seen in this process. For warnings that would otherwise repeat on
-/// every request (a loose folder permission, say).
+/// True the first time `key` is seen in this process.
 pub fn first_time(key: &str) -> bool {
     static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     SEEN.get_or_init(Default::default)
@@ -128,8 +116,7 @@ pub fn first_time(key: &str) -> bool {
         .insert(key.to_owned())
 }
 
-/// Whether a line of another stemma process's stderr is only a warning or a note (a log line
-/// below ERROR, or an old-style `warning:` line), so the real reason for a failure is found.
+/// Whether a line of another stemma process's stderr is below ERROR (or a `warning:` line).
 pub fn is_not_the_reason(line: &str) -> bool {
     let line = line.trim();
     if line.is_empty() || line.starts_with("warning:") {
@@ -147,8 +134,7 @@ fn looks_like_timestamp(s: &str) -> bool {
     b.len() >= 20 && b[4] == b'-' && b[7] == b'-' && b[10] == b'T' && b[13] == b':'
 }
 
-/// `"stemma serve"`: which command this process is, for lock holders and the log. Global options
-/// (`--data-dir <dir>`) are skipped.
+/// `"stemma serve"`, skipping global options (`--data-dir <dir>`).
 pub fn process_label() -> String {
     static L: OnceLock<String> = OnceLock::new();
     L.get_or_init(|| {
@@ -170,10 +156,7 @@ pub fn process_label() -> String {
     .clone()
 }
 
-// ---- time ----------------------------------------------------------------------------------
-
-/// `2026-11-11T19:45:02-08:00`: local time with its offset, so a line is never ambiguous. Falls
-/// back to UTC (`...Z`) where the local zone can't be read.
+/// Local time with its offset; UTC (`...Z`) where the local zone can't be read.
 pub fn timestamp(secs: u64) -> String {
     let (y, mo, d, h, mi, s, zone) = if let Some((y, mo, d, h, mi, s, off)) = local_parts(secs) {
         let sign = if off < 0 { '-' } else { '+' };
@@ -194,7 +177,6 @@ pub fn timestamp(secs: u64) -> String {
     format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}{zone}")
 }
 
-/// `19:44:58` in local time, for messages a person reads.
 pub fn clock_time(secs: u64) -> String {
     let (_, _, _, h, mi, s, _) = local_parts(secs).unwrap_or_else(|| {
         let (y, mo, d, h, mi, s) = utc_parts(secs);
@@ -226,8 +208,7 @@ fn local_parts(secs: u64) -> Option<Parts> {
     ))
 }
 
-/// Windows: the time zone's rules for that date (so daylight saving is right for old lines too),
-/// and the offset is how far the local wall clock is from UTC.
+/// Uses the zone's rules for that date, so daylight saving is right for old lines too.
 #[cfg(windows)]
 #[expect(
     clippy::cast_possible_truncation,
@@ -286,8 +267,7 @@ fn local_parts(_secs: u64) -> Option<Parts> {
     None
 }
 
-/// Calendar date and time of day in UTC (Howard Hinnant's days-to-civil):
-/// `(year, month, day, hour, minute, second)`.
+/// UTC `(year, month, day, hour, minute, second)` (Howard Hinnant's days-to-civil).
 #[expect(
     clippy::cast_possible_wrap,
     clippy::cast_possible_truncation,
@@ -316,15 +296,10 @@ pub(crate) fn utc_parts(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
     )
 }
 
-// ---- the log file --------------------------------------------------------------------------
-
-/// Past this size, a service's log is set aside at startup so it never grows without end.
 pub const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
 
-/// Called once when a service starts (`name` is `serve`, `watch` or `tray`): if its log has grown
-/// past [`MAX_LOG_BYTES`], the old lines move to `stemma-<name>.log.1` (replacing an older one)
-/// and the log starts empty. The file is truncated rather than replaced because launchd holds it
-/// open (in append mode) for this process. Also makes the log readable by its owner only.
+/// Past [`MAX_LOG_BYTES`], copies the log to `.log.1` and truncates it (not replaced: launchd
+/// holds it open in append mode). Also makes it owner-only.
 pub fn start_service_log(name: &str) {
     let Some(dir) = crate::platform::log_dir() else {
         return;
@@ -367,20 +342,16 @@ pub fn rotate_if_big(path: &Path, max: u64) -> std::io::Result<bool> {
     Ok(true)
 }
 
-// ---- tests ---------------------------------------------------------------------------------
-
 #[cfg(test)]
 static CAPTURED: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
-/// Starts collecting every line written from now on (by any test running at the same time, too),
-/// so a test can check what was or was not logged.
+/// Collects every line from now on, including lines from tests running at the same time.
 #[cfg(test)]
 pub fn capture() {
     let mut c = CAPTURED.lock_or_recover();
     c.get_or_insert_with(Vec::new);
 }
 
-/// Every line collected since [`capture`] was first called.
 #[cfg(test)]
 pub fn captured() -> Vec<String> {
     CAPTURED.lock_or_recover().clone().unwrap_or_default()
@@ -418,8 +389,6 @@ mod tests {
         }
     }
 
-    /// Lines are in local time on every platform the services run on (Windows used to fall back
-    /// to UTC), and the offset they carry is exactly the distance from UTC.
     #[cfg(any(unix, windows))]
     #[test]
     fn local_time_is_known_and_its_offset_is_right() {

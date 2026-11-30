@@ -1,5 +1,3 @@
-//! Role x endpoint matrix for per-project access, plus the ways people try to get around it.
-
 use super::tests::*;
 use super::{auth, router, session, AppState, ServeOptions};
 use crate::repo::{Access, Role};
@@ -16,7 +14,7 @@ pub(super) struct World {
     pub(super) eddie: (String, String), // editor of "shared"
     pub(super) vera: (String, String),  // viewer of "shared"
     pub(super) sam: (String, String),   // member with no access to anything
-    pub(super) secret_snapshot: String, // a snapshot id that only exists in "secret"
+    pub(super) secret_snapshot: String,
 }
 
 async fn login_as(app: &Router, name: &str) -> (String, String) {
@@ -116,7 +114,6 @@ pub(super) async fn status(
     .status
 }
 
-/// GET as `name`, returning the JSON body.
 async fn status_json(w: &World, name: &str, uri: &str) -> Value {
     let (tok, _) = who(w, name);
     send(
@@ -254,7 +251,7 @@ async fn write_endpoints_match_the_role() {
         ("admin", OK, OK, OK),
         ("olga", OK, OK, OK),
         ("eddie", OK, OK, OK),
-        ("vera", DENIED, DENIED, OK), // viewers may look and fork into a project of their own
+        ("vera", DENIED, DENIED, OK),
         ("sam", NO, NO, NO),
     ];
     for (who, upload, fork_line, fork_project) in cases {
@@ -327,7 +324,6 @@ async fn sharing_endpoints_are_owner_only() {
         .await;
         assert_ne!(del, OK, "{who} must not be able to unshare");
     }
-    // Everyone logged in can read the list of names (to pick who to share with).
     assert_eq!(
         get(&w.e.app, "/api/people", &w.sam.0).await.json()["people"]
             .as_array()
@@ -375,7 +371,6 @@ async fn a_snapshot_id_from_a_hidden_project_cannot_be_used_as_a_key() {
             assert_eq!(line, NO, "{who} fork-line by foreign id");
         }
     }
-    // Nothing was created by those attempts.
     let admin_list = get(&w.e.app, "/api/projects", &w.admin.0).await.json();
     let names: Vec<&str> = admin_list["projects"]
         .as_array()
@@ -384,7 +379,6 @@ async fn a_snapshot_id_from_a_hidden_project_cannot_be_used_as_a_key() {
         .map(|p| p["name"].as_str().unwrap())
         .collect();
     assert!(!names.iter().any(|n| n.starts_with("leak-")), "{names:?}");
-    // A snapshot that IS in the project still resolves by id.
     let own = get(&w.e.app, "/api/projects/shared/log", &w.vera.0)
         .await
         .json()["snapshots"][0]["id"]
@@ -407,7 +401,6 @@ async fn a_snapshot_id_from_a_hidden_project_cannot_be_used_as_a_key() {
 #[tokio::test]
 async fn forking_makes_the_forker_the_owner_and_hides_unseen_origins() {
     let w = world().await;
-    // Vera (viewer) forks "shared": she now owns her fork and can share it.
     assert_eq!(
         status(
             &w,
@@ -527,8 +520,6 @@ async fn members_can_create_their_own_projects() {
     );
 }
 
-/// Nothing is shared with the admin: they get the same not-found as anyone else, on every
-/// route, and the project never shows in their list.
 #[tokio::test]
 async fn admins_see_only_projects_they_are_members_of() {
     let hash = auth::hash_password(PW).unwrap();
@@ -570,7 +561,6 @@ async fn admins_see_only_projects_they_are_members_of() {
     assert_eq!(get(&e.app, "/api/projects/boss-own", &tok).await.status, OK);
 }
 
-/// Anyone who can see a project can see who owns it and who else is in; non-members can't.
 #[tokio::test]
 async fn the_access_summary_names_owners_and_members() {
     let w = world().await;
@@ -616,13 +606,11 @@ fn who_tok<'a>(w: &'a World, name: &str) -> (&'a str, &'a str) {
     (t.as_str(), c.as_str())
 }
 
-/// A project can have several owners, but never none.
 #[tokio::test]
 async fn a_project_keeps_at_least_one_owner() {
     let w = world().await;
     // "secret" is owned by the admin alone.
     let (tok, csrf) = (&w.admin.0, &w.admin.1);
-    // They can't demote or remove themselves while they are the only owner...
     let demote = post(
         &w.e.app,
         "/api/projects/secret/members",
@@ -644,7 +632,6 @@ async fn a_project_keeps_at_least_one_owner() {
     )
     .await;
     assert_eq!(remove.status, StatusCode::BAD_REQUEST);
-    // ...but once there is a second owner they can step down.
     let promote = post(
         &w.e.app,
         "/api/projects/secret/members",
@@ -669,7 +656,6 @@ async fn a_project_keeps_at_least_one_owner() {
     assert_eq!(j["owners"], json!(["olga"]));
 }
 
-/// This node, with the local sync routes mounted, and the people in `world`.
 fn with_local_routes(w: &World, cfg: &std::path::Path) -> Router {
     router(
         AppState::new(
@@ -737,9 +723,8 @@ async fn only_the_admin_at_a_browser_can_reach_the_hosts_own_folders() {
     assert_eq!(admin.status, OK);
 }
 
-/// The host's admin opening the node from a phone, or through `tailscale serve` on the node's own
-/// computer, is not at that computer: its folders and disk stay out of reach, and the page is told
-/// it is remote so it offers no folder sync.
+/// Through a phone or `tailscale serve` the admin is remote: no folders or disk, and the page
+/// offers no folder sync.
 #[tokio::test]
 async fn the_hosts_folders_are_closed_to_its_admin_from_another_computer() {
     let w = world().await;
@@ -823,7 +808,6 @@ async fn the_hosts_folders_are_closed_to_its_admin_from_another_computer() {
     assert_eq!(here.header("cache-control"), "no-store");
 }
 
-/// A node with no client config on its computer has no folders to offer, even locally.
 #[tokio::test]
 async fn a_node_without_local_routes_offers_no_folders() {
     let w = world().await;
@@ -834,9 +818,6 @@ async fn a_node_without_local_routes_offers_no_folders() {
     );
 }
 
-/// The set-up screen lists the nodes this computer uses. On a node host that route was missing,
-/// so "set up this computer" showed "Not Found"; it must answer for the admin and stay closed to
-/// everyone else.
 #[tokio::test]
 async fn the_set_up_screens_node_list_exists_on_a_node_host_for_its_admin_only() {
     let w = world().await;
@@ -980,7 +961,6 @@ async fn sharing_and_unsharing_take_effect_immediately() {
         "already removed"
     );
 
-    // Input validation.
     let bad = |user: &'static str, access: &'static str| {
         let w = &w;
         async move {
@@ -1097,7 +1077,6 @@ async fn editors_upload_and_the_author_is_recorded() {
         .await
         .json();
     assert_eq!(log["snapshots"][0]["author"], "eddie");
-    // Another person's upload session is not yours.
     let other = get(&w.e.app, &format!("/api/uploads/{id}"), &w.olga.0).await;
     assert_eq!(other.status, NO);
 }
@@ -1197,11 +1176,9 @@ async fn deleting_a_project_is_owner_only_and_must_be_confirmed() {
         async move { status(w, who, Method::DELETE, &uri, None).await }
     };
 
-    // Hidden or read/write-only roles can't, and nothing happens.
     assert_eq!(del("sam", "shared").await, NO);
     assert_eq!(del("vera", "shared").await, DENIED);
     assert_eq!(del("eddie", "shared").await, DENIED);
-    // Even an owner has to say the name: no confirmation, a wrong one, or a near miss.
     for bad in ["", "wrong", "Shared", "shared%20", "secret"] {
         assert_eq!(del("olga", bad).await, StatusCode::BAD_REQUEST, "{bad:?}");
     }
@@ -1223,7 +1200,6 @@ async fn deleting_a_project_is_owner_only_and_must_be_confirmed() {
         "still there after all those refusals"
     );
 
-    // CSRF is required like any other write.
     let r = send(
         &w.e.app,
         Method::DELETE,
@@ -1236,7 +1212,6 @@ async fn deleting_a_project_is_owner_only_and_must_be_confirmed() {
     .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
 
-    // The owner can; it's gone for everyone, and other projects are untouched.
     let r = send(
         &w.e.app,
         Method::DELETE,
@@ -1261,7 +1236,6 @@ async fn deleting_a_project_is_owner_only_and_must_be_confirmed() {
         status(&w, "admin", Method::GET, "/api/projects/secret/log", None).await,
         OK
     );
-    // Deleting again is a clean 404, and the name is free to reuse.
     assert_eq!(del("olga", "shared").await, NO);
     assert_eq!(
         status(
@@ -1279,7 +1253,6 @@ async fn deleting_a_project_is_owner_only_and_must_be_confirmed() {
 #[tokio::test]
 async fn admins_can_delete_any_project_and_forks_survive_their_origin() {
     let w = world().await;
-    // Olga forks "shared"; the fork is hers.
     let snap = get(&w.e.app, "/api/projects/shared/log", &w.olga.0)
         .await
         .json()["snapshots"][0]["id"]
@@ -1297,7 +1270,6 @@ async fn admins_can_delete_any_project_and_forks_survive_their_origin() {
         .await,
         OK
     );
-    // An admin (who isn't a member) deletes the origin.
     assert_eq!(
         status(
             &w,
@@ -1309,7 +1281,6 @@ async fn admins_can_delete_any_project_and_forks_survive_their_origin() {
         .await,
         OK
     );
-    // The fork still opens, lists its files and downloads them.
     for uri in [
         "/api/projects/olgas-copy/log",
         "/api/projects/olgas-copy/tree",
@@ -1340,7 +1311,6 @@ async fn archiving_hides_a_project_keeps_it_and_can_be_undone_or_made_permanent(
         async move { status(w, who, Method::POST, uri, None).await }
     };
 
-    // Only an owner may archive; others see nothing change.
     assert_eq!(post("vera", "/api/projects/shared/archive").await, DENIED);
     assert_eq!(post("sam", "/api/projects/shared/archive").await, NO);
     assert_eq!(
@@ -1349,7 +1319,6 @@ async fn archiving_hides_a_project_keeps_it_and_can_be_undone_or_made_permanent(
     );
 
     assert_eq!(post("olga", "/api/projects/shared/archive").await, OK);
-    // Hidden and read-only for everyone, with a reason rather than a bare 404 for people with access.
     for who in ["olga", "vera", "admin"] {
         assert_eq!(
             status(&w, who, Method::GET, "/api/projects/shared/log", None).await,
@@ -1365,21 +1334,18 @@ async fn archiving_hides_a_project_keeps_it_and_can_be_undone_or_made_permanent(
         .all(|p| p["name"] != "shared"));
     let archived = status_json(&w, "olga", "/api/archived-projects").await;
     assert_eq!(archived["projects"][0]["name"], "shared");
-    // Archived twice is refused; sam still cannot see it.
     assert_eq!(
         post("olga", "/api/projects/shared/archive").await,
         StatusCode::FORBIDDEN
     );
     assert_eq!(post("sam", "/api/projects/shared/restore").await, NO);
 
-    // Undo: it is exactly as it was.
     assert_eq!(post("olga", "/api/projects/shared/restore").await, OK);
     assert_eq!(
         status(&w, "vera", Method::GET, "/api/projects/shared/log", None).await,
         OK
     );
 
-    // Permanent delete works from the archive too, and then it is truly gone.
     assert_eq!(post("olga", "/api/projects/shared/archive").await, OK);
     assert_eq!(
         status(
@@ -1427,7 +1393,6 @@ async fn purging_history_is_owner_only_confirmed_and_previewable() {
     };
     let before = latest("olga").await;
 
-    // Not an owner: refused, and nothing happens. A stranger can't even tell it exists.
     assert_eq!(
         purge("eddie", json!({"paths": ["notes.txt"], "dry_run": true}))
             .await
@@ -1446,7 +1411,6 @@ async fn purging_history_is_owner_only_confirmed_and_previewable() {
             .status,
         NO
     );
-    // Bad requests.
     assert_eq!(
         purge("olga", json!({"paths": []})).await.status,
         StatusCode::BAD_REQUEST
@@ -1458,20 +1422,17 @@ async fn purging_history_is_owner_only_confirmed_and_previewable() {
         StatusCode::BAD_REQUEST
     );
 
-    // A dry run reports and changes nothing; it says the file is live in main.
     let r = purge("olga", json!({"paths": ["notes.txt"], "dry_run": true})).await;
     assert_eq!(r.status, OK, "{}", String::from_utf8_lossy(&r.body));
     assert_eq!(r.json()["plan"]["files_matched"], 1);
     assert_eq!(r.json()["plan"]["live_in_lines"][0], "main");
     assert_eq!(latest("olga").await, before);
 
-    // The real thing needs the project's name.
     for confirm in [json!(null), json!("wrong"), json!("Shared")] {
         let r = purge("olga", json!({"paths": ["notes.txt"], "confirm": confirm})).await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{confirm}");
     }
     assert_eq!(latest("olga").await, before);
-    // No match is a clean 404, not a no-op rewrite.
     let r = purge("olga", json!({"paths": ["nope.txt"], "confirm": "shared"})).await;
     assert_eq!(r.status, NO);
 
@@ -1485,7 +1446,6 @@ async fn purging_history_is_owner_only_confirmed_and_previewable() {
         .unwrap()
         .iter()
         .all(|e| e["path"] != "notes.txt"));
-    // The old id still leads somewhere: a client that remembers it can be told where it went.
     let alias = status_json(
         &w,
         "vera",
@@ -1493,7 +1453,6 @@ async fn purging_history_is_owner_only_confirmed_and_previewable() {
     )
     .await;
     assert_eq!(alias["id"], latest("olga").await);
-    // The other project is untouched.
     assert_eq!(
         status(&w, "admin", Method::GET, "/api/projects/secret/log", None).await,
         OK
@@ -1545,7 +1504,6 @@ async fn removing_a_path_needs_editor_access_and_keeps_old_versions() {
         .unwrap()
         .iter()
         .all(|e| !e["path"].as_str().unwrap().starts_with("dir/")));
-    // The previous version still has it.
     let old = snaps[1]["id"].as_str().unwrap();
     let tree = status_json(&w, "vera", &format!("/api/projects/shared/tree?ref={old}")).await;
     assert!(tree["entries"]
@@ -1555,7 +1513,7 @@ async fn removing_a_path_needs_editor_access_and_keeps_old_versions() {
         .any(|e| e["path"].as_str().unwrap().starts_with("dir/")));
 }
 
-/// `/api/instance` without the node's key, after checking a node names one (it changes per node).
+/// Strips the node's key (it differs per node), after checking it is there.
 fn without_node(mut v: Value) -> Value {
     let key = v.as_object_mut().and_then(|o| o.remove("node"));
     let key = key.as_ref().and_then(Value::as_str).unwrap_or_default();

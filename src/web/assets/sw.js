@@ -1,11 +1,6 @@
 "use strict";
-// Keeps listings, previews and the app itself in the browser, so a phone or a home-screen app
-// still shows what it has seen when the node cannot be reached. The same rules as the disk cache
-// in src/client/webcache.rs: only what is named here is kept, and while the node answers it is
-// always asked. Client mode refuses to serve this file, because that server already keeps a copy.
-//
-// Audio and original files are left entirely alone: a Range request answered by a service worker
-// breaks scrubbing on iOS. This is the worker's whole job, and it never answers one.
+// Same rules as src/client/webcache.rs: only what is named here is kept, and while the node answers
+// it is always asked. Never answers a Range request: one answered by a service worker breaks iOS scrubbing.
 const worker = self;
 const SHELL = 'stemma-shell-v1';
 const DATA = 'stemma-data-v1';
@@ -40,7 +35,6 @@ function offlineCopy(kept) {
     return new Response(kept.body, { status: kept.status, statusText: kept.statusText, headers });
 }
 const noNode = () => new Response(JSON.stringify({ error: 'no node is reachable from this device', offline: true }), { status: 503, headers: { 'content-type': 'application/json', [OFFLINE_HEADER]: '1' } });
-/** Removes the oldest entries of one kind once there are more than `limit`. */
 async function trim(cache, kind, limit) {
     const mine = (await cache.keys()).filter((r) => classify(new URL(r.url)) === kind);
     await Promise.all(mine.slice(0, Math.max(0, mine.length - limit)).map((r) => cache.delete(r)));

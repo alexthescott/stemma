@@ -1,24 +1,20 @@
-//! SQLite metadata: schema, migrations, connection setup. Mutable state only;
-//! all content lives in the object store and the `snapshots` table is an index
-//! that can be rebuilt from snapshot objects.
+//! Mutable state only: content lives in the object store, and the `snapshots` table is an
+//! index that can be rebuilt from snapshot objects.
 
 use rusqlite::Connection;
 use std::path::Path;
 
-/// A time, size or count as SQLite stores it. SQLite's integers are i64 and Stemma's are u64, so
-/// this reinterprets the bits rather than converting: every u64 comes back exactly through
-/// [`from_sql_int`] (a snapshot's timestamp is part of its hash), and every real value (below
-/// 2^63) keeps its order in SQL comparisons.
+/// Reinterprets the bits, so every u64 round-trips through [`from_sql_int`] (a snapshot's
+/// timestamp is part of its hash) and values below 2^63 keep their order in SQL.
 pub(crate) fn to_sql_int(v: u64) -> i64 {
     v.cast_signed()
 }
 
-/// A count as SQLite stores it (no real count comes near i64::MAX).
+/// Saturates; no real count comes near i64::MAX.
 pub(crate) fn count_to_sql(n: usize) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
-/// The u64 that [`to_sql_int`] stored.
 pub(crate) fn from_sql_int(v: i64) -> u64 {
     v.cast_unsigned()
 }
@@ -420,11 +416,7 @@ CREATE UNIQUE INDEX peer_removals_once ON peer_removals(peer_key, project_id, ki
 #[derive(Debug)]
 pub enum DbError {
     Sqlite(rusqlite::Error),
-    /// The database was written by a newer build than this one.
-    TooNew {
-        found: usize,
-        supported: usize,
-    },
+    TooNew { found: usize, supported: usize },
 }
 
 impl std::fmt::Display for DbError {
@@ -450,9 +442,8 @@ impl From<rusqlite::Error> for DbError {
 /// Opens (creating if absent) and migrates the database.
 pub fn open(path: &Path) -> Result<Connection, DbError> {
     let mut conn = Connection::open(path)?;
-    // WAL + NORMAL: the database can never be corrupted by a yanked drive or power loss; at worst
-    // the last few committed transactions are lost (owner-approved trade for faster writes).
-    // Object files are fsynced separately, so a snapshot's data is never half-written.
+    // WAL + NORMAL (owner-approved): a yanked drive loses at most the last few commits, never
+    // corrupts. Object files are fsynced separately.
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
@@ -466,8 +457,7 @@ pub fn open(path: &Path) -> Result<Connection, DbError> {
     Ok(conn)
 }
 
-/// A connection that can only read, for a database [`open`] has already set up. WAL lets it see
-/// the latest commit while a writer is busy.
+/// Read-only; the database must already be set up by [`open`].
 pub fn open_reader(path: &Path) -> Result<Connection, DbError> {
     let conn = Connection::open(path)?;
     conn.execute_batch(
@@ -504,9 +494,8 @@ fn migrate(conn: &mut Connection) -> Result<(), DbError> {
 mod tests {
     use super::*;
 
-    /// RUSTSEC-2026-0459: SQLite before 3.54.0 can return uninitialized memory when a database is
-    /// opened beside a write-ahead log with a different page size. `cargo audit` finds the same
-    /// thing from the lockfile; this fails offline if the bundled copy is ever rolled back.
+    /// RUSTSEC-2026-0459 (uninitialized memory with a WAL of another page size). Fails offline
+    /// if the bundled SQLite is ever rolled back.
     #[test]
     fn the_bundled_sqlite_has_the_wal_page_size_fix() {
         assert!(

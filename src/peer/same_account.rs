@@ -1,7 +1,5 @@
-//! Telling a paired node that the two nodes are one person's (or no longer are). The person's
-//! agreement is the home node's signed assertion (`identity::signin`, purpose `same-account`); the
-//! visiting node shows it to the home node, which checks it is its own and still fresh before it
-//! believes it. Either side can say "other" again, which removes nothing.
+//! Telling a paired node the two are one person's, or no longer are (docs/sync-model.md). The
+//! proof is the home node's own signed assertion, which it checks before believing.
 
 use crate::identity::{NodeKey, SignFor};
 use crate::net::host::{check_transport, parse_server_url};
@@ -36,7 +34,6 @@ pub fn confirm(
     send(key, peer_url, peer_key, &json!({ "assertion": assertion }))
 }
 
-/// Tells the other node the pairing is a different person's again.
 pub fn set_other(key: &NodeKey, peer_url: &str, peer_key: &str) -> Result<(), String> {
     send(key, peer_url, peer_key, &json!({ "kind": "other" }))
 }

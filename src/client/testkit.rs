@@ -1,5 +1,3 @@
-//! Folders, files and a fake node for the client's tests.
-
 use super::down::{Entry, Source, TRASH_DIR};
 use super::scan;
 use crate::ingest::IgnoreRules;
@@ -36,7 +34,6 @@ impl Source for Fake {
     }
 }
 
-/// A node holding `files`.
 pub fn fake(files: &[&[u8]]) -> Fake {
     Fake {
         blobs: files.iter().map(|d| (hash(d), d.to_vec())).collect(),
@@ -49,7 +46,6 @@ pub fn hash(b: &[u8]) -> String {
     blake3::hash(b).to_hex().to_string()
 }
 
-/// A manifest entry for `data` at `path`.
 pub fn entry(path: &str, data: &[u8]) -> Entry {
     Entry {
         path: path.into(),

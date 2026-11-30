@@ -1,5 +1,4 @@
-// Shared bits for settings ▸ storage and sync ▸ nodes: the explicit node actions (check, fetch, push)
-// and small formatters. Nothing here runs by itself: every transfer starts from a button.
+// Nothing here runs by itself: every node transfer starts from a button.
 import { get, post, del, ApiError } from './api.js';
 import { enc, poll } from './util.js';
 export const nodeUrls = {
@@ -20,6 +19,8 @@ export const nodeUrls = {
 };
 export const getNodes = () => get(nodeUrls.list);
 export const unpair = (name) => del(nodeUrls.peer(name));
+/** Rejects if it couldn't start; a failed transfer resolves with state "failed" and its message
+  *  in `error`. */
 export async function runJob(peer, body, onTick) {
     const { id } = await post(nodeUrls.jobs(peer), body);
     let lastJob = { state: 'running' };
@@ -43,7 +44,7 @@ export async function runJob(peer, body, onTick) {
         throw new ApiError(0, 'the transfer is taking very long. check sync ▸ nodes later.');
     return job;
 }
-// "██████░░░░░░" in a fixed width. Partial cells are not drawn: the numbers beside it are exact.
+// Partial cells are not drawn: the numbers beside it are exact.
 export function asciiBar(fraction, width = 28) {
     const f = Math.max(0, Math.min(1, Number.isFinite(fraction) ? fraction : 0));
     const filled = Math.round(f * width);

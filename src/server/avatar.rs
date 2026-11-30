@@ -1,5 +1,5 @@
-//! Profile pictures over HTTP. Anyone signed in can see anyone's picture on this node (it is a
-//! small, trusted group); only the person themselves can change or remove theirs.
+//! Profile pictures: anyone signed in can see anyone's; only the person can change or remove
+//! theirs.
 
 use super::error::{ApiError, ApiResult};
 use super::files;
@@ -50,8 +50,7 @@ pub async fn get_for_user(
     picture(found, &headers)
 }
 
-/// The same picture by account name, which is what the page has beside a version, a note or a
-/// member. A name with no account here (a version pulled from another node) is simply "no picture".
+/// A name with no account here (a version pulled from another node) is "no picture".
 pub async fn get_for_name(
     State(state): State<AppState>,
     Extension(_sess): Extension<Session>,

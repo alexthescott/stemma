@@ -1,7 +1,4 @@
-// Nodes: link to other Stemma nodes, choose which way each project may move, and run the
-// explicit actions. There is no background syncing between nodes: every transfer is a press of a
-// button and moves whole versions (snapshots). Fetching only adds copies named line@node; your own
-// lines never move. Merging a copy into your line is the existing merge dialog.
+// Fetching only adds copies named line@node; your own lines never move.
 import { h, clear, windowBox, fmtDate } from './dom.js';
 import { get, post } from './api.js';
 import { getNodes, unpair, nodeUrls, ago } from './jobs.js';
@@ -20,7 +17,6 @@ export async function nodesView(root) {
             h('p', { class: 'muted' }, 'create an invite code here and enter it on the other node, or enter a code from the other node above.')
         ])]));
 }
-// ---- this node, and linking ----
 function thisNode(node, refresh) {
     const invite = h('div', { class: 'invite-out', role: 'status', 'aria-live': 'polite' });
     const inviteBtn = h('button', { class: 'button', type: 'button', onclick: async () => {
@@ -59,7 +55,6 @@ function thisNode(node, refresh) {
         h('div', { class: 'two-col' }, h('section', null, h('h2', null, 'let another node link to this one'), inviteBtn, invite), h('section', null, h('h2', null, 'link to a node'), join))
     ], 'node-win');
 }
-// ---- the big button ----
 function bigFetch(data) {
     const linked = data.peers.filter((p) => p.url);
     const out = h('div', { class: 'fetch-all' });
@@ -83,7 +78,6 @@ function bigFetch(data) {
         btn, out
     ], 'fetch-win');
 }
-// ---- one linked node ----
 function peerWindow(p, projects, refresh) {
     const remote = h('div', { class: 'remote' }, h('p', { class: 'muted' }, 'asking the node what it allows…'));
     const state = h('span', { class: 'badge' }, 'checking…');
@@ -119,9 +113,8 @@ function peerWindow(p, projects, refresh) {
 }
 /** Where the page remembers which node is being paired while the browser is away signing in. */
 export const SAME_ACCOUNT_PEER = 'stemma:same-account-peer';
-// Whether the two nodes are one person's. Saying so means signing in at the other node, so it
-// has to be reachable from this browser; it hands that node a copy of the person's projects and
-// access when it pulls. Saying it is not is always possible and removes nothing.
+// Saying the nodes are one person's means signing in at the other node, which then gets a copy of
+// the person's projects and access when it pulls. Saying they are not removes nothing.
 export function kindRow(p, refresh) {
     const err = h('p', { class: 'error', role: 'alert' });
     const same = p.kind === 'same';
@@ -160,8 +153,7 @@ export function kindRow(p, refresh) {
         ? `${p.name} is your own node: your projects and your access to them are kept in step when you sync.`
         : `${p.name} is someone else\u2019s node, or one you have not said is yours. only the owners of a project you clone come with it.`), btn), err);
 }
-// Whether project admins may let this node clone projects. On between your own nodes, off
-// between two people's until an admin here turns it on. Turning it off keeps what was allowed.
+// On between your own nodes, off between two people's until an admin turns it on; off keeps what was allowed.
 export function cloningRow(p, refresh) {
     const err = h('p', { class: 'error', role: 'alert' });
     const on = !!p.cloning_allowed;
@@ -181,8 +173,7 @@ export function cloningRow(p, refresh) {
         ? `a project\u2019s admins can let ${p.name} clone it. stopping keeps what was allowed but hides it from ${p.name}.`
         : `projects can\u2019t be cloned to ${p.name} until you allow it here.`), btn), err);
 }
-// Whether people with an account on that node may sign in here with it. Off until chosen; turning
-// it off signs out everyone it signed in.
+// Off until chosen; turning it off signs out everyone it signed in.
 export function signinRow(p, refresh) {
     const err = h('p', { class: 'error', role: 'alert' });
     const on = !!p.signin_allowed;
@@ -219,7 +210,6 @@ function addressForm(p, refresh) {
             }
         } }, input, h('button', { class: 'button small', type: 'submit' }, 'save'), err), h('p', { class: 'muted' }, 'where this node is reached from here. change it if its name or IP moved. the link itself (the keys) is not affected.'));
 }
-// Per local project: may they fetch it from me, may they push into it. Words, not just boxes.
 function grantTable(p, projects, refresh) {
     if (!projects.length)
         return h('p', { class: 'muted' }, 'you have no projects yet.');

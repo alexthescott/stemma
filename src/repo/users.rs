@@ -1,5 +1,3 @@
-//! Accounts: roles, one-time invite links, password changes, removal.
-
 use super::{validate_user_name, Repo, RepoError};
 use crate::db::{from_sql_int, to_sql_int};
 use rusqlite::{params, OptionalExtension};
@@ -10,7 +8,6 @@ type Result<T> = std::result::Result<T, RepoError>;
 pub enum Role {
     /// Manages users and peers. Sees only the projects they are a member of, like anyone else.
     Admin,
-    /// Sees only the projects shared with them.
     Member,
 }
 
@@ -53,7 +50,6 @@ pub struct UserInfo {
 }
 
 impl Repo {
-    /// Creates a fully set-up account with the given role (used by `init` and tests).
     pub fn create_user_with_role(
         &mut self,
         name: &str,
@@ -122,8 +118,8 @@ impl Repo {
 
     fn admin_count_excluding(&self, id: i64) -> Result<i64> {
         Ok(self.conn.query_row(
-            // Only accounts made here count: an admin another node vouches for goes when the
-            // pairing does, so it can never be the one that keeps this node administered.
+            // Only accounts made here count: an admin another node vouches for goes with the
+            // pairing.
             "SELECT COUNT(*) FROM users WHERE role = 'admin' AND home_node IS NULL AND id != ?1",
             [id],
             |r| r.get(0),
@@ -145,7 +141,6 @@ impl Repo {
         Ok(())
     }
 
-    /// The user an unexpired invite belongs to.
     pub fn invite_user(&self, token_hash: &str) -> Result<Option<String>> {
         let now = to_sql_int(self.now());
         Ok(self
@@ -159,8 +154,8 @@ impl Repo {
             .optional()?)
     }
 
-    /// Spends an invite: sets the password, ends every existing session, API token and passkey
-    /// of that user and returns `(user id, name)`. Single use.
+    /// Single use: sets the password, ends every session, API token and passkey of the user, and
+    /// returns `(user id, name)`.
     pub fn consume_invite(
         &mut self,
         token_hash: &str,
@@ -185,8 +180,8 @@ impl Repo {
         )?;
         tx.execute("DELETE FROM invites WHERE user_id = ?1", [id])?;
         tx.execute("DELETE FROM sessions WHERE user_id = ?1", [id])?;
-        // An invite doubles as the password-reset link, which is how an account is taken back
-        // after a compromise. Whatever the old holder could still sign in with has to go too.
+        // An invite is also the reset link after a compromise: whatever the old holder could sign
+        // in with goes.
         tx.execute("DELETE FROM api_tokens WHERE user_id = ?1", [id])?;
         tx.execute("DELETE FROM webauthn_credentials WHERE user_id = ?1", [id])?;
         tx.commit()?;
@@ -211,8 +206,7 @@ impl Repo {
             "DELETE FROM sessions WHERE user_id = ?1 AND token_hash != ?2",
             params![user.id, keep_session.unwrap_or("")],
         )?;
-        // A new password also signs out every signed-in device (API token). That is the point of
-        // changing it after a laptop is lost; the person logs the client in again.
+        // A new password also signs out every device (API token): the point after a lost laptop.
         tx.execute("DELETE FROM api_tokens WHERE user_id = ?1", [user.id])?;
         tx.commit()?;
         Ok(())
@@ -220,9 +214,8 @@ impl Repo {
 
     pub fn set_role(&mut self, name: &str, role: Role) -> Result<()> {
         let user = self.require_user(name)?;
-        // Admin is a power over this computer. An account another node vouches for is only as
-        // safe as that node, so it may be one only when that node is paired as the same person's
-        // own (a `same` pairing); anything else stays a member however it is asked.
+        // Admin is a power over this computer: an account another node vouches for may hold it only
+        // while that node is paired as the same person's own.
         if role == Role::Admin && !self.may_be_admin(user.id)? {
             return Err(RepoError::Invalid(
                 "an account another node vouches for can only be an admin here when that node is \
@@ -246,8 +239,7 @@ impl Repo {
         Ok(())
     }
 
-    /// Renames an account in place. Everything else (sessions, passkeys, API tokens, shares,
-    /// prefs) refers to the user by id, so it all carries over and nobody is signed out.
+    /// Everything else refers to the user by id, so it carries over and nobody is signed out.
     /// Snapshot authors and note signatures are history and keep the old name.
     pub fn rename_user(&mut self, old: &str, new: &str) -> Result<()> {
         validate_user_name(new)?;

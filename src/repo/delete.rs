@@ -1,12 +1,6 @@
-//! Deleting a project.
-//!
-//! Only index rows go: the project, its lines, memberships and the snapshots nothing else
-//! needs. Objects (chunks, manifests) are never touched here; `stemma gc` reclaims whatever
-//! no remaining snapshot reaches, behind its own dry-run default.
-//!
-//! Snapshots are content-addressed and owned by whichever project stored them first, so a
-//! fork's history can run through snapshots owned by its origin. Those are re-homed to a
-//! project that still reaches them instead of being deleted, so forks keep their full history.
+//! Deleting a project removes index rows only; objects are left for `stemma gc`. Snapshots another
+//! project still reaches are re-homed, not deleted:
+//! docs/decisions/2026-11-30-repo-project-deletion.md.
 
 use super::{ProjectId, Repo, Result};
 use crate::model::Hash;
@@ -14,7 +8,6 @@ use rusqlite::params;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::{Duration, SystemTime};
 
-/// What deleting a project would do.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct DeletePlan {
     pub project: String,
@@ -29,7 +22,7 @@ pub struct DeletePlan {
 }
 
 impl Repo {
-    /// Works out what [`Repo::delete_project`] would do. Changes nothing.
+    /// Changes nothing.
     pub fn plan_delete_project(&self, project: ProjectId) -> Result<DeletePlan> {
         let name: String = self
             .conn
@@ -46,8 +39,8 @@ impl Repo {
             rows.collect::<rusqlite::Result<_>>()?
         };
 
-        // For each other project, everything its lines reach. A snapshot of ours that appears
-        // there is still needed, and moves to that project.
+        // Everything other projects' lines reach: a snapshot of ours there is still needed and
+        // moves there.
         let others: Vec<ProjectId> = {
             let mut stmt = self
                 .conn
@@ -139,14 +132,9 @@ impl Repo {
         Ok(plan)
     }
 
-    /// Permanent delete: removes the project from the index like [`Repo::delete_project`], then
-    /// immediately removes the objects that only it reached.
-    ///
-    /// Only objects of the snapshots that were just removed are candidates, so this never lists
-    /// or scans the whole store. A candidate is kept if any remaining snapshot (any project,
-    /// archived ones included) reaches it, if it is in `protect` (e.g. staged browser uploads),
-    /// or if it is younger than `grace` (an in-flight snapshot may be about to use it).
-    /// If a remaining snapshot's manifest cannot be read, nothing is removed: the report says so.
+    /// Permanent delete: [`Repo::delete_project`], then the objects only it reached. Keeps any
+    /// object a remaining snapshot reaches, in `protect`, or younger than `grace`; removes nothing
+    /// if a remaining manifest can't be read.
     pub fn delete_project_and_reclaim(
         &mut self,
         project: ProjectId,
@@ -171,8 +159,8 @@ impl Repo {
                         candidates.extend(e.chunks.iter().copied());
                     }
                 }
-                // Cannot see what it owned: leave its files for `stemma gc`, which would refuse
-                // the same way. The delete itself still goes ahead.
+                // Can't see what it owned: leave its files for `stemma gc`. The delete itself still
+                // goes ahead.
                 Err(_) => unreadable = true,
             }
         }
@@ -229,7 +217,6 @@ impl Repo {
     }
 }
 
-/// What a permanent delete freed on disk.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Reclaimed {
     pub objects_removed: usize,

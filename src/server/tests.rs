@@ -44,9 +44,7 @@ impl Env {
     }
 }
 
-/// Fresh store with one admin; `setup` can add projects/snapshots before the server starts.
-/// The admin owns every project `setup` made, so tests that are about something else than
-/// privacy can ignore membership. Use [`env_private`] when membership is the point.
+/// The admin owns every project `setup` made; use [`env_private`] when membership is the point.
 pub fn env_with(setup: impl FnOnce(&mut Repo)) -> Env {
     env_build(setup, true)
 }
@@ -297,7 +295,6 @@ async fn login_session_and_logout_flow() {
     assert_eq!(me.json()["user"], "alex");
     assert_eq!(me.json()["csrf"], csrf);
 
-    // Logout needs the CSRF token...
     let denied = send(
         &e.app,
         Method::POST,
@@ -327,7 +324,6 @@ async fn login_session_and_logout_flow() {
         "still logged in"
     );
 
-    // ...and with it the session dies server-side.
     let ok = send(
         &e.app,
         Method::POST,
@@ -431,8 +427,6 @@ async fn secure_cookie_behind_https_proxy() {
     assert!(r.header("set-cookie").contains("; Secure"));
 }
 
-// ---- M7: API, file serving, zip ----
-
 use crate::model::ManifestEntry;
 use crate::repo::MAIN_LINE;
 use crate::store::ingest_reader;
@@ -464,7 +458,6 @@ pub fn sample_files() -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
-/// Project "album" with one committed version of `sample_files()`.
 pub fn commit_samples(repo: &mut Repo, project: &str, files: &[(&str, Vec<u8>)]) {
     let entries = files
         .iter()
@@ -544,7 +537,6 @@ async fn project_endpoints_list_detail_log_tree() {
         .await
         .json();
     assert_eq!(tree["snapshot"], head.as_str());
-    // A version's listing is identified by the version, so a client that has it is told so.
     let first = get(&e.app, "/api/projects/album/tree?ref=main", &tok).await;
     let etag = first.header("etag").to_owned();
     assert_eq!(etag, format!("\"tree-{head}\""));
@@ -569,7 +561,6 @@ async fn project_endpoints_list_detail_log_tree() {
         (Some("audio"), Some(3 * 1024 * 1024 + 123))
     );
 
-    // snapshot id prefixes resolve too
     let by_id = get(
         &e.app,
         &format!("/api/projects/album/tree?ref={}", &head[..10]),
@@ -612,14 +603,12 @@ async fn content_types_and_dispositions() {
     assert_eq!(wav.header("content-type"), "audio/wav");
     assert!(wav.header("content-disposition").starts_with("inline;"));
 
-    // Active content is never served as HTML/script.
     let html = get(&e.app, &file_url("evil.html"), &tok).await;
     assert_eq!(html.header("content-type"), "text/plain; charset=utf-8");
     let svg = get(&e.app, &file_url("logo.svg"), &tok).await;
     assert_eq!(svg.header("content-type"), "image/svg+xml");
     assert!(svg.header("content-security-policy").contains("sandbox"));
 
-    // Unknown types are attachments; ?download=1 forces it for anything.
     assert!(get(&e.app, &file_url("session.als"), &tok)
         .await
         .header("content-disposition")
@@ -652,7 +641,6 @@ async fn pdfs_are_inline_and_framable_only_by_the_app() {
     assert_eq!(r.header("x-frame-options"), "SAMEORIGIN");
     let csp = r.header("content-security-policy");
     assert!(csp.contains("frame-ancestors 'self'") && csp.contains("default-src 'none'"));
-    // Other files stay sandboxed and unframeable.
     let e = album_env();
     let (tok, _) = login(&e.app).await;
     let svg = get(&e.app, &file_url("logo.svg"), &tok).await;
@@ -843,7 +831,6 @@ async fn a_folder_zip_holds_only_that_folder_under_its_own_name() {
         .unwrap();
     assert_eq!(got, "e");
 
-    // A top-level folder keeps its name; a trailing slash is fine.
     let r = get(&e.app, "/api/projects/album/zip?ref=main&path=a%2F", &tok).await;
     let archive = zip::ZipArchive::new(std::io::Cursor::new(r.body)).unwrap();
     let mut names: Vec<_> = archive
@@ -989,8 +976,6 @@ async fn file_endpoints_require_login() {
     }
 }
 
-// ---- M9: previews ----
-
 use std::time::Duration;
 
 /// Polls a preview URL until it stops answering 202 (pending).
@@ -1044,7 +1029,6 @@ async fn image_thumbnails_are_generated_cached_and_regenerated() {
     let img = image::load_from_memory(&t1024.body).unwrap();
     assert_eq!((img.width(), img.height()), (1024, 512));
 
-    // Recorded in the DB, served immediately from cache, and Range-capable.
     let repo = Repo::open(&e.dd).unwrap();
     let pid = repo.project_id("media").unwrap();
     let snap = repo.resolve(pid, "main").unwrap();
@@ -1095,7 +1079,6 @@ async fn failed_previews_are_recorded_and_not_retried_automatically() {
     assert_eq!(first.status, StatusCode::FAILED_DEPENDENCY);
     assert_eq!(first.json()["status"], "failed");
 
-    // Subsequent polls answer immediately with failure; nothing is queued again.
     for _ in 0..3 {
         let r = get(&e.app, &url, &tok).await;
         assert_eq!(r.status, StatusCode::FAILED_DEPENDENCY);
@@ -1122,7 +1105,6 @@ async fn failed_previews_are_recorded_and_not_retried_automatically() {
         "failed"
     );
 
-    // An explicit user retry is allowed (and fails again for this file).
     let retry = get(&e.app, &format!("{url}&retry=1"), &tok).await;
     assert_eq!(retry.status, StatusCode::ACCEPTED);
     assert_eq!(
@@ -1314,12 +1296,10 @@ async fn a_build_s_assets_can_be_kept_for_good_but_only_that_build_s() {
     let plain = send(&e.app, Method::GET, "/app.js", Req::default()).await;
     assert_eq!(asset.body, plain.body);
 
-    // An address from an earlier build still answers, but must not be kept.
     let old = send(&e.app, Method::GET, "/v/earlier/app.js", Req::default()).await;
     assert_eq!(old.status, StatusCode::OK);
     assert_eq!(old.header("cache-control"), "no-cache");
 
-    // Nothing outside the embedded files is reachable through the prefix.
     let bad = format!("/v/{id}/../../Cargo.toml");
     assert_eq!(
         send(&e.app, Method::GET, &bad, Req::default()).await.status,
@@ -1361,7 +1341,6 @@ async fn static_assets_revalidate_with_etag_and_compress_text() {
     .await;
     assert_eq!(gz.header("content-encoding"), "gzip");
 
-    // Binary assets are left alone.
     let png = send(
         &e.app,
         Method::GET,

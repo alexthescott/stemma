@@ -1,5 +1,3 @@
-//! `stemma reconcile`.
-
 use super::super::links::Link;
 use super::super::reconcile::Choice;
 use super::inspecting::inspect;
@@ -22,7 +20,6 @@ pub fn parse_choice(s: &str) -> Result<(String, Choice), String> {
     Ok((path.to_owned(), choice))
 }
 
-/// What `stemma reconcile` should do with the folder.
 pub enum Action {
     /// Only look: what changed here, what the node has, and the plan.
     Inspect,
@@ -53,7 +50,6 @@ fn parse_choices(raw: &[String]) -> Result<BTreeMap<String, Choice>, String> {
     raw.iter().map(|c| parse_choice(c)).collect()
 }
 
-/// Runs the requested action on the one link `target` names and returns what to print.
 fn run_action(
     req: &CliRequest,
     link: &mut Link,

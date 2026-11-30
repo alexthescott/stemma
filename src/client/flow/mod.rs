@@ -1,12 +1,5 @@
-//! Reconciling a linked folder with its line, end to end (files-only mode).
-//!
-//! `inspect` is read-only: it compares the folder, the version it last matched and the node's
-//! newest version, and returns a plan. `apply`, `stash_update`, `reapply` and `take_theirs`
-//! change the folder, each only through the engines in `mergeapply`, `stash` and `down`, and
-//! only on an explicit call. Pushing is `sync::sync_once`, unchanged.
-//!
-//! A small cache of the base version's file list is kept in the config directory so a folder's
-//! changes can still be listed while the node is unreachable.
+//! `inspect` is read-only. `apply`, `stash_update`, `reapply` and `take_theirs` change the folder
+//! only through the engines in `mergeapply`, `stash` and `down`, and only on an explicit call.
 
 mod cmdline;
 mod inspecting;

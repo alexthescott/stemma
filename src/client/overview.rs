@@ -1,6 +1,4 @@
-//! The sync overview: every linked folder's state against its node, the projects a node shares
-//! that this computer is not following, and how this computer is set up. Read-only; this is
-//! what the web UI shows and what the background fetch refreshes.
+//! The sync overview the web UI shows. Read-only.
 
 use super::creds::Entry;
 use super::flow;
@@ -44,9 +42,8 @@ fn folder_json(link: &Link, cfg: &Path) -> Value {
     v
 }
 
-/// Where a project not followed yet would most likely go: a folder already named for it in the
-/// usual places (so an empty folder made ahead of time is found), else a new one in `Music` if
-/// that exists, else in the home folder.
+/// A folder already named for the project in the usual places, else a new one in `Music` if that
+/// exists, else in the home folder.
 pub fn suggest_dir(home: &Path, project: &str) -> PathBuf {
     let music = home.join("Music");
     [music.join(project), home.join(project)]
@@ -61,8 +58,6 @@ pub fn suggest_dir(home: &Path, project: &str) -> PathBuf {
         })
 }
 
-/// How a node that could not be asked is shown: its token was refused (`sign_in_again`, e.g. the
-/// password changed there), it did not answer (`unreachable`), or something else went wrong.
 fn state_of(e: &super::error::ClientError) -> &'static str {
     use super::error::ClientError;
     match e {
@@ -72,7 +67,6 @@ fn state_of(e: &super::error::ClientError) -> &'static str {
     }
 }
 
-/// Projects the node shares that no folder here follows. `Err` carries why the node could not be asked.
 fn not_following(
     server: &str,
     entry: &Entry,
@@ -114,8 +108,7 @@ fn not_following(
         .collect())
 }
 
-/// Builds the whole overview. Slow when many folders need hashing or the node is far away, so
-/// callers keep the result and refresh it on request and once an hour.
+/// Slow with many folders to hash or a far node: callers keep the result and refresh on request.
 pub fn build(cfg: &Path, now: u64) -> Value {
     let all = links::load(cfg).unwrap_or_default();
     let folders: Vec<Value> = all.links.iter().map(|l| folder_json(l, cfg)).collect();
@@ -125,7 +118,6 @@ pub fn build(cfg: &Path, now: u64) -> Value {
     let mut remotes = Vec::new();
     let mut shared = Vec::new();
     for (server, entry) in &signed_in.servers {
-        // One row per node: the address signed in at, and the others the node answers at.
         let mut remote = json!({
             "server": server,
             "user": entry.user,
@@ -212,15 +204,12 @@ mod tests {
     fn the_suggested_folder_finds_one_made_ahead_of_time() {
         let home = tempfile::tempdir().unwrap();
         let h = home.path();
-        // Nothing yet: a new folder in the home folder.
         assert_eq!(suggest_dir(h, "MP3_Library"), h.join("MP3_Library"));
-        // With a Music folder, new projects go there.
         std::fs::create_dir_all(h.join("Music")).unwrap();
         assert_eq!(
             suggest_dir(h, "MP3_Library"),
             h.join("Music").join("MP3_Library")
         );
-        // A folder already made for the project wins, wherever it is.
         std::fs::create_dir_all(h.join("MP3_Library")).unwrap();
         assert_eq!(suggest_dir(h, "MP3_Library"), h.join("MP3_Library"));
         std::fs::create_dir_all(h.join("Music").join("MP3_Library")).unwrap();

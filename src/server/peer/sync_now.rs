@@ -1,5 +1,3 @@
-//! "Sync now" from the web UI: pull a project from the peers it mirrors, in the background.
-
 use crate::client::now_secs as now;
 use crate::locks::LockOrRecover;
 use crate::repo::ProjectId;
@@ -10,7 +8,6 @@ use axum::http::StatusCode;
 use axum::{Extension, Json};
 use serde_json::{json, Value};
 
-/// The latest background pull for a project.
 #[derive(Clone, Default)]
 pub struct SyncRun {
     pub running: bool,
@@ -61,8 +58,8 @@ pub async fn sync_status(
     })))
 }
 
-/// Starts a pull from the peers this project was copied from. It runs `stemma peer pull` as a
-/// separate process so the web server is never stalled on a slow download, and returns at once.
+/// Runs `stemma peer pull` as a separate process, so a slow download never stalls the server;
+/// returns at once.
 pub async fn sync_now(
     State(state): State<AppState>,
     Extension(sess): Extension<crate::server::session::Session>,

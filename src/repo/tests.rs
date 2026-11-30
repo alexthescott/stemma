@@ -17,7 +17,6 @@ pub(super) fn repo() -> (TempDir, Repo) {
     (dir, repo)
 }
 
-/// Builds a manifest from in-memory files, storing their chunks.
 fn manifest(repo: &Repo, files: &[(&str, &[u8])]) -> Manifest {
     let entries = files
         .iter()
@@ -90,13 +89,11 @@ fn commit_advances_head_and_links_parent() {
     assert_eq!(log.len(), 2);
     assert_eq!(r.manifest_of(&s1).unwrap(), m1);
 
-    // The snapshot object on disk decodes to the same thing the index reports.
     let on_disk = Snapshot::decode(&r.blobs().get(&s2).unwrap()).unwrap();
     assert_eq!(on_disk, info.snapshot);
     assert_eq!(on_disk.id(), s2);
 }
 
-/// Acceptance test 2: same input yields identical manifest and snapshot ids.
 #[test]
 fn same_input_gives_identical_ids() {
     let (_d, mut r) = repo();
@@ -131,7 +128,6 @@ fn same_input_gives_identical_ids() {
     assert_eq!(sa, sb);
 }
 
-/// Acceptance test 4: forking a project adds zero objects.
 #[test]
 fn fork_project_copies_nothing() {
     let (_d, mut r) = repo();
@@ -309,8 +305,6 @@ fn ignore_rules_default_then_custom() {
     assert_eq!(r.ignore_rules(p).unwrap(), custom);
 }
 
-// ---- verify, checkout, gc ----
-
 use crate::ingest::ingest_dir;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -357,7 +351,6 @@ fn verify_clean_store_is_ok() {
     assert!(report.chunks_checked >= 2);
 }
 
-/// Acceptance test 5: detects a corrupted chunk and a deleted chunk.
 #[test]
 fn verify_detects_corrupted_chunk() {
     let (d, r, _p, _s, m) = committed();
@@ -563,8 +556,7 @@ fn checkout_reports_missing_chunk() {
 
 #[test]
 fn checkout_rejects_unsafe_paths_in_manifest() {
-    // `..` escapes on every OS; `\\` and `:` are a separator and a drive prefix on Windows,
-    // and a plain character on Unix, so the old Unix checkout let them through.
+    // `..` escapes on every OS; `\\` and `:` are a separator and a drive prefix on Windows only.
     for bad in ["../escape.txt", "a\\..\\..\\escape.txt", "c:escape.txt"] {
         let (d, mut r) = repo();
         let rec = ingest_reader(r.blobs(), &b"x"[..]).unwrap();
@@ -609,7 +601,6 @@ fn gc_finds_orphans_and_keeps_reachable() {
         vec![orphan]
     );
     assert_eq!(plan.reachable, before.len());
-    // dry run touched nothing
     assert!(r.blobs().has(&orphan).unwrap());
 
     assert_eq!(gc_execute(&r, &plan).unwrap(), 1);
@@ -688,9 +679,6 @@ fn random_bytes(rng: &mut Rng, len: usize) -> Vec<u8> {
     (0..len).map(|_| rng.next().to_le_bytes()[0]).collect()
 }
 
-/// Acceptance test 6: across random fork/snapshot graphs, gc never reports a
-/// reachable object as garbage, finds every planted orphan, and leaves every
-/// snapshot fully restorable afterwards.
 #[test]
 fn gc_property_random_fork_graphs() {
     for seed in 1..=25u64 {
@@ -839,8 +827,6 @@ fn users_sessions_and_previews() {
         Some(("failed".into(), None))
     );
 }
-
-// ---- M12: roles, invites ----
 
 #[test]
 fn first_user_is_admin_and_invites_are_single_use() {
@@ -996,8 +982,6 @@ fn renaming_a_user_keeps_role_and_sessions() {
     ));
     r.rename_user("alex", "alex").unwrap();
 }
-
-// ---- M13: access ----
 
 fn member(r: &mut Repo, name: &str) -> i64 {
     r.create_user_with_role(name, "$argon2id$x", Role::Member)
@@ -1186,7 +1170,6 @@ fn a_project_always_keeps_an_owner() {
     let (olga, _vera) = (member(&mut r, "olga"), member(&mut r, "vera"));
     let p = r.create_project_owned("album", olga).unwrap();
     assert_eq!(r.owners(p).unwrap(), ["olga"]);
-    // The only owner can't step down or be removed.
     assert!(matches!(
         r.set_member(p, "olga", Access::Editor),
         Err(RepoError::Invalid(_))
@@ -1349,7 +1332,6 @@ fn snapshot_ids_only_resolve_inside_their_own_project() {
         r.resolve_in(a, &sb.to_hex()[..10]),
         Err(RepoError::NotFound(_))
     ));
-    // Forking by a foreign id is refused and creates nothing.
     assert!(r.fork_project(a, &sb.to_hex(), "stolen").is_err());
     assert!(r.fork_line(a, &sb.to_hex(), "stolen").is_err());
     assert!(r.project_id("stolen").is_err());
@@ -1431,7 +1413,6 @@ fn a_sole_owner_cannot_be_removed_until_someone_else_owns_the_project() {
     let p = r.create_project("album").unwrap();
     r.set_member(p, "vera", Access::Owner).unwrap();
     r.set_member(p, "sam", Access::Editor).unwrap();
-    // Editors never block anyone's removal.
     let kim = member(&mut r, "kim");
     r.set_member(p, "kim", Access::Editor).unwrap();
     r.remove_user("kim").unwrap();
@@ -1453,14 +1434,11 @@ fn a_sole_owner_cannot_be_removed_until_someone_else_owns_the_project() {
         "nothing was removed"
     );
     assert_eq!(r.members(p).unwrap().len(), 2, "memberships untouched");
-    // A second owner unblocks it.
     r.set_member(p, "sam", Access::Owner).unwrap();
     r.remove_user("vera").unwrap();
     // Now sam is the only owner, so sam is protected in turn.
     r.remove_user("sam").unwrap_err();
 }
-
-// ---- M14: merging lines ----
 
 fn put(r: &mut Repo, p: ProjectId, line: &str, files: &[(&str, &[u8])], msg: &str) -> Hash {
     let m = manifest(r, files);
@@ -1548,7 +1526,6 @@ fn fast_forward_and_up_to_date() {
         ),
         Err(RepoError::Invalid(_))
     ));
-    // The other direction: alt already contains main.
     assert_eq!(
         r.merge_preview(p, "alt", MAIN_LINE).unwrap().state,
         MergeState::UpToDate
@@ -1626,7 +1603,6 @@ fn clean_diverged_merge_takes_each_sides_changes() {
             ("x", "alt-new")
         ])
     );
-    // alt itself is untouched, and the history shows the whole diamond once.
     assert_eq!(r.line_head(p, "alt").unwrap(), Some(alt2));
     assert_eq!(r.log(p, MAIN_LINE).unwrap().len(), 4);
 
@@ -1741,7 +1717,6 @@ fn conflicts_need_a_decision_for_every_file() {
     assert_eq!(paths, ["both.txt", "gone.txt", "song.wav"]);
     assert!(pv.conflicts[1].theirs.is_none(), "deleted on their side");
 
-    // Missing decisions are listed, and nothing is committed.
     let head = r.line_head(p, MAIN_LINE).unwrap();
     let mut res = HashMap::new();
     res.insert("song.wav".to_owned(), Resolution::Theirs);
@@ -2016,7 +1991,6 @@ fn log_lists_children_before_parents_even_within_one_second() {
     assert!(pos(&merged) < pos(&m2) && pos(&merged) < pos(&a2));
     assert!(pos(&m2) < pos(&base) && pos(&a2) < pos(&base));
     assert_eq!(order[3], base, "the root is last");
-    // Deterministic across calls.
     assert_eq!(
         order,
         r.log(p, MAIN_LINE)
@@ -2026,8 +2000,6 @@ fn log_lists_children_before_parents_even_within_one_second() {
             .collect::<Vec<_>>()
     );
 }
-
-// ---- deleting projects ----
 
 fn chunk_ids(r: &Repo, m: &Manifest) -> Vec<Hash> {
     let _ = r;
@@ -2063,7 +2035,6 @@ fn deleting_a_project_removes_its_history_but_never_touches_objects() {
     .unwrap();
     let before = object_count(&r);
 
-    // The dry run changes nothing.
     let plan = r.plan_delete_project(p).unwrap();
     assert_eq!(plan.snapshots_removed, 1);
     assert_eq!(r.projects().unwrap().len(), 2);
@@ -2148,7 +2119,6 @@ fn deleting_the_origin_keeps_every_fork_whole() {
     assert_eq!(plan.snapshots_kept, 2, "s1 and s2 are history of the forks");
     assert_eq!(plan.snapshots_removed, 1, "only the unforked 'three' goes");
 
-    // Both forks still have their entire history, down to the origin's first version.
     let log_b: Vec<_> = r.log(b, MAIN_LINE).unwrap().iter().map(|s| s.id).collect();
     assert_eq!(log_b, vec![sb, s2, s1]);
     assert_eq!(r.log(c, MAIN_LINE).unwrap().len(), 3);
@@ -2165,7 +2135,6 @@ fn deleting_the_origin_keeps_every_fork_whole() {
     }
     assert!(chunk_ids(&r, &m3).iter().any(|c| garbage.contains(c)));
 
-    // The remaining forks can be deleted in any order too, and the same names can come back.
     r.delete_project(b).unwrap();
     assert_eq!(r.log(c, MAIN_LINE).unwrap().len(), 3);
     r.delete_project(c).unwrap();
@@ -2205,8 +2174,6 @@ fn deleting_an_empty_or_unknown_project() {
     assert!(matches!(r.delete_project(p), Err(RepoError::NotFound(_))));
 }
 
-// ---- API tokens ----
-
 #[test]
 fn tokens_are_capped_per_user_and_expired_ones_make_room() {
     let (_d, mut r) = repo(); // clock is fixed at 1_700_000_000
@@ -2223,7 +2190,6 @@ fn tokens_are_capped_per_user_and_expired_ones_make_room() {
     ));
     assert_eq!(r.list_api_tokens(uid).unwrap().len(), 50);
 
-    // Another account has its own budget.
     r.create_user_with_role("sam", "$argon2id$stub", Role::Member)
         .unwrap();
     let sam = r.user_by_name("sam").unwrap().unwrap().id;
@@ -2336,7 +2302,6 @@ fn archiving_hides_a_project_but_keeps_everything() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].project.name, "album");
     assert_eq!(r.archived_projects_all().unwrap().len(), 1);
-    // The name stays taken, and archiving twice does not move the date.
     assert!(matches!(
         r.create_project("album"),
         Err(RepoError::AlreadyExists(_))
@@ -2402,7 +2367,6 @@ fn permanent_delete_frees_only_what_nothing_else_reaches() {
     for c in chunk_ids(&r, &m2) {
         assert!(r.blobs().has(&c).unwrap(), "shared chunk must survive");
     }
-    // The live project is whole, and nothing is left for gc to collect.
     assert!(r
         .manifest_of(&r.line_head(live, MAIN_LINE).unwrap().unwrap())
         .is_ok());
@@ -2478,8 +2442,6 @@ fn permanent_delete_leaves_young_objects_for_gc() {
         assert!(r.blobs().has(&c).unwrap(), "young files stay for gc");
     }
 }
-
-// ---- purging paths from history ----
 
 fn paths_of(r: &Repo, snap: &Hash) -> Vec<String> {
     r.manifest_of(snap)
@@ -2571,14 +2533,12 @@ fn purge_erases_paths_from_every_version_and_frees_only_their_files() {
     assert_eq!(plan.lines_updated, 1);
     assert_eq!(plan.versions_removed, 2);
     assert!(plan.bytes_freed > 0 && plan.held_by_projects.is_empty());
-    // A dry run changes nothing.
     assert_eq!(r.line_head(p, MAIN_LINE).unwrap(), Some(v3));
     assert!(secret.iter().all(|c| r.blobs().has(c).unwrap()));
 
     let (done_plan, done) = r
         .purge(p, &["dir/".into()], &no_protect(), Duration::ZERO)
         .unwrap();
-    // The plan was exactly what happened.
     assert_eq!(done_plan.versions_rewritten, plan.versions_rewritten);
     assert_eq!(done.objects_removed, plan.objects_freed);
     assert_eq!(done.bytes_freed, plan.bytes_freed);
@@ -2601,14 +2561,11 @@ fn purge_erases_paths_from_every_version_and_frees_only_their_files() {
         );
     }
     assert_eq!(paths_of(&r, &head), ["a.txt", "c.txt", "e.txt"]);
-    // The parent chain is intact.
     assert_eq!(hist[0].snapshot.parents, vec![hist[1].id]);
     assert_eq!(hist[1].snapshot.parents, vec![v1]);
-    // The old ids are gone but still recognised.
     assert!(r.snapshot(&v2).is_err() && r.snapshot(&v3).is_err());
     assert_eq!(r.resolve_alias(v3).unwrap(), head);
     assert_eq!(r.resolve_alias(v2).unwrap(), hist[1].id);
-    // The purged files are off the disk; everything else is still whole.
     assert!(secret
         .iter()
         .chain(&secret2)
@@ -2619,7 +2576,6 @@ fn purge_erases_paths_from_every_version_and_frees_only_their_files() {
         "nothing left to collect"
     );
     assert_eq!(done.unreferenced_files.len(), 2);
-    // The new versions are signed by this node.
     assert_eq!(r.signatures_of(&head).unwrap().len(), 1);
 }
 
@@ -2653,7 +2609,6 @@ fn purge_matches_whole_path_components_only() {
         paths_of(&r, &head),
         ["dir.txt", "dir2/y.txt", "directory.txt"]
     );
-    // A single file works the same way.
     r.purge(p, &["dir.txt".into()], &no_protect(), Duration::ZERO)
         .unwrap();
     let head = r.line_head(p, MAIN_LINE).unwrap().unwrap();
@@ -2704,14 +2659,12 @@ fn purge_leaves_a_fork_alone_and_says_who_still_holds_the_files() {
     r.purge(p, &["dir".into()], &no_protect(), Duration::ZERO)
         .unwrap();
 
-    // The origin lost them; the fork is whole, with the same ids and the files.
     assert_eq!(r.line_head(fork, MAIN_LINE).unwrap(), Some(fork_head));
     assert!(paths_of(&r, &fork_head).contains(&"dir/b.wav".to_string()));
     assert_eq!(r.log(fork, MAIN_LINE).unwrap().len(), 2);
     assert!(secret.iter().all(|c| r.blobs().has(c).unwrap()));
     let head = r.line_head(p, MAIN_LINE).unwrap().unwrap();
     assert!(!paths_of(&r, &head).iter().any(|x| x.starts_with("dir/")));
-    // Purging the fork too finally frees them.
     let (_, done) = r
         .purge(fork, &["dir".into()], &no_protect(), Duration::ZERO)
         .unwrap();
@@ -2882,7 +2835,6 @@ fn remove_paths_makes_a_new_version_and_keeps_the_old_ones() {
         r.remove_paths(p, MAIN_LINE, &["dir".into()], "Alex", "x"),
         Err(RepoError::NotFound(_))
     ));
-    // Removing from the latest version adds a version; every older one still has its files.
     let v4 = r
         .remove_paths(p, MAIN_LINE, &["e.txt".into()], "Alex", "Removed e.txt")
         .unwrap();
@@ -2901,7 +2853,6 @@ fn webauthn_handle_is_stable_and_maps_back_to_the_user() {
     r.create_user("alex", "$argon2id$fake").unwrap();
     let uid = r.user_for_login("alex").unwrap().unwrap().0;
 
-    // No handle until one is minted; then it is stable across calls.
     assert!(r.user_by_webauthn_handle("whatever").unwrap().is_none());
     let handle = r.ensure_webauthn_handle(uid).unwrap();
     assert_eq!(handle.len(), 32, "16 random bytes, hex");
@@ -2949,7 +2900,6 @@ fn credential_crud_and_uniqueness() {
         Some(1_700_000_000)
     );
 
-    // Delete is scoped to the owner.
     r.create_user("sam", "$argon2id$fake").unwrap();
     let sam = r.user_for_login("sam").unwrap().unwrap().0;
     assert!(
@@ -3013,7 +2963,6 @@ fn project_log_is_the_whole_graph_children_before_parents() {
         )
         .unwrap();
 
-    // One line's log sees only its own history; the project log sees both branches, once each.
     assert_eq!(r.log(p, MAIN_LINE).unwrap().len(), 2);
     let all = r.project_log(p).unwrap();
     let ids: Vec<_> = all.iter().map(|i| i.id).collect();
@@ -3022,12 +2971,9 @@ fn project_log_is_the_whole_graph_children_before_parents() {
         assert_eq!(ids.iter().filter(|i| **i == id).count(), 1);
     }
     assert_eq!(*ids.last().unwrap(), base, "the shared ancestor comes last");
-    // An empty project has an empty graph.
     let q = r.create_project("empty").unwrap();
     assert_empty!(r.project_log(q).unwrap());
 }
-
-// ---- empty folders (manifest `dirs`) ----
 
 fn manifest_with_dirs(repo: &Repo, files: &[(&str, &[u8])], dirs: &[&str]) -> Manifest {
     let base = manifest(repo, files);
@@ -3085,7 +3031,6 @@ fn removing_and_purging_paths_keeps_other_empty_folders() {
         .remove_paths(p, MAIN_LINE, &["b.txt".into()], "Alex", "rm b")
         .unwrap();
     assert_eq!(r.manifest_of(&v2).unwrap().dirs(), ["Bounces", "Gone/Sub"]);
-    // Removing a folder takes its empty sub-folders with it, and leaves the rest alone.
     let v3 = r
         .remove_paths(p, MAIN_LINE, &["Gone".into()], "Alex", "rm Gone")
         .unwrap();
@@ -3124,7 +3069,6 @@ fn the_creator_cannot_be_demoted_or_removed() {
         "{demoted}"
     );
     assert!(r.remove_member(p, "olga").is_err());
-    // another owner is not pinned
     r.set_member_by_id(p, sam, Access::Editor).unwrap();
     // projects from before the column existed (NULL) pin nobody
     let q = r.create_project("old").unwrap();
@@ -3132,8 +3076,6 @@ fn the_creator_cannot_be_demoted_or_removed() {
     r.set_member_by_id(q, olga, Access::Owner).unwrap();
     r.set_member_by_id(q, sam, Access::Editor).unwrap();
 }
-
-// ---- lines: standing, delete, restore, purge ----
 
 #[test]
 fn standing_says_where_a_line_was_merged_and_what_only_it_holds() {
@@ -3371,7 +3313,7 @@ fn a_folders_history_counts_changes_anywhere_inside_it_and_merges_count_once() {
     assert_eq!(r.log_touching(log, "stems").unwrap().len(), 2);
 }
 
-// ---- a damaged history never leads to deleting what it might still need ----
+// A damaged history never leads to deleting what it might still need.
 
 /// Two projects sharing a file; the other project's manifest object is then lost.
 fn shared_with_a_damaged_neighbour() -> (TempDir, Repo, ProjectId, Vec<Hash>) {

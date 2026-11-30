@@ -1,9 +1,6 @@
-//! Passkey endpoint tests. Registration and management run end to end through the HTTP API with a
-//! software authenticator. Discoverable (usernameless) *login* can't be driven here: the only
-//! software authenticator available (`SoftPasskey`) never returns a `userHandle`, which the
-//! usernameless flow needs to identify the user. The discoverable-handle resolution is covered by
-//! the repo unit tests instead; here we check the login endpoints' framing (challenge, rate limit,
-//! cross-site refusal, unknown-challenge rejection).
+//! Discoverable login can't be driven here: `SoftPasskey` never returns a `userHandle`. Handle
+//! resolution is covered by the repo tests; these check the login endpoints' framing (challenge,
+//! rate limit, cross-site refusal, unknown challenge).
 
 use super::tests::{env, get, login, post, send, Reply, Req, PASSWORD};
 use axum::http::Method;
@@ -19,7 +16,6 @@ pub(super) fn origin() -> Url {
     Url::parse("http://localhost:8080").unwrap()
 }
 
-/// Drives a full registration ceremony against the server and returns the finish reply.
 pub(super) async fn register(
     app: &Router,
     cookie: &str,
@@ -73,7 +69,6 @@ async fn register_list_and_delete_a_passkey() {
     assert!(keys[0]["last_used"].is_null());
     let id = keys[0]["id"].as_i64().unwrap();
 
-    // A second authenticator registers as its own distinct credential.
     assert_eq!(
         register(&e.app, &cookie, &csrf, &mut auth, "Second")
             .await
@@ -85,7 +80,6 @@ async fn register_list_and_delete_a_passkey() {
         .json();
     assert_eq!(after["passkeys"].as_array().unwrap().len(), 2);
 
-    // Deleting one leaves the other.
     let del = send(
         &e.app,
         Method::DELETE,

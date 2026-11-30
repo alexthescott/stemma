@@ -1,15 +1,5 @@
-// What the file desktop's right-click menu offers, for what is selected. Builds the item list
-// only; the desktop shows it (contextmenu.js) and owns every action it calls.
 import { KEYS } from './deskutil.js';
 const menuItem = (label, onclick, extra = {}) => ({ label, onclick, ...extra });
-/**
- * s: { sel, items, canEdit, hasClip, view, sort, staged, canEditText(entry), ctx }
- *    sel/items: the selected and all shown items; ctx: the desktop's context (dir, upload,
- *    meta, eraseFrom).
- * act: the desktop's commands (newFolder, newTextFile, pasteInto, selectAll, setView, setSort,
- *    openInfo, targets, copyToClip, movePicker, duplicate, removeSelected, open, editText,
- *    download, startRename, fail).
- */
 export function fileMenuItems(s, act) {
     const { sel, ctx } = s;
     const edit = (it) => ({ ...it, disabled: !s.canEdit });
@@ -48,7 +38,6 @@ export function fileMenuItems(s, act) {
     out.push({ sep: true }, menuItem('Get info', () => act.openInfo([one.path]), { hint: KEYS.info }));
     return out;
 }
-/** Right-click on empty space: make things, paste, select all, view and sort. */
 function emptySpaceMenu(s, act) {
     const out = [];
     if (s.canEdit) {
@@ -57,7 +46,6 @@ function emptySpaceMenu(s, act) {
     out.push(menuItem('Select all', act.selectAll, { hint: KEYS.all, disabled: !s.items.length }), { sep: true }, { heading: 'View' }, menuItem('as icons', () => act.setView('icons'), { checked: s.view === 'icons' }), menuItem('as list', () => act.setView('list'), { checked: s.view === 'list' }), { heading: 'Sort by' }, ...['name', 'size', 'kind'].map((k) => menuItem(k, () => act.setSort(k), { checked: s.sort === k })), { sep: true }, menuItem('Get info', () => act.openInfo([s.ctx.dir]), { hint: KEYS.info }));
     return out;
 }
-/** Favorite and color label, for a file with content. */
 function labelItems(meta, hash, fail) {
     const out = [{ sep: true },
         menuItem(meta.isFavorite(hash) ? '★ Remove favorite' : '☆ Favorite', () => meta.setFavorite(hash, !meta.isFavorite(hash)).catch(fail))];

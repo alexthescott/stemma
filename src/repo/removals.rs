@@ -1,5 +1,5 @@
 //! What a pull saw another node remove. Nothing here deletes anything: the copy, the mirror line
-//! and every old version stay on this node. A project admin sees the event until they dismiss it.
+//! and every old version stay on this node.
 
 use super::{ProjectId, Repo, RepoError};
 use crate::db::{from_sql_int, to_sql_int};
@@ -9,7 +9,6 @@ type Result<T> = std::result::Result<T, RepoError>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RemovalKind {
-    /// The other node deleted a line this node mirrors.
     LineDeleted,
     /// The other node rewrote a line's history (`purge`); the old versions stay here.
     HistoryRewritten,
@@ -35,7 +34,6 @@ impl RemovalKind {
     }
 }
 
-/// One thing another node removed, with what each kind of removal leaves to remember.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RemovalEvent<'a> {
     LineDeleted {
@@ -106,7 +104,7 @@ impl Repo {
         Ok(n == 1)
     }
 
-    /// The removals seen for a project, newest first; dismissed ones only when asked for.
+    /// Newest first; dismissed ones only when asked for.
     pub fn removals(&self, project: ProjectId, include_dismissed: bool) -> Result<Vec<Removal>> {
         let mut st = self.conn.prepare(
             "SELECT id, peer_key, project_id, kind, line, old_head, new_head, seen_at, dismissed_at

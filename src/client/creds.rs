@@ -1,7 +1,5 @@
-//! Where the client keeps its sign-ins: one small file in the user's config directory.
-//!
-//! The file holds API tokens (secrets), so it is written with mode 0600 via a temp file and an
-//! atomic rename, and the client warns if it finds it readable by other users.
+//! Sign-ins hold API tokens, so the file is written 0600 via a temp file and an atomic rename,
+//! and the client warns if other users can read it.
 
 use super::error::{ClientError, ClientResult};
 use serde::{Deserialize, Serialize};
@@ -18,9 +16,8 @@ pub struct Entry {
     pub token: String,
     pub device: String,
     pub expires_at: u64,
-    /// The node's public key, as it gave it at sign-in. One node can be reached at several
-    /// addresses; this is what says two of them are the same node. Absent in sign-ins made
-    /// before nodes said who they are, until the node is next reached.
+    /// The node's public key from sign-in: what says two addresses are one node. Absent for a
+    /// sign-in older than that until the node is next reached.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub node: Option<String>,
     /// Other addresses the node said it answers on, tried when the signed-in one does not.
@@ -79,10 +76,9 @@ pub fn load(dir: &Path) -> ClientResult<Credentials> {
     Ok(creds)
 }
 
-/// Windows keeps sign-in tokens in Credential Manager (protected by the user's login with DPAPI)
-/// rather than in the file; the file keeps the rest (user, device, expiry) with an empty token.
-/// Only for the real config folder: a `STEMMA_CLIENT_DIR` or a test's temp folder always uses
-/// the file, so tests never touch the user's vault. `STEMMA_CREDS=file` turns it off.
+/// Windows keeps tokens in Credential Manager (DPAPI); the file keeps the rest with an empty
+/// token. Only for the real config folder, so tests never touch the user's vault.
+/// `STEMMA_CREDS=file` turns it off.
 fn uses_vault(dir: &Path) -> bool {
     if !cfg!(windows)
         || std::env::var("STEMMA_CREDS").is_ok_and(|v| v == "file")
@@ -426,7 +422,6 @@ mod tests {
                 "notes.tmp"
             ]
         );
-        // A missing folder is nothing to sweep.
         assert_eq!(sweep_stale_tmp(&d.join("gone"), STALE_TMP_AGE), 0);
     }
 

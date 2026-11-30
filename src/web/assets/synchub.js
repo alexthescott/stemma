@@ -1,14 +1,4 @@
-// The sync page: what is out of step, and what moves when. Ordered by urgency, not by kind of object:
-//   map          this computer, the node, and the nodes linked to it, with what waits on each link
-//   needs you    folders and lines that wait for a decision (diverged, line gone, node ahead, merged up)
-//   safe moves   the pushes and bring-ins that lose nothing, reviewed as one plan, then run as planned
-//   projects     one table: each project's folder here and where it stands on every linked node
-//   not following   shared with you, nothing downloaded until you bring it in
-//   setup        what this computer is, reach, nodes and accounts, one line each (syncsetup.ts has them)
-// Nothing syncs by itself: every move is a button, and a plan is shown before files change.
-// The old tab addresses (#/sync/folders, #/sync/projects) scroll to the table; the settings addresses
-// (#/sync/nodes, ...) open the setup screen (app.ts). The drill-down screens of a single folder
-// (#/folders/folder, plan, setup) keep their own routes.
+// Layout and routes: docs/decisions/2026-11-30-web-sync-page.md
 import { h, windowBox } from './dom.js';
 import { get, post } from './api.js';
 import { legendPane, loadSyncData, peerState, projectWindow, STATES } from './sync.js';
@@ -21,7 +11,6 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const base = (p) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
 /** More linked nodes than this fold into one column of the table. */
 const MAX_PEER_COLUMNS = 4;
-/** What each waiting folder needs, as a sentence and the one button that starts it. */
 function waiting(f) {
     const folder = `#/folders/folder?dir=${enc(f.dir)}`;
     const need = (text, href, label, primary) => ({ project: f.project, where: base(f.dir), text, href, label, primary });
@@ -49,7 +38,6 @@ function needsYou(needs) {
         ? h('a', { class: `button small${n.primary ? ' primary' : ''}`, href: n.href }, n.label)
         : h('button', { class: `button small${n.primary ? ' primary' : ''}`, type: 'button', onclick: n.onclick }, n.label)))), 'hub-needs-win');
 }
-// ---- the map ------------------------------------------------------------------------------------
 const mapBox = (kind, name, note, dashed = false) => h('div', { class: `hub-map-box${dashed ? ' dashed' : ''}` }, h('span', { class: 'muted' }, kind), h('strong', null, name), h('span', { class: 'muted' }, note));
 const mapLink = (top, bottom, hot = false, dashed = false) => h('div', { class: `hub-map-link${hot ? ' hot' : ''}${dashed ? ' dashed' : ''}` }, h('strong', null, top), h('span', { class: 'rule' }), h('span', { class: 'muted' }, bottom));
 function hubMap(ov, data, needCount, pushCount) {
@@ -77,8 +65,7 @@ function buildRows(ov, data) {
     const byProject = new Map();
     for (const f of ov?.folders ?? [])
         byProject.set(f.project, [...(byProject.get(f.project) ?? []), f]);
-    // "projects i bring in": a sync-only computer lists only what it follows. The scope is a label that
-    // stays, so a person who chose "everything shared with me" sees them all.
+    // The scope is a label that stays: someone who chose "everything shared with me" sees all.
     const followedOnly = instance().kind === 'client' && ov?.remotes[0]?.scope === 'projects';
     const rows = [];
     const seen = new Set();
@@ -99,8 +86,7 @@ function buildRows(ov, data) {
     }
     return rows;
 }
-/** A project against one node: a word and a glyph (drawn by the stylesheet from the class), and a
- *  button that opens the row's details when there is a move to make. */
+/** The glyph is drawn by the stylesheet from the class. */
 function peerCell(row, peer, open) {
     const st = row.detail ? peerState(row.detail, peer) : null;
     if (!st)
@@ -127,8 +113,6 @@ function projectsTable(opts) {
     if (!rows.length) {
         return windowBox('projects', h('p', { class: 'muted' }, mine ? 'no folders yet. bring a project in below.' : 'no projects yet.'), 'hub-projects-win');
     }
-    // Each row can open its details below it: the lines, their heads and the pull, push and merge
-    // buttons of every copy from a linked node.
     const detailRows = new Map();
     const open = (project) => {
         const tr = detailRows.get(project);
@@ -183,11 +167,8 @@ function projectsTable(opts) {
         h('p', { class: 'muted hub-glyphs' }, '■ waits for you  ▣ a move is available  □ in step  ▨ not set up')
     ], 'hub-projects-win');
 }
-// ---- safe moves ---------------------------------------------------------------------------------
 const moveText = (m) => m.kind === 'push' ? `push ${plural(m.count, 'file')} of ${m.project} to the node` : `bring in ${plural(m.count, 'version')} of ${m.project}`;
-/** The bar that offers the batch, and the plan it opens: what would be done, what is left out and
- *  why, one button to do exactly that. A plan is for the folders as they are now: if one changed
- *  since it was shown, running it is refused and the new plan is shown instead. */
+/** If a folder changed since the plan was shown, running it is refused and the new plan shown. */
 function safeMoves(folders, again) {
     const ready = folders.filter((f) => !f.interrupted);
     const pushes = ready.filter((f) => f.state === 'pending').length;
@@ -242,14 +223,12 @@ function safeMoves(folders, again) {
         h('div', { class: 'ls-row' }, h('span', null, h('strong', null, summary), h('br'), h('span', { class: 'muted' }, 'only moves that lose nothing of yours. a diverged folder is never in here. you see the whole plan, then confirm.')), h('button', { class: 'button', type: 'button', onclick: () => { err.textContent = ''; void showPlan(); } }, 'review the plan'))
     ], 'hub-safe-win'), slot);
 }
-// ---- not following, and the setup summary -----------------------------------------------------------
 function notFollowing(ov, shown) {
     const rest = (ov?.not_following ?? []).filter((p) => !shown.has(p.project));
     if (!rest.length)
         return null;
     return windowBox(`shared with you, not following · ${rest.length}`, h('ul', { class: 'plain' }, rest.map((p) => h('li', { class: 'ls-nf' }, h('span', null, h('strong', null, p.project), ' ', h('span', { class: 'sync-state' }, 'not following'), h('br'), h('span', { class: 'muted' }, 'nothing is downloaded until you bring it in')), h('a', { class: 'button small', href: `#/folders/bring?project=${enc(p.project)}` }, 'bring in…')))));
 }
-/** Each setting at a glance, as a link to its section of the setup screen. */
 function setupSummary(opts) {
     const { admin, mine, hosting, ov, data } = opts;
     const cards = [];
@@ -277,11 +256,9 @@ function setupSummary(opts) {
         return null;
     return h('section', { class: 'hub-setup' }, h('div', { class: 'hub-setup-head' }, h('h2', null, 'setup'), h('span', { class: 'muted' }, 'set once, read here at a glance')), h('div', { class: 'hub-setup-cards' }, cards));
 }
-// ---- the page -----------------------------------------------------------------------------------
 export async function syncHubView(root, tab, me, again) {
     const admin = machineAdmin(me.role);
-    // This computer's folders: only from a browser on it. On a node they are its host's, so its admin
-    // only; on a sync-only computer they are the person's own, whatever their role on the node.
+    // On a node the folders are its host's (admin only); on a sync-only computer, the person's own.
     const mine = localFolders() && (admin || instance().kind === 'client');
     // Who can reach this node: its admin, at the node's own computer (a change there needs the passkey).
     const hosting = admin && instance().kind === 'host' && !!instance().store;
@@ -291,10 +268,8 @@ export async function syncHubView(root, tab, me, again) {
         loadSyncData(me).catch(() => null),
     ]);
     const err = h('p', { class: 'error', role: 'alert' });
-    // A folder some process is syncing right now needs nothing from the person.
     const moving = (f) => !!activity?.busy.some((b) => sameDir(b.folder, f.dir));
     const folders = ov?.folders ?? [];
-    // Needs you: folders first, then the lines that diverged from a linked node.
     const needs = folders.filter((f) => !moving(f)).map(waiting).filter((n) => !!n);
     const table = projectsTable({ ov, data, mine, err, again });
     const openRow = (project) => {

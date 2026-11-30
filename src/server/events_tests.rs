@@ -1,5 +1,3 @@
-//! `/api/events`: behind sign-in, an event stream, and told about changes but not reads.
-
 use super::tests::*;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
@@ -8,7 +6,6 @@ use serde_json::json;
 use std::time::Duration;
 use tower::ServiceExt;
 
-/// Opens the stream the way a page does and hands back the response without waiting for it to end.
 async fn open(e: &Env, cookie: Option<&str>) -> axum::response::Response {
     let mut b = Request::builder()
         .method(Method::GET)
@@ -28,7 +25,6 @@ async fn open(e: &Env, cookie: Option<&str>) -> axum::response::Response {
         .unwrap()
 }
 
-/// The text that has arrived so far, waiting a moment for more.
 async fn heard(body: &mut Body, want: &str) -> String {
     let mut text = String::new();
     while !text.contains(want) {
@@ -67,9 +63,7 @@ async fn a_signed_in_page_gets_a_live_uncompressed_stream_that_hears_changes_and
         .await
         .contains("event: hello"));
 
-    // A read says nothing...
     get(&e.app, "/api/projects", &cookie).await;
-    // ...a change does.
     let made = post(
         &e.app,
         "/api/projects",
@@ -81,7 +75,6 @@ async fn a_signed_in_page_gets_a_live_uncompressed_stream_that_hears_changes_and
     assert!(made.status.is_success(), "{:?}", made.status);
     let text = heard(&mut body, "event: sync").await;
     assert!(text.contains("event: sync"), "{text}");
-    // Nothing in an event names what changed.
     assert!(!text.contains("demo"), "{text}");
 }
 

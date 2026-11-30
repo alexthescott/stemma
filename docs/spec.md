@@ -110,7 +110,7 @@ Rules:
 Previews are keyed by **content hash**, never by path, so they are shared across versions, forks, and (later) nodes. They live under `previews/` and are always regenerable.
  
 - **Images**: thumbnails at 256 px and 1024 px (WebP or JPEG), generated lazily or in a background worker on first view/ingest.
-- **Audio**: waveform peaks as a compact JSON array (via `ffmpeg` decoding to mono PCM, then downsampling to ~2000 peaks), plus a browser-friendly streaming proxy (e.g., MP3/AAC or Opus) for lossless or exotic formats (WAV/AIFF/FLAC are heavy). Always serve HTTP **Range** requests so scrubbing works.
+- **Audio**: waveform peaks as a compact JSON array (via `ffmpeg` decoding to mono PCM, then downsampling to at most 16,384 peaks, one per sample for short files, the maximum of each group for longer ones; see `docs/decisions/2026-11-30-preview-waveform-peaks.md`), plus a browser-friendly streaming proxy (e.g., MP3/AAC or Opus) for lossless or exotic formats (WAV/AIFF/FLAC are heavy). Always serve HTTP **Range** requests so scrubbing works.
 - **Everything else**: generic icon by extension.
 - Generation runs in a bounded background worker pool. The UI shows a placeholder and updates when ready. A failed preview is recorded (`status = failed`) and never retried in a hot loop.
 

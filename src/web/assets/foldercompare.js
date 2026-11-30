@@ -1,14 +1,12 @@
-// Compares a folder that is not followed yet with the node's line, and lets the person choose what to keep.
 import { h, clear } from './dom.js';
 import { get } from './api.js';
 import { enc } from './util.js';
-// Compares a folder that is not followed yet with the node's line, and lets the person choose what
-// to keep where the two differ. Read-only until "bring in" is pressed.
 const COMPARE_LABEL = { same: 'same', node_only: 'node only', downloaded: 'downloaded', local_only: 'this folder only', differs: 'differs' };
+// Read-only until "bring in" is pressed.
 export function comparePanel(server, project, dirInput, line = null) {
     const box = h('div', { class: 'ls-compare' });
     const choices = new Map();
-    const statusCells = new Map(); // path -> { el, status } of each row's compared cell
+    const statusCells = new Map();
     let differing = [];
     let noVersions = false; // the project has nothing saved yet: every file here is the folder's own
     const run = async () => {

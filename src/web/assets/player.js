@@ -1,28 +1,24 @@
-// One audio element for the whole app, living outside the page content so it keeps playing
-// while you move between folders, files and projects. Pages attach views to it (the waveform
-// player in the file viewer); a docked bar shows it whenever the current page is not.
 import { h } from './dom.js';
 import { uiPref, saveUiPref } from './prefs.js';
 import { orderQueue, neighbour } from './queue.js';
 import { waveformPlateUrl } from './trackart.js';
 export const audio = h('audio', { preload: 'metadata' });
-let track = null; // { key, title, src, href }
+let track = null;
 const listeners = new Set();
 const emit = () => listeners.forEach((fn) => fn());
 export const getTrack = () => track;
-/** Calls `fn` whenever the track, the queue or the auto-next setting changes. Pass an AbortSignal to unhook it with a view. */
+/** Calls `fn` on any change of track, queue or auto-next; `signal` unhooks it. */
 export const onChange = (fn, signal) => {
     listeners.add(fn);
     const off = () => listeners.delete(fn);
     signal?.addEventListener('abort', off, { once: true });
     return off;
 };
-/** Make `t` the current track. The same track again changes nothing (position and play state stay).
- *  A different one replaces it, and starts playing if something was already playing. */
+/** The same track again changes nothing; a different one starts playing if something was playing. */
 export function loadTrack(t, { play = false } = {}) {
     if (track && track.key === t.key) {
-        // Same content from another place (the synced folder's copy came or went): switch to it where
-        // it had got to, playing if it was, rather than keep asking an address that may now refuse.
+        // Same content from another place (the synced copy came or went): carry on where it was rather
+        // than keep asking an address that may now refuse.
         const moved = t.src !== track.src;
         track = { ...track, src: t.src, href: t.href, title: t.title, peaks: t.peaks || track.peaks, duration: t.duration || track.duration };
         if (moved) {
@@ -47,10 +43,9 @@ export function loadTrack(t, { play = false } = {}) {
     syncMediaSession();
     emit();
 }
-// ---- the queue: the audio files of the folder being viewed, in album order ----
 const TAG_FETCH_LIMIT = 100; // a folder of hundreds of samples is not an album: name order, no tag lookups
 const RESTART_AFTER = 3; // "previous" restarts the track when it is further in than this many seconds
-let queue = []; // [{ key, path, title, href, load }] in play order
+let queue = [];
 let queueId = '';
 let queueSeq = 0;
 export const getAutoNext = () => uiPref('autoNext', 'on', ['on', 'off']) !== 'off';
@@ -58,9 +53,9 @@ export function setAutoNext(on) {
     saveUiPref('autoNext', on ? 'on' : 'off');
     emit();
 }
-/** The queue in play order: [{ key, title, href, info }], `info` being the file's tags when known. */
+/** `info` is the file's tags when known. */
 export const getQueue = () => queue.map((q) => ({ key: q.key, title: q.title, href: q.href, info: knownInfo.get(q.key) || null }));
-/** Play the queue item with `key` (a tap in the queue list). Returns false if it can't be played. */
+/** False if the item can't be played. */
 export async function playKey(key) {
     const to = queue.find((q) => q.key === key);
     if (!to || (track && track.key === key))
@@ -85,12 +80,8 @@ export async function playKey(key) {
 }
 export const hasNext = () => !!(track && neighbour(queue, track.key, 1));
 export const hasPrevious = () => !!track; // on the first track, "previous" restarts it
-/**
- * Offer `items` ([{ key, path, title, href, load }], `load()` resolving to { src, peaks? }) as the queue.
- * `fetchTags(item)` resolves to a file's tags or null. The same `id` (same folder of the same version)
- * again changes nothing. The queue is usable at once in name order, then re-sorted by disc and track
- * tag when the tags have arrived.
- */
+/** The same `id` (one folder of one version) again changes nothing. Usable at once in name order,
+  *  re-sorted by disc and track tags as `fetchTags` resolves. */
 export function setQueue(id, items, fetchTags) {
     if (id === queueId)
         return;
@@ -116,7 +107,7 @@ export function setQueue(id, items, fetchTags) {
         syncMediaSession();
     });
 }
-/** Play the next (step 1) or previous (step -1) track of the queue. Returns false if there is none. */
+/** `delta` is 1 or -1; false if there is no track that way. */
 export async function step(delta) {
     if (!track)
         return false;
@@ -154,8 +145,8 @@ export async function step(delta) {
 }
 audio.addEventListener('ended', () => { if (getAutoNext())
     step(1); });
-// ---- resuming: a paused element can go bad (iOS drops a paused stream's connection), after which
-// every play() fails until the page reloads. Resume reloads the same file at the same place instead.
+// iOS drops a paused stream's connection and every play() then fails until reload: resume
+// reloads the same file at the same place instead.
 let lastGood = 0; // the last position the track actually played at
 let wantPlay = false; // playing, or asked to play, as opposed to paused by someone
 let reloads = 0; // reloads since the track last made progress, so a truly broken file can't loop
@@ -168,7 +159,6 @@ audio.addEventListener('timeupdate', () => {
         reloads = 0;
     lastGood = audio.currentTime;
 });
-/** Load the current track's file again, back at the place it had reached, and play it. */
 function reload() {
     if (!track || reloads >= 2)
         return;
@@ -179,7 +169,6 @@ function reload() {
         audio.addEventListener('loadedmetadata', () => { audio.currentTime = at; lastGood = at; }, { once: true });
     audio.play().catch(() => { });
 }
-/** Play, or carry on after a pause: what every play button and the lock screen's play call. */
 export function resume() {
     if (!track || !audio.getAttribute('src'))
         return;
@@ -200,18 +189,16 @@ export function resume() {
 audio.addEventListener('error', () => {
     if (!track || !audio.getAttribute('src'))
         return;
-    // It had been playing: the connection went, not the file. Pick up where it was (now, or when play is next pressed).
+    // It had been playing: the connection went, not the file. Pick up where it was.
     if (lastGood > 0) {
         if (wantPlay)
             reload();
         return;
     }
-    // A track that fails to play (a proxy that could not be built, a file the browser can't decode)
-    // never reaches 'ended', so move on from it rather than going quiet.
+    // A track that fails to play never reaches 'ended': move on rather than go quiet.
     if (getAutoNext())
         step(1);
 });
-/** A button that switches auto-next on and off. */
 export function autoNextButton(signal) {
     const b = h('button', { type: 'button', class: 'button small auto-next', title: 'Play the next track when this one ends',
         onclick: () => setAutoNext(!getAutoNext()) });
@@ -223,7 +210,7 @@ export function autoNextButton(signal) {
     onChange(paint, signal);
     return b;
 }
-/** Previous (-1) or next (1) track button; inert when there is none. */
+/** Inert when there is no track that way. */
 export function stepButton(delta, signal, cls = 'button skip') {
     const b = h('button', { type: 'button', class: cls, 'aria-label': delta < 0 ? 'Previous track' : 'Next track', onclick: () => { step(delta); } }, delta < 0 ? '|\u25C0\uFE0E' : '\u25B6\uFE0E|');
     const paint = () => { b.disabled = !(delta < 0 ? hasPrevious() : hasNext()); };
@@ -231,18 +218,16 @@ export function stepButton(delta, signal, cls = 'button skip') {
     onChange(paint, signal);
     return b;
 }
-/** Add what the file's tags and artwork say to track `key`: kept for when it loads, and shown now if it is playing.
- *  Each call adds to what is known (tags and artwork arrive separately), never replaces it. */
+/** Adds to what is known of track `key` (tags and artwork arrive separately), never replaces it. */
 export function setTrackInfo(key, info) {
     knownInfo.set(key, { ...knownInfo.get(key), ...info });
     if (!track || track.key !== key)
         return;
     track = { ...track, ...info };
     syncMediaSession();
-    emit(); // the dock and sheet repaint the title and cover
+    emit();
 }
 const knownInfo = new Map(); // tags can arrive before the track is loaded
-// Lock screen, control center and headphone buttons: show the tags and let them drive the one audio element.
 function syncMediaSession() {
     if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined')
         return;
@@ -271,8 +256,8 @@ if ('mediaSession' in navigator) {
         pause: () => audio.pause(),
         seekbackward: (d) => { audio.currentTime = Math.max(0, audio.currentTime - (d?.seekOffset || 10)); },
         seekforward: (d) => { audio.currentTime = Math.min(audio.duration || Infinity, audio.currentTime + (d?.seekOffset || 10)); },
-        // Tell the lock screen where it was dragged to, not audio.currentTime: on iOS that still reads
-        // the old time until the seek lands, which snapped the scrubber back (it syncs again on 'seeked').
+        // Report the dragged-to time, not audio.currentTime: on iOS that reads the old time until the
+        // seek lands, snapping the scrubber back.
         seekto: (d) => {
             if (!d || !Number.isFinite(d.seekTime))
                 return;
@@ -300,8 +285,8 @@ function syncPosition(position = audio.currentTime) {
     navigator.mediaSession.playbackState = !track ? 'none' : audio.paused ? 'paused' : 'playing';
     if (!navigator.mediaSession.setPositionState)
         return;
-    // The element can report Infinity or NaN for a while (a stream whose length the browser can't tell);
-    // the OS only draws a timeline for a finite duration, so fall back to the one the server measured.
+    // The element can report Infinity or NaN for a while, and the OS only draws a timeline for a
+    // finite duration: fall back to the one the server measured.
     const d = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (track?.duration ?? NaN);
     try {
         if (!track || !Number.isFinite(d) || d <= 0) {

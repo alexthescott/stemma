@@ -1,5 +1,4 @@
-//! Reading numbers and lists out of a server's JSON reply. A field that is missing or the wrong
-//! kind reads as zero or empty, so an older server never fails a sync over a counter it lacks.
+//! A missing or wrong-kind field reads as zero or empty, so an older server never fails a sync.
 
 use serde_json::Value;
 

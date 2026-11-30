@@ -1,9 +1,6 @@
 import { pageId } from './api.js';
-// Connection state for the page: is the node answering, and when do we look again?
-//
-// api.ts reports every failure to reach the node as a `stemma:node` event. While it is down this
-// module asks again on its own (1 s, 2 s, 4 s ... up to 30 s) so the page recovers without a
-// reload, and says when the next look is. "Retry now" skips the wait.
+// While api.ts reports the node down (`stemma:node`), ask again at 1 s, 2 s, 4 s ... 30 s so the
+// page recovers without a reload.
 
 export type ConnState = { offline: boolean; nextAt: number; attempt: number; probing: boolean };
 
@@ -17,7 +14,6 @@ const listeners = new Set<(s: ConnState) => void>();
 
 const emit = () => listeners.forEach((fn) => fn({ ...state }));
 
-/** Hear every change of state. Returns a function that stops listening. */
 export function onConn(fn: (s: ConnState) => void): () => void {
   listeners.add(fn);
   fn({ ...state });
@@ -26,14 +22,14 @@ export function onConn(fn: (s: ConnState) => void): () => void {
 
 export const connState = (): ConnState => ({ ...state });
 
-/** Wait before attempt `n` (0 for the first), with a little jitter so tabs do not knock together. */
+/** `n` counts from 0; the jitter keeps tabs from knocking together. */
 export function backoffMs(n: number, rand: () => number = Math.random): number {
   const base = Math.min(MAX_MS, MIN_MS * 2 ** n);
   return Math.round(base * (0.85 + rand() * 0.3));
 }
 
-// Whether the node answers. A 401 still means it does: the login wall is the node talking. Only a
-// network failure, a timeout, or this computer's server saying the node is gone counts as down.
+// A 401 means the node answers (the login wall is the node talking). Only a network failure, a
+// timeout, or this computer's server saying the node is gone counts as down.
 async function reachable(): Promise<boolean> {
   const ctl = new AbortController();
   const t = window.setTimeout(() => ctl.abort(), PROBE_TIMEOUT_MS);
@@ -77,13 +73,12 @@ function setOffline(offline: boolean) {
   if (offline) schedule();
 }
 
-/** Look now instead of waiting out the countdown. */
 export function retryNow() {
   if (state.offline && !state.probing) void probe();
 }
 
 let started = false;
-/** Begin following the page's connection. Safe to call more than once. */
+/** Safe to call more than once. */
 export function startConn() {
   if (started) return;
   started = true;
@@ -95,11 +90,8 @@ export function startConn() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden && state.offline) retryNow(); });
 }
 
-// ---- the event stream ----
-//
-// The node says "something changed" (see server/events.rs) and the page looks again, instead of
-// waiting for a focus. An event holds no data, so a missed one costs nothing: on every (re)connect
-// the page is told to look again anyway. A hidden tab closes the stream and opens it on return.
+// An event holds no data (server/events.rs), so a missed one costs nothing: every (re)connect
+// makes the page look again anyway. A hidden tab closes the stream and reopens it on return.
 
 const GIVE_UP_AFTER = 5;
 let source: EventSource | null = null;
@@ -111,7 +103,6 @@ let everHeard = false;
 let visibilityHooked = false;
 let pending: number | undefined;
 
-/** Whether the stream is open and has said hello. */
 export const streamLive = () => !!source && source.readyState === EventSource.OPEN && heardAt > 0;
 
 // Several events close together (a change often brings a job event) make one "changed".
@@ -158,7 +149,7 @@ function close() {
   heardAt = 0;
 }
 
-/** Listen for changes while signed in. Safe to call again. */
+/** Safe to call again. */
 export function startEvents() {
   if (wanted) return;
   wanted = true;
@@ -174,7 +165,6 @@ export function startEvents() {
   });
 }
 
-/** Stop listening (signed out). */
 export function stopEvents() {
   wanted = false;
   close();

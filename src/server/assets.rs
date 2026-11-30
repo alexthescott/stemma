@@ -1,5 +1,3 @@
-//! The embedded frontend: files under `src/web/assets`, with the `.js` compiled from `src/web/ts`.
-
 use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use rust_embed::RustEmbed;
@@ -86,9 +84,8 @@ pub async fn serve_asset(method: axum::http::Method, uri: Uri, headers: HeaderMa
         return (StatusCode::NOT_FOUND, "not found").into_response();
     };
     let page = path.ends_with(".html");
-    // Strong validator from the embedded file's hash. A page also names this build's assets, so
-    // it changes with the build. Everything but a pinned asset keeps `no-cache` semantics
-    // (always revalidates) and gets a cheap 304.
+    // Strong validator from the file's hash; everything but a pinned asset stays `no-cache` and
+    // gets a cheap 304.
     let hash = crate::model::to_hex(&file.metadata.sha256_hash());
     let etag = if page {
         format!("\"{hash}-{}\"", build_id())

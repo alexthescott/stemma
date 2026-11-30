@@ -1,54 +1,47 @@
-//! What can go wrong on the client side, by kind. Every kind carries the message shown to the
-//! person, and that message is all `Display` prints, so the kind never changes the wording.
+//! `Display` prints only the message shown to the person; the kind never changes the wording.
 
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientError {
-    /// The server could not be reached (network, DNS, TLS). Usually worth trying again later.
+    /// Network, DNS or TLS failure.
     Unreachable(String),
     /// Not signed in, or the server no longer accepts the sign-in.
     SignIn(String),
-    /// The server answered, with an error.
-    Server { status: u16, message: String },
+    Server {
+        status: u16,
+        message: String,
+    },
     /// Something on this computer: the config directory, the folder or its files.
     Local(String),
     /// The input can't be used as given (a malformed address, names that can't be synced).
     Invalid(String),
     /// Not safe or not allowed here, so nothing was changed.
     Refused(String),
-    /// Another sync of the same folder is running. Nothing failed and nothing was changed: it is
-    /// not this one's turn yet.
+    /// Another sync holds the folder's lock; nothing failed and nothing was changed.
     Busy(Box<Busy>),
 }
 
-/// Who is syncing a folder that another sync found busy, as the holder of its lock wrote it down.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Busy {
-    /// The whole sentence, as shown to a person.
     pub message: String,
-    /// What the holder is doing ("applying a plan"), when it said.
     pub what: Option<String>,
-    /// The program holding it (`stemma serve`, `stemma watch`, ...).
     pub by: Option<String>,
-    /// When it started (unix seconds).
+    /// Unix seconds.
     pub started: Option<u64>,
 }
 
 pub type ClientResult<T> = Result<T, ClientError>;
 
 impl ClientError {
-    /// `Local` from an I/O-style failure: `"<what>: <error>"`.
     pub fn local(what: impl fmt::Display, e: impl fmt::Display) -> Self {
         ClientError::Local(format!("{what}: {e}"))
     }
 
-    /// The same error, its message prefixed with what it was about (`"<subject>: <message>"`).
     pub fn about(self, subject: &str) -> Self {
         self.map_message(|m| format!("{subject}: {m}"))
     }
 
-    /// The same kind of error with its message rewritten.
     pub fn map_message(self, f: impl FnOnce(String) -> String) -> Self {
         match self {
             ClientError::Unreachable(m) => ClientError::Unreachable(f(m)),
@@ -67,8 +60,7 @@ impl ClientError {
         }
     }
 
-    /// The server could not be reached, directly or behind a proxy that says so (502, 503,
-    /// 504). Nothing is wrong with the request; it may work later on its own.
+    /// Includes a proxy's 502-504: the request is fine and may work later on its own.
     pub fn is_unreachable(&self) -> bool {
         matches!(
             self,
@@ -80,9 +72,7 @@ impl ClientError {
         )
     }
 
-    /// Trying the same thing again won't help until someone acts: signs in again, fixes the
-    /// folder, or changes what the server allows. Network trouble, server outages and local
-    /// read errors are not in this group.
+    /// Retrying won't help until someone acts (signs in, fixes the folder, changes a grant).
     pub fn needs_attention(&self) -> bool {
         match self {
             ClientError::SignIn(_) | ClientError::Invalid(_) | ClientError::Refused(_) => true,
@@ -114,7 +104,6 @@ impl fmt::Display for ClientError {
 
 impl std::error::Error for ClientError {}
 
-/// For callers that still pass errors around as text.
 impl From<ClientError> for String {
     fn from(e: ClientError) -> String {
         e.to_string()

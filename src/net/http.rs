@@ -1,5 +1,3 @@
-//! A small blocking JSON client for the Stemma API.
-
 use super::error::{ClientError, ClientResult};
 use super::host::ServerUrl;
 use crate::identity::{SignFor, SignedHeaders, HDR_BODY, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS};
@@ -8,9 +6,8 @@ use std::time::Duration;
 
 pub struct Http {
     agent: ureq::Agent,
-    /// For streamed downloads: a read that gets nothing for a while is a dead connection, and
-    /// failing it lets the download try again. Kept apart from `agent`, because the server can
-    /// stay quiet for minutes after an upload while it hashes what arrived.
+    /// Downloads: a stalled read fails so the transfer retries. Apart from `agent`, because the
+    /// server can be silent for minutes after an upload while it hashes what arrived.
     stream: ureq::Agent,
     base: String,
     token: Option<String>,
@@ -28,7 +25,6 @@ impl Reply {
         (200..300).contains(&self.status)
     }
 
-    /// The server's `{"error": "..."}` message, or a generic one for the status.
     pub fn error_message(&self) -> String {
         match self.body.get("error").and_then(Value::as_str) {
             Some(m) => m.to_owned(),
@@ -37,7 +33,6 @@ impl Reply {
         }
     }
 
-    /// The error this reply stands for: a refused sign-in (401) or any other server error.
     pub fn error(&self) -> ClientError {
         let message = self.error_message();
         if self.status == 401 {
@@ -62,12 +57,10 @@ fn build_agent(per_read: Option<Duration>) -> ureq::Agent {
         .into()
 }
 
-/// How long a quick question someone is waiting on (does that node answer?) may take, all told.
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(6);
 
 impl Http {
-    /// For a small request a person is watching a page wait on: gives up after [`CHECK_TIMEOUT`],
-    /// where `new` waits 15 s just to connect and much longer for an answer (it moves files).
+    /// For a request a person is watching: gives up after [`CHECK_TIMEOUT`] in all.
     pub fn quick(server: &ServerUrl, token: Option<String>) -> Self {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
@@ -87,13 +80,9 @@ impl Http {
         Self::with_stall_limit(server, token, Duration::from_secs(90))
     }
 
-    /// As `new`, with the limit on how long a download may go silent (see `stream`).
     pub fn with_stall_limit(server: &ServerUrl, token: Option<String>, stall: Duration) -> Self {
-        // No overall cap: a multi-GB file takes as long as it takes. The server answering a
-        // finished upload can itself take minutes (it hashes and stores the whole file).
+        // No overall cap: a multi-GB file, or the server hashing a finished upload, takes minutes.
         let agent = build_agent(None);
-        // A download that goes silent for this long has stalled (a dead connection, a sleeping
-        // laptop): fail it so the transfer retries, instead of hanging until the OS gives up.
         let stream = build_agent(Some(stall));
         Self {
             agent,
@@ -119,8 +108,7 @@ impl Http {
         finish(req.call(), &self.base)
     }
 
-    /// GET a body as a stream (a file download): never held in memory. A non-200 answer is
-    /// turned into the server's error message.
+    /// Streamed, never held in memory; a non-200 answer becomes the server's error.
     pub fn open(&self, path: &str) -> ClientResult<Box<dyn std::io::Read + Send>> {
         let mut req = self.stream.get(self.url(path));
         if let Some(a) = self.auth() {
@@ -143,8 +131,7 @@ impl Http {
         Ok(Box::new(resp.into_body().into_reader()))
     }
 
-    /// Opens a download from byte `offset` on. `None` when the server sent something other than
-    /// exactly that part, and the file has to be fetched from the start.
+    /// `None` unless the server sent exactly the range from `offset`: fetch from the start.
     pub fn open_from(
         &self,
         path: &str,
@@ -181,7 +168,7 @@ impl Http {
         finish(req.call(), &self.base)
     }
 
-    /// PUT a whole file as the request body (streamed from disk, never held in memory).
+    /// Streamed from disk, never held in memory.
     pub fn put_file(&self, path: &str, file: &std::fs::File) -> ClientResult<Reply> {
         let mut req = self
             .agent
@@ -193,7 +180,6 @@ impl Http {
         finish(req.send(file), &self.base)
     }
 
-    /// PATCH a slice of a file (one piece of a resumable upload).
     pub fn patch_bytes(&self, path: &str, bytes: &[u8]) -> ClientResult<Reply> {
         let mut req = self
             .agent
@@ -205,8 +191,7 @@ impl Http {
         finish(req.send(bytes), &self.base)
     }
 
-    /// A request signed with this node's key (node-to-node calls; no bearer token). The body,
-    /// if any, is sent as JSON exactly as signed. `target` is the path plus query.
+    /// Node-to-node, no bearer token. `target` is path plus query; the body goes exactly as signed.
     pub fn signed(
         &self,
         method: &str,
@@ -232,7 +217,7 @@ impl Http {
         finish(result, &self.base)
     }
 
-    /// A signed PUT of raw bytes (one object of a push). The signature covers the body's hash.
+    /// The signature covers the body's hash.
     pub fn signed_put_bytes(
         &self,
         target: &str,
@@ -249,7 +234,7 @@ impl Http {
         finish(result, &self.base)
     }
 
-    /// A signed GET whose body is raw bytes, refused if longer than `max`.
+    /// Refused if longer than `max`.
     pub fn signed_get_bytes(
         &self,
         target: &str,
@@ -295,7 +280,6 @@ impl Http {
     }
 }
 
-/// How long a quick look at whether an address answers may take.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Asks `server` which node it is, quickly and without a token. `None` when it does not answer;

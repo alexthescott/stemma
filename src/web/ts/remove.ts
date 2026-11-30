@@ -1,5 +1,5 @@
-// "Remove from this version": a new version without a file or folder, with an optional
-// permanent erase from every earlier version.
+// A new version without a file or folder, with an optional permanent erase from every earlier
+// version.
 import { h, clear, fmtBytes, whenClosed } from './dom.js';
 import { post, urls } from './api.js';
 import type { PurgePlan } from './model.js';

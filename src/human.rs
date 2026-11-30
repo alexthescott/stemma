@@ -1,8 +1,4 @@
-//! Numbers written the way people read them. One spelling everywhere: the command line, the
-//! tray, logs and refusals all show a size the same way the web UI does.
-
-/// Sizes the way drives are sold and Finder shows them (1 GB = 1,000,000,000 bytes), so a
-/// 500 GB limit reads "500 GB" everywhere instead of "466 GB".
+/// Decimal units (1 GB = 10^9 bytes), as drives are sold and Finder shows them.
 pub fn bytes(n: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
     let mut v = n as f64;

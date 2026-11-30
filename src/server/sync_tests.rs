@@ -1,6 +1,3 @@
-//! The sync handshake: `declare` (what does the server already have?) and committing with a
-//! `base` (did the line move while the client was working?).
-
 use super::access_tests::world;
 use super::tests::*;
 use crate::model::Hash;
@@ -19,7 +16,6 @@ fn decl(files: &[(&str, &[u8])]) -> Value {
     })).collect::<Vec<_>>() })
 }
 
-/// A signed-in caller.
 #[derive(Clone)]
 struct As {
     tok: String,
@@ -92,7 +88,6 @@ impl As {
             .find(|l| l["name"] == line)
             .and_then(|l| l["head"].as_str().map(str::to_owned))
     }
-    /// Every line name in the project, sorted, with its head.
     async fn lines(&self, app: &Router, project: &str) -> Vec<(String, Option<String>)> {
         let d = self
             .get(app, &format!("/api/projects/{project}"))
@@ -185,7 +180,6 @@ async fn first_sync_needs_everything_and_a_resync_needs_nothing() {
     let (notes, big) = (b"liner notes".to_vec(), song());
     let files: [(&str, &[u8]); 2] = [("notes.txt", &notes), ("mixes/song.wav", &big)];
 
-    // Nothing there yet: every byte is needed.
     let (id, created) = a.session(&e.app, "music", json!({})).await;
     assert_eq!(created["head"], Value::Null);
     let r = a.declare(&e.app, &id, decl(&files)).await;
@@ -212,7 +206,6 @@ async fn first_sync_needs_everything_and_a_resync_needs_nothing() {
     assert_eq!(r.json()["line"], "main");
     let v1 = a.head(&e.app, "music", "main").await.unwrap();
 
-    // The same folder again: the server already has all of it, so nothing is sent.
     let (id, created) = a.session(&e.app, "music", json!({})).await;
     assert_eq!(created["head"], v1.as_str());
     let r = a.declare(&e.app, &id, decl(&files)).await;
@@ -393,7 +386,6 @@ async fn declared_names_are_checked_like_uploaded_ones() {
         ".DS_Store is junk, skipped like any upload"
     );
     assert_eq!(j["rejected"].as_array().unwrap().len(), 3, "{j}");
-    // A rejected name blocks the commit exactly as it does for a normal upload.
     a.put(&e.app, &id, "good.txt", &ok).await;
     let r = a.commit(&e.app, &id, json!({"mode": "replace"})).await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
@@ -427,7 +419,6 @@ async fn bad_declarations_are_rejected_without_side_effects() {
         )
         .await;
     assert!(r.status.is_client_error());
-    // Nothing was staged by any of that.
     let r = a.commit(&e.app, &id, json!({"mode": "replace"})).await;
     assert_eq!(
         r.status,
@@ -524,7 +515,6 @@ async fn only_editors_with_their_own_live_session_can_declare() {
     let (id, _) = eddie.session(&w.e.app, "shared", json!({})).await;
     let body = decl(&[("x.txt", b"x")]);
 
-    // Viewers and strangers can't even open an upload; nobody can use someone else's.
     assert_eq!(
         vera.create(&w.e.app, "shared", json!({})).await.status,
         StatusCode::FORBIDDEN
@@ -539,7 +529,6 @@ async fn only_editors_with_their_own_live_session_can_declare() {
             StatusCode::NOT_FOUND
         );
     }
-    // No session, no CSRF, no luck.
     let r = send(
         &w.e.app,
         Method::POST,
@@ -564,7 +553,6 @@ async fn only_editors_with_their_own_live_session_can_declare() {
     .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
 
-    // It works for its owner, and stops the moment their access is taken away.
     assert_eq!(
         eddie.declare(&w.e.app, &id, body.clone()).await.status,
         StatusCode::OK
@@ -638,7 +626,6 @@ async fn a_stale_base_is_refused_and_nothing_is_overwritten() {
         .paths(&e.app, "album", "main")
         .await
         .contains(&"from-someone-else.txt".to_owned()));
-    // The upload is still there to retry with: a matching base goes through.
     let r = a
         .commit(&e.app, &laptop, json!({"mode": "merge", "base": v2}))
         .await;
@@ -688,7 +675,6 @@ async fn branching_on_mismatch_keeps_both_histories() {
             && !paths.contains(&"from-someone-else.txt".to_owned())
     );
 
-    // A second diverged upload from the same base gets its own line instead of clobbering the first.
     let (again, _) = a.session(&e.app, "album", json!({})).await;
     a.put(&e.app, &again, "second.txt", b"second try").await;
     let r = a
@@ -721,7 +707,6 @@ async fn base_and_on_mismatch_are_validated() {
             "{body}"
         );
     }
-    // A snapshot from another project is not a valid base to branch from (and says nothing about it).
     let r = admin
         .commit(
             &w.e.app,
@@ -735,7 +720,6 @@ async fn base_and_on_mismatch_are_validated() {
         "{}",
         String::from_utf8_lossy(&r.body)
     );
-    // An unknown id behaves the same way.
     let r = admin
         .commit(
             &w.e.app,
@@ -762,7 +746,6 @@ async fn base_and_on_mismatch_are_validated() {
         )
         .await;
     assert_eq!(r.status, StatusCode::CONFLICT);
-    // After all the refusals the upload is intact and commits normally without a base.
     assert_eq!(
         admin
             .commit(&w.e.app, &id, json!({"mode": "merge"}))
@@ -784,7 +767,6 @@ async fn uploads_report_the_hash_the_server_computed() {
         hash_of(&data).as_str(),
         "a client can tell the file changed while it was sent"
     );
-    // The same for a file sent in pieces.
     let r = a
         .post(
             &e.app,
@@ -844,7 +826,6 @@ async fn an_empty_line_can_be_created_when_there_is_nothing_to_start_from() {
     );
     assert_eq!(r.json()["head"], Value::Null);
     assert_eq!(a.head(&e.app, "music", "alex@laptop").await, None);
-    // Asking again for a line that exists just uses it (no error, nothing replaced).
     let r = a
         .create(
             &e.app,
@@ -853,7 +834,6 @@ async fn an_empty_line_can_be_created_when_there_is_nothing_to_start_from() {
         )
         .await;
     assert_eq!(r.status, StatusCode::OK);
-    // Bad names are refused the same way as for any line.
     let r = a
         .create(
             &e.app,
@@ -862,7 +842,6 @@ async fn an_empty_line_can_be_created_when_there_is_nothing_to_start_from() {
         )
         .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
-    // Viewers can't create lines this way.
     let w = world().await;
     let vera = As::from(&w.vera);
     let r = vera
@@ -875,9 +854,6 @@ async fn an_empty_line_can_be_created_when_there_is_nothing_to_start_from() {
     assert_eq!(r.status, StatusCode::FORBIDDEN);
 }
 
-/// A device whose folder is exactly its last synced version, while the line has moved on, has
-/// nothing to save. It must be told so without creating a diverged line (the bug: the branch was
-/// created before the server checked for changes, leaving an empty copy of the line behind).
 #[tokio::test]
 async fn an_unchanged_device_behind_the_line_branches_nothing() {
     let (e, a, _laptop, v1, v2) = moved_line().await;
@@ -957,8 +933,6 @@ async fn a_computer_that_remembers_a_purged_version_still_syncs_cleanly() {
     assert!(!paths.contains(&"notes.txt".to_owned()), "stays erased");
 }
 
-/// The one-call sync overview says the same as the per-project calls it replaces, and shows a
-/// person only the projects they can see.
 #[tokio::test]
 async fn sync_overview_matches_the_per_project_calls() {
     use super::access_tests::world;

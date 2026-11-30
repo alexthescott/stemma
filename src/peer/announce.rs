@@ -1,9 +1,5 @@
-//! Telling paired nodes where this one can be reached.
-//!
-//! Pairing only records the joiner's address when one is given, and addresses change (a node
-//! starts serving its tailnet name, or moves behind a tunnel). Without this, only the side that
-//! joined could start a transfer. Each node now tells its peers its current addresses, signed with
-//! its node key, when it starts and whenever its reach changes.
+//! Telling paired nodes where this one can be reached, at start and when its addresses change.
+//! why: docs/hosting.md (`POST /api/peer/addresses`).
 
 use crate::identity::{NodeKey, SignFor};
 use crate::net::host::{check_transport, parse_server_url};
@@ -11,12 +7,10 @@ use crate::net::http::Http;
 use crate::net::reach::{reach_of, Reach};
 use serde_json::json;
 
-/// The most addresses a node may give, and how long one may be.
 pub const MAX_ADDRESSES: usize = 8;
 const MAX_URL: usize = 200;
 
-/// The addresses in `given` worth recording for a peer: valid, normalized, not loopback (which on
-/// this computer would lead back to this computer), in the order given.
+/// Valid, normalized, in the order given; never loopback (it would lead back to this computer).
 pub fn usable(given: &[String]) -> Vec<String> {
     given
         .iter()
@@ -28,9 +22,8 @@ pub fn usable(given: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// Which address to keep for a peer that says it answers at `given`: the one on record while it
-/// is still among them, else the first (the peer lists its widest reach first). `None` leaves the
-/// record as it is.
+/// Keeps `current` while it is among `given`, else the first (the peer lists its widest reach
+/// first). `None` leaves the record as it is.
 pub fn address_to_keep(current: Option<&str>, given: &[String]) -> Option<String> {
     let given = usable(given);
     if current.is_some_and(|c| given.iter().any(|g| g == c)) {
@@ -39,7 +32,6 @@ pub fn address_to_keep(current: Option<&str>, given: &[String]) -> Option<String
     given.into_iter().next()
 }
 
-/// Tells the peer at `peer_url` (key `peer_key`) that this node answers at `addresses`.
 pub fn announce(
     key: &NodeKey,
     peer_url: &str,

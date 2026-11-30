@@ -1,6 +1,5 @@
-//! Where a project is held: the paired nodes, what each may do with it, how far each copy is from
-//! this one, and what the other node removed. A project admin (owner access) decides which nodes
-//! may clone it and push into it; the node admin's cloning switch for a pairing overrides that.
+//! Where a project is held. The node admin's cloning switch for a pairing overrides a project
+//! admin's grants.
 
 use super::super::error::{ApiError, ApiResult};
 use super::super::session::Session;
@@ -11,10 +10,7 @@ use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-/// `GET /api/projects/{project}/nodes`: every paired node that has to do with this project (an
-/// owner sees all of them, so they can grant), with its kind, what it may do here, how its copied
-/// lines compare, when it last fetched or pushed, and the removals it caused that nobody has
-/// dismissed yet.
+/// An owner sees every paired node, so they can grant.
 pub async fn nodes(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,
@@ -86,9 +82,7 @@ pub struct NodeGrantBody {
     push: Option<bool>,
 }
 
-/// `POST /api/projects/{project}/nodes/{peer}`: a project admin lets a node clone the project
-/// (`read`) or push into it (`push`), or stops it. Letting a node read is refused while cloning is
-/// off for that pairing; taking things away always works.
+/// Granting `read` is refused while cloning is off for that pairing; taking away always works.
 pub async fn set_node(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,
@@ -129,8 +123,7 @@ pub async fn set_node(
     Ok(Json(json!({ "ok": true })))
 }
 
-/// `POST /api/projects/{project}/removals/{id}/dismiss`: a project admin hides a removal another
-/// node caused from the page. The record stays; nothing is deleted.
+/// The record stays; nothing is deleted.
 pub async fn dismiss_removal(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,

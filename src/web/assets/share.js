@@ -1,4 +1,3 @@
-// Share dialog: who can see and change a project (owners only).
 import { h, clear, whenClosed } from './dom.js';
 import { get, post, del, shareUrls } from './api.js';
 import { avatar } from './avatar.js';
@@ -9,8 +8,7 @@ const LEVELS = [
     ['owner', 'Owner', 'Can also share the project with others.'],
 ];
 const LEVEL_LABEL = { owner: 'Owner', editor: 'Editor', viewer: 'Viewer' };
-// Read-only view of who owns a project and who else can see it. Any member may open it;
-// owners get a button through to the share dialog.
+// Any member may open it; owners get a button through to the share dialog.
 export async function openAccessDialog(project, me, { canManage = false } = {}) {
     const body = h('div', { class: 'stack' });
     const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' }, h('h2', null, `Who can see ${project}`), body, h('div', { class: 'row end' }, canManage && h('button', { class: 'button', onclick: () => { dialog.close(); openShareDialog(project, me); } }, 'manage sharing…'), h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));

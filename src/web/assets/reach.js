@@ -1,7 +1,5 @@
-// Who can reach this node: only this computer, devices on your tailnet, or anyone on the internet
-// (through a tunnel or proxy you run). The same choice as `stemma install --reach`; see
-// src/server/reach.rs. Stemma itself always stays on this computer's loopback address; the reach is
-// what sits in front of it. Changing it is a change to this computer, so it asks for the passkey.
+// Same choice as `stemma install --reach` (src/server/reach.rs). Stemma itself stays on loopback;
+// the reach is what sits in front. A change to this computer, so it asks for the passkey.
 import { h, windowBox } from './dom.js';
 import { get, post } from './api.js';
 import { errorText } from './util.js';
@@ -18,13 +16,12 @@ function tailscaleLine(s) {
         return 'tailscale is installed but not signed in. open it and sign in first.';
     return `tailscale is on · this computer is ${t.url ?? '(no name: turn on magicdns)'}${t.serving ? ' · already serving stemma' : ''}`;
 }
-/** Where the node answers now, widest first; "only here" when nowhere else. */
+/** Widest first; "only here" when nowhere else. */
 function addressesLine(s) {
     return s.addresses.length
         ? h('p', null, 'other computers reach this node at ', ...s.addresses.flatMap((a, i) => [i ? ', ' : '', h('span', { class: 'ls-path' }, a)]))
         : h('p', { class: 'muted' }, 'no other computer can reach this node.');
 }
-/** The reach window: the current choice, the three options, and one button to apply. */
 export async function reachWindow() {
     const box = h('div');
     const err = h('p', { class: 'error', role: 'alert' });

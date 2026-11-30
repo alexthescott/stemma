@@ -1,12 +1,6 @@
-//! This computer's role, chosen once and kept per device (`device.toml` in the client config
-//! directory, not in the store):
-//!
-//! * `folder`: linked folders sync to a server with this computer's own token. No history and
-//!   no node identity here.
-//! * `node`: this computer runs its own store and key, pairs with peers, and pulls or pushes
-//!   whole projects. It may still hold folder links to its own store.
-//!
-//! A missing or unreadable file means `folder`, so a damaged file never stops the tray.
+//! This computer's role, kept in `device.toml` in the client config directory (not the store).
+//! `folder` syncs linked folders with its own token and has no history or node identity; `node`
+//! runs its own store and key.
 
 use super::creds;
 use super::error::{ClientError, ClientResult};

@@ -1,8 +1,3 @@
-//! What the tray shows, as plain data: the colour of the dot and the lines of the menu.
-//!
-//! Built only from a [`Status`], so it is testable on every platform and the tray itself holds
-//! no sync logic.
-
 use crate::client::progress::Snapshot;
 use crate::client::status::{ago, FolderState, FolderStatus, HostState, Status};
 use serde::Deserialize;
@@ -10,15 +5,10 @@ use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dot {
-    /// Everything is synced.
     Green,
-    /// Something needs a sync or a look.
     Amber,
-    /// Something needs attention: a conflict, an error, or a missing drive.
     Red,
-    /// A sync is moving files right now (in this window, the page, or the background).
     Syncing,
-    /// Can't tell (offline, or nothing set up).
     Grey,
 }
 
@@ -57,7 +47,6 @@ fn folder_dot(s: FolderState) -> Dot {
     }
 }
 
-/// The worst state wins: red, then amber, then grey, then green. Nothing at all is grey.
 pub fn overall(s: &Status) -> Dot {
     let mut dots: Vec<Dot> = s.folders.iter().map(|f| folder_dot(f.state)).collect();
     if s.folders.iter().any(|f| f.syncing) {
@@ -87,7 +76,6 @@ fn folder_name(f: &FolderStatus) -> String {
         .map_or_else(|| f.dir.clone(), |n| n.to_string_lossy().into_owned())
 }
 
-/// Time left as `3:05`, or `1h 02m` past an hour.
 fn clock(secs: u64) -> String {
     if secs >= 3600 {
         format!("{}h {:02}m", secs / 3600, secs % 3600 / 60)
@@ -96,7 +84,6 @@ fn clock(secs: u64) -> String {
     }
 }
 
-/// One transfer, in words: `downloading 121 of 278 files · 1.2 GB of 2.2 GB · 4.2 MB/s · 3:05 left`.
 pub fn transfer_line(t: &Snapshot) -> String {
     let verb = if t.direction == "up" {
         "uploading"
@@ -120,7 +107,6 @@ pub fn transfer_line(t: &Snapshot) -> String {
     parts.join(" · ")
 }
 
-/// One line for a folder, e.g. `Album: 2 unsynced changes`.
 pub fn folder_line(f: &FolderStatus) -> String {
     let n = f.changes.unwrap_or(0);
     if let Some(t) = &f.transfer {
@@ -146,14 +132,10 @@ pub fn folder_line(f: &FolderStatus) -> String {
     format!("{}: {what}", folder_name(f))
 }
 
-/// Percent of the storage limit at which the tray starts warning.
 const STORAGE_WARN_PERCENT: u64 = 90;
 
-/// Messages worth a notification: a folder that has just become diverged or errored, or a
-/// drive that has just gone missing. Only changes are reported (never the same problem twice in
-/// a row), and nothing else is ever announced. `prev` is the last status seen, if any; the very
-/// first status after starting counts as a change, so a problem that already exists is
-/// mentioned once.
+/// Only changes are announced, never the same problem twice in a row; with no `prev`, a problem
+/// already there is mentioned once.
 pub fn notifications(prev: Option<&Status>, now: &Status) -> Vec<String> {
     let loud = |s: FolderState| matches!(s, FolderState::Diverged | FolderState::Error);
     let mut out = Vec::new();
@@ -190,23 +172,19 @@ pub fn notifications(prev: Option<&Status>, now: &Status) -> Vec<String> {
     out
 }
 
-/// How long the server may stay silent before the tray says so. A restart (a redeploy, a
-/// service kickstart) takes a few seconds and is not worth a notification.
+/// A restart (a redeploy, a kickstart) takes a few seconds and is not worth a notification.
 pub const DOWN_GRACE: Duration = Duration::from_secs(10);
 
-/// Whether the server on this computer is answering, and whether the person has been told. Fed one
-/// reading per look; says something only when the state has lasted past the grace, and says it once.
+/// Speaks only once the server has been silent past [`DOWN_GRACE`], and only once.
 #[derive(Debug, Default)]
 pub struct Liveness {
     down_since: Option<Instant>,
     told: bool,
-    /// Looks in a row that got no answer (for waiting longer between them).
     pub misses: u32,
 }
 
 impl Liveness {
-    /// `alive`: `Some(true)` it answered, `Some(false)` it did not, `None` there was nothing to ask
-    /// (no local address on record), which changes nothing. Returns what to tell the person, if anything.
+    /// `alive` is `None` when there was nothing to ask (no local address), which changes nothing.
     pub fn step(&mut self, alive: Option<bool>, now: Instant) -> Option<&'static str> {
         match alive {
             None => None,
@@ -227,8 +205,6 @@ impl Liveness {
         }
     }
 
-    /// How long to wait before the next look: the usual wait while it answers, then longer and
-    /// longer (up to 30 s) while it does not, so a stopped server is not asked every few seconds.
     pub fn wait(&self, usual: Duration) -> Duration {
         let shift = self.misses.min(5);
         (usual * 2u32.pow(shift))
@@ -237,7 +213,6 @@ impl Liveness {
     }
 }
 
-/// The disabled header line about the server on this computer, if there is one.
 pub fn host_line(s: &Status) -> Option<String> {
     let full = s
         .host
@@ -255,9 +230,7 @@ pub fn host_line(s: &Status) -> Option<String> {
     }
 }
 
-/// What `GET /api/local/activity` answers: the transfers the local server is running (bring-ins
-/// started in the page) and the folders any process is syncing. The tray reads it so a download
-/// started in the page shows here at once, instead of waiting for the next look.
+/// `GET /api/local/activity`, read so a transfer started in the page shows at once.
 #[derive(Deserialize, Debug, Clone, Default, PartialEq, Eq)]
 pub struct Activity {
     #[serde(default)]
@@ -278,7 +251,7 @@ pub struct ActivityProgress {
     pub files_done: u64,
     pub bytes_total: u64,
     pub bytes_done: u64,
-    /// Already moved by an earlier run; not counted as speed.
+    /// Moved by an earlier run; not counted as speed.
     #[serde(default)]
     pub bytes_resumed: u64,
     #[serde(default)]
@@ -291,12 +264,10 @@ pub struct ActivityBusy {
 }
 
 impl Activity {
-    /// Nothing is moving: the tray can poll slowly.
     pub fn is_idle(&self) -> bool {
         self.jobs.is_empty() && self.busy.is_empty()
     }
 
-    /// Bytes moved in this run so far, per job folder (for working out speed between two reads).
     pub fn moved(&self) -> Vec<(String, u64)> {
         self.jobs
             .iter()
@@ -311,10 +282,8 @@ impl Activity {
     }
 }
 
-/// Puts live activity on a status: every busy folder and every running job counts as syncing, and
-/// a job's progress becomes the folder's transfer line. `before` and `ms` (the earlier read of
-/// [`Activity::moved`] and the time between the reads) give the speed. A job whose folder is not
-/// linked yet (a first bring-in) gets a row of its own.
+/// `before` and `ms` (an earlier [`Activity::moved`] and the time since) give the speed. A job
+/// whose folder is not linked yet (a first bring-in) gets a row of its own.
 pub fn with_activity(
     mut s: Status,
     a: &Activity,
@@ -371,8 +340,7 @@ pub fn with_activity(
     s
 }
 
-/// Where the local server is and the token it wants, from the `local-url` file
-/// (`http://localhost:PORT/?t=TOKEN`). `None` for anything that is not a loopback address.
+/// `http://localhost:PORT/?t=TOKEN`; `None` for anything that is not a loopback address.
 pub fn parse_local_url(url: &str) -> Option<(String, String)> {
     let rest = url.trim().strip_prefix("http://")?;
     let (host, query) = rest.split_once("/?")?;
@@ -386,7 +354,6 @@ pub fn parse_local_url(url: &str) -> Option<(String, String)> {
     (loopback && !token.is_empty()).then(|| (host.to_owned(), token.to_owned()))
 }
 
-/// Hover text: the overall word plus a count of what is not synced.
 pub fn tooltip(s: &Status) -> String {
     if let Some(t) = s.folders.iter().find_map(|f| f.transfer.as_ref()) {
         return format!("Stemma: {}", transfer_line(t));
@@ -408,9 +375,7 @@ pub fn tooltip(s: &Status) -> String {
     }
 }
 
-/// The web UI to open. When this computer is serving the store, its own server (a folder's
-/// server may be another machine, or nothing). Otherwise the first linked folder's server, else
-/// this computer's default.
+/// When serving, this computer's own server: a folder's server may be another machine, or none.
 pub fn web_url(s: &Status) -> String {
     if s.host.state == HostState::Serving {
         if let Some(local) = &s.host.web_url {
@@ -423,11 +388,8 @@ pub fn web_url(s: &Status) -> String {
     )
 }
 
-/// A folder's server on this computer, opened at `localhost` like this computer's own node
-/// (`client::status::local_web_url`): passkeys only work there, and the sign-in cookie belongs to
-/// the name, so `127.0.0.1` is a second, signed-out site where changes to this computer cannot be
-/// confirmed. Anything that is not exactly a loopback IP and a port (then a path, or nothing) is
-/// left as it is: `127.0.0.1:80@evil.example` names another host.
+/// Passkeys and the sign-in cookie belong to `localhost`; `127.0.0.1` is a second, signed-out site.
+/// Only an exact loopback IP and port is rewritten: `127.0.0.1:80@evil.example` is another host.
 fn at_localhost(url: &str) -> String {
     let Some(authority) = url.strip_prefix("http://") else {
         return url.to_owned();
@@ -444,9 +406,6 @@ fn at_localhost(url: &str) -> String {
     url.to_owned()
 }
 
-/// The web UI this computer's person should see. The client's own screens (`stemma serve` in
-/// client mode, address and access token in `client_mode_url`) come first. This computer's node is
-/// used only when it serves a store here. Falls back to `web_url` when neither is running.
 pub fn ui_url(s: &Status, client_mode_url: Option<&str>) -> String {
     if s.host.state == HostState::Serving {
         if let Some(local) = &s.host.web_url {
@@ -456,8 +415,7 @@ pub fn ui_url(s: &Status, client_mode_url: Option<&str>) -> String {
     client_mode_url.map_or_else(|| web_url(s), str::to_owned)
 }
 
-/// True for an `http` or `https` address. What the tray opens comes partly from files and from the
-/// status of folders, and the system's "open" command will run or show anything else it is given.
+/// What the tray opens comes partly from files, and the system's "open" runs anything else.
 pub fn is_web_address(url: &str) -> bool {
     url.starts_with("http://") || url.starts_with("https://")
 }
@@ -468,9 +426,7 @@ fn xml(s: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// Reads a server-sent event stream one line at a time (as `BufRead::lines` gives them) and
-/// returns each event's name once its blank line arrives. Comments (the keep-alives) and fields
-/// other than `event` and `data` are skipped; an event without data is not one (as browsers do).
+/// Server-sent events: an event without data is not one (as browsers do).
 #[derive(Default, Debug)]
 pub struct EventLines {
     name: Option<String>,
@@ -499,9 +455,7 @@ impl EventLines {
     }
 }
 
-/// How long the tray waits before reading activity again. While something moves: every second.
-/// While idle and the server's event stream is open: until the next look is due, since the stream
-/// says when to read sooner. Without the stream: every few seconds, as before it existed.
+/// Idle with the event stream open, wait for the next look: the stream says when to read sooner.
 pub fn idle_wait(moving: bool, listening: bool, until_look: Duration) -> Duration {
     const ACTIVE: Duration = Duration::from_secs(1);
     const IDLE: Duration = Duration::from_secs(4);
@@ -514,8 +468,7 @@ pub fn idle_wait(moving: bool, listening: bool, until_look: Duration) -> Duratio
     }
 }
 
-/// The "Start at login" menu line, and whether it can be pressed. With nothing installed there is
-/// nothing to turn on from here: that is `stemma service install`.
+/// The line, and whether it can be pressed.
 pub fn login_line(state: crate::service::AtLogin) -> (String, bool) {
     use crate::service::AtLogin;
     match state {
@@ -529,7 +482,6 @@ pub fn login_line(state: crate::service::AtLogin) -> (String, bool) {
     }
 }
 
-/// A launchd agent that opens the tray at login and restarts it if it quits unexpectedly.
 pub fn launchd_plist(exe: &str, log: &str) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
@@ -550,7 +502,7 @@ pub fn launchd_plist(exe: &str, log: &str) -> String {
     )
 }
 
-/// Standard base64 with padding, for PowerShell's `-EncodedCommand` (Windows toasts).
+/// For PowerShell's `-EncodedCommand` (Windows toasts).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn base64(bytes: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -767,25 +719,20 @@ mod tests {
         let st = |h, s: &[FolderState]| status(h, s);
         let n = |p: Option<&Status>, s: &Status| notifications(p, s);
         let ok = st(HostState::Stopped, &[Synced]);
-        // Ordinary states are quiet.
         assert_empty!(n(
             None,
             &st(HostState::Stopped, &[Pending, Behind, Offline])
         ));
-        // A new conflict is announced once, not on every poll.
         let bad = st(HostState::Stopped, &[Diverged]);
         assert_eq!(n(Some(&ok), &bad).len(), 1);
         assert_empty!(n(Some(&bad), &bad));
-        // Changing from one loud state to another is news; recovering is not.
+        // Moving from one loud state to another is news; recovering is not.
         assert_eq!(n(Some(&bad), &st(HostState::Stopped, &[Error])).len(), 1);
         assert_empty!(n(Some(&bad), &ok));
-        // A problem already there at startup is mentioned once.
         assert_eq!(n(None, &bad).len(), 1);
-        // The drive.
         let gone = st(HostState::DriveMissing, &[Synced]);
         assert_eq!(n(Some(&ok), &gone).len(), 1);
         assert_empty!(n(Some(&gone), &gone));
-        // Storage: announced when it first reaches 90% of the limit, not on every poll.
         let usage = |used| crate::client::status::StoreUsage {
             used_bytes: used,
             limit_bytes: Some(100),
@@ -856,7 +803,6 @@ mod tests {
         let mut s = status(HostState::Serving, &[FolderState::Behind]);
         s.host.web_url = Some("http://127.0.0.1:9100".into());
         assert_eq!(web_url(&s), "http://127.0.0.1:9100");
-        // Not serving: the folder's own server is still what opens.
         s.host.state = HostState::Stopped;
         assert_eq!(web_url(&s), "http://nas:8090");
     }
@@ -993,8 +939,7 @@ mod tests {
             Some(("127.0.0.1:9100".into(), "abc".into()))
         );
         assert_eq!(parse_local_url("http://evil.example:80/?t=abc"), None);
-        // A host that merely starts like a loopback address is not one: the token must never be
-        // sent to it.
+        // Merely starting like a loopback address is not one: the token must never go there.
         assert_eq!(
             parse_local_url("http://127.0.0.1:80@evil.example/?t=abc"),
             None

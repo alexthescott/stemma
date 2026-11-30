@@ -1,8 +1,5 @@
-// Cover art for a track that has none. Two steps, both 1-bit like the rest of the app:
-//  1. a seeded plate: the same dithered pictures the project cards use, picked by the track's key
-//     (CSS does the drawing; see `.plate` in style.css), so a track is never a blank square;
-//  2. once the track's peaks are known, a picture of the sound itself: a mirrored waveform filled
-//     with ordered (Bayer) dither, drawn at 64x64 and scaled up with hard pixels.
+// Never a blank square: a seeded plate (CSS draws it, `.plate` in style.css) until the peaks are
+// known, then the sound as a mirrored waveform in Bayer dither at 64x64, scaled with hard pixels.
 import { nameHash } from './dom.js';
 import { visibleBars } from './wavemath.js';
 const N = 64; // the picture is N x N "pixels"
@@ -12,7 +9,6 @@ export function plateLook(key) {
     const n = nameHash(key);
     return { art: String(n % 4), flip: String((n >>> 2) & 1), tint: String(((n >>> 3) & 3) === 0 ? 1 : 0) };
 }
-/** Marks `el` as a seeded plate (no peaks to draw yet). */
 export function paintPlate(el, key) {
     const look = plateLook(key);
     el.classList.add('plate');
@@ -31,7 +27,7 @@ function colours() {
     const get = (name, dflt) => css.getPropertyValue(name).trim() || dflt;
     return { ink: get('--ink', '#000'), paper: get('--paper', '#fff'), sig: get('--sig', '#f40') };
 }
-/** A canvas holding the track's waveform as a dithered picture. `scale` multiplies the 64 px side (hard edges). */
+/** `scale` multiplies the 64 px side (hard edges). */
 export function waveformPlate(peaks, scale = 1) {
     const bars = visibleBars(peaks, 0, 1, N);
     const top = Math.max(0.05, ...bars);
@@ -65,7 +61,7 @@ export function waveformPlate(peaks, scale = 1) {
     return big;
 }
 const urlCache = new Map();
-/** The picture as a PNG data URL, for the lock screen. Kept for the last few tracks only. */
+/** A PNG data URL, for the lock screen. Kept for the last few tracks only. */
 export function waveformPlateUrl(key, peaks) {
     const k = `${key}|${peaks.length}|${getComputedStyle(document.documentElement).getPropertyValue('--ink')}`;
     let url = urlCache.get(k);

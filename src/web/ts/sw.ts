@@ -1,14 +1,7 @@
-// Keeps listings, previews and the app itself in the browser, so a phone or a home-screen app
-// still shows what it has seen when the node cannot be reached. The same rules as the disk cache
-// in src/client/webcache.rs: only what is named here is kept, and while the node answers it is
-// always asked. Client mode refuses to serve this file, because that server already keeps a copy.
-//
-// Audio and original files are left entirely alone: a Range request answered by a service worker
-// breaks scrubbing on iOS. This is the worker's whole job, and it never answers one.
+// Same rules as src/client/webcache.rs: only what is named here is kept, and while the node answers
+// it is always asked. Never answers a Range request: one answered by a service worker breaks iOS scrubbing.
 
-// A classic script, not a module (no import or export): module service workers are too new for
-// the iPhones this has to run on.
-//
+// A classic script, not a module: module service workers are too new for the iPhones this runs on.
 // The DOM and worker type libraries conflict, so the few worker types used are spelled out here.
 interface FetchEventLike extends Event { request: Request; respondWith(r: Promise<Response>): void }
 interface ExtendableEventLike extends Event { waitUntil(p: Promise<unknown>): void }
@@ -57,7 +50,6 @@ const noNode = () => new Response(
   { status: 503, headers: { 'content-type': 'application/json', [OFFLINE_HEADER]: '1' } },
 );
 
-/** Removes the oldest entries of one kind once there are more than `limit`. */
 async function trim(cache: Cache, kind: Kept, limit: number) {
   const mine = (await cache.keys()).filter((r) => classify(new URL(r.url)) === kind);
   await Promise.all(mine.slice(0, Math.max(0, mine.length - limit)).map((r) => cache.delete(r)));

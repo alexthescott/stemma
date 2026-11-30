@@ -1,8 +1,5 @@
-//! What a line is relative to the others (merged up? ahead by how much?), and deleting lines.
-//!
-//! Deleting a line only moves its row to `deleted_lines`; no snapshot or object is touched, so
-//! gc (which keeps every indexed snapshot) is unaffected. A deleted line can be restored for
-//! [`LINE_RETENTION_SECS`]; after that, or on request, the row is dropped for good.
+//! Line standing (merged? ahead by how much?) and deleting lines. A deleted line's row moves to
+//! `deleted_lines`; no snapshot or object is touched (docs/sync-model.md).
 
 use super::{Access, Repo, RepoError, Result, MAIN_LINE};
 use crate::db::to_sql_int;
@@ -10,10 +7,8 @@ use crate::model::Hash;
 use rusqlite::{params, OptionalExtension};
 use std::collections::HashSet;
 
-/// How long a deleted line can be restored.
 pub const LINE_RETENTION_SECS: u64 = 14 * 24 * 60 * 60;
 
-/// One live line, described against the others in its project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineStanding {
     pub name: String,
@@ -38,10 +33,9 @@ pub struct DeletedLine {
     pub merged_into: Option<String>,
 }
 
-/// What [`Repo::require_line_removal`] is asked to allow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineRemoval {
-    /// Deleting a live line (hidden for 14 days).
+    /// Deleting a live line; it stays restorable for `LINE_RETENTION_SECS`.
     Delete,
     /// Restoring, or permanently removing, a line that is already deleted.
     RestoreOrPurge,
@@ -63,7 +57,6 @@ impl Repo {
             .count())
     }
 
-    /// Every live line of `project` with where it has been merged to and what only it holds.
     pub fn line_standings(&self, project: super::ProjectId) -> Result<Vec<LineStanding>> {
         let mut stmt = self.conn.prepare(
             "SELECT name, head_snapshot_id, remote_peer IS NOT NULL FROM lines
@@ -84,8 +77,7 @@ impl Repo {
         let mut out = Vec::new();
         for (i, (name, head, mirror, anc)) in lines.iter().enumerate() {
             let others = || lines.iter().enumerate().filter(|(j, _)| *j != i);
-            // `main` is never deletable, so "merged into" would only be noise on it (it is an
-            // ancestor of any line that was merged into it, or that grew from it).
+            // `main` is never deletable, so "merged into" would only be noise on it.
             let merged_into = match head {
                 Some(h) if name != MAIN_LINE => {
                     let mut hits: Vec<&str> = others()
@@ -109,7 +101,6 @@ impl Repo {
         Ok(out)
     }
 
-    /// May this user do `what` to `line`?
     /// Owners: any line but `main`. Editors: the line named after them, once merged elsewhere
     /// (restoring or purging an already-deleted line of theirs needs no merge).
     pub fn require_line_removal(
@@ -154,7 +145,7 @@ impl Repo {
         }
     }
 
-    /// Hides a line, keeping it restorable. Never touches snapshots or objects.
+    /// Keeps it restorable. Never touches snapshots or objects.
     pub fn delete_line(&mut self, project: super::ProjectId, name: &str, by: &str) -> Result<()> {
         if name == MAIN_LINE {
             return Err(RepoError::Invalid("main cannot be deleted".into()));
@@ -191,9 +182,8 @@ impl Repo {
         Ok(())
     }
 
-    /// Moves `line` back to `to`, an earlier version of its own history (undoing a merge). The
-    /// version it leaves is kept on a new line, `undo-<line>-<short id>`, so nothing is lost.
-    /// Returns that line's name.
+    /// Moves `line` back to `to`, an earlier version of its own history. The version it leaves goes
+    /// on a new line, `undo-<line>-<short id>`, whose name is returned.
     pub fn rewind_line(
         &mut self,
         project: super::ProjectId,
@@ -253,7 +243,7 @@ impl Repo {
             .execute("DELETE FROM deleted_lines WHERE deleted_at <= ?1", [cutoff])?)
     }
 
-    /// Deleted lines of a project that can still be restored, newest first.
+    /// Still restorable, newest first.
     pub fn deleted_lines(&self, project: super::ProjectId) -> Result<Vec<DeletedLine>> {
         let now = (self.clock)();
         let mut stmt = self.conn.prepare(
@@ -365,7 +355,7 @@ impl Repo {
         Ok(target.to_owned())
     }
 
-    /// Removes a deleted line for good. No snapshot or object is touched.
+    /// No snapshot or object is touched.
     pub fn purge_deleted_line(&mut self, project: super::ProjectId, name: &str) -> Result<()> {
         let n = self.conn.execute(
             "DELETE FROM deleted_lines WHERE project_id = ?1 AND name = ?2",

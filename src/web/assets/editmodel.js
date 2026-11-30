@@ -1,10 +1,5 @@
-// The desktop's model: a version's files and folders, plus the changes waiting to be saved.
-//
-// Nothing here touches the page. `applyAll` plays pending operations over a version and returns
-// the tree you would get, with enough provenance (where each file came from, whether it was
-// edited) to draw "new", "moved" and "edited" marks. The rules mirror src/repo/edit.rs, which
-// is what actually saves them: a move or copy never overwrites, a folder can't go inside itself,
-// nothing goes under a file, and taking the last file out of a folder leaves the folder.
+// Rules mirror src/repo/edit.rs, which does the saving: a move or copy never overwrites, a folder
+// can't go inside itself, nothing goes under a file, and emptying a folder leaves the folder.
 export const parentOf = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
 export const baseName = (p) => p.slice(p.lastIndexOf('/') + 1);
 export const join = (dir, name) => (dir ? `${dir}/${name}` : name);
@@ -14,7 +9,7 @@ export function splitName(name) {
     return i > 0 ? { stem: name.slice(0, i), ext: name.slice(i) } : { stem: name, ext: '' };
 }
 const RESERVED = new Set(['CON', 'PRN', 'AUX', 'NUL', ...Array.from({ length: 9 }, (_, i) => `COM${i + 1}`), ...Array.from({ length: 9 }, (_, i) => `LPT${i + 1}`)]);
-/** Why a single file or folder name can't be used, or null. Same rules the server enforces. */
+/** null if usable; the same rules the server enforces. */
 export function nameProblem(name) {
     if (!name || !name.trim())
         return 'Give it a name.';
@@ -38,7 +33,7 @@ export function nameProblem(name) {
 }
 export class Tree {
     constructor(files = new Map(), dirs = new Set()) {
-        this.files = files; // path -> entry
+        this.files = files;
         this.dirs = dirs; // folders that exist on their own (empty, or just made)
     }
     clone() {
@@ -183,7 +178,7 @@ export function buildTree(entries, dirs = []) {
         files.set(e.path, { ...e, origin: e.path, edited: false });
     return new Tree(files, new Set(dirs));
 }
-/** Plays `ops` over `base` (a Tree, left untouched). Throws with a plain message if one fails. */
+/** `base` is left untouched. Throws with a plain message if an op fails. */
 export function applyAll(base, ops) {
     const t = base.clone();
     ops.forEach((op, i) => {
@@ -196,6 +191,7 @@ export function applyAll(base, ops) {
     });
     return t;
 }
+/** Folders then files. `baseDirs`: the version's own folders, to tell new ones apart. */
 export function listDir(tree, dir, baseDirs) {
     const prefix = dir ? `${dir}/` : '';
     const dirs = new Map();
@@ -245,7 +241,6 @@ export function uniqueName(tree, dir, name, suffix = '') {
         if (!taken.has(candidate(n).toLowerCase()))
             return candidate(n);
 }
-/** Plain words for one pending change, for the list of what is about to be saved. */
 export function describeOp(op) {
     const n = baseName;
     switch (op.op) {
@@ -260,11 +255,8 @@ export function describeOp(op) {
     }
 }
 const touches = (op, path) => [op.path, op.from, op.to].some((p) => p && (p === path || within(p, path) || within(path, p)));
-/**
- * Pending changes for one version of one line. Shared across page renders (navigating into a
- * folder rebuilds the page, but the list must survive), and kept in sessionStorage so a reload
- * doesn't lose it either. Storage can be blocked; then it simply lives in memory.
- */
+/** Shared across page renders (opening a folder rebuilds the page) and kept in sessionStorage so a
+  *  reload keeps it; with storage blocked it lives in memory. */
 const stores = new Map();
 export function pendingFor(key) {
     let s = stores.get(key);
@@ -297,12 +289,11 @@ export function pendingFor(key) {
         get ops() { return ops; },
         get message() { return message; },
         set message(m) { message = m; persist(); },
-        /** The list as it would be with these added / this rename applied (nothing is changed yet). */
+        /** The list with these added / this rename applied; nothing is changed yet. */
         withAdded(...more) {
             let next = ops;
             for (const op of more) {
-                // Writing a file again (a second edit, or text typed into a file made in this batch) replaces
-                // the earlier write instead of stacking another on top of it.
+                // Writing a file again replaces the earlier write instead of stacking another on top.
                 const i = op.op === 'write' ? next.findIndex((o) => o.op === 'write' && o.path === op.path) : -1;
                 if (i !== -1 && !next.slice(i + 1).some((o) => touches(o, op.path)))
                     next = next.map((o, j) => (j === i ? op : o));

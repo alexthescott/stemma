@@ -1,5 +1,3 @@
-//! Web server: axum routes, auth, file streaming.
-
 pub(crate) mod accounts;
 mod api;
 mod assets;
@@ -44,7 +42,6 @@ pub use state::*;
 /// are not limited by it; those have their own slots (`AppState::try_stream_slot`).
 pub const HEADER_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// How long shutting down waits for requests in flight before it stops anyway.
 const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Binds and serves until Ctrl-C. The caller holds the data-dir lock.

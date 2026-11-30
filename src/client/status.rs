@@ -1,7 +1,4 @@
-//! `stemma status`: one read-only view of this computer, for people, scripts and the tray.
-//!
-//! The model is built from plain inputs (a host probe and the saved links) so it can be tested
-//! without a clock, a server or a real store. Nothing here changes anything on disk.
+//! `stemma status`. Read-only: nothing here changes anything on disk.
 
 use super::down::Entry;
 use super::error::{ClientError, ClientResult};
@@ -16,11 +13,9 @@ use std::time::SystemTime;
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum HostState {
-    /// No data directory is configured on this computer.
     NotConfigured,
     /// The configured data directory is not an initialized store (drive unplugged, wrong path).
     DriveMissing,
-    /// A store is present and nothing is serving it.
     Stopped,
     /// A `stemma serve` process holds the store's lock.
     Serving,
@@ -52,7 +47,6 @@ pub struct StoreUsage {
 }
 
 impl StoreUsage {
-    /// Percent of the limit in use, if there is a limit.
     pub fn percent_of_limit(&self) -> Option<u64> {
         self.limit_bytes
             .map(|l| self.used_bytes.saturating_mul(100) / l.max(1))
@@ -74,9 +68,7 @@ pub fn store_usage(dir: &Path) -> Option<StoreUsage> {
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum FolderState {
-    /// The linked folder no longer exists at its path.
     FolderMissing,
-    /// Linked, but never synced.
     NeverSynced,
     /// Last synced at the time recorded. With `--remote` this also means the folder matches the
     /// server and has no local changes.
@@ -87,8 +79,7 @@ pub enum FolderState {
     Behind,
     /// (`--remote`) Both changed: local work and a newer server version.
     Diverged,
-    /// (`--remote`) The line this folder follows no longer exists on the server (deleted). The
-    /// folder's files are untouched; it can follow another line, or the line can be restored.
+    /// (`--remote`) The line was deleted on the server; the folder's files are untouched.
     LineGone,
     /// (`--remote`) The server could not be reached.
     Offline,
@@ -182,8 +173,7 @@ pub fn local_web_url(addr: std::net::SocketAddr) -> String {
     format!("http://{host}:{}", addr.port())
 }
 
-/// Probes the data directory without changing it. `serving` is true when another process
-/// holds the store's lock.
+/// Changes nothing. `serving` is true when another process holds the store's lock.
 pub fn probe_host(data_dir: Option<&Path>, serving: impl Fn(&Path) -> Option<bool>) -> Host {
     let Some(dir) = data_dir else {
         return Host {
@@ -220,7 +210,6 @@ pub fn probe_host(data_dir: Option<&Path>, serving: impl Fn(&Path) -> Option<boo
     }
 }
 
-/// What the network and disk checks found for one folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoteCheck {
     Checked {
@@ -231,7 +220,6 @@ pub enum RemoteCheck {
         /// Another line whose history includes this folder's line (it was merged there).
         merged_into: Option<String>,
     },
-    /// The folder's line is not on the server any more.
     LineGone {
         changes: usize,
     },
@@ -253,7 +241,7 @@ pub fn count_changes(base: &[Entry], local: &BTreeMap<String, String>) -> usize 
     changed + missing
 }
 
-/// Turns a check into a state. `last` is the version this folder last matched.
+/// `last` is the version this folder last matched.
 pub fn classify(last: &str, check: &RemoteCheck) -> (FolderState, Option<usize>, Option<String>) {
     match check {
         RemoteCheck::Offline(m) => (FolderState::Offline, None, Some(m.clone())),
@@ -289,10 +277,8 @@ pub fn apply_remote(status: &mut Status, links: &Links, checks: &[Option<RemoteC
     }
 }
 
-/// Asks the server about one folder and scans it. Read-only: signs in with the saved token,
-/// fetches the line head and the last synced file list, hashes the folder (using the cache but
-/// never writing it) and compares. A server that can't be reached is `Offline`; anything else
-/// that stops the check is an `Error`.
+/// Read-only: hashes the folder using the cache but never writes it. An unreachable server is
+/// `Offline`; anything else that stops the check is an `Error`.
 pub fn check_folder(link: &Link, last: &str, cfg: &Path) -> RemoteCheck {
     match compare_with_server(link, last, cfg) {
         Ok(check) => check,
@@ -358,7 +344,6 @@ pub fn ago(secs: u64) -> String {
     }
 }
 
-/// The human-readable form printed by `stemma status`.
 pub fn render_text(s: &Status) -> String {
     let mut out = String::new();
     let host_line = match &s.host.data_dir {
@@ -409,8 +394,7 @@ pub fn render_text(s: &Status) -> String {
     out
 }
 
-/// `stemma status [--json]`. `data_dir` is the store on this computer, if one is configured.
-/// Read-only: nothing is created or changed. Only `remote` uses the network.
+/// Read-only. `data_dir` is the store on this computer, if any; only `remote` uses the network.
 pub fn run(
     data_dir: Option<&Path>,
     json: bool,

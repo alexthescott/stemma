@@ -1,28 +1,11 @@
-//! `stemma sync --down`: bring a linked folder up to the latest version of its line.
-//!
-//! This is the one place the client writes into the person's working folder, so it is built
-//! to be boring and hard to get wrong:
-//!
-//! * **Only onto a clean folder.** The folder must match the version it was last synced to
-//!   exactly (same files, same bytes). Any local edit, new file or missing file means the
-//!   folder is left completely alone and the person is told why.
-//! * **Divergence changes nothing.** If the folder has unsynced work *and* the server moved on,
-//!   neither side is touched. `stemma sync` then saves the local work on its own line (the
-//!   server never overwrites a moved line), and the incoming work stays on the original line.
-//! * **Download everything first.** Every needed file is fetched into a temporary file next to
-//!   its destination and checked against its hash before the first real file is touched, so a
-//!   dropped connection or a corrupt transfer changes nothing. Those temporary files stay after
-//!   a failure: the next run reuses each finished one and carries on from where a partial one
-//!   stopped, and removes any that no longer belong to what it is fetching.
-//! * **Atomic, no-clobber commit.** Each file arrives by rename (replacing a file we have just
-//!   re-verified is still the synced one) or by hard link (which refuses to replace anything
-//!   unexpected). Nothing outside the previous synced version is ever deleted, and nothing is
-//!   removed recursively.
-//! * **Crash-safe by being idempotent.** Before the first change a small journal (in the config
-//!   directory, never in the folder) records "from version A to version B". Every file is
-//!   always in one of two states, the old content or the new content, so after a crash,
-//!   unplugged drive or Ctrl-C the same command simply finishes the job. A file that is
-//!   neither old nor new (edited meanwhile) stops the run and is never overwritten.
+//! `stemma sync --down`. Safety rules (docs/decisions/2026-11-30-client-down-sync-safety.md):
+//! * Only onto a clean folder; any local edit, new or missing file leaves it alone.
+//! * Divergence changes nothing on either side.
+//! * Every needed file is fetched and verified before the first real file is touched.
+//! * Files arrive by rename or no-clobber hard link; nothing outside the previous synced version
+//!   is deleted, and nothing is removed recursively.
+//! * A journal in the config directory (never the folder) lets a rerun finish the job; a file
+//!   neither old nor new stops the run and is never overwritten.
 
 use super::error::ClientError;
 use serde::{Deserialize, Serialize};
@@ -85,8 +68,7 @@ impl fmt::Display for DownError {
     }
 }
 
-/// A download failure, as the client reports it: refusals stay refusals; anything else is a
-/// local failure that is safe to retry.
+/// Refusals stay refusals; anything else is a local failure that is safe to retry.
 impl From<DownError> for ClientError {
     fn from(e: DownError) -> Self {
         match e {
@@ -105,12 +87,10 @@ pub(in crate::client) fn failed(what: &str, e: impl fmt::Display) -> DownError {
 pub struct ApplyOptions {
     /// Stop (as if the process died) after this many files were changed. Tests only.
     pub stop_after: Option<usize>,
-    /// Told how far fetching has got, for a progress bar.
     pub progress: Option<std::sync::Arc<super::progress::Progress>>,
 }
 
-/// Counts changes made to real files, and stops after [`ApplyOptions::stop_after`] of them, the
-/// way tests simulate a crash part-way through.
+/// Stops after [`ApplyOptions::stop_after`] changes, the way tests simulate a crash part-way.
 pub(in crate::client) struct Changes {
     stop_after: Option<usize>,
     made: usize,
@@ -124,7 +104,6 @@ impl Changes {
         }
     }
 
-    /// Counts one change, and stops there if the caller asked to be interrupted after it.
     pub(in crate::client) fn count(&mut self) -> Result<(), DownError> {
         self.made += 1;
         if self.stop_after == Some(self.made) {
@@ -137,8 +116,7 @@ impl Changes {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Applied {
     pub written: usize,
-    /// Of those written, files copied from another file in the folder (moved or renamed) instead
-    /// of downloaded.
+    /// Of those written, copied from a moved or renamed file instead of downloaded.
     pub moved: usize,
     pub removed: usize,
     pub bytes: u64,
@@ -296,7 +274,6 @@ mod tests {
         temp_path(&root.join(&e.path), e)
     }
 
-    /// A pull that only moved a file copies it from where it was instead of downloading it.
     #[test]
     fn a_pull_copies_a_moved_file_from_where_it_was() {
         let d = tempfile::tempdir().unwrap();
@@ -478,7 +455,6 @@ mod tests {
         assert_eq!((r.written, r.removed), (3, 2));
         assert_eq!(every_file(d.path()), expected_new());
         assert!(!d.path().join("sub").exists(), "emptied folder is removed");
-        // No temporary files are left behind.
         assert!(every_file(d.path())
             .keys()
             .all(|k| !k.contains("stemma-part")));

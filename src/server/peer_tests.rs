@@ -1,5 +1,3 @@
-//! Pairing and signed peer requests: wrong keys, replays, stale requests and strangers.
-
 use super::tests::*;
 use crate::identity::{
     NodeKey, SignedHeaders, HDR_BODY, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS, MAX_SKEW_SECS,
@@ -40,7 +38,6 @@ fn to(env: &Env) -> String {
         .public_hex()
 }
 
-/// Signs and sends one request as `key`.
 async fn call(env: &Env, key: &NodeKey, method: &str, uri: &str, body: Option<Value>) -> Reply {
     let bytes = body
         .as_ref()
@@ -119,7 +116,6 @@ async fn pairing_exchanges_keys_and_proves_the_code() {
             &bob.public_hex()
         )
     );
-    // Bob is now a peer on the server side.
     let repo = Repo::open(&w.env.dd).unwrap();
     assert_eq!(
         repo.peer_by_key(&bob.public_hex()).unwrap().unwrap().name,
@@ -168,7 +164,6 @@ async fn pairing_needs_proof_of_the_new_nodes_key() {
     )
     .await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
-    // And the code was not spent by that attempt.
     assert_eq!(pair(&w, &bob, "bob", &w.code).await.status, StatusCode::OK);
 }
 
@@ -256,11 +251,9 @@ async fn strangers_and_unsigned_requests_are_refused() {
     let (tok, _csrf) = login(&w.env.app).await;
     let r = get(&w.env.app, "/api/peer/hello", &tok).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
-    // A valid signature from a node we never paired with.
     let stranger = NodeKey::generate();
     let r = call(&w.env, &stranger, "GET", "/api/peer/hello", None).await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
-    // Garbage in the headers.
     let r = send(
         &w.env.app,
         Method::GET,
@@ -389,8 +382,6 @@ async fn repeated_bad_peer_requests_are_rate_limited() {
     assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
 }
 
-// ---- what a paired node may fetch ----
-
 struct Shared {
     env: Env,
     bob: NodeKey,
@@ -470,7 +461,6 @@ async fn refs_and_since_describe_only_shared_projects() {
     .await;
     assert_eq!(r.json()["snapshots"], json!([]), "nothing new");
 
-    // The other project is invisible, same as one that doesn't exist.
     let secret_uid = Repo::open(&s.env.dd)
         .unwrap()
         .project_uid("secret")
@@ -493,7 +483,6 @@ async fn objects_are_served_only_for_shared_snapshots() {
             s.album_uid
         )
     };
-    // The snapshot, its manifest and its chunk: all fine, and they hash to their ids.
     for id in [&s.album_head, &s.album_manifest, &s.album_chunk] {
         let r = call(&s.env, &s.bob, "GET", &obj(id, &s.album_head), None).await;
         assert_eq!(r.status, StatusCode::OK, "{id}");
@@ -528,7 +517,6 @@ async fn objects_are_served_only_for_shared_snapshots() {
     )
     .await;
     assert_eq!(r.status, StatusCode::NOT_FOUND);
-    // Garbage ids are a bad request, not a crash.
     let r = call(&s.env, &s.bob, "GET", &obj("nothex", &s.album_head), None).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
 }
@@ -573,8 +561,6 @@ async fn revoking_a_grant_stops_object_access_at_once() {
         StatusCode::NOT_FOUND
     );
 }
-
-// ---- what the web UI sees of copies from a peer ----
 
 fn mirror_env() -> Env {
     use crate::model::{Manifest, ManifestEntry};
@@ -678,7 +664,6 @@ async fn a_copied_line_can_be_fast_forwarded_with_the_ordinary_merge() {
         .unwrap()["remote"]["state"]
         .clone();
     assert_eq!(st, "in_sync");
-    // Merging INTO a copied line is refused.
     let r = post(
         &e.app,
         "/api/projects/album/merge",
@@ -697,7 +682,6 @@ async fn sync_now_needs_a_peer_to_sync_with_and_editor_rights() {
     let s = get(&e.app, "/api/projects/album/peer-sync", &tok).await;
     assert_eq!(s.json()["available"], true);
     assert_eq!(s.json()["running"], false);
-    // A project with no copies has nothing to sync.
     post(
         &e.app,
         "/api/projects",
@@ -717,7 +701,6 @@ async fn sync_now_needs_a_peer_to_sync_with_and_editor_rights() {
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     let s = get(&e.app, "/api/projects/plain/peer-sync", &tok).await;
     assert_eq!(s.json()["available"], false);
-    // Needs a session.
     let r = send(
         &e.app,
         Method::POST,
@@ -727,8 +710,6 @@ async fn sync_now_needs_a_peer_to_sync_with_and_editor_rights() {
     .await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
 }
-
-// ---- signatures ----
 
 #[tokio::test]
 async fn signatures_are_served_only_for_shared_snapshots() {
@@ -745,7 +726,6 @@ async fn signatures_are_served_only_for_shared_snapshots() {
     .await;
     assert_eq!(r.status, StatusCode::OK);
     let sigs = r.json()["signatures"].as_array().unwrap().clone();
-    // The shared version's signature, made by this node; the other project's is not offered.
     assert_eq!(sigs.len(), 1);
     assert_eq!(sigs[0]["snapshot"], s.album_head);
     let key = Repo::open(&s.env.dd).unwrap().node_pubkey();
@@ -756,7 +736,6 @@ async fn signatures_are_served_only_for_shared_snapshots() {
         sigs[0]["sig"].as_str().unwrap()
     )
     .is_ok());
-    // An unshared project is invisible, and the batch size is bounded.
     let secret_uid = Repo::open(&s.env.dd)
         .unwrap()
         .project_uid("secret")
@@ -877,8 +856,6 @@ async fn labels_and_notes_are_served_only_for_shared_projects_and_never_favorite
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 }
 
-// ---- pushes ----
-
 async fn pushing_world() -> (World, NodeKey, String) {
     let w = world();
     let bob = paired(&w).await;
@@ -911,7 +888,6 @@ async fn put_obj(w: &World, key: &NodeKey, uid: &str, id: &str, kind: &str, data
 #[tokio::test]
 async fn push_endpoints_look_nonexistent_until_a_push_grant_is_given() {
     let (w, bob, uid) = pushing_world().await;
-    // A read grant is not a push grant.
     Repo::open(&w.env.dd)
         .unwrap()
         .allow_peer("bob", "album")
@@ -956,7 +932,6 @@ async fn push_endpoints_look_nonexistent_until_a_push_grant_is_given() {
     .await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.json()["chunks"], json!([id]), "the chunk is missing here");
-    // hello tells the pusher what it may push.
     let r = call(&w.env, &bob, "GET", "/api/peer/hello", None).await;
     assert_eq!(r.json()["push"][0]["name"], "album");
 }
@@ -969,10 +944,8 @@ async fn pushed_objects_are_checked_against_their_id_and_kind() {
         .allow_push("bob", "album")
         .unwrap();
     let id = crate::model::Hash::of(b"hello").to_hex();
-    // Wrong contents for the id.
     let r = put_obj(&w, &bob, &uid, &id, "chunk", b"hellO").await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
-    // Not a version / unknown kind.
     assert_eq!(
         put_obj(&w, &bob, &uid, &id, "snapshot", b"hello")
             .await
@@ -983,7 +956,6 @@ async fn pushed_objects_are_checked_against_their_id_and_kind() {
         put_obj(&w, &bob, &uid, &id, "wat", b"hello").await.status,
         StatusCode::BAD_REQUEST
     );
-    // A good chunk is stored, once.
     let r = put_obj(&w, &bob, &uid, &id, "chunk", b"hello").await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.json()["stored"], true);
@@ -1025,7 +997,6 @@ async fn pushes_past_the_storage_limit_are_refused_with_507() {
         !repo.blobs().has(&id.parse().unwrap()).unwrap(),
         "nothing was stored"
     );
-    // The pusher is told how much room is left, so it can refuse before sending.
     let have = format!("/api/peer/projects/{uid}/push/have");
     let r = call(
         &w.env,
@@ -1137,7 +1108,6 @@ async fn nobody_can_make_this_node_read_a_body_before_proving_who_they_are() {
         answer_to_endless_body(&w, &forger, &bob.public_hex()).await,
         StatusCode::UNAUTHORIZED
     );
-    // A well-signed stranger is turned away just as early.
     let stranger = NodeKey::generate();
     assert_eq!(
         answer_to_endless_body(&w, &stranger, &stranger.public_hex()).await,
@@ -1145,8 +1115,7 @@ async fn nobody_can_make_this_node_read_a_body_before_proving_who_they_are() {
     );
 }
 
-/// The node that joined without giving its address (the Windows PC joining the Mac Mini) tells
-/// it later, so the Mac Mini can start a transfer too. Loopback never replaces a real address.
+/// Loopback never replaces a real address.
 #[tokio::test]
 async fn a_paired_node_tells_us_where_it_can_be_reached() {
     let w = world();
@@ -1182,14 +1151,12 @@ async fn a_paired_node_tells_us_where_it_can_be_reached() {
         Some("https://scotty.tail1234.ts.net")
     );
 
-    // Only loopback: nothing changes.
     say(&w, &bob, json!(["http://127.0.0.1:9000"])).await;
     assert_eq!(
         url_of_bob().as_deref(),
         Some("https://scotty.tail1234.ts.net")
     );
 
-    // A stranger can't move anyone's address.
     let eve = NodeKey::generate();
     let r = call(
         &w.env,
@@ -1248,7 +1215,6 @@ async fn a_paired_node_signs_out_only_the_people_it_vouched_for() {
         "the account stays"
     );
 
-    // A node that is not paired cannot sign anyone out.
     let r = call(
         &w.env,
         &other,
@@ -1260,8 +1226,6 @@ async fn a_paired_node_signs_out_only_the_people_it_vouched_for() {
     assert!(r.status.is_client_error());
     assert!(repo.session_user("s-theirs").unwrap().is_some());
 }
-
-// ---- project admins choose which nodes may clone and push ----
 
 #[tokio::test]
 async fn only_a_project_admin_chooses_which_nodes_may_clone_and_push() {
@@ -1275,7 +1239,6 @@ async fn only_a_project_admin_chooses_which_nodes_may_clone_and_push() {
             .unwrap();
     }
     let uri = "/api/projects/shared/nodes/carol";
-    // An editor and a viewer can look but not change.
     for who in [&w.eddie, &w.vera] {
         let r = post(&w.e.app, uri, &who.0, &who.1, json!({"read": true})).await;
         assert_eq!(r.status, StatusCode::FORBIDDEN, "{:?}", r.json());
@@ -1292,7 +1255,6 @@ async fn only_a_project_admin_chooses_which_nodes_may_clone_and_push() {
     let r = post(&w.e.app, uri, &w.olga.0, &w.olga.1, json!({})).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
 
-    // The owner sees every pairing; a viewer only those that have to do with the project.
     let node = |j: &Value, n: &str| {
         j["nodes"]
             .as_array()
@@ -1323,7 +1285,6 @@ async fn only_a_project_admin_chooses_which_nodes_may_clone_and_push() {
         node(&viewer_view, "bob").is_none(),
         "an unrelated pairing is not shown"
     );
-    // Someone with no access learns nothing.
     assert_eq!(
         get(&w.e.app, "/api/projects/shared/nodes", &w.sam.0)
             .await
@@ -1423,7 +1384,6 @@ async fn turning_cloning_off_keeps_the_grants_but_hides_the_project_from_that_no
         .status,
         StatusCode::NOT_FOUND
     );
-    // The grant itself was not revoked: back on, it is there again.
     assert_eq!(
         Repo::open(&w.env.dd)
             .unwrap()
@@ -1476,7 +1436,6 @@ async fn a_peer_is_told_who_may_use_a_project_as_much_as_its_pairing_allows() {
         r.allow_peer("carol", "shared").unwrap();
     }
     let uri = format!("/api/peer/projects/{uid}/members");
-    // Not granted: looks like no such project.
     assert_eq!(
         call(&w.e, &bob, "GET", &uri, None).await.status,
         StatusCode::NOT_FOUND
@@ -1501,7 +1460,6 @@ async fn a_peer_is_told_who_may_use_a_project_as_much_as_its_pairing_allows() {
         n.sort();
         n
     };
-    // Another person's node learns only the owners; the same person's node learns everyone.
     let r = call(&w.e, &bob, "GET", &uri, None).await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
     assert_eq!(
@@ -1525,7 +1483,6 @@ async fn a_peer_is_told_who_may_use_a_project_as_much_as_its_pairing_allows() {
     let first = &r.json()["members"][0];
     assert_eq!(first["home"].as_str().unwrap().len(), 64);
     assert!(first["user"].as_i64().is_some());
-    // The node admin switching cloning off ends it.
     Repo::open(&w.e.dd)
         .unwrap()
         .set_peer_cloning("carol", Some(false))
@@ -1535,8 +1492,6 @@ async fn a_peer_is_told_who_may_use_a_project_as_much_as_its_pairing_allows() {
         StatusCode::NOT_FOUND
     );
 }
-
-// ---- a paired node says the two are one person's ----
 
 #[tokio::test]
 async fn a_home_node_believes_only_its_own_fresh_agreement_for_the_node_showing_it() {
@@ -1609,7 +1564,6 @@ async fn a_home_node_believes_only_its_own_fresh_agreement_for_the_node_showing_
     // A plain sign-in answer is not an agreement to pair.
     let plain = signin::vouch(&home, &req(None, now()), 1, "alex").unwrap();
     assert_eq!(ask(&plain).await.status, StatusCode::FORBIDDEN);
-    // Junk and nothing at all.
     let r = call(
         &w.env,
         &bob,
@@ -1630,13 +1584,11 @@ async fn a_home_node_believes_only_its_own_fresh_agreement_for_the_node_showing_
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     assert_eq!(kind(), crate::repo::PeerKind::Other, "none of that counted");
 
-    // Its own, fresh, for this very node: believed.
     let good = signin::vouch(&home, &req(Some(signin::SAME_ACCOUNT), now()), 1, "alex").unwrap();
     let r = ask(&good).await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
     assert_eq!(kind(), crate::repo::PeerKind::Same);
 
-    // Saying "other" is always believed, and removes nothing.
     let r = call(
         &w.env,
         &bob,
@@ -1647,7 +1599,6 @@ async fn a_home_node_believes_only_its_own_fresh_agreement_for_the_node_showing_
     .await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(kind(), crate::repo::PeerKind::Other);
-    // A node that is not paired cannot say anything.
     let nobody = NodeKey::generate();
     let r = call(
         &w.env,

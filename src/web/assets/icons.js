@@ -1,5 +1,4 @@
-// Small stroke icons (16px grid, square caps) for the glance chips and the history rail.
-// Decorative: every icon sits next to text or inside a control that has its own label.
+// Decorative: every icon sits next to text or inside a control with its own label.
 const NS = 'http://www.w3.org/2000/svg';
 const PATHS = {
     sync: 'M2.5 6h9L9 3.5M13.5 10h-9L7 12.5',

@@ -1,5 +1,3 @@
-// How the waveform looks: bars on a canvas, in the page's ink, with the unplayed part dithered.
-// Nothing here knows about audio or input; it is given what to show and draws it.
 import { visibleBars } from './wavemath.js';
 export const BAR_PX = 2; // CSS pixels per bar
 const FOLLOW_AT = 0.35; // where the playhead sits while zoomed-in playback scrolls the waveform
@@ -17,10 +15,10 @@ function ditherPattern(ctx, color) {
                 g.fillRect(x, y, 1, 1);
     return ctx.createPattern(tile, 'repeat');
 }
-/** Whole bars that fit across `width` CSS pixels. */
+/** `width` in CSS pixels. */
 export const barsAcross = (width) => Math.max(1, Math.floor((width || 600) / BAR_PX));
-/** Where the window should sit while zoomed-in playback scrolls: the playhead keeps FOLLOW_AT
- *  across the view and the waveform passes beneath it, moving in whole bars so they keep their shape. */
+/** The playhead stays at FOLLOW_AT across the view and the waveform passes beneath it in whole bars,
+  *  so they keep their shape. */
 export function followPlayhead(viewStart, viewLen, progress, peakCount, bars) {
     if (progress <= viewStart + viewLen * FOLLOW_AT && progress >= viewStart)
         return viewStart;
@@ -31,16 +29,13 @@ export function followPlayhead(viewStart, viewLen, progress, peakCount, bars) {
 export function createPainter(canvas) {
     const style = getComputedStyle(document.documentElement);
     const color = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
-    // The unplayed part is drawn as a 50% ordered dither of the ink, like the rest of the UI.
     let dither = null;
     const ditherFill = (ctx, ink) => {
         if (!dither || dither.color !== ink || dither.ctx !== ctx)
             dither = { color: ink, ctx, pattern: ditherPattern(ctx, ink) };
         return dither.pattern;
     };
-    /** Under reduced motion the placeholder is a still, uneven shape. */
     const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    /** Sizes the canvas for the screen and clears it. */
     function begin() {
         const dpr = window.devicePixelRatio || 1;
         const w = canvas.clientWidth || 600, hgt = canvas.clientHeight || 160;
@@ -63,7 +58,6 @@ export function createPainter(canvas) {
         ctx.textBaseline = 'middle';
         ctx.fillText(text, w / 2, hgt / 2 - 18);
     }
-    /** One bar per BAR_PX of canvas, each the loudest peak in its slice of the window. */
     function wave({ ctx, w, hgt }, f) {
         const levels = visibleBars(f.peaks, f.viewStart, f.viewLen, barsAcross(canvas.clientWidth));
         const bars = levels.length;
@@ -92,12 +86,10 @@ export function createPainter(canvas) {
             drawBars(played);
             ctx.restore();
         }
-        // Playhead: a solid ink line, while it is inside the window.
         if (f.hasDuration && f.progress >= f.viewStart && f.progress <= f.viewStart + f.viewLen) {
             ctx.fillStyle = color('--text', '#000');
             ctx.fillRect(Math.min(w - 2, playX), 0, 2, usable);
         }
-        // When zoomed, a thin strip shows which part of the whole file this is.
         if (trackH) {
             ctx.fillStyle = unplayed;
             ctx.globalAlpha = 0.35;
@@ -108,9 +100,8 @@ export function createPainter(canvas) {
         }
         drawStatus(ctx, w, hgt, f.status);
     }
-    // A flat, faint line with the status over it: the same size as the real thing. While the waveform
-    // is on its way, a soft swell of bars travels along it so the wait reads as work in progress, not
-    // a dead player.
+    // The same size as the real thing; while loading, a soft swell travels along it so the wait reads
+    // as work in progress, not a dead player.
     function placeholder({ ctx, w, hgt }, f) {
         ctx.fillStyle = color('--wave', '#9a9a9a');
         const n = barsAcross(canvas.clientWidth), pitch = w / n;

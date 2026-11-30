@@ -1,12 +1,4 @@
-//! macOS: a launchd login agent, so the server (or the folder watcher, or the tray) starts at login
-//! and comes back if it stops.
-//!
-//! The plist text and the file locations are plain functions, tested everywhere. Only the calls
-//! to `launchctl` are macOS-specific, and they are skipped with `--no-load`.
-//!
-//! Why a *login agent* and not a system daemon: the data usually lives on an external drive that
-//! macOS mounts for the logged-in user, and the tray needs the user's session. The Mac Mini
-//! should be set to log in automatically after a restart.
+//! macOS login agents; why not a system daemon: docs/hosting.md, "Start at login".
 
 use super::{Kind, Spec, State};
 use std::error::Error;
@@ -22,7 +14,6 @@ fn xml(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// macOS: launchd login agents.
 pub struct Launchd;
 
 impl super::ServiceManager for Launchd {
@@ -93,8 +84,7 @@ impl super::ServiceManager for Launchd {
     }
 }
 
-/// Whether `launchctl print-disabled` lists `label` as disabled. Newer macOS says
-/// `"label" => disabled`, older `"label" => true`. A label not listed is enabled.
+/// Newer macOS prints `"label" => disabled`, older `"label" => true`; unlisted means enabled.
 fn is_disabled(print: &str, label: &str) -> bool {
     let quoted = format!("\"{label}\"");
     print.lines().any(|l| {
@@ -105,7 +95,6 @@ fn is_disabled(print: &str, label: &str) -> bool {
     })
 }
 
-/// The launchd property list for `spec`.
 pub fn plist(spec: &Spec) -> String {
     let mut argv: Vec<&str> = Vec::new();
     if spec.caffeinate {
@@ -117,9 +106,7 @@ pub fn plist(spec: &Spec) -> String {
         .iter()
         .map(|a| format!("    <string>{}</string>\n", xml(a)))
         .collect();
-    // The server must come back when the drive it needs is mounted late: it exits with an error
-    // while the store is missing, and launchd retries (no more often than ThrottleInterval).
-    // The tray is different: quitting from its menu should stick.
+    // The server exits while its drive is missing and launchd retries it; a tray quit stays quit.
     let keep_alive = match spec.kind {
         Kind::Tray => "<dict>\n    <key>SuccessfulExit</key>\n    <false/>\n  </dict>",
         _ => "<true/>",
@@ -171,16 +158,14 @@ fn launchctl(args: &[&str]) -> Res<std::process::Output> {
     Ok(Command::new("/bin/launchctl").args(args).output()?)
 }
 
-/// Whether installing or uninstalling also starts or stops the agent through `launchctl` now,
-/// or only writes or removes its file (it then takes effect at the next login).
+/// `Skip` only writes or removes the file; it takes effect at the next login.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Launchctl {
     Run,
     Skip,
 }
 
-/// Writes the agent file and, with [`Launchctl::Run`], (re)starts it under launchd.
-/// Returns the path written. An existing agent is replaced.
+/// Replaces an existing agent.
 pub fn install(spec: &Spec, home: &Path, launchctl_now: Launchctl) -> Res<PathBuf> {
     let path = plist_path(home, spec.kind);
     std::fs::create_dir_all(path.parent().expect("has a parent"))?;
@@ -188,10 +173,10 @@ pub fn install(spec: &Spec, home: &Path, launchctl_now: Launchctl) -> Res<PathBu
     crate::platform::replace_file(&path, plist(spec).as_bytes())?;
     if launchctl_now == Launchctl::Run {
         let domain = format!("gui/{}", uid()?);
-        // Replacing a loaded agent: unload the old one first. "Not loaded" is not an error.
+        // "Not loaded" is not an error.
         let _ = launchctl(&["bootout", &format!("{domain}/{}", spec.kind.label())]);
-        // bootout returns before the old process has finished exiting (a server shuts down
-        // gracefully), and bootstrap fails with "5: Input/output error" until it has. Retry briefly.
+        // bootout returns before the old process has exited; bootstrap fails with
+        // "5: Input/output error" until it has.
         let mut out = launchctl(&["bootstrap", &domain, &path.to_string_lossy()])?;
         for _ in 0..20 {
             if out.status.success() {
@@ -211,8 +196,7 @@ pub fn install(spec: &Spec, home: &Path, launchctl_now: Launchctl) -> Res<PathBu
     Ok(path)
 }
 
-/// Removes the agent's file, first stopping it with [`Launchctl::Run`]. Returns false if
-/// nothing was installed.
+/// False if nothing was installed.
 pub fn uninstall(kind: Kind, home: &Path, launchctl_now: Launchctl) -> Res<bool> {
     let path = plist_path(home, kind);
     if launchctl_now == Launchctl::Run {
@@ -226,9 +210,7 @@ pub fn uninstall(kind: Kind, home: &Path, launchctl_now: Launchctl) -> Res<bool>
     }
 }
 
-/// Restarts every installed agent under launchd (`launchctl kickstart -k`: stop, then start).
-/// `Tray` is restarted last, because when the caller is the tray, restarting it ends the caller.
-/// Returns the kinds that were restarted; agents that are not installed are skipped.
+/// The tray restarts last: when the caller is the tray, restarting it ends the caller.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // the macOS tray's "Restart"
 pub fn restart_all(home: &Path) -> Res<Vec<Kind>> {
     let domain = format!("gui/{}", uid()?);
@@ -251,9 +233,7 @@ pub fn restart_all(home: &Path) -> Res<Vec<Kind>> {
     Ok(done)
 }
 
-/// Stops the server and the watcher for the tray's "Quit": `launchctl bootout` unloads them
-/// (KeepAlive would start a merely stopped one again). Their files stay, so they come back at the
-/// next login. Agents that are not installed are skipped; returns the kinds stopped.
+/// `bootout`, since KeepAlive would restart a merely stopped agent; the files stay for next login.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // the macOS tray's "Quit"
 pub fn stop_all(home: &Path) -> Res<Vec<Kind>> {
     let domain = format!("gui/{}", uid()?);
@@ -262,7 +242,6 @@ pub fn stop_all(home: &Path) -> Res<Vec<Kind>> {
         if !plist_path(home, kind).is_file() {
             continue;
         }
-        // "Not loaded" (already stopped) is fine: the point is that it is not running afterwards.
         let _ = launchctl(&["bootout", &format!("{domain}/{}", kind.label())]);
         done.push(kind);
     }
@@ -274,7 +253,6 @@ fn restart_order() -> [Kind; 3] {
     [Kind::Serve, Kind::Watch, Kind::Tray]
 }
 
-/// Pulls `pid = N` out of `launchctl print` output.
 fn running_pid(print: &str) -> Option<u32> {
     print.lines().find_map(|l| {
         l.trim()
@@ -359,7 +337,6 @@ mod tests {
         assert_eq!(path, plist_path(home.path(), Kind::Serve));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), plist(&s));
         assert!(!path.with_extension("plist.new").exists());
-        // Installing again replaces it.
         s.args.push("--allow-remote".into());
         install(&s, home.path(), Launchctl::Skip).unwrap();
         assert!(std::fs::read_to_string(&path)

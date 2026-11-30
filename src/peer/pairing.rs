@@ -22,17 +22,15 @@ pub fn pairing_mac(secret: &str, answerer_pubkey: &str, joiner_pubkey: &str) -> 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Joined {
     pub pubkey: String,
-    /// What it calls itself.
     pub name: String,
-    /// The address to reach it at (normalized).
+    /// Normalized.
     pub url: String,
 }
 
 use crate::platform::now_secs as now;
 
-/// Asks the node at `url` to pair using its one-time `code`. `me` is what it should call us, and
-/// `my_url` (optional) is the address it can use to reach us.
-/// Stores nothing: the caller records the peer only if this returns `Ok`.
+/// `me` is what the other node should call us. Stores nothing: the caller records the peer
+/// only if this returns `Ok`.
 pub fn join(
     key: &NodeKey,
     url: &str,
@@ -50,8 +48,7 @@ pub fn join(
             Some(&json!({
                 "proof": pairing_proof(&secret, &key.public_hex()),
                 "name": me,
-                // Where the other node can reach us, if we want it to be able to fetch from or
-                // push to us. Without it only this side can start a transfer.
+                // Without it only this side can start a transfer.
                 "url": my_url,
             })),
             &SignFor {
@@ -69,8 +66,7 @@ pub fn join(
     let pubkey = reply.body["pubkey"].as_str().unwrap_or("");
     let name = reply.body["name"].as_str().unwrap_or("");
     let mac = reply.body["mac"].as_str().unwrap_or("");
-    // Only a node that knew the code can have made this. If it doesn't match, whatever answered
-    // is not the node that made the code, so nothing is stored.
+    // Only a node that knew the code can make this; on a mismatch nothing is stored.
     if mac != pairing_mac(&secret, pubkey, &key.public_hex()) {
         return Err(
             "the other node could not prove it holds the pairing code; not paired \

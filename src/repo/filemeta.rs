@@ -1,15 +1,6 @@
-//! Per-file metadata: color labels, notes and favorites (docs/ideas.md, owner-decided 2026-11-04).
-//!
-//! Keyed by `(project, file content hash)`, so it follows the same file across versions and lines
-//! of one project and never leaks into another. It is **not versioned**: nothing here touches a
-//! manifest or a snapshot, so no object id ever changes because of it.
-//!
-//! Between nodes:
-//! * a **label** is a last-write-wins register ordered by `(at, node)`; clearing one keeps a row
-//!   with no color so the clear travels too;
-//! * **notes** are an append-only set whose text never changes; deleting one keeps a tombstone,
-//!   and a deleted note never comes back;
-//! * **favorites** are per local user and never leave this node.
+//! Per-file labels, notes and favorites, keyed by `(project, content hash)` and not versioned: no
+//! object id ever changes because of it. How it merges between nodes: docs/sync.md, "Labels and
+//! notes".
 
 use super::{hash_col, ProjectId, Repo, RepoError};
 use crate::db::to_sql_int;
@@ -49,14 +40,13 @@ pub struct Note {
     pub deleted: bool,
 }
 
-/// Everything about a project's files that travels between nodes, tombstones included.
+/// Travels between nodes, tombstones included.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MetaSet {
     pub labels: Vec<Label>,
     pub notes: Vec<Note>,
 }
 
-/// What one user sees: live labels and notes, plus their own favorites.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MetaView {
     pub labels: Vec<Label>,
@@ -65,7 +55,6 @@ pub struct MetaView {
     pub favorites: Vec<Hash>,
 }
 
-/// How many incoming changes a merge applied.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MetaMerge {
     pub labels: usize,
@@ -73,7 +62,7 @@ pub struct MetaMerge {
     pub notes_deleted: usize,
 }
 
-/// Hashes travel as lowercase hex, like everywhere else in the API.
+/// Lowercase hex on the wire.
 mod hex_hash {
     use crate::model::Hash;
     use serde::{Deserialize, Deserializer, Serializer};
@@ -115,8 +104,7 @@ fn is_note_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Whether a record from a peer is well-formed enough to store. Bad ones are skipped, never fatal:
-/// metadata is a convenience and must not stop a pull of history.
+/// Bad peer records are skipped, never fatal: metadata must not stop a pull of history.
 fn plausible_label(l: &Label) -> bool {
     validate_color(l.color.as_deref()).is_ok()
         && l.by.chars().count() <= MAX_NAME_CHARS
@@ -189,8 +177,8 @@ fn note_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(Note, Option<i64>)> {
 }
 
 impl Repo {
-    /// Sets (or with `None`, clears) the shared label of a file. The write is stamped later than
-    /// anything this node has seen for that file, so it wins on every node it reaches.
+    /// `None` clears. Stamped later than anything this node has seen for the file, so it wins
+    /// everywhere.
     pub fn set_label(
         &mut self,
         project: ProjectId,
@@ -222,7 +210,6 @@ impl Repo {
         Ok(())
     }
 
-    /// Adds a note to a file and returns it.
     pub fn add_note(
         &mut self,
         project: ProjectId,
@@ -250,8 +237,8 @@ impl Repo {
         Ok(note)
     }
 
-    /// The local author of a live note (`Some(None)` if it came from another node or its author
-    /// was removed), or `None` if there is no such live note. For permission checks.
+    /// The local author of a live note (`Some(None)` if it came from another node or its author was
+    /// removed), or `None` if there is no such live note.
     pub fn note_author(&self, project: ProjectId, id: &str) -> Result<Option<Option<i64>>> {
         Ok(self
             .conn
@@ -279,7 +266,6 @@ impl Repo {
         Ok(())
     }
 
-    /// Marks or unmarks a file as one of this user's favorites in the project.
     pub fn set_favorite(
         &mut self,
         project: ProjectId,
@@ -303,7 +289,6 @@ impl Repo {
         Ok(())
     }
 
-    /// What `user_id` sees for the project's files.
     pub fn file_meta_view(&self, project: ProjectId, user_id: i64) -> Result<MetaView> {
         let mut stmt = self.conn.prepare(
             "SELECT content_hash, color, updated_at, updated_node, updated_by FROM file_labels
@@ -334,7 +319,7 @@ impl Repo {
         })
     }
 
-    /// Everything a peer needs to converge with us, tombstones included (no favorites).
+    /// Tombstones included, favorites not.
     pub fn file_meta_export(&self, project: ProjectId) -> Result<MetaSet> {
         let mut stmt = self.conn.prepare(
             "SELECT content_hash, color, updated_at, updated_node, updated_by FROM file_labels
@@ -352,9 +337,8 @@ impl Repo {
         Ok(MetaSet { labels, notes })
     }
 
-    /// Folds a peer's metadata into ours. Labels: the later `(at, node)` wins. Notes: unknown
-    /// ones are added, deletes are applied, and nothing is ever undeleted or edited. Malformed
-    /// records are skipped. Running it twice changes nothing the second time.
+    /// Labels: the later `(at, node)` wins. Notes: unknown ones are added, deletes applied, nothing
+    /// is undeleted or edited. Malformed records are skipped; running it twice changes nothing.
     pub fn file_meta_merge(&mut self, project: ProjectId, incoming: &MetaSet) -> Result<MetaMerge> {
         let now = to_sql_int(self.now());
         let mut out = MetaMerge::default();
@@ -407,8 +391,8 @@ impl Repo {
         Ok(out)
     }
 
-    /// Erases what is known about some files of a project (after a history purge): labels are
-    /// cleared and notes deleted, as tombstones, so the erasure also reaches other nodes.
+    /// After a history purge: clears labels and deletes notes as tombstones, so peers drop them
+    /// too.
     pub(crate) fn file_meta_forget(&mut self, project: ProjectId, hashes: &[Hash]) -> Result<()> {
         let now = to_sql_int(self.now());
         let node = self.node.public_hex();
@@ -444,8 +428,7 @@ impl Repo {
     }
 }
 
-/// A forked project starts with a copy of its origin's live metadata and is independent after
-/// that. Notes get new ids so the two projects' notes never collide.
+/// Copies the origin's live metadata. Notes get new ids so the two projects' notes never collide.
 pub(super) fn copy_for_fork(tx: &Transaction, from: ProjectId, to: ProjectId) -> Result<()> {
     tx.execute(
         "INSERT INTO file_labels (project_id, content_hash, color, updated_at, updated_node, updated_by)

@@ -1,5 +1,4 @@
-//! Sending a folder's files to the server: a few at a time, whole or in resumable pieces, and
-//! never a file that changed while it was being read (that aborts the round).
+//! A file that changes while it is being read is never sent: that aborts the round.
 
 use super::error::{ClientError, ClientResult};
 use super::http::{enc, Http};
@@ -155,7 +154,7 @@ fn upload_whole(http: &Http, sid: &str, f: &Hashed) -> ClientResult<Sent> {
     }
 }
 
-/// Appends the file piece by piece; after a failure asks the server how much it has and carries on.
+/// After a failure, asks the server how much it has and carries on from there.
 fn upload_in_pieces(http: &Http, sid: &str, f: &Hashed) -> ClientResult<Sent> {
     let r = http.post_json(
         &format!("/api/uploads/{sid}/parts"),

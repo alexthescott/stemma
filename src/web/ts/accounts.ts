@@ -1,4 +1,3 @@
-// Invite page, admin Users page, change-password and change-name dialogs.
 import { h, clear, fmtDate, whenClosed } from './dom.js';
 import { get, post, del, acceptInvite, accountUrls } from './api.js';
 import { passkeysSupported, registerPasskey, PasskeyCancelled } from './webauthn.js';
@@ -7,7 +6,6 @@ import { avatar } from './avatar.js';
 import { errorText } from './util.js';
 
 
-/** Where a passkey can be added from the address this page is open at. */
 function passkeyAddressAdvice(): string {
   if (location.hostname === '127.0.0.1' || location.hostname === '[::1]') {
     const here = `${location.protocol}//localhost${location.port ? `:${location.port}` : ''}`;
@@ -211,7 +209,6 @@ export function nameDialog(user: string) {
   name.select();
 }
 
-// A friendly default name for a new passkey, based on the browser's platform.
 function deviceGuess() {
   const p = ((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || navigator.platform || '').toLowerCase();
   if (p.includes('mac') || p.includes('iphone') || p.includes('ipad') || /ios/.test(p)) return 'Apple device';
@@ -221,7 +218,6 @@ function deviceGuess() {
   return 'This device';
 }
 
-/** Passkeys (Touch ID / Face ID / Android) the signed-in user can use to log in. */
 export async function passkeysDialog() {
   const body = h('div', { class: 'stack' });
   const error = h('p', { class: 'error', role: 'alert' });
@@ -270,10 +266,10 @@ export async function passkeysDialog() {
   async function add() {
     error.textContent = '';
     const raw = prompt('Name this passkey (e.g. the device it lives on):', deviceGuess());
-    if (raw === null) return; // cancelled
+    if (raw === null) return;
     const name = raw.trim();
     const password = prompt('Enter your password to confirm it is you:');
-    if (!password) return; // cancelled
+    if (!password) return;
     addBtn.disabled = true;
     try { await registerPasskey(name || undefined, password); await load(); }
     catch (err) {
@@ -286,7 +282,6 @@ export async function passkeysDialog() {
   await load();
 }
 
-/** Computers and apps signed in with `stemma login`; each can be revoked on its own. */
 export async function devicesDialog() {
   const body = h('div', { class: 'stack' });
   const dialog: HTMLDialogElement = h('dialog', { class: 'wide' }, h('div', { class: 'stack' },

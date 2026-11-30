@@ -1,16 +1,6 @@
-//! `stemma backup`: a verified, incremental copy of the whole store to another directory
-//! (a second drive, a mounted network share), safe to run while the server is serving.
-//!
-//! Why this is safe without stopping the server:
-//! * Objects are immutable and named by their hash, so copying one is never racy.
-//! * The database is copied with SQLite's `VACUUM INTO` (a consistent snapshot, taken first),
-//!   and objects are listed after it. Objects are written before the rows that mention them, so
-//!   the copy holds every object its database refers to.
-//! * Nothing is placed at a final path until it is complete and fsynced; the new database goes
-//!   in last, so an interrupted backup leaves the previous backup intact.
-//!
-//! The backup is itself a data directory: `stemma verify --data-dir <backup>` checks it, and
-//! restoring is pointing `--data-dir` at it (or copying it back).
+//! `stemma backup`: a verified, incremental copy of the store, safe while serving. The database is
+//! snapshotted (`VACUUM INTO`) before objects are listed and installed last; nothing is placed
+//! until fsynced. Why: docs/decisions/2026-11-30-repo-live-backup.md.
 
 use crate::model::{Hash, Hasher};
 use crate::repo::{DataDir, RepoError};
@@ -21,14 +11,12 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// Marks a directory as one this command created, so it never writes into (or deletes from)
-/// some unrelated folder.
+/// Marks a folder this command made, so it never writes into or deletes from any other.
 pub const MARKER: &str = "BACKUP";
 
 #[derive(Clone, Debug, Default)]
 pub struct BackupOptions {
-    /// Also remove objects from the backup that the store no longer has (after `gc`, `purge`
-    /// or a permanent delete). Without it a backup only grows, which is the safer default.
+    /// Also remove backup objects the store no longer has. Off by default: a backup only grows.
     pub mirror: bool,
     /// Re-read objects already in the backup and recopy any that fail their hash.
     pub deep: bool,
@@ -40,11 +28,10 @@ pub struct BackupReport {
     pub copied_bytes: u64,
     pub already_there: usize,
     pub removed: usize,
-    /// Source objects that failed their hash while being copied (not copied). Any entry means
-    /// the store itself is damaged: run `stemma verify`.
+    /// Source objects that failed their hash (not copied); any entry means the store is damaged.
     pub corrupt: Vec<Hash>,
-    /// Mirror mode only: objects the store's history needs but the store does not have (a lost
-    /// file). Any entry means nothing was removed and the previous database stays.
+    /// Mirror mode: objects history needs that the store lacks. Any entry means nothing was removed
+    /// and the previous database stays.
     pub missing: Vec<Hash>,
 }
 
@@ -54,7 +41,7 @@ impl BackupReport {
     }
 }
 
-/// Progress, reported at most about once a second.
+/// Reported at most about once a second.
 #[derive(Clone, Copy, Debug)]
 pub struct Progress {
     pub done: usize,
@@ -140,8 +127,8 @@ fn copy_atomic(
     if let Some(dir) = to.parent() {
         fs::create_dir_all(dir)?;
     }
-    // Rust's rename replaces an existing file on Windows too (MoveFileEx REPLACE_EXISTING), so
-    // the old copy stays in place until the new one lands. Retry briefly if a scanner has it open.
+    // Rename replaces on Windows too (MoveFileEx REPLACE_EXISTING); retry if a scanner holds the
+    // file.
     crate::platform::retry_in_use(|| fs::rename(&staged, to))?;
     if let Some(dir) = to.parent() {
         fsync_dir(dir);
@@ -149,7 +136,6 @@ fn copy_atomic(
     Ok(Some(total))
 }
 
-/// Whether the file at `path` hashes to `id`.
 fn file_matches(path: &Path, id: &Hash) -> bool {
     let Ok(mut f) = File::open(path) else {
         return false;
@@ -176,17 +162,15 @@ pub fn backup(
     let ids = from.list()?;
     let mut report = copy_objects(&from, &to, &ids, &tmp, opts, progress)?;
 
-    // A damaged source means this backup would not be a faithful copy: leave the previous
-    // database in place and say so.
+    // A damaged source would make an unfaithful copy: keep the previous database.
     if !report.is_ok() {
         let _ = fs::remove_file(&new_db);
         return Ok(report);
     }
 
     if opts.mirror {
-        // Pruning makes the backup match the store, so the store must be whole first: a store
-        // that lost files (or the wrong store) would otherwise take the backup's good copies
-        // with it.
+        // Pruning needs a whole store: one that lost files (or the wrong store) would take the
+        // backup's good copies with it.
         report.missing = missing_from_source(&new_db, &to, &ids)?;
         if !report.missing.is_empty() {
             let _ = fs::remove_file(&new_db);
@@ -200,9 +184,8 @@ pub fn backup(
     Ok(report)
 }
 
-/// The objects the database snapshot `db` refers to (each version, its file list, and every
-/// chunk) that are not among the store's `listed` objects. File lists are read from the backup,
-/// which by now holds every listed object.
+/// Objects `db` refers to (versions, file lists, chunks) that are not in `listed`. File lists are
+/// read from the backup, which holds every listed object by now.
 fn missing_from_source(
     db: &Path,
     backup: &LooseFileStore,
@@ -237,8 +220,7 @@ fn missing_from_source(
     Ok(missing.into_iter().collect())
 }
 
-/// Checks that `dest` is a safe place to back up to and lays out its folders. Returns the real
-/// destination path.
+/// Checks `dest` is safe to back up to, lays out its folders and returns its real path.
 fn prepare_destination(src: &DataDir, dest: &Path) -> Result<PathBuf, RepoError> {
     let src_real = crate::platform::canonicalize(src.root()).map_err(io_err)?;
     let dest_real = resolve(dest).map_err(io_err)?;
@@ -355,7 +337,6 @@ fn copy_objects(
     Ok(report)
 }
 
-/// Copies one object unless the backup already has it, and records what happened in `report`.
 fn copy_one_object(
     from: &LooseFileStore,
     to: &LooseFileStore,
@@ -487,7 +468,6 @@ mod tests {
         let r1 = run(&dd, &dest, &BackupOptions::default()).unwrap();
         assert!(r1.is_ok() && r1.copied > 0 && r1.already_there == 0);
 
-        // The copy opens as a store and verifies, and carries the node key.
         let brepo = Repo::open(&DataDir::open(&dest).unwrap()).unwrap();
         assert_eq!(brepo.projects().unwrap().len(), 1);
         assert!(crate::repo::verify(&brepo, None).unwrap().is_ok());
@@ -498,7 +478,6 @@ mod tests {
 
         // Close the copy first: Windows cannot replace a database another process has open.
         drop(brepo);
-        // Nothing changed: nothing copied. One new file: only its objects are copied.
         let r2 = run(&dd, &dest, &BackupOptions::default()).unwrap();
         assert_eq!((r2.copied, r2.copied_bytes), (0, 0));
         commit(
@@ -518,10 +497,8 @@ mod tests {
     #[test]
     fn refuses_unsafe_destinations() {
         let (d, dd, _repo) = store();
-        // Inside the store, around the store.
         assert!(run(&dd, &dd.root().join("bk"), &BackupOptions::default()).is_err());
         assert!(run(&dd, d.path(), &BackupOptions::default()).is_err());
-        // A non-empty folder that is not a backup is left alone.
         let other = d.path().join("docs");
         fs::create_dir(&other).unwrap();
         fs::write(other.join("thesis.txt"), "keep me").unwrap();

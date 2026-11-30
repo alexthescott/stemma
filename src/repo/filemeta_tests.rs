@@ -9,7 +9,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
 
-/// A node whose clock the test moves by hand.
 fn node(start: u64) -> (TempDir, Repo, Arc<AtomicU64>) {
     let dir = TempDir::new().unwrap();
     let dd = DataDir::init(&dir.path().join("store")).unwrap();
@@ -183,7 +182,6 @@ fn favorites_are_per_user() {
     assert_empty!(r.file_meta_view(p, sam).unwrap().favorites);
     r.set_favorite(p, alex, &f, false).unwrap();
     assert_empty!(r.file_meta_view(p, alex).unwrap().favorites);
-    // Never sent to peers.
     r.set_favorite(p, alex, &f, true).unwrap();
     assert_eq!(r.file_meta_export(p).unwrap(), MetaSet::default());
 }
@@ -202,7 +200,6 @@ fn two_nodes_converge_whatever_order_they_sync_in() {
     // Both label the kick at the same second: the node key breaks the tie, the same way on both.
     a.set_label(pa, &kick, Some("green"), "alex").unwrap();
     b.set_label(pb, &kick, Some("red"), "sam").unwrap();
-    // Later, sam labels the snare; alex writes a note, sam writes one and deletes alex's copy later.
     cb.store(110, Ordering::SeqCst);
     b.set_label(pb, &snare, Some("yellow"), "sam").unwrap();
     let na = a.add_note(pa, &kick, ua, "alex", "punchier?").unwrap();
@@ -219,10 +216,8 @@ fn two_nodes_converge_whatever_order_they_sync_in() {
     assert_eq!(label_of(&a, pa, &kick), label_of(&b, pb, &kick));
     assert_eq!(label_of(&a, pa, &snare).as_deref(), Some("yellow"));
     assert_eq!(note_texts(&b, pb).len(), 2);
-    // A note that came from elsewhere has no local author here.
     assert_eq!(b.note_author(pb, &na.id).unwrap(), Some(None));
 
-    // Merging again changes nothing.
     let again = a
         .file_meta_merge(pa, &b.file_meta_export(pb).unwrap())
         .unwrap();
@@ -325,7 +320,6 @@ fn a_forked_project_starts_with_a_copy_and_then_goes_its_own_way() {
         .iter()
         .all(|n| !ids_p.contains(&n.id)));
 
-    // Independent from here on.
     r.set_label(f, &kick, Some("purple"), "alex").unwrap();
     assert_eq!(label_of(&r, p, &kick).as_deref(), Some("green"));
 }

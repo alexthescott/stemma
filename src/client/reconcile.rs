@@ -1,21 +1,14 @@
-//! Three-way comparison for a folder that has diverged from its line (files-only mode).
-//!
-//! There are three sides: the **base** (the version the folder last matched), **theirs** (the
-//! line's newer version on the node) and **mine** (the folder as it is now). Nothing here
-//! reads or writes a disk or the network: it takes file lists and returns a plan, so every
-//! rule can be tested directly.
-//!
-//! Rules, per path (`b` base, `t` theirs, `m` mine, each a file hash or absent):
-//! * theirs did not change it (`t == b`): nothing to bring in. If mine changed it, it is left alone.
-//! * both ended up the same (`m == t`): nothing to do.
-//! * only theirs changed it (`m == b`): bring it in (add, replace or delete).
-//! * both changed it differently: a conflict, which needs a choice before anything is planned.
+//! Three-way plan per path (`b` base = the version the folder last matched, `t` theirs = the
+//! node's newer version, `m` mine = the folder now; each a hash or absent):
+//! * `t == b`: nothing to bring in (a change of mine is left alone).
+//! * `m == t`: nothing to do.
+//! * `m == b`: bring theirs in (add, replace or delete).
+//! * otherwise: a conflict, which needs a choice before anything is planned.
 
 use super::down::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-/// What bringing their version of a file into the folder does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Op {
     Add,
@@ -23,10 +16,8 @@ pub enum Op {
     Delete,
 }
 
-/// One file operation in a plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanItem {
-    /// Where in the folder it happens.
     pub path: String,
     pub op: Op,
     /// Their file to write (`None` for a delete). Its own `path` can differ from `path` when
@@ -36,7 +27,6 @@ pub struct PlanItem {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConflictKind {
-    /// Both sides edited it differently.
     BothModified,
     /// Both sides added a file of this name with different content.
     BothAdded,
@@ -74,7 +64,6 @@ pub struct Change {
 pub struct Plan {
     /// Safe to do without a choice: only theirs changed these.
     pub apply: Vec<PlanItem>,
-    /// Changed on both sides.
     pub conflicts: Vec<Conflict>,
     /// Changed only here; the plan does not touch them.
     pub mine_only: Vec<Change>,
@@ -91,9 +80,7 @@ pub enum Choice {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum PlanError {
-    /// These conflicts have no choice yet.
     Unresolved(Vec<String>),
-    /// A choice was given for a path that is not a conflict.
     NotAConflict(String),
 }
 
@@ -143,7 +130,7 @@ pub fn changes_since(base: &[Entry], mine: &BTreeMap<String, String>) -> Vec<Cha
     out
 }
 
-/// Compares the three sides. `mine` is the folder's current content (path -> hash).
+/// `mine` is the folder's current content (path -> hash).
 pub fn plan(base: &[Entry], theirs: &[Entry], mine: &BTreeMap<String, String>) -> Plan {
     let b = by_path(base);
     let t = by_path(theirs);
@@ -238,7 +225,6 @@ pub fn both_name(path: &str, label: &str, taken: &dyn Fn(&str) -> bool) -> Strin
     }
 }
 
-/// Turns a plan and a choice for every conflict into the full list of file operations.
 /// `label` names the other side in kept-both file names. Every conflict needs a choice.
 pub fn resolve(
     p: &Plan,
@@ -301,10 +287,8 @@ pub fn resolve(
     Ok(items)
 }
 
-/// What a plan can take from the folder itself instead of the node, as far as the scan shows.
-/// A move arrives as a delete and an add; the add is copied from the old name (see
-/// `localcopy::InFolder`), so it costs no download and loses nothing. This is the prediction a
-/// preview shows; the apply checks every copy again and downloads whatever no longer matches.
+/// What a plan can take from the folder instead of the node, as far as the scan shows. Only a
+/// prediction for the preview: the apply checks every copy again and downloads what no longer matches.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct FromFolder {
     /// Files to write whose bytes the folder already holds under another name: where it goes ->

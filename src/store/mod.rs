@@ -1,6 +1,3 @@
-//! Content-addressed object storage: the `BlobStore` trait, the loose-file
-//! implementation, and streaming chunking/reassembly.
-
 mod chunk;
 mod loose;
 mod measure;
@@ -15,9 +12,7 @@ use std::io;
 
 #[derive(Debug)]
 pub enum StoreError {
-    /// Not present locally. With a future remote backend this means "fetchable later".
     Missing(Hash),
-    /// Present but the bytes no longer hash to their id.
     Corrupt(Hash),
     Io(io::Error),
 }
@@ -48,33 +43,29 @@ impl From<io::Error> for StoreError {
     }
 }
 
-/// Result of a `put`: the id, and whether new bytes were written (false = dedup hit).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Put {
     pub id: Hash,
+    /// False on a dedup hit: nothing new was written.
     pub created: bool,
 }
 
-/// Size and last-modified time of a stored object (gc uses these).
 #[derive(Clone, Copy, Debug)]
 pub struct ObjectStat {
     pub size: u64,
     pub modified: std::time::SystemTime,
 }
 
-/// A byte offset as an index into something `len` long, clamped to it. Never truncates: on a
-/// 32-bit computer an offset past 4 GiB clamps instead of wrapping to a small number.
+/// Clamps, never truncates: on 32-bit an offset past 4 GiB must not wrap to a small index.
 pub(crate) fn clamp_to(offset: u64, len: usize) -> usize {
     usize::try_from(offset).map_or(len, |o| o.min(len))
 }
 
-/// Content-addressed blob storage. Callers never see paths, only ids, so a
-/// pack-file or S3 backend can slot in behind this trait.
+/// Callers see only ids, never paths, so a pack-file or S3 backend can slot in.
 pub trait BlobStore: Send + Sync {
     fn has(&self, id: &Hash) -> Result<bool, StoreError>;
     fn get(&self, id: &Hash) -> Result<Vec<u8>, StoreError>;
-    /// Bytes `start..end` of an object (clamped to its length). Backends that can seek or
-    /// issue ranged requests should override this; the default reads the whole object.
+    /// Clamped to the object's length. The default reads the whole object; override to seek.
     fn get_range(&self, id: &Hash, start: u64, end: u64) -> Result<Vec<u8>, StoreError> {
         let all = self.get(id)?;
         let end = clamp_to(end, all.len());
@@ -84,15 +75,12 @@ pub trait BlobStore: Send + Sync {
     /// Stores `bytes` under `blake3(bytes)`. Idempotent: existing objects are skipped.
     /// Durable when it returns.
     fn put(&self, bytes: &[u8]) -> Result<Put, StoreError>;
-    /// Like `put`, but the object may only become visible and durable at the next
-    /// [`sync_barrier`](Self::sync_barrier). For bulk writers: they store many objects, then
-    /// call the barrier once before anything refers to them, which lets the backend flush the
-    /// batch together instead of paying a full flush per object.
+    /// Like `put`, but visible and durable only after the next
+    /// [`sync_barrier`](Self::sync_barrier), so a bulk writer pays one flush per batch.
     fn put_deferred(&self, bytes: &[u8]) -> Result<Put, StoreError> {
         self.put(bytes)
     }
-    /// Makes every object stored with `put_deferred` (by any caller) durable and visible. Call
-    /// it before recording a reference to them (a manifest, a snapshot row).
+    /// Covers every caller's `put_deferred`. Call before recording a reference to them.
     fn sync_barrier(&self) -> Result<(), StoreError> {
         Ok(())
     }
@@ -100,8 +88,7 @@ pub trait BlobStore: Send + Sync {
     fn delete(&self, id: &Hash) -> Result<bool, StoreError>;
     fn list(&self) -> Result<Vec<Hash>, StoreError>;
     fn stat(&self, id: &Hash) -> Result<ObjectStat, StoreError>;
-    /// Every object with its stored size, for the storage report. An object that vanishes
-    /// between listing and measuring (a concurrent gc) is simply left out.
+    /// An object removed between listing and measuring (a concurrent gc) is left out.
     fn list_sized(&self) -> Result<Vec<(Hash, u64)>, StoreError> {
         let mut out = Vec::new();
         for id in self.list()? {

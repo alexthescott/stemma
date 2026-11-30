@@ -1,6 +1,3 @@
-//! Desktop-style edits over HTTP: who may save them, what they do, and what happens when the
-//! line moved while someone was arranging files.
-
 use super::access_tests::world;
 use super::tests::*;
 use axum::http::StatusCode;
@@ -126,7 +123,6 @@ async fn a_batch_of_changes_becomes_one_version() {
     assert_eq!(log["snapshots"].as_array().unwrap().len(), before + 1);
     assert_eq!(log["snapshots"][0]["message"], "tidy up");
 
-    // The text that was typed in is a real file now.
     let f = get(
         app,
         "/api/projects/shared/file?path=Takes/lyrics.txt&ref=main",
@@ -169,7 +165,6 @@ async fn bad_changes_save_nothing() {
     let try_ops = |ops: Value| async move {
         save(app, olga, json!({"line": "main", "base": b, "ops": ops})).await
     };
-    // One bad change fails the whole batch, even after a good one.
     let r = try_ops(
         json!([{"op": "mkdir", "path": "Good"}, {"op": "move", "from": "nope", "to": "x"}]),
     )
@@ -195,7 +190,6 @@ async fn bad_changes_save_nothing() {
         StatusCode::BAD_REQUEST
     );
     assert_eq!(try_ops(json!([])).await.status, StatusCode::BAD_REQUEST);
-    // Moving a file onto its own spot (nothing to save).
     assert_eq!(
         try_ops(json!([{"op": "move", "from": "notes.txt", "to": "x.txt"}, {"op": "move", "from": "x.txt", "to": "notes.txt"}])).await.status,
         StatusCode::CONFLICT
@@ -224,7 +218,6 @@ async fn an_editor_can_start_a_line_of_their_own_from_the_one_they_are_viewing()
     assert_eq!(r.json()["line"], "eddie");
     assert!(paths(&tree(app, &w.eddie, "eddie").await).contains(&"eddie notes.txt".to_string()));
     assert!(paths(&tree(app, &w.eddie, "main").await).contains(&"notes.txt".to_string()));
-    // A line that doesn't exist and has no starting point is an error, not an empty line.
     let r = save(
         app,
         &w.eddie,

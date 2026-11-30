@@ -1,6 +1,5 @@
-// Storage and library: what is on this node's drive, how big each project is, how it relates
-// to forks and other nodes. Read-only except the limit (admin), which only decides what new data
-// is accepted; nothing already stored is ever removed from here.
+// Read-only except the limit (admin), which only decides what new data is accepted; nothing
+// already stored is ever removed from here.
 import { machineAdmin } from './instance.js';
 import { h, clear, windowBox, whenClosed, fmtBytes } from './dom.js';
 import { get, post, urls } from './api.js';
@@ -31,7 +30,6 @@ export async function storageView(root, role) {
     body.push(windowBox('projects', [projectTable(rows, info, nodes, role, () => storageView(root, role))], 'storage-table'));
     root.append(...body);
 }
-// ---- the drive and the limit ----
 function meter(label, fraction, detail, warn) {
     return h('div', { class: 'meter' }, h('div', { class: 'row wrap meter-head' }, h('strong', null, label), h('span', { class: 'muted' }, detail)), h('p', { class: `ascii-bar${warn ? ' warn-text' : ''}`, role: 'img', 'aria-label': `${label}: ${Math.round(fraction * 100)}%` }, `[${asciiBar(fraction)}] ${Math.round(fraction * 100)}%`));
 }
@@ -98,7 +96,6 @@ function limitForm(limit, refresh) {
             err.textContent = errorText(e);
         } } }, 'measure again'), err);
 }
-// ---- the preview cache ----
 const KIND_NAMES = {
     thumb256: 'small thumbnails', thumb1024: 'large thumbnails', waveform: 'waveforms',
     audio: 'playback copies', meta: 'file details', cover: 'cover art',
@@ -123,7 +120,6 @@ async function previewCacheWindow(refresh) {
             err.textContent = errorText(e);
         }
     };
-    // Saved at once; the page redraws from what the server now says.
     const saving = async (box, body) => {
         box.disabled = true;
         err.textContent = '';
@@ -159,7 +155,6 @@ async function previewCacheWindow(refresh) {
         h('div', { class: 'row' }, all), err,
     ], 'cache-win');
 }
-// ---- the project table ----
 function lastActivity(nodes, project) {
     const events = [];
     for (const peer of nodes?.peers || []) {

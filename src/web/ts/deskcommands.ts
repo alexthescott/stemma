@@ -1,6 +1,5 @@
-// The things a person can do to files on the desktop: open, create, delete, copy and paste,
-// duplicate, move, rename in place, edit text, see info, download. Each one stages a change (nothing
-// reaches the store until "save version"), so they all go through `d.stage`.
+// Each command stages a change (nothing reaches the store until "save version"), so they all go
+// through `d.stage`.
 import { h } from './dom.js';
 import { getText, urls } from './api.js';
 import { clipboard } from './deskstate.js';
@@ -18,7 +17,6 @@ type MoveOp = Extract<EditOp, { to: string }>;
 
 export function makeCommands(d: Desk) {
   const { ctx, project, line, canEdit, pending, surface, flash, stage, commit, refuse, select, paintSelection, itemOf, targets } = d;
-  // ---- commands ----
   function open(it: DeskItem | undefined) {
     if (!it) return;
     ctx.go(it.path);
@@ -58,7 +56,7 @@ export function makeCommands(d: Desk) {
     flash(`${plural(paths.length, 'item')} ${mode === 'cut' ? 'cut' : 'copied'}. Open a folder and paste.`);
   }
 
-  /** Stages `plan` (from deskplan.js) and selects what it made; says why when it can't. */
+  /** Selects what `plan` made; says why when it can't. */
   function stagePlan<Op extends EditOp>(plan: ChangePlan, { emptyText, after }: { emptyText?: string; after: (ops: Op[]) => void }) {
     if (plan.error) return flash(plan.error, true);
     if (!plan.ops!.length) return emptyText ? flash(emptyText) : undefined;
@@ -105,7 +103,6 @@ export function makeCommands(d: Desk) {
     pickFolder(d.staged, paths, (dir) => moveTo(paths, dir));
   }
 
-  // ---- rename, in place ----
   function startRename(path: string) {
     if (!canEdit) return refuse();
     const it = itemOf(path);
@@ -144,7 +141,6 @@ export function makeCommands(d: Desk) {
     input.addEventListener('dblclick', (e) => e.stopPropagation());
   }
 
-  // ---- text editing ----
   const canEditText = (entry: StagedFile | undefined) => canEdit && entry && entry.kind === 'text';
   function editText(path: string) {
     const f = d.staged.files.get(path);
@@ -160,7 +156,6 @@ export function makeCommands(d: Desk) {
     });
   }
 
-  // ---- info ----
   const openInfo = (paths: string[]) => showInfo({ staged: d.staged, ref: ctx.ref, meta: ctx.meta, itemOf }, paths);
 
   function download(path: string) {

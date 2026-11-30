@@ -1,5 +1,3 @@
-//! Unpacking an uploaded zip, with limits on what it may expand to.
-
 use super::super::error::{ApiError, ApiResult};
 use super::super::session::Session;
 use super::super::AppState;
@@ -32,7 +30,6 @@ fn store_err(e: StoreError) -> String {
     e.to_string()
 }
 
-/// Why a zip could not be unpacked: it is not acceptable, or the store has no room for it.
 pub(super) enum UnpackError {
     Bad(String),
     NoRoom(ApiError),
@@ -94,9 +91,8 @@ fn unpack_zip(
                 // Never read past what the entry declared, whatever its stream claims.
                 let limit = entry.size();
                 let rec = ingest_reader(blobs, &mut (&mut entry).take(limit)).map_err(store_err)?;
-                // Read on to the end of the entry: there must be nothing left, and reaching the
-                // end is what makes the zip reader check the entry's CRC. Stopping at `limit`
-                // would store a cut-off file without a word.
+                // Read to the entry's end: nothing may be left, and reaching it makes the zip
+                // reader check the CRC.
                 let mut past = [0u8; 1];
                 match entry.read(&mut past) {
                     Ok(0) => {}

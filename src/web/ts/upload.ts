@@ -1,4 +1,3 @@
-// Upload dialog: drop a folder, files or a .zip, review what changed, save a new version.
 import { h, clear, fmtBytes, whenClosed } from './dom.js';
 import { get, post, del, uploadUrls, ApiError } from './api.js';
 import { uploadQueue, uploadZip } from './uploadtransfer.js';
@@ -30,8 +29,6 @@ export interface UploadState {
   nameNote?: string;
 }
 
-// ---- collecting what the user dropped or picked ----
-
 const readBatch = (reader: FileSystemDirectoryReader) => new Promise<FileSystemEntry[]>((res, rej) => reader.readEntries(res, rej));
 const fileOf = (entry: FileSystemFileEntry) => new Promise<File>((res, rej) => entry.file(res, rej));
 
@@ -48,7 +45,7 @@ async function walk(entry: FileSystemEntry, prefix: string, out: UploadItem[]) {
   }
 }
 
-/** Items of a drop event -> [{file, path}]. Entries must be grabbed before any await. */
+/** Entries must be grabbed before any await. */
 export async function collectDropped(dataTransfer: DataTransfer) {
   const entries = [...dataTransfer.items]
     .filter((i) => i.kind === 'file')
@@ -74,9 +71,7 @@ export function stripCommonRoot(items: UploadItem[]): { items: UploadItem[]; roo
   return { items: items.map((i) => ({ ...i, path: i.path.slice(root.length + 1) })), root };
 }
 
-// ---- drop anywhere on a project page ----
-
-let context: UploadContext | null = null; // {project, line, onDone} set by the project view
+let context: UploadContext | null = null;
 export function setUploadContext(ctx: UploadContext | null) { context = ctx; }
 
 /** A project name from what was dropped: the folder, else the .zip, else a placeholder. */
@@ -124,9 +119,6 @@ export function installGlobalDrop() {
   });
 }
 
-// ---- the dialog ----
-
-/** The box to drop onto, with buttons to pick a folder or files instead. */
 function dropZone(onItems: (items: UploadItem[]) => void) {
   const pick = (e: Event) => onItems(collectPicked((e.target as HTMLInputElement).files!));
   const pickFolder = h('input', { type: 'file', webkitdirectory: true, hidden: true, onchange: pick });
@@ -146,15 +138,14 @@ function dropZone(onItems: (items: UploadItem[]) => void) {
   return zone;
 }
 
-/** What the dialog promises: where this goes, and that nothing changes until the person says so. */
 function dialogIntro({ creating, project, line, createFrom }: { creating: boolean; project: string | null; line: string; createFrom: string | null }) {
   if (creating) return 'Drop a folder and it becomes a project, with its first version. Nothing is created until you click Upload.';
   if (createFrom) return `Goes onto your own line \u201C${line}\u201D (started from \u201C${createFrom}\u201D the first time). An owner can merge it in later. Nothing changes until you save.`;
   return `To ${project}, line ${line}. Nothing changes until you save.`;
 }
 
-/** One upload on the node, opened on first use. Until it is committed, closing the dialog or
- * starting over abandons it, so the node can let go of what was sent. */
+/** Opened on first use. Until committed, closing the dialog or starting over abandons it, so the
+  *  node can let go of what was sent. */
 class UploadSession {
   private id: string | null = null;
   private committed = false;
@@ -167,7 +158,6 @@ class UploadSession {
 
   get started() { return this.id !== null; }
 
-  /** The upload's id, opening it in `project` the first time. */
   async open(project: string): Promise<string> {
     if (!this.id) this.id = (await post<{ id: string }>(uploadUrls.create(project), { line: this.line, create_from: this.createFrom })).id;
     return this.id;
@@ -180,21 +170,18 @@ class UploadSession {
     this.committed = true;
   }
 
-  /** Tells the node to drop the upload (it may have already) and forgets it here. */
   async abandon() {
     if (this.id && !this.committed) { try { await del(uploadUrls.abort(this.id)); } catch { /* expired or already gone */ } }
     this.id = null;
   }
 }
 
-/** Merge into the current version (the default) or replace it. */
 function modeChoices(onChange: (value: string) => void) {
   return [h('legend', null, 'How should this upload apply?'),
     radio('mode', 'merge', 'Add or overwrite only these files', 'Everything else in the current version is kept.', true, onChange),
     radio('mode', 'replace', 'Replace the whole version', 'The new version contains exactly what you uploaded; files you did not upload are left out of it (older versions keep them).', false, onChange)];
 }
 
-/** For a lone .zip: unpack it (the default) or store it as it is. */
 function zipChoices(onChange: (value: string) => void) {
   return [h('legend', null, 'This is a .zip file'),
     radio('zip', 'unpack', 'Unpack it', 'Use the files inside the zip.', true, onChange),
@@ -236,14 +223,12 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
   modeBox.append(...modeChoices((v) => { mode = v; refresh(); }));
   zipBox.append(...zipChoices((v) => { zipChoice = v; }));
 
-  /** The button starts the upload once the person has looked. */
   function askToUpload(enabled: boolean) {
     phase = 'upload';
     saveBtn.textContent = creating ? 'create project and upload' : 'upload';
     saveBtn.disabled = !enabled;
   }
 
-  /** The button saves the uploaded files as a version (enabled once the summary allows it). */
   function askToSave() {
     phase = 'save';
     saveBtn.textContent = creating ? 'save first version' : 'save version';
@@ -271,7 +256,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
   dialog.showModal();
   if (items.length) add(items);
 
-  /** The upload to send into, creating the project first when this dialog starts one. */
+  /** Creates the project first when this dialog starts one. */
   async function ensureSession(): Promise<string> {
     if (!session.started && !project) { project = await createProjectNamed(nameInput.value.trim()); nameInput.value = project; }
     return session.open(project!);
@@ -294,7 +279,6 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
       return;
     }
     const { items: unplaced, root } = stripCommonRoot(newItems);
-    // "Upload into a folder": what you picked lands inside it.
     const stripped = into ? unplaced.map((i) => ({ ...i, path: `${into}/${i.path}` })) : unplaced;
     state.queue = stripped;
     state.rootNote = root;
@@ -304,7 +288,6 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
     if (state.namePlan.bad.length) showNameChoice(state.namePlan);
     else namesBox.hidden = true;
     if (creating || state.namePlan.bad.length) {
-      // Wait for the person: confirm the project name and/or choose what happens to bad names.
       askToUpload(true);
       if (creating) { nameInput.focus(); nameInput.select(); }
       return;
@@ -347,7 +330,6 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
     progressText.textContent = `${fmtBytes(sofar)} of ${fmtBytes(total)}`;
   }
 
-  /** Sends `items` into upload `id`, then shows what arrived and anything that didn't. */
   async function transfer(id: string, items: UploadItem[]) {
     const zipItem = items.find((q) => q.zip);
     if (zipItem && zipChoice === 'unpack') {
@@ -384,7 +366,6 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
     state.failures.push({ item, message: err instanceof Error ? err.message : String(err) });
   }
 
-  /** The node forgot this upload: everything has to go again. */
   function markLost() {
     state.lost = true;
     if (!state.failures.length) state.failures = state.queue.map((item) => ({ item, message: 'the node no longer has this upload' }));

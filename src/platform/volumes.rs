@@ -1,26 +1,20 @@
-//! The places a store could live: the drives and folders a person might pick on the first-run
-//! page, and what they need to know to pick well. A store on a USB drive is the safest (the
-//! computer's own disk can fill up or be wiped with the computer), exFAT and FAT drives are not
-//! safe at all (no reliable fsync or rename), and the page says so.
+//! Places offered for a store at first run. exFAT/FAT is refused: no reliable fsync or rename.
 
 use std::path::{Path, PathBuf};
 
-/// One place to put a store.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Volume {
-    /// What to call it: the drive's name, `C:`, or `this computer`.
     pub name: String,
     pub path: PathBuf,
     pub total: u64,
     pub free: u64,
-    /// The file system, where the system says (`apfs`, `ntfs`, `ext4`, `exfat`).
+    /// `None` where the system won't say.
     pub fs: Option<String>,
-    /// On the same disk as this person's home folder, so it fills up with their other things and
-    /// goes with the computer.
+    /// On the same disk as the home folder.
     pub internal: bool,
 }
 
-/// Why a file system must not hold a store, or `None` when it may.
+/// The reason a file system must not hold a store; `None` when it may.
 pub fn unsuitable(fs: &str) -> Option<&'static str> {
     match fs.to_ascii_lowercase().as_str() {
         "exfat" | "msdos" | "vfat" | "fat" | "fat32" | "fat16" => Some(
@@ -30,16 +24,13 @@ pub fn unsuitable(fs: &str) -> Option<&'static str> {
     }
 }
 
-/// The file system holding `path`, from the mount table: the mount whose folder contains `path`
-/// and is deepest. `mounts` is `mount` output on macOS and `/proc/mounts` on Linux.
+/// `mounts` is `mount` output (macOS) or `/proc/mounts` (Linux); the deepest match wins.
 pub fn fs_from_mounts(mounts: &str, path: &Path) -> Option<String> {
     mount_holding(mounts, path).map(|m| m.fs)
 }
 
-/// Whether the mount holding `path` ignores who owns its files (`noowners` in macOS `mount`
-/// output, "Owners: Disabled" in `diskutil info`). macOS mounts external drives that way unless
-/// told otherwise, and then every account on the computer sees every file there as its own, so
-/// owner-only modes protect nothing. `None` when no mount holds `path`.
+/// macOS `noowners` (its default for external drives): every account sees every file as its own,
+/// so owner-only modes protect nothing. `None` when no mount holds `path`.
 pub fn ignores_ownership_from_mounts(mounts: &str, path: &Path) -> Option<bool> {
     mount_holding(mounts, path).map(|m| m.options.iter().any(|o| o == "noowners"))
 }
@@ -50,7 +41,6 @@ struct Mount {
     options: Vec<String>,
 }
 
-/// The mount whose folder contains `path` and is deepest.
 fn mount_holding(mounts: &str, path: &Path) -> Option<Mount> {
     let mut best: Option<(usize, Mount)> = None;
     for m in mounts.lines().filter_map(parse_mount_line) {
@@ -89,7 +79,6 @@ fn parse_mount_line(line: &str) -> Option<Mount> {
     })
 }
 
-/// `mount` output on macOS, `/proc/mounts` on Linux, `None` elsewhere.
 fn mount_table() -> Option<String> {
     if cfg!(target_os = "macos") {
         let out = std::process::Command::new("mount").output().ok()?;
@@ -101,13 +90,10 @@ fn mount_table() -> Option<String> {
     }
 }
 
-/// The file system holding `path`, where this system will say.
 pub fn filesystem_of(path: &Path) -> Option<String> {
     fs_from_mounts(&mount_table()?, path)
 }
 
-/// Whether the volume holding `path` ignores file ownership (macOS only; `None` elsewhere, or
-/// when the system will not say).
 pub fn ignores_ownership(path: &Path) -> Option<bool> {
     if !cfg!(target_os = "macos") {
         return None;
@@ -115,7 +101,6 @@ pub fn ignores_ownership(path: &Path) -> Option<bool> {
     ignores_ownership_from_mounts(&mount_table()?, path)
 }
 
-/// Whether `path` is on the same disk as the home folder.
 pub fn is_internal(path: &Path) -> bool {
     let home = super::home_dir();
     same_disk(path, &home)
@@ -146,8 +131,7 @@ fn same_disk(a: &Path, b: &Path) -> bool {
     matches!((drive(a), drive(b)), (Some(a), Some(b)) if a == b)
 }
 
-/// Whether this person can create files in `path` (macOS lists system volumes such as Recovery
-/// that they cannot).
+/// macOS lists system volumes, such as Recovery, that a person cannot write to.
 #[cfg(unix)]
 fn writable(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
@@ -191,7 +175,6 @@ fn subfolders(dir: &Path) -> Vec<(String, PathBuf)> {
     found
 }
 
-/// Where a store could go: each mounted drive, then this computer's own folder.
 pub fn candidates() -> Vec<Volume> {
     let mut places: Vec<(String, PathBuf)> = Vec::new();
     if cfg!(target_os = "macos") {

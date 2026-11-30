@@ -1,6 +1,5 @@
-// Signing in with another node. On the node being visited, the sign-in page offers each node its
-// admin lets sign people in; the browser goes to that node (the home node), where the person
-// confirms, and comes back with a signed answer. See src/server/vouch.rs.
+// The visited node's sign-in page sends the browser to the home node, where the person confirms;
+// it comes back with a signed answer (src/server/vouch.rs).
 import { h, clear, windowBox } from './dom.js';
 import { get, post, setCsrf } from './api.js';
 import { errorText } from './util.js';

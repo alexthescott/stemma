@@ -1,20 +1,12 @@
-//! Desktop-style edits to one version: new folder, move/rename, copy, delete, write a text file.
-//!
-//! The web UI keeps these as a list of pending operations and sends them together; this module
-//! applies the list to a manifest in order and returns the manifest of the new version. It never
-//! touches a line or the store, so it can be tested on its own. Moving and copying move manifest
-//! entries around: no file content is read or copied (copies share their chunks).
-//!
-//! Rules a desktop would also have: a move or copy never overwrites (the target must be free);
-//! a folder can't go inside itself; nothing can be put under a file. Taking the last file out of
-//! a folder leaves the folder behind, empty, instead of making it vanish.
+//! Desktop-style edits applied to a manifest in order. Never touches a line or the store; moves and
+//! copies read no file content (copies share chunks). A move or copy never overwrites, and taking
+//! the last file out of a folder leaves the folder behind.
 
 use super::{RepoError, Result};
 use crate::ingest::{normalize_relative, validate_paths};
 use crate::model::{Hash, Manifest, ManifestEntry};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// A file whose bytes are already in the chunk store.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredFile {
     pub size: u64,
@@ -45,7 +37,6 @@ pub enum Op {
     },
 }
 
-/// Most operations one save may carry.
 pub const MAX_OPS: usize = 10_000;
 
 fn bad(msg: impl Into<String>) -> RepoError {
@@ -66,7 +57,7 @@ fn within(path: &str, dir: &str) -> bool {
         .is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// The tree while operations are applied: files by path, plus folders that exist on their own.
+/// Files by path, plus folders that exist on their own.
 struct Tree {
     files: BTreeMap<String, ManifestEntry>,
     dirs: BTreeSet<String>,
@@ -213,7 +204,6 @@ impl Tree {
                 let (files, dirs) = if moving {
                     self.remove_subtree(&from)
                 } else {
-                    // A copy leaves the original alone; take a snapshot of what it holds.
                     let prefix = format!("{from}/");
                     let files = self
                         .files
@@ -245,8 +235,7 @@ impl Tree {
     }
 }
 
-/// Applies `ops` in order to `base` (`None`: a line with no versions yet) and returns the
-/// manifest of the new version. Any failing operation fails the whole list.
+/// `base` `None`: a line with no versions yet. Any failing operation fails the whole list.
 pub fn apply(base: Option<&Manifest>, ops: &[Op]) -> Result<Manifest> {
     if ops.len() > MAX_OPS {
         return Err(bad(format!(
@@ -494,7 +483,6 @@ mod tests {
             path: "../x".into()
         }])
         .contains("bad path"));
-        // One bad change fails the whole list and says which.
         assert!(err(&[
             Op::Mkdir { path: "ok".into() },
             Op::Delete {

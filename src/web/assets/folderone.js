@@ -1,4 +1,3 @@
-// One folder: what changed on each side, the line it follows, and the actions that move files.
 import { h, clear, windowBox, fmtDate } from './dom.js';
 import { get, post } from './api.js';
 import { enc } from './util.js';
@@ -7,7 +6,6 @@ import { markLiveRows } from './folderoverview.js';
 import { activityBand, elsewhereText, interruptedWindow, watchJob } from './foldertransfer.js';
 import { comparePanel } from './foldercompare.js';
 const KIND_LETTER = { added: 'A', modified: 'M', deleted: 'D', add: 'A', replace: 'M', delete: 'D' };
-// Every file that differs, with which side changed it.
 function fileRows(f) {
     const rows = [];
     if (f.plan) {
@@ -24,7 +22,6 @@ function fileRows(f) {
     }
     return rows.sort((a, b) => a.path.localeCompare(b.path));
 }
-// Does each side have this file?
 function existsOn(row) {
     if (row.side === 'both')
         return { mine: row.kind !== 'mine_deleted', theirs: row.kind !== 'theirs_deleted' };
@@ -47,8 +44,7 @@ function previewWindow(dir, row) {
     const side = (label, key) => h('div', { class: 'ls-side' }, h('strong', null, label), has[key] ? media(dir, row.path, key) : h('p', { class: 'muted' }, key === 'mine' ? 'not in this folder' : 'not on the node'));
     return windowBox(row.path, h('div', { class: 'ls-sides' }, side('this folder', 'mine'), side('on the node', 'theirs')));
 }
-// The folder's line was merged into another, or deleted. Following another line changes no file:
-// the folder then shows how it differs from that line, with the usual plan.
+// Following another line changes no file: the folder then shows how it differs, with the usual plan.
 function lineWindow(dir, f, err, redo) {
     const gone = f.state === 'line_gone';
     if (!gone && !f.merged_into)
@@ -66,7 +62,6 @@ function lineWindow(dir, f, err, redo) {
         ? `\u201c${f.line}\u201d was deleted on the node. every file here is untouched. you can follow another line, or bring the line back (a deleted line is kept for 14 days).`
         : `\u201c${f.line}\u201d was merged into \u201c${f.merged_into}\u201d. you can follow \u201c${f.merged_into}\u201d instead; you see what differs before any file changes.`), h('div', { class: 'row wrap' }, follow, gone ? restore : null)));
 }
-// States with nothing to compare: say so instead of showing empty columns.
 function nothingToCompare(f) {
     const text = {
         folder_missing: 'the folder cannot be found. is a drive unplugged? it will show up again when the folder does.',
@@ -94,8 +89,7 @@ function changesWindows(f) {
         windowBox(`on the node · +${f.theirs.length}`, theirs),
     ];
 }
-// The files that differ, filterable by who changed them, with a side-by-side preview of the one
-// picked. Returns the two windows; the state they share stays in here.
+// Returns the two windows; the state they share stays in here.
 function fileBrowser(dir, rows) {
     let selected = null;
     let filter = 'all';
@@ -122,8 +116,7 @@ function fileBrowser(dir, rows) {
     showPreview();
     return [windowBox(`files that differ · ${rows.length}`, [filters, list]), previewSlot];
 }
-// What to do about the link itself: point it at where the folder went, or stop following. Neither
-// touches any file on this computer or anything on the node.
+// Neither action touches any file on this computer or anything on the node.
 function folderTools(dir, f, err) {
     const stop = confirmButton('stop following', 'stop following this project? nothing on this computer or the node is deleted.', async () => {
         try {
@@ -161,8 +154,8 @@ export async function folderView(root, dir) {
     if (f.stash)
         root.append(stashWindow(dir, f, err, redo));
     if (f.state === 'never_synced') {
-        // Already on its way somewhere else (a first `stemma sync` from the command line, the tray): say
-        // so and follow it, instead of offering to bring the node's version in the other way.
+        // Already on its way elsewhere (a first `stemma sync`, the tray): follow it, rather than offer to
+        // bring the node's version in the other way.
         const moving = (a) => a.busy.find((b) => sameDir(b.folder, dir));
         const elsewhere = moving(await get('/api/local/activity'));
         if (elsewhere) {
@@ -198,8 +191,6 @@ export async function folderView(root, dir) {
         folderTools(dir, f, err),
     ].filter(Boolean));
 }
-// A folder linked to a project that has never come down: what the node has against what is here,
-// and a bring-in that settles the files that differ.
 function neverSyncedWindow(dir, f, err, redo, slot = {}) {
     const pane = comparePanel(f.server, f.project, { value: dir }, f.line);
     slot.mark = pane.mark;
@@ -229,7 +220,6 @@ function neverSyncedWindow(dir, f, err, redo, slot = {}) {
         }) }, 'push as the first version');
     pane.run().then(() => { if (pane.noVersions())
         go.replaceWith(first); });
-    // The bring-in and its progress sit above the list, so they are the first thing on the page.
     return windowBox('not synced yet', [
         h('p', { class: 'muted' }, f.interrupted
             ? 'this project is partway down. files appear here once all of them have arrived and been checked.'

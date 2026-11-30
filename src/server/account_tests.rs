@@ -3,7 +3,7 @@ use axum::http::{Method, StatusCode};
 use axum::Router;
 use serde_json::{json, Value};
 
-/// Admin adds `name`; returns the invite token.
+/// Returns the invite token.
 async fn add(app: &Router, tok: &str, csrf: &str, name: &str, role: &str) -> String {
     let r = post(
         app,
@@ -80,7 +80,6 @@ async fn invite_flow_end_to_end() {
     let (tok, csrf) = e.admin().await;
     let token = add(&e.app, &tok, &csrf, "buddy", "member").await;
 
-    // The link shows who it is for, without logging anyone in.
     let info = send(
         &e.app,
         Method::GET,
@@ -90,7 +89,6 @@ async fn invite_flow_end_to_end() {
     .await;
     assert_eq!(info.json()["user"], "buddy");
 
-    // A pending account cannot log in yet, whatever password is tried.
     assert_eq!(
         login_as(&e.app, "buddy", "").await.status,
         StatusCode::UNAUTHORIZED
@@ -100,7 +98,6 @@ async fn invite_flow_end_to_end() {
         StatusCode::UNAUTHORIZED
     );
 
-    // Weak passwords are refused and don't spend the invite.
     assert_eq!(
         accept(&e.app, &token, "short").await.status,
         StatusCode::BAD_REQUEST
@@ -115,7 +112,6 @@ async fn invite_flow_end_to_end() {
         (Some("buddy"), Some("member"))
     );
 
-    // Single use, and it can't be probed any more.
     assert_eq!(
         accept(&e.app, &token, "another-password").await.status,
         StatusCode::NOT_FOUND
@@ -132,7 +128,6 @@ async fn invite_flow_end_to_end() {
         StatusCode::NOT_FOUND
     );
 
-    // Normal login works with the chosen password.
     assert_eq!(
         login_as(&e.app, "buddy", "buddy-password").await.status,
         StatusCode::OK
@@ -278,7 +273,6 @@ async fn removing_a_user_kills_their_sessions() {
         StatusCode::UNAUTHORIZED
     );
 
-    // You can't remove yourself or demote the only admin.
     let me = send(
         &e.app,
         Method::DELETE,
@@ -381,7 +375,6 @@ async fn changing_your_password() {
     );
 }
 
-/// Renaming your own account works from any browser, not just one on the node's computer.
 #[tokio::test]
 async fn changing_your_name_from_another_computer() {
     let (e, (atok, _), (btok, bcsrf)) = with_buddy().await;
@@ -477,7 +470,6 @@ async fn reinvite_resets_a_forgotten_password() {
     let r = post(&e.app, "/api/users/buddy/invite", &atok, &acsrf, json!({})).await;
     assert_eq!(r.status, StatusCode::OK);
     let token = r.json()["token"].as_str().unwrap().to_owned();
-    // Until it is used, nothing changes.
     assert_eq!(
         login_as(&e.app, "buddy", "buddy-password").await.status,
         StatusCode::OK

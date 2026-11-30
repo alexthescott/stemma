@@ -1,5 +1,3 @@
-//! The state every route shares: the database connections, blob store and small caches.
-
 use super::cache::BoundedCache;
 use super::error::{ApiError, ApiResult};
 use super::session::RateLimiter;
@@ -17,17 +15,14 @@ use std::sync::{Arc, Condvar, Mutex};
 pub struct ServeOptions {
     /// Always set `Secure` on cookies (otherwise only when a proxy says HTTPS).
     pub secure_cookies: bool,
-    /// Behind a reverse proxy we control, take the client address from the last
-    /// `X-Forwarded-For` entry (the one the proxy appended) so login rate limiting is per
-    /// client instead of per proxy. Never enable this when the server is directly reachable:
-    /// anyone could then forge the header.
+    /// Take the client address from the last `X-Forwarded-For` entry, the one our proxy appended.
+    /// Never enable when the server is directly reachable: anyone could forge the header.
     pub trust_proxy: bool,
     /// The port passkeys use for the `http://localhost:<port>` dev origin when no passkey host is
     /// configured. `serve` fills this from the bind address; left unset it falls back to 8080.
     pub passkey_localhost_port: Option<u16>,
-    /// Build waveforms and thumbnails in the background as versions appear (and for the existing
-    /// library), instead of only when someone first opens a file. Off by default so tests see
-    /// previews only when they ask for them.
+    /// Build previews in the background as versions appear, not only on first open. Off by default
+    /// so tests see previews only when they ask.
     pub prebuild_previews: bool,
     /// The client config directory of the person hosting this node, for the local sync routes
     /// (`/api/local/*`). `None` leaves those routes out.
@@ -53,25 +48,21 @@ pub(super) struct Inner {
     pub(super) opts: ServeOptions,
     /// Decoded manifests by snapshot id (immutable, so never stale). Small LRU.
     pub(super) manifests: Mutex<BoundedCache<Hash, Arc<Manifest>>>,
-    /// Limits how many downloads, zips and uploads may hold a blocking-pool thread at once. A
-    /// stalled client parks its thread for as long as it stays connected, and the same pool serves
-    /// every database call, so without a limit a few hundred slow connections starve logins too.
+    /// A stalled client parks a blocking-pool thread while connected, and that pool serves every
+    /// database call: unlimited, slow clients starve logins.
     pub(super) stream_slots: Arc<tokio::sync::Semaphore>,
     /// Chunk sizes seen recently (see `files::chunk_source`).
     pub(super) chunk_sizes: Mutex<std::collections::HashMap<Hash, (u64, std::time::Instant)>>,
     pub(super) uploads: upload::Uploads,
     pub(super) storage: storage::Meter,
-    /// Explicit node actions (check, fetch, push) started from the Nodes page.
     pub(super) jobs: nodes::Jobs,
     pub(super) tmp_dir: std::path::PathBuf,
     pub(super) previews_dir: std::path::PathBuf,
-    /// This node's identity for talking to other nodes.
     pub(super) node: crate::identity::NodeKey,
     pub(super) node_name: String,
     pub(super) data_root: std::path::PathBuf,
     /// The configured public addresses, for links handed to other people (invites).
     pub(super) public_urls: std::sync::RwLock<Vec<String>>,
-    /// Background "sync now" runs by project name (see `peer_sync`).
     pub(super) peer_sync: Mutex<std::collections::HashMap<String, peer::SyncRun>>,
     /// Chunk ids of the few snapshots peers are currently pulling (see `peer::object`).
     pub(super) peer_chunks: Mutex<BoundedCache<Hash, Arc<std::collections::HashSet<Hash>>>>,
@@ -81,7 +72,6 @@ pub(super) struct Inner {
     pub(super) push_known: Mutex<BoundedCache<blake3::Hash, Arc<std::collections::HashSet<Hash>>>>,
     /// The passkey relying party (fixed at startup from config, or a localhost dev fallback).
     pub(super) webauthn: Arc<::webauthn_rs::Webauthn>,
-    /// In-flight passkey ceremonies (registration + login challenges), by opaque state id.
     pub(super) ceremonies: Mutex<webauthn::Ceremonies>,
     /// The relying party for `http://localhost:<port>`, always present. Changes to this computer
     /// are confirmed with a passkey made for it, which only a browser on this computer can use.
@@ -93,9 +83,7 @@ pub(super) struct Inner {
     /// Pairings started here as the same person's: nonce to (home node key, admin's account id,
     /// expiry). Kept apart from sign-ins so one can never be spent as the other.
     pub(super) same_account_pending: Mutex<std::collections::HashMap<String, (String, i64, u64)>>,
-    /// Which addresses this node answers at (see `exposure`).
     pub(super) exposure: std::sync::RwLock<Arc<super::exposure::Exposure>>,
-    /// Who is listening to `/api/events`.
     pub(super) events: super::events::Bus,
 }
 
@@ -105,10 +93,8 @@ pub const CONFIRMATION_TTL: std::time::Duration = std::time::Duration::from_secs
 /// How many reads can run at once. More would only queue on the same disk.
 const READ_CONNECTIONS: usize = 4;
 
-/// How many decoded manifests to keep.
 const MANIFESTS_CACHED: usize = 32;
 
-/// Read-only database connections, lent out one at a time.
 pub(super) struct ReadPool {
     idle: Mutex<Vec<Repo>>,
     returned: Condvar,
@@ -163,10 +149,8 @@ impl Drop for Lent<'_> {
     }
 }
 
-/// How long a chunk size is trusted. A chunk's bytes never change, but it can disappear (an
-/// unplugged drive, a purge), and the up-front stat is what turns that into a clean 503. A player
-/// seeking through a big file sends a burst of Range requests within seconds, which is what this
-/// short window is for.
+/// A chunk can disappear (unplugged drive, purge); the stat turns that into a clean 503. The window
+/// covers a seeking player's burst.
 const CHUNK_SIZE_TTL: std::time::Duration = std::time::Duration::from_secs(5);
 
 const CHUNK_SIZE_MAX: usize = 65_536;
@@ -272,13 +256,11 @@ impl AppState {
         Arc::clone(&self.0.exposure.read_or_recover())
     }
 
-    /// The configured public addresses, as they are now.
     pub(super) fn public_urls(&self) -> Vec<String> {
         self.0.public_urls.read_or_recover().clone()
     }
 
-    /// Reads the store's public addresses and proxy header again, after they were changed from
-    /// the page, so they apply without restarting the server.
+    /// Applies changes made from the page without restarting the server.
     pub(super) fn reload_exposure(&self) -> Result<(), String> {
         let dd = crate::repo::DataDir::open(&self.0.data_root).map_err(|e| e.to_string())?;
         let exposure = super::exposure::Exposure::from_config(
@@ -291,7 +273,6 @@ impl AppState {
         Ok(())
     }
 
-    /// Records that this browser session just confirmed with a localhost passkey.
     pub(super) fn mark_confirmed(&self, session_csrf: &str) {
         let mut c = self.0.confirmed.lock_or_recover();
         c.retain(|_, at| at.elapsed() < CONFIRMATION_TTL);
@@ -312,12 +293,10 @@ impl AppState {
             })
     }
 
-    /// Ends this browser session's admin mode now.
     pub(super) fn drop_confirmed(&self, session_csrf: &str) {
         self.0.confirmed.lock_or_recover().remove(session_csrf);
     }
 
-    /// Whether this browser session confirmed with a localhost passkey recently enough.
     pub(super) fn is_confirmed(&self, session_csrf: &str) -> bool {
         !session_csrf.is_empty()
             && self
@@ -328,7 +307,6 @@ impl AppState {
                 .is_some_and(|at| at.elapsed() < CONFIRMATION_TTL)
     }
 
-    /// Runs a closure against the repo on a blocking thread (SQLite is synchronous).
     pub async fn with_repo<T, F>(&self, f: F) -> ApiResult<T>
     where
         T: Send + 'static,
@@ -355,7 +333,6 @@ impl AppState {
             .map_err(ApiError::from)
     }
 
-    /// Resolves `reference` (line or snapshot id) in `project` and returns its manifest.
     pub async fn resolve_manifest(
         &self,
         who: session::Who,

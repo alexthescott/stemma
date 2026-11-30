@@ -1,10 +1,5 @@
-//! An error that is only ever shown to a person: a sentence, nothing to branch on.
-//!
-//! Peer sync and preview building fail in many ways (a peer's reply, the store, the disk, an
-//! image decoder, ffmpeg) and every caller does the same thing with any of them: show or record
-//! the text. `Failure` takes those errors (and the peer's own `String` replies) through `?` and
-//! keeps the message, so those modules don't spell out a conversion at every step. Errors of
-//! higher layers (the store, the repo) add their own `From` beside their definition.
+//! An error only ever shown to a person: a message, nothing to branch on. Errors of higher
+//! layers (the store, the repo) add their own `From` beside their definition.
 
 use std::fmt;
 
@@ -20,7 +15,6 @@ impl Failure {
         &self.0
     }
 
-    /// Whether the message mentions `text` (for tests and for recognising a known refusal).
     pub fn contains(&self, text: &str) -> bool {
         self.0.contains(text)
     }
@@ -32,7 +26,6 @@ impl fmt::Display for Failure {
     }
 }
 
-/// The errors peer sync and previews meet, each kept as its message.
 macro_rules! keeps_message_of {
     ($($t:ty),* $(,)?) => {$(
         impl From<$t> for Failure {

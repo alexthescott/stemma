@@ -1,9 +1,8 @@
-// What every part of the folders page shares: the small helpers, the types, and the redraw hook.
 import { h, clear } from './dom.js';
 import { get, post } from './api.js';
 import { enc } from './util.js';
 let redraw = () => { };
-/** Draws the page again (after a push, say). Set by the entry point for the route being shown. */
+/** Set by the entry point for the route being shown. */
 export const setRedraw = (fn) => { redraw = fn; };
 export const render = () => redraw();
 const STATE = {
@@ -42,10 +41,8 @@ export function ago(ts) {
         return `${Math.floor(s / 3600)} h ago`;
     return `${Math.floor(s / 86400)} d ago`;
 }
-/** A folder state in words: "in sync", "diverged"... */
 export const stateLabel = (state) => STATE[state] || state;
 export const tag = (state) => h('span', { class: `sync-state ls-${state}` }, STATE[state] || state);
-// Runs `work` for a button: disabled while it runs, errors shown in `errBox`.
 export async function act(btn, errBox, work) {
     btn.disabled = true;
     errBox.textContent = '';
@@ -71,8 +68,8 @@ export function confirmButton(label, question, onYes, cls = '') {
     slot.append(ask);
     return slot;
 }
-// Picks a folder on this computer (a browser cannot show real paths, so this asks the local
-// server to list them). `onPick` gets the chosen path; a new name typed below it is created later.
+// A browser cannot show real paths, so this asks the local server to list them. A new name typed
+// below the list is created later.
 export function pickFolder(start, onPick) {
     const overlay = h('div', { class: 'ls-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'choose a folder' });
     const body = h('div', { class: 'ls-modal-body' });
@@ -98,8 +95,8 @@ export function pickFolder(start, onPick) {
     }
     show(start);
 }
-// Pushes a folder. When the safety check refuses because most files would be removed, say so and
-// offer to go ahead for a person who means it, instead of leaving them with an error they cannot act on.
+// When the safety check refuses because most files would be removed, offer to go ahead rather
+// than leave an error the person cannot act on.
 export async function pushDir(dir, err, redo) {
     try {
         return await post('/api/local/push', { dir });

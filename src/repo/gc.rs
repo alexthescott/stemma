@@ -1,6 +1,5 @@
-//! Garbage collection. Reachability is deliberately generous: every snapshot in
-//! the index (not just line heads) keeps its objects alive, across all projects
-//! and forks. Anything doubtful aborts the plan rather than risk deleting data.
+//! Reachability is deliberately generous: every indexed snapshot (not just line heads) keeps its
+//! objects alive. Anything doubtful aborts the plan rather than risk deleting data.
 
 use super::{Repo, RepoError};
 use crate::model::Hash;
@@ -22,7 +21,7 @@ impl GcPlan {
     }
 }
 
-/// Computes what could be deleted. Deletes nothing.
+/// Deletes nothing.
 pub fn gc_plan(repo: &Repo, grace: Duration) -> Result<GcPlan, RepoError> {
     let blobs = repo.blobs();
     let snapshots = repo.all_snapshot_ids()?;

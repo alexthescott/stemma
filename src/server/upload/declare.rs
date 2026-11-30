@@ -1,5 +1,3 @@
-//! Learning which announced files the store already holds, so they aren't sent.
-
 use super::super::error::{ApiError, ApiResult};
 use super::super::session::Session;
 use super::super::AppState;
@@ -31,7 +29,6 @@ pub struct DeclareBody {
 /// Most files one `declare` call may carry (keeps requests small; clients send batches).
 const MAX_DECLARED_PER_CALL: usize = 5_000;
 
-/// What `declare` found: files adopted from the project as they are, and the rest.
 struct Decision {
     adopted: Vec<(String, Staged)>,
     need: Vec<(String, Hash, u64)>,
@@ -59,7 +56,7 @@ fn known_manifests(
         .collect()
 }
 
-/// The files in these lists, by content, later lists on top.
+/// By content; later lists win.
 fn known_files(
     blobs: &dyn BlobStore,
     manifests: &[Hash],
@@ -123,13 +120,9 @@ fn sort_declared(
     Ok(d)
 }
 
-/// A sync client says what its folder holds (`path`, `size`, `file_hash`) before sending any
-/// bytes. Files this project already has, at the head of the upload's line or of `main`, are
-/// adopted into the upload on the spot (renames included, since matching is by content); the
-/// answer lists only the files whose bytes the server still needs.
-///
-/// Only this project's own latest versions are consulted, so a hash can never be used to pull
-/// in a file from a project the caller can't see.
+/// Files this project already has (head of the upload's line or `main`) are adopted by content,
+/// renames included. Only this project's own versions are consulted, so a hash can't pull in a file
+/// the caller can't see.
 pub async fn declare(
     State(state): State<AppState>,
     Extension(sess): Extension<Session>,

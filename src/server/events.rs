@@ -1,15 +1,5 @@
-//! `GET /api/events`: a stream that says "something changed, look again".
-//!
-//! Events carry a kind and, at most, the random id of the page that made the change (`x-stemma-page`,
-//! so that page can skip the echo of its own work). No names, paths or account ids: there is
-//! nothing in them to leak between accounts and nothing to log. A page that hears one fetches what it shows again;
-//! a page that missed one (a dropped connection) loses nothing, because it fetches on reconnect.
-//!
-//! Kinds: `hello` (sent first, so a page knows the stream is live), `sync` (a change was made
-//! through this server: a snapshot, an upload, an edit, a peer pushing), `job` (a node action, or
-//! on `/api/local/events` a folder job, started or finished), `busy` (`/api/local/events` only:
-//! another process started or stopped syncing a folder), `node` (reserved for a peer becoming
-//! reachable or not).
+//! Events carry a kind and at most the sending page's random id: nothing to leak between accounts,
+//! nothing to log. Why: docs/decisions/2026-11-30-server-event-stream.md
 
 use super::state::AppState;
 use axum::extract::{Request, State};
@@ -46,7 +36,6 @@ impl Kind {
     }
 }
 
-/// Everyone listening to this server's events.
 #[derive(Clone)]
 pub struct Bus(tokio::sync::broadcast::Sender<(Kind, Option<String>)>);
 
@@ -57,7 +46,7 @@ impl Default for Bus {
 }
 
 impl Bus {
-    /// Tells every listener. Nobody listening is not an error.
+    /// Nobody listening is not an error.
     pub fn announce(&self, kind: Kind) {
         let _ = self.0.send((kind, None));
     }
@@ -66,7 +55,6 @@ impl Bus {
         let _ = self.0.send((kind, page));
     }
 
-    /// Whether anyone is listening, so work done only to tell them can be skipped.
     pub fn has_listeners(&self) -> bool {
         self.0.receiver_count() > 0
     }
@@ -91,13 +79,11 @@ pub async fn stream(
     sse(&state.0.events)
 }
 
-/// A bus as a server-sent event stream, with a keep-alive comment every [`KEEPALIVE`].
 pub(super) fn sse(bus: &Bus) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     Sse::new(bus.listen()).keep_alive(KeepAlive::new().interval(KEEPALIVE))
 }
 
-/// After any successful change made through `/api`, tells the listeners. Reads and refusals say
-/// nothing. A peer's push is a change here too, so it comes through the same way.
+/// Reads and refusals say nothing; a peer's push counts as a change.
 pub async fn announce_changes(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let changes = req.uri().path().starts_with("/api/")
         && !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);

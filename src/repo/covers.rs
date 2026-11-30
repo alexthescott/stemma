@@ -1,11 +1,9 @@
-//! Project cover plates: one optional dithered picture per project, shown on its card.
-
 use super::{ProjectId, Repo, Result};
 use crate::db::{from_sql_int, to_sql_int};
 use rusqlite::{params, OptionalExtension};
 
 impl Repo {
-    /// Sets (or replaces) the cover. `plate` is already-dithered PNG bytes.
+    /// `plate` is already-dithered PNG bytes.
     pub fn set_cover(&mut self, project: ProjectId, plate: &[u8]) -> Result<u64> {
         let now = self.now();
         self.conn.execute(
@@ -16,7 +14,7 @@ impl Repo {
         Ok(now)
     }
 
-    /// Removes the cover; the card falls back to its built-in plate. Returns whether there was one.
+    /// Returns whether there was one.
     pub fn clear_cover(&mut self, project: ProjectId) -> Result<bool> {
         let n = self.conn.execute(
             "DELETE FROM project_covers WHERE project_id = ?1",
@@ -37,7 +35,6 @@ impl Repo {
             .optional()?)
     }
 
-    /// When the cover was last set, for cache-busting the card image without loading it.
     pub fn cover_version(&self, project: ProjectId) -> Result<Option<u64>> {
         Ok(self
             .conn

@@ -10,7 +10,7 @@ fn store() -> (TempDir, LooseFileStore) {
     (dir, s)
 }
 
-/// Deterministic pseudo-random bytes (xorshift64*), so tests need no rand crate.
+/// xorshift64*: deterministic, and no rand crate.
 fn pseudo_random(len: usize, mut seed: u64) -> Vec<u8> {
     let mut v = Vec::with_capacity(len);
     while v.len() < len {
@@ -146,7 +146,6 @@ fn torn_write_never_appears_at_final_path() {
     assert_empty!(s.list().unwrap());
     assert!(!s.has(&Hash::of(b"half a chu")).unwrap());
 
-    // Successful puts leave tmp/ clean.
     s.put(b"complete").unwrap();
     let leftovers: Vec<_> = std::fs::read_dir(d.path().join("tmp"))
         .unwrap()
@@ -155,7 +154,6 @@ fn torn_write_never_appears_at_final_path() {
     assert_eq!(leftovers.len(), 1, "only the simulated torn file remains");
 }
 
-/// Yields `len` zero bytes without allocating them.
 struct Zeros(u64);
 impl Read for Zeros {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -178,7 +176,6 @@ fn files_over_4_gib_stream_correctly() {
 
 #[test]
 fn the_store_is_usable_as_a_shared_trait_object() {
-    // Callers hold `Arc<dyn BlobStore>` so a pack or S3 backend can replace the loose files.
     let (_d, s) = store();
     let shared: std::sync::Arc<dyn BlobStore> = std::sync::Arc::new(s);
     let id = shared.put(b"hello").unwrap().id;
@@ -205,7 +202,6 @@ fn get_range_reads_only_the_slice_and_clamps() {
         Err(StoreError::Missing(m)) if m == missing
     ));
 
-    // With verify_on_read the whole chunk is hashed first, and the slice is the same.
     let dir = TempDir::new().unwrap();
     let v = LooseFileStore::new(dir.path().join("o"), dir.path().join("t"))
         .unwrap()
@@ -214,9 +210,8 @@ fn get_range_reads_only_the_slice_and_clamps() {
     assert_eq!(v.get_range(&vid, 100, 200).unwrap(), &data[100..200]);
 }
 
-/// Chunk boundaries decide chunk ids, and chunk ids are how versions and nodes share storage:
-/// changing the chunker's settings (or the `fastcdc` version under it) would silently stop new
-/// copies of a file from deduplicating against old ones. Pin where the cuts fall.
+/// Changing the chunker's settings (or `fastcdc` version) would silently stop new copies of a
+/// file deduplicating against old ones, across versions and nodes.
 #[test]
 fn chunk_boundaries_are_pinned() {
     let (_d, s) = store();

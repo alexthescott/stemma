@@ -1,18 +1,6 @@
-//! Pushing a project's lines to a paired node.
-//!
-//! Push is pull turned around, with the same rules. The receiver:
-//!
-//! * accepts it only for a project it has granted this peer **push** access to;
-//! * hashes every object before storing it, and checks manifests like a pull does;
-//! * lets a push refer only to what is already in the project or what this sender sent (see
-//!   [`Holdings`]);
-//! * records versions and lines only in [`record_finish`], after every object is stored, so an
-//!   interrupted push changes no rows and a rerun skips what is already there;
-//! * files the pushed lines as mirrors named `<line>@<sender>`. It never moves, merges or
-//!   overwrites a line of its own: the people at the receiving node merge, in the usual dialog.
-//!
-//! The sender never needs to be reachable from the receiver, which is the point: a laptop behind a
-//! router can push to a Mac Mini.
+//! Pushing a project's lines to a paired node: a pull turned around, with the same rules
+//! (docs/sync.md, "A push"). The receiver records nothing before [`record_finish`], accepts only
+//! references within [`Holdings`], and files lines as `<line>@<sender>` mirrors.
 
 use super::pull::{check_peer_manifest, MAX_CHUNK_BYTES, MAX_MANIFEST_BYTES, MAX_SNAPSHOT_BYTES};
 use super::PeerRef;
@@ -55,7 +43,6 @@ impl ObjectKind {
         }
     }
 
-    /// The most bytes an object of this kind may have.
     pub fn max_bytes(self) -> u64 {
         match self {
             Self::Snapshot => MAX_SNAPSHOT_BYTES,
@@ -65,8 +52,6 @@ impl ObjectKind {
     }
 }
 
-// ---- wire types ----
-
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct HaveRequest {
     #[serde(default)]
@@ -75,7 +60,6 @@ pub struct HaveRequest {
     pub chunks: Vec<String>,
 }
 
-/// What the receiver lacks, and how much it can still take.
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct HaveReply {
     pub snapshots: Vec<String>,
@@ -108,7 +92,6 @@ pub struct FinishBody {
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FinishReply {
     pub snapshots: usize,
-    /// The mirror lines now on the receiver, e.g. `feature@alex`.
     pub lines: Vec<String>,
 }
 
@@ -117,9 +100,7 @@ fn parse_hash(s: &str) -> Result<Hash, Failure> {
         .map_err(|_| Failure::new(format!("{s:?} is not an object id")))
 }
 
-// ---- receiver ----
-
-/// The ids in a `have` request: `(snapshots, chunks)`.
+/// `(snapshots, chunks)`.
 pub fn parse_have(req: &HaveRequest) -> Result<(Vec<Hash>, Vec<Hash>), Failure> {
     if req.snapshots.len() > HAVE_BATCH || req.chunks.len() > HAVE_BATCH {
         return Err("too many ids in one request".into());
@@ -132,13 +113,10 @@ pub fn parse_have(req: &HaveRequest) -> Result<(Vec<Hash>, Vec<Hash>), Failure> 
     Ok((parse(&req.snapshots)?, parse(&req.chunks)?))
 }
 
-/// What a push may refer to without sending it. Existing somewhere on this node is not enough:
-/// objects are shared between projects, so a sender who could name another project's chunk would
-/// get to read it back. It has to be in this project already, or have come from this sender,
-/// whose bytes then matched the id. The cost is that a chunk held only by another project is
-/// sent once more over the wire, and still stored only once.
+/// What a push may refer to without sending it: this project's objects or this sender's uploads,
+/// never another project's. why: docs/decisions/2026-11-30-peer-project-scoped-references.md
 pub struct Holdings<'a> {
-    /// File lists and chunks of those versions.
+    /// File lists and chunks of this project's versions.
     pub objects: &'a HashSet<Hash>,
     /// Objects this sender has sent for this push.
     pub received: &'a HashSet<Hash>,
@@ -177,8 +155,7 @@ pub fn snapshots_missing(known: &HashSet<Hash>, ids: &[Hash]) -> Vec<Hash> {
         .collect()
 }
 
-/// The chunks a sender still has to send. Checks the disk for every id it could reuse, so a
-/// server runs this without holding the database.
+/// Reads only the disk, so a server runs it without holding the database.
 pub fn chunks_missing(
     blobs: &dyn BlobStore,
     holdings: &Holdings<'_>,
@@ -214,7 +191,6 @@ pub fn check_object(kind: ObjectKind, id: &Hash, bytes: &[u8]) -> Result<(), Fai
     Ok(())
 }
 
-/// The versions in a finished push that this project does not have yet.
 pub fn snapshots_to_record(known: &HashSet<Hash>, body: &FinishBody) -> Result<Vec<Hash>, Failure> {
     if body.snapshots.len() > MAX_FINISH_SNAPSHOTS || body.lines.len() > MAX_FINISH_LINES {
         return Err("that push is larger than this node accepts at once".into());
@@ -227,9 +203,8 @@ pub fn snapshots_to_record(known: &HashSet<Hash>, body: &FinishBody) -> Result<V
     Ok(snapshots_missing(known, &ids))
 }
 
-/// Reads and checks what was uploaded for these versions: each version, its file list and every
-/// piece the list names. This can touch a million files, so a server runs it without holding the
-/// database, which every other request needs.
+/// Can touch a million files, so a server runs it without holding the database, which every
+/// other request needs.
 pub fn load_uploaded(
     blobs: &dyn BlobStore,
     holdings: &Holdings<'_>,
@@ -388,9 +363,6 @@ fn checked_lines(
     Ok(lines)
 }
 
-// ---- sender ----
-
-/// The receiving node, over HTTP in real use or in memory in tests.
 pub trait Sink: Sync {
     fn have(&self, uid: &str, req: &HaveRequest) -> Result<HaveReply, String>;
     fn put(&self, uid: &str, kind: ObjectKind, id: &Hash, bytes: &[u8]) -> Result<(), String>;
@@ -404,12 +376,10 @@ pub struct PushPlan {
     pub lines: Vec<(String, String)>,
     /// Versions the receiver lacks (also the order they are listed to `finish`).
     pub snapshots: Vec<String>,
-    /// File lists to upload (those of the versions above).
     pub manifests: usize,
     pub chunks: usize,
-    /// About how many bytes the chunks add up to.
+    /// Estimated from file sizes.
     pub est_bytes: u64,
-    /// How much the receiver says it can take.
     pub room: Option<u64>,
     #[serde(skip)]
     missing_snapshots: Vec<Hash>,
@@ -422,7 +392,6 @@ pub struct PushReport {
     pub snapshots: usize,
     pub chunks: usize,
     pub bytes: u64,
-    /// Mirror lines the receiver now has.
     pub lines: Vec<String>,
 }
 
@@ -453,7 +422,6 @@ fn pick_lines(
         .collect()
 }
 
-/// Every version reachable from `heads`.
 fn ancestry(repo: &Repo, heads: &[Hash]) -> Result<Vec<Hash>, Failure> {
     let mut seen: HashSet<Hash> = HashSet::new();
     let mut stack: Vec<Hash> = heads.to_vec();
@@ -496,7 +464,6 @@ pub fn plan_push(
         }
     }
     missing.sort();
-    // Chunks of the versions being sent, with a size estimate per chunk.
     let mut manifests: HashSet<Hash> = HashSet::new();
     let mut estimate: HashMap<Hash, u64> = HashMap::new();
     for id in &missing {
@@ -576,8 +543,7 @@ fn put_retrying(
     Err(last.into())
 }
 
-/// Runs `f` over `items` on a few threads, stopping at the first error; returns the sum of what
-/// the jobs report, or that error (the earliest item's, when several fail together).
+/// Stops at the first error (the earliest item's, when several fail together).
 fn par_try<T: Sync>(
     items: &[T],
     f: impl Fn(&T) -> Result<u64, Failure> + Sync,
@@ -590,8 +556,7 @@ fn par_try<T: Sync>(
     Ok(total)
 }
 
-/// Sends what the plan says is missing, then asks the receiver to record it. The receiver
-/// records nothing until every object has arrived and checked out.
+/// The receiver records nothing until every object has arrived and checked out.
 pub fn push_with_plan(
     repo: &Repo,
     sink: &dyn Sink,
@@ -656,7 +621,6 @@ pub fn push_with_plan(
     })
 }
 
-/// Plans and pushes in one go.
 #[cfg(test)]
 pub fn push_project(
     repo: &Repo,
@@ -669,9 +633,6 @@ pub fn push_project(
     push_with_plan(repo, sink, uid, &plan)
 }
 
-// ---- HTTP ----
-
-/// Pushes to a paired node over HTTP with signed requests.
 pub struct HttpSink<'a> {
     pub http: &'a crate::net::http::Http,
     pub signer: crate::identity::SignFor<'a>,
@@ -1090,7 +1051,6 @@ mod tests {
         );
         assert!(r.is_remote_line(w.bob.pid, "feature@alex").unwrap());
         let head = r.line_head(w.bob.pid, "feature@alex").unwrap().unwrap();
-        // Everything the version names is readable on Bob's side, byte for byte.
         let m = r.manifest_of(&head).unwrap();
         for e in m.entries() {
             for c in &e.chunks {
@@ -1234,7 +1194,6 @@ mod tests {
     fn finishing_with_a_missing_piece_or_forged_signature_records_nothing() {
         let w = world();
         let plan = plan_push(&w.alex, &w.bob, &w.uid, w.alex_pid, &["feature".into()]).unwrap();
-        // Finish without uploading anything.
         let body = FinishBody {
             snapshots: plan.snapshots.clone(),
             lines: plan
@@ -1249,7 +1208,6 @@ mod tests {
         };
         assert!(w.bob.finish(&w.uid, &body).is_err());
         assert!(!bob_lines(&w).contains(&"feature@alex".to_owned()));
-        // Upload everything, then add a signature that is not a real signature.
         push_with_plan(&w.alex, &w.bob, &w.uid, &plan).unwrap();
         let forged = FinishBody {
             snapshots: vec![],

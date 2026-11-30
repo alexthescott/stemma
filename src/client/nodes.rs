@@ -1,13 +1,5 @@
-//! A node is one node, whatever address it was reached at.
-//!
-//! Sign-ins are kept per address (the one typed at `stemma login` or on the page), but a node can
-//! answer at several: a tailnet name, a public name, a LAN address. The node says which key it
-//! has and where else it answers, and this module uses that to:
-//!
-//! - fold two sign-ins to the same node into one, so a node is never listed twice and an old
-//!   address doesn't linger after signing in at a new one;
-//! - try the node's other addresses when the signed-in one doesn't answer, checking each one is
-//!   the same node before the token is sent there.
+//! Folds sign-ins to one node at several addresses into one, and checks an address is the same
+//! node before its token goes there (docs/sync-model.md, "One node, several addresses").
 
 use super::creds::{self, Credentials, Entry};
 use super::error::ClientResult;
@@ -44,8 +36,7 @@ pub fn learn_from(entry: &mut Entry, reply: &Value) {
     }
 }
 
-/// Removes every other sign-in to the node `server` is signed in to, and returns them (their
-/// tokens are to be revoked). Links and other records that named them are re-pointed by
+/// Returns the removed sign-ins, whose tokens are to be revoked; links are re-pointed by
 /// [`repoint`]. Nothing happens when the node's key isn't known.
 pub fn fold_duplicates(creds: &mut Credentials, server: &str) -> Vec<(String, Entry)> {
     let Some(kept) = creds.servers.get(server) else {
@@ -84,11 +75,8 @@ pub fn fold_duplicates(creds: &mut Credentials, server: &str) -> Vec<(String, En
     gone
 }
 
-/// Folds away sign-ins that are only another address of a node already signed in to: one made
-/// before the node said who it is (so it has no key), at an address the node now lists as its own.
-/// Without this such a row lingers as a second, dead sign-in. Links that named it follow the node,
-/// and the old token is told to stop (best effort, in the background). Does nothing when there is
-/// nothing to fold; returns how many sign-ins were folded.
+/// Folds a key-less sign-in at an address the node now lists as its own into that node's
+/// sign-in; its links follow and its old token is revoked in the background. Returns the count.
 pub fn tidy(cfg: &Path) -> usize {
     let result = (|| -> ClientResult<Vec<(String, String, Entry)>> {
         let mut all = creds::load(cfg)?;
@@ -141,10 +129,8 @@ pub fn tidy(cfg: &Path) -> usize {
     }
 }
 
-/// Signs this computer out of the node signed in at `server`: forgets the sign-in here first (so it
-/// is gone even when the node cannot be reached), then asks the node to end the device's token.
-/// Folders that followed the node stay as they are; they just have nothing to sync with until a
-/// sign-in is made again. Returns whether the node confirmed ending the token.
+/// Forgets the sign-in here first (so it is gone even when the node can't be reached), then asks
+/// the node to end the token. Followed folders stay as they are. Returns whether the node confirmed.
 pub fn sign_out(cfg: &Path, server: &str) -> ClientResult<bool> {
     let mut all = creds::load(cfg)?;
     let server = signed_in_as(&all, server);
@@ -194,9 +180,8 @@ pub fn repoint(cfg: &Path, old: &[String], new: &str) -> ClientResult<()> {
     })
 }
 
-/// The signed-in address for `server`: itself when signed in there, else the sign-in that lists
-/// it as another address of the same node (a page drawn before two sign-ins were folded together
-/// still names the old one). Unknown addresses come back unchanged.
+/// `server` itself when signed in there, else the sign-in listing it as another address of the
+/// same node (a page may predate a fold). Unknown addresses come back unchanged.
 pub fn signed_in_as(creds: &Credentials, server: &str) -> String {
     if creds.servers.contains_key(server) {
         return server.to_owned();
@@ -209,12 +194,8 @@ pub fn signed_in_as(creds: &Credentials, server: &str) -> String {
         .unwrap_or_else(|| server.to_owned())
 }
 
-/// The address to reach the node signed in at `server` by, right now.
-///
-/// The signed-in address is used whenever it answers. When it doesn't, each other address the
-/// node gave is asked which node it is, and the first that names the same key is used. With no
-/// key known, or none of them the same node, the signed-in address is returned and the caller
-/// gets the usual "cannot reach" error from it.
+/// The signed-in address whenever it answers, else the first other address whose node names the
+/// same key. Failing that the signed-in address, so the caller gets the usual "cannot reach".
 pub fn reachable(server: &str, entry: &Entry) -> ClientResult<ServerUrl> {
     let home = parse_server_url(server)?;
     let (Some(key), false) = (entry.node.as_deref(), entry.addresses.is_empty()) else {
@@ -252,7 +233,6 @@ pub fn reachable(server: &str, entry: &Entry) -> ClientResult<ServerUrl> {
     Ok(chosen)
 }
 
-/// A client for the node signed in at `server`, at whichever of its addresses answers.
 pub fn http_for(server: &str, entry: &Entry) -> ClientResult<Http> {
     let url = reachable(server, entry)?;
     check_transport(&url)?;
@@ -335,7 +315,6 @@ mod tests {
                 "https://other.example.com".to_owned()
             ]
         );
-        // The old address is kept as another way to the node.
         assert_eq!(
             c.servers["https://node.example.com"].addresses,
             vec!["https://mini.tail0.ts.net".to_owned()]
@@ -495,8 +474,8 @@ mod tests {
         assert_eq!(e.addresses, vec!["https://node.example.com".to_owned()]);
     }
 
-    /// The bug this module fixes: the signed-in address stopped answering (a tailnet name on a
-    /// computer that left the tailnet) while the node was still up at another address.
+    /// The signed-in address stopped answering (it left the tailnet) while the node was still up at
+    /// another address.
     #[test]
     fn a_node_that_stopped_answering_at_one_address_is_reached_at_another() {
         let rt = tokio::runtime::Runtime::new().unwrap();

@@ -16,8 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// The project, if this peer may push into it. Same disguise as reads: an ungranted project
-/// looks like one that doesn't exist.
+/// An ungranted project looks like one that doesn't exist.
 async fn push_granted(state: &AppState, peer: &Peer, uid: String) -> ApiResult<ProjectId> {
     let id = peer.id;
     state
@@ -60,8 +59,8 @@ impl AppState {
         self.received_sets().remove(&(peer, pid));
     }
 
-    /// The versions of a project and the objects they name. Reading every file list is slow, so
-    /// the objects are kept for the batches of a push, under a fingerprint of those lists.
+    /// Reading every file list is slow, so the objects are kept for a push's batches under a
+    /// fingerprint of those lists.
     async fn project_holdings(
         &self,
         pid: ProjectId,

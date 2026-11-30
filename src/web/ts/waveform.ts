@@ -1,11 +1,5 @@
-// Audio player with a clickable waveform drawn on a canvas.
-//
-// The waveform shows a *window* of the file. By default the window is the whole file; zooming
-// narrows it. The number of bars is however many fit across the canvas (one per BAR_PX), and each
-// bar is the loudest of the peaks that fall inside its slice of the window, so detail follows
-// the window rather than the length of the audio: a short hit fills the canvas with many thin
-// bars, and zooming into a long track reveals finer peaks until the data runs out.
-// This file is the player; wavepaint.ts draws it and waveinput.ts reads the pointer and keys.
+// One bar per BAR_PX, each the loudest peak in its slice of the visible window, so detail follows
+// the zoom, not the track's length. wavepaint.ts draws; waveinput.ts reads the pointer and keys.
 import { h, fmtDuration } from './dom.js';
 import { audio, autoNextButton, resume, stepButton } from './player.js';
 import { maxZoom as zoomLimit, clampWindow, zoomWindow } from './wavemath.js';
@@ -15,17 +9,12 @@ import type { WaveView } from './waveinput.js';
 
 export type WaveformView = HTMLDivElement & {
   setStatus(text: string): void;
-  /** Animates the placeholder while the waveform is being made or streamed in. */
   setLoading(on: boolean): void;
   setData(data: { peaks: number[]; duration: number }): void;
 };
 
-// Drives the app-wide audio element (see player.js); it keeps playing after this view is gone.
-//
-// It can be created before its data exists (`peaks` null): it then has its final size from the first
-// paint, shows `status` over a flat placeholder, and keeps its controls inert, so nothing on the page
-// moves when the waveform arrives. Call `setData` (after the track is loaded) to bring it to life,
-// or `setStatus` to say why there is nothing to show.
+// Drives the app-wide audio element (player.ts), which outlives this view. With `peaks` null it
+// takes its final size and keeps its controls inert until `setData` or `setStatus`.
 export function waveformPlayer({ key, peaks = null!, duration = 0, status = '', loading = false }: { key: string; peaks?: number[]; duration?: number; status?: string; loading?: boolean }) {
   let ready = !!peaks;
   peaks = peaks || [];
@@ -46,8 +35,7 @@ export function waveformPlayer({ key, peaks = null!, duration = 0, status = '', 
     play.setAttribute('aria-label', playing ? 'Pause' : 'Play');
   };
   for (const ev of ['play', 'pause', 'ended']) on(audio, ev, sync);
-  // `timeupdate` only fires a few times a second, which makes the playhead move in steps. While
-  // playing, redraw every frame so it glides; the loop stops by itself when playback does.
+  // `timeupdate` fires only a few times a second: redraw every frame while playing so the playhead glides.
   let raf = 0;
   const tick = () => {
     raf = 0;
@@ -57,20 +45,17 @@ export function waveformPlayer({ key, peaks = null!, duration = 0, status = '', 
   const kick = () => { if (!raf) raf = requestAnimationFrame(tick); };
   for (const ev of ['play', 'playing']) on(audio, ev, kick);
 
-  // ---- the visible window, as fractions of the whole file ----
+  // As fractions of the whole file.
   const view: WaveView = { start: 0, len: 1, dragging: false };
   const bars = () => barsAcross(canvas.clientWidth);
-  // Zoom stops where there is about one peak per bar: further in, there is nothing more to show.
   const maxZoom = () => zoomLimit(peaks.length, bars());
   const clampView = () => { const win = clampWindow(view.start, view.len, maxZoom()); view.start = win.start; view.len = win.len; };
-  // Zoom by `factor` keeping the point at `anchor` (a fraction of the file) under `ratio` (0..1 across the canvas).
   const zoomAt = (factor: number, anchor: number, ratio: number) => {
     const win = zoomWindow({ start: view.start, len: view.len }, factor, anchor, ratio, maxZoom());
     view.start = win.start; view.len = win.len;
     draw();
   };
   const playheadFrac = () => (totalDur() ? audio.currentTime / totalDur() : 0);
-  // Buttons and keys zoom around the playhead if it is on screen, else the middle of the view.
   const zoomCentered = (factor: number) => {
     const p = playheadFrac();
     const inView = p >= view.start && p <= view.start + view.len;
@@ -119,8 +104,7 @@ export function waveformPlayer({ key, peaks = null!, duration = 0, status = '', 
     const progress = playheadFrac();
     for (const b of [zoomIn, zoomOut, zoomFit]) b.disabled = maxZoom() < 2;
     clampView();
-    // While playing zoomed in, the waveform scrolls under the playhead. (A seek to somewhere off
-    // screen puts it back at that spot.)
+    // While playing zoomed in, the waveform scrolls under the playhead.
     if (view.len < 1 && !audio.paused && !view.dragging) {
       view.start = followPlayhead(view.start, view.len, progress, peaks.length, bars());
       clampView();
@@ -129,7 +113,6 @@ export function waveformPlayer({ key, peaks = null!, duration = 0, status = '', 
     time.textContent = `${fmtTime(audio.currentTime, dur)} / ${fmtTime(dur, dur)}`;
   }
 
-  // While the waveform is on its way, a soft swell travels along the placeholder (see wavepaint.ts).
   const loadTick = () => {
     loadRaf = 0;
     if (!loading_ || ready || !wrap.isConnected) return;
@@ -153,7 +136,7 @@ export function waveformPlayer({ key, peaks = null!, duration = 0, status = '', 
   on(audio, 'timeupdate', draw);
   on(audio, 'loadedmetadata', draw);
   on(window, 'resize', draw);
-  on(window, 'stemma-theme', draw); // repaint in the new ink and highlight (see prefs.js)
+  on(window, 'stemma-theme', draw);
   requestAnimationFrame(() => { attached = true; sync(); draw(); if (!audio.paused) kick(); startLoading(); });
   return wrap;
 }

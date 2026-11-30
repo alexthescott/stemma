@@ -1,6 +1,3 @@
-//! The Nodes page and Storage view: who may see and change them, and that the numbers and the
-//! limit behave.
-
 use super::access_tests::world as access_world;
 use super::tests::*;
 use axum::http::{Method, StatusCode};
@@ -33,7 +30,6 @@ async fn storage_reports_unique_and_shared_bytes_so_forks_do_not_double_count() 
     assert_eq!(album["unique_bytes"], 0);
     assert_eq!(album["shared_bytes"], album["total_bytes"]);
     assert!(album["total_bytes"].as_u64().unwrap() > 3_000_000);
-    // An unrelated project owns its bytes alone.
     assert_eq!(other["shared_bytes"], 0);
     assert_eq!(other["unique_bytes"], other["total_bytes"]);
     // Whole-store figures add up: stored bytes = what projects refer to (once) + nothing stray.
@@ -68,7 +64,6 @@ async fn members_see_only_their_projects_and_no_store_figures() {
         ["shared"],
         "the other project's size is not revealed"
     );
-    // Not even a refresh or the limit is theirs to touch.
     let r = post(
         &w.e.app,
         "/api/storage/limit",
@@ -184,7 +179,6 @@ async fn uploads_that_do_not_fit_under_the_limit_are_refused_before_anything_is_
         .unwrap()
         .contains("Not enough room"));
     assert_eq!(count(&before), n0, "nothing reached the store");
-    // Lifting the limit lets the same file through.
     post(
         &e.app,
         "/api/storage/limit",
@@ -304,7 +298,6 @@ async fn directions_are_set_per_project_and_per_peer() {
     )
     .await;
     assert_eq!(r.status, StatusCode::OK);
-    // Fetch-from-me for album, push-into-me for demo: two different directions.
     let r = post(
         &e.app,
         "/api/nodes/bob/grants",
@@ -326,7 +319,6 @@ async fn directions_are_set_per_project_and_per_peer() {
     let j = list().await;
     assert_eq!(names(&j["peers"][0]["may_read"]), ["album"]);
     assert_eq!(names(&j["peers"][0]["may_push"]), ["demo"]);
-    // Taking one away leaves the other.
     post(
         &e.app,
         "/api/nodes/bob/grants",
@@ -338,7 +330,6 @@ async fn directions_are_set_per_project_and_per_peer() {
     let j = list().await;
     assert_eq!(names(&j["peers"][0]["may_read"]), Vec::<String>::new());
     assert_eq!(names(&j["peers"][0]["may_push"]), ["demo"]);
-    // Unknown peer / project are clear errors, not silent no-ops.
     let r = post(
         &e.app,
         "/api/nodes/nobody/grants",
@@ -370,7 +361,6 @@ async fn invites_unpairing_and_job_argument_checks() {
     let r = post(&e.app, "/api/nodes/invite", &tok, &csrf, json!({})).await;
     assert_eq!(r.status, StatusCode::OK);
     assert!(r.json()["code"].as_str().unwrap().len() >= 8);
-    // Jobs refuse anything that could be read as a command-line option, and unknown actions.
     for body in [
         json!({"action": "fetch", "project": "--help"}),
         json!({"action": "push", "project": "album", "lines": ["--evil"]}),
@@ -393,7 +383,6 @@ async fn invites_unpairing_and_job_argument_checks() {
         get(&e.app, "/api/nodes/jobs/nope", &tok).await.status,
         StatusCode::NOT_FOUND
     );
-    // Unpairing removes the node.
     let r = send(
         &e.app,
         Method::DELETE,
@@ -473,7 +462,6 @@ async fn a_nodes_address_can_be_changed_cleared_and_must_be_valid() {
         .await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{bad}");
     }
-    // The bad ones changed nothing; an empty address clears it.
     let j = get(&e.app, "/api/nodes", &tok).await.json();
     assert_eq!(j["peers"][0]["url"], "http://100.64.0.9:8080");
     let r = post(
@@ -496,8 +484,8 @@ async fn a_nodes_address_can_be_changed_cleared_and_must_be_valid() {
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 }
 
-/// A zip is charged for what it unpacks to, not for its compressed size: a few hundred bytes of
-/// deflate can stand for far more than the limit allows.
+/// Charged for what it unpacks to: a few hundred bytes of deflate can stand for far more than the
+/// limit.
 #[tokio::test]
 async fn a_zip_that_expands_past_the_limit_is_refused_before_anything_is_stored() {
     use std::io::Write;
@@ -566,7 +554,6 @@ async fn a_zip_that_expands_past_the_limit_is_refused_before_anything_is_stored(
         String::from_utf8_lossy(&r.body)
     );
     assert_eq!(walk(&e.dd.objects_dir()), n0, "nothing reached the store");
-    // With the limit lifted the same zip is accepted.
     assert_eq!(limit(json!(null)).await.status, StatusCode::OK);
     assert_eq!(zip(bytes).await.status, StatusCode::OK);
 }
@@ -583,12 +570,10 @@ async fn the_projects_page_can_ask_which_projects_are_arriving() {
     use crate::peer::arriving::{ArrivalFile, Arriving, Current};
     let w = access_world().await;
     let admin = &w.admin;
-    // Nothing is arriving when nothing is running.
     let r = get(&w.e.app, "/api/arriving", &admin.0).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.json()["arriving"], json!([]));
 
-    // A running fetch with a progress file shows its new projects: one receiving, one waiting.
     let id = super::nodes::register_test_job(&w.e.state, "bob", "fetch");
     let dir = w.e.dd.root().join("tmp");
     std::fs::create_dir_all(&dir).unwrap();
@@ -615,7 +600,6 @@ async fn the_projects_page_can_ask_which_projects_are_arriving() {
         (json!("Album"), json!("waiting"))
     );
 
-    // Only the admin's fetch, only while it runs, and a check is not an arrival.
     assert_eq!(
         get(&w.e.app, "/api/arriving", &w.olga.0).await.status,
         StatusCode::FORBIDDEN
@@ -663,7 +647,6 @@ async fn only_a_project_admin_can_dismiss_a_removal_and_only_for_its_own_project
         let (app, uri, who) = (w.e.app.clone(), url(p, id), who.clone());
         async move { post(&app, &uri, &who.0, &who.1, json!({})).await.status }
     };
-    // An editor and a viewer cannot; neither can a project's owner reach another project's.
     assert_eq!(
         dismiss(&w.eddie, "shared", shared).await,
         StatusCode::FORBIDDEN
@@ -676,7 +659,6 @@ async fn only_a_project_admin_can_dismiss_a_removal_and_only_for_its_own_project
         dismiss(&w.olga, "shared", secret).await,
         StatusCode::NOT_FOUND
     );
-    // The owner can; it stays on record and no longer shows.
     assert_eq!(dismiss(&w.olga, "shared", shared).await, StatusCode::OK);
     let (open, all) =
         w.e.state

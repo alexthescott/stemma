@@ -1,6 +1,3 @@
-//! Reaching a node from elsewhere: which addresses it answers at, HTTPS for public ones, whose
-//! address a proxy may report, and the passkey that changes to this computer need.
-
 use super::tests::{env, get, login, post, send, Env, Req};
 use super::webauthn_tests::{origin, register};
 use axum::http::{Method, StatusCode};
@@ -15,7 +12,6 @@ fn limit_body() -> Value {
     json!({ "limit_bytes": 123_000_000_000u64 })
 }
 
-/// The same store with `public_urls` (and anything else) set in its config.toml.
 fn public_env(edit: impl FnOnce(&mut crate::repo::StoreConfig)) -> Env {
     let e = env();
     let mut cfg = e.dd.config.clone();
@@ -52,7 +48,6 @@ async fn change_limit(
     (r.status, body)
 }
 
-/// Runs the passkey check from `at` and returns the finish reply.
 async fn confirm_from(
     e: &Env,
     cookie: &str,
@@ -84,8 +79,6 @@ async fn confirm_from(
     .await
 }
 
-// ---- changes to this computer need a localhost passkey ----
-
 #[tokio::test]
 async fn changing_this_computer_needs_a_passkey_but_reading_does_not() {
     let e = env();
@@ -101,7 +94,6 @@ async fn changing_this_computer_needs_a_passkey_but_reading_does_not() {
         get(&e.app, "/api/users", &cookie).await.status,
         StatusCode::OK
     );
-    // Every kind of change is covered, not only the storage limit.
     for (method, uri, body) in [
         (
             Method::POST,
@@ -156,7 +148,6 @@ async fn a_localhost_passkey_unlocks_changes_for_that_session_only() {
         StatusCode::OK
     );
 
-    // Another session of the same admin has not confirmed.
     assert_eq!(
         change_limit(&e, &other, &other_csrf, vec![]).await.0,
         StatusCode::FORBIDDEN
@@ -211,7 +202,6 @@ async fn confirmed_or_not_a_browser_elsewhere_cannot_change_this_computer() {
             "{extra:?}: no passkey can help here"
         );
     }
-    // Nor can it start a passkey check.
     let r = send(
         &e.app,
         Method::POST,
@@ -265,8 +255,6 @@ async fn members_cannot_confirm() {
     .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
 }
-
-// ---- which addresses a public node answers at ----
 
 #[tokio::test]
 async fn a_public_node_refuses_names_it_was_not_given() {
@@ -370,9 +358,8 @@ async fn a_bad_public_url_stops_the_server_from_starting() {
     assert!(err.to_string().contains("https://"), "{err}");
 }
 
-/// The static page on the bare domain (`sndbyte.link`) is the same *site* as the node
-/// (`node.sndbyte.link`), so SameSite cookies alone don't keep it out. The session cookie stays
-/// with the node's own name, and a change from the sibling page has no CSRF token to send.
+/// The bare domain's page is the same site as the node, so SameSite doesn't keep it out: the cookie
+/// stays host-only and the page has no CSRF token.
 #[tokio::test]
 async fn a_sibling_page_on_the_bare_domain_gets_neither_the_cookie_nor_a_change() {
     let e = public_env(|_| {});
@@ -431,11 +418,6 @@ async fn a_sibling_page_on_the_bare_domain_gets_neither_the_cookie_nor_a_change(
     );
 }
 
-// ---- slow clients ----
-
-/// A client that sends its headers a little at a time is cut off at the deadline instead of
-/// holding a connection (and a slot) forever; an ordinary request on the same server works and
-/// sees its own address.
 #[tokio::test]
 async fn a_client_trickling_its_headers_is_cut_off() {
     use std::io::{Read, Write};
@@ -493,8 +475,6 @@ async fn a_client_trickling_its_headers_is_cut_off() {
     server.await.unwrap();
 }
 
-// ---- whose address a proxy may report ----
-
 async fn bad_login(e: &Env, n: usize, from: std::net::SocketAddr, visitor: &str) -> StatusCode {
     send(
         &e.app,
@@ -520,7 +500,6 @@ async fn the_configured_client_ip_header_gives_each_visitor_their_own_limit() {
         n += 1;
         assert!(n < 50, "the limiter never tripped");
     }
-    // A different visitor through the same tunnel is not locked out with them.
     assert_eq!(
         bad_login(&e, n + 1, tunnel, "198.51.100.2").await,
         StatusCode::UNAUTHORIZED
@@ -589,9 +568,6 @@ async fn an_invite_points_at_the_address_that_reaches_the_most_people() {
     }
 }
 
-// ---- choosing who can reach this node, from the page ----
-
-/// A store whose server remembers its reach in a user config of its own.
 fn reach_env() -> (Env, tempfile::TempDir) {
     let cfg = tempfile::tempdir().unwrap();
     let e = env().with_options(super::ServeOptions {
@@ -613,7 +589,6 @@ async fn a_public_address_chosen_on_the_page_applies_without_a_restart() {
     assert_eq!(r.json()["mode"], "local");
     // A node is a host even when its config was never written (started with --data-dir).
     assert_eq!(r.json()["role"], "host");
-    // Any host name is answered while no public address is set.
     async fn elsewhere(e: &Env) -> super::tests::Reply {
         send(
             &e.app,
@@ -644,15 +619,12 @@ async fn a_public_address_chosen_on_the_page_applies_without_a_restart() {
         .as_array()
         .unwrap()
         .contains(&json!("https://node.example.com")));
-    // Now only its own names are answered, at once.
     assert_eq!(elsewhere(&e).await.status, StatusCode::MISDIRECTED_REQUEST);
-    // Remembered for the next install and start, beside the store.
     let saved = std::fs::read_to_string(cfg.path().join("config.toml")).unwrap();
     assert!(saved.contains("mode = \"public\""), "{saved}");
     let store = std::fs::read_to_string(e.dd.root().join("config.toml")).unwrap();
     assert!(store.contains("cf-connecting-ip"), "{store}");
 
-    // Back to this computer only: the address it added goes.
     let r = post(
         &e.app,
         "/api/reach",
@@ -733,8 +705,6 @@ async fn admin_mode_is_visible_and_can_be_left() {
     );
 }
 
-// ---- a node admin acts at the node, except for changes that only reduce harm ----
-
 const PEER_KEY: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
 
 fn elsewhere() -> Vec<(&'static str, String)> {
@@ -791,7 +761,6 @@ async fn from_another_device_an_admin_may_turn_things_off_but_never_on() {
     let (cookie, csrf) = login(&e.app).await;
     let far = elsewhere();
 
-    // On is refused, whoever asks and from wherever.
     for (uri, body) in [
         ("/api/nodes/bob/signin", json!({"allowed": true})),
         ("/api/nodes/bob/cloning", json!({"allowed": true})),
@@ -817,7 +786,6 @@ async fn from_another_device_an_admin_may_turn_things_off_but_never_on() {
     let p = peer_state(&e);
     assert!(p.signin_allowed && p.cloning == Some(true) && p.kind == crate::repo::PeerKind::Same);
 
-    // Off is allowed.
     let r = change(
         &e,
         &cookie,
@@ -845,7 +813,6 @@ async fn from_another_device_an_admin_may_turn_things_off_but_never_on() {
     assert_eq!(p.cloning, Some(false));
     assert!(!p.cloning_allowed());
 
-    // Unpairing too, but not any other change.
     let r = change(
         &e,
         &cookie,
@@ -955,7 +922,6 @@ async fn a_copy_from_another_node_can_be_removed_only_at_the_node_and_only_a_cop
     let (theirs, mine) = (uid_of("theirs"), uid_of("mine"));
     let (cookie, csrf) = e.admin().await;
 
-    // The listing names copies only.
     let r = get(&e.app, "/api/storage/copies", &cookie).await;
     let names: Vec<_> = r.json()["copies"]
         .as_array()
@@ -965,7 +931,6 @@ async fn a_copy_from_another_node_can_be_removed_only_at_the_node_and_only_a_cop
         .collect();
     assert_eq!(names, [json!("theirs")]);
 
-    // From another device, even a confirmed session is refused.
     let uri = format!("/api/storage/copies/{theirs}/remove");
     let r = change(
         &e,
@@ -978,7 +943,6 @@ async fn a_copy_from_another_node_can_be_removed_only_at_the_node_and_only_a_cop
     )
     .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
-    // Without a passkey at the node it asks for one.
     let (plain, plain_csrf) = login(&e.app).await;
     let r = change(
         &e,
@@ -993,7 +957,6 @@ async fn a_copy_from_another_node_can_be_removed_only_at_the_node_and_only_a_cop
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     assert_eq!(r.json()["needs"], "passkey");
 
-    // At the node, the name must be typed, and a project made here is not a copy.
     let r = change(
         &e,
         &cookie,

@@ -1,10 +1,6 @@
-//! Pulling a project's history from a paired node.
-//!
-//! The rule that matters: **a pull only adds.** Every object is checked against its hash before
-//! it is stored, objects go in before any database row refers to them, and the only lines a pull
-//! ever creates or moves are mirrors named `<line>@<peer>`. Local lines, files and snapshots are
-//! never changed. A pull cut short leaves extra objects at worst, and running it again skips
-//! whatever is already stored.
+//! Pulling a project's history from a paired node. **A pull only adds** (docs/sync.md, "A pull"):
+//! objects are hash-checked and stored before any row refers to them, and the only lines it
+//! creates or moves are `<line>@<peer>` mirrors.
 
 use super::PeerRef;
 use crate::failure::Failure;
@@ -21,9 +17,8 @@ pub(crate) const MAX_SNAPSHOT_BYTES: u64 = 1024 * 1024;
 pub(crate) const MAX_MANIFEST_BYTES: u64 = 256 * 1024 * 1024;
 pub(crate) const MAX_CHUNK_BYTES: u64 = 2 * MAX_CHUNK as u64;
 
-/// What a pull needs from the other node (HTTP in real use, a fake in tests).
 pub trait Source: Sync {
-    /// The projects we may read: `(name, uid)`.
+    /// `(name, uid)` of the projects we may read.
     fn projects(&self) -> Result<Vec<(String, String)>, String>;
     /// The other node's own lines of a project.
     fn refs(&self, uid: &str) -> Result<Vec<(String, Option<Hash>)>, String>;
@@ -43,17 +38,15 @@ pub trait Source: Sync {
     }
 }
 
-/// One person's access to a project on the other node.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteMember {
-    /// The person's home node (public key) and their account id there.
+    /// Home node public key; `user` is the account id there.
     pub home: String,
     pub user: i64,
     pub name: String,
     pub access: Access,
 }
 
-/// A project on the other node, as it names it there.
 #[derive(Clone, Copy, Debug)]
 pub struct RemoteProject<'a> {
     pub name: &'a str,
@@ -67,28 +60,23 @@ pub struct ProjectPull {
     pub snapshots: usize,
     pub chunks: usize,
     pub bytes: u64,
-    /// New versions nobody signed (made before signing existed, or by software that doesn't).
     pub unsigned: usize,
     /// New versions signed only by keys this node has not paired with.
     pub unknown_signer: usize,
     /// Mirror lines now present, with the version each points at.
     pub lines: Vec<(String, Hash)>,
-    /// Labels and notes taken from the peer.
     pub meta: MetaMerge,
     /// Why labels and notes were not synced this time (history still was).
     pub meta_skipped: Option<String>,
     /// What the other node removed since the last pull. Everything stays here; this only says so.
     pub removals: Vec<Removed>,
-    /// Access that came from the other node this time.
     pub access: AccessChange,
     /// Why access was not brought along (history still was).
     pub access_skipped: Option<String>,
 }
 
-/// What a pull changed about who may use the project here.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct AccessChange {
-    /// People given (or moved to) the level the other node lists.
     pub set: usize,
     /// People whose access the other node no longer lists, so it ended here.
     pub removed: usize,
@@ -110,7 +98,6 @@ pub struct Removed {
 }
 
 impl Removed {
-    /// The same thing from what was recorded earlier (for `peer status` and the project page).
     pub fn from_record(repo: &Repo, r: &crate::repo::Removal) -> Result<Self, Failure> {
         let head = |s: &Option<String>| s.as_deref().and_then(|s| s.parse::<Hash>().ok());
         let (old_head, new_head) = (head(&r.old_head), head(&r.new_head));
@@ -129,7 +116,6 @@ impl Removed {
         })
     }
 
-    /// One line for a person: "deleted on MacMini: line demo (kept here at 3f2a...)".
     pub fn describe(&self, peer: &str) -> String {
         let short = |h: &Option<Hash>| h.map_or(String::new(), |h| h.to_hex()[..12].to_owned());
         let line = self.line.as_deref().unwrap_or("?");
@@ -147,7 +133,6 @@ impl Removed {
     }
 }
 
-/// Runs `f` over `items` on a few threads; results come back in order.
 fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     crate::parallel::map(items, FETCH_THREADS, f)
 }
@@ -183,8 +168,7 @@ fn fetch_verified(
     Err(last.into())
 }
 
-/// Pulls `project`'s history from `peer` into a mirror here (see the module notes). With `room`,
-/// refuses before downloading when the new data would need more than that many bytes.
+/// With `room`, refuses before downloading when the new data would need more bytes than that.
 #[cfg(test)]
 pub fn pull_project(
     repo: &mut Repo,
@@ -196,9 +180,8 @@ pub fn pull_project(
     pull_project_reporting(repo, src, peer, project, room, &|_, _| {})
 }
 
-/// Like [`pull_project`], and says how far the download is: `on_progress(bytes done, bytes
-/// expected)`, once before the first chunk and after each one. The expected figure comes from
-/// file sizes, so it can be a little off; it only drives a progress bar.
+/// `on_progress(done, expected)` runs before the first chunk and after each; `expected` is
+/// estimated from file sizes.
 pub fn pull_project_reporting(
     repo: &mut Repo,
     src: &dyn Source,
@@ -218,16 +201,13 @@ pub fn pull_project_reporting(
     let wanted = src.since(uid, &have)?;
     // Labels and notes are a convenience: failing to read them never stops a pull of history.
     let meta = src.file_meta(uid);
-    // Who may use the project over there. For a first clone it decides who owns the copy, so a
-    // failure stops the pull before anything is created; later it only means access is not
-    // brought in step this time.
+    // On a first clone the member list decides who owns the copy, so failing to read it stops
+    // the pull; later it only skips bringing access in step.
     let members = src.members(uid);
     if let (None, Err(why)) = (existing, &members) {
         return Err(format!("could not read who may use the project: {why}").into());
     }
 
-    // Objects first, each checked against its hash: snapshots (parents included), their
-    // signatures, manifests, then every chunk we don't hold.
     let here = history_here(repo, existing)?;
     let snaps = fetch_snapshots(repo, src, uid, wanted, &here, Fetch::Store)?;
     let ids: Vec<Hash> = snaps.iter().map(|(h, _)| *h).collect();
@@ -281,11 +261,8 @@ pub fn pull_project_reporting(
         access: first_access,
         ..Default::default()
     };
-    // Labels and notes are the one thing a pull merges into local state rather than mirroring:
-    // the later label wins and notes are only ever added or deleted (docs/ideas.md), so there is
-    // nothing to lose and nothing for a person to decide.
-    // Between one person's own nodes access is kept in step on every pull; from anyone else it
-    // was only taken when the project was first cloned.
+    // Access is kept in step on every pull only between one person's own nodes; from anyone
+    // else it was taken once, at the first clone (docs/sync-model.md).
     if existing.is_some() && peer.kind == PeerKind::Same {
         match &members {
             Ok(Some(list)) => report.access = apply_members(repo, pid, peer, list, true)?,
@@ -293,6 +270,7 @@ pub fn pull_project_reporting(
             Err(why) => report.access_skipped = Some(why.clone()),
         }
     }
+    // The one merge into local state; nothing can be lost (docs/sync.md, "Labels and notes").
     match meta {
         Ok(Some(set)) => report.meta = repo.file_meta_merge(pid, &set)?,
         Ok(None) => {}
@@ -301,8 +279,7 @@ pub fn pull_project_reporting(
     Ok(report)
 }
 
-/// Whether fetched objects are written to the store (a pull) or only read (a preview, which
-/// must leave no trace).
+/// `ReadOnly` is for a preview, which must leave no trace.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fetch {
     Store,
@@ -353,7 +330,7 @@ fn check_room(
     Ok(())
 }
 
-/// Fetches and stores each `(chunk, via snapshot)`, verified; returns the bytes downloaded.
+/// `todo` is `(chunk, snapshot that makes it readable)`; returns the bytes downloaded.
 fn fetch_chunks(
     blobs: &dyn BlobStore,
     src: &dyn Source,
@@ -386,9 +363,8 @@ fn create_mirrored_project(
     };
     let pid = repo.create_project_with_uid(&name, project.uid)?;
     let change = match members {
-        // The other node says who runs the project: they own the copy (those with an account here
-        // now, the rest when they first sign in through their home node). The node's admins,
-        // one of whom pulled it, can see it, and can always remove it.
+        // The source's people own the copy (now, or at first sign-in); this node's admins get at
+        // least viewer, so they can always see and remove it.
         Some(list) => {
             let change = apply_members(repo, pid, peer, list, false)?;
             for admin in repo
@@ -409,7 +385,7 @@ fn create_mirrored_project(
             }
             change
         }
-        // A node too old to say: as before, every admin here owns it, or it would be invisible.
+        // A node too old to list members: every admin here owns it, or it would be invisible.
         None => {
             repo.grant_admins_owner(pid)?;
             AccessChange::default()
@@ -418,10 +394,9 @@ fn create_mirrored_project(
     Ok((pid, name, change))
 }
 
-/// Brings the access the other node lists into this project: each person found here (by their home
-/// node and account id there, never by name) gets that level, marked as coming from `peer`; the
-/// others wait as claims for their first sign-in. With `prune`, what an earlier pull brought and
-/// the other node no longer lists is taken away again. Access made here is never touched.
+/// People are matched by home node and account id, never by name; the rest wait as claims. With
+/// `prune`, access an earlier pull brought is removed when no longer listed. Local grants are
+/// never touched.
 fn apply_members(
     repo: &mut Repo,
     pid: crate::repo::ProjectId,
@@ -474,10 +449,8 @@ fn count_unverified(repo: &Repo, ids: &[Hash]) -> Result<(usize, usize), Failure
     Ok((unsigned, unknown_signer))
 }
 
-/// Compares the mirrors made from `peer` with what it lists now and records what it removed: a
-/// line it no longer has, or a line whose new head does not descend from the old one (history
-/// rewritten). Nothing is changed here: the mirror stays, old versions stay. Only events not seen
-/// before are returned, so a second pull is quiet.
+/// Records lines the peer deleted or rewrote; the mirrors and old versions stay. Returns only
+/// events not seen before, so a second pull is quiet.
 fn note_removals(
     repo: &mut Repo,
     pid: crate::repo::ProjectId,
@@ -560,10 +533,8 @@ pub fn note_unshared(
     Ok(names)
 }
 
-/// Every version already in this project's history. Snapshot ids resolve across projects, so a
-/// version that is here only in another project counts as missing: the peer must send it.
-/// Otherwise a peer could name a version of a project it can't see and have it read through
-/// the mirrored one (by pointing a line at it, or naming it as a parent).
+/// This project's history only: a version held only by another project must be sent again.
+/// why: docs/decisions/2026-11-30-peer-project-scoped-references.md
 fn history_here(
     repo: &Repo,
     existing: Option<crate::repo::ProjectId>,
@@ -621,8 +592,7 @@ fn record_mirror_lines(
     Ok(lines)
 }
 
-/// Fetches the snapshots in `wanted` and every ancestor we don't hold, each checked against its
-/// hash, written to the store or only read as `fetch` says.
+/// Also fetches every ancestor not in `here`.
 fn fetch_snapshots(
     repo: &Repo,
     src: &dyn Source,
@@ -662,9 +632,8 @@ fn fetch_snapshots(
     Ok(fetched.into_iter().collect())
 }
 
-/// Reads each snapshot's manifest (checking it) and returns the chunks we lack, each with one
-/// snapshot that makes it readable, plus a size estimate per chunk (its file's size divided by
-/// the file's chunk count: exact for single-chunk files). Manifests are stored when `fetch` says so.
+/// Returns the chunks we lack, each with a snapshot that makes it readable, and a size estimate
+/// per chunk (file size / chunk count: exact only for single-chunk files).
 #[allow(clippy::type_complexity)]
 fn missing_chunks(
     blobs: &dyn BlobStore,
@@ -705,13 +674,11 @@ fn missing_chunks(
 #[derive(Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct PullPreview {
     pub project: String,
-    /// The first pull of this project: it would be created here.
     pub new_project: bool,
     pub snapshots: usize,
     pub chunks: usize,
     /// About how many bytes would be downloaded (see [`missing_chunks`]).
     pub est_bytes: u64,
-    /// The peer's lines and whether each would be new here, moved, or unchanged.
     pub lines: Vec<PreviewLine>,
 }
 
@@ -723,8 +690,7 @@ pub struct PreviewLine {
     pub change: &'static str,
 }
 
-/// Asks the peer what it has and reports what a pull would fetch. Reads only; nothing is
-/// stored, so declining after the preview leaves the node exactly as it was.
+/// Reads only: declining after the preview leaves the node exactly as it was.
 pub fn preview_pull(
     repo: &Repo,
     src: &dyn Source,
@@ -781,7 +747,6 @@ pub fn preview_pull(
     })
 }
 
-/// Talks to a paired node over HTTP with signed requests.
 pub struct HttpSource<'a> {
     pub http: &'a crate::net::http::Http,
     pub signer: crate::identity::SignFor<'a>,
@@ -919,8 +884,7 @@ impl Source for HttpSource<'_> {
             now(),
         )?;
         if r.status == 404 {
-            // A node that does not have the route yet (or does not share the project: then the
-            // pull fails on its own refs).
+            // An older node without the route (an unshared project fails on `refs` instead).
             return Ok(None);
         }
         let body = ok_json(r)?;
@@ -957,10 +921,8 @@ impl Source for HttpSource<'_> {
 /// must hash correctly but costs us a request and some memory.
 const MAX_PULL_SNAPSHOTS: usize = 200_000;
 
-/// A manifest from a peer is untrusted input: its paths end up in checkouts and zip downloads.
-/// Ingest and upload enforce the cross-platform path rules (docs/spec.md §8); a peer that skips them
-/// could otherwise plant `../x`, absolute or drive-qualified names, or paths that collide on
-/// macOS and Windows. Reject the whole pull rather than store such a manifest.
+/// Untrusted: its paths reach checkouts and zips, so the whole pull fails unless they pass the
+/// cross-platform path rules (docs/spec.md §8) that ingest and upload enforce.
 pub(crate) fn check_peer_manifest(m: &Manifest) -> Result<(), Failure> {
     let mut paths: Vec<String> = Vec::with_capacity(m.entries().len() + m.dirs().len());
     for e in m.entries() {
@@ -1038,23 +1000,19 @@ mod tests {
         assert!(check_peer_manifest(&manifest_of(&["Kick.wav", "kick.wav"])).is_err());
     }
 
-    /// Serves another in-process repo, with switches to break things.
     struct Fake {
         repo: Mutex<Repo>,
         uid: String,
-        /// Flip a bit in every chunk served.
         corrupt_chunks: AtomicBool,
-        /// Fail this many chunk requests (after retries) before behaving.
+        /// Chunk requests served before every later one fails.
         fail_chunks_after: AtomicUsize,
         chunk_requests: AtomicUsize,
         fail_all_chunks: AtomicBool,
         forge_signatures: AtomicBool,
         drop_signatures: AtomicBool,
         fail_meta: AtomicBool,
-        /// Answers who may use the project as a pairing of this kind would be told; `None` is a
-        /// node too old to have the route.
+        /// Members as told to a pairing of this kind; `None` is a node without the route.
         members_kind: Mutex<Option<PeerKind>>,
-        /// One more line to report, pointing wherever the test says.
         extra_ref: Mutex<Option<(String, Hash)>>,
     }
 
@@ -1242,12 +1200,10 @@ mod tests {
         let lines: Vec<_> = bob.lines(pid).unwrap();
         let names: Vec<_> = lines.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["alt@alice", "main", "main@alice"]);
-        // The local main is untouched and empty; the mirror holds Alice's work.
         assert_eq!(bob.line_head(pid, "main").unwrap(), None);
         assert_eq!(bob.line_head(pid, "main@alice").unwrap(), Some(head));
         assert!(bob.is_remote_line(pid, "main@alice").unwrap());
         assert!(!bob.is_remote_line(pid, "main").unwrap());
-        // Every file is readable here: all chunks arrived and hash correctly.
         let m = bob.manifest_of(&head).unwrap();
         for e in m.entries() {
             for c in &e.chunks {
@@ -1275,7 +1231,6 @@ mod tests {
             .map(|l| (l.line.as_str(), l.change))
             .collect();
         assert_eq!(lines, [("alt", "new"), ("main", "new")]);
-        // Nothing stored, nothing recorded: declining after the preview changes nothing.
         assert_eq!(object_count(&bob), before);
         assert!(bob_has_nothing_of(&bob, &src.uid));
         assert_eq!(
@@ -1284,7 +1239,6 @@ mod tests {
             "a preview downloads no chunks"
         );
 
-        // And it matches the pull that follows.
         let r = pull(&mut bob, &src).unwrap();
         assert_eq!(p.snapshots, r.snapshots);
         assert_eq!(p.chunks, r.chunks);
@@ -1296,7 +1250,6 @@ mod tests {
             r.bytes
         );
 
-        // After the pull nothing is new; once the peer adds a version only that shows up.
         let again = preview_pull(&bob, &src, KEY, album(&src)).unwrap();
         assert_eq!(
             (again.new_project, again.snapshots, again.chunks),
@@ -1343,7 +1296,6 @@ mod tests {
         assert!(err.contains("not enough room"), "{err}");
         assert_eq!(src.chunk_requests.load(Ordering::SeqCst), 0);
         assert!(bob_has_nothing_of(&bob, &src.uid), "nothing was recorded");
-        // With enough room the same pull works, including exactly-enough.
         let r = pull_project(&mut bob, &src, ALICE, album(&src), Some(10_000_000)).unwrap();
         assert_eq!(r.snapshots, 2);
     }
@@ -1372,7 +1324,6 @@ mod tests {
         assert!(err.to_string().contains("did not send"), "{err}");
         assert!(bob_has_nothing_of(&bob, &src.uid));
 
-        // Nor on a later pull, once the project is here.
         *src.extra_ref.lock().unwrap() = None;
         pull(&mut bob, &src).unwrap();
         *src.extra_ref.lock().unwrap() = Some(("stolen".into(), foreign));
@@ -1441,7 +1392,6 @@ mod tests {
                 },
             )
             .unwrap();
-        // Alice moves on; Bob pulls again.
         {
             let mut r = src.repo.lock().unwrap();
             let p = src.pid(&r);
@@ -1464,7 +1414,6 @@ mod tests {
             "local line untouched"
         );
         assert_ne!(bob.line_head(pid, "main@alice").unwrap(), Some(my_head));
-        // Diverged work is simply two heads.
         assert_eq!(bob.log(pid, "main").unwrap().len(), 1);
     }
 
@@ -1511,12 +1460,10 @@ mod tests {
             "no project, no lines, no snapshots"
         );
         assert_empty!(bob.all_snapshot_ids().unwrap());
-        // None of the damaged chunks were stored under any name.
         let stored = bob.blobs().list().unwrap();
         for id in stored {
             assert_eq!(Hash::of(&bob.blobs().get(&id).unwrap()), id);
         }
-        // Once the peer is fine again, the same pull works.
         src.corrupt_chunks.store(false, Ordering::SeqCst);
         pull(&mut bob, &src).unwrap();
     }
@@ -1556,7 +1503,6 @@ mod tests {
         let own = bob.create_project("album").unwrap();
         let r = pull(&mut bob, &src).unwrap();
         assert_eq!(r.name, "album@alice");
-        // Bob's own project is exactly as it was.
         assert_eq!(bob.project_id("album").unwrap(), own);
         assert!(bob.line_head(own, "main").unwrap().is_none());
         assert_eq!(
@@ -1571,7 +1517,6 @@ mod tests {
         let (_b, mut bob) = node("bob");
         pull(&mut bob, &src).unwrap();
         let pid = bob.project_by_uid(&src.uid).unwrap().unwrap().0;
-        // Bob has a device-style local line that happens to look like a mirror name.
         bob.fork_line(pid, "main@alice", "alt-copy").unwrap();
         let m = manifest(&bob, &[("z.txt", b"z".to_vec())]);
         bob.commit(
@@ -1623,7 +1568,6 @@ mod tests {
         assert_eq!(st[1].remote_line, "main");
         assert_eq!(st[1].peer_name.as_deref(), None, "unpaired in this fixture");
 
-        // Move forward: in sync.
         bob.apply_merge(
             pid,
             "main",
@@ -1636,7 +1580,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(states(&bob, pid)[1].1, InSync);
-        // Bob works on: ahead.
         let m = manifest(&bob, &[("mine.txt", b"x".to_vec())]);
         bob.commit(
             pid,
@@ -1649,7 +1592,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!(states(&bob, pid)[1].1, Ahead);
-        // Alice works on too: diverged, and nothing was moved by pulling.
         {
             let mut r = src.repo.lock().unwrap();
             let p = src.pid(&r);
@@ -1672,7 +1614,6 @@ mod tests {
             3,
             "Bob's line is exactly as he left it"
         );
-        // Adopt `alt` as a line of his own with the existing fork.
         bob.fork_line(pid, "alt@alice", "alt").unwrap();
         assert_eq!(states(&bob, pid)[0].1, InSync);
     }
@@ -1695,7 +1636,6 @@ mod tests {
             },
         )
         .unwrap();
-        // Both sides add byte-identical cover art on their own.
         let cover = noise(900_000, 77);
         {
             let mut r = src.repo.lock().unwrap();
@@ -1779,7 +1719,6 @@ mod tests {
             bob.signature_status(&[head]).unwrap()[&head],
             SigStatus::UnknownKey(alice_key.clone())
         );
-        // Once Bob pairs with her, the same stored signatures read as hers.
         bob.add_peer("alice", &alice_key, None).unwrap();
         assert_eq!(
             bob.signature_status(&[head]).unwrap()[&head],
@@ -1878,10 +1817,8 @@ mod tests {
         assert_eq!(r.removals[0].line.as_deref(), Some("alt"));
         assert_eq!(r.removals[0].old_head, alt);
         assert!(r.removals[0].describe("alice").contains("deleted on alice"));
-        // The mirror is exactly where it was, and the others are untouched.
         assert_eq!(bob.line_head(pid, "alt@alice").unwrap(), alt);
         assert_eq!(bob.line_head(pid, "main@alice").unwrap(), Some(head));
-        // A second pull says nothing new, but the record stays for the project page.
         assert_empty!(pull(&mut bob, &src).unwrap().removals);
         let kept = bob.removals(pid, false).unwrap();
         assert_eq!(kept.len(), 1);
@@ -1918,15 +1855,12 @@ mod tests {
             .iter()
             .any(|x| x.old_head == Some(old_head) && x.lost >= 1));
         assert!(rewrote[0].describe("alice").contains("rewrote"));
-        // Every version Bob had is still here and readable, and the mirror has moved on.
         let after = bob.all_snapshot_ids().unwrap();
         assert!(before.iter().all(|h| after.contains(h)));
         assert!(bob.manifest_of(&old_head).is_ok());
         assert_ne!(bob.line_head(pid, "main@alice").unwrap(), Some(old_head));
-        // Nothing the old versions need is garbage.
         let plan = crate::repo::gc_plan(&bob, std::time::Duration::from_secs(0)).unwrap();
         assert!(plan.garbage.is_empty(), "{} objects", plan.garbage.len());
-        // Reported once.
         assert_empty!(pull(&mut bob, &src).unwrap().removals);
     }
 
@@ -1946,8 +1880,6 @@ mod tests {
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].kind, RemovalKind::Unshared);
     }
-
-    // ---- access travels with a clone ----
 
     fn set_kind(src: &Fake, kind: Option<PeerKind>) {
         *src.members_kind.lock().unwrap() = kind;
@@ -2038,8 +1970,7 @@ mod tests {
     #[test]
     fn a_clone_takes_its_project_admins_from_the_source() {
         let mut t = three();
-        // B is the same person's node: everyone's access comes, with the person matched by their
-        // home node and account id, so the vouched alex owns the copy.
+        // Same person's node: all access comes, matched by home node and account id.
         set_kind(&t.src, Some(PeerKind::Same));
         let r = pull_as(&mut t.b, &t.src, PeerKind::Same);
         assert_eq!((r.access.set, r.access.waiting), (1, 1), "{:?}", r.access);
@@ -2064,7 +1995,6 @@ mod tests {
         let pid_c = t.c.project_id("album").unwrap();
         assert_empty!(t.c.claims_via(pid_c, KEY).unwrap());
 
-        // The same person is the same account on both copies, by identity.
         let id = |r: &Repo, n: &str| {
             r.identity_of(r.user_by_name(n).unwrap().unwrap().id)
                 .unwrap()
@@ -2092,7 +2022,6 @@ mod tests {
         set_kind(&t.src, Some(PeerKind::Same));
         pull_as(&mut t.b, &t.src, PeerKind::Same);
         let pid = t.b.project_id("album").unwrap();
-        // Someone B's admin shared the copy with, and eve, who signs in on B.
         let friend =
             t.b.create_user_with_role("friend", "$argon2id$x", crate::repo::Role::Member)
                 .unwrap();
@@ -2110,7 +2039,6 @@ mod tests {
         };
         assert_eq!(level(&t.b, eve_b), Access::Editor);
 
-        // A lowers eve to viewer: B follows. Then A removes her: she loses it on B too.
         {
             let mut a = t.src.repo.lock().unwrap();
             let apid = t.src.pid(&a);
@@ -2126,7 +2054,6 @@ mod tests {
         let r = pull_as(&mut t.b, &t.src, PeerKind::Same);
         assert_eq!(r.access.removed, 1);
         assert_eq!(level(&t.b, eve_b), Access::None);
-        // What B's admin granted, and B's own admin's view, stay.
         assert_eq!(level(&t.b, friend), Access::Viewer);
         assert_eq!(access_of(&t.b, "album", "bee-admin"), Access::Viewer);
         assert_eq!(access_of(&t.b, "album", &t.alex_on[0]), Access::Owner);

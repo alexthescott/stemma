@@ -1,6 +1,4 @@
-// Folders on this computer that follow a project, shown where the project is: its own page shows
-// the node's version next to the local one, and the project list shows what follows what.
-// All of it is read-only decoration; changing anything happens in the folders screens.
+// Read-only decoration; changing anything happens in the folders screens.
 import { h, shortId } from './dom.js';
 import { get } from './api.js';
 import { plural, basename, tag } from './folderkit.js';
@@ -18,7 +16,6 @@ export async function localLook() {
   try { return await get<LocalOverview>('/api/local/overview?peek=1'); } catch { return null; }
 }
 
-/** project name -> [{ dir, state, mine, behind }] from a look. */
 export function followsFrom(ov: LocalOverview | null) {
   const follows = new Map<string, FolderSummary[]>();
   for (const f of ov?.folders || []) {
@@ -28,7 +25,6 @@ export function followsFrom(ov: LocalOverview | null) {
   return follows;
 }
 
-/** One line for a project card: where it lives here, and how it stands. */
 export function followLine(folders: FolderSummary[]) {
   return h('span', { class: 'ls-follow' },
     folders.map((f, i) => h('span', null, i ? ' · ' : '', h('span', { class: 'muted' }, `on this computer: ${basename(f.dir)} `), tag(f.state))));
@@ -65,9 +61,8 @@ function changedFiles(f: FolderDetail) {
   return h('ul', { class: 'plain ls-changed' }, rows, more > 0 ? h('li', { class: 'muted' }, `and ${more} more`) : null);
 }
 
-// Row three of the project header: the node's copy on the left, the folder on this computer on the
-// right, and between them the state and the one action that fits it. The node's side is the project's
-// own newest version on the line the folder follows (`head`, from the log the page already has).
+// The node's side is the newest version on the line the folder follows (`head`, from the log the
+// page already has).
 function copiesRow(f: FolderDetail, head: Snapshot | null | undefined) {
   const merged = f.merged_into && f.state !== 'line_gone' ? h('span', { class: 'badge line-note' }, `merged into ${f.merged_into}`) : null;
   const node = h('div', { class: 'copy node-copy' }, h('div', { class: 'muted' }, 'on the node'),
@@ -89,7 +84,6 @@ function copiesRow(f: FolderDetail, head: Snapshot | null | undefined) {
   return h('div', { class: 'copies local-folder-win' }, node, middle, local);
 }
 
-// A project nobody here keeps a copy of: say so, and how to start.
 function notKeptRow(name: string, head: Snapshot | null | undefined, line: string) {
   return h('div', { class: 'copies local-folder-win not-kept' },
     h('div', { class: 'copy node-copy' }, h('div', { class: 'muted' }, 'on the node'),
@@ -101,12 +95,8 @@ function notKeptRow(name: string, head: Snapshot | null | undefined, line: strin
 // Worst first: the state a project's chip shows when several folders follow it.
 const URGENCY = ['diverged', 'line_gone', 'folder_missing', 'error', 'offline', 'pending', 'behind', 'never_synced', 'synced'];
 
-/**
- * The rows for a project's sync drawer: one per folder here that follows it, or a "not kept here"
- * row if this computer can answer and none does (nothing if it cannot), and the one state that sums
- * them up: the most urgent of the folders, `not_kept`, or null. `headFor(line)` gives the newest
- * version of a line, since a folder follows its own line, which may not be the one the page shows.
- */
+/** State `not_kept` when this computer can answer and no folder follows. `headFor`: a folder
+  *  follows its own line, which may not be the one the page shows. */
 export async function localFolderStatus(name: string, headFor: (line: string) => Promise<Snapshot | null | undefined>, currentLine = 'main') {
   const none = { rows: [] as HTMLElement[], state: null as string | null };
   if (!localFolders()) return none;

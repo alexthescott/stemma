@@ -1,5 +1,3 @@
-//! The preview cache screen: what it reports, and that clearing removes derived files only.
-
 use super::auth;
 use super::tests::*;
 use crate::model::Hash;
@@ -35,7 +33,6 @@ async fn the_cache_is_listed_by_kind_and_cleared_without_touching_anything_else(
         (j["files"].as_u64(), j["bytes"].as_u64()),
         (Some(2), Some(110))
     );
-    // Every kind is listed (so a switched-off one can be switched on), biggest first.
     let kinds = j["kinds"].as_array().unwrap();
     assert_eq!(kinds.len(), crate::preview::Kind::ALL.len());
     assert_eq!(kinds[0]["kind"], "thumb256");
@@ -140,7 +137,6 @@ async fn switched_off_kinds_and_the_global_switch_stop_new_previews_but_serve_th
     let set =
         |body: serde_json::Value| post(&e.app, "/api/storage/previews/settings", &tok, &csrf, body);
 
-    // One made while on stays served when its kind is switched off; nothing new is made.
     let on = settled(&e.app, &preview_url("cover.png", "thumb256"), &tok).await;
     assert_eq!(on.status, StatusCode::OK);
     assert_eq!(
@@ -163,14 +159,12 @@ async fn switched_off_kinds_and_the_global_switch_stop_new_previews_but_serve_th
         .unwrap()
         .clone();
     assert_eq!(t["enabled"], false);
-    // It persists in config.toml.
     assert!(crate::repo::DataDir::open(e.dd.root())
         .unwrap()
         .config
         .previews_off
         .contains(&"thumb1024".to_owned()));
 
-    // Back on for one kind; the global switch off beats it.
     assert_eq!(
         set(json!({"kinds": {"thumb1024": true}})).await.status,
         StatusCode::OK

@@ -1,10 +1,5 @@
-//! API tokens for programs (the laptop client): sign in once with a password, get a
-//! per-device token, revoke it any time.
-//!
-//! * `POST /api/token-login` (public): same credential checks and rate limits as the browser login.
-//!   The token is returned once; only its hash is stored.
-//! * `GET /api/tokens`, `DELETE /api/tokens/{id|current}` (signed in, by cookie or token): you can
-//!   only see and revoke your own, and a listing never contains secrets.
+//! API tokens for programs: one per device, returned once, only its hash stored.
+//! You can only see and revoke your own, and a listing never contains secrets.
 
 use super::error::{ApiError, ApiResult};
 use super::session::{self, ClientIp, Session};

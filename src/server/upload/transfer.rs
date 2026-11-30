@@ -1,5 +1,3 @@
-//! Receiving a file's bytes from a request body.
-
 use super::super::error::{ApiError, ApiResult};
 use super::super::session::Session;
 use super::super::AppState;
@@ -16,8 +14,6 @@ use std::fs::File;
 use std::io::{self, Read};
 use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
-
-// ---- streaming bridge: async request body -> blocking reader ----
 
 pub(super) struct ChannelReader {
     pub(super) rx: mpsc::Receiver<Bytes>,

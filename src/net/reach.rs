@@ -1,7 +1,5 @@
-//! The addresses this node can be opened at, and who each one reaches, for links handed to other
-//! people (invites). A link is made before anyone knows where its reader will be, so the best
-//! address is the one that reaches the most people: the public address, then the tailnet, then the
-//! local network, then this computer only.
+//! Addresses for links handed to other people (invites). A link is made before anyone knows
+//! where its reader will be, so the widest reach comes first.
 
 use super::host::is_private_host;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
@@ -9,13 +7,9 @@ use std::net::{IpAddr, SocketAddr, UdpSocket};
 /// Who can open an address. Ordered widest first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Reach {
-    /// Anyone on the internet.
     Internet,
-    /// Devices on this Tailscale network.
     Tailnet,
-    /// Devices on the same local network (wifi).
     Lan,
-    /// Only a browser on this computer.
     ThisComputer,
 }
 
@@ -30,14 +24,14 @@ impl Reach {
     }
 }
 
-/// One way to open this node: a base URL (no trailing slash) and who it reaches.
+/// `url` has no trailing slash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Address {
     pub url: String,
     pub reach: Reach,
 }
 
-/// Who can reach `host` (a name or IP, IPv6 with or without brackets).
+/// `host` may be an IPv6 address with or without brackets.
 pub fn reach_of(host: &str) -> Reach {
     let h = host.trim_matches(['[', ']']).to_ascii_lowercase();
     let h = h.trim_end_matches('.');
@@ -63,7 +57,6 @@ pub fn reach_of(host: &str) -> Reach {
     }
 }
 
-/// The host part of an `http(s)://host[:port][/...]` URL.
 fn url_host(url: &str) -> Option<&str> {
     let rest = url.split_once("://")?.1;
     let authority = rest.split(['/', '?', '#']).next()?;
@@ -83,12 +76,8 @@ fn ip_url(ip: IpAddr, port: u16) -> String {
     }
 }
 
-/// Every address this node answers on, widest reach first.
-///
-/// - `public_urls`: the configured public addresses (`config.toml`), already checked at startup.
-/// - `bind`: what `stemma serve` listens on, if it is running.
-/// - `lan_ip`: this computer's address on the local network, used only when `bind` is all
-///   interfaces (a server on loopback can't be reached from the wifi, so it is never offered).
+/// Widest reach first. `public_urls` were validated at startup; `lan_ip` is offered only when
+/// `bind` is all interfaces (a loopback server can't be reached from the wifi).
 pub fn addresses(
     public_urls: &[String],
     bind: Option<SocketAddr>,
@@ -133,8 +122,7 @@ pub fn addresses(
     out
 }
 
-/// This computer's address on its local network: the one the system would send from to reach
-/// another network. Connecting a UDP socket only picks a route; nothing is sent.
+/// The address the system would route from; connecting a UDP socket sends nothing.
 pub fn lan_ip() -> Option<IpAddr> {
     let s = UdpSocket::bind("0.0.0.0:0").ok()?;
     s.connect("192.0.2.1:9").ok()?; // TEST-NET-1: never a real host

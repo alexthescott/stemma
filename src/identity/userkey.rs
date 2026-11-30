@@ -1,11 +1,5 @@
-//! Per-user signing keys (pure: no database, no clock beyond what the caller passes).
-//!
-//! Each account has an ed25519 key. Its secret is stored only sealed under the account's
-//! password (argon2id to a 256-bit key, then XChaCha-free ChaCha20-Poly1305 with the public key
-//! as associated data, so a sealed key can't be moved onto another account). The node signs an
-//! **attestation** over each user's public key, so peers can check a user key came from a node
-//! they paired with, without pairing with every user. A snapshot a user makes carries that
-//! user's detached signature, which proves *who* made it, not whether they may do anything.
+//! Per-user signing keys (pure). Sealing and attestation: docs/sync-model.md, user keys.
+//! A user's snapshot signature proves who made it, not that they may do anything.
 
 use super::{snapshot_signing_string, verify, IdentityError, NodeKey};
 use crate::model::to_hex as hex;
@@ -19,9 +13,8 @@ const ATTEST_PREFIX: &str = "stemma-user-attest-v1";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum UserKeyError {
-    /// The password is wrong, or the sealed key was altered.
+    /// Or the sealed key was altered, or belongs to another account.
     WrongPassword,
-    /// The stored text is not a sealed key this version understands.
     BadFormat(String),
     Crypto(String),
 }
@@ -38,7 +31,7 @@ impl std::fmt::Display for UserKeyError {
 
 impl std::error::Error for UserKeyError {}
 
-/// A user's signing key, unlocked in memory. Never written to disk in this form.
+/// Unlocked; never written to disk in this form.
 pub struct UserKey {
     key: SigningKey,
 }
@@ -56,13 +49,13 @@ impl UserKey {
         hex(self.key.verifying_key().as_bytes())
     }
 
-    /// Detached signature over a snapshot id (same signing string a node uses).
+    /// Same signing string a node uses.
     pub fn sign_snapshot(&self, snapshot_hex: &str) -> String {
         let msg = snapshot_signing_string(snapshot_hex);
         hex(&self.key.sign(msg.as_bytes()).to_bytes())
     }
 
-    /// Encrypts the secret under `password`. The public key is bound in as associated data.
+    /// The public key is bound in as associated data.
     pub fn seal(&self, password: &str) -> Result<String, UserKeyError> {
         let salt = random_bytes::<16>();
         let nonce = random_bytes::<12>();
@@ -85,8 +78,7 @@ impl UserKey {
         ))
     }
 
-    /// Opens a sealed key. `public_hex` is the account's recorded public key; a sealed key moved
-    /// to another account fails here.
+    /// `public_hex` is the account's recorded key; a sealed key moved to another account fails.
     pub fn open(password: &str, sealed: &str, public_hex: &str) -> Result<Self, UserKeyError> {
         let parts: Vec<&str> = sealed.split('$').collect();
         let [ver, salt, nonce, ct] = parts[..] else {
@@ -131,18 +123,15 @@ fn derive(password: &str, salt: &[u8; 16]) -> Result<Key, UserKeyError> {
     Ok(Key::from(out))
 }
 
-/// The exact text a node signs to vouch for a user key.
 pub fn attestation_message(node_pubkey: &str, user_pubkey: &str) -> String {
     format!("{ATTEST_PREFIX}\n{node_pubkey}\n{user_pubkey}\n")
 }
 
-/// The node's signature that `user_pubkey` belongs to this node.
 pub fn attest(node: &NodeKey, user_pubkey: &str) -> String {
     let node_pub = node.public_hex();
     node.sign(attestation_message(&node_pub, user_pubkey).as_bytes())
 }
 
-/// Checks an attestation against the node key it claims to come from.
 pub fn verify_attestation(
     node_pubkey: &str,
     user_pubkey: &str,

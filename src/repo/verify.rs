@@ -119,10 +119,8 @@ impl VerifyReport {
 /// Where `quarantine` puts damaged objects, inside the data directory.
 pub const QUARANTINE: &str = "quarantine";
 
-/// Moves each of `ids` whose file still does not hash to its name into `<data_dir>/quarantine/`.
-/// A store treats an object that is there as good and never rewrites it, so damage stays until
-/// the file is out of the way; after this, the next upload or copy of the same content writes a
-/// good one. Nothing is deleted, and an object that checks out now is left in place.
+/// Moves each of `ids` that still fails its hash into `<data_dir>/quarantine/`. A store never
+/// rewrites an object that is there, so damage stays until it is moved aside. Nothing is deleted.
 /// Returns the ids moved.
 pub fn quarantine(dd: &DataDir, ids: &[Hash]) -> Result<Vec<Hash>, RepoError> {
     let store = LooseFileStore::new(dd.objects_dir(), dd.tmp_dir()).map_err(StoreError::from)?;

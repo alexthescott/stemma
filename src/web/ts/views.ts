@@ -1,4 +1,3 @@
-// Login and project list views.
 import { h, clear, logoMark, windowBox, ditherBand, fmtBytes, fmtDate, nameHash, whenClosed } from './dom.js';
 import { get, post, login, urls } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
@@ -92,7 +91,6 @@ function card(p: Project, follows: ReturnType<typeof followsFrom>) {
       p.access !== 'owner' && h('span', { class: 'badges' }, h('span', { class: 'badge' }, p.access === 'viewer' ? 'view only' : p.access)))));
 }
 
-// "owned by alice · just you" / "owned by alice, bob · shared with 3"
 function ownerLine(p: Project) {
   const owners = p.owners || [];
   const who = owners.length ? `owned by ${owners.join(', ')}` : 'no owner';
@@ -153,7 +151,6 @@ export async function projectsView(root: HTMLElement) {
     archived.length ? archivedSection(archived, () => projectsView(root)) : null], 'library-win'));
 }
 
-/** Projects a running fetch is bringing in: shown while they download, replaced by the real ones when done. */
 function arrivingRows(rows: ArrivingProject[]) {
   return h('ul', { class: 'project-list arriving-list' }, rows.map((r) => {
     const total = r.total || 0;
@@ -170,7 +167,7 @@ function arrivingRows(rows: ArrivingProject[]) {
   }));
 }
 
-/** Asks every couple of seconds (admins only; others stop at the first answer). When the last arrives, draws the list again. */
+/** Admins only; others stop at the first answer. Draws the list again when the last arrives. */
 function watchArriving(root: HTMLElement, box: HTMLElement) {
   let had = false;
   const timer = window.setInterval(async () => {
@@ -185,7 +182,7 @@ function watchArriving(root: HTMLElement, box: HTMLElement) {
   }, 2000);
 }
 
-/** Waits (a few tries, never forever) for the first look at this computer's folders, then draws the list again. */
+/** A few tries, never forever. */
 function waitForLook(root: HTMLElement) {
   let tries = 0;
   const timer = window.setInterval(async () => {
@@ -195,7 +192,7 @@ function waitForLook(root: HTMLElement) {
   }, 1000);
 }
 
-// Archived projects: hidden from the list, history and files kept. Restore, or delete for good.
+// Hidden from the list; history and files are kept.
 function archivedSection(archived: ArchivedProject[], refresh: () => void) {
   const row = (p: ArchivedProject) => h('li', { class: 'archived-row' },
     h('span', { class: 'fname' }, p.name),

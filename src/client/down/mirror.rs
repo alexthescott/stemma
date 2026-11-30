@@ -1,5 +1,3 @@
-//! Making a folder an exact copy of a version, keeping what it replaces in the trash.
-
 use super::super::error::{ClientError, ClientResult};
 use super::super::links::{link_id, Link};
 use super::super::localcopy::InFolder;
@@ -18,14 +16,10 @@ use std::collections::BTreeMap;
 use std::fs::{self};
 use std::path::{Path, PathBuf};
 
-// ---------------------------------------------------------------------------------------------
-// Hard pull: make the folder match the server exactly
-
 /// Where a hard pull puts everything it replaces or removes, inside the folder (so a rename
 /// never crosses a filesystem). Never synced, never scanned, never deleted by us.
 pub const TRASH_DIR: &str = ".stemma-trash";
 
-/// What making a folder match a version would change.
 #[derive(Debug, Default)]
 pub struct MirrorPlan {
     /// In the version, not in the folder.
@@ -118,11 +112,10 @@ pub(in crate::client) fn move_to_trash(
     Ok(())
 }
 
-/// Makes `root` match the version: fetch and verify everything first, then (file by file, each
-/// re-checked right before it is touched) move what is replaced or extra into `trash` and put
-/// the version's files in place. Nothing is ever deleted, and a file that changed since the
-/// scan stops the run untouched. Safe to run again after an interruption: it re-plans from the
-/// folder as it is.
+/// Fetches and verifies everything first, then file by file (each re-checked right before it is
+/// touched) moves what is replaced or extra into `trash` and puts the version's files in place.
+/// Nothing is deleted, and a file changed since the scan stops the run. Safe to run again: it
+/// re-plans from the folder as it is.
 pub fn mirror_apply(
     root: &Path,
     local: &BTreeMap<String, String>,
@@ -132,7 +125,7 @@ pub fn mirror_apply(
     trash: &Path,
     opts: &ApplyOptions,
 ) -> Result<Mirrored, DownError> {
-    // 1. Fetch and verify every needed file. Nothing real is touched yet.
+    // Nothing real is touched until every needed file is fetched and verified.
     let progress = opts.progress.as_deref();
     let wanted: Vec<&Entry> = plan.new_files.iter().chain(&plan.overwrites).collect();
     // What is replaced or extra leaves the folder (for the trash), so its bytes may be shared.
@@ -148,7 +141,7 @@ pub fn mirror_apply(
     let case_renamed = rename_cases_in_place(root, local, plan)?;
     done.moved += case_renamed.len();
     let mut changes = Changes::new(opts);
-    // 2. Put the version's files in place; a differing local copy goes to the trash first.
+    // A differing local copy goes to the trash first.
     for (e, dest, tmp, got) in &temps {
         let was = case_renamed
             .get(e.path.as_str())
@@ -163,7 +156,6 @@ pub fn mirror_apply(
         done.bytes += e.size;
         changes.count()?;
     }
-    // 3. Move what the version does not have out of the way.
     for p in &plan.extras {
         if case_renamed.values().any(|o| o == p) {
             continue; // it is the new name now
@@ -183,10 +175,8 @@ fn changed_meanwhile(p: &str) -> DownError {
     ))
 }
 
-/// Files renamed only in case (`Kick.wav` -> `kick.wav`) on a drive that ignores case: the extra
-/// old name and the new one are the same file here, so each is renamed in place rather than
-/// counted as present under the new name and then moved to the trash under the old.
-/// Returns new name -> old name.
+/// Case-only renames on a drive that ignores case: the old and new names are one file here, so
+/// each is renamed in place rather than trashed under the old name. Returns new name -> old name.
 fn rename_cases_in_place<'a>(
     root: &Path,
     local: &BTreeMap<String, String>,
@@ -280,7 +270,6 @@ pub(in crate::client) fn utc_stamp(secs: u64) -> String {
     format!("{y:04}{m:02}{d:02}-{h:02}{mi:02}{s:02}")
 }
 
-/// Whether a hard pull only reports what it would change or goes ahead and does it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mirror {
     Preview,

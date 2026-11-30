@@ -1,10 +1,5 @@
-//! Stash: set a folder's own changes aside, bring it to the node's latest, and put the changes
-//! back later (files-only mode, where this computer keeps no versions of its own).
-//!
-//! Taking a stash copies the files changed since the base version into the recovery folder
-//! (`.stemma-trash/stash-<time>/`) and writes a small record in the config directory (never in
-//! the folder). Reapplying is the same three-way comparison as a reconcile with the roles
-//! swapped: the folder now holds the node's version, and the stashed changes are what comes in.
+//! The stash record lives in the config directory, never in the folder. Reapplying is a
+//! reconcile with the roles swapped: the folder holds the node's version, the stash comes in.
 
 use super::down::{safe_join, DownError, Entry, Source, TRASH_DIR};
 use super::reconcile::{self, Change, ChangeKind, Plan};
@@ -26,7 +21,6 @@ pub struct StashRecord {
     pub dir: String,
     /// Files added or edited here.
     pub files: Vec<Entry>,
-    /// Files removed here.
     pub removed: Vec<String>,
 }
 
@@ -49,10 +43,8 @@ fn save(cfg: &Path, id: &str, rec: &StashRecord) -> ClientResult<()> {
     creds::write_private(cfg, &record_name(id), &text)
 }
 
-/// Copies the changes in `local` (compared with `base`) into the recovery folder and records
-/// them. Refuses if a stash is already waiting, so one is never silently replaced. Copies are
-/// real copies (not links) and are hash-checked, so editing the working file later cannot
-/// change what was set aside.
+/// Refuses if a stash is already waiting, so one is never replaced. Copies are real copies (not
+/// links) and hash-checked, so a later edit of the working file can't change what was set aside.
 pub fn take(
     root: &Path,
     cfg: &Path,
@@ -137,7 +129,6 @@ pub fn plan(rec: &StashRecord, base: &[Entry], local: &BTreeMap<String, String>)
     reconcile::plan(base, &incoming(rec, base), local)
 }
 
-/// Reads stashed files back from the recovery folder.
 pub struct StashSource {
     pub root: PathBuf,
 }
@@ -205,7 +196,6 @@ mod tests {
             b"mine"
         );
         assert_eq!(load(cfg.path(), "id1"), Some(rec));
-        // The stash is not part of a scan of the folder.
         assert!(local_files(r)
             .hashes
             .keys()

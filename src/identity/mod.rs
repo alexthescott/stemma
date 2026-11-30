@@ -12,11 +12,9 @@ use std::path::Path;
 
 /// File in the data directory holding the node's secret seed (hex), mode 0600 on Unix.
 pub const KEY_FILE: &str = "node.key";
-/// How far a request's timestamp may be from the receiver's clock.
 pub const MAX_SKEW_SECS: u64 = 300;
 const SIGN_PREFIX: &str = "stemma-peer-v2";
-/// What a request is addressed to before the two nodes know each other's keys. A pairing request
-/// needs no more: its proof is tied to a code that only one node holds.
+/// Audience before the nodes know each other's keys; a pairing proof is tied to a one-time code.
 pub const PAIRING_AUDIENCE: &str = "pairing";
 
 pub const HDR_NODE: &str = "x-stemma-node";
@@ -68,7 +66,6 @@ fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {
     Some(out)
 }
 
-/// This node's long-lived identity.
 pub struct NodeKey {
     key: SigningKey,
 }
@@ -82,9 +79,8 @@ impl NodeKey {
         }
     }
 
-    /// Reads `node.key` from the data directory, creating it the first time. `tmp` is the
-    /// store's staging directory: the file is written there, synced, then renamed into place,
-    /// so a torn write can never leave a half-written key.
+    /// Creates `node.key` the first time by write, sync and rename from `tmp` (the store's
+    /// staging directory), so a torn write never leaves a half-written key.
     pub fn load_or_create(root: &Path, tmp: &Path) -> Result<Self, IdentityError> {
         let path = root.join(KEY_FILE);
         match fs::read_to_string(&path) {
@@ -123,7 +119,7 @@ impl NodeKey {
         hex(self.key.verifying_key().as_bytes())
     }
 
-    /// Signs `msg`; returns hex.
+    /// Returns hex.
     pub fn sign(&self, msg: &[u8]) -> String {
         hex(&self.key.sign(msg).to_bytes())
     }
@@ -183,18 +179,16 @@ pub struct SignedHeaders {
     pub ts: u64,
     pub nonce: String,
     pub sig: String,
-    /// Hex hash of the body this request says it carries.
+    /// blake3 hex of the body.
     pub body: String,
 }
 
-/// Who a request is signed by and who it is for.
 pub struct SignFor<'a> {
     pub key: &'a NodeKey,
     pub to: &'a str,
 }
 
-/// What is signed. Every part that changes the meaning of a request is in it, including who it
-/// is for: a node that receives a signed request cannot pass it on to a third node as its own.
+/// Names the receiver (`to`), so a node cannot replay a request it received to a third node.
 pub fn signing_string(
     method: &str,
     target: &str,
@@ -209,7 +203,6 @@ pub fn signing_string(
     )
 }
 
-/// Checks a signature made with `pubkey_hex` over `msg`.
 pub fn verify(pubkey_hex: &str, msg: &[u8], sig_hex: &str) -> Result<(), IdentityError> {
     let pk = unhex::<32>(pubkey_hex).ok_or_else(|| IdentityError::BadKey("public key".into()))?;
     let pk = VerifyingKey::from_bytes(&pk).map_err(|e| IdentityError::BadKey(e.to_string()))?;
@@ -224,7 +217,6 @@ pub fn snapshot_signing_string(snapshot_hex: &str) -> String {
     format!("stemma-snapshot-v1\n{snapshot_hex}")
 }
 
-/// Checks a node's signature over a snapshot id.
 pub fn verify_snapshot(
     pubkey_hex: &str,
     snapshot_hex: &str,
@@ -237,13 +229,11 @@ pub fn verify_snapshot(
     )
 }
 
-/// True when `body` is the body the signed headers promised.
 pub fn body_matches(h: &SignedHeaders, body: &[u8]) -> bool {
     blake3::hash(body).to_hex().as_str() == h.body
 }
 
-/// Verifies a signed request addressed to `to`, without needing its body: the body's hash is
-/// signed, and [`body_matches`] checks the body once it has been read.
+/// Does not see the body: call [`body_matches`] once it has been read.
 pub fn verify_request(
     h: &SignedHeaders,
     method: &str,
@@ -283,14 +273,12 @@ mod tests {
         let k = NodeKey::generate();
         let h = k.sign_request("get", "/api/peer/x?a=1", b"", 1000, ME);
         assert!(verify_request(&h, "GET", "/api/peer/x?a=1", ME, 1000).is_ok());
-        // Other path, query, method: all rejected.
         assert_eq!(
             verify_request(&h, "GET", "/api/peer/y?a=1", ME, 1000),
             Err(IdentityError::BadSignature)
         );
         assert!(verify_request(&h, "GET", "/api/peer/x?a=2", ME, 1000).is_err());
         assert!(verify_request(&h, "POST", "/api/peer/x?a=1", ME, 1000).is_err());
-        // Another key's signature, or a swapped nonce, time or body hash.
         let other = NodeKey::generate().sign_request("get", "/api/peer/x?a=1", b"", 1000, ME);
         let forged = SignedHeaders {
             sig: other.sig,
@@ -369,7 +357,6 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
-        // Nothing left behind in staging.
         assert_eq!(fs::read_dir(&tmp).unwrap().count(), 0);
         // A damaged key file is an error, never silently replaced.
         fs::write(d.path().join(KEY_FILE), "garbage").unwrap();

@@ -1,11 +1,4 @@
-// Setup: the settings half of the sync page, on its own screen (#/sync/setup). They are set once and
-// read rarely, so they do not sit in the way of the day-to-day page (synchub.ts). One plain section
-// each, with a rail that jumps between them and shows each one's current value:
-//   this computer  what it is for (hosting a node, or syncing folders only) and its folders' node
-//   reach          who can reach this node (hosts)
-//   nodes          other nodes this one exchanges versions with; loaded when opened
-//   accounts       who this computer is signed in as, where; which nodes may sign people in here
-// The old section addresses (#/sync/nodes, #/sync/reach, ...) open this screen at that section.
+// Layout and routes: docs/decisions/2026-11-30-web-sync-page.md
 import { h } from './dom.js';
 import { get } from './api.js';
 import { nodesView } from './nodes.js';
@@ -13,7 +6,6 @@ import { reachWindow } from './reach.js';
 import { accountsSection, computerSection } from './syncsettings.js';
 import { instance, localFolders, machineAdmin } from './instance.js';
 const SECTIONS = ['computer', 'reach', 'nodes', 'accounts'];
-/** True for the sub-addresses of #/sync that open the setup screen. */
 export const isSetupAddress = (sub) => sub === 'setup' || SECTIONS.includes(sub);
 const sectionAddress = (id) => `#/sync/${id}`;
 export async function syncSetupView(root, sub, me, again) {
@@ -32,7 +24,6 @@ export async function syncSetupView(root, sub, me, again) {
         ...(admin ? [['nodes', nodes]] : []),
         ...(mine || hosting ? [['accounts', accounts]] : []),
     ];
-    // The rail: one link per section, each with what it is set to now (filled in as it is learned).
     const values = new Map();
     const rail = h('nav', { class: 'setup-rail', 'aria-label': 'Setup sections' }, ...shown.map(([id]) => {
         const value = h('span', { class: 'muted setup-rail-value' });

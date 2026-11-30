@@ -1,5 +1,3 @@
-// What each step of the merge dialog looks like. Each view is a function of its data; the dialog
-// (merge.ts) owns the state and says what the buttons do.
 import { h, fmtBytes, shortId } from './dom.js';
 import { getText, post, lineUrls, urls } from './api.js';
 import type { MergeConflict, MergePreview, MergeResult, MergeSide } from './model.js';
@@ -15,8 +13,6 @@ const TEXT_LIMIT = 64 * 1024;
 
 export const btn = (label: string, onclick: () => unknown, cls = 'button', disabled = false) =>
   h('button', { type: 'button', class: cls, disabled, onclick }, label);
-
-// ---- step 1: preview -------------------------------------------------------------------
 
 export interface PreviewProps {
   pv: MergePreview;
@@ -73,8 +69,6 @@ export function previewView({ pv, src, into, from, note, onClose, onMerge, onRev
   return [...summary, h('label', null, 'Message (optional)', note),
     h('div', { class: 'row end' }, btn('cancel', onClose), btn('merge', onMerge, 'button primary'))];
 }
-
-// ---- step 2: decide --------------------------------------------------------------------
 
 function sidePreview(project: string, ref: string, path: string, s: MergeSide | null | undefined): HTMLElement {
   if (!s) return h('p', { class: 'muted' }, `deleted on ${ref}`);
@@ -145,8 +139,6 @@ export function decideView({ project, pv, src, into, current, choices, note, onP
   ];
 }
 
-// ---- step 3: done ----------------------------------------------------------------------
-
 export interface DoneProps {
   project: string;
   src: string;
@@ -154,7 +146,6 @@ export interface DoneProps {
   result: MergeResult;
   /** The line the merged result was kept on after an undo, once there has been one. */
   undone: string | null;
-  /** Whether the person may delete `src` now that it is merged. */
   canTidy: boolean;
   onClose: () => void;
   onUndone: (savedAs: string) => void;

@@ -198,7 +198,6 @@ async fn creating_a_line_by_uploading_is_validated() {
             .status,
         NO
     );
-    // Nothing got created by the failed attempts.
     let h = heads(&w).await;
     assert_eq!(h.len(), 1, "{h:?}");
 }
@@ -299,13 +298,11 @@ async fn diverged_lines_need_decisions_and_produce_a_two_parent_merge() {
         ["eddie-only.txt"]
     );
 
-    // No decision: refused, nothing changes.
     let heads_before = heads(&w).await;
     let none = merge(&w, "olga", json!({"from": "eddie", "into": "main"})).await;
     assert_eq!(none.status, StatusCode::BAD_REQUEST);
     assert!(none.json()["error"].as_str().unwrap().contains("notes.txt"));
     assert_eq!(heads(&w).await, heads_before);
-    // A bad decision value is a clear error.
     let bad = merge(
         &w,
         "olga",
@@ -389,7 +386,6 @@ async fn editors_may_only_merge_into_their_own_line() {
     upload(&w, "eddie", "eddie", Some("main"), &[("e.txt", b"e")], "e").await;
     upload(&w, "olga", "main", None, &[("o.txt", b"o")], "o").await;
 
-    // Eddie can't push his work into main...
     assert_eq!(preview(&w, "eddie", "eddie", "main").await.status, DENIED);
     assert_eq!(
         merge(&w, "eddie", json!({"from": "eddie", "into": "main"}))
@@ -397,7 +393,6 @@ async fn editors_may_only_merge_into_their_own_line() {
             .status,
         DENIED
     );
-    // ...but can pull main's updates into his own line.
     let pv = preview(&w, "eddie", "main", "eddie").await;
     assert_eq!(pv.status, OK);
     assert_eq!(pv.json()["state"], "diverged");
@@ -405,7 +400,7 @@ async fn editors_may_only_merge_into_their_own_line() {
     assert_eq!(done.status, OK, "{}", String::from_utf8_lossy(&done.body));
     let paths = tree_paths(&w, "eddie").await;
     assert!(paths.contains(&"o.txt".to_owned()) && paths.contains(&"e.txt".to_owned()));
-    // After that main can fast-forward... no: it has changes eddie's line already contains, so it fast-forwards.
+    // Eddie's line now contains all of main, so merging it into main fast-forwards.
     assert_eq!(
         preview(&w, "olga", "eddie", "main").await.json()["state"],
         "fast_forward"
@@ -430,7 +425,6 @@ async fn merge_endpoints_respect_roles_and_references() {
             "{name} merge"
         );
     }
-    // Unknown lines / foreign snapshot ids.
     assert_eq!(preview(&w, "olga", "nope", "main").await.status, NO);
     assert_eq!(preview(&w, "olga", "eddie", "nope").await.status, NO);
     let secret = get(&w.e.app, "/api/projects/secret/log", &w.admin.0)
@@ -446,7 +440,6 @@ async fn merge_endpoints_respect_roles_and_references() {
             .status,
         NO
     );
-    // Writes need CSRF.
     let no_csrf = send(
         &w.e.app,
         Method::POST,
@@ -487,14 +480,12 @@ async fn deleting_lines_follows_the_merge_rules_and_is_restorable() {
     )
     .await;
 
-    // An editor's own line cannot go until it is merged somewhere.
     assert_eq!(
         line_op(&w, "eddie", "delete-line", json!({"line": "eddie"}))
             .await
             .status,
         DENIED
     );
-    // Main is never deletable; a viewer cannot delete anything.
     assert_eq!(
         line_op(&w, "olga", "delete-line", json!({"line": "main"}))
             .await
@@ -508,7 +499,6 @@ async fn deleting_lines_follows_the_merge_rules_and_is_restorable() {
         DENIED
     );
 
-    // The detail says what the line holds, so the UI can warn.
     let d = get(&w.e.app, "/api/projects/shared", &w.admin.0)
         .await
         .json();
@@ -524,12 +514,10 @@ async fn deleting_lines_follows_the_merge_rules_and_is_restorable() {
         (Value::Null, json!(1))
     );
 
-    // An owner may delete an unmerged line, but must type its name.
     let unconfirmed = line_op(&w, "olga", "delete-line", json!({"line": "eddie"})).await;
     assert_eq!(unconfirmed.status, StatusCode::BAD_REQUEST);
     assert!(heads(&w).await.contains_key("eddie"), "nothing happened");
 
-    // Merge it; now the editor can delete their own line without confirming.
     let m = merge(&w, "olga", json!({"from": "eddie", "into": "main"})).await;
     assert_eq!(m.status, OK);
     let d = get(&w.e.app, "/api/projects/shared", &w.admin.0)
@@ -550,7 +538,6 @@ async fn deleting_lines_follows_the_merge_rules_and_is_restorable() {
     assert_eq!(del.status, OK, "{}", String::from_utf8_lossy(&del.body));
     assert!(!heads(&w).await.contains_key("eddie"));
 
-    // It is listed with its time left, and the objects are untouched.
     let l = get(&w.e.app, "/api/projects/shared/deleted-lines", &w.admin.0)
         .await
         .json();
@@ -561,7 +548,6 @@ async fn deleting_lines_follows_the_merge_rules_and_is_restorable() {
     let full = 14 * 24 * 3600;
     assert!((full - 60..=full).contains(&left), "seconds_left: {left}");
 
-    // Another editor cannot restore it; its owner can; a taken name is refused.
     assert_eq!(
         line_op(&w, "vera", "restore-line", json!({"line": "eddie"}))
             .await
@@ -598,7 +584,6 @@ async fn deleting_lines_follows_the_merge_rules_and_is_restorable() {
             .status,
         StatusCode::CONFLICT
     );
-    // Deleting for good drops only the line.
     assert_eq!(
         line_op(&w, "eddie", "purge-line", json!({"line": "eddie"}))
             .await
@@ -630,7 +615,6 @@ async fn a_merge_can_be_undone_and_the_result_is_kept_on_its_own_line() {
     let after = heads(&w).await["main"].clone();
     assert_ne!(before, after);
 
-    // Only someone who may merge into main may undo it; a version that isn't earlier is refused.
     let body = json!({"line": "main", "to": before});
     assert_eq!(
         line_op(&w, "eddie", "undo-merge", body.clone())

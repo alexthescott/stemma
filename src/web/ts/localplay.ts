@@ -1,7 +1,5 @@
-// Playing from this computer's synced folder. On this computer's own server (client mode), a track
-// is played from the linked folder when it holds the same bytes as the node's file (checked by
-// content hash, see src/client/localcopy.rs), and from the node otherwise. The check gets five
-// seconds; a miss that matters gets a toast. The same answers mark files as kept here or not.
+// In client mode a track plays from the linked folder when it holds the same bytes (content hash,
+// src/client/localcopy.rs), else from the node. The check gets five seconds.
 import { h } from './dom.js';
 import { get, raw } from './api.js';
 import { instance } from './instance.js';
@@ -25,7 +23,6 @@ const TYPES: Record<string, string> = {
 const probe = typeof Audio === 'undefined' ? null : new Audio();
 const ext = (path: string) => (path.includes('.') ? path.split('.').pop()!.toLowerCase() : '');
 
-/** This page runs on the computer that keeps the synced folders, in front of a node. */
 export const playsFromFolders = () => instance().kind === 'client';
 
 function playable(path: string) {
@@ -35,19 +32,15 @@ function playable(path: string) {
 
 export interface LocalWant {
   project: string;
-  /** Where the file is in the version shown, and what it holds. */
   path: string; hash: string; size: number;
-  /** The version shown, and whether the page was opened on it on purpose (an older one). */
+  /** `pinned`: the page was opened on this version on purpose (an older one). */
   snapshot: string; pinned: boolean;
 }
 
 const enc = (o: Record<string, string>) => new URLSearchParams(o).toString();
 const params = (w: LocalWant) => enc({ project: w.project, path: w.path, hash: w.hash, size: String(w.size), snapshot: w.snapshot });
 
-/**
- * The address of the synced copy of `w`, or null to play it from the node. A copy that should have
- * been here and was not (the folder's version is shown, or the newest one) says so in a toast.
- */
+/** null: play from the node. A copy that should have been here and was not says so in a toast. */
 export async function localSource(w: LocalWant): Promise<string | null> {
   if (!playsFromFolders() || !playable(w.path)) return null;
   const name = w.path.split('/').pop()!;
@@ -78,7 +71,6 @@ export async function localSource(w: LocalWant): Promise<string | null> {
   return null;
 }
 
-/** "… streaming from the node": one at a time, above the player, gone after a few seconds. */
 function playToast(text: string) {
   document.querySelector('.play-toast')?.remove();
   const toast: HTMLDivElement = h('div', { class: 'undo-toast play-toast', role: 'status' }, h('span', null, text),
@@ -87,7 +79,7 @@ function playToast(text: string) {
   setTimeout(() => toast.remove(), TOAST_MS);
 }
 
-/** What this computer's folders hold for `project`, or null when none follows it. */
+/** null when no folder follows it. */
 export function keptHere(project: string): Promise<Kept | null> {
   if (!playsFromFolders()) return Promise.resolve(null);
   const kept = present.get(project);

@@ -1,5 +1,4 @@
-//! Command-line interface (`clap` derive). Thin: parsing, prompts and printing
-//! only; all behaviour lives in `repo`, `ingest` and `store`.
+//! Thin: parsing, prompts and printing only; behaviour lives in `repo`, `ingest` and `store`.
 
 use crate::repo::{resolve_data_dir, DataDir, Repo, DATA_DIR_ENV};
 use crate::APP_NAME;
@@ -25,8 +24,6 @@ pub fn run() -> CliResult {
     run_with(Cli::parse())
 }
 
-/// `config.toml` in the client config folder: `$STEMMA_CLIENT_DIR` when set (a test node or a
-/// second setup on one computer, kept apart from the person's own), else the platform's.
 fn user_config_path() -> Option<PathBuf> {
     if let Ok(dir) = crate::client::creds::config_dir() {
         return Some(dir.join("config.toml"));
@@ -49,9 +46,7 @@ fn open_repo(root: &Path) -> Result<(DataDir, Repo), Box<dyn Error>> {
     Ok((dd, repo))
 }
 
-/// True when no data directory is configured anywhere (flag, environment or user config), so a
-/// plain `stemma serve` has no store to serve and runs sync-only. A directory that is configured
-/// but missing or uninitialized is not this case: that stays a clear error.
+/// A configured but missing or uninitialized directory is not this case: that stays an error.
 fn no_store_configured(flag: &Option<PathBuf>) -> bool {
     matches!(
         resolve_data_dir(
@@ -63,8 +58,7 @@ fn no_store_configured(flag: &Option<PathBuf>) -> bool {
     )
 }
 
-/// `stemma serve` with no store: the sync screens and local API for this computer's folders, and
-/// first-run setup. If setup makes a store, this process goes on to serve it, on the same address.
+/// If first-run setup makes a store, this process goes on to serve it, on the same address.
 fn serve_client_mode(args: ServeArgs) -> CliResult {
     if !args.bind.ip().is_loopback() {
         return Err(format!(
@@ -95,7 +89,6 @@ fn serve_client_mode(args: ServeArgs) -> CliResult {
 }
 
 fn run_with(cli: Cli) -> CliResult {
-    // The long-running services keep their logs in check before writing to them.
     match &cli.command {
         Command::Serve(_) => crate::logging::start_service_log("serve"),
         Command::Watch { .. } => crate::logging::start_service_log("watch"),
@@ -108,7 +101,6 @@ fn run_with(cli: Cli) -> CliResult {
         };
         return serve_client_mode(args);
     }
-    // Client commands talk to a server over HTTP and never need a local data directory.
     match cli.command {
         command @ (Command::Login { .. }
         | Command::Logout { .. }

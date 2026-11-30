@@ -1,7 +1,5 @@
-// Which kind of page this is, asked once at start (`/api/instance`, see src/server/locality.rs):
-//  host   - a node, opened on the node's own computer: its admin can manage that computer's folders
-//  client - this computer's own sync-only server, in front of a node: its folders always
-//  remote - a node opened from another device (a phone, the tailnet address): no folder sync here
+// `kind`: host = a node on its own computer; client = this computer's sync-only server in front of a
+// node; remote = a node opened from another device (no folder sync there).
 import { get } from './api.js';
 // Answered by every server this page ships with, so a failure means the node is unreachable (a
 // phone's service worker answered): the folders, which live on the node's computer, are out too.
@@ -16,13 +14,11 @@ export async function loadInstance() {
 export function instance() {
     return current ?? UNKNOWN;
 }
-/** An admin at the node's own computer: the only place the node's accounts, trusted nodes, storage
- * and transfers can be changed (they need a passkey made for `localhost`). An admin who opens the
- * node from another device, or through a tunnel, is an admin there for reading, not for these. */
+/** Only an admin at the node's own computer may change its accounts, trusted nodes, storage and
+  *  transfers (they need a passkey made for `localhost`); elsewhere an admin only reads them. */
 export function machineAdmin(role) {
     return role === 'admin' && instance().kind === 'host';
 }
-/** This page can show and change the folders on the computer it runs on. */
 export function localFolders() {
     return instance().local_folders;
 }

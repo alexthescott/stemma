@@ -1,5 +1,3 @@
-// The settings half of the sync page, one plain section each: what this computer is, and who is
-// signed in where. (Reach and nodes have their own sections: reach.ts and nodes.ts.)
 import { h, windowBox } from './dom.js';
 import { get, post } from './api.js';
 import { thisComputerWindows } from './foldersetup.js';
@@ -8,8 +6,6 @@ import { instance } from './instance.js';
 import type { AccountRow, LocalOverview, LocalRemote, NodesOverview } from './model.js';
 import { errorText } from './util.js';
 
-/** What this computer is for, said first and plainly, then (on its own computer) the choices for
- *  its folders: which node they sync with and what it keeps. */
 export async function computerSection(mine: boolean): Promise<Node[]> {
   const host = instance().kind !== 'client' && instance().store;
   const card = h('div', { class: 'ls-card sel role-card' }, h('span', null,
@@ -26,7 +22,6 @@ export async function computerSection(mine: boolean): Promise<Node[]> {
   return [role, err, h('div', { class: 'hub-this-computer' }, ...await thisComputerWindows(err))];
 }
 
-/** One node this computer is signed in to: as whom, and which of its projects show here. */
 function remoteRow(r: LocalRemote, refresh: () => void) {
   const err = h('p', { class: 'error', role: 'alert' });
   const pick = (value: string, title: string, text: string) => h('label', { class: `ls-card${r.scope === value ? ' sel' : ''}` },
@@ -56,8 +51,6 @@ function remoteRow(r: LocalRemote, refresh: () => void) {
     err);
 }
 
-/** Who is signed in where: this computer's sign-ins (on its own computer), and for a node's admin,
- *  which paired nodes may sign their people in here. */
 export async function accountsSection(opts: { mine: boolean; hosting: boolean; refresh: () => void }): Promise<Node[]> {
   const out: Node[] = [];
   if (opts.mine) {

@@ -1,5 +1,3 @@
-//! Serving a file from a linked folder.
-
 use super::super::error::ApiError;
 use super::{blocking, find_link, LocalState};
 use crate::client::flow;
@@ -11,8 +9,6 @@ use axum::response::Response;
 use serde::Deserialize;
 use std::io::Read;
 use std::path::Path;
-
-// ---- one file, either side ------------------------------------------------------------------
 
 #[derive(Deserialize)]
 pub(super) struct FileQuery {
@@ -44,7 +40,6 @@ pub(super) fn content_type(path: &str) -> &'static str {
     }
 }
 
-/// Streams a blocking reader to the browser without holding the file in memory.
 fn stream_reader(mut reader: Box<dyn Read + Send>) -> Body {
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(4);
     std::thread::spawn(move || {

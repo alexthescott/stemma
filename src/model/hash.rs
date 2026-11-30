@@ -75,7 +75,6 @@ impl FromStr for Hash {
     }
 }
 
-/// Streaming hasher; implements `io::Write` so it can sit in a copy pipeline.
 #[derive(Default)]
 pub struct Hasher(blake3::Hasher);
 

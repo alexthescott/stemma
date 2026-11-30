@@ -1,8 +1,5 @@
-//! API tokens: long-lived, per-device credentials for programs (the laptop client).
-//!
-//! Only the BLAKE3 hash of a token is stored. A token acts as its user (same role and project
-//! access as a session) until it expires, is revoked, or its user is removed or changes their
-//! password.
+//! API tokens: per-device credentials for programs. Only the BLAKE3 hash is stored. A token acts as
+//! its user until it expires, is revoked, or its user is removed or changes their password.
 
 use super::{Repo, RepoError, Result, Role};
 use crate::db::{from_sql_int, to_sql_int};
@@ -10,7 +7,8 @@ use rusqlite::{params, OptionalExtension};
 
 /// Most tokens one account may hold; stops a script from filling the table.
 pub const MAX_TOKENS_PER_USER: i64 = 50;
-/// `last_used` is only rewritten when it is older than this, so busy clients don't write per request.
+/// `last_used` is only rewritten when it is older than this, so busy clients don't write per
+/// request.
 const TOUCH_AFTER_SECS: u64 = 60;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,7 +20,6 @@ pub struct TokenInfo {
     pub expires_at: u64,
 }
 
-/// Who a valid token belongs to.
 #[derive(Debug, Clone)]
 pub struct TokenOwner {
     pub token_id: i64,
@@ -76,7 +73,8 @@ impl Repo {
         Ok(self.conn.last_insert_rowid())
     }
 
-    /// The owner of a live token (unexpired, user set up), and whether its last use is due an update.
+    /// The owner of a live token (unexpired, user set up), and whether its last use is due an
+    /// update.
     pub fn api_token_lookup(&self, token_hash: &str) -> Result<Option<(TokenOwner, bool)>> {
         let now = self.now();
         let row = self
@@ -106,7 +104,6 @@ impl Repo {
         }))
     }
 
-    /// Records that a token was just used.
     pub fn touch_api_token(&mut self, token_id: i64) -> Result<()> {
         let now = self.now();
         self.conn.execute(
@@ -116,7 +113,6 @@ impl Repo {
         Ok(())
     }
 
-    /// The token's owner, recording the use.
     #[cfg(test)]
     pub fn api_token_owner(&mut self, token_hash: &str) -> Result<Option<TokenOwner>> {
         let Some((owner, stale)) = self.api_token_lookup(token_hash)? else {
@@ -146,7 +142,8 @@ impl Repo {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Revokes one of `user_id`'s own tokens. False if there was no such token (or it isn't theirs).
+    /// Revokes one of `user_id`'s own tokens. False if there was no such token (or it isn't
+    /// theirs).
     pub fn revoke_api_token(&mut self, user_id: i64, id: i64) -> Result<bool> {
         let n = self.conn.execute(
             "DELETE FROM api_tokens WHERE id = ?1 AND user_id = ?2",

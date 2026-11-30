@@ -1,5 +1,4 @@
-// Edit a text or markdown file in the browser. "Keep changes" doesn't save a version by itself:
-// it adds the edit to the pending changes, which are saved together with a message.
+// "Keep changes" adds the edit to the pending changes; it saves no version by itself.
 import { h, fmtBytes, whenClosed } from './dom.js';
 import { renderMarkdown } from './markdown.js';
 
@@ -10,11 +9,6 @@ export interface TextEditorOptions { path: string; size: number; load: () => Pro
 
 const isMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
 
-/**
- * @param path     where the file is now (what the edit will be written to)
- * @param load     async () => string, the current text
- * @param onKeep   (text) => void, called with the edited text when the person keeps it
- */
 export async function openTextEditor({ path, size, load, onKeep }: TextEditorOptions) {
   const name = path.slice(path.lastIndexOf('/') + 1);
   const error = h('p', { class: 'error', role: 'alert' });

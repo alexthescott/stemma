@@ -1,5 +1,4 @@
-// Shared bits for settings ▸ storage and sync ▸ nodes: the explicit node actions (check, fetch, push)
-// and small formatters. Nothing here runs by itself: every transfer starts from a button.
+// Nothing here runs by itself: every node transfer starts from a button.
 import { get, post, del, ApiError } from './api.js';
 import type { CheckResult, NodeJob, NodesOverview } from './model.js';
 import { enc, poll } from './util.js';
@@ -25,13 +24,10 @@ export const nodeUrls = {
 export const getNodes = () => get<NodesOverview>(nodeUrls.list);
 export const unpair = (name: string) => del(nodeUrls.peer(name));
 
-/**
- * Starts one action with a node and waits for it. `body` is {action, project?, lines?}.
- * `onTick` hears each poll. Resolves with the finished job; rejects if it couldn't start.
- * A failed transfer resolves with state "failed" and its message in `error`.
- */
 export interface JobRequest { action: string; project?: string; lines?: string[] }
 
+/** Rejects if it couldn't start; a failed transfer resolves with state "failed" and its message
+  *  in `error`. */
 export async function runJob(peer: string, body: JobRequest, onTick?: (job: NodeJob) => void) {
   const { id } = await post<{ id: string }>(nodeUrls.jobs(peer), body);
   let lastJob = { state: 'running' } as NodeJob;
@@ -51,7 +47,7 @@ export async function runJob(peer: string, body: JobRequest, onTick?: (job: Node
   return job;
 }
 
-// "██████░░░░░░" in a fixed width. Partial cells are not drawn: the numbers beside it are exact.
+// Partial cells are not drawn: the numbers beside it are exact.
 export function asciiBar(fraction: number, width = 28) {
   const f = Math.max(0, Math.min(1, Number.isFinite(fraction) ? fraction : 0));
   const filled = Math.round(f * width);
@@ -74,7 +70,6 @@ export function approx(bytes: number, fmt: (bytes: number) => string) {
   return bytes === 0 ? '0 B' : `about ${fmt(bytes)}`;
 }
 
-// Turns a finished `check` job into plain sentences, one per project.
 export interface CheckLine { project: string; text: string; snapshots: number; bytes: number; lines: string[]; nothing: boolean }
 
 export function describeCheck(result: CheckResult, fmt: (bytes: number) => string) {

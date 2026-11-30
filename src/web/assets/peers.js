@@ -1,11 +1,9 @@
-// Lines copied from other nodes ("main@bob"): how each compares with your line of the same
-// name, and the safe next step. Nothing here changes a line without a click.
+// Nothing here changes a line without a click.
 import { h } from './dom.js';
 import { get, post, urls } from './api.js';
 import { openMergeDialog } from './merge.js';
 import { errorText, poll } from './util.js';
 export const remoteOf = (detail, line) => detail.lines.find((l) => l.name === line)?.remote || null;
-// What a person needs to know, in words, for each state.
 function describe(remote, line) {
     const who = remote.peer || 'another node';
     const mine = remote.local;

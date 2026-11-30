@@ -1,5 +1,3 @@
-//! JSON API: projects, history, trees, file/zip downloads, forks.
-
 use crate::model::Hash;
 
 mod content;

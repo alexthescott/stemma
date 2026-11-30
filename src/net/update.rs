@@ -1,6 +1,5 @@
-//! "Is there a newer release?" Asked only when a person clicks a button (the tray's "Check for
-//! updates", settings ▸ about). Nothing here runs by itself, nothing is downloaded or installed,
-//! and the request carries no identity: a fixed client name, and no version, account or address.
+//! Asked only when a person presses "check for updates"; nothing runs by itself or downloads.
+//! The request carries no identity: a fixed client name, no version, account or address.
 
 use serde_json::Value;
 use std::time::Duration;
@@ -11,13 +10,11 @@ const LATEST: &str = "https://api.github.com/repos/alexthescott/stemma/releases/
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Latest {
     pub version: String,
-    /// The release page, to open in a browser.
     pub page: String,
-    /// Newer than the version that asked.
     pub newer: bool,
 }
 
-/// Asks once. `current` is only compared with the answer here; it is not sent.
+/// `current` is compared locally, never sent.
 pub fn check(current: &str) -> Result<Latest, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(10)))
@@ -35,9 +32,7 @@ pub fn check(current: &str) -> Result<Latest, String> {
     parse(&body, current)
 }
 
-/// What a failed ask means to the person who pressed the button. GitHub answers 404 both for a
-/// repository with no published release and for a private one (it does not say which to someone
-/// not signed in), and the check never signs in.
+/// GitHub answers an anonymous 404 both for no published release and for a private repository.
 fn why_not(e: &ureq::Error) -> String {
     match e {
         ureq::Error::StatusCode(404) => {
@@ -53,7 +48,7 @@ fn parse(body: &Value, current: &str) -> Result<Latest, String> {
         .ok_or("the release list named no version")?;
     let version = tag.trim_start_matches('v').to_owned();
     let page = body["html_url"].as_str().unwrap_or_default().to_owned();
-    // Only ever a web address: the caller opens it.
+    // Only a github.com page: the caller opens it.
     let page = if page.starts_with("https://github.com/") {
         page
     } else {
@@ -66,8 +61,7 @@ fn parse(body: &Value, current: &str) -> Result<Latest, String> {
     })
 }
 
-/// `latest` is a higher release than `current`. Numbers compare as numbers (`0.10.0` is above
-/// `0.9.0`); a version that is not dotted numbers is never called newer.
+/// Numeric per part (`0.10.0` > `0.9.0`); a version that is not dotted numbers is never newer.
 pub fn is_newer(latest: &str, current: &str) -> bool {
     fn parts(v: &str) -> Option<Vec<u64>> {
         let core = v.trim_start_matches('v').split(['-', '+']).next()?;

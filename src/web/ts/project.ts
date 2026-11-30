@@ -1,4 +1,3 @@
-// Project page: file browser / viewer for one version, line picker, history, forks.
 import { h, clear, fmtBytes, fmtDate, shortId, windowBox, whenClosed } from './dom.js';
 import { get, post, del, sendFile, urls, deleteProjectUrl, ApiError } from './api.js';
 import { renderViewer } from './viewer.js';
@@ -60,7 +59,7 @@ interface HistoryOptions {
   go: Go;
   canEdit: boolean;
   onMirror: boolean;
-  /** The folder being browsed or the file open in the viewer, and the versions of the line that changed it. */
+  /** The folder browsed or file open, with the versions that changed it. */
   scope?: { path: string; isDir: boolean; log: ProjectLog } | null;
   /** A version picked on the rail: shown in the graph of every line, scrolled to. */
   pick?: string;
@@ -79,15 +78,14 @@ interface HeaderOptions {
   upload: UploadTarget;
   canMerge: boolean;
   tree: VersionTree | null;
-  /** The folders on this computer that follow the project, and the one state that sums them up. */
   local: Promise<{ rows: HTMLElement[]; state: string | null }>;
-  /** "sync now" and "push…", when this person may use them. */
+  /** null when this person may not use the button. */
   syncButtons: Promise<HTMLElement | null>[];
 }
 
 const COVER_NAMES = new Set(['cover', 'folder', 'front', 'album', 'albumart', 'artwork']);
 const COVER_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp']);
-/** An image named like cover art next to `f`: the stored path (origin) to ask the server for, or null. */
+/** A cover-art image next to `f`: the stored path (origin) to ask the server for, or null. */
 function findFolderCover(tr: Tree, f: StagedFile) {
   const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/') + 1) : '';
   for (const g of tr.files.values()) {
@@ -100,7 +98,7 @@ function findFolderCover(tr: Tree, f: StagedFile) {
   return null;
 }
 
-/** The audio files in `f`'s folder (saved ones only), as the player's queue wants them. */
+/** Saved audio files in `f`'s folder (not pending ones), as the player's queue wants them. */
 function audioSiblings(tr: Tree, f: StagedFile, hrefFor: (path: string) => string) {
   const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/') + 1) : '';
   const out: AudioSibling[] = [];
@@ -121,16 +119,14 @@ export function hashFor(project: string, { line, snap, path }: PageTarget = {}) 
 }
 
 export async function projectView(root: HTMLElement, name: string, params: Record<string, string>, me: string) {
-  // Start everything at once. log/tree are keyed by line name, which the URL usually
-  // already gives us, so they need not wait for `detail`. If `detail` resolves a
-  // different line (stale/invalid `line` param), the guess is discarded and refetched.
+  // log/tree are fetched in parallel, keyed by the URL's line; if `detail` resolves a different
+  // line (stale or invalid `line` param), the guess is discarded and refetched.
   const guessLine = params.line || 'main';
   const snapParam = params.snap || '';
   const soft = <T>(p: Promise<T>) => p.catch(() => null);
   const guessLog = soft(get<ProjectLog>(urls.log(name, guessLine)));
   const guessTree = soft(get<VersionTree>(urls.tree(name, snapParam || guessLine)));
-  // The folder being browsed, or the file open in the viewer, gets a history of only the versions
-  // that changed it. Asked for alongside the rest; used only if the path is in this version.
+  // Used only if the path is in this version.
   const guessScopeLog = params.path ? soft(get<ProjectLog>(urls.log(name, guessLine, false, params.path))) : null;
   const metaP = loadFileMeta(name);
   metaP.catch(() => {}); // still surfaced by Promise.all below; this only silences it if `detail` throws first
@@ -169,22 +165,20 @@ export async function projectView(root: HTMLElement, name: string, params: Recor
     else location.hash = target;
   };
   const canEdit = detail.access === 'editor' || detail.access === 'owner';
-  // Editors work on a line of their own (created from the one they are viewing); owners write to the line they're on.
-  // A line copied from another node can't be written to: new work goes on a line of your own.
+  // Editors write to a line of their own, owners to the one they're on; a line copied from another
+  // node takes no writes.
   const onMirror = !!remoteOf(detail, line);
   const ownLine = (detail.access === 'editor' && line !== me && !!head) || onMirror;
   const upload: UploadTarget = ownLine ? { line: me, createFrom: line } : { line, createFrom: null };
   const canMerge = !onMirror && (detail.access === 'owner' || (detail.access === 'editor' && line === me)) && lineNames.length > 1;
   setUploadContext(canEdit ? { project: name, ...upload, onDone } : null);
 
-  // Removing a path saves a version on this line, so it needs a line you may write to, at its latest
-  // version. Erasing it from history as well is owner-only.
+  // Removing saves a version, so it needs a writable line at its head; erasing from history is owner-only.
   const canRemove = !snapParam && !onMirror && !!head
     && (detail.access === 'owner' || (detail.access === 'editor' && line === me));
   const removal = canRemove ? { project: name, line, canErase: detail.access === 'owner', onDone } : null;
 
-  // Where desktop-style changes (new folder, rename, move, text edits...) get saved. They become one
-  // new version on a line you may write to; anywhere else the files are read-only, and we say why.
+  // Desktop-style edits become one new version on a writable line; elsewhere files are read-only.
   let edit: UploadTarget | null = null;
   let readOnlyWhy = '';
   if (!canEdit) readOnlyWhy = 'You have view-only access to this project.';
@@ -196,12 +190,10 @@ export async function projectView(root: HTMLElement, name: string, params: Recor
 
   const syncButtons = [
     syncNowButton(name, detail, () => onDone()),
-    // Admins can send a line of their own to a linked node (it arrives there as a copy to merge).
     !onMirror && head ? pushButton(name, () => onDone(), line) : Promise.resolve(null),
   ];
   const banner = peerBanner({ project: name, detail, line, lineNames, me, onDone });
-  // Folders on this computer that follow this project, shown beside the node's version. Filled in
-  // when ready: looking at a folder can take a moment, and the page must not wait for it.
+  // Filled in when ready: looking at a folder can be slow, and the page must not wait for it.
   const headFor = (l: string) => (l === line
     ? Promise.resolve(log?.snapshots?.[0])
     : get<ProjectLog>(urls.log(name, l)).then((x) => x.snapshots?.[0]).catch(() => null));
@@ -220,8 +212,6 @@ export async function projectView(root: HTMLElement, name: string, params: Recor
   );
 }
 
-// History is narrow until asked for: a graph of the project to glance at (rail.js), or the full
-// history beside it (every version, every line). Which one is remembered in this browser.
 function historyColumn(detail: Project, c: HistoryOptions) {
   const col = h('div', { class: 'history-col' });
   const show = (wide: boolean, pick?: string, remember = true) => {
@@ -242,12 +232,8 @@ function historyColumn(detail: Project, c: HistoryOptions) {
   return col;
 }
 
-// The header is one row: the project's name, a few facts to glance at, and upload. Each fact is a
-// chip that opens a drawer with the rest of it (one drawer at a time); rare actions are behind ⋯.
 function header(o: HeaderOptions) {
   const { name, detail, line, currentSnap, onDone, canEdit, me, upload, canMerge, tree } = o;
-  // Lines that are fully merged into another and may be deleted by this person: grouped in the
-  // picker so a project that collects them can be tidied at a glance.
   const tidy = detail.lines.filter((l) => l.name !== line && l.merged_into && canDeleteLine(detail.access, me, l).ok);
   const option = (l: ProjectLine) => h('option', { value: l.name, selected: l.name === line }, lineNote(l) ? `${l.name} \u00b7 ${lineNote(l)}` : l.name);
   const rest = detail.lines.filter((l) => !tidy.includes(l));
@@ -280,8 +266,6 @@ function header(o: HeaderOptions) {
     return chip;
   };
 
-  // Sync: where the copies stand (the node's, and any folder on this computer), and the buttons that
-  // move versions between nodes. Hidden until there is something to say; filled in when known.
   const syncMark = h('span', { class: 'chip-mark', 'aria-hidden': 'true' });
   const syncText = h('span', null, 'sync');
   const copies = h('div', { class: 'copies-slot' });
@@ -299,7 +283,6 @@ function header(o: HeaderOptions) {
   }).catch(() => {});
   for (const b of o.syncButtons) b.then((el) => { if (el) { syncActions.append(el); syncChip.hidden = false; } }).catch(() => {});
 
-  // Line: which one this is, how it stands, and what can be done to it.
   const others = detail.lines.length - 1;
   const lineChip = glance('line', 'Lines', [
     icon('line'), h('span', null, line),
@@ -309,7 +292,6 @@ function header(o: HeaderOptions) {
     h('div', { class: 'ph-which' },
       h('label', { class: 'picker' }, 'line ', picker),
       standing?.merged_into && h('span', { class: 'badge line-note', title: 'Everything on this line is also in the other line' }, `merged into ${standing.merged_into}`),
-      // A merged line is done with: the way to be rid of it is one click away, not in a menu.
       canEdit && standing?.merged_into && removal.ok && h('button', { class: 'button small', type: 'button', onclick: deleteHere }, 'delete line\u2026'),
       forkedFrom && h('span', { class: 'badge fork' },
         'forked from ',
@@ -318,15 +300,12 @@ function header(o: HeaderOptions) {
     h('div', { class: 'row wrap ph-drawer-actions' },
       canMerge && h('button', { class: 'button', type: 'button', onclick: () => openMergeDialog({
         project: name, into: line, lines: o.lineNames, onDone,
-        // Once merged, a line may be deleted by an owner, or by the editor it is named after.
         deletable: (l) => { const x = detail.lines.find((y) => y.name === l); return !!x && canDeleteLine(detail.access, me, { ...x, merged_into: line }).ok; },
       }) }, 'merge\u2026'),
       currentSnap && h('button', { class: 'button', type: 'button', onclick: () => forkDialog(name, currentSnap, line, canEdit) }, 'fork from this version')),
   ]);
-  // A line that is done with says so on its face, not only inside the drawer.
   if (standing?.merged_into) lineChip.classList.add('attention');
 
-  // Access: who can see it.
   const people = detail.member_count ?? (detail.owners || []).length;
   const accessChip = glance('access', 'Who can see this', [
     icon('lock'), icon('people'), h('span', null, String(Math.max(people, 1))),
@@ -339,7 +318,6 @@ function header(o: HeaderOptions) {
   ]);
   accessChip.setAttribute('aria-label', `${ownersText(detail)}${detail.access === 'viewer' ? ', view only' : ''}`);
 
-  // Size: what this version takes up, and by what.
   if (tree?.entries.length) {
     const total = tree.entries.reduce((n, e) => n + e.size, 0);
     const parts = sizeParts(tree);
@@ -388,7 +366,6 @@ function sizeParts(tree: VersionTree) {
   return [...all.slice(0, 5), { name: `${all.length - 5} more`, bytes: all.slice(5).reduce((n, p) => n + p.bytes, 0) }];
 }
 
-// "private · owned by you" / "private · owned by alice, bob"
 function ownersText(detail: Project) {
   const owners = detail.owners || [];
   const text = owners.length ? `owned by ${owners.join(', ')}` : 'no owner';
@@ -407,8 +384,7 @@ function pickCover(name: string, onDone: OnDone) {
   input.click();
 }
 
-// Rarely used actions live behind one "More" button so the header stays calm. Items that do not
-// apply to this viewer are passed as false and dropped; the menu disappears if none are left.
+// Items passed as false are dropped; with none left there is no menu.
 function moreMenu(items: MoreMenuItem[]) {
   items = items.filter(Boolean);
   if (!items.length) return null;
@@ -431,7 +407,7 @@ function moreMenu(items: MoreMenuItem[]) {
   return menu;
 }
 
-// The text of a file that exists only in the pending changes (new, or edited and not saved yet).
+// A file that exists only in the pending changes (new, or edited and not saved yet).
 function pendingTextView(container: HTMLElement, f: StagedFile) {
   const name = f.path.split('/').pop()!;
   const isMd = /\.(md|markdown)$/i.test(name);
@@ -460,7 +436,6 @@ function browserWindows(c: BrowserOptions) {
   const hrefFor = (p: string) => hashFor(name, { line, snap, path: p });
   const navTo = (p: string) => { location.hash = hrefFor(p); };
 
-  // Saving goes to the line the changes were made for; stay in the same folder afterwards.
   const saved = (toLine?: string) => {
     const target = hashFor(name, { line: toLine || line, path: desk.currentDir() });
     if (location.hash === target) window.dispatchEvent(new HashChangeEvent('hashchange'));
@@ -520,9 +495,8 @@ function browserWindows(c: BrowserOptions) {
 
 const AUTO_PREFIX = 'auto: ';
 
-// Who vouches for a version. Your own and paired nodes' versions need no warning; a key you have
-// never paired with is shown plainly, and unsigned versions are called out on copied lines
-// (older local versions are unsigned too, which is normal).
+// Own and paired nodes' versions need no warning; an unpaired key is shown plainly; unsigned
+// versions are flagged only on copied lines (older local versions are unsigned too).
 function sigBadge(sig: SnapshotSignature | null | undefined, onMirror: boolean) {
   if (!sig) return null;
   if (sig.state === 'peer') return h('span', { class: 'badge', title: 'Signed by a node you have paired with' }, `signed by ${sig.peer}`);
@@ -539,9 +513,6 @@ function historyScope(tree: VersionTree | null, path: string) {
   return isDir ? { path, isDir: true } : null;
 }
 
-// History has two views: the list of one line's versions (with actions), and the graph of every
-// line together. The choice is remembered in this browser only. Inside a folder or with a file
-// open, both show only the versions that changed it, unless asked for every version.
 function historyWindow(c: HistoryOptions) {
   // A version picked on the rail may be on any line: show it in the graph of every version.
   let mode = c.pick ? 'graph' : uiPref<'list' | 'graph'>('historyView', 'list', ['list', 'graph']);
@@ -602,8 +573,7 @@ function historyPanel(name: string, snapshots: Snapshot[], onLine: Set<string>, 
           h('button', { class: 'button small', onclick: () => go({ snap: s.id }) }, isCurrent && snapParam ? 'viewing' : 'browse'),
           h('button', { class: 'button small', onclick: () => forkDialog(name, s.id, null, canEdit) }, 'fork from this version'))));
   };
-  // Versions made by `stemma watch` pile up; fold consecutive runs of them. A version that is
-  // a line's head stays visible on its own, so nothing a person would look for is hidden.
+  // Fold runs of `stemma watch` versions; a line's head always stays visible.
   const foldable = (s: Snapshot) => (s.message || '').startsWith(AUTO_PREFIX) && !(headsAt.get(s.id) || []).length;
   for (let i = 0; i < snapshots.length;) {
     let j = i;
@@ -625,8 +595,7 @@ function historyPanel(name: string, snapshots: Snapshot[], onLine: Set<string>, 
   return [list];
 }
 
-/** Deleting needs the project's name typed back; the server insists on it too. */
-// Archive: the gentle delete. Hides the project and makes it read-only; nothing is removed.
+// Hides the project and makes it read-only; nothing is removed.
 function archiveDialog(name: string) {
   const error = h('p', { class: 'error', role: 'alert' });
   const confirmBtn = h('button', { type: 'submit', class: 'button primary' }, 'archive project');
@@ -655,8 +624,8 @@ function archiveDialog(name: string) {
   dialog.showModal();
 }
 
-// Permanent delete: removes the project from this node's history entirely and frees its files.
-// `onDone` runs after success (the project page goes back to the list).
+// Removes the project from this node's history and frees its files; the name must be typed back
+// (the server checks it too).
 export function deleteDialog(name: string, detail: Project | null, onDone: () => void = () => { location.hash = '#/'; }) {
   const input = h('input', { type: 'text', autocomplete: 'off', 'aria-label': 'Project name', placeholder: name });
   const error = h('p', { class: 'error', role: 'alert' });

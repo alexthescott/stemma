@@ -1,9 +1,6 @@
-//! Browser uploads: files are streamed into a per-user staging session, then
-//! committed as one new snapshot. Nothing touches a line until `commit`.
-//!
-//! Staged files are already in the chunk store (content-addressed, so a
-//! re-upload of unchanged data costs no extra disk); until committed they are
-//! unreferenced objects that gc's grace period protects.
+//! Browser uploads: streamed into a per-user staging session, committed as one snapshot; nothing
+//! touches a line until `commit`. Staged chunks are unreferenced objects until then; gc's grace
+//! period protects them.
 
 use super::error::{ApiError, ApiResult};
 use super::session::Session;
@@ -43,9 +40,8 @@ const UPLOAD_TTL: Duration = Duration::from_secs(12 * 3600);
 
 const MAX_FILES_PER_UPLOAD: usize = 200_000;
 
-/// Most bytes one zip may expand to, and the most it may expand relative to its own size once
-/// it is big enough for that to matter. Stops a few-megabyte zip of zeros from costing hours of
-/// hashing and, with varied content, the whole disk.
+/// Absolute and relative to the zip's size, so a few-megabyte zip of zeros can't cost hours of
+/// hashing or the disk.
 const MAX_UNPACKED_BYTES: u64 = 4 << 40;
 
 const MAX_EXPANSION_RATIO: u64 = 1000;
@@ -68,16 +64,14 @@ struct Staged {
 /// last reference goes away (upload committed, cancelled, expired, or server restarted).
 struct PartFile {
     file: std::path::PathBuf,
-    /// Normalized project path this will become.
     path: String,
     declared: u64,
     /// The whole file's hash, when the client said: a later attempt at the same content carries on.
     file_hash: Option<String>,
     len: AtomicU64,
     busy: AtomicBool,
-    /// A `.zip` to unpack into the upload when it is complete, rather than a file to keep. It
-    /// comes in pieces like any big file, so no single request is larger than a piece (proxies
-    /// such as Cloudflare refuse request bodies over 100 MB).
+    /// A `.zip` to unpack when complete. It arrives in pieces because proxies such as Cloudflare
+    /// refuse bodies over 100 MB.
     zip: bool,
     /// The room reserved for `declared` bytes is handed back when the part goes without its
     /// bytes being staged (given up, expired, refused). Weak: the part lives inside the state.
@@ -156,8 +150,6 @@ fn not_found() -> ApiError {
     ApiError::not_found("no such upload (it may have expired)")
 }
 
-/// Runs `f` on the caller's own upload session.
-/// Counts a file the ignore rules leave out, and says so to the uploader.
 fn skip_ignored(state: &AppState, id: &str, user: i64) -> ApiResult<Json<Value>> {
     with_upload(state, id, user, |u| {
         u.skipped += 1;
@@ -166,7 +158,6 @@ fn skip_ignored(state: &AppState, id: &str, user: i64) -> ApiResult<Json<Value>>
     Ok(Json(json!({ "skipped": true })))
 }
 
-/// Notes a file that can't be stored under its name (shown in the upload's summary), and refuses it.
 fn refuse_bad_name(state: &AppState, id: &str, user: i64, msg: String) -> ApiResult<Json<Value>> {
     let noted = msg.clone();
     with_upload(state, id, user, move |u| {
@@ -191,17 +182,14 @@ fn with_upload<T>(
     }
 }
 
-// ---- path classification ----
-
 enum Verdict {
     Keep(String),
     Ignored,
     Bad(String),
 }
 
-/// Same rules as folder ingest: ignore junk, normalize to NFC, reject names that
-/// cannot exist on every platform. Ignore rules are checked on the raw name first
-/// so Finder's `Icon\r` is skipped rather than flagged.
+/// Same rules as folder ingest. Ignore rules see the raw name first, so Finder's `Icon\r` is
+/// skipped rather than flagged.
 fn classify(rules: &IgnoreRules, raw: &str) -> Verdict {
     let junk = |c: &str| c == "__MACOSX" || c == ".stemma";
     if raw.split('/').any(junk) || rules.is_path_ignored(raw) {
@@ -224,8 +212,6 @@ fn classify(rules: &IgnoreRules, raw: &str) -> Verdict {
 fn snapshot_of(state: &AppState, id: &str, user: i64) -> ApiResult<Upload> {
     with_upload(state, id, user, |u| Ok(u.clone()))
 }
-
-// ---- handlers ----
 
 #[derive(Deserialize)]
 pub struct CreateBody {

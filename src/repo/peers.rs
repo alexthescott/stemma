@@ -1,12 +1,8 @@
-//! Paired nodes (peers): who they are, what they may read, one-time pairing codes, and the
-//! single-use record of signed requests. Everything here is local metadata; no objects move.
-
 use super::{Repo, RepoError, Result};
 use crate::db::{from_sql_int, to_sql_int};
 use crate::identity::{random_hex, MAX_SKEW_SECS};
 use rusqlite::{params, OptionalExtension};
 
-/// A pairing code stays valid this long.
 pub const INVITE_TTL_SECS: u64 = 15 * 60;
 /// Most outstanding pairing codes; stops a script from filling the table.
 const MAX_INVITES: i64 = 20;
@@ -23,8 +19,7 @@ pub struct Peer {
     pub signin_allowed: bool,
     /// Whether both nodes are one person's, or two people's.
     pub kind: PeerKind,
-    /// The node admin's switch for letting this pairing clone projects; `None` is the default
-    /// for its kind (see [`Peer::cloning_allowed`]).
+    /// The node admin's cloning switch; `None` is the default for its kind.
     pub cloning: Option<bool>,
 }
 
@@ -67,10 +62,9 @@ fn code_hash(code: &str) -> String {
         .to_string()
 }
 
-/// The shared secret both nodes derive from a pairing code. The code itself never crosses the
-/// wire: the joiner proves it holds it with [`pairing_proof`], and the answerer proves the same
-/// back with a MAC keyed by this secret, so a node in the middle can neither learn the code
-/// from the request nor impersonate the answerer.
+/// The code never crosses the wire: the joiner proves it with [`pairing_proof`], the answerer with
+/// a MAC keyed by this secret, so a node in the middle can't learn the code or impersonate the
+/// answerer.
 pub fn pairing_secret(code: &str) -> String {
     code_hash(code)
 }
@@ -83,7 +77,6 @@ pub fn pairing_proof(secret: &str, joiner_pubkey: &str) -> String {
         .to_string()
 }
 
-/// Longest peer name we store.
 const MAX_PEER_NAME: usize = 64;
 
 fn peer_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Peer> {
@@ -150,7 +143,6 @@ const PEER_COLS: &str =
     "id, name, pubkey, url, created_at, last_seen, signin_allowed, kind, cloning";
 
 impl Repo {
-    /// The project's cross-node identity.
     pub fn project_uid(&self, project: &str) -> Result<String> {
         self.conn
             .query_row(
@@ -162,7 +154,7 @@ impl Repo {
             .ok_or_else(|| RepoError::NotFound(format!("project {project:?}")))
     }
 
-    /// Makes a one-time pairing code, valid for [`INVITE_TTL_SECS`]. Only its hash is stored.
+    /// Valid for [`INVITE_TTL_SECS`]. Only its hash is stored.
     pub fn create_peer_invite(&mut self) -> Result<String> {
         let now = to_sql_int(self.now());
         self.conn.execute(
@@ -193,11 +185,10 @@ impl Repo {
         Ok(peer)
     }
 
-    /// Answers a pairing request: finds the open invite whose secret matches `proof`, spends it
-    /// and records the peer, all in one transaction. A name that is already taken rolls the
-    /// whole thing back, so it doesn't burn the code. `Ok(None)` means no invite matched; this
-    /// says nothing about names or keys, so it can't be used to probe them. Returns the secret
-    /// so the caller can prove it holds the code too.
+    /// Finds the open invite matching `proof`, spends it and records the peer in one transaction; a
+    /// taken name rolls back without burning the code. `Ok(None)`: no invite matched, which says
+    /// nothing about names or keys. Returns the secret so the caller can prove it holds the code
+    /// too.
     pub fn pair_with_proof(
         &mut self,
         proof: &str,
@@ -269,16 +260,14 @@ impl Repo {
         let key = self.peer_by_name(name)?.pubkey;
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM peers WHERE name = ?1", params![name])?;
-        // People it vouched for are signed out: the trust their sessions rest on is gone. Their
-        // accounts stay, with their project access, in case the node is paired again.
+        // Their sessions rest on its trust, so they end; accounts and access stay in case it pairs
+        // again.
         super::linked::end_sessions_from(&tx, &key)?;
-        // Nobody it vouched for stays an admin here.
         super::linked::demote_admins_from(&tx, &key)?;
         tx.commit()?;
         Ok(())
     }
 
-    /// Lets `peer` read `project`.
     pub fn allow_peer(&mut self, peer: &str, project: &str) -> Result<()> {
         let p = self.peer_by_name(peer)?;
         let pid = self.project_id(project)?;
@@ -322,7 +311,6 @@ impl Repo {
             .optional()?)
     }
 
-    /// Marks the pairing as the same person's two nodes, or as two people's.
     pub fn set_peer_kind(&mut self, peer: &str, kind: PeerKind) -> Result<()> {
         let key = self.peer_by_name(peer)?.pubkey;
         let tx = self.conn.transaction()?;
@@ -351,12 +339,11 @@ impl Repo {
         Ok(())
     }
 
-    /// Whether project admins may let `peer` clone projects (see [`Peer::cloning_allowed`]).
     pub fn cloning_allowed(&self, peer: &str) -> Result<bool> {
         Ok(self.peer_by_name(peer)?.cloning_allowed())
     }
 
-    /// Sets (or clears) the address used to reach a peer. The address must be a valid node URL.
+    /// The address must be a valid node URL.
     pub fn set_peer_url(&mut self, peer: &str, url: Option<&str>) -> Result<()> {
         if let Some(u) = url {
             if u.len() > 200 || crate::net::host::parse_server_url(u).is_err() {
@@ -421,7 +408,7 @@ impl Repo {
             .optional()?)
     }
 
-    /// Remembers that this node just did `kind` (`fetch`, `push` or `received`) with a peer for a
+    /// Records that this node just did `kind` (`fetch`, `push` or `received`) with a peer for a
     /// project.
     pub fn note_peer_activity(
         &mut self,
@@ -627,7 +614,6 @@ mod tests {
         r.remove_peer("bob").unwrap();
         assert_empty!(r.list_peers().unwrap());
         assert!(r.remove_peer("bob").is_err());
-        // The project is untouched.
         assert!(r.project_uid("demos").is_ok());
     }
 
@@ -669,13 +655,11 @@ mod tests {
         let code = r.create_peer_invite().unwrap();
         let secret = pairing_secret(&code);
         let key = "ab".repeat(32);
-        // A proof from the wrong code matches nothing.
         let bad = pairing_proof(&pairing_secret("nope"), &key);
         assert!(r
             .pair_with_proof(&bad, &key, "bob", None)
             .unwrap()
             .is_none());
-        // A proof made for another key doesn't work for this one.
         let other = pairing_proof(&secret, &"cd".repeat(32));
         assert!(r
             .pair_with_proof(&other, &key, "bob", None)

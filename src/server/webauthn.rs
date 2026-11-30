@@ -1,6 +1,5 @@
-//! Passkey (WebAuthn) ceremonies: registering a passkey for a signed-in user, and discoverable
-//! (usernameless) login. The relying party is fixed at startup (`build_webauthn`); in-flight
-//! ceremonies live in memory (`Ceremonies`) keyed by an opaque, single-use state id.
+//! Passkey ceremonies: registration for a signed-in user, and discoverable login.
+//! In-flight ceremonies live in memory, keyed by an opaque single-use state id.
 
 use super::error::{ApiError, ApiResult};
 use super::locality::Here;
@@ -22,8 +21,8 @@ const CEREMONY_TTL: Duration = Duration::from_secs(300);
 /// Keeps a floods-worth of abandoned challenges from growing without bound.
 const MAX_CEREMONIES: usize = 256;
 
-/// Builds the relying party from config, or a `http://localhost:<port>` dev fallback when no
-/// passkey host is configured. Returns a human-readable error (shown by `serve`) on bad config.
+/// Falls back to `http://localhost:<port>` when no passkey host is configured; bad config gives a
+/// readable error.
 pub(super) fn build_webauthn(
     config: &crate::repo::StoreConfig,
     localhost_port: u16,
@@ -67,8 +66,6 @@ fn relying_party(rp_id: &str, origins: &[String]) -> Result<Webauthn, String> {
         .build()
         .map_err(|e| format!("could not build passkey relying party: {e}"))
 }
-
-// ---- in-memory ceremony store ----
 
 enum Ceremony {
     Register {
@@ -130,7 +127,6 @@ impl Ceremonies {
     }
 }
 
-/// A short, printable label for a passkey, defaulting to "Passkey".
 fn clean_label(label: Option<String>) -> String {
     let label = label.unwrap_or_default();
     let label: String = label
@@ -150,8 +146,6 @@ fn clean_label(label: Option<String>) -> String {
 fn log_webauthn(context: &str, e: &WebauthnError) {
     log_warn!("passkey", "{context}: {e}");
 }
-
-// ---- public: is the button worth showing, and usernameless login ----
 
 pub(super) async fn available(
     State(state): State<AppState>,
@@ -225,7 +219,6 @@ pub(super) async fn login_finish(
 
     let wa = state.webauthn_for(here).clone();
     let cred = body.credential;
-    // Which user (handle) and which of their credentials the authenticator asserts.
     let (handle, cred_id) = wa
         .identify_discoverable_authentication(&cred)
         .map_err(|e| {
@@ -273,8 +266,6 @@ pub(super) async fn login_finish(
     state.limiter().reset(&key);
     issue_session(&state, user_id, &name, &headers).await
 }
-
-// ---- authenticated: registering and managing passkeys ----
 
 #[derive(Deserialize)]
 pub(super) struct RegisterStart {
@@ -426,8 +417,6 @@ pub(super) async fn delete_credential(
     Ok(Json(json!({ "ok": true })))
 }
 
-// ---- confirming a change to this computer ----
-
 /// Only an admin, signed in at a browser on this computer, confirms changes to it.
 fn confirm_allowed(s: &Session, here: bool) -> ApiResult<()> {
     super::accounts::require_admin_browser(s)?;
@@ -490,7 +479,6 @@ pub(super) struct ConfirmFinish {
     credential: PublicKeyCredential,
 }
 
-/// Leaves admin mode now, without waiting for it to run out.
 pub(super) async fn confirm_leave(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,

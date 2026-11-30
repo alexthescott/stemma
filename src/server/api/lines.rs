@@ -1,5 +1,3 @@
-//! Line routes: forking, deleting, restoring and purging lines.
-
 use super::super::error::ApiResult;
 use super::super::session::Session;
 use super::super::AppState;

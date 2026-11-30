@@ -1,14 +1,6 @@
-//! The Nodes page: link to other nodes, choose which way each project may move, and run the
-//! explicit actions: check what is new, fetch, preview a push, push.
-//!
-//! Nothing here runs by itself. Every transfer is a button press that moves whole versions
-//! (snapshots); there is no background syncing between nodes. Transfers run as a separate
-//! `stemma peer ...` process, exactly like "sync now", so a slow download never stalls the web
-//! server, and each uses the same checks as the command line: every object is hashed before it is
-//! stored, lines of your own never move, and what arrives is filed as `line@peer`.
-//!
-//! Reading is for admins; changing anything is for an admin at the web page, not a token left on
-//! a laptop (a node pairing is a trust decision, like creating an account).
+//! Nothing here runs by itself: each transfer is a button press, run as a separate `stemma peer`
+//! process with the command line's checks. Reading is for admins; changing is for an admin at the
+//! web page, not a token (a pairing is a trust decision).
 
 use super::accounts::{require_admin, require_admin_browser};
 use super::error::{ApiError, ApiResult};
@@ -26,7 +18,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-/// How many finished jobs are kept for the page to read.
 const KEEP_JOBS: usize = 60;
 
 #[derive(Clone, Debug, Default)]
@@ -76,7 +67,6 @@ fn list_peer(r: &crate::repo::Repo, p: &Peer) -> Result<Value, crate::repo::Repo
     }))
 }
 
-/// `GET /api/nodes`: this node and every paired node, with what each may do here.
 pub async fn list(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
@@ -110,7 +100,6 @@ pub async fn list(
     })))
 }
 
-/// `POST /api/nodes/invite`: a one-time code another node uses to pair with this one.
 pub async fn invite(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
@@ -138,13 +127,11 @@ pub struct JoinBody {
     /// What to call the other node here (default: the name it reports).
     #[serde(default)]
     name: Option<String>,
-    /// Where the other node can reach this one (optional; without it only this side can start
-    /// transfers).
+    /// Optional; without it only this side can start transfers.
     #[serde(default)]
     my_url: Option<String>,
 }
 
-/// `POST /api/nodes/join`: pair with another node using the code it made.
 pub async fn join(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
@@ -188,7 +175,7 @@ pub async fn join(
     Ok(Json(json!({ "peer": peer })))
 }
 
-/// `DELETE /api/nodes/{peer}`: unpair. Copies already received stay.
+/// Copies already received stay.
 pub async fn remove(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
@@ -201,12 +188,10 @@ pub async fn remove(
 
 #[derive(Deserialize)]
 pub struct AddressBody {
-    /// The address to reach the node at, or null for none.
     url: Option<String>,
 }
 
-/// `POST /api/nodes/{peer}/address`: change where a node is reached (its Tailscale name or IP
-/// moved, say). Pairing itself, the keys, is untouched.
+/// Pairing itself, the keys, is untouched.
 pub async fn set_address(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
@@ -230,8 +215,7 @@ pub struct SigninBody {
     allowed: bool,
 }
 
-/// `POST /api/nodes/{peer}/signin`: let the node sign its people in here, or stop it (which signs
-/// out everyone it signed in).
+/// Stopping signs out everyone it signed in.
 pub async fn set_signin(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
@@ -254,9 +238,8 @@ pub struct KindBody {
     kind: String,
 }
 
-/// `POST /api/nodes/{peer}/kind`: set a pairing back to a different person's node. Going the other
-/// way takes the home-node sign-in (`/api/nodes/{peer}/same-account/start`), never this route.
-/// Nothing is removed by it; access that arrived through the pairing stays as it is.
+/// Only towards a different person's node; the other way takes `/same-account/start`. Nothing is
+/// removed.
 pub async fn set_kind(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
@@ -303,10 +286,8 @@ pub struct SameAccountFinishBody {
     assertion: String,
 }
 
-/// `POST /api/nodes/{peer}/same-account/start`: a node admin at this node says the peer is their
-/// own node too. Answers the page on the home node to send the browser to, with a signed request
-/// whose purpose is the pairing. The home node has to be reachable from this browser: there is no
-/// pairing as one's own without signing in there.
+/// Answers the home node's page to send the browser to, with a signed request; the home node must
+/// be reachable from this browser.
 pub async fn same_account_start(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
@@ -370,12 +351,9 @@ pub async fn same_account_start(
     Ok(Json(json!({ "go": go, "node": p.name, "url": url })))
 }
 
-/// `POST /api/nodes/{peer}/same-account/finish`: back from the home node with the person's signed
-/// agreement. This node checks it, shows it to the home node (which checks it is its own), and
-/// only when that node says yes marks the pairing as one person's here too. It also lets the home
-/// node sign its person in here (the admin just agreed to that by doing this), and makes the
-/// person's account: a member with no projects until a pull brings what they have access to. They
-/// are never made an admin.
+/// Checks the signed agreement and has the home node confirm it before marking the pairing as one
+/// person's. Also lets the home node sign its person in here, as a member with no projects (never
+/// an admin).
 pub async fn same_account_finish(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
@@ -445,8 +423,7 @@ pub struct CloningBody {
     allowed: Option<bool>,
 }
 
-/// `POST /api/nodes/{peer}/cloning`: whether project admins may let this node clone projects.
-/// Turning it off keeps what was already given; it only stops new grants and the listing.
+/// Off keeps what was already given; it only stops new grants and the listing.
 pub async fn set_cloning(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
@@ -475,7 +452,6 @@ pub struct GrantBody {
     push: Option<bool>,
 }
 
-/// `POST /api/nodes/{peer}/grants`: choose which way a project may move with this peer.
 pub async fn set_grants(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
@@ -551,7 +527,6 @@ pub async fn remote(
         Ok(b) => json!({
             "reachable": true,
             "name": b["name"],
-            // What the other node lets us do with its projects.
             "may_fetch": b["projects"],
             "may_push": b["push"],
         }),
@@ -622,8 +597,7 @@ fn job_args(
     Ok(args)
 }
 
-/// Records a new running job and makes room for it by dropping the oldest finished ones. One
-/// transfer with a node at a time.
+/// Drops the oldest finished jobs. One transfer with a node at a time.
 fn register_job(state: &AppState, peer: &str, action: &str) -> ApiResult<String> {
     let id = super::session::generate_token()[..16].to_owned();
     let mut jobs = state.0.jobs.lock_or_recover();
@@ -668,8 +642,7 @@ fn last_json_line(stdout: &str) -> Option<Value> {
         .find_map(|l| serde_json::from_str::<Value>(l.trim()).ok())
 }
 
-/// Runs this binary as a separate process (so a slow transfer never stalls the web server) and
-/// returns its result, or why it failed.
+/// Runs this binary as a separate process, so a slow transfer never stalls the web server.
 fn run_job_process(
     root: &std::path::Path,
     args: &[String],
@@ -700,7 +673,6 @@ fn run_job_process(
     }
 }
 
-/// A running job for tests that look at what the page asks about running jobs.
 #[cfg(test)]
 pub(super) fn register_test_job(state: &AppState, peer: &str, action: &str) -> String {
     register_job(state, peer, action).unwrap_or_default()
@@ -732,8 +704,7 @@ fn progress_path(state: &AppState, id: &str) -> std::path::PathBuf {
         .join(format!("job-{id}.progress"))
 }
 
-/// `GET /api/arriving`: the new projects a running fetch is bringing in, with how far each has
-/// got. For the projects page, so a long download is visible. Admin only: it is the admin's fetch.
+/// For the projects page. Admin only: it is the admin's fetch.
 pub async fn arriving(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
@@ -773,7 +744,6 @@ pub async fn arriving(
     Ok(Json(json!({ "arriving": rows })))
 }
 
-/// `POST /api/nodes/{peer}/jobs`: starts one explicit action and returns its id at once.
 pub async fn start_job(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
@@ -783,7 +753,6 @@ pub async fn start_job(
     require_admin_browser(&s)?;
     let project = body.project.as_deref().filter(|p| !p.is_empty());
     let args = job_args(&body.action, &peer, project, &body.lines)?;
-    // The peer must exist.
     let name = peer.clone();
     state
         .with_repo(move |r| r.peer_by_name(&name).map(|_| ()))
@@ -817,7 +786,6 @@ fn job_failure_reason(stderr: &str) -> String {
     line.chars().take(300).collect()
 }
 
-/// `GET /api/nodes/jobs/{id}`: where an action is, and its result when it has finished.
 pub async fn job(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,

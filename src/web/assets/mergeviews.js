@@ -1,5 +1,3 @@
-// What each step of the merge dialog looks like. Each view is a function of its data; the dialog
-// (merge.ts) owns the state and says what the buttons do.
 import { h, fmtBytes, shortId } from './dom.js';
 import { getText, post, lineUrls, urls } from './api.js';
 import { errorText } from './util.js';
@@ -41,7 +39,6 @@ export function previewView({ pv, src, into, from, note, onClose, onMerge, onRev
     return [...summary, h('label', null, 'Message (optional)', note),
         h('div', { class: 'row end' }, btn('cancel', onClose), btn('merge', onMerge, 'button primary'))];
 }
-// ---- step 2: decide --------------------------------------------------------------------
 function sidePreview(project, ref, path, s) {
     if (!s)
         return h('p', { class: 'muted' }, `deleted on ${ref}`);

@@ -1,5 +1,5 @@
-//! Mirrors of other nodes' work: projects matched by `uid`, lines named `main@bob` that only a
-//! pull moves, and the queries a peer's pull needs answered. Nothing here touches local lines.
+//! Mirrors of other nodes' work (`main@bob`, moved only by a pull). Nothing here touches local
+//! lines.
 
 use super::{hash_col, Repo, RepoError, Result};
 use crate::db::to_sql_int;
@@ -10,7 +10,6 @@ use std::collections::HashSet;
 /// How a peer's line compares with the local line of the same name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineSync {
-    /// Same version on both sides.
     InSync,
     /// The peer is ahead and we have nothing it lacks: the local line can simply move forward.
     FastForward,
@@ -18,7 +17,6 @@ pub enum LineSync {
     Ahead,
     /// Both sides have versions the other lacks: a merge (or a fork) is the user's decision.
     Diverged,
-    /// There is no local line of that name yet.
     New,
 }
 
@@ -41,9 +39,8 @@ pub struct MirrorStatus {
     /// The line's name on the peer, e.g. `main`.
     pub remote_line: String,
     pub peer_pubkey: String,
-    /// The peer's name here, unless it has been unpaired.
+    /// `None` once unpaired.
     pub peer_name: Option<String>,
-    /// The local line it is compared with, if there is one.
     pub local: Option<String>,
     pub state: LineSync,
 }
@@ -63,8 +60,8 @@ impl Repo {
             .optional()?)
     }
 
-    /// A new project that keeps another node's `uid`, so later pulls match it however either
-    /// side renames it. Starts with an empty local `main`, like any project.
+    /// Keeps another node's `uid`, so later pulls match it however either side renames it. Starts
+    /// with an empty `main`.
     pub fn create_project_with_uid(&mut self, name: &str, uid: &str) -> Result<super::ProjectId> {
         if uid.len() != 32 || !uid.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
             return Err(RepoError::Invalid("project uid".into()));
@@ -256,7 +253,6 @@ impl Repo {
         Ok(())
     }
 
-    /// How each mirror in a project compares with the local line of the same name.
     pub fn mirror_status(&self, project: super::ProjectId) -> Result<Vec<MirrorStatus>> {
         let mut st = self.conn.prepare(
             "SELECT l.name, l.remote_name, l.remote_peer, l.head_snapshot_id,
@@ -373,7 +369,6 @@ impl Repo {
         Ok(out)
     }
 
-    /// Heads of the mirrors made from one peer.
     pub fn mirror_heads(&self, project: super::ProjectId, peer_pubkey: &str) -> Result<Vec<Hash>> {
         let mut st = self.conn.prepare(
             "SELECT head_snapshot_id FROM lines

@@ -1,6 +1,4 @@
-// Profile pictures: a round avatar (the picture, or the person's initials when they have none),
-// and the settings control to change or remove your own. The server stores one small square PNG
-// per person and never the original photo.
+// The server stores one small square PNG per person and never the original photo.
 import { h } from './dom.js';
 import { sendFile, del } from './api.js';
 import { errorText } from './util.js';
@@ -8,7 +6,6 @@ import { errorText } from './util.js';
 const missing = new Set();
 // Raised when your own picture changes, so this page fetches the new one instead of reusing the old.
 let bust = 0;
-/** A round avatar for the account `name`: its picture, or initials when there is none. */
 export function avatar(name, size = 32) {
     const initials = h('span', { class: 'avatar-initials', 'aria-hidden': 'true' }, initialsOf(name));
     const wrap = h('span', { class: 'avatar', title: name, 'data-name': name, 'data-size': size, style: { width: `${size}px`, height: `${size}px`, fontSize: `${Math.max(9, Math.round(size * 0.4))}px` } }, initials);
@@ -22,7 +19,6 @@ export function avatar(name, size = 32) {
     wrap.append(img);
     return wrap;
 }
-/** `name` with their avatar in front, for lists and bylines. */
 export function byline(name, size = 20) {
     return h('span', { class: 'byline' }, avatar(name, size), h('span', null, name));
 }
@@ -31,7 +27,7 @@ export function initialsOf(name) {
     const letters = parts.length > 1 ? parts[0][0] + parts[parts.length - 1][0] : (parts[0] || '?').slice(0, 2);
     return letters.toUpperCase();
 }
-/** The settings control: preview, change picture, remove. `onChange` runs after a save or removal. */
+/** `onChange` runs after a save or removal. */
 export function avatarEditor(name, onChange) {
     // Every avatar of yours already on the page (the top bar included) is redrawn with the new one.
     const changed = () => {

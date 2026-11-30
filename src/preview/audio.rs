@@ -1,5 +1,3 @@
-//! Audio previews: waveform peaks (decode to mono PCM, downsample) and an AAC proxy.
-
 use super::ffmpeg;
 use crate::failure::Failure;
 use serde_json::json;
@@ -12,13 +10,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const SAMPLE_RATE: u32 = 8000;
-/// The most peaks one waveform keeps (about 100 KB of JSON). The number of peaks follows the
-/// audio, not the screen: a file of up to this many samples keeps one peak per sample, so a short
-/// hit stays detailed when drawn wide, and longer files are thinned only as far as needed. The
-/// browser draws as many bars as its window is wide, from whichever peaks fall inside it.
+/// Why: docs/decisions/2026-11-30-preview-waveform-peaks.md.
 pub const MAX_PEAKS: usize = 16_384;
 
-/// Formats every browser plays natively and compactly: no proxy needed.
+/// Every browser plays these as-is: no proxy needed.
 pub fn browser_friendly(ext: &str) -> bool {
     matches!(ext, "mp3" | "m4a" | "aac" | "ogg" | "oga" | "opus")
 }
@@ -55,8 +50,6 @@ fn reduce(windows: &[f32], target: usize) -> Vec<f32> {
         .collect()
 }
 
-/// Decodes `src` with ffmpeg and returns the waveform JSON text.
-/// Peaks are scaled so the loudest is 1.0, which keeps quiet material readable.
 pub fn waveform_json(ffmpeg_bin: &Path, src: &Path) -> Result<String, Failure> {
     let child = Command::new(ffmpeg_bin)
         .args(["-nostdin", "-v", "error"])
@@ -122,9 +115,7 @@ fn read_samples(pcm: &mut impl Read, peaks: &mut Peaks) -> std::io::Result<()> {
     }
 }
 
-/// The loudest sample in each window of a stream. Peaks are collected at the finest grain (one
-/// sample) and coarsened by merging neighbours whenever the buffer fills, so memory stays
-/// bounded however long the file is.
+/// Coarsens by merging neighbours whenever the buffer fills, so memory stays bounded.
 struct Peaks {
     windows: Vec<f32>,
     /// Samples per entry in `windows`.
@@ -164,7 +155,7 @@ impl Peaks {
         }
     }
 
-    /// The windows (a partial last one included) and how many samples there were.
+    /// Includes a partial last window; the count is of samples.
     fn finish(mut self) -> (Vec<f32>, u64) {
         if self.in_window > 0 {
             self.windows.push(self.peak);
@@ -173,8 +164,7 @@ impl Peaks {
     }
 }
 
-/// The waveform JSON for `windows` of `total` samples: at most [`MAX_PEAKS`] peaks, rounded,
-/// scaled so the loudest is 1.0.
+/// At most [`MAX_PEAKS`] peaks, rounded, scaled so the loudest is 1.0.
 fn waveform_text(windows: &[f32], total: u64) -> String {
     let mut peaks = reduce(windows, MAX_PEAKS);
     let max = peaks.iter().copied().fold(0.0, f32::max);
@@ -198,7 +188,6 @@ fn waveform_text(windows: &[f32], total: u64) -> String {
 /// Longest tag value we keep (tags are untrusted text from inside the file).
 const MAX_TAG_LEN: usize = 200;
 
-/// Pulls the interesting fields out of `ffprobe -print_format json` output.
 pub fn summarize_probe(raw: &[u8]) -> Result<String, Failure> {
     let v: serde_json::Value = serde_json::from_slice(raw)?;
     let streams = v["streams"].as_array().map(Vec::as_slice).unwrap_or(&[]);
@@ -241,7 +230,6 @@ pub fn summarize_probe(raw: &[u8]) -> Result<String, Failure> {
     .to_string())
 }
 
-/// Runs ffprobe on `src` and returns the metadata JSON text.
 pub fn probe_json(ffprobe_bin: &Path, src: &Path) -> Result<String, Failure> {
     let child = Command::new(ffprobe_bin)
         .args(["-v", "error"])
@@ -353,7 +341,7 @@ mod tests {
         let v: serde_json::Value =
             serde_json::from_str(&waveform_json(&bin, &wav).unwrap()).unwrap();
         let n = v["peaks"].as_array().unwrap().len();
-        // 0.25 s at 8 kHz is about 2000 samples; the old 50 ms windows gave 5 peaks.
+        // 0.25 s at 8 kHz is about 2000 samples, one peak each.
         assert!((1900..=2100).contains(&n), "{n} peaks");
     }
 

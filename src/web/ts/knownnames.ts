@@ -1,5 +1,4 @@
-// The names that have signed in on this browser, so switching between your own accounts is one tap
-// on the login page. Names only: no password, token or anything that opens an account.
+// Names only: no password, token or anything that opens an account.
 const KEY = 'stemma-known-names';
 const MAX = 4;
 

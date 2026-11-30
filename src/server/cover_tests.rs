@@ -1,5 +1,3 @@
-//! Project covers over HTTP: any photo in, a dithered 1-bit plate out, with per-role access.
-
 use super::access_tests::{status, world, World};
 use super::tests::*;
 use axum::http::{Method, StatusCode};
@@ -53,7 +51,6 @@ async fn editors_set_a_cover_and_everyone_with_access_sees_a_dithered_plate() {
     assert_eq!((plate.width(), plate.height()), (640, 480));
     assert!(plate.pixels().all(|p| p.0 == [0, 255] || p.0 == [0, 0]));
 
-    // The list tells the page a cover exists; a project without one says null.
     let list = get(&w.e.app, "/api/projects", tok).await.json();
     let shared = list["projects"]
         .as_array()
@@ -63,7 +60,6 @@ async fn editors_set_a_cover_and_everyone_with_access_sees_a_dithered_plate() {
         .unwrap();
     assert!(shared["cover"].is_u64());
 
-    // A matching ETag is answered without resending the plate.
     let etag = r.header("etag").to_owned();
     let again = send(
         &w.e.app,
@@ -98,7 +94,6 @@ async fn viewers_and_strangers_cannot_change_it_or_even_see_it_exists() {
         status(&w, "sam", Method::GET, COVER, None).await,
         StatusCode::NOT_FOUND
     );
-    // No cover was set by any of that.
     assert_eq!(
         status(&w, "olga", Method::GET, COVER, None).await,
         StatusCode::NOT_FOUND

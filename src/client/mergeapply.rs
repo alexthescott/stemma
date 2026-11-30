@@ -1,22 +1,7 @@
-//! Applies a reconcile plan to a folder (files-only mode).
-//!
-//! The plan comes from [`super::reconcile`]: some files to add, replace or delete, each already
-//! decided. This is the other place (with `down.rs`) the client writes into the person's folder,
-//! so it keeps the same rules:
-//!
-//! * **Fetch everything first.** Every file to write is downloaded to a temporary file beside
-//!   its destination and checked against its hash before anything real is touched. A file the
-//!   folder already holds under another name (it was moved or renamed) is copied from there
-//!   instead, and checked the same way; its original is left for the delete step, so it is
-//!   removed (or kept in the recovery folder) by the usual rules.
-//! * **Nothing the person made is lost.** Before a file whose bytes the node has never seen (it
-//!   differs from the base version) is replaced or deleted, it is kept in the recovery folder
-//!   (`.stemma-trash/<time>/`). It is linked, not moved, so the destination is replaced in one
-//!   step and there is never a moment when the file is missing.
-//! * **Each file is re-checked right before it changes.** A file that changed since the scan
-//!   stops the run, and nothing further is touched.
-//! * **Safe to run again.** Interrupted, it can be re-planned from the folder as it is: files
-//!   already in place no longer differ, so only the rest is left to do.
+//! The other place (with `down`) that writes into the person's folder, under the same rules
+//! (docs/sync-model.md, "Files-only mode"): fetch and verify everything first; keep anything the
+//! node has never seen in `.stemma-trash/` before it is replaced or deleted; re-check each file
+//! right before it changes; safe to re-plan and run again after an interruption.
 
 use super::down::{
     announce, current_hash, failed, fetch_one, in_use_or_failed, install_new, prune_empty_parents,
@@ -31,23 +16,18 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct PlanApplied {
-    /// New files created.
     pub added: usize,
-    /// Existing files replaced by their version.
     pub replaced: usize,
-    /// Files removed.
     pub deleted: usize,
     /// Of those, files kept in the recovery folder first.
     pub kept: usize,
-    /// Of the files added or replaced, those copied from another file in the folder (it was moved
-    /// or renamed) instead of downloaded.
+    /// Of those added or replaced, copied from a moved or renamed file instead of downloaded.
     pub moved: usize,
     pub bytes: u64,
 }
 
-/// Keeps a copy of `from` at `trash/<rel>` without ever replacing something already there. A
-/// hard link where the filesystem allows (no space used, and the bytes survive the original
-/// being replaced), otherwise a copy.
+/// Never replaces something already at `trash/<rel>`. A hard link where allowed (the bytes survive
+/// the original being replaced, which then happens in one step), otherwise a copy.
 fn keep_in_trash(trash: &Path, rel: &str, from: &Path) -> Result<(), DownError> {
     let base = safe_join(trash, rel)?;
     if let Some(parent) = base.parent() {
@@ -76,7 +56,6 @@ fn changed_meanwhile(p: &str) -> DownError {
     ))
 }
 
-/// Where a plan is applied and what it came from.
 #[derive(Clone, Copy)]
 pub struct Target<'a> {
     pub root: &'a Path,
@@ -92,7 +71,6 @@ pub struct Target<'a> {
     pub opts: &'a ApplyOptions,
 }
 
-/// A file fetched and checked, waiting beside its destination to be moved into place.
 struct Staged<'a> {
     item: &'a PlanItem,
     dest: PathBuf,
@@ -103,9 +81,8 @@ struct Staged<'a> {
 /// New name -> old name, for files renamed only in case.
 type Renames = BTreeMap<String, String>;
 
-/// Files renamed only in case (`Kick.wav` -> `kick.wav`) on a drive that ignores case: the old
-/// and new names are one file here, so writing the new one and deleting the old would delete
-/// it. These are renamed in place instead.
+/// Case-only renames on a drive that ignores case: the two names are one file here, so writing
+/// the new and deleting the old would delete it. These are renamed in place instead.
 fn case_renames(target: &Target, items: &[PlanItem]) -> Renames {
     let mut out = Renames::new();
     for add in items.iter().filter(|i| i.op == Op::Add) {
@@ -122,7 +99,7 @@ fn case_renames(target: &Target, items: &[PlanItem]) -> Renames {
     out
 }
 
-/// Step 0. Looks before touching anything: names are safe and nothing unseen is in the way.
+/// Looks before touching anything: names are safe and nothing unseen is in the way.
 fn check_plan(target: &Target, items: &[PlanItem], renamed: &Renames) -> Result<(), DownError> {
     let Target { root, local, .. } = *target;
     for it in items {
@@ -152,10 +129,8 @@ fn check_plan(target: &Target, items: &[PlanItem], renamed: &Renames) -> Result<
     Ok(())
 }
 
-/// Step 1. Fetches and verifies every file to write, beside where it will go: copied from a file
-/// in the folder with the same content when there is one, downloaded otherwise. Nothing real is
-/// touched (sources included, so none is gone before every copy is made); what was fetched stays
-/// for the next run if this fails part way.
+/// Nothing real is touched, sources included, so none is gone before every copy is made. What was
+/// fetched stays for the next run if this fails part way.
 fn fetch_all<'a>(target: &Target, items: &'a [PlanItem]) -> Result<Vec<Staged<'a>>, DownError> {
     let Target {
         root,
@@ -199,8 +174,8 @@ fn fetch_all<'a>(target: &Target, items: &'a [PlanItem]) -> Result<Vec<Staged<'a
     Ok(staged)
 }
 
-/// Steps 2 and 3: the only ones that change the folder. Each file is checked again just before it
-/// is touched, and anything the node has never seen goes to the trash first.
+/// The only part that changes the folder: each file is checked again just before it is touched,
+/// and anything the node has never seen goes to the trash first.
 struct Applying<'a, 't> {
     target: &'t Target<'a>,
     renamed: &'t Renames,
@@ -225,12 +200,10 @@ impl<'a, 't> Applying<'a, 't> {
         }
     }
 
-    /// Is this file's content something the node has never seen?
     fn unsynced(&self, path: &str, cur: &str) -> bool {
         self.base.get(path).is_none_or(|b| *b != cur)
     }
 
-    /// Step 2.
     fn write(&mut self, staged: &[Staged]) -> Result<(), DownError> {
         let local = self.target.local;
         for (new, old) in self.renamed {
@@ -284,7 +257,6 @@ impl<'a, 't> Applying<'a, 't> {
         Ok(())
     }
 
-    /// Step 3.
     fn remove(&mut self, items: &[PlanItem]) -> Result<(), DownError> {
         let (root, local) = (self.target.root, self.target.local);
         for it in items.iter().filter(|i| i.op == Op::Delete) {
@@ -312,7 +284,6 @@ impl<'a, 't> Applying<'a, 't> {
     }
 }
 
-/// Applies `items` to the folder in `target`: look first, fetch everything, then write and remove.
 pub fn apply_plan(target: &Target, items: &[PlanItem]) -> Result<PlanApplied, DownError> {
     let renamed = case_renames(target, items);
     check_plan(target, items, &renamed)?;
@@ -584,7 +555,7 @@ mod tests {
         let c = case();
         // An ignored junk file the scan cannot see, sitting where a new file would go.
         write(c.dir.path(), "new/n.txt", b"something else");
-        // The scan could not see it (an ignored junk file, say), so the plan does not know of it.
+        // So the plan does not know of it.
         let mut blind = local_of(c.dir.path());
         blind.remove("new/n.txt");
         let p = plan(&c.base, &c.theirs, &blind);
@@ -730,7 +701,6 @@ mod tests {
         std::os::unix::fs::MetadataExt::nlink(&fs::metadata(p).unwrap())
     }
 
-    /// Reorganising a sample folder on the node used to download every moved file again.
     #[test]
     fn a_moved_file_is_copied_here_not_downloaded() {
         let d = tempfile::tempdir().unwrap();
@@ -747,7 +717,6 @@ mod tests {
         assert!(trashed(r).is_empty(), "the node has the old file");
         #[cfg(unix)]
         assert_eq!(names(&r.join("samples/drums/kick-01.wav")), 1);
-        // Nothing temporary is left behind.
         assert_eq!(every_file(r).len(), 1, "{:?}", every_file(r).keys());
     }
 

@@ -1,5 +1,5 @@
-//! The on-disk data directory: layout, initialization, and the "never silently
-//! create a fresh store" rule (the USB drive may simply be unplugged).
+//! The data directory: layout, initialization, and never silently creating a fresh store (the
+//! drive may simply be unplugged).
 
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
@@ -61,49 +61,36 @@ impl From<io::Error> for DataDirError {
     }
 }
 
-/// `<data_dir>/config.toml`: settings that belong to the store itself.
+/// `<data_dir>/config.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoreConfig {
     pub format_version: u32,
     /// Rehash chunks as they are served.
     #[serde(default)]
     pub verify_on_read: bool,
-    /// Passkey (WebAuthn) relying-party id: the single hostname passkeys are bound to, e.g.
-    /// `macmini.tailXXXX.ts.net`. A passkey works only from an origin whose host is this id (or a
-    /// subdomain). Leave unset to disable passkeys for remote access; see `passkey_origins`.
+    /// The one hostname passkeys are bound to (or its subdomains). Unset: no remote passkeys.
     #[serde(default)]
     pub passkey_rp_id: Option<String>,
-    /// Full origins browsers may present passkeys from, e.g. `https://macmini.tailXXXX.ts.net`.
-    /// Each must be HTTPS (WebAuthn requires a secure context) and its host must match
-    /// `passkey_rp_id` or be a subdomain of it. Passkeys are enabled only when `passkey_rp_id` is
-    /// set and at least one origin is listed. `http://localhost:<port>` is always allowed in
-    /// addition, so the server's own machine can use passkeys without any config.
+    /// HTTPS origins passkeys may come from, host matching `passkey_rp_id`. Needs `passkey_rp_id`;
+    /// `http://localhost:<port>` is always allowed as well.
     #[serde(default)]
     pub passkey_origins: Vec<String>,
-    /// The most this store may hold, in bytes (the objects: chunks, manifests, versions). New
-    /// data that would pass it is refused before anything is written; existing data is never
-    /// removed because of it. Unset: only the drive's own free space limits growth.
+    /// Bytes of objects. New data past it is refused before anything is written; existing data is
+    /// never removed because of it. Unset: no limit.
     #[serde(default)]
     pub storage_limit_bytes: Option<u64>,
-    /// The preview cache as a whole (thumbnails, waveforms, playback copies). Off: nothing new is
-    /// made or built ahead; what is already cached is still served.
+    /// Off: nothing new is made or built ahead; what is already cached is still served.
     #[serde(default = "yes")]
     pub previews_enabled: bool,
-    /// Kinds of preview switched off one by one (see `preview::KINDS`). The two heavy ones, waveforms
-    /// (ffmpeg decodes the whole file) and playback copies (a re-encode), start off; a store whose
-    /// config says nothing gets the same.
+    /// Kinds switched off (`preview::KINDS`). The heavy `waveform` and `audio` start off.
     #[serde(default = "heavy_kinds")]
     pub previews_off: Vec<String>,
-    /// The public addresses this node answers at, e.g. `https://node.sndbyte.link`, whatever sits
-    /// in front of it (Cloudflare Tunnel, Caddy, `tailscale serve`). Each must be HTTPS. When any
-    /// is listed, a request naming another host is refused (loopback, bare IP addresses and
-    /// `.local` names still work), and a request for a listed address that did not arrive over
-    /// HTTPS is sent there. Empty: any host name is answered, as before.
+    /// HTTPS only. When set, other host names are refused (loopback, bare IPs and `.local` still
+    /// work) and plain HTTP to a listed address is redirected. Empty: any host is answered.
     #[serde(default)]
     pub public_urls: Vec<String>,
-    /// The header the proxy in front writes each visitor's address into, e.g. `cf-connecting-ip`
-    /// (Cloudflare), so login limits apply per visitor instead of to everyone at once. Trusted
-    /// only on connections from this computer, where the proxy runs.
+    /// Header the proxy writes each visitor's address into (per-visitor login limits). Trusted only
+    /// on connections from this computer.
     #[serde(default)]
     pub client_ip_header: Option<String>,
 }
@@ -116,13 +103,11 @@ fn heavy_kinds() -> Vec<String> {
     vec!["waveform".to_owned(), "audio".to_owned()]
 }
 
-/// What `stemma init` sets as the limit: 500 GB (decimal, as drives are sold), which leaves a
-/// 1 TB USB drive room for backups, previews and the database.
+/// 500 GB (decimal), which leaves a 1 TB drive room for backups, previews and the database.
 pub const DEFAULT_STORAGE_LIMIT_BYTES: u64 = 500_000_000_000;
 
 impl StoreConfig {
-    /// Whether an explicit passkey relying party is configured (remote, HTTPS access). Even when
-    /// this is false, the server still enables passkeys for `http://localhost` on its own machine.
+    /// Whether `passkey_rp_id` is set. Passkeys on `http://localhost` work regardless.
     pub fn passkeys_configured(&self) -> bool {
         self.passkey_rp_id.as_ref().is_some_and(|id| !id.is_empty())
             && !self.passkey_origins.is_empty()
@@ -174,8 +159,7 @@ impl DataDir {
         self.root.join("LOCK")
     }
 
-    /// Creates a new store. The only code path that may create a data dir.
-    /// Fails if the directory already holds a store.
+    /// The only code path that may create a data dir. Fails if the directory already holds a store.
     pub fn init(root: &Path) -> Result<Self, DataDirError> {
         if Self::config_path(root).exists() || root.join("meta.db").exists() {
             return Err(DataDirError::AlreadyInitialized(root.to_owned()));
@@ -187,8 +171,7 @@ impl DataDir {
         for sub in ["objects", "previews", "tmp"] {
             fs::create_dir_all(root.join(sub))?;
         }
-        // The folder holds password hashes, session tokens, the node key and every stored file,
-        // so keep other accounts out of it. (The mode of the folder governs what is inside.)
+        // Holds password hashes, tokens, the node key and every file: keep other accounts out.
         crate::platform::set_mode(root, 0o700)?;
         // The database exists from the start, so a store without one is known to be damaged.
         crate::db::open(&root.join("meta.db"))
@@ -204,14 +187,13 @@ impl DataDir {
         })
     }
 
-    /// Opens an existing store. Never creates anything.
+    /// Never creates anything.
     pub fn open(root: &Path) -> Result<Self, DataDirError> {
         let cfg_path = Self::config_path(root);
         if !root.is_dir() || !cfg_path.is_file() || !root.join("objects").is_dir() {
             return Err(DataDirError::NotInitialized(root.to_owned()));
         }
-        // Opening a missing database would quietly make an empty one: the store would come up
-        // with no projects and no accounts.
+        // Opening a missing database would silently create an empty store.
         if !root.join("meta.db").is_file() {
             return Err(DataDirError::Damaged(root.to_owned(), "meta.db"));
         }
@@ -223,8 +205,8 @@ impl DataDir {
                 config.format_version
             )));
         }
-        // Stores made before init tightened the folder: say so rather than change a layout the
-        // owner may have set up on purpose (a service account, a shared drive).
+        // Older stores may be shared on purpose (a service account, a shared drive): warn, don't
+        // change.
         if crate::platform::is_shared(root) {
             // Once per process: the server opens the store again on some requests.
             log_warn_once!(
@@ -245,12 +227,10 @@ impl DataDir {
         })
     }
 
-    /// Changes the storage limit (`None` removes it).
     pub fn set_storage_limit(&mut self, limit: Option<u64>) -> Result<(), DataDirError> {
         self.update_config(|c| c.storage_limit_bytes = limit)
     }
 
-    /// Sets whether previews are made at all, and which kinds are switched off.
     pub fn set_previews(&mut self, enabled: bool, off: Vec<String>) -> Result<(), DataDirError> {
         self.update_config(|c| {
             c.previews_enabled = enabled;
@@ -258,8 +238,7 @@ impl DataDir {
         })
     }
 
-    /// Adds a public address (`https://host`, no path) to `public_urls` unless it is there already.
-    /// Takes effect at the next start of `stemma serve`.
+    /// `url` is `https://host`, no path. Takes effect at the next start of `stemma serve`.
     pub fn add_public_url(&mut self, url: &str) -> Result<bool, DataDirError> {
         let url = url.trim().trim_end_matches('/').to_owned();
         let host = url.strip_prefix("https://").unwrap_or("");
@@ -284,7 +263,6 @@ impl DataDir {
         Ok(true)
     }
 
-    /// Removes a public address from `public_urls`.
     pub fn remove_public_url(&mut self, url: &str) -> Result<bool, DataDirError> {
         let url = url.trim().trim_end_matches('/');
         let before = self.config.public_urls.len();
@@ -302,7 +280,6 @@ impl DataDir {
         Ok(true)
     }
 
-    /// Sets the header the proxy in front writes each visitor's address into (`None` clears it).
     pub fn set_client_ip_header(&mut self, header: Option<String>) -> Result<(), DataDirError> {
         let header = header
             .map(|h| h.trim().to_ascii_lowercase())
@@ -335,9 +312,8 @@ impl DataDir {
         Ok(())
     }
 
-    /// Read-only check for `stemma status`. `Some(true)`: a server holds the store's lock.
-    /// `Some(false)`: an initialized store nobody is serving. `None`: not an initialized store.
-    /// Creates nothing and takes no lock.
+    /// `Some(true)`: a server holds the lock; `Some(false)`: initialized, not served; `None`: not a
+    /// store. Creates nothing and takes no lock.
     pub fn probe_serving(root: &Path) -> Option<bool> {
         if !root.is_dir() || !Self::config_path(root).is_file() || !root.join("objects").is_dir() {
             return None;
@@ -352,10 +328,8 @@ impl DataDir {
         }
     }
 
-    /// The address the last server bound to, as it recorded it after taking the lock. `None`
-    /// when nothing is recorded (no server yet, or one from before this was written). Read from
-    /// `LOCK.addr` first: Windows locks are mandatory, so `LOCK` itself cannot be read while a
-    /// server holds it (and the tray then opened a remote node instead of this computer's).
+    /// `None` when nothing is recorded. Reads `LOCK.addr`: Windows locks are mandatory, so `LOCK`
+    /// can't be read while a server holds it.
     pub fn serving_addr(root: &Path) -> Option<std::net::SocketAddr> {
         ["LOCK.addr", "LOCK"]
             .iter()
@@ -363,9 +337,8 @@ impl DataDir {
             .find_map(|text| text.trim().parse().ok())
     }
 
-    /// Records the bind address so `stemma status` can tell clients where the local web UI is:
-    /// in the lock file (as older readers expect) and in `LOCK.addr` beside it, which nothing
-    /// locks. Call only while holding the lock from [`Self::lock_exclusive`].
+    /// Into the lock file (for older readers) and `LOCK.addr`, which nothing locks. Call only while
+    /// holding the lock from [`Self::lock_exclusive`].
     pub fn record_serving(root: &Path, lock: &File, addr: std::net::SocketAddr) -> io::Result<()> {
         let line = format!("{addr}\n");
         let mut f = lock;
@@ -422,12 +395,8 @@ pub fn resolve_data_dir(
     Err(DataDirError::NoDataDir)
 }
 
-/// Records `data_dir` in the user-level config file, so later commands, the background services
-/// and the tray find the store without being told. Other keys in the file are kept.
-///
-/// An existing `data_dir` that names a different store is never replaced: two stores on one
-/// computer is a choice for the person to make by editing the file, not something to undo quietly.
-/// The file is written beside itself and renamed, so a reader never sees half of it.
+/// Records `data_dir` in the user config, keeping other keys. Never replaces a `data_dir` naming a
+/// different store (two stores is the person's call). Written beside and renamed.
 pub fn remember_data_dir(config: &Path, data_dir: &Path) -> Result<(), DataDirError> {
     let mut table: toml::Table = match fs::read_to_string(config) {
         Ok(text) => text
@@ -453,7 +422,6 @@ pub fn remember_data_dir(config: &Path, data_dir: &Path) -> Result<(), DataDirEr
     Ok(())
 }
 
-/// The warning for a store on a volume that ignores who owns its files, or `None`.
 fn owners_ignored_warning(root: &Path, ignored: Option<bool>) -> Option<String> {
     (ignored == Some(true)).then(|| {
         format!(
@@ -465,8 +433,7 @@ fn owners_ignored_warning(root: &Path, ignored: Option<bool>) -> Option<String> 
     })
 }
 
-/// Says once per process when the store's volume ignores ownership. The mount table is read
-/// only the first time: the server opens the store again on some requests.
+/// Once per process; the mount table is read only the first time.
 fn warn_if_owners_ignored(root: &Path) {
     static CHECKED: std::sync::Once = std::sync::Once::new();
     CHECKED.call_once(|| {
@@ -499,7 +466,6 @@ mod tests {
         let store = dir.path().join("music");
         remember_data_dir(&config, &store).unwrap();
         assert_eq!(resolve_data_dir(None, None, Some(&config)).unwrap(), store);
-        // Same store again: fine, and nothing else in the file is lost.
         fs::write(
             &config,
             format!("other = 1\ndata_dir = {:?}\n", store.to_string_lossy()),
@@ -507,7 +473,6 @@ mod tests {
         .unwrap();
         remember_data_dir(&config, &store).unwrap();
         assert!(fs::read_to_string(&config).unwrap().contains("other = 1"));
-        // A different store is refused and the file is untouched.
         let before = fs::read_to_string(&config).unwrap();
         let err = remember_data_dir(&config, &dir.path().join("other-drive")).unwrap_err();
         assert!(err.to_string().contains("edit it by hand"), "{err}");
@@ -554,7 +519,6 @@ mod tests {
         let root = dir.path().join("store");
         DataDir::init(&root).unwrap();
         let dd = DataDir::open(&root).unwrap();
-        // A new store starts with the default limit; everything else is the plain default.
         assert_eq!(
             dd.config.storage_limit_bytes,
             Some(DEFAULT_STORAGE_LIMIT_BYTES)
@@ -637,8 +601,7 @@ mod tests {
         dd.lock_exclusive().unwrap();
     }
 
-    /// `stemma status` and the tray read where the web UI is while the server holds the lock;
-    /// on Windows the locked file itself cannot be read then.
+    /// On Windows the locked `LOCK` file can't be read while the server holds it.
     #[test]
     fn the_serving_address_is_readable_while_the_lock_is_held() {
         let dir = tempfile::tempdir().unwrap();
@@ -650,7 +613,6 @@ mod tests {
         DataDir::record_serving(&root, &lock, addr).unwrap();
         assert_eq!(DataDir::serving_addr(&root), Some(addr));
         assert!(!root.join("LOCK.addr.tmp").exists());
-        // A later server on another port replaces it.
         let other: std::net::SocketAddr = "127.0.0.1:9000".parse().unwrap();
         DataDir::record_serving(&root, &lock, other).unwrap();
         assert_eq!(DataDir::serving_addr(&root), Some(other));

@@ -1,5 +1,3 @@
-//! Thumbnails: the `image` crate for common formats, ffmpeg for the rest.
-
 use super::ffmpeg;
 use crate::failure::Failure;
 use image::imageops::FilterType;
@@ -14,8 +12,7 @@ use std::time::Duration;
 pub const SIZES: [(super::Kind, u32); 2] =
     [(super::Kind::Thumb256, 256), (super::Kind::Thumb1024, 1024)];
 
-/// Most pixels we decode into memory (about 400 MB as RGBA). A tiny file can declare enormous
-/// dimensions, and four preview workers decode at once.
+/// About 400 MB as RGBA; a tiny file can declare enormous dimensions, and workers decode at once.
 const MAX_PIXELS: u64 = 100_000_000;
 
 /// Formats the `image` crate (with our enabled features) can decode.
@@ -23,7 +20,7 @@ pub fn decodable_natively(ext: &str) -> bool {
     matches!(ext, "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp")
 }
 
-/// Writes a thumbnail with long side <= `max`, never upscaling. Returns the file extension used.
+/// Never upscales. Returns the file extension used.
 pub fn thumbnail_native(src: &Path, dest_stem: &Path, max: u32) -> Result<&'static str, Failure> {
     let reader = ImageReader::open(src)?.with_guessed_format()?;
     let mut decoder = reader.into_decoder()?;
@@ -53,7 +50,7 @@ pub fn thumbnail_native(src: &Path, dest_stem: &Path, max: u32) -> Result<&'stat
     Ok(ext)
 }
 
-/// ffmpeg fallback for TIFF, HEIC and anything else it can decode: first frame as JPEG.
+/// First frame, as JPEG.
 pub fn thumbnail_ffmpeg(
     ffmpeg_bin: &Path,
     src: &Path,

@@ -1,5 +1,3 @@
-//! Comparing an upload with the version it builds on.
-
 use super::super::error::{ApiError, ApiResult};
 use super::super::session::Session;
 use super::super::AppState;
@@ -12,8 +10,6 @@ use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-
-// ---- plan: what a commit would do ----
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {

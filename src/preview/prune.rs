@@ -1,6 +1,5 @@
-//! Retention for `previews/`: evict the oldest derived files until the cache
-//! fits a size budget. Safe because previews are regenerable; the matching
-//! `previews` rows are cleared so they get rebuilt on next view.
+//! Evicting previews is safe because they are regenerable; their `previews` rows are cleared
+//! too, so they are rebuilt on next view.
 
 use super::Kind;
 use crate::model::Hash;
@@ -75,7 +74,6 @@ fn scan(dir: &Path) -> Vec<Entry> {
     out
 }
 
-/// What the cache holds for one kind of preview.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KindTotal {
     pub kind: Kind,
@@ -83,7 +81,7 @@ pub struct KindTotal {
     pub bytes: u64,
 }
 
-/// File counts and sizes per kind, in the order of [`Kind::ALL`]; kinds with nothing are left out.
+/// In [`Kind::ALL`] order; kinds with nothing are left out.
 pub fn summarize(dir: &Path) -> Vec<KindTotal> {
     let entries = scan(dir);
     Kind::ALL
@@ -96,9 +94,8 @@ pub fn summarize(dir: &Path) -> Vec<KindTotal> {
         .collect()
 }
 
-/// Deletes the derived files (all of them, or one kind) without touching the database, so the
-/// writer lock is not held while thousands of files go. Returns (files removed, bytes freed).
-/// Only files named like previews are touched.
+/// Leaves the database alone so its writer lock isn't held while thousands of files go. Only
+/// files named like previews are touched. Returns (files removed, bytes freed).
 pub fn clear_files(dir: &Path, kind: Option<Kind>) -> std::io::Result<(usize, u64)> {
     let (mut files, mut bytes) = (0, 0);
     for e in scan(dir)
@@ -139,7 +136,7 @@ pub fn plan(dir: &Path, max_bytes: u64) -> PrunePlan {
     }
 }
 
-/// Deletes the planned files and forgets their DB rows. Returns how many files were removed.
+/// Also forgets their DB rows. Returns how many files were removed.
 pub fn execute(repo: &mut Repo, plan: &PrunePlan) -> Result<usize, Box<dyn std::error::Error>> {
     let mut removed = 0;
     for e in &plan.evict {
@@ -153,8 +150,7 @@ pub fn execute(repo: &mut Repo, plan: &PrunePlan) -> Result<usize, Box<dyn std::
     Ok(removed)
 }
 
-/// Removes every derived preview of the given file contents (thumbnails, waveforms, proxies) and
-/// forgets their DB rows. Used after a purge so nothing derived from erased files lingers.
+/// Also forgets their DB rows. After a purge, so nothing derived from erased files lingers.
 /// Returns how many files were removed.
 pub fn remove_contents(
     dir: &Path,

@@ -1,7 +1,5 @@
-// The file desktop's decisions, with no page in sight: what a folder lists, which changes a
-// paste / duplicate / move would stage, where an arrow key lands. Pure functions over the model in
-// editmodel.js, so they can be tested with Node (tests/ui/deskplan.test.mjs). desktop.js owns the
-// elements and the state and calls these.
+// Pure functions over editmodel.ts, tested with Node (tests/ui/deskplan.test.mjs); desktop.ts owns
+// the elements and the state and calls these.
 import { applyAll, listDir, uniqueName, parentOf, baseName, join, within, } from './editmodel.js';
 import { byName, kindLabel } from './deskutil.js';
 const SORTS = {
@@ -18,7 +16,7 @@ function fileState(f) {
         return 'new';
     return f.origin !== f.path ? 'moved' : '';
 }
-/** What `dir` shows, folders first, ordered by `sort` ('name' | 'size' | 'kind'). */
+/** Folders first, then by `sort`. */
 export function buildListing(staged, dir, baseDirs, sort) {
     const { dirs, files } = listDir(staged, dir, baseDirs);
     const items = [
@@ -33,11 +31,8 @@ export function buildListing(staged, dir, baseDirs, sort) {
     const byChosenSort = SORTS[sort];
     return items.sort((a, b) => dirsFirst(a, b) || byChosenSort(a, b));
 }
-/**
- * Plays one change per path over a trial copy of `staged`, so each sees the ones before it.
- * `opFor(trial, path)` returns the change, or null to skip that path, or throws to refuse.
- * Returns `{ ops }`, or `{ error }` with the plain-words reason the first refusal gave.
- */
+/** Plays one change per path over a trial copy of `staged`, so each sees the ones before it.
+  *  `opFor` returns null to skip a path or throws to refuse; the first refusal becomes `{ error }`. */
 export function planSequence(staged, paths, opFor) {
     const ops = [];
     let trial = staged;
@@ -56,21 +51,19 @@ export function planSequence(staged, paths, opFor) {
     return { ops };
 }
 const cannotNest = (dir, from) => dir === from || within(dir, from);
-/** Pasting what was cut (`clip.mode === 'cut'`) or copied into `dir`. */
 export function planPaste(staged, clip, dir) {
     const cutting = clip.mode === 'cut';
     return planSequence(staged, clip.paths, (trial, from) => {
         if (!trial.exists(from))
             return null;
         if (cutting && parentOf(from) === dir)
-            return null; // already there
+            return null;
         if (cannotNest(dir, from))
             throw new Error('A folder can’t be pasted into itself.');
         const name = uniqueName(trial, dir, baseName(from), cutting ? '' : ' copy');
         return { op: cutting ? 'move' : 'copy', from, to: join(dir, name) };
     });
 }
-/** Copies each path next to itself under a free "… copy" name. */
 export function planDuplicate(staged, paths) {
     return planSequence(staged, paths, (trial, from) => ({
         op: 'copy',
@@ -94,11 +87,8 @@ export function rangeBetween(items, anchor, target) {
     const b = items.findIndex((i) => i.path === target);
     return items.slice(Math.min(a, b), Math.max(a, b) + 1).map((i) => i.path);
 }
-/**
- * Where an arrow / Home / End key points, as an item index (not yet clamped to the list), or
- * null for any other key. `at` is the current index (-1 for none); `columns()` is how many
- * items fit on a row, asked only when a vertical arrow needs it.
- */
+/** An item index not yet clamped to the list, or null for any other key. `at` is -1 for none;
+  *  `columns()` is asked only when a vertical arrow needs it. */
 export function navIndex(key, { at, view, count, columns }) {
     const from = (step) => (at < 0 ? 0 : at + step);
     switch (key) {

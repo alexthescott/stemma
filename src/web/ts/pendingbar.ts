@@ -1,4 +1,3 @@
-// The "N changes not saved yet" bar above the file desktop: undo, discard, and save as a version.
 import { h, clear } from './dom.js';
 import { post, urls, ApiError } from './api.js';
 import { closeMenu } from './contextmenu.js';
@@ -10,10 +9,7 @@ import { errorText } from './util.js';
 
 export interface EditTarget { line: string; base: string; createFrom: string | null; saved(line?: string): void }
 
-/**
- * Redraws the bar into `box` (empty when nothing is pending).
- * pending: the shared pending changes; edit: { line, base, createFrom, saved(line) }.
- */
+/** Empty when nothing is pending. */
 export function drawPendingBar(box: HTMLElement, { pending, project, edit }: { pending: PendingChanges; project: string; edit: EditTarget | null }) {
   clear(box);
   const ops = pending.ops;

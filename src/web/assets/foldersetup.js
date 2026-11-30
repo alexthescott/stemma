@@ -1,14 +1,10 @@
-// This computer's setup: connect to a node, bring one project in to a folder, and order the nodes.
 import { h, clear, windowBox } from './dom.js';
 import { get, post } from './api.js';
 import { enc } from './util.js';
 import { act, pickFolder, render } from './folderkit.js';
 import { comparePanel } from './foldercompare.js';
 import { watchJob } from './foldertransfer.js';
-// The settings of this computer as a whole: which node it is signed in to, whether it keeps
-// history of its own, and which node it tries first. On a node they sit in the sync page's nodes
-// section; on a computer with no store this is the "set up" page. Bringing a project into a folder
-// is not here: that is a page of its own, reached from the project.
+// On a node these sit in the sync page's nodes section; with no store this is the "set up" page.
 export async function setupView(root, params) {
     // Old links asked this page to bring a project in.
     const project = params.get('project');
@@ -20,7 +16,6 @@ export async function setupView(root, params) {
     root.append(h('div', { class: 'page-head' }, h('h1', null, 'this computer'), h('span', { class: 'muted' }, 'the node this computer syncs folders with. to put a project in a folder, use “bring in…” beside it.')), err);
     root.append(...await thisComputerWindows(err));
 }
-/** Connect (when no node is signed in yet), or what this computer keeps and which node it uses. */
 export async function thisComputerWindows(err) {
     const ov = await get('/api/local/overview');
     if (!ov.remotes.length)
@@ -40,8 +35,6 @@ export async function thisComputerWindows(err) {
         await nodeOrderWindow(err),
     ];
 }
-// One project into one folder on this computer: pick the folder, see what will happen to it, press
-// bring in. Nothing else is on this page, so it is clear what is being asked.
 export async function bringView(root, project) {
     const err = h('p', { class: 'error' });
     let ov = await get('/api/local/overview');
@@ -115,8 +108,7 @@ function connectWindow(err) {
         } }, h('label', { for: 'c-url' }, 'node address'), url, h('label', { for: 'c-user' }, 'name'), user, h('label', { for: 'c-pass' }, 'password'), pass, go);
     return windowBox('connect to a node', [h('p', { class: 'muted' }, 'the node is the other stemma, for example the one on your mac mini. its address is shown where it runs.'), form]);
 }
-// Which signed-in node this computer tries first. The first one that answers is used; the rest
-// are tried in this order when it does not.
+// The first node that answers is used; the rest are tried in this order.
 async function nodeOrderWindow(err) {
     const data = await get('/api/local/nodes');
     const rows = data.nodes.map((n, i) => {

@@ -1,6 +1,5 @@
-//! Desktop-style edits from the web UI: the browser keeps a list of pending changes (new folder,
-//! rename, move, copy, delete, edited text) and sends them together; they become one new version.
-//! Applying them is pure manifest work (`repo::edit`), so moving and copying cost no disk.
+//! Desktop-style edits from the web UI, saved together as one version. Pure manifest work
+//! (`repo::edit`), so moves and copies cost no disk.
 
 use super::error::{ApiError, ApiResult};
 use super::session::Session;
@@ -46,8 +45,7 @@ pub struct EditBody {
     ops: Vec<OpBody>,
 }
 
-/// What the request asks for, once it is known to be reasonable: the message to save with and the
-/// version it is based on (`None` for a line with no versions).
+/// The base is `None` for a line with no versions.
 fn check_body(body: &EditBody) -> Result<(String, Option<Hash>), ApiError> {
     if body.ops.is_empty() {
         return Err(ApiError::bad_request("there are no changes to save"));
@@ -105,28 +103,24 @@ async fn store_text(state: &AppState, ops: Vec<OpBody>) -> ApiResult<Vec<EditOp>
     Ok(out)
 }
 
-/// One save, ready to be made in the repository.
 struct Save {
     project: String,
     uid: i64,
     role: Role,
     line: String,
     create_from: Option<String>,
-    /// The version the person was looking at.
     expected: Option<Hash>,
     ops: Vec<EditOp>,
     message: String,
     author: String,
 }
 
-/// What came of a save.
 enum Saved {
     Made {
         snapshot: Hash,
         line: String,
         changes: usize,
     },
-    /// The edits leave the version exactly as it was.
     Unchanged,
     /// The line has moved on since the person started; this is where it is now.
     Moved(Option<Hash>),

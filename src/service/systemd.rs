@@ -1,12 +1,4 @@
-//! Linux (a Raspberry Pi, a home server): a systemd *user* unit, so the server or the folder
-//! watcher starts at boot and comes back if it stops.
-//!
-//! The unit text and file locations are plain functions, tested everywhere. Only the calls to
-//! `systemctl` and `loginctl` are Linux-specific, and `--no-load` skips them.
-//!
-//! Why a *user* unit and not a system one: the data lives on a drive mounted for a person, the
-//! files it serves belong to that person, and nothing here needs root. `loginctl enable-linger`
-//! lets that person's units run at boot with nobody logged in, which is what a headless Pi needs.
+//! Why user units, not system ones: docs/decisions/2026-11-30-service-per-user-agents.md.
 
 use super::{Kind, Spec, State};
 use std::error::Error;
@@ -15,20 +7,17 @@ use std::process::Command;
 
 type Res<T> = Result<T, Box<dyn Error>>;
 
-/// The unit's file name, e.g. `stemma-serve.service`.
 pub fn unit_name(kind: Kind) -> String {
     format!("stemma-{}.service", kind.name())
 }
 
-/// Where systemd looks for a person's own units: `$XDG_CONFIG_HOME/systemd/user`, else
-/// `~/.config/systemd/user`. `xdg` is the value of `XDG_CONFIG_HOME`, passed in so tests control it.
+/// `xdg` is `XDG_CONFIG_HOME`, ignored unless absolute, as systemd does.
 pub fn unit_dir(home: &Path, xdg: Option<PathBuf>) -> PathBuf {
     xdg.filter(|p| p.is_absolute())
         .unwrap_or_else(|| home.join(".config"))
         .join("systemd/user")
 }
 
-/// `unit_dir` for this process's environment.
 pub fn default_unit_dir(home: &Path) -> PathBuf {
     unit_dir(home, xdg_config_home())
 }
@@ -39,8 +28,7 @@ fn xdg_config_home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// One word of an `ExecStart=` line. systemd splits on spaces and reads `%` and `$` itself, so a
-/// path such as `/media/pi/My Music/stemma` needs quotes, and those characters need doubling.
+/// systemd splits `ExecStart=` on spaces and expands `%` and `$`: quote the word, double those.
 fn word(s: &str) -> String {
     let escaped = s
         .replace('\\', "\\\\")
@@ -50,7 +38,6 @@ fn word(s: &str) -> String {
     format!("\"{escaped}\"")
 }
 
-/// Linux: systemd user units.
 pub struct Systemd;
 
 impl super::ServiceManager for Systemd {
@@ -115,14 +102,12 @@ impl super::ServiceManager for Systemd {
     }
 }
 
-/// The systemd unit for `spec`.
 pub fn unit(spec: &Spec) -> String {
     let exec: Vec<String> = std::iter::once(spec.exe.as_str())
         .chain(spec.args.iter().map(String::as_str))
         .map(word)
         .collect();
-    // A server whose drive is not mounted yet exits with an error; keep trying until it is.
-    // Stopping it on purpose (`systemctl stop`, `service uninstall`) sticks.
+    // A server whose drive is late exits; `Restart=always` with no start limit retries until it is.
     let network = match spec.kind {
         Kind::Serve => "After=network-online.target\nWants=network-online.target\n",
         _ => "",
@@ -158,15 +143,14 @@ fn systemctl(args: &[&str]) -> Res<std::process::Output> {
         .output()?)
 }
 
-/// What `install` did beyond writing the file, for the caller to tell the person.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Installed {
     pub path: PathBuf,
-    /// The unit will run at boot with nobody logged in (`loginctl enable-linger` worked).
+    /// `loginctl enable-linger` worked: the unit runs at boot with nobody logged in.
     pub lingering: bool,
 }
 
-/// Writes the unit into `units` (see `unit_dir`) and, unless `no_load`, enables and starts it. An existing unit is replaced.
+/// Replaces an existing unit.
 pub fn install(spec: &Spec, units: &Path, no_load: bool) -> Res<Installed> {
     let path = units.join(unit_name(spec.kind));
     std::fs::create_dir_all(path.parent().expect("has a parent"))?;
@@ -202,8 +186,7 @@ fn run(args: &[&str]) -> Res<()> {
     .into())
 }
 
-/// Lets this person's units run at boot with nobody logged in. Best effort: without it the server
-/// still starts at login, which is all a desktop needs.
+/// Best effort: without linger the unit still starts at login, which is all a desktop needs.
 fn enable_linger() -> bool {
     let Some(user) = ["USER", "LOGNAME"]
         .iter()
@@ -217,14 +200,13 @@ fn enable_linger() -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-/// Stops and removes the unit. Returns false if nothing was installed.
+/// False if nothing was installed.
 pub fn uninstall(kind: Kind, units: &Path, no_load: bool) -> Res<bool> {
     let path = units.join(unit_name(kind));
     if !path.is_file() {
         return Ok(false);
     }
     if !no_load {
-        // "Not loaded" is not an error here: the point is that it is gone afterwards.
         let _ = systemctl(&["disable", "--now", &unit_name(kind)]);
     }
     std::fs::remove_file(&path)?;
@@ -234,7 +216,6 @@ pub fn uninstall(kind: Kind, units: &Path, no_load: bool) -> Res<bool> {
     Ok(true)
 }
 
-/// Pulls `MainPID=N` out of `systemctl show` output; 0 means no process.
 fn running_pid(show: &str) -> Option<u32> {
     show.lines()
         .find_map(|l| l.strip_prefix("MainPID="))

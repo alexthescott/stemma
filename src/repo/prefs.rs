@@ -1,20 +1,12 @@
-//! Per-user interface preferences: the highlight color and light/dark theme.
-//!
-//! Stored as key/value rows in `user_prefs` (this node only; they never sync). Every value is
-//! validated before it is stored, and an unknown or no-longer-valid stored value reads back as
-//! the default, so a bad row can never break the page.
-//!
-//! A highlight is used three ways, in each theme: as a fill (buttons, the played part of a
-//! waveform), as text on the page (small marks and links), and as the background behind text
-//! (button labels). Presets carry hand-picked text shades; a custom color gets them computed,
-//! darkened or lightened just until they read at 4.5:1 on that theme's paper.
+//! Per-user interface preferences, on this node only. A stored value that is no longer valid reads
+//! as the default. Why and how colors are checked: docs/decisions/2026-11-30-repo-ui-prefs.md.
 
 use super::{Repo, RepoError};
 use rusqlite::{params, OptionalExtension};
 use std::collections::BTreeMap;
 
-/// Settings that follow the account rather than the browser: each name a page uses, and the values
-/// it accepts. Stored in `user_prefs` as `ui.<name>`; anything else is refused.
+/// Account-wide settings and the values each accepts, stored as `ui.<name>`; anything else is
+/// refused.
 pub const UI_KEYS: &[(&str, &[&str])] = &[
     ("fileView", &["icons", "list"]),
     ("fileSort", &["name", "size", "kind"]),
@@ -39,9 +31,7 @@ const DARK_INK: [u8; 3] = [0xec, 0xeb, 0xe4];
 
 /// WCAG AA for normal-size text.
 pub const MIN_TEXT_CONTRAST: f64 = 4.5;
-/// A custom fill must differ from the paper at least this much in both themes, or it would
-/// vanish as a button or waveform on one of them. Deliberately low: bright yellows and limes
-/// are fine as fills (their labels are black), only near-paper colors are refused.
+/// Minimum fill-to-paper contrast in both themes. Deliberately low: only near-paper colors vanish.
 pub const MIN_FILL_CONTRAST: f64 = 1.15;
 
 pub const DEFAULT_ACCENT: &str = "signal";
@@ -145,7 +135,6 @@ pub const PRESETS: &[Preset] = &[
 pub enum Theme {
     Light,
     Dark,
-    /// Follow the operating system.
     System,
 }
 
@@ -175,7 +164,6 @@ pub struct Prefs {
     /// A preset id, or a custom color as lowercase `#rrggbb`.
     pub accent: String,
     pub theme: Theme,
-    /// The account's device-independent settings (see [`UI_KEYS`]).
     pub ui: BTreeMap<String, String>,
 }
 
@@ -314,7 +302,7 @@ pub fn normalize_accent(accent: &str) -> Result<String> {
 }
 
 impl Repo {
-    /// The user's preferences; anything missing or no longer valid reads as the default.
+    /// Anything missing or no longer valid reads as the default.
     pub fn prefs(&self, user_id: i64) -> Result<Prefs> {
         let get = |key: &str| -> Result<Option<String>> {
             Ok(self
@@ -350,7 +338,7 @@ impl Repo {
         Ok(prefs)
     }
 
-    /// Validates, then stores, whichever of the two are given. Nothing is stored if either is bad.
+    /// Stores whichever of the two are given; nothing if either is bad.
     pub fn set_prefs(
         &mut self,
         user_id: i64,
@@ -377,7 +365,7 @@ impl Repo {
         self.prefs(user_id)
     }
 
-    /// Validates, then stores, device-independent settings. Nothing is stored if any is refused.
+    /// Nothing is stored if any is refused.
     pub fn set_ui_prefs(
         &mut self,
         user_id: i64,
@@ -492,7 +480,6 @@ mod tests {
         let p = repo.set_prefs(id, Some("tide"), None).unwrap();
         assert_eq!((p.accent.as_str(), p.theme), ("tide", Theme::Dark));
 
-        // One bad value stores nothing.
         assert!(repo.set_prefs(id, Some("acid"), Some("sepia")).is_err());
         assert_eq!(repo.prefs(id).unwrap().accent, "tide");
 
@@ -505,7 +492,6 @@ mod tests {
             .unwrap();
         assert_eq!(repo.prefs(id).unwrap().accent, DEFAULT_ACCENT);
 
-        // Removing the user removes their preferences.
         repo.remove_user("ana").unwrap();
         let n: i64 = repo
             .conn

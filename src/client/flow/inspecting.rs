@@ -1,5 +1,3 @@
-//! Comparing a linked folder with its node, without changing anything.
-
 use super::super::creds;
 use super::super::down::{self, line_head, Entry};
 use super::super::error::ClientResult;
@@ -15,9 +13,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
-
-// ---------------------------------------------------------------------------------------------
-// The base cache
 
 #[derive(Serialize, Deserialize)]
 struct BaseCache {
@@ -45,9 +40,6 @@ pub fn save_base_cache(cfg: &Path, id: &str, snapshot: &str, entries: &[Entry]) 
         let _ = creds::write_private(cfg, &cache_name(id), &text);
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// Inspecting
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct VersionInfo {

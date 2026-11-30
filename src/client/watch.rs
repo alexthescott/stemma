@@ -1,11 +1,5 @@
-//! `stemma watch`: look at linked folders now and then and say when one needs a person.
-//!
-//! Strictly read-only. It never uploads, never changes a local file and never makes a version:
-//! pushing, bringing in and reconciling are explicit actions in the web UI or on the command
-//! line. Each round it compares every folder with its node (the same comparison as
-//! `stemma reconcile`) and prints a line when a folder's state is new or has changed, so the
-//! log reads as a history of what needed attention and when. Errors never stop the loop; an
-//! unplugged drive or offline node is simply reported as that state.
+//! `stemma watch`. Strictly read-only: never uploads, changes a local file or makes a version.
+//! Errors never stop the loop; an unplugged drive or offline node is reported as a state.
 
 use super::flow;
 use super::links;
@@ -15,7 +9,6 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-/// How often folders are looked at unless told otherwise.
 pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 /// The waits before looking again at folders whose node did not answer at start-up.
@@ -28,7 +21,6 @@ const STARTUP_RETRIES: [Duration; 4] = [
 
 #[derive(Clone, Debug)]
 pub struct Config {
-    /// How long to wait between rounds.
     pub interval: Duration,
 }
 
@@ -40,7 +32,6 @@ impl Default for Config {
     }
 }
 
-/// A short phrase for what a state means for the person.
 fn describe(state: FolderState, mine: usize, behind: usize) -> String {
     match state {
         FolderState::Synced => "in sync".into(),
@@ -57,9 +48,7 @@ fn describe(state: FolderState, mine: usize, behind: usize) -> String {
     }
 }
 
-/// One round: compares every picked folder and reports the ones whose state changed since the
-/// last round (`seen` remembers the previous state per folder). Returns the folders whose node
-/// did not answer.
+/// Reports folders whose state changed since `seen`; returns those whose node did not answer.
 fn round(dir: &Path, picked: &[String], seen: &mut BTreeMap<String, FolderState>) -> Vec<String> {
     let mut offline = Vec::new();
     let all = match links::load(dir) {
@@ -91,8 +80,7 @@ fn round(dir: &Path, picked: &[String], seen: &mut BTreeMap<String, FolderState>
     offline
 }
 
-/// Looks again, a few times, at folders whose node did not answer on the first round. At login or
-/// after a restart the node may still be starting, and the next regular round is an hour away.
+/// At login the node may still be starting, and the next regular round is an hour away.
 fn settle(
     mut offline: Vec<String>,
     mut look: impl FnMut(&[String]) -> Vec<String>,
@@ -145,7 +133,6 @@ pub fn watch(target: Option<&str>, cfg: &Config, dir: &Path) -> CliResult {
     }
 }
 
-/// A launchd agent that runs `stemma watch` at login and restarts it if it stops.
 pub fn launchd_plist(exe: &str, target: Option<&str>, log: &str) -> String {
     fn esc(s: &str) -> String {
         s.replace('&', "&amp;")

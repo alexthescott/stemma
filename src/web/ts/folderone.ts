@@ -1,4 +1,3 @@
-// One folder: what changed on each side, the line it follows, and the actions that move files.
 import { h, clear, windowBox, fmtDate } from './dom.js';
 import { get, post } from './api.js';
 import { enc } from './util.js';
@@ -12,7 +11,6 @@ import { comparePanel } from './foldercompare.js';
 
 const KIND_LETTER: Record<string, string> = { added: 'A', modified: 'M', deleted: 'D', add: 'A', replace: 'M', delete: 'D' };
 
-// Every file that differs, with which side changed it.
 function fileRows(f: FolderDetail) {
   const rows: FileRow[] = [];
   if (f.plan) {
@@ -25,7 +23,6 @@ function fileRows(f: FolderDetail) {
   return rows.sort((a, b) => a.path.localeCompare(b.path));
 }
 
-// Does each side have this file?
 function existsOn(row: FileRow) {
   if (row.side === 'both') return { mine: row.kind !== 'mine_deleted', theirs: row.kind !== 'theirs_deleted' };
   if (row.side === 'theirs') return { mine: row.op !== 'add', theirs: row.op !== 'delete' };
@@ -47,8 +44,7 @@ function previewWindow(dir: string, row: FileRow | null) {
   return windowBox(row.path, h('div', { class: 'ls-sides' }, side('this folder', 'mine'), side('on the node', 'theirs')));
 }
 
-// The folder's line was merged into another, or deleted. Following another line changes no file:
-// the folder then shows how it differs from that line, with the usual plan.
+// Following another line changes no file: the folder then shows how it differs, with the usual plan.
 function lineWindow(dir: string, f: FolderDetail, err: HTMLElement, redo: Redraw) {
   const gone = f.state === 'line_gone';
   if (!gone && !f.merged_into) return null;
@@ -69,7 +65,6 @@ function lineWindow(dir: string, f: FolderDetail, err: HTMLElement, redo: Redraw
       h('div', { class: 'row wrap' }, follow, gone ? restore : null)));
 }
 
-// States with nothing to compare: say so instead of showing empty columns.
 function nothingToCompare(f: FolderDetail) {
   const text = ({
     folder_missing: 'the folder cannot be found. is a drive unplugged? it will show up again when the folder does.',
@@ -99,8 +94,7 @@ function changesWindows(f: FolderDetail) {
   ];
 }
 
-// The files that differ, filterable by who changed them, with a side-by-side preview of the one
-// picked. Returns the two windows; the state they share stays in here.
+// Returns the two windows; the state they share stays in here.
 function fileBrowser(dir: string, rows: FileRow[]) {
   let selected: FileRow | null = null;
   let filter = 'all';
@@ -131,8 +125,7 @@ function fileBrowser(dir: string, rows: FileRow[]) {
   return [windowBox(`files that differ · ${rows.length}`, [filters, list]), previewSlot];
 }
 
-// What to do about the link itself: point it at where the folder went, or stop following. Neither
-// touches any file on this computer or anything on the node.
+// Neither action touches any file on this computer or anything on the node.
 function folderTools(dir: string, f: FolderDetail, err: HTMLElement) {
   const stop = confirmButton('stop following', 'stop following this project? nothing on this computer or the node is deleted.', async () => {
     try { await post('/api/local/unfollow', { dir }); location.hash = '#/folders'; } catch (e) { err.textContent = (e as Error).message; }
@@ -168,8 +161,8 @@ export async function folderView(root: HTMLElement, dir: string) {
   if (f.stash) root.append(stashWindow(dir, f, err, redo));
 
   if (f.state === 'never_synced') {
-    // Already on its way somewhere else (a first `stemma sync` from the command line, the tray): say
-    // so and follow it, instead of offering to bring the node's version in the other way.
+    // Already on its way elsewhere (a first `stemma sync`, the tray): follow it, rather than offer to
+    // bring the node's version in the other way.
     const moving = (a: LocalActivity) => a.busy.find((b) => sameDir(b.folder, dir));
     const elsewhere = moving(await get<LocalActivity>('/api/local/activity'));
     if (elsewhere) {
@@ -201,8 +194,6 @@ export async function folderView(root: HTMLElement, dir: string) {
   ].filter(Boolean) as Node[]);
 }
 
-// A folder linked to a project that has never come down: what the node has against what is here,
-// and a bring-in that settles the files that differ.
 function neverSyncedWindow(dir: string, f: FolderDetail, err: HTMLElement, redo: Redraw, slot: Partial<FinishedMarker> = {}) {
   const pane = comparePanel(f.server, f.project, { value: dir }, f.line);
   slot.mark = pane.mark;
@@ -223,7 +214,6 @@ function neverSyncedWindow(dir: string, f: FolderDetail, err: HTMLElement, redo:
     if (await pushDir(dir, err, redo)) redo();
   }) }, 'push as the first version');
   pane.run().then(() => { if (pane.noVersions()) go.replaceWith(first); });
-  // The bring-in and its progress sit above the list, so they are the first thing on the page.
   return windowBox('not synced yet', [
     h('p', { class: 'muted' }, f.interrupted
       ? 'this project is partway down. files appear here once all of them have arrived and been checked.'

@@ -1,7 +1,5 @@
-//! Which projects a running pull is bringing in, and how far it has got, so the projects page can
-//! show them while they download. The pull runs as a separate process (see `server::nodes`), so
-//! it tells the server through a small file the server names in an environment variable. The file
-//! is only ever a display aid: the real project appears, as always, once every file has arrived.
+//! Progress of a running pull for the projects page. The pull is a separate process
+//! (`server::nodes`), so it writes a file named by [`PROGRESS_ENV`]; display only.
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -16,7 +14,7 @@ const EVERY: Duration = Duration::from_millis(400);
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Current {
     pub name: String,
-    /// Bytes stored so far, and the bytes expected (from file sizes: a little off, never exact).
+    /// `total` is estimated from file sizes, so never exact.
     pub done: u64,
     pub total: u64,
 }
@@ -28,7 +26,6 @@ pub struct Arriving {
     pub waiting: Vec<String>,
 }
 
-/// The writing side, in the pull process.
 pub struct ArrivalFile {
     path: PathBuf,
     last: Mutex<Option<Instant>>,
@@ -67,7 +64,7 @@ impl ArrivalFile {
     }
 }
 
-/// The reading side, in the server. A missing or half-understood file means nothing is shown.
+/// `None` for a missing or unreadable file.
 pub fn read(path: &Path) -> Option<Arriving> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
@@ -92,7 +89,6 @@ mod tests {
         };
         f.write(&a, true);
         assert_eq!(read(&path), Some(a.clone()));
-        // A quick second write is skipped unless forced.
         let mut b = a.clone();
         b.current.as_mut().unwrap().done = 20;
         f.write(&b, false);

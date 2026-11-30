@@ -1,5 +1,3 @@
-//! Commands that read or change a store.
-
 use super::args::{
     BackupArgs, Command, MergeArgs, PreviewsCommand, ProjectCommand, ServeArgs, SnapshotArgs,
 };
@@ -13,7 +11,6 @@ use std::error::Error;
 use std::path::Path;
 use std::time::Duration;
 
-/// How `stemma log` words who vouches for a version.
 fn sig_text(s: &crate::repo::SigStatus) -> String {
     use crate::repo::SigStatus::*;
     match s {
@@ -27,7 +24,6 @@ fn sig_text(s: &crate::repo::SigStatus) -> String {
     }
 }
 
-/// Commands that work on the store in the local data directory.
 pub(super) fn store_command(command: Command, root: &Path) -> CliResult {
     match command {
         Command::Login { .. }
@@ -112,7 +108,6 @@ pub(super) fn store_command(command: Command, root: &Path) -> CliResult {
     }
 }
 
-/// The store and one of its projects, for the commands that act on a project.
 fn open_project(
     root: &Path,
     project: &str,
@@ -122,7 +117,6 @@ fn open_project(
     Ok((repo, pid))
 }
 
-/// `stemma fork`: a new line starting where `from` is.
 fn fork_command(root: &Path, project: &str, from: &str, line: &str) -> CliResult {
     let (mut repo, pid) = open_project(root, project)?;
     let snap = repo.fork_line(pid, from, line)?;
@@ -130,8 +124,7 @@ fn fork_command(root: &Path, project: &str, from: &str, line: &str) -> CliResult
     Ok(())
 }
 
-/// `stemma delete-line`: hides a line for 14 days; one holding versions no other line has needs
-/// `--confirm`.
+/// Hides the line for 14 days; needs `confirm` when it holds versions no other line has.
 fn delete_line_command(root: &Path, project: &str, line: &str, confirm: bool) -> CliResult {
     let (mut repo, pid) = open_project(root, project)?;
     let only_here = repo
@@ -152,7 +145,6 @@ fn delete_line_command(root: &Path, project: &str, line: &str, confirm: bool) ->
     Ok(())
 }
 
-/// `stemma deleted-lines`: what can still be restored, and for how long.
 fn deleted_lines_command(root: &Path, project: &str) -> CliResult {
     let (mut repo, pid) = open_project(root, project)?;
     repo.purge_expired_lines()?;
@@ -169,7 +161,6 @@ fn deleted_lines_command(root: &Path, project: &str) -> CliResult {
     Ok(())
 }
 
-/// `stemma restore-line`.
 fn restore_line_command(
     root: &Path,
     project: &str,
@@ -182,7 +173,7 @@ fn restore_line_command(
     Ok(())
 }
 
-/// `stemma purge-line`: forgets a deleted line now (its versions stay).
+/// The line's versions stay.
 fn purge_line_command(root: &Path, project: &str, line: &str) -> CliResult {
     let (mut repo, pid) = open_project(root, project)?;
     repo.purge_deleted_line(pid, line)?;
@@ -190,7 +181,7 @@ fn purge_line_command(root: &Path, project: &str, line: &str) -> CliResult {
     Ok(())
 }
 
-/// `stemma fork-project`: a new project starting from a line of this one (no data copied).
+/// No data is copied.
 fn fork_project_command(
     root: &Path,
     project: &str,
@@ -206,7 +197,6 @@ fn fork_project_command(
     Ok(())
 }
 
-/// `stemma checkout`: writes a version out to a folder.
 fn checkout_command(root: &Path, project: &str, reference: &str, to: &Path) -> CliResult {
     let (repo, pid) = open_project(root, project)?;
     let snap = repo.resolve(pid, reference)?;
@@ -355,8 +345,7 @@ fn snapshot_command(root: &Path, args: SnapshotArgs) -> CliResult {
         },
     )?;
     println!("{}  {} files, {} bytes", id, out.files, out.bytes);
-    // A local snapshot is the owner's own act and is only refused when asked (`--within-limit`),
-    // but say so if it went over.
+    // Over the limit is refused only with `--within-limit`; otherwise just reported.
     if let Some(limit) = dd.config.storage_limit_bytes {
         if let Ok(used) = crate::repo::storage::used_bytes(repo.blobs()) {
             if used > limit {
@@ -558,7 +547,6 @@ fn merge_resolutions(
     Ok(resolutions)
 }
 
-/// What a diverged merge takes automatically, and each conflict with its chosen side.
 fn print_divergence(
     from: &str,
     into: &str,

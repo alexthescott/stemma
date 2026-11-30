@@ -1,11 +1,9 @@
-//! Profile pictures: one optional square PNG per user, shown next to their name.
-
 use super::{Repo, Result};
 use crate::db::{from_sql_int, to_sql_int};
 use rusqlite::{params, OptionalExtension};
 
 impl Repo {
-    /// Sets (or replaces) a user's picture. `png` is already-processed PNG bytes.
+    /// `png` is already-processed PNG bytes.
     pub fn set_avatar(&mut self, user: i64, png: &[u8]) -> Result<u64> {
         let now = self.now();
         self.conn.execute(
@@ -16,7 +14,7 @@ impl Repo {
         Ok(now)
     }
 
-    /// Removes a user's picture. Returns whether there was one.
+    /// Returns whether there was one.
     pub fn clear_avatar(&mut self, user: i64) -> Result<bool> {
         let n = self
             .conn

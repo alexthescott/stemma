@@ -1,8 +1,4 @@
-// Prefetching waveforms for the audio files you are scrolling past, so clicking one is instant.
-//
-// Only the rows in view plus a buffer either side are wanted (see windowqueue.js), so a folder
-// of a thousand samples never loads more than a screenful or two, and what you scroll past is
-// dropped. Results are kept in a small cache that the audio viewer reads before going to the network.
+// The audio viewer reads this cache before going to the network.
 import { WindowLoader } from './windowqueue.js';
 import { poll } from './util.js';
 import { raw } from './api.js';
@@ -24,23 +20,20 @@ async function loadWave({ url }, signal) {
 }
 const loader = new WindowLoader({ load: loadWave, concurrency: 2, capacity: 48 });
 let stopObserving = () => { };
-/** A waveform that is already loaded for this file content, or undefined. */
 export const peekWave = (key) => loader.peek(key);
-/** Keeps a waveform the viewer had to fetch itself, so the next click is instant. */
 export const rememberWave = (key, value) => loader.remember(key, value);
-/** Leaves the current folder: cancels everything in flight. */
 export function stopWatching() {
     stopObserving();
     stopObserving = () => { };
     loader.stop();
 }
-/** Watches a folder's audio rows. `rows` is [{ el, key, url }]. Replaces any earlier watch. */
+/** Replaces any earlier watch. */
 export function watchAudioRows(rows) {
     stopWatching();
     if (!rows.length || typeof IntersectionObserver === 'undefined')
         return;
     const byEl = new Map(rows.map((r) => [r.el, r]));
-    const near = new Set(); // rows inside the window right now
+    const near = new Set();
     let frame = 0;
     const update = () => {
         frame = 0;

@@ -1,11 +1,6 @@
-//! Finding a node's file in this computer's linked folders, so the web UI can play the copy on
-//! disk instead of fetching the same bytes from the node, and so a transfer into a folder can copy
-//! a file it already holds under another name ([`InFolder`]) instead of downloading it again.
-//!
-//! A file counts only when its content hash is the one asked for, so whatever state the folder is
-//! in (behind, ahead, diverged), what is served is exactly the node's file. [`find`] and
-//! [`present`] are read-only: they write nothing to a folder or to the hash cache that syncing
-//! keeps. [`InFolder`] writes only the transfer's own temporary file.
+//! A file counts only when its content hash is the one asked for, so what is served is exactly
+//! the node's file. [`find`] and [`present`] write nothing; [`InFolder`] writes only its own
+//! temporary file.
 
 use super::error::{ClientError, ClientResult};
 use super::links::{self, link_id, Link};
@@ -16,7 +11,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// The file the page wants: where it is in the project, and what it holds.
 pub struct Want<'a> {
     pub project: &'a str,
     pub path: &'a str,
@@ -37,7 +31,6 @@ pub enum Found {
 }
 
 impl Found {
-    /// The reason the page is given when the file is not here.
     pub fn reason(&self) -> &'static str {
         match self {
             Found::Here { .. } => "here",
@@ -176,19 +169,15 @@ pub fn find(cfg: &Path, want: &Want, memo: &Memo) -> ClientResult<Found> {
     })
 }
 
-/// What the folders linked to a project hold.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Presence {
-    /// Content hashes of the files in them now.
     pub hashes: BTreeSet<String>,
     /// Files whose hash was not known and not worked out in time: neither here nor not.
     pub unsure: BTreeSet<String>,
 }
 
-/// What the folders linked to `project` hold now, or `None` when no folder here follows it. A
-/// file's hash comes from the sync's cache or the memo while the file is unchanged since; files
-/// with neither (just brought in, or edited) are hashed until `budget` runs out, and the rest are
-/// listed as unsure.
+/// `None` when no folder here follows the project. Files with no fresh cached hash are hashed
+/// until `budget` runs out; the rest are listed as unsure.
 pub fn present(
     cfg: &Path,
     project: &str,
@@ -233,11 +222,8 @@ pub fn present(
     Ok(Some(out))
 }
 
-/// The files already in one folder, by content, so a transfer into it can take a file it already
-/// has (moved or renamed since) from there instead of downloading the same bytes again.
-///
-/// It goes by the hashes the transfer's own scan found and hashes nothing but the copies it makes,
-/// each checked like a download: a file that changed since the scan is simply not used.
+/// Files already in one folder, by content. Goes by the hashes the transfer's own scan found;
+/// each copy is checked like a download, and a file changed since the scan is not used.
 pub(in crate::client) struct InFolder<'a> {
     root: &'a Path,
     by_hash: HashMap<&'a str, Vec<&'a str>>,
@@ -271,9 +257,8 @@ impl<'a> InFolder<'a> {
         }
     }
 
-    /// Puts the bytes of `e` into `tmp` (its temporary file, beside where it goes) from a file in
-    /// this folder with the same content, and checks them exactly as a download is checked. False
-    /// when no file here has them now; `tmp` is then left absent for a download to fill.
+    /// Checked exactly as a download is. False when no file here has the bytes now; `tmp` is then
+    /// left absent for a download to fill.
     pub(in crate::client) fn copy_into(&mut self, e: &super::down::Entry, tmp: &Path) -> bool {
         let candidates = self
             .by_hash
@@ -355,7 +340,6 @@ fn stage_copy(
     Ok(fs::metadata(tmp)?.len() == e.size && hash_file(tmp)? == e.hash)
 }
 
-/// True when a folder linked to `project` last matched `snapshot` on its node.
 pub fn synced_to(cfg: &Path, project: &str, snapshot: &str) -> bool {
     folders_for(cfg, project).is_ok_and(|ls| {
         ls.iter()

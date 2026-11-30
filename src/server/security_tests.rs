@@ -1,5 +1,3 @@
-//! Cross-cutting security checks: sessions, CSRF, error hygiene and the embedded frontend.
-
 use super::session;
 use super::tests::*;
 use axum::http::{Method, StatusCode};
@@ -14,7 +12,6 @@ async fn api_responses_are_never_cached() {
         let r = get(&e.app, uri, &tok).await;
         assert_eq!(r.header("cache-control"), "no-store", "{uri}");
     }
-    // Errors too, including the unauthenticated ones.
     let r = send(&e.app, Method::GET, "/api/me", Req::default()).await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
     assert_eq!(r.header("cache-control"), "no-store");
@@ -85,7 +82,6 @@ async fn csrf_is_checked_for_every_unsafe_method() {
             r.status
         );
     }
-    // The token does not travel via cookie or query string.
     let r = send(
         &e.app,
         Method::POST,
@@ -109,7 +105,6 @@ async fn logout_kills_the_session_server_side() {
     assert_eq!(r.status, StatusCode::OK);
     let cleared = r.header("set-cookie");
     assert!(cleared.contains("Max-Age=0") && cleared.contains("HttpOnly"));
-    // Replaying the old cookie (e.g. one that was stolen) no longer works.
     assert_eq!(
         get(&e.app, "/api/me", &tok).await.status,
         StatusCode::UNAUTHORIZED
@@ -150,7 +145,6 @@ async fn malformed_cookies_are_just_unauthenticated() {
         .await;
         assert_eq!(r.status, StatusCode::UNAUTHORIZED, "cookie {:.40}", cookie);
     }
-    // A session token passed anywhere other than the cookie is ignored.
     let r = send(
         &e.app,
         Method::GET,
@@ -180,7 +174,6 @@ async fn session_tokens_are_stored_hashed_and_expire() {
     assert!(!stored.contains(&tok), "raw token must not be stored");
     assert!(stored.contains(&session::token_hash(&tok)));
 
-    // Push every session into the past: the cookie stops working immediately.
     db.execute("UPDATE sessions SET expires_at = 1", [])
         .unwrap();
     assert_eq!(
@@ -213,7 +206,6 @@ async fn login_does_not_reveal_which_part_was_wrong() {
     assert_eq!(wrong_pw.status, wrong_user.status);
     assert_eq!(wrong_pw.body, wrong_user.body);
     assert!(wrong_pw.headers.get("set-cookie").is_none());
-    // Odd inputs are clean 4xx responses, never a 500.
     for (n, p) in [
         ("", ""),
         ("a\0b", "x"),
@@ -241,7 +233,6 @@ async fn login_rejects_foreign_origins_and_wrong_shapes() {
     .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     assert!(r.headers.get("set-cookie").is_none());
-    // A wrong-typed body is a client error, and nothing is logged in.
     let r = send(
         &e.app,
         Method::POST,
@@ -322,8 +313,6 @@ async fn errors_do_not_leak_server_paths() {
     }
 }
 
-// ---- the embedded frontend ----
-
 fn assets_dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/web/assets")
 }
@@ -385,7 +374,6 @@ fn the_page_works_under_its_own_content_security_policy() {
         assert!(tag.contains("src="), "inline <script> in index.html: {tag}");
     }
     assert!(!lower.contains("<style"), "inline <style> in index.html");
-    // Nothing is loaded from another origin.
     for needle in ["http://", "https://", "//cdn", "//fonts"] {
         for name in asset_names() {
             if !is_code(&name) {
@@ -573,7 +561,6 @@ async fn assets_are_served_with_the_right_types_and_nothing_else() {
         assert!(ty.starts_with(want), "{name}: {ty}");
         assert_eq!(r.header("x-content-type-options"), "nosniff");
     }
-    // Source-tree and traversal probes find nothing.
     for uri in [
         "/../Cargo.toml",
         "/%2e%2e/Cargo.toml",
@@ -595,8 +582,6 @@ async fn assets_are_served_with_the_right_types_and_nothing_else() {
     }
 }
 
-// ---- hosting: health probe and reverse-proxy awareness ----
-
 #[tokio::test]
 async fn healthz_is_public_minimal_and_read_only() {
     let e = env();
@@ -604,7 +589,6 @@ async fn healthz_is_public_minimal_and_read_only() {
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.json(), json!({"ok": true}), "says nothing but ok");
     assert_eq!(r.header("x-content-type-options"), "nosniff");
-    // It can't be used to change anything.
     let r = send(&e.app, Method::POST, "/healthz", Req::default()).await;
     assert!(r.status == StatusCode::METHOD_NOT_ALLOWED || r.status.is_client_error());
 }
@@ -657,7 +641,6 @@ async fn behind_a_trusted_proxy_each_client_is_limited_on_its_own() {
             StatusCode::UNAUTHORIZED
         );
     }
-    // That client is locked out...
     assert_eq!(
         bad_login(&e.app, 50, "203.0.113.9").await,
         StatusCode::TOO_MANY_REQUESTS
@@ -672,6 +655,5 @@ async fn behind_a_trusted_proxy_each_client_is_limited_on_its_own() {
         bad_login(&e.app, 52, "9.9.9.9, 203.0.113.9").await,
         StatusCode::TOO_MANY_REQUESTS
     );
-    // A malformed header falls back to the connection address rather than erroring.
     assert!(bad_login(&e.app, 53, "garbage").await.is_client_error());
 }

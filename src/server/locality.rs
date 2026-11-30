@@ -1,35 +1,16 @@
-//! Is this browser on the same computer as the server?
-//!
-//! The web UI is served in three situations, and the page needs to know which (`/api/instance`):
-//!
-//! - `host`: a node with a store, opened on the node's own computer. Its admin may manage that
-//!   computer's linked folders.
-//! - `client`: `stemma serve` with no store (client mode), always on this computer; it proxies a
-//!   node and manages this computer's folders.
-//! - `remote`: a node opened from somewhere else (a phone, a laptop, `tailscale serve`). There is
-//!   no Stemma on that side to sync with, and the node's own folders are not that person's to see.
-//!
-//! "Local" fails closed: the connection must come from loopback, the `Host` must name loopback
-//! (a `tailscale serve` or other proxy on the same machine passes on its own public name, and a
-//! DNS-rebinding page has its own name too), no proxy header may be present, and a browser
-//! `Origin`, when sent, must name loopback too.
-//!
-//! No header check can catch a proxy on the same machine that is set up to rewrite `Host` to
-//! `localhost` and strip everything it adds. That is why changes to this computer also need a
-//! fresh passkey made for `localhost` (`session::require_machine_admin`): a browser elsewhere
-//! cannot produce one, whatever a proxy does to its requests.
+//! Is this browser on the same computer as the server? See docs/sync-model.md, "Which page am I?".
+//! No header check catches a same-machine proxy that rewrites `Host`, so changes also need a
+//! `localhost` passkey (`session::require_machine_admin`).
 
 use axum::extract::ConnectInfo;
 use axum::http::{header, HeaderMap};
 use serde::Serialize;
 use std::net::SocketAddr;
 
-/// The host names a browser on this computer reaches loopback by.
 const LOOPBACK_NAMES: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
 
-/// Headers reverse proxies and tunnels add: the generic ones, then Caddy and nginx, Cloudflare,
-/// Akamai/Fastly and Fly. Any of them means the browser is somewhere else. Tailscale's own
-/// headers are matched by prefix in `proxied`.
+/// Any of these means the browser is somewhere else. Tailscale's own headers are matched by prefix
+/// in `proxied`.
 pub(super) const PROXY_HEADERS: [&str; 14] = [
     "forwarded",
     "via",
@@ -47,7 +28,6 @@ pub(super) const PROXY_HEADERS: [&str; 14] = [
     "fly-client-ip",
 ];
 
-/// `name` is a loopback name, with a numeric port or none.
 fn names_loopback(name: &str) -> bool {
     LOOPBACK_NAMES.iter().any(|n| {
         name == *n
@@ -71,7 +51,6 @@ pub fn host_is_loopback_on(headers: &HeaderMap, port: u16) -> bool {
     LOOPBACK_NAMES.iter().any(|n| host == format!("{n}:{port}"))
 }
 
-/// The `Host` names loopback, with any port or none.
 fn host_is_loopback(headers: &HeaderMap) -> bool {
     names_loopback(host_header(headers))
 }
@@ -105,7 +84,6 @@ pub fn is_local(peer: Option<&ConnectInfo<SocketAddr>>, headers: &HeaderMap) -> 
         && origin_is_loopback(headers)
 }
 
-/// Extracts whether the request comes from a browser on this computer (`is_local`).
 pub struct Here(pub bool);
 
 impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Here {
@@ -127,16 +105,13 @@ pub enum Kind {
     Remote,
 }
 
-/// What `/api/instance` answers: which situation the page is in and what it may offer.
 #[derive(Serialize, Debug, PartialEq, Eq)]
 pub struct Instance {
     pub kind: Kind,
-    /// This server has a store of its own (a node).
     pub store: bool,
-    /// This computer's linked folders can be managed from this page.
     pub local_folders: bool,
-    /// The node's public key, when this server is a node. A computer that knows a node by
-    /// several addresses checks it before sending its token to one of the others.
+    /// A computer that knows a node by several addresses checks it before sending its token to
+    /// another.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub node: Option<String>,
 }
@@ -245,7 +220,6 @@ mod tests {
             Some(&lan),
             &headers(&[("host", "localhost:9000")])
         ));
-        // No connection info at all: fail closed.
         assert!(!is_local(None, &headers(&[("host", "localhost:9000")])));
     }
 

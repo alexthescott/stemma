@@ -1,8 +1,5 @@
-//! Project covers: any photo becomes a 1-bit ordered-dither plate, like the built-in ones.
-//!
-//! The output is a PNG that is black where there is ink and transparent elsewhere, so the UI can
-//! use it as a CSS mask over the theme ink (or highlight) and it works in both themes. Only this
-//! small mask is kept; the original photo is never stored.
+//! Project covers: a 1-bit PNG, black where inked and transparent elsewhere, used as a CSS mask so
+//! it works in both themes. The original photo is never stored.
 
 use crate::failure::Failure;
 use image::imageops::FilterType;
@@ -20,13 +17,11 @@ fn bayer8(x: u32, y: u32) -> u32 {
     4 * B4[(y % 4) as usize][(x % 4) as usize] + B2[((y / 4) % 2) as usize][((x / 4) % 2) as usize]
 }
 
-/// Decodes `bytes` (JPEG, PNG, GIF, WebP or BMP) and returns the dithered plate as PNG bytes.
 pub fn plate_png(bytes: &[u8]) -> Result<Vec<u8>, Failure> {
     let img = super::photo::decode_upright(bytes)?;
     Ok(encode(&plate(&img)))
 }
 
-/// Centre-crops to 4:3, shrinks, stretches the tones to the full range, then dithers.
 fn plate(img: &DynamicImage) -> GrayImage {
     let flat = flatten_alpha(img);
     let small = flat

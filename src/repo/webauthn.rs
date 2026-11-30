@@ -1,7 +1,5 @@
-//! Passkey (WebAuthn) credential storage. This layer is deliberately agnostic of the
-//! `webauthn-rs` types: a credential is stored as its opaque id (hex of the credential-id bytes)
-//! plus the serialized `Passkey` JSON blob, exactly as sessions store only a token hash. The
-//! server layer owns the ceremony and the webauthn-rs types.
+//! Passkey storage, agnostic of `webauthn-rs`: an opaque credential id plus the serialized
+//! `Passkey` JSON. The server owns the ceremony and the webauthn-rs types.
 
 use super::{Repo, RepoError};
 use crate::db::{from_sql_int, to_sql_int};
@@ -9,7 +7,7 @@ use rusqlite::{params, OptionalExtension};
 
 type Result<T> = std::result::Result<T, RepoError>;
 
-/// One passkey as shown to its owner. Never carries key material.
+/// Never carries key material.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CredentialInfo {
     pub id: i64,
@@ -18,8 +16,7 @@ pub struct CredentialInfo {
     pub last_used: Option<u64>,
 }
 
-/// A stored credential as the server needs it to run a ceremony: the opaque id and the serialized
-/// `Passkey`. The server deserializes `passkey_json` back into a `Passkey`.
+/// The server deserializes `passkey_json` back into a `Passkey`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StoredCred {
     pub cred_id: String,
@@ -98,7 +95,7 @@ impl Repo {
         Ok(self.conn.last_insert_rowid())
     }
 
-    /// The caller's passkeys, for the account UI. No key material.
+    /// No key material.
     pub fn credentials_for_user(&self, user_id: i64) -> Result<Vec<CredentialInfo>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, name, created_at, last_used FROM webauthn_credentials
@@ -115,7 +112,6 @@ impl Repo {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Every stored credential of a user, as the server needs them to run a ceremony.
     pub fn stored_passkeys_for_user(&self, user_id: i64) -> Result<Vec<StoredCred>> {
         let mut stmt = self
             .conn

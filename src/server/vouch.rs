@@ -1,14 +1,6 @@
-//! Signing in here with an account of another node, and vouching for our own people elsewhere.
-//! The messages and their checks are in `identity::signin`; this is the HTTP around them.
-//!
-//! - `GET /api/signin/homes` (public): the paired nodes this node's admin lets sign people in.
-//! - `POST /api/signin/elsewhere` (public): start; remembers a nonce for this browser (a cookie)
-//!   and answers the home node's page to send the browser to, with a signed request.
-//! - `POST /api/signin/vouch` (signed in, browser): at the home node, vouch for the person.
-//! - `POST /api/signin/from` (public): finish; a session for the account linked to that person.
-//!
-//! A vouched-for session lasts a day at most, so the home node is asked again at least that often;
-//! unpairing the home node or turning its right off signs those sessions out at once.
+//! Signing in here with another node's account, and vouching for ours elsewhere; the messages and
+//! checks are in `identity::signin`. A vouched-for session lasts a day at most; unpairing the home
+//! node or turning its right off ends those sessions at once.
 
 use super::error::{ApiError, ApiResult};
 use super::session::{self, Session};
@@ -24,7 +16,6 @@ use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-/// How long a session vouched for by another node lasts.
 pub const VOUCHED_SESSION_SECS: u64 = 24 * 3600;
 /// The cookie tying a sign-in to the browser that started it, so nobody can hand someone else a
 /// link that signs them in as the sender.
@@ -43,7 +34,6 @@ fn forbidden(msg: &str) -> ApiError {
     ApiError::new(StatusCode::FORBIDDEN, msg)
 }
 
-/// `GET /api/signin/homes`: the nodes that may sign people in here, for the sign-in page.
 pub(super) async fn homes(State(state): State<AppState>) -> ApiResult<Json<Value>> {
     let homes = state
         .with_read(|r| {
@@ -59,11 +49,9 @@ pub(super) async fn homes(State(state): State<AppState>) -> ApiResult<Json<Value
 
 #[derive(Deserialize)]
 pub(super) struct StartBody {
-    /// The home node's public key.
     home: String,
 }
 
-/// `POST /api/signin/elsewhere`: start signing in with another node.
 pub(super) async fn start(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -128,8 +116,7 @@ pub(super) struct VouchBody {
     peek: bool,
 }
 
-/// `POST /api/signin/vouch`: at the home node, vouch for the signed-in person at the node that
-/// asked. Only from a browser session: a token on a laptop is not the person at the screen.
+/// Only from a browser session: a token on a laptop is not the person at the screen.
 pub(super) async fn vouch(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
@@ -208,7 +195,6 @@ pub(super) struct FinishBody {
     assertion: String,
 }
 
-/// `POST /api/signin/from`: finish signing in with the home node's assertion.
 pub(super) async fn finish(
     State(state): State<AppState>,
     super::locality::Here(here): super::locality::Here,
@@ -268,9 +254,8 @@ pub(super) async fn finish(
     Ok(resp)
 }
 
-/// Tells every paired node that this node's account `user` must sign in again (its password
-/// changed, or it was removed), so sessions this node vouched for end there now rather than
-/// within the day. In the background: the change itself never waits on another node.
+/// Ends sessions this node vouched for on every paired node now, not within the day. In the
+/// background: never waited on.
 pub(super) fn sign_out_elsewhere(state: &AppState, user: i64) {
     let st = state.clone();
     tokio::spawn(async move {

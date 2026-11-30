@@ -1,6 +1,4 @@
-//! Immutable, content-addressed objects and their canonical encoding.
-//!
-//! See `docs/encoding.md` for the byte-level spec.
+//! Canonical encoding of manifests and snapshots: `docs/encoding.md`.
 
 mod hash;
 
@@ -47,8 +45,7 @@ pub struct ManifestEntry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
     entries: Vec<ManifestEntry>,
-    /// Directories that hold nothing at all (no file, no other directory), sorted by byte order.
-    /// A directory with anything under it is implied by that path and never listed here.
+    /// Only directories with nothing under them, byte-sorted; any other directory is implied.
     dirs: Vec<String>,
 }
 
@@ -69,10 +66,8 @@ impl Manifest {
         Self::with_dirs(entries, Vec::new())
     }
 
-    /// Like `new`, plus directories that should exist even though they hold nothing. Directories
-    /// already implied by a file (or by a deeper listed directory) are dropped, so the same
-    /// logical tree always encodes to the same bytes. A directory may not share its path with a
-    /// file, or sit inside one.
+    /// Implied directories are dropped so one logical tree always encodes to the same bytes.
+    /// A directory may not share its path with a file, or sit inside one.
     pub fn with_dirs(
         mut entries: Vec<ManifestEntry>,
         mut dirs: Vec<String>,
@@ -85,7 +80,6 @@ impl Manifest {
         dirs.dedup();
         let files: std::collections::HashSet<&str> =
             entries.iter().map(|e| e.path.as_str()).collect();
-        // Every proper ancestor of a path, shortest first.
         let ancestors = |p: &str| -> Vec<String> {
             p.match_indices('/')
                 .map(|(i, _)| p[..i].to_owned())
@@ -116,12 +110,11 @@ impl Manifest {
         &self.entries
     }
 
-    /// Directories that are empty in this version (see the field's docs).
+    /// Only directories with nothing under them.
     pub fn dirs(&self) -> &[String] {
         &self.dirs
     }
 
-    /// The entries and empty directories, for building a changed manifest without copying them.
     pub fn into_parts(self) -> (Vec<ManifestEntry>, Vec<String>) {
         (self.entries, self.dirs)
     }
@@ -129,8 +122,7 @@ impl Manifest {
     pub fn encode(&self) -> Vec<u8> {
         let entries: Vec<Value> = self.entries.iter().map(ManifestEntry::to_value).collect();
         let mut v = json!({ "entries": entries, "format_version": FORMAT_VERSION });
-        // Absent when there are none, so every manifest made before this field existed
-        // keeps its exact bytes and id.
+        // Absent when empty, so manifests from before `dirs` existed keep their bytes and id.
         if !self.dirs.is_empty() {
             v["dirs"] = json!(self.dirs);
         }
@@ -163,9 +155,7 @@ impl Manifest {
                 })
                 .collect::<Result<_, _>>()?,
         };
-        // `with_dirs` sorts and drops implied directories, so unsorted or non-minimal input
-        // re-encodes differently and is rejected below; the same check rejects unknown keys
-        // and stray whitespace.
+        // Re-encoding rejects unsorted or non-minimal dirs, unknown keys and stray whitespace.
         let m = Self::with_dirs(entries, dirs)?;
         if m.encode() != bytes {
             return Err(ModelError::NonCanonical);

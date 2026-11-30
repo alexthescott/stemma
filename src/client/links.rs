@@ -1,7 +1,5 @@
-//! Which local folders are linked to which project on which server.
-//!
-//! Link state lives in the user's config directory, never inside the music folder, so it can't
-//! end up in a version and can't be broken by the folder being moved or synced elsewhere.
+//! Links live in the config directory, never inside the folder, so they can't end up in a
+//! version or break when the folder is moved.
 
 use super::creds;
 use super::error::{ClientError, ClientResult};
@@ -24,7 +22,7 @@ pub struct Link {
     /// means someone else changed it, and the next sync branches instead of overwriting.
     #[serde(default)]
     pub last_synced: Option<String>,
-    /// When `last_synced` was recorded (unix seconds). Absent in links made before this field.
+    /// When `last_synced` was recorded (unix seconds); absent in older links.
     #[serde(default)]
     pub last_synced_at: Option<u64>,
 }
@@ -80,9 +78,8 @@ pub fn update<T>(
     Ok(out)
 }
 
-/// Saves what a transfer changed about its own link. A transfer can run for hours, and in that
-/// time other folders finish theirs or get unlinked, so only this one link is written, onto the
-/// file as it is now. A link that was removed meanwhile stays removed.
+/// A transfer can run for hours while other links change, so only this link is written, onto
+/// the file as it is now. A link removed meanwhile stays removed.
 pub fn store_one(dir: &Path, link: &Link) -> ClientResult<()> {
     update(dir, |all| {
         if let Some(l) = all.links.iter_mut().find(|l| l.dir == link.dir) {
@@ -141,8 +138,7 @@ impl Links {
         Ok(())
     }
 
-    /// Points the link for `old_dir` at `new_dir`, for a folder that was moved. Everything else
-    /// about the link (project, line, the version it last matched) is kept.
+    /// For a moved folder: project, line and the version it last matched are kept.
     pub fn relink(&mut self, old_dir: &str, new_dir: &str) -> ClientResult<()> {
         let at = self
             .links

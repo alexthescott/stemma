@@ -1,11 +1,9 @@
-// Windows-safe names (mirrors src/ingest/path.rs `windows_problem`). Pure functions, no DOM,
-// so they can be tested with `node --test`. The server enforces the same rules; this lets the
-// upload dialog offer "rename" or "skip" up front instead of just refusing.
+// Mirrors src/ingest/path.rs `windows_problem` (the server enforces it), so the upload dialog can
+// offer "rename" or "skip" up front. Tested with `node --test`.
 const RESERVED = new Set(['CON', 'PRN', 'AUX', 'NUL',
     ...Array.from({ length: 9 }, (_, i) => `COM${i + 1}`),
     ...Array.from({ length: 9 }, (_, i) => `LPT${i + 1}`)]);
 const BAD_CHAR = /[<>:"|?*\\\u0000-\u001f]/;
-/** Why one path component can't exist on Windows, or null. */
 export function windowsProblem(component) {
     const m = BAD_CHAR.exec(component);
     if (m)
@@ -26,11 +24,8 @@ export function fixComponent(component) {
         c = `_${c}`;
     return c;
 }
-/**
- * Files the server skips as junk before it ever looks at names (default ignore list,
- * src/ingest/ignore.rs). They must be left alone here: renaming "Icon\r" to "Icon_"
- * would stop the server recognising it and junk would get uploaded.
- */
+/** Files the server skips as junk (src/ingest/ignore.rs) must be left alone: renaming "Icon\r"
+  *  to "Icon_" would stop the server recognising it, and junk would get uploaded. */
 export function isJunk(path) {
     const parts = path.split('/');
     const last = parts.length - 1;
@@ -38,12 +33,8 @@ export function isJunk(path) {
         || c === 'desktop.ini' || c === 'Icon\r' || c.startsWith('._') || c.endsWith('.tmp')
         || (i !== last && c === 'Backup'));
 }
-/**
- * Finds items with Windows-invalid names. Returns
- *  - bad:     the affected items
- *  - renames: [{from, to, files}] one per bad folder/file name (full path prefix), for display
- *  - fixed:   Map(original path -> safe path), collision-free (case-insensitively)
- */
+/** `renames`: one per bad name, for display. `fixed`: original path -> safe path, collision-free
+  *  case-insensitively. */
 export function planNames(items) {
     const bad = [];
     const fixed = new Map();

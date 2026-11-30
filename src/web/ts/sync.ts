@@ -1,6 +1,3 @@
-// Sync: what this node holds, where it came from, and what a pull or push would do. Read-only
-// until you press an action, and every action reuses the existing dialog (fetch, push, merge).
-// Nothing here moves data by itself.
 import { machineAdmin } from './instance.js';
 import { h, clear, windowBox, fmtDate } from './dom.js';
 import { get, lastSeen } from './api.js';
@@ -17,7 +14,6 @@ export interface StateInfo { label: string; help: string; action: 'pull' | 'push
 export type ProjectDetails = Project & { detail?: Project; error?: unknown };
 export type Heads = Map<string, Snapshot | null>;
 
-// What each state means in words, and which action it offers.
 export const STATES: Record<string, StateInfo> = {
   in_sync:      { label: 'in sync',           help: 'Same version on both sides. Nothing to move.', action: null },
   fast_forward: { label: 'pull available',    help: 'The peer is ahead and you have nothing it lacks. A pull brings its versions here; your line is not moved until you merge or fast-forward it.', action: 'pull' },
@@ -30,11 +26,9 @@ export const STATES: Record<string, StateInfo> = {
 const short = (id: string | null | undefined) => (id ? id.slice(0, 12) : '—');
 
 const OVERVIEW = '/api/sync/overview';
-/** Every project the caller can see, with its detail and the head of each local line (`heads`). */
 type Overview = { projects: (Project & { detail: Project; heads: Record<string, Snapshot | null> })[] };
 
-/** What the sync page's table is made of: the node's projects with their lines, the head of each
- *  local line, and (for an admin) the nodes this one is linked with. */
+/** `nodes`: null except for an admin. */
 export interface SyncData { details: ProjectDetails[]; heads: Heads; nodes: NodesOverview | null }
 
 export async function loadSyncData(me: { role: Role; user: string | null }): Promise<SyncData> {
@@ -50,8 +44,7 @@ export async function loadSyncData(me: { role: Role; user: string | null }): Pro
   return { details, heads, nodes };
 }
 
-/** The state of a project against one linked node: the one that most needs a person, or null when
- *  that node holds no copy of it. */
+/** The state that most needs a person, or null when that node holds no copy. */
 export function peerState(p: ProjectDetails, peer: string): string | null {
   const rank = ['diverged', 'fast_forward', 'new', 'ahead', 'in_sync', 'unknown'];
   let best: string | null = null;
@@ -128,7 +121,6 @@ function actions(project: string, copy: string, r: LineCopy, st: StateInfo, line
   return out.length ? h('span', { class: 'sync-actions' }, ...out) : h('span', { class: 'muted' }, '—');
 }
 
-// Reference, not content: closed until asked for.
 export function legendPane() {
   return h('details', { class: 'info-pane' },
     h('summary', null, 'ⓘ what the states mean'),
