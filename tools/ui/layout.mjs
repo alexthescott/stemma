@@ -142,9 +142,14 @@ async function gestures(page) {
   check(await page.eval("[...document.querySelectorAll('.ctx-item')].some((e) => e.checkVisibility())"), 'a long press on a file opens its menu, and lifting the finger chooses nothing from it');
   await page.eval("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))"); await sleep(200);
   check(await page.eval("![...document.querySelectorAll('.ctx-item')].some((e) => e.checkVisibility())"), 'Escape closes the menu a long press opened');
-  await touch('touchStart', [at]); await sleep(60); await touch('touchEnd', []);
+  // The tap's end goes without waiting for the browser to take its start. Headless Edge on Windows
+  // sometimes draws a frame a second, and touch input waits for a frame: awaiting the start held the
+  // finger down for a second, past the long press, so the menu opened and took the tap.
+  await page.eval("window.__held = null; window.addEventListener('pointerdown', (e) => { const t = e.timeStamp; window.addEventListener('pointerup', (u) => { window.__held = Math.round(u.timeStamp - t); }, { once: true, capture: true }); }, { once: true, capture: true }); 0");
+  { const down = touch('touchStart', [at]); await sleep(60); await Promise.all([down, touch('touchEnd', [])]); }
   await page.waitFor("location.hash.includes('path=stems')", 'the folder after a tap', 3000).catch(() => {});
-  check(await page.eval("location.hash.includes('path=stems')"), `a tap on a folder opens it (${await page.eval('location.hash')})`);
+  const held = await page.eval('window.__held');
+  check(await page.eval("location.hash.includes('path=stems')"), `a tap on a folder opens it (${await page.eval('location.hash')}, the page saw the finger down for ${held} ms)`);
 }
 
 export async function layout(ctx) {

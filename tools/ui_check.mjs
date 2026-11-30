@@ -98,6 +98,10 @@ async function main() {
   await page.eval(`(() => { document.querySelector('input[name=name]').value = 'admin'; document.querySelector('input[name=password]').value = ${JSON.stringify(PASSWORD)}; document.querySelector('form').requestSubmit(); })()`);
   await page.waitFor("document.querySelector('.topbar')", 'top bar after login');
   await page.theme('dark'); // screenshots are dark; the light theme is still checked further down
+  // The harness itself: a wait on a promise waits for what it resolves to. (It once took the promise
+  // for a yes, so a check after it raced the page: playing from a synced folder failed on Windows.)
+  check(await page.waitFor('new Promise((r) => setTimeout(() => r(false), 50))', 'a promise of false', 400).then(() => false, () => true)
+    && await page.waitFor('new Promise((r) => setTimeout(() => r(true), 50))', 'a promise of true', 2000), 'waiting on a promise waits for its answer');
 
 
   const ctx = { page, A, B, aUrl, bUrl, bCode, nodeA, errors };

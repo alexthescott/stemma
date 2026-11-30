@@ -98,9 +98,11 @@ export class Page {
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
     return r.result.value;
   }
+  /** Waits for `expr` to be truthy. A promise is awaited first: `!!promise` is always true, so a wait on
+   *  one (`mod('player.js').then(...)`) used to pass at once and the check after it raced the page. */
   async waitFor(expr, what, ms = 15000) {
     const end = Date.now() + ms;
-    while (Date.now() < end) { try { if (await this.eval(`!!(${expr})`)) return true; } catch { /* page navigating */ } await sleep(120); }
+    while (Date.now() < end) { try { if (await this.eval(`(async () => !!(await (${expr})))()`)) return true; } catch { /* page navigating */ } await sleep(120); }
     const seen = await this.eval("document.body.innerText.slice(0, 400)").catch(() => '(page not readable)');
     throw new Error(`timed out waiting for: ${what}\nthe page said: ${seen}`);
   }
