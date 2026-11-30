@@ -49,8 +49,8 @@ src/service/, src/service.rs, src/tray/   background service and status icon
 src/cli/           the command line
 src/web/           frontend: edit ts/, assets/*.js are generated
 tests/it/          end-to-end tests, one target
-tools/             regress.sh, ui_check.mjs (runner) + ui/ (harness, one file per scenario), perf_baseline.py
-docs/              spec.md, encoding.md, architecture.md, sync.md, sync-model.md, hosting.md, ideas.md, known-bugs.md
+tools/             regress.sh, comment_check.py, ui_check.mjs (runner) + ui/ (harness, one file per scenario), perf_baseline.py
+docs/              spec.md, encoding.md, architecture.md, sync.md, sync-model.md, hosting.md, ideas.md, known-bugs.md, decisions/ (ADRs); README.md indexes them all
 ```
 
 Layers run in that order, lowest first (`tests/it/layers.rs`).
@@ -91,6 +91,8 @@ A computer that only syncs folders keeps no store; the node is the source of tru
 
 **The live instance on this Mac** is run by launchd, not by hand: `app.stemma.serve` (127.0.0.1:9000, store `/Volumes/Stemma/stemma`), `app.stemma.watch`, `app.stemma.tray`. Logs: `~/Library/Logs/stemma-{serve,watch,tray}.log`. The installed binary is `~/.local/bin/stemma`. Never run a second `stemma serve` against the live store.
 
+**Docs are the source of truth for why**: `docs/README.md` indexes where each rule lives (design docs and `docs/decisions/` ADRs). Comments keep only hazards and contracts and point at a doc for the rest (`// why: docs/sync-model.md, "Files-only mode"`); when a rule changes, change the doc first. `/comment-audit` enforces this, and the `comments` regress stage fails on a pointer to a missing doc or heading.
+
 **Logging**: service output goes through `log_info!` / `log_warn!` / `log_error!` / `log_debug!` / `log_warn_once!` (`src/logging.rs`): one line per event, local time with offset, `[component]`. Log what was refused or failed, background work starting and finishing, and slow requests; never tokens, cookies, passwords or bodies (`server::tests::the_log_names_refusals_by_route_and_never_holds_secrets`). `STEMMA_LOG=debug` for more. CLI output meant for a person stays plain `println!`/`eprintln!`.
 
 **Layering**: `tests/it/layers.rs` fails if production code imports from a higher module layer. If a new module needs a place, add it to the `LAYERS` table there; don't add exceptions to get past it.
@@ -101,7 +103,7 @@ A computer that only syncs folders keeps no store; the node is the source of tru
 
 **Regression rule**: every bug fix lands with a test that fails without it (Rust test for logic/server, a `check()` in `tools/ui_check.mjs` for UI). Run `/regress` (quick) before every commit and `/regress --full` when `src/web/` or `src/server/` changed.
 
-**Skills (in `.claude/skills/`)**: `/regress` (tools/regress.sh battery), `/redeploy` (build release, install, kickstart services), `/check-logs` (scan the service logs), `/screenshots` (UI check + README images). Use them instead of improvising the commands.
+**Skills (in `.claude/skills/`)**: `/regress` (tools/regress.sh battery), `/redeploy` (build release, install, kickstart services), `/check-logs` (scan the service logs), `/screenshots` (UI check + README images), `/comment-audit` (prune comments in a diff; rationale goes to `docs/decisions/` ADRs). Use them instead of improvising the commands.
 
 **Environment gotchas**
 - `cargo` is not on the default PATH: prefix with `export PATH=/opt/homebrew/opt/rustup/bin:$PATH`.

@@ -31,6 +31,9 @@ fi
 if has '^tests/it/hygiene\.rs$'; then :; elif has '^src/.*\.rs$'; then
   echo "cargo test --test it hygiene     Rust changed: unsafe, Command::new, format!-built SQL and URL literals are pinned per file"
 fi
+if has '^(src|tools|tests)/.*\.(rs|ts|mjs|py|sh)$'; then
+  echo "/comment-audit                   source changed: prune narration, move rationale to docs/decisions/ (before a PR)"
+fi
 if has '^src/model/|^src/store/|^docs/(spec|encoding)\.md$'; then
   echo "(ask the owner)                  file-format commitment area (spec 4 and 5): $(why '^src/(model|store)/|^docs/(spec|encoding)\.md$')"
 fi

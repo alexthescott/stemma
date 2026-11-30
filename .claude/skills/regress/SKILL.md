@@ -9,6 +9,8 @@ Not sure which tier? `tools/needs.sh [BASE]` reads the changed files (against `m
 
 Run `tools/regress.sh` (quick) or `tools/regress.sh --full` (adds the headless-browser UI check, the exposure probe `/exposure-check`, the `cargo audit` advisory scan, the performance budget `tools/perf_check.py` and the screenshot check `tools/shots_check.py`; use when any `src/web/` or `src/server/` file changed). `--slow` adds the `#[ignore]`d tests; use it before a PR.
 
+The quick battery's `comments` stage (`tools/comment_check.py`) fails on a TODO/FIXME with no issue link, a comment pointing at a doc or heading that doesn't exist, or an ADR missing from `docs/README.md`. Before a PR, also run `/comment-audit` on the diff; it is a judgment pass, so it is not a stage.
+
 - It only uses temp dirs and spare ports. Never run it against, or point it at, `/Volumes/Stemma` or port 9000.
 - It prints `summary: <dir>/summary.json` at the end: `{"mode", "failed", "stages":[{"stage","status","seconds","log"}]}`. Read that instead of parsing the lines; each stage's `log` is the full output.
 - On failure it prints the last 25 lines of each failing stage. Read the full log, diagnose, and report the root cause. Fix only if asked or if the failure is clearly from your own change.
