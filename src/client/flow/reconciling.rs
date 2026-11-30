@@ -289,6 +289,9 @@ pub fn reapply(
     let src = StashSource {
         root: root.join(&rec.dir),
     };
+    // Written for the page that asked (it shows the transfer while it waits), other windows and the tray.
+    let progress = std::sync::Arc::new(Progress::default());
+    let _mirror = super::super::progress::mirror_for(cfg, &id, "down", &progress);
     let done = apply_plan(
         &Target {
             root,
@@ -297,7 +300,10 @@ pub fn reapply(
             snapshot: "stash",
             src: &src,
             trash: &trash,
-            opts: &ApplyOptions::default(),
+            opts: &ApplyOptions {
+                progress: Some(std::sync::Arc::clone(&progress)),
+                ..ApplyOptions::default()
+            },
         },
         &items,
     )?;

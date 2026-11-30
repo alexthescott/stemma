@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { writeFileSync, readFileSync, mkdirSync, existsSync, rmSync, realpathSync, readdirSync, renameSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { check, sleep, cli, noise, folder, waitHttp, mod, PASSWORD, LOCAL_PORT, BIN, tmp, keep, procs } from './harness.mjs';
-import { planBusy } from './planbusy.mjs';
+import { planApplying, planBusy } from './planbusy.mjs';
 
 export async function localsync(ctx) {
   const { page, A, aUrl } = ctx;
@@ -195,7 +195,7 @@ export async function localsync(ctx) {
     check(/will be moved within the folder/.test(t) && /pier\.txt → pier\/pier\.txt/.test(t) && !/will be deleted/.test(t), 'a file the node moved is shown as a move, not as a deletion');
     check(/\d.* to download\. 1 file the folder already has is copied from where it is/.test(t), `the plan says how much it downloads and what it copies instead (${t.match(/[^\n]*to download[^\n]*/)?.[0]})`);
     await page.shot('local-plan.png');
-    await page.click('button', 'apply this plan');
+    await planApplying(ctx, frReal);
     await page.waitFor("document.body.innerText.includes('review and push')", 'the plan applied', 30000);
     check(existsSync(join(frReal, 'wind.wav')) && readFileSync(join(frReal, 'idea.txt'), 'utf8') === 'only here\n', 'applying brings in the node\'s file and keeps mine');
     check(readFileSync(join(frReal, 'pier/pier.txt'), 'utf8') === 'more from the pier\n' && !existsSync(join(frReal, 'pier.txt')), 'the moved file is at its new name and gone from the old one');

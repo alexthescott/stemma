@@ -5,7 +5,7 @@ import { enc } from './util.js';
 import type { ApplyDone, ApplyPlan, FolderBusy, FolderDetail, LocalActivity, PlanConflict, PlanItem } from './model.js';
 import { act, basename, plural, sameDir, stateLabel, wasCutOff } from './folderkit.js';
 import type { Choices, OnChoose } from './folderkit.js';
-import { activityBand } from './foldertransfer.js';
+import { activityBand, folderProgress } from './foldertransfer.js';
 
 const conflictText: Record<string, string> = {
   both_modified: 'both changed it',
@@ -162,17 +162,25 @@ export async function planView(root: HTMLElement, dir: string, kind: string | nu
     if (hasPlan(now)) { await draw(); return; }
     nothingLeft(now, 'the other sync finished');
   }
+  // The answer comes only when every file is in place, so the plan gives way at once to the
+  // transfer's progress (from the activity feed) and comes back if the apply fails.
   const applyNow = async () => {
     if (applying) return;
     applying = true;
+    const plan = [...body.childNodes];
+    const progress = folderProgress(dir);
+    body.replaceChildren(windowBox(reapply ? 'putting your changes back' : 'applying the plan', [
+      h('p', { class: 'ls-applying', role: 'status' }, reapply ? 'putting your stashed changes back into the folder.' : 'bringing the node\'s changes into the folder.'),
+      progress.box,
+      h('p', { class: 'muted' }, 'it carries on if you leave this page; the folder\'s page shows it too.')]));
     let done: ApplyDone;
     try { done = await post<ApplyDone>(endpoint, { dir, choices, label, yes: true }); } catch (e) {
       const busy = busyOf(e);
       if (busy) { showBusy(busy); return; }
-      if (!await wasCutOff(dir)) throw e;
+      if (!await wasCutOff(dir)) { body.replaceChildren(...plan); throw e; }
       location.hash = folderLink; // the folder's page says what arrived and offers resume
       return;
-    } finally { applying = false; }
+    } finally { applying = false; progress.stop(); }
     clear(body);
     body.append(appliedWindow(done, dir));
   };

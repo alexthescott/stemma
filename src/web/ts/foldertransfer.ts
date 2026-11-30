@@ -3,7 +3,7 @@ import { h, clear, windowBox, fmtBytes, fmtDuration } from './dom.js';
 import { get, post } from './api.js';
 import { poll } from './util.js';
 import type { ActivityBusy, Interrupted, LocalActivity, LocalJob, TransferProgress } from './model.js';
-import { act, plural } from './folderkit.js';
+import { act, plural, sameDir } from './folderkit.js';
 import type { Redraw } from './folderkit.js';
 
 export function interruptedText(i: Interrupted) {
@@ -98,6 +98,29 @@ export function elsewhereText(b: ActivityBusy) {
   const what = !t ? 'syncing' : t.direction === 'up' ? (b.first ? 'first upload' : 'uploading') : (b.first ? 'first bring-in' : 'bringing in');
   const since = b.by ? `, since ${new Date(b.by.started * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '';
   return `${what} ${whereFrom(b.by?.process)}${since}`;
+}
+
+// One folder's transfer while this page waits on a request that runs it (applying a plan, putting
+// a stash back): the request answers only at the end, so the progress comes from the activity
+// feed, which the sync writes as it goes. Polls until `stop()` or the box leaves the page.
+export function folderProgress(dir: string) {
+  const box = h('div', { class: 'ls-applying-progress' }, h('span', { class: 'muted' }, 'preparing…'));
+  let stopped = false;
+  let shown = false;
+  let looks = 0;
+  const gone = () => {
+    if (box.isConnected) shown = true;
+    return stopped || (shown ? !box.isConnected : ++looks > 50);
+  };
+  void poll(async () => {
+    if (stopped || !box.isConnected) return;
+    try {
+      const a = await get<LocalActivity>('/api/local/activity');
+      const t = a.busy.find((b) => sameDir(b.folder, dir))?.transfer;
+      if (t && !stopped) box.replaceChildren(transferView({ ...t, bytes_resumed: 0, finished: [] }, t.speed_bps));
+    } catch { /* the server is busy; the next look will do */ }
+  }, gone, { every: (i) => (i === 0 ? 0 : !shown ? 100 : 700) });
+  return { box, stop: () => { stopped = true; } };
 }
 
 // "Syncing now": every transfer this server is running, with its progress, and every folder a sync

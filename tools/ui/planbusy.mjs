@@ -8,6 +8,44 @@
 // in `GET /api/local/activity`. Everything else goes to the real server.
 import { check } from './harness.mjs';
 
+/**
+ * Presses "apply this plan" on the plan page for `dir` (every choice made) and checks that the page
+ * shows the transfer's progress while it waits, instead of only greying the button. The apply is
+ * held in the page until that is seen (a real one is too quick to catch), with the folder's
+ * progress stubbed in the activity feed, then sent to the real server.
+ */
+export async function planApplying(ctx, dir) {
+  const { page } = ctx;
+  console.log('Plan page while its apply runs');
+  await page.eval(`(() => {
+    const real = window.__realFetch = window.__realFetch || window.fetch;
+    const json = (v) => Promise.resolve(new Response(JSON.stringify(v), { status: 200, headers: { 'content-type': 'application/json' } }));
+    let release;
+    window.__applyHeld = new Promise((r) => { release = r; });
+    window.__releaseApply = release;
+    window.fetch = (url, opts = {}) => {
+      const u = String(url);
+      if (u.startsWith('/api/local/apply') && /"yes":true/.test(String(opts.body || ''))) return window.__applyHeld.then(() => real(url, opts));
+      if (u.startsWith('/api/local/activity')) {
+        return json({ jobs: [], busy: [{ project: 'Field Recordings', folder: ${JSON.stringify(dir)}, first: false,
+          transfer: { direction: 'down', files_done: 3, files_total: 7, bytes_done: 2000000, bytes_total: 9000000, current: 'wind.wav', speed_bps: 0, eta_secs: null },
+          by: { what: 'applying a plan', process: 'stemma serve', started: Math.floor(Date.now() / 1000) } }] });
+      }
+      return real(url, opts);
+    };
+  })()`);
+  try {
+    await page.click('button', 'apply this plan');
+    await page.waitFor("document.querySelector('.ls-applying')", 'the applying state');
+    check(await page.eval("![...document.querySelectorAll('button')].some((b) => /apply this plan/.test(b.textContent))"), 'once apply is pressed the plan gives way to its progress');
+    await page.waitFor("/3 of 7 files/.test(document.body.innerText) && /wind\\.wav/.test(document.body.innerText)", "the apply's progress");
+    check(true, 'while a plan is applied the page shows files and bytes brought in and the file in hand');
+    await page.shot('local-plan-applying.png');
+  } finally {
+    await page.eval('if (window.__releaseApply) window.__releaseApply(); if (window.__realFetch) window.fetch = window.__realFetch;');
+  }
+}
+
 /** Run while `dir` is a linked folder with a plan to review (behind or diverged). */
 export async function planBusy(ctx, dir) {
   const { page } = ctx;

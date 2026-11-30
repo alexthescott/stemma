@@ -3,7 +3,7 @@ import { h, clear, windowBox, fmtBytes } from './dom.js';
 import { ApiError, get, post } from './api.js';
 import { enc } from './util.js';
 import { act, basename, plural, sameDir, stateLabel, wasCutOff } from './folderkit.js';
-import { activityBand } from './foldertransfer.js';
+import { activityBand, folderProgress } from './foldertransfer.js';
 const conflictText = {
     both_modified: 'both changed it',
     both_added: 'both added a different file with this name',
@@ -144,10 +144,19 @@ export async function planView(root, dir, kind) {
         }
         nothingLeft(now, 'the other sync finished');
     }
+    // The answer comes only when every file is in place, so the plan gives way at once to the
+    // transfer's progress (from the activity feed) and comes back if the apply fails.
     const applyNow = async () => {
         if (applying)
             return;
         applying = true;
+        const plan = [...body.childNodes];
+        const progress = folderProgress(dir);
+        body.replaceChildren(windowBox(reapply ? 'putting your changes back' : 'applying the plan', [
+            h('p', { class: 'ls-applying', role: 'status' }, reapply ? 'putting your stashed changes back into the folder.' : 'bringing the node\'s changes into the folder.'),
+            progress.box,
+            h('p', { class: 'muted' }, 'it carries on if you leave this page; the folder\'s page shows it too.')
+        ]));
         let done;
         try {
             done = await post(endpoint, { dir, choices, label, yes: true });
@@ -158,13 +167,16 @@ export async function planView(root, dir, kind) {
                 showBusy(busy);
                 return;
             }
-            if (!await wasCutOff(dir))
+            if (!await wasCutOff(dir)) {
+                body.replaceChildren(...plan);
                 throw e;
+            }
             location.hash = folderLink; // the folder's page says what arrived and offers resume
             return;
         }
         finally {
             applying = false;
+            progress.stop();
         }
         clear(body);
         body.append(appliedWindow(done, dir));
