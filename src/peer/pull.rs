@@ -598,8 +598,7 @@ fn record_mirror_lines(
     let mut lines = Vec::new();
     for (line, head) in refs {
         let Some(head) = head else { continue };
-        // Line names come from the peer and end up in the database and on terminals.
-        if line.is_empty() || line.len() > 200 || line.chars().any(char::is_control) {
+        if !super::usable_line_name(&line) {
             return Err("the peer sent a line with an unusable name; nothing was recorded".into());
         }
         if !known.contains(&head) {

@@ -16,6 +16,12 @@ pub mod signout;
 #[cfg(test)]
 mod testkit;
 
+/// Whether a line name another node sent can be stored here. Such names end up in the database
+/// and on terminals, so none is empty, overlong or holds control characters.
+pub(crate) fn usable_line_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 200 && !name.chars().any(char::is_control)
+}
+
 /// The other node in a pull or push: the name it is known by here and the key it signs with.
 #[derive(Clone, Copy, Debug)]
 pub struct PeerRef<'a> {

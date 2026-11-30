@@ -290,39 +290,9 @@ pub fn record_finish(
     snaps: HashMap<Hash, Snapshot>,
 ) -> Result<FinishReply, Failure> {
     let belongs = |id: &Hash| snaps.contains_key(id) || known.contains(id);
-    for (id, snap) in &snaps {
-        for parent in &snap.parents {
-            if !belongs(parent) {
-                return Err(format!(
-                    "version {id} comes after a version ({parent}) that was not sent"
-                )
-                .into());
-            }
-        }
-    }
-    let mut sigs: Vec<(Hash, String, String)> = Vec::new();
-    for s in &body.signatures {
-        let id = parse_hash(&s.snapshot)?;
-        if !belongs(&id) {
-            continue;
-        }
-        crate::identity::verify_snapshot(&s.signer, &id.to_hex(), &s.sig).map_err(|_| {
-            format!("a signature on version {id} does not verify; nothing was recorded")
-        })?;
-        sigs.push((id, s.signer.clone(), s.sig.clone()));
-    }
-    let mut lines: Vec<(String, String, Hash)> = Vec::new();
-    for l in &body.lines {
-        // Line names come from the sender and end up in the database and on terminals.
-        if l.name.is_empty() || l.name.len() > 200 || l.name.chars().any(char::is_control) {
-            return Err("the push has a line with an unusable name; nothing was recorded".into());
-        }
-        let head = parse_hash(&l.head)?;
-        if !belongs(&head) {
-            return Err(format!("line {:?} points at a version that was not sent", l.name).into());
-        }
-        lines.push((format!("{}@{}", l.name, peer.name), l.name.clone(), head));
-    }
+    check_parents(&snaps, &belongs)?;
+    let sigs = verified_signatures(body, &belongs)?;
+    let lines = checked_lines(body, peer, &belongs)?;
     // Every check passed. Only now does the database learn about any of it.
     let items: Vec<(Hash, Snapshot)> = snaps.into_iter().collect();
     repo.import_snapshots(pid, &items)?;
@@ -362,6 +332,60 @@ pub fn record_finish(
         reply.lines.push(mirror);
     }
     Ok(reply)
+}
+
+/// Every pushed version comes after versions that were sent or are already here.
+fn check_parents(
+    snaps: &HashMap<Hash, Snapshot>,
+    belongs: &dyn Fn(&Hash) -> bool,
+) -> Result<(), Failure> {
+    for (id, snap) in snaps {
+        if let Some(parent) = snap.parents.iter().find(|p| !belongs(p)) {
+            return Err(
+                format!("version {id} comes after a version ({parent}) that was not sent").into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The signatures on this push's versions, each verified: `(version, signer, signature)`.
+fn verified_signatures(
+    body: &FinishBody,
+    belongs: &dyn Fn(&Hash) -> bool,
+) -> Result<Vec<(Hash, String, String)>, Failure> {
+    let mut sigs = Vec::new();
+    for s in &body.signatures {
+        let id = parse_hash(&s.snapshot)?;
+        if !belongs(&id) {
+            continue;
+        }
+        crate::identity::verify_snapshot(&s.signer, &id.to_hex(), &s.sig).map_err(|_| {
+            format!("a signature on version {id} does not verify; nothing was recorded")
+        })?;
+        sigs.push((id, s.signer.clone(), s.sig.clone()));
+    }
+    Ok(sigs)
+}
+
+/// The pushed lines, checked: `(mirror line here, line on the sender, head)`.
+fn checked_lines(
+    body: &FinishBody,
+    peer: PeerRef,
+    belongs: &dyn Fn(&Hash) -> bool,
+) -> Result<Vec<(String, String, Hash)>, Failure> {
+    let mut lines = Vec::new();
+    for l in &body.lines {
+        if !super::usable_line_name(&l.name) {
+            return Err("the push has a line with an unusable name; nothing was recorded".into());
+        }
+        let head = parse_hash(&l.head)?;
+        if !belongs(&head) {
+            return Err(format!("line {:?} points at a version that was not sent", l.name).into());
+        }
+        lines.push((format!("{}@{}", l.name, peer.name), l.name.clone(), head));
+    }
+    Ok(lines)
 }
 
 // ---- sender ----
