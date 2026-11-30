@@ -112,24 +112,22 @@ pub(in crate::client) fn in_use_or_failed(verb: &str, dest: &Path, x: std::io::E
 
 /// Creates `dest` from `tmp` without ever replacing something that is already there.
 pub(in crate::client) fn install_new(tmp: &Path, dest: &Path) -> Result<(), DownError> {
+    let appeared = || {
+        DownError::Refused(format!(
+            "{} appeared here while the download was applied, so it was not overwritten",
+            dest.display()
+        ))
+    };
     match fs::hard_link(tmp, dest) {
         Ok(()) => {
             let _ = fs::remove_file(tmp);
             Ok(())
         }
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            Err(DownError::Refused(format!(
-                "{} appeared here while the download was applied, so it was not overwritten",
-                dest.display()
-            )))
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(appeared()),
         Err(_) => {
             // A filesystem without hard links: a check and a rename is the best available.
             if fs::symlink_metadata(dest).is_ok() {
-                return Err(DownError::Refused(format!(
-                    "{} appeared here while the download was applied, so it was not overwritten",
-                    dest.display()
-                )));
+                return Err(appeared());
             }
             fs::rename(tmp, dest)
                 .map_err(|x| failed(&format!("cannot create {}", dest.display()), x))
@@ -161,54 +159,30 @@ pub fn apply(
     opts: &ApplyOptions,
     before_commit: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<Applied, DownError> {
-    let Transition {
-        base,
-        target,
-        target_snapshot,
-        resuming,
-    } = step;
-    let b: BTreeMap<&str, &Entry> = base.iter().map(|e| (e.path.as_str(), e)).collect();
-    let t: BTreeMap<&str, &Entry> = target.iter().map(|e| (e.path.as_str(), e)).collect();
-    // A file renamed only in case (`Kick.wav` -> `kick.wav`) on a drive that ignores case: both
-    // names are the one file here, so it is renamed in place, never written and then removed.
-    // New name -> the old entry.
-    let case_renamed: BTreeMap<&str, &Entry> = t
-        .keys()
-        .filter(|p| !b.contains_key(*p))
-        .filter_map(|new| {
-            b.values()
-                .find(|old| {
-                    !t.contains_key(old.path.as_str())
-                        && local.get(&old.path) == Some(&old.hash)
-                        && same_file_by_case(root, &old.path, new)
-                })
-                .map(|old| (*new, *old))
-        })
-        .collect();
-    check_state(root, local, &b, &t, resuming, &case_renamed)?;
-
-    let writes: Vec<&Entry> = t
-        .values()
-        .filter(|e| local.get(&e.path) != Some(&e.hash))
-        .copied()
-        .collect();
-    let deletes: Vec<&Entry> = b
-        .values()
-        .filter(|e| !t.contains_key(e.path.as_str()) && local.contains_key(&e.path))
-        .filter(|e| !case_renamed.values().any(|old| old.path == e.path))
-        .copied()
-        .collect();
+    let base = by_path(step.base);
+    let target = by_path(step.target);
+    let case_renamed = case_renames(root, local, &base, &target);
+    check_state(root, local, &base, &target, step.resuming, &case_renamed)?;
+    let writes = files_to_write(local, &target);
+    let deletes = files_to_remove(local, &base, &target, &case_renamed);
 
     // 1. Fetch and verify everything. Nothing real is touched yet. A file the folder already has
     //    under another name (moved) is copied from there instead of downloaded.
-    let progress = opts.progress.as_deref();
     let leaving = writes
         .iter()
         .chain(&deletes)
         .map(|e| e.path.as_str())
         .filter(|p| local.contains_key(*p));
     let mut near = InFolder::new(root, local, leaving);
-    let temps = stage_all(root, &writes, src, target_snapshot, progress, &mut near)?;
+    let progress = opts.progress.as_deref();
+    let temps = stage_all(
+        root,
+        &writes,
+        src,
+        step.target_snapshot,
+        progress,
+        &mut near,
+    )?;
 
     before_commit().map_err(DownError::Failed)?;
 
@@ -220,31 +194,12 @@ pub fn apply(
         done.moved += 1;
     }
     for (e, dest, tmp, got) in &temps {
-        let cur = current_hash(dest)?;
-        if cur.as_deref() == Some(e.hash.as_str()) {
-            let _ = fs::remove_file(tmp); // already in place
-            continue;
-        }
-        let expected = b
+        let expected = base
             .get(e.path.as_str())
             .or_else(|| case_renamed.get(e.path.as_str()))
-            .map(|x| x.hash.clone());
-        if cur != expected {
-            return Err(DownError::Refused(format!(
-                "{} was changed on this computer while the download was being applied, so it was not \
-                 overwritten and no further files were touched. Nothing is lost; resolve it and run \
-                 again.",
-                e.path
-            )));
-        }
-        if expected.is_none() {
-            install_new(tmp, dest)?;
-        } else {
-            crate::platform::retry_in_use(|| fs::rename(tmp, dest))
-                .map_err(|x| in_use_or_failed("replace", dest, x))?;
-        }
-        if let Some(parent) = dest.parent() {
-            sync_dir(parent);
+            .map(|x| x.hash.as_str());
+        if !commit_write(e, dest, tmp, expected)? {
+            continue;
         }
         done.written += 1;
         done.moved += usize::from(*got == Got::Local);
@@ -252,28 +207,125 @@ pub fn apply(
         changes.count()?;
     }
     for e in &deletes {
-        let dest = write_path(root, &e.path)?;
-        match current_hash(&dest)? {
-            None => continue,
-            Some(h) if h == e.hash => {}
-            Some(_) => {
-                return Err(DownError::Refused(format!(
-                "{} was changed on this computer while the download was being applied, so it was \
-                     not removed and no further files were touched.",
-                e.path
-            )))
-            }
+        if !commit_remove(root, e)? {
+            continue;
         }
-        crate::platform::retry_in_use(|| fs::remove_file(&dest))
-            .map_err(|x| in_use_or_failed("remove", &dest, x))?;
-        if let Some(parent) = dest.parent() {
-            sync_dir(parent);
-        }
-        prune_empty_parents(root, &dest);
         done.removed += 1;
         changes.count()?;
     }
     Ok(done)
+}
+
+fn by_path(entries: &[Entry]) -> BTreeMap<&str, &Entry> {
+    entries.iter().map(|e| (e.path.as_str(), e)).collect()
+}
+
+/// Files renamed only in case (`Kick.wav` -> `kick.wav`) on a drive that ignores case: both names
+/// are the one file here, so it is renamed in place, never written and then removed.
+/// New name -> the old entry.
+fn case_renames<'a>(
+    root: &Path,
+    local: &BTreeMap<String, String>,
+    base: &BTreeMap<&'a str, &'a Entry>,
+    target: &BTreeMap<&'a str, &'a Entry>,
+) -> BTreeMap<&'a str, &'a Entry> {
+    target
+        .keys()
+        .filter(|p| !base.contains_key(*p))
+        .filter_map(|new| {
+            base.values()
+                .find(|old| {
+                    !target.contains_key(old.path.as_str())
+                        && local.get(&old.path) == Some(&old.hash)
+                        && same_file_by_case(root, &old.path, new)
+                })
+                .map(|old| (*new, *old))
+        })
+        .collect()
+}
+
+/// The target's files the folder does not already have, byte for byte.
+fn files_to_write<'a>(
+    local: &BTreeMap<String, String>,
+    target: &BTreeMap<&str, &'a Entry>,
+) -> Vec<&'a Entry> {
+    target
+        .values()
+        .filter(|e| local.get(&e.path) != Some(&e.hash))
+        .copied()
+        .collect()
+}
+
+/// The base's files the target no longer has, that are still in the folder (a case-only rename
+/// is a move, not a removal).
+fn files_to_remove<'a>(
+    local: &BTreeMap<String, String>,
+    base: &BTreeMap<&str, &'a Entry>,
+    target: &BTreeMap<&str, &Entry>,
+    case_renamed: &BTreeMap<&str, &Entry>,
+) -> Vec<&'a Entry> {
+    base.values()
+        .filter(|e| !target.contains_key(e.path.as_str()) && local.contains_key(&e.path))
+        .filter(|e| !case_renamed.values().any(|old| old.path == e.path))
+        .copied()
+        .collect()
+}
+
+/// Puts one verified download in place, if `dest` still holds what it held when the move was
+/// planned (`expected`; `None` for a file that is new). Returns false when it was already there.
+fn commit_write(
+    e: &Entry,
+    dest: &Path,
+    tmp: &Path,
+    expected: Option<&str>,
+) -> Result<bool, DownError> {
+    let cur = current_hash(dest)?;
+    if cur.as_deref() == Some(e.hash.as_str()) {
+        let _ = fs::remove_file(tmp); // already in place
+        return Ok(false);
+    }
+    if cur.as_deref() != expected {
+        return Err(DownError::Refused(format!(
+            "{} was changed on this computer while the download was being applied, so it was not \
+             overwritten and no further files were touched. Nothing is lost; resolve it and run \
+             again.",
+            e.path
+        )));
+    }
+    if expected.is_none() {
+        install_new(tmp, dest)?;
+    } else {
+        crate::platform::retry_in_use(|| fs::rename(tmp, dest))
+            .map_err(|x| in_use_or_failed("replace", dest, x))?;
+    }
+    if let Some(parent) = dest.parent() {
+        sync_dir(parent);
+    }
+    Ok(true)
+}
+
+/// Removes one file the target no longer has, if it still holds the synced content. Returns
+/// false when it was already gone.
+fn commit_remove(root: &Path, e: &Entry) -> Result<bool, DownError> {
+    let dest = write_path(root, &e.path)?;
+    match current_hash(&dest)? {
+        None => return Ok(false),
+        Some(h) if h == e.hash => {}
+        Some(_) => {
+            return Err(DownError::Refused(format!(
+                "{} was changed on this computer while the download was being applied, so it was \
+                 not removed and no further files were touched.",
+                e.path
+            )))
+        }
+    }
+    crate::platform::retry_in_use(|| fs::remove_file(&dest))
+        .map_err(|x| in_use_or_failed("remove", &dest, x))?;
+    if let Some(parent) = dest.parent() {
+        sync_dir(parent);
+    }
+    prune_empty_parents(root, &dest);
+    Ok(true)
 }
 
 // ---------------------------------------------------------------------------------------------

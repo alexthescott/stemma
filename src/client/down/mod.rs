@@ -741,6 +741,40 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_appears_where_a_new_one_goes_during_the_apply_is_never_overwritten() {
+        let (d, base, target, src) = scenario();
+        let root = d.path().to_path_buf();
+        let e = apply(
+            &root,
+            &local_of(&root),
+            Transition {
+                base: &base,
+                target: &target,
+                target_snapshot: "snap",
+                resuming: false,
+            },
+            &src,
+            &ApplyOptions::default(),
+            &mut || {
+                fs::write(root.join("d.txt"), b"mine, made just now").unwrap();
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(e, DownError::Refused(_)), "{e}");
+        assert!(e.to_string().contains("d.txt"), "{e}");
+        assert_eq!(
+            fs::read(root.join("d.txt")).unwrap(),
+            b"mine, made just now"
+        );
+        assert_eq!(
+            fs::read(root.join("b.txt")).unwrap(),
+            b"b-old",
+            "nothing is removed after a refusal"
+        );
+    }
+
+    #[test]
     fn a_first_download_into_an_empty_folder_works_and_empty_means_empty() {
         let d = tempfile::tempdir().unwrap();
         let target = vec![entry("x/y.txt", b"hi"), entry("z.txt", b"yo")];
