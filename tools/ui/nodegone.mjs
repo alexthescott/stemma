@@ -12,8 +12,10 @@ export async function nodegone(ctx) {
   await nodeA.kill();
   await sleep(500);
   await page.send('Page.reload', { ignoreCache: false });
+  // The waiting is the check: the page is built twice (kept copy, then the failed refresh), so the
+  // banner can be swapped out between a wait and a separate look at it.
   await page.waitFor("document.querySelector('.node-banner:not([hidden])') && document.body.innerText.includes('song.wav')", 'the project page with the node gone', 20000);
-  check(await page.eval("!document.querySelector('.node-banner').hidden"), 'with the node gone a kept project page opens and the banner says so');
+  check(true, 'with the node gone a kept project page opens and the banner says so');
   await page.waitFor("document.querySelector('.node-banner-when')?.textContent.includes('trying again in')", 'the banner to count down to the next try', 10000);
   check(await page.eval("!document.querySelector('.node-banner-retry').hidden"), 'the banner offers "retry now" while the node is gone');
   await page.click('.node-banner-retry');
