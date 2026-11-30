@@ -1,6 +1,13 @@
 //! The end-to-end tests, built as one target so they share a single link step.
 
 /// `assert!(x.is_empty())` that shows what was there when it was not.
+#[cfg_attr(
+    windows,
+    expect(
+        unused_macros,
+        reason = "its only use is in a test that does not run on Windows"
+    )
+)]
 macro_rules! assert_empty {
     ($e:expr $(,)?) => {
         // A match, as `assert_eq!` does, so temporaries in `$e` live through the check.

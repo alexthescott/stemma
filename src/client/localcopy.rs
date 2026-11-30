@@ -243,6 +243,10 @@ pub(in crate::client) struct InFolder<'a> {
     by_hash: HashMap<&'a str, Vec<&'a str>>,
     /// Files this transfer replaces or removes. Their name goes away, so a copy may share their
     /// bytes (a hard link) instead of taking more space.
+    #[cfg_attr(
+        not(unix),
+        expect(dead_code, reason = "files are never hard-linked on Windows")
+    )]
     leaving: BTreeSet<&'a str>,
     /// Of those, the ones already shared once: two new files never share one set of bytes.
     shared: BTreeSet<&'a str>,
@@ -345,7 +349,8 @@ fn stage_copy(
             let mode = if e.executable { 0o755 } else { 0o644 };
             fs::set_permissions(tmp, fs::Permissions::from_mode(mode))?;
         }
-        fs::File::open(tmp)?.sync_all()?;
+        // Opened for writing: Windows refuses to flush a file opened only for reading.
+        fs::OpenOptions::new().write(true).open(tmp)?.sync_all()?;
     }
     Ok(fs::metadata(tmp)?.len() == e.size && hash_file(tmp)? == e.hash)
 }
@@ -512,6 +517,8 @@ mod tests {
                 Found::Missing
             );
         }
+        #[cfg(not(unix))]
+        let _ = dir;
     }
 
     #[test]

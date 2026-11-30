@@ -75,7 +75,8 @@ fn routes_in(src: &str, section_at: impl Fn(usize) -> Section) -> Vec<Route> {
 }
 
 fn all_routes() -> Vec<Route> {
-    let src = include_str!("routes.rs");
+    // A Windows checkout may have CRLF line endings; the spans below look for "\n}\n".
+    let src = &include_str!("routes.rs").replace("\r\n", "\n");
     let span = |from: &str, to: &str| {
         let a = src.find(from).unwrap();
         (a, a + src[a..].find(to).unwrap())
@@ -96,7 +97,7 @@ fn all_routes() -> Vec<Route> {
             Section::Private
         }
     });
-    let peer = include_str!("peer/mod.rs");
+    let peer = &include_str!("peer/mod.rs").replace("\r\n", "\n");
     let pair = peer.find("\"/api/peer/pair\"").unwrap();
     out.extend(routes_in(peer, |i| {
         // Pairing is how a node first introduces itself: it has its own one-time code.

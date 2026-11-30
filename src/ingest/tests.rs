@@ -256,7 +256,7 @@ fn windows_reserved_names_made_through_verbatim_paths_are_rejected() {
         panic!("{err}")
     };
     assert_eq!(problems.len(), 2, "{err}");
-    assert!(f.store.list().unwrap().is_empty());
+    assert_eq!(f.store.list().unwrap(), Vec::<crate::model::Hash>::new());
     // Clean up the names normal paths can't delete.
     fs::remove_file(verbatim("CON.txt")).unwrap();
     fs::remove_file(verbatim("take 1.")).unwrap();
