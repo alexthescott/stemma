@@ -12,6 +12,7 @@
 //! * **favorites** are per local user and never leave this node.
 
 use super::{hash_col, ProjectId, Repo, RepoError};
+use crate::db::to_sql_int;
 use crate::model::Hash;
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
@@ -198,7 +199,7 @@ impl Repo {
         by: &str,
     ) -> Result<()> {
         validate_color(color)?;
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         let node = self.node.public_hex();
         let tx = self.conn.transaction()?;
         let old = get_label(&tx, project, hash)?;
@@ -237,7 +238,7 @@ impl Repo {
             hash: *hash,
             author: author.to_owned(),
             node: self.node.public_hex(),
-            at: self.now() as i64,
+            at: to_sql_int(self.now()),
             text: text.to_owned(),
             deleted: false,
         };
@@ -266,7 +267,7 @@ impl Repo {
     /// Deletes a note for good: its text is dropped and a tombstone remains so the delete
     /// reaches other nodes and the note can't come back from one of them.
     pub fn delete_note(&mut self, project: ProjectId, id: &str) -> Result<()> {
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         let n = self.conn.execute(
             "UPDATE file_notes SET text = '', deleted_at = ?1
              WHERE project_id = ?2 AND id = ?3 AND deleted_at IS NULL",
@@ -287,7 +288,7 @@ impl Repo {
         on: bool,
     ) -> Result<()> {
         if on {
-            let now = self.now() as i64;
+            let now = to_sql_int(self.now());
             self.conn.execute(
                 "INSERT OR IGNORE INTO file_favorites (project_id, user_id, content_hash, created_at)
                  VALUES (?1, ?2, ?3, ?4)",
@@ -355,7 +356,7 @@ impl Repo {
     /// ones are added, deletes are applied, and nothing is ever undeleted or edited. Malformed
     /// records are skipped. Running it twice changes nothing the second time.
     pub fn file_meta_merge(&mut self, project: ProjectId, incoming: &MetaSet) -> Result<MetaMerge> {
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         let mut out = MetaMerge::default();
         let tx = self.conn.transaction()?;
         for l in incoming.labels.iter().filter(|l| plausible_label(l)) {
@@ -409,7 +410,7 @@ impl Repo {
     /// Erases what is known about some files of a project (after a history purge): labels are
     /// cleared and notes deleted, as tombstones, so the erasure also reaches other nodes.
     pub(crate) fn file_meta_forget(&mut self, project: ProjectId, hashes: &[Hash]) -> Result<()> {
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         let node = self.node.public_hex();
         let tx = self.conn.transaction()?;
         for h in hashes {

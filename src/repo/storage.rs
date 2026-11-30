@@ -263,9 +263,16 @@ pub fn parse_size(text: &str) -> std::result::Result<u64, String> {
         }
     };
     let bytes = value * mult;
-    if !bytes.is_finite() || bytes < 1.0 || bytes >= u64::MAX as f64 {
+    // 2^64, exactly: every f64 below it (and at least 1) fits in a u64.
+    const LIMIT: f64 = 18_446_744_073_709_551_616.0;
+    if !bytes.is_finite() || bytes < 1.0 || bytes >= LIMIT {
         return Err(format!("{text:?} is not a usable size"));
     }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "checked just above: finite, at least 1 and below 2^64"
+    )]
     Ok(bytes as u64)
 }
 

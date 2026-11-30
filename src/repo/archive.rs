@@ -5,6 +5,7 @@
 //! node's history is untouched. The permanent kind of delete is in `delete.rs`.
 
 use super::{ProjectId, ProjectInfo, Repo, RepoError, Result, Role};
+use crate::db::to_sql_int;
 use crate::repo::access::Access;
 use rusqlite::{params, OptionalExtension};
 
@@ -36,7 +37,7 @@ impl Repo {
     /// Hides the project and makes it read-only. Keeps everything. Archiving twice is an error
     /// so the original date is never silently replaced.
     pub fn archive_project(&mut self, project: ProjectId) -> Result<()> {
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         let n = self.conn.execute(
             "UPDATE projects SET archived_at = ?2 WHERE id = ?1 AND archived_at IS NULL",
             params![project, now],

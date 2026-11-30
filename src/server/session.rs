@@ -37,11 +37,16 @@ const BASE_DELAY: Duration = Duration::from_secs(5);
 const MAX_DELAY: Duration = Duration::from_secs(60);
 
 /// How long after its last failure a key that has failed `failures` times must be left alone.
+/// Whole seconds to wait, rounded up, and never "try again in 0 seconds".
+fn retry_after_secs(left: Duration) -> u64 {
+    (left.as_secs() + u64::from(left.subsec_nanos() > 0)).max(1)
+}
+
 fn required_delay(failures: usize) -> Duration {
     if failures < MAX_FAILURES {
         return Duration::ZERO;
     }
-    let doublings = (failures - MAX_FAILURES).min(16) as u32;
+    let doublings = u32::try_from(failures - MAX_FAILURES).map_or(16, |d| d.min(16));
     BASE_DELAY.saturating_mul(1 << doublings).min(MAX_DELAY)
 }
 
@@ -171,7 +176,7 @@ impl RateLimiter {
             let delay = required_delay(list.len());
             let waited = now.duration_since(*last);
             if waited < delay {
-                return Err((delay - waited).as_secs_f64().ceil().max(1.0) as u64);
+                return Err(retry_after_secs(delay - waited));
             }
         }
         if list.is_empty() {
@@ -570,6 +575,14 @@ pub(super) fn set_baseline_headers(h: &mut HeaderMap, is_api: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_retry_wait_rounds_up_to_whole_seconds_and_is_never_zero() {
+        assert_eq!(retry_after_secs(Duration::from_millis(1)), 1);
+        assert_eq!(retry_after_secs(Duration::ZERO), 1);
+        assert_eq!(retry_after_secs(Duration::from_secs(2)), 2);
+        assert_eq!(retry_after_secs(Duration::from_millis(2_001)), 3);
+    }
 
     #[test]
     fn tokens_are_random_hex_and_hashed() {

@@ -162,7 +162,9 @@ fn need(r: &Reply) -> Vec<String> {
 }
 
 fn song() -> Vec<u8> {
-    (0..3 * 1024 * 1024).map(|i| (i * 31 % 251) as u8).collect()
+    (0..3 * 1024 * 1024)
+        .map(|i| u8::try_from(i * 31 % 251).unwrap())
+        .collect()
 }
 
 async fn empty_project() -> (Env, As) {

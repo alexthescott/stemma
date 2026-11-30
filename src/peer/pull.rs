@@ -958,7 +958,7 @@ pub(crate) fn check_peer_manifest(m: &Manifest) -> Result<(), Failure> {
     for e in m.entries() {
         paths.push(e.path.clone());
         // Sizes can only be fully checked once chunks arrive; this catches the impossible ones.
-        let max = (e.chunks.len() as u64).saturating_mul(MAX_CHUNK as u64);
+        let max = (e.chunks.len() as u64).saturating_mul(u64::from(MAX_CHUNK));
         if (e.size == 0) != e.chunks.is_empty() || e.size > max {
             return Err(format!(
                 "the peer sent a manifest whose file {:?} has an impossible size; nothing was recorded",

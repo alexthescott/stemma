@@ -105,3 +105,7 @@ opt-level = 3
 # Stricter than clippy's defaults, one lint at a time as the code is brought in line.
 [lints.clippy]
 assert_is_empty = "warn"
+cast_possible_wrap = "warn"
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+cast_lossless = "warn"

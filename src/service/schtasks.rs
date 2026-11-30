@@ -486,6 +486,12 @@ pub fn no_window(cmd: &mut Command) {
 
 #[cfg(windows)]
 mod imp {
+    /// The size of a Win32 struct, as the API wants it. Every one is far under 4 GiB; if one were
+    /// not, the call would refuse the saturated size rather than read past the struct.
+    fn size_u32<T>() -> u32 {
+        u32::try_from(std::mem::size_of::<T>()).unwrap_or(u32::MAX)
+    }
+
     use std::os::windows::io::AsRawHandle;
     use std::os::windows::process::CommandExt;
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
@@ -520,7 +526,7 @@ mod imp {
                     h,
                     JobObjectExtendedLimitInformation,
                     (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
-                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                    size_u32::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>(),
                 );
                 if ok == 0 {
                     let e = std::io::Error::last_os_error();
@@ -590,7 +596,7 @@ mod imp {
                 return None;
             }
             let mut e: PROCESSENTRY32W = std::mem::zeroed();
-            e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            e.dwSize = size_u32::<PROCESSENTRY32W>();
             let mut found = None;
             let mut ok = Process32FirstW(snap, &mut e);
             while ok != 0 {

@@ -240,7 +240,7 @@ fn committed() -> (TempDir, Repo, ProjectId, Hash, Manifest) {
     let (d, mut r) = repo();
     let p = r.create_project("album").unwrap();
     let big: Vec<u8> = (0..700_000u32)
-        .map(|i| (i.wrapping_mul(2654435761) >> 13) as u8)
+        .map(|i| (i.wrapping_mul(2654435761) >> 13).to_le_bytes()[0])
         .collect();
     let m = manifest(&r, &[("big.bin", &big), ("small.txt", b"hello")]);
     let s = r.commit(p, MAIN_LINE, &m, "A", "v1").unwrap();
@@ -540,12 +540,12 @@ impl Rng {
         self.0
     }
     fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
+        usize::try_from(self.next() % n as u64).unwrap()
     }
 }
 
 fn random_bytes(rng: &mut Rng, len: usize) -> Vec<u8> {
-    (0..len).map(|_| rng.next() as u8).collect()
+    (0..len).map(|_| rng.next().to_le_bytes()[0]).collect()
 }
 
 /// Acceptance test 6: across random fork/snapshot graphs, gc never reports a
@@ -2438,9 +2438,11 @@ fn the_creator_cannot_be_demoted_or_removed() {
     let (olga, sam) = (member(&mut r, "olga"), member(&mut r, "sam"));
     let p = r.create_project_owned("olgas", olga).unwrap();
     r.set_member_by_id(p, sam, Access::Owner).unwrap();
-    assert!(r
-        .set_member("olgas".len() as i64 as _, "olga", Access::Editor)
-        .is_err());
+    let demoted = r.set_member(p, "olga", Access::Editor).unwrap_err();
+    assert!(
+        demoted.to_string().contains("always stays its owner"),
+        "{demoted}"
+    );
     assert!(r.remove_member(p, "olga").is_err());
     // another owner is not pinned
     r.set_member_by_id(p, sam, Access::Editor).unwrap();

@@ -2,6 +2,7 @@
 //! pull moves, and the queries a peer's pull needs answered. Nothing here touches local lines.
 
 use super::{hash_col, Repo, RepoError, Result};
+use crate::db::to_sql_int;
 use crate::model::{Hash, Snapshot};
 use rusqlite::{params, OptionalExtension};
 use std::collections::HashSet;
@@ -221,7 +222,7 @@ impl Repo {
         peer_pubkey: &str,
         head: &Hash,
     ) -> Result<()> {
-        let now = (self.clock)() as i64;
+        let now = to_sql_int((self.clock)());
         let tx = self.conn.transaction()?;
         let existing: Option<Option<String>> = tx
             .query_row(

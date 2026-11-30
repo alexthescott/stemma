@@ -7,6 +7,7 @@
 #![allow(dead_code)]
 
 use super::{sigs, Repo, RepoError, Result};
+use crate::db::to_sql_int;
 use crate::identity::userkey::{attest, verify_attestation, UserKey};
 use crate::model::Hash;
 use rusqlite::{params, OptionalExtension};
@@ -170,7 +171,7 @@ impl Repo {
             .map_err(|e| RepoError::Invalid(e.to_string()))?;
         let attestation = attest(&self.node, &public);
         let node = self.node.public_hex();
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         let tx = self.conn.transaction()?;
         if let Some(old) = replaces {
             tx.execute(

@@ -1,6 +1,7 @@
 //! Profile pictures: one optional square PNG per user, shown next to their name.
 
 use super::{Repo, Result};
+use crate::db::{from_sql_int, to_sql_int};
 use rusqlite::{params, OptionalExtension};
 
 impl Repo {
@@ -10,7 +11,7 @@ impl Repo {
         self.conn.execute(
             "INSERT INTO user_avatars (user_id, png, updated_at) VALUES (?1, ?2, ?3)
              ON CONFLICT(user_id) DO UPDATE SET png = ?2, updated_at = ?3",
-            params![user, png, now as i64],
+            params![user, png, to_sql_int(now)],
         )?;
         Ok(now)
     }
@@ -30,7 +31,7 @@ impl Repo {
             .query_row(
                 "SELECT png, updated_at FROM user_avatars WHERE user_id = ?1",
                 [user],
-                |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64)),
+                |r| Ok((r.get(0)?, from_sql_int(r.get(1)?))),
             )
             .optional()?)
     }

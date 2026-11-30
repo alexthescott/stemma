@@ -1,6 +1,7 @@
 //! Project cover plates: one optional dithered picture per project, shown on its card.
 
 use super::{ProjectId, Repo, Result};
+use crate::db::{from_sql_int, to_sql_int};
 use rusqlite::{params, OptionalExtension};
 
 impl Repo {
@@ -10,7 +11,7 @@ impl Repo {
         self.conn.execute(
             "INSERT INTO project_covers (project_id, plate, updated_at) VALUES (?1, ?2, ?3)
              ON CONFLICT(project_id) DO UPDATE SET plate = ?2, updated_at = ?3",
-            params![project, plate, now as i64],
+            params![project, plate, to_sql_int(now)],
         )?;
         Ok(now)
     }
@@ -31,7 +32,7 @@ impl Repo {
             .query_row(
                 "SELECT plate, updated_at FROM project_covers WHERE project_id = ?1",
                 [project],
-                |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64)),
+                |r| Ok((r.get(0)?, from_sql_int(r.get(1)?))),
             )
             .optional()?)
     }
@@ -46,6 +47,6 @@ impl Repo {
                 |r| r.get::<_, i64>(0),
             )
             .optional()?
-            .map(|v| v as u64))
+            .map(from_sql_int))
     }
 }

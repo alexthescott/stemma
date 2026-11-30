@@ -2,6 +2,7 @@
 //! single-use record of signed requests. Everything here is local metadata; no objects move.
 
 use super::{Repo, RepoError, Result};
+use crate::db::{from_sql_int, to_sql_int};
 use crate::identity::{random_hex, MAX_SKEW_SECS};
 use rusqlite::{params, OptionalExtension};
 
@@ -91,8 +92,8 @@ fn peer_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Peer> {
         name: r.get(1)?,
         pubkey: r.get(2)?,
         url: r.get(3)?,
-        created_at: r.get::<_, i64>(4)? as u64,
-        last_seen: r.get::<_, Option<i64>>(5)?.map(|t| t as u64),
+        created_at: from_sql_int(r.get(4)?),
+        last_seen: r.get::<_, Option<i64>>(5)?.map(from_sql_int),
         signin_allowed: r.get(6)?,
         kind: PeerKind::parse(&r.get::<_, String>(7)?).unwrap_or(PeerKind::Other),
         cloning: r.get(8)?,
@@ -137,7 +138,7 @@ fn insert_peer(
         name: name.to_owned(),
         pubkey: pubkey.to_owned(),
         url: url.map(str::to_owned),
-        created_at: now as u64,
+        created_at: from_sql_int(now),
         last_seen: None,
         signin_allowed: false,
         kind: PeerKind::Other,
@@ -163,7 +164,7 @@ impl Repo {
 
     /// Makes a one-time pairing code, valid for [`INVITE_TTL_SECS`]. Only its hash is stored.
     pub fn create_peer_invite(&mut self) -> Result<String> {
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         self.conn.execute(
             "DELETE FROM peer_invites WHERE expires_at <= ?1",
             params![now],
@@ -179,13 +180,13 @@ impl Repo {
         let code = random_hex(10);
         self.conn.execute(
             "INSERT INTO peer_invites (code_hash, expires_at) VALUES (?1, ?2)",
-            params![code_hash(&code), now + INVITE_TTL_SECS as i64],
+            params![code_hash(&code), now + to_sql_int(INVITE_TTL_SECS)],
         )?;
         Ok(code)
     }
 
     pub fn add_peer(&mut self, name: &str, pubkey: &str, url: Option<&str>) -> Result<Peer> {
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         let tx = self.conn.transaction()?;
         let peer = insert_peer(&tx, name, pubkey, url, now)?;
         tx.commit()?;
@@ -204,7 +205,7 @@ impl Repo {
         name: &str,
         url: Option<&str>,
     ) -> Result<Option<(Peer, String)>> {
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         let tx = self.conn.transaction()?;
         let secrets: Vec<String> = {
             let mut st = tx.prepare("SELECT code_hash FROM peer_invites WHERE expires_at > ?1")?;
@@ -428,7 +429,7 @@ impl Repo {
         project: super::ProjectId,
         kind: &str,
     ) -> Result<()> {
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         self.conn.execute(
             "INSERT INTO peer_activity (peer_id, project_id, kind, at) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT (peer_id, project_id, kind) DO UPDATE SET at = excluded.at",
@@ -444,7 +445,7 @@ impl Repo {
              WHERE a.peer_id = ?1 ORDER BY p.name, a.kind",
         )?;
         let rows = st.query_map(params![peer_id], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? as u64))
+            Ok((r.get(0)?, r.get(1)?, from_sql_int(r.get(2)?)))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -457,15 +458,15 @@ impl Repo {
         let tx = self.conn.transaction()?;
         tx.execute(
             "DELETE FROM peer_nonces WHERE ts < ?1",
-            params![now.saturating_sub(2 * MAX_SKEW_SECS) as i64],
+            params![to_sql_int(now.saturating_sub(2 * MAX_SKEW_SECS))],
         )?;
         let n = tx.execute(
             "INSERT OR IGNORE INTO peer_nonces (peer_id, nonce, ts) VALUES (?1, ?2, ?3)",
-            params![peer_id, nonce, ts as i64],
+            params![peer_id, nonce, to_sql_int(ts)],
         )?;
         tx.execute(
             "UPDATE peers SET last_seen = ?1 WHERE id = ?2",
-            params![now as i64, peer_id],
+            params![to_sql_int(now), peer_id],
         )?;
         tx.commit()?;
         Ok(n == 1)

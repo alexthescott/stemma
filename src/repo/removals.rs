@@ -2,6 +2,7 @@
 //! and every old version stay on this node. A project admin sees the event until they dismiss it.
 
 use super::{ProjectId, Repo, RepoError};
+use crate::db::{from_sql_int, to_sql_int};
 use rusqlite::{params, OptionalExtension};
 
 type Result<T> = std::result::Result<T, RepoError>;
@@ -94,7 +95,7 @@ impl Repo {
         project: ProjectId,
         event: RemovalEvent,
     ) -> Result<bool> {
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         let kind = event.kind();
         let (line, old_head, new_head) = event.columns();
         let n = self.conn.execute(
@@ -121,8 +122,8 @@ impl Repo {
                 line: r.get(4)?,
                 old_head: r.get(5)?,
                 new_head: r.get(6)?,
-                seen_at: r.get::<_, i64>(7)? as u64,
-                dismissed_at: r.get::<_, Option<i64>>(8)?.map(|t| t as u64),
+                seen_at: from_sql_int(r.get(7)?),
+                dismissed_at: r.get::<_, Option<i64>>(8)?.map(from_sql_int),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -142,7 +143,7 @@ impl Repo {
 
     /// Hides a removal from the project page. The record stays.
     pub fn dismiss_removal(&mut self, id: i64) -> Result<()> {
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         let n = self.conn.execute(
             "UPDATE peer_removals SET dismissed_at = COALESCE(dismissed_at, ?2) WHERE id = ?1",
             params![id, now],

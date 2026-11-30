@@ -7,7 +7,13 @@ use image::{DynamicImage, Rgb, RgbImage};
 use std::io::Cursor;
 
 fn photo(w: u32, h: u32) -> Vec<u8> {
-    let img = RgbImage::from_fn(w, h, |x, y| Rgb([(x % 256) as u8, (y % 256) as u8, 90]));
+    let img = RgbImage::from_fn(w, h, |x, y| {
+        Rgb([
+            u8::try_from(x % 256).unwrap(),
+            u8::try_from(y % 256).unwrap(),
+            90,
+        ])
+    });
     let mut v = Vec::new();
     DynamicImage::ImageRgb8(img)
         .write_to(&mut Cursor::new(&mut v), image::ImageFormat::Png)

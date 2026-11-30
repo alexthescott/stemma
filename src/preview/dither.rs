@@ -37,6 +37,11 @@ fn plate(img: &DynamicImage) -> GrayImage {
     small.pixels().for_each(|p| hist[p.0[0] as usize] += 1);
     let total = small.width() * small.height();
     let pct = |frac: f64| {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "frac is a fraction, so this is between 0 and total"
+        )]
         let target = (f64::from(total) * frac) as u32;
         let mut acc = 0;
         for (v, n) in hist.iter().enumerate() {
@@ -73,7 +78,8 @@ fn flatten_alpha(img: &DynamicImage) -> DynamicImage {
     for p in rgba.pixels_mut() {
         let a = u32::from(p.0[3]);
         for c in &mut p.0[..3] {
-            *c = ((u32::from(*c) * a + 255 * (255 - a)) / 255) as u8;
+            // Over white: a weighted average of two bytes is a byte.
+            *c = u8::try_from((u32::from(*c) * a + 255 * (255 - a)) / 255).unwrap_or(u8::MAX);
         }
         p.0[3] = 255;
     }
@@ -112,12 +118,14 @@ mod tests {
     fn ink_fraction(plate: &[u8]) -> f64 {
         let img = image::load_from_memory(plate).unwrap().to_luma_alpha8();
         let inked = img.pixels().filter(|p| p.0[1] == 255).count();
-        inked as f64 / (img.width() * img.height()) as f64
+        inked as f64 / f64::from(img.width() * img.height())
     }
 
     #[test]
     fn plate_has_the_fixed_size_and_is_strictly_one_bit() {
-        let src = png_of(RgbImage::from_fn(900, 300, |x, _| Rgb([(x / 4) as u8; 3])));
+        let src = png_of(RgbImage::from_fn(900, 300, |x, _| {
+            Rgb([u8::try_from(x / 4).unwrap(); 3])
+        }));
         let out = plate_png(&src).unwrap();
         let img = image::load_from_memory(&out).unwrap().to_luma_alpha8();
         assert_eq!((img.width(), img.height()), (CELLS_W * 2, CELLS_H * 2));
@@ -129,7 +137,7 @@ mod tests {
         // A left-dark, right-light ramp, and its mirror, must differ only by position, and each
         // half must track the tone (auto-levels keeps both ends in play).
         let ramp = png_of(RgbImage::from_fn(640, 480, |x, _| {
-            Rgb([(x * 255 / 639) as u8; 3])
+            Rgb([u8::try_from(x * 255 / 639).unwrap(); 3])
         }));
         let out = image::load_from_memory(&plate_png(&ramp).unwrap())
             .unwrap()
@@ -160,7 +168,9 @@ mod tests {
 
     #[test]
     fn same_photo_gives_identical_bytes() {
-        let src = png_of(RgbImage::from_fn(300, 300, |x, y| Rgb([(x ^ y) as u8; 3])));
+        let src = png_of(RgbImage::from_fn(300, 300, |x, y| {
+            Rgb([(x ^ y).to_le_bytes()[0]; 3])
+        }));
         assert_eq!(plate_png(&src).unwrap(), plate_png(&src).unwrap());
     }
 

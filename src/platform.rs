@@ -14,6 +14,18 @@ pub fn now_secs() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
+/// Milliseconds since the Unix epoch; 0 if the system clock is set before it.
+pub fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, millis)
+}
+
+/// A duration in whole milliseconds, saturating (a u64 of them is 584 million years).
+pub fn millis(d: std::time::Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
+}
+
 /// Flushes a folder's entries to disk. Best effort: Windows can't open folders for this.
 pub fn sync_dir(dir: &Path) {
     #[cfg(unix)]
@@ -449,7 +461,7 @@ pub mod win {
                 if rc == ERROR_SUCCESS {
                     Ok(())
                 } else {
-                    Err(std::io::Error::from_raw_os_error(rc as i32))
+                    Err(std::io::Error::from_raw_os_error(rc.cast_signed()))
                 }
             };
             LocalFree(sd as _);

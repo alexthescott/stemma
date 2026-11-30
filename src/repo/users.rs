@@ -1,6 +1,7 @@
 //! Accounts: roles, one-time invite links, password changes, removal.
 
 use super::{validate_user_name, Repo, RepoError};
+use crate::db::{from_sql_int, to_sql_int};
 use rusqlite::{params, OptionalExtension};
 
 type Result<T> = std::result::Result<T, RepoError>;
@@ -73,7 +74,7 @@ impl Repo {
     }
 
     fn insert_user(&mut self, name: &str, password_hash: &str, role: Role) -> Result<i64> {
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         let n = self.conn.execute(
             "INSERT OR IGNORE INTO users (name, password_hash, created_at, role) VALUES (?1, ?2, ?3, ?4)",
             params![name, password_hash, now, role.as_str()],
@@ -133,12 +134,12 @@ impl Repo {
     /// so it doubles as a password-reset link for an existing account.
     pub fn create_invite(&mut self, name: &str, token_hash: &str, expires_at: u64) -> Result<()> {
         let user = self.require_user(name)?;
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM invites WHERE user_id = ?1", [user.id])?;
         tx.execute(
             "INSERT INTO invites (token_hash, user_id, expires_at, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![token_hash, user.id, expires_at as i64, now],
+            params![token_hash, user.id, to_sql_int(expires_at), now],
         )?;
         tx.commit()?;
         Ok(())
@@ -146,7 +147,7 @@ impl Repo {
 
     /// The user an unexpired invite belongs to.
     pub fn invite_user(&self, token_hash: &str) -> Result<Option<String>> {
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         Ok(self
             .conn
             .query_row(
@@ -165,7 +166,7 @@ impl Repo {
         token_hash: &str,
         password_hash: &str,
     ) -> Result<(i64, String)> {
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         let tx = self.conn.transaction()?;
         let found: Option<(i64, String)> = tx
             .query_row(
@@ -323,6 +324,6 @@ fn row_to_user(r: &rusqlite::Row<'_>) -> rusqlite::Result<UserInfo> {
         name: r.get(1)?,
         role: Role::parse(&r.get::<_, String>(2)?),
         pending: r.get(3)?,
-        created_at: r.get::<_, i64>(4)? as u64,
+        created_at: from_sql_int(r.get(4)?),
     })
 }

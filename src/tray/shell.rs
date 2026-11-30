@@ -8,7 +8,7 @@ use crate::service::AtLogin;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 use tao::event::{Event, StartCause};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
@@ -127,6 +127,11 @@ fn check_for_updates() {
 }
 
 /// A filled circle on a transparent square.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the edge alpha is clamped to 0..=1 before it is scaled to a byte"
+)]
 fn icon(dot: Dot) -> Icon {
     const N: u32 = 36;
     let (r, g, b) = dot.rgb();
@@ -511,10 +516,8 @@ fn poll_status(
         let moving = act.as_ref().is_some_and(|a| !a.is_idle());
         let shown = match (&base, &act) {
             (Ok(s), Some(a)) => {
-                let ms = prev.1.elapsed().as_millis() as u64;
-                let now_ms = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map_or(0, |d| d.as_millis() as u64);
+                let ms = crate::platform::millis(prev.1.elapsed());
+                let now_ms = crate::platform::now_millis();
                 Ok(model::with_activity(s.clone(), a, &prev.0, ms, now_ms))
             }
             (b, _) => b.clone(),

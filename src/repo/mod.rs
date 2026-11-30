@@ -58,6 +58,7 @@ pub use users::Role;
 pub use verify::{quarantine, verify, QUARANTINE};
 
 use crate::db::{self, DbError};
+use crate::db::{from_sql_int, to_sql_int};
 use crate::ingest::IgnoreRules;
 use crate::model::{Hash, Manifest, ModelError, Snapshot};
 use crate::store::{BlobStore, LooseFileStore, StoreError};
@@ -236,7 +237,7 @@ impl Repo {
 
     pub fn create_project(&mut self, name: &str) -> Result<ProjectId> {
         validate_name("project", name)?;
-        let now = (self.clock)() as i64;
+        let now = to_sql_int((self.clock)());
         let tx = self.conn.transaction()?;
         if tx
             .query_row("SELECT 1 FROM projects WHERE name = ?1", [name], |_| Ok(()))
@@ -429,7 +430,7 @@ impl Repo {
     pub fn fork_line(&mut self, project: ProjectId, from: &str, new_line: &str) -> Result<Hash> {
         validate_name("line", new_line)?;
         let snap = self.resolve_in(project, from)?;
-        let now = (self.clock)() as i64;
+        let now = to_sql_int((self.clock)());
         let tx = self.conn.transaction()?;
         let exists = tx
             .query_row(
@@ -455,7 +456,7 @@ impl Repo {
     /// is still empty has nothing to start from).
     pub fn create_empty_line(&mut self, project: ProjectId, name: &str) -> Result<()> {
         validate_name("line", name)?;
-        let now = (self.clock)() as i64;
+        let now = to_sql_int((self.clock)());
         let tx = self.conn.transaction()?;
         let exists = tx
             .query_row(
@@ -487,7 +488,7 @@ impl Repo {
     ) -> Result<ProjectId> {
         validate_name("project", new_name)?;
         let snap = self.resolve_in(project, from)?;
-        let now = (self.clock)() as i64;
+        let now = to_sql_int((self.clock)());
         let tx = self.conn.transaction()?;
         let origin: ProjectId = tx.query_row(
             "SELECT project_id FROM snapshots WHERE id = ?1",
@@ -555,7 +556,7 @@ impl Repo {
                 manifest_id: hash_col(row.0)?,
                 parents,
                 author: row.1,
-                timestamp: row.2 as u64,
+                timestamp: from_sql_int(row.2),
                 message: row.3,
             },
         })
@@ -752,14 +753,14 @@ impl Repo {
     ) -> Result<()> {
         self.conn.execute(
             "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?1, ?2, ?3)",
-            params![token_hash, user_id, expires_at as i64],
+            params![token_hash, user_id, to_sql_int(expires_at)],
         )?;
         Ok(())
     }
 
     /// `(user id, user name)` for a live (unexpired) session.
     pub fn session_user(&self, token_hash: &str) -> Result<Option<(i64, String, Role)>> {
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         Ok(self
             .conn
             .query_row(
@@ -778,7 +779,7 @@ impl Repo {
     }
 
     pub fn purge_expired_sessions(&mut self) -> Result<()> {
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         self.conn
             .execute("DELETE FROM sessions WHERE expires_at <= ?1", [now])?;
         Ok(())
@@ -807,7 +808,7 @@ impl Repo {
         status: &str,
         path: Option<&str>,
     ) -> Result<()> {
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         self.conn.execute(
             "INSERT OR REPLACE INTO previews (content_hash, kind, status, path, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -932,14 +933,14 @@ fn insert_snapshot(
             project,
             s.manifest_id.to_hex(),
             s.author,
-            s.timestamp as i64,
+            to_sql_int(s.timestamp),
             s.message
         ],
     )?;
     for (ord, parent) in s.parents.iter().enumerate() {
         tx.execute(
             "INSERT OR IGNORE INTO snapshot_parents (snapshot_id, parent_id, ord) VALUES (?1, ?2, ?3)",
-            params![id.to_hex(), parent.to_hex(), ord as i64],
+            params![id.to_hex(), parent.to_hex(), crate::db::count_to_sql(ord)],
         )?;
     }
     Ok(())

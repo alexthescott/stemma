@@ -150,7 +150,7 @@ async fn a_person_signs_in_at_b_through_a_and_gets_their_own_account() {
         )
         .unwrap();
     assert!(
-        left <= super::vouch::VOUCHED_SESSION_SECS as i64 + 5,
+        left <= i64::try_from(super::vouch::VOUCHED_SESSION_SECS).unwrap() + 5,
         "{left}"
     );
 

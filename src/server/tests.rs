@@ -688,7 +688,7 @@ async fn range_requests_slice_across_chunk_boundaries() {
         );
         assert_eq!(r.header("content-length"), (b - a + 1).to_string());
         assert!(
-            r.body == data[a as usize..=b as usize],
+            r.body == data[usize::try_from(a).unwrap()..=usize::try_from(b).unwrap()],
             "{header}: wrong bytes"
         );
     }
@@ -1247,9 +1247,15 @@ async fn audio_cover_is_extracted_when_embedded_and_failed_when_not() {
     };
     let dir = TempDir::new().unwrap();
     let art = dir.path().join("art.png");
-    image::RgbImage::from_fn(64, 64, |x, y| image::Rgb([x as u8 * 4, y as u8 * 4, 90]))
-        .save(&art)
-        .unwrap();
+    image::RgbImage::from_fn(64, 64, |x, y| {
+        image::Rgb([
+            u8::try_from(x * 4).unwrap(),
+            u8::try_from(y * 4).unwrap(),
+            90,
+        ])
+    })
+    .save(&art)
+    .unwrap();
     let os = std::ffi::OsStr::new;
     let (plain, tagged) = (dir.path().join("plain.mp3"), dir.path().join("tagged.mp3"));
     for (out, with_art) in [(&plain, false), (&tagged, true)] {

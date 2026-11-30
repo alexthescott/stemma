@@ -93,7 +93,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("big.png");
         RgbImage::from_fn(2000, 1000, |x, y| {
-            Rgb([(x % 256) as u8, (y % 256) as u8, 90])
+            Rgb([
+                u8::try_from(x % 256).unwrap(),
+                u8::try_from(y % 256).unwrap(),
+                90,
+            ])
         })
         .save(&src)
         .unwrap();

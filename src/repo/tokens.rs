@@ -5,6 +5,7 @@
 //! password.
 
 use super::{Repo, RepoError, Result, Role};
+use crate::db::{from_sql_int, to_sql_int};
 use rusqlite::{params, OptionalExtension};
 
 /// Most tokens one account may hold; stops a script from filling the table.
@@ -68,8 +69,8 @@ impl Repo {
                 token_hash,
                 user_id,
                 name.trim(),
-                now as i64,
-                expires_at as i64
+                to_sql_int(now),
+                to_sql_int(expires_at)
             ],
         )?;
         Ok(self.conn.last_insert_rowid())
@@ -84,7 +85,7 @@ impl Repo {
                 "SELECT t.id, u.id, u.name, u.role, t.last_used FROM api_tokens t
                  JOIN users u ON u.id = t.user_id
                  WHERE t.token_hash = ?1 AND t.expires_at > ?2 AND u.password_hash != ''",
-                params![token_hash, now as i64],
+                params![token_hash, to_sql_int(now)],
                 |r| {
                     Ok((
                         TokenOwner {
@@ -99,7 +100,8 @@ impl Repo {
             )
             .optional()?;
         Ok(row.map(|(owner, last_used)| {
-            let stale = last_used.is_none_or(|t| now.saturating_sub(t as u64) >= TOUCH_AFTER_SECS);
+            let stale =
+                last_used.is_none_or(|t| now.saturating_sub(from_sql_int(t)) >= TOUCH_AFTER_SECS);
             (owner, stale)
         }))
     }
@@ -109,7 +111,7 @@ impl Repo {
         let now = self.now();
         self.conn.execute(
             "UPDATE api_tokens SET last_used = ?1 WHERE id = ?2",
-            params![now as i64, token_id],
+            params![to_sql_int(now), token_id],
         )?;
         Ok(())
     }
@@ -136,9 +138,9 @@ impl Repo {
             Ok(TokenInfo {
                 id: r.get(0)?,
                 name: r.get(1)?,
-                created_at: r.get::<_, i64>(2)? as u64,
-                last_used: r.get::<_, Option<i64>>(3)?.map(|t| t as u64),
-                expires_at: r.get::<_, i64>(4)? as u64,
+                created_at: from_sql_int(r.get(2)?),
+                last_used: r.get::<_, Option<i64>>(3)?.map(from_sql_int),
+                expires_at: from_sql_int(r.get(4)?),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -154,7 +156,7 @@ impl Repo {
     }
 
     pub fn purge_expired_api_tokens(&mut self) -> Result<()> {
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         self.conn
             .execute("DELETE FROM api_tokens WHERE expires_at <= ?1", [now])?;
         Ok(())

@@ -193,8 +193,8 @@ impl BlobStore for LooseFileStore {
         if self.verify_on_read {
             // Verifying needs the whole chunk anyway.
             let all = self.get(id)?;
-            let end = (end as usize).min(all.len());
-            return Ok(all[(start as usize).min(end)..end].to_vec());
+            let end = super::clamp_to(end, all.len());
+            return Ok(all[super::clamp_to(start, end)..end].to_vec());
         }
         let mut f = match fs::File::open(self.path_for(id)) {
             Ok(f) => f,

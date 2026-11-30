@@ -77,7 +77,8 @@ const fn s(fill: u32, text: u32, on: u32) -> Shades {
 }
 
 const fn rgb(v: u32) -> [u8; 3] {
-    [(v >> 16) as u8, (v >> 8) as u8, v as u8]
+    let [_, r, g, b] = v.to_be_bytes();
+    [r, g, b]
 }
 
 /// The built-in highlights, in display order. Ids are stored, so never rename one.
@@ -206,11 +207,9 @@ pub fn parse_hex(s: &str) -> Option<[u8; 3]> {
     }
     let v = match h.len() {
         3 => {
-            let d: Vec<u8> = h
-                .chars()
-                .map(|c| c.to_digit(16).unwrap() as u8 * 17)
-                .collect();
-            [d[0], d[1], d[2]]
+            // `#abc` is `#aabbcc`: each digit doubled, which is the digit times 17.
+            let [hi, lo] = u16::from_str_radix(h, 16).ok()?.to_be_bytes();
+            [(hi & 0xf) * 17, (lo >> 4) * 17, (lo & 0xf) * 17]
         }
         6 => {
             let n = u32::from_str_radix(h, 16).ok()?;
@@ -222,7 +221,7 @@ pub fn parse_hex(s: &str) -> Option<[u8; 3]> {
 }
 
 fn channel(c: u8) -> f64 {
-    let c = c as f64 / 255.0;
+    let c = f64::from(c) / 255.0;
     if c <= 0.04045 {
         c / 12.92
     } else {
@@ -241,8 +240,13 @@ pub fn contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a point between two bytes (t is 0..=1) is itself a byte"
+)]
 fn mix(c: [u8; 3], toward: u8, t: f64) -> [u8; 3] {
-    let m = |v: u8| (v as f64 + (toward as f64 - v as f64) * t).round() as u8;
+    let m = |v: u8| (f64::from(v) + (f64::from(toward) - f64::from(v)) * t).round() as u8;
     [m(c[0]), m(c[1]), m(c[2])]
 }
 
@@ -251,7 +255,7 @@ fn mix(c: [u8; 3], toward: u8, t: f64) -> [u8; 3] {
 fn readable_on(c: [u8; 3], paper: [u8; 3]) -> [u8; 3] {
     let toward = if luminance(paper) > 0.5 { 0 } else { 255 };
     (0..=100)
-        .map(|i| mix(c, toward, i as f64 / 100.0))
+        .map(|i| mix(c, toward, f64::from(i) / 100.0))
         .find(|&m| contrast(m, paper) >= MIN_TEXT_CONTRAST)
         .unwrap_or([toward; 3])
 }

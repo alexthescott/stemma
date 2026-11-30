@@ -146,7 +146,9 @@ fn s(v: &[(&str, &[u8])]) -> BTreeMap<String, Vec<u8>> {
 }
 
 fn pattern(len: usize, seed: usize) -> Vec<u8> {
-    (0..len).map(|i| ((i * 31 + seed) % 251) as u8).collect()
+    (0..len)
+        .map(|i| u8::try_from((i * 31 + seed) % 251).unwrap())
+        .collect()
 }
 
 fn paths(v: &Value) -> Vec<String> {

@@ -4,6 +4,7 @@
 //! different "alex" made here is never the same person as the home node's "alex".
 
 use super::{validate_user_name, Repo, RepoError, Role};
+use crate::db::to_sql_int;
 use rusqlite::{params, OptionalExtension, Transaction};
 
 type Result<T> = std::result::Result<T, RepoError>;
@@ -75,7 +76,7 @@ impl Repo {
             return Ok(f);
         }
         validate_user_name(name)?;
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         let first = format!("{name}@{peer_name}");
         let candidates = std::iter::once(name.to_owned())
             .chain(std::iter::once(first.clone()))

@@ -167,7 +167,8 @@ mod vault {
             c.Type = CRED_TYPE_GENERIC;
             c.TargetName = t.as_mut_ptr();
             c.UserName = u.as_mut_ptr();
-            c.CredentialBlobSize = blob.len() as u32;
+            // Far below u32::MAX in practice; one that is not is refused by CredWriteW itself.
+            c.CredentialBlobSize = u32::try_from(blob.len()).unwrap_or(u32::MAX);
             c.CredentialBlob = blob.as_mut_ptr();
             c.Persist = CRED_PERSIST_LOCAL_MACHINE;
             if CredWriteW(&c, 0) == 0 {

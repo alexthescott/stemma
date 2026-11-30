@@ -4,6 +4,7 @@
 //! server layer owns the ceremony and the webauthn-rs types.
 
 use super::{Repo, RepoError};
+use crate::db::{from_sql_int, to_sql_int};
 use rusqlite::{params, OptionalExtension};
 
 type Result<T> = std::result::Result<T, RepoError>;
@@ -85,7 +86,7 @@ impl Repo {
         passkey_json: &str,
         name: &str,
     ) -> Result<i64> {
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         let n = self.conn.execute(
             "INSERT OR IGNORE INTO webauthn_credentials (user_id, cred_id, passkey, name, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -107,8 +108,8 @@ impl Repo {
             Ok(CredentialInfo {
                 id: r.get(0)?,
                 name: r.get(1)?,
-                created_at: r.get::<_, i64>(2)? as u64,
-                last_used: r.get::<_, Option<i64>>(3)?.map(|v| v as u64),
+                created_at: from_sql_int(r.get(2)?),
+                last_used: r.get::<_, Option<i64>>(3)?.map(from_sql_int),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -130,7 +131,7 @@ impl Repo {
 
     /// Persists a credential's updated state (the signature counter) after a login.
     pub fn update_credential(&mut self, cred_id: &str, passkey_json: &str) -> Result<()> {
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         self.conn.execute(
             "UPDATE webauthn_credentials SET passkey = ?1, last_used = ?2 WHERE cred_id = ?3",
             params![passkey_json, now, cred_id],
@@ -140,7 +141,7 @@ impl Repo {
 
     /// Only records that a credential was just used (counter unchanged, the common case).
     pub fn touch_credential(&mut self, cred_id: &str) -> Result<()> {
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         self.conn.execute(
             "UPDATE webauthn_credentials SET last_used = ?1 WHERE cred_id = ?2",
             params![now, cred_id],

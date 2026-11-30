@@ -304,12 +304,12 @@ mod tests {
     #[test]
     fn peaks_keep_the_loudest_sample_of_each_window_and_stay_bounded() {
         let mut p = Peaks::new();
-        let n = 5 * MAX_PEAKS as i64 + 3;
+        let n = i64::try_from(5 * MAX_PEAKS + 3).unwrap();
         for i in 0..n {
             p.add(if i == 1 { i16::MIN } else { 100 });
         }
         let (windows, total) = p.finish();
-        assert_eq!(total, n as u64);
+        assert_eq!(total, u64::try_from(n).unwrap());
         assert!(windows.len() < 2 * MAX_PEAKS, "{}", windows.len());
         assert_eq!(
             windows[0], 1.0,

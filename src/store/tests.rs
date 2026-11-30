@@ -159,7 +159,7 @@ fn torn_write_never_appears_at_final_path() {
 struct Zeros(u64);
 impl Read for Zeros {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let n = buf.len().min(self.0.min(usize::MAX as u64) as usize);
+        let n = buf.len().min(usize::try_from(self.0).unwrap_or(usize::MAX));
         buf[..n].fill(0);
         self.0 -= n as u64;
         Ok(n)
@@ -173,7 +173,7 @@ fn files_over_4_gib_stream_correctly() {
     let len = 5 * 1024 * 1024 * 1024u64;
     let rec = ingest_reader(&s, Zeros(len)).unwrap();
     assert_eq!(rec.size, len);
-    assert!(rec.size > u32::MAX as u64);
+    assert!(rec.size > u64::from(u32::MAX));
 }
 
 #[test]
@@ -240,4 +240,15 @@ fn chunk_boundaries_are_pinned() {
         all.finalize().to_hex(),
         "e21b7797e314e454e237f7d475233a621dd5f2860e1da537b9e542dea3333e2b"
     );
+}
+
+#[test]
+fn a_range_past_the_end_clamps_instead_of_wrapping() {
+    use crate::store::clamp_to;
+    assert_eq!(clamp_to(3, 10), 3);
+    assert_eq!(clamp_to(10, 10), 10);
+    assert_eq!(clamp_to(11, 10), 10);
+    // Past usize::MAX on a 32-bit computer; must never come back as a small index.
+    assert_eq!(clamp_to(u64::MAX, 10), 10);
+    assert_eq!(clamp_to((1 << 32) + 1, 10), 10);
 }

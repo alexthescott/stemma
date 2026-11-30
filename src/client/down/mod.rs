@@ -279,7 +279,7 @@ mod tests {
         }
         fn serve(&self, e: &Entry, offset: u64) -> Result<Box<dyn Read + Send>, String> {
             self.opened.lock().unwrap().push((e.path.clone(), offset));
-            let data = self.blobs[&e.hash][offset as usize..].to_vec();
+            let data = self.blobs[&e.hash][usize::try_from(offset).unwrap()..].to_vec();
             if self.broken.lock().unwrap().contains(&e.path) {
                 return Ok(Box::new(CutOff(Cursor::new(data[..self.cut].to_vec()))));
             }

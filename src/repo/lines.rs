@@ -5,6 +5,7 @@
 //! [`LINE_RETENTION_SECS`]; after that, or on request, the row is dropped for good.
 
 use super::{Access, Repo, RepoError, Result, MAIN_LINE};
+use crate::db::to_sql_int;
 use crate::model::Hash;
 use rusqlite::{params, OptionalExtension};
 use std::collections::HashSet;
@@ -159,7 +160,7 @@ impl Repo {
         if name == MAIN_LINE {
             return Err(RepoError::Invalid("main cannot be deleted".into()));
         }
-        let now = (self.clock)() as i64;
+        let now = to_sql_int((self.clock)());
         let tx = self.conn.transaction()?;
         let row: Option<(Option<String>, i64, Option<String>, bool)> = tx
             .query_row(
@@ -215,7 +216,7 @@ impl Repo {
             )));
         }
         let saved = format!("undo-{line}-{}", &head.to_hex()[..8]);
-        let now = (self.clock)() as i64;
+        let now = to_sql_int((self.clock)());
         let tx = self.conn.transaction()?;
         let taken = tx
             .query_row(
@@ -247,7 +248,7 @@ impl Repo {
 
     /// Drops deleted lines older than the retention period. Returns how many.
     pub fn purge_expired_lines(&mut self) -> Result<usize> {
-        let cutoff = (self.clock)().saturating_sub(LINE_RETENTION_SECS) as i64;
+        let cutoff = to_sql_int((self.clock)().saturating_sub(LINE_RETENTION_SECS));
         Ok(self
             .conn
             .execute("DELETE FROM deleted_lines WHERE deleted_at <= ?1", [cutoff])?)
@@ -274,7 +275,7 @@ impl Repo {
         }
         let mut out = Vec::new();
         for (name, head, at, by) in rows {
-            let at = at.max(0) as u64;
+            let at = u64::try_from(at).unwrap_or(0);
             let seconds_left = (at + LINE_RETENTION_SECS).saturating_sub(now);
             if seconds_left == 0 {
                 continue;
@@ -334,7 +335,7 @@ impl Repo {
         let Some((head, created, forked, deleted_at)) = row else {
             return Err(RepoError::NotFound(format!("deleted line {name:?}")));
         };
-        if (deleted_at.max(0) as u64) + LINE_RETENTION_SECS <= now {
+        if u64::try_from(deleted_at).unwrap_or(0) + LINE_RETENTION_SECS <= now {
             return Err(RepoError::NotFound(format!(
                 "deleted line {name:?} (kept for 14 days, now expired)"
             )));

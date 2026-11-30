@@ -386,7 +386,7 @@ pub(super) fn produce_file(
     let mut remaining = len;
     let mut buf = vec![0u8; 256 * 1024];
     while remaining > 0 {
-        let want = remaining.min(buf.len() as u64) as usize;
+        let want = crate::store::clamp_to(remaining, buf.len());
         let n = f.read(&mut buf[..want])?;
         if n == 0 {
             return Err(io::ErrorKind::UnexpectedEof.into());

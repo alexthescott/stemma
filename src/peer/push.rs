@@ -1254,7 +1254,7 @@ mod tests {
             check_object(ObjectKind::Manifest, &id, b"data").is_err(),
             "not a manifest"
         );
-        let big = vec![0u8; (MAX_CHUNK_BYTES + 1) as usize];
+        let big = vec![0u8; usize::try_from(MAX_CHUNK_BYTES + 1).unwrap()];
         assert!(
             check_object(ObjectKind::Chunk, &Hash::of(&big), &big).is_err(),
             "too large"

@@ -229,6 +229,10 @@ fn local_parts(secs: u64) -> Option<Parts> {
 /// Windows: the time zone's rules for that date (so daylight saving is right for old lines too),
 /// and the offset is how far the local wall clock is from UTC.
 #[cfg(windows)]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "FILETIME holds the tick count as its two 32-bit halves"
+)]
 fn local_parts(secs: u64) -> Option<Parts> {
     use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
     use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
@@ -282,8 +286,15 @@ fn local_parts(_secs: u64) -> Option<Parts> {
     None
 }
 
-/// Calendar date and time of day in UTC (Howard Hinnant's days-to-civil).
-fn utc_parts(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
+/// Calendar date and time of day in UTC (Howard Hinnant's days-to-civil):
+/// `(year, month, day, hour, minute, second)`.
+#[expect(
+    clippy::cast_possible_wrap,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "u64 seconds are under 2^48 days, a day is 1..=31 and a month 1..=12"
+)]
+pub(crate) fn utc_parts(secs: u64) -> (i64, u32, u32, u32, u32, u32) {
     let days = (secs / 86_400) as i64;
     let rem = secs % 86_400;
     let z = days + 719_468;
@@ -403,7 +414,7 @@ mod tests {
         for secs in [0, 951_782_400, 1_794_455_099, 1_798_761_599, 4_102_444_800] {
             let (y, mo, d, h, mi, s) = utc_parts(secs);
             let back = days_from_civil(y, mo, d) * 86_400 + i64::from(h * 3600 + mi * 60 + s);
-            assert_eq!(back, secs as i64);
+            assert_eq!(back, i64::try_from(secs).unwrap());
         }
     }
 
@@ -416,7 +427,7 @@ mod tests {
             let (y, mo, d, h, mi, s, off) = local_parts(secs).expect("the local zone is readable");
             assert!(off.abs() <= 14 * 3600, "{off}");
             let wall = days_from_civil(y, mo, d) * 86_400 + i64::from(h * 3600 + mi * 60 + s);
-            assert_eq!(wall - off, secs as i64);
+            assert_eq!(wall - off, i64::try_from(secs).unwrap());
             assert!(!timestamp(secs).ends_with('Z') || off == 0);
         }
     }

@@ -633,7 +633,9 @@ async fn object(
     let (status, body, extra) = match super::files::parse_range(range, size) {
         super::files::RangeSpec::Partial(a, b) => (
             StatusCode::PARTIAL_CONTENT,
-            bytes.slice(a as usize..=b as usize),
+            bytes.slice(
+                crate::store::clamp_to(a, bytes.len())..=crate::store::clamp_to(b, bytes.len()),
+            ),
             Some(format!("bytes {a}-{b}/{size}")),
         ),
         super::files::RangeSpec::Unsatisfiable => {

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 #[derive(Default, Debug)]
 pub struct Progress {
@@ -122,13 +122,7 @@ pub fn mirror_path(cfg: &Path, link_id: &str) -> PathBuf {
 pub fn read_live(path: &Path, now_ms: u64) -> Option<Snapshot> {
     let snap: Snapshot = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     let age = now_ms.saturating_sub(snap.updated_at_ms);
-    (age < FRESH_FOR.as_millis() as u64).then_some(snap)
-}
-
-fn unix_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
+    (age < crate::platform::millis(FRESH_FOR)).then_some(snap)
 }
 
 /// Speed over the last few seconds, from the byte counter sampled at each write.
@@ -140,6 +134,12 @@ struct Meter {
 impl Meter {
     const WINDOW: Duration = Duration::from_secs(5);
 
+    #[expect(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a speed for a progress bar: a positive, finite estimate, and `as` saturates"
+    )]
     fn bytes_per_sec(&mut self, now: Instant, bytes: u64) -> u64 {
         self.samples.push_back((now, bytes));
         while self.samples.len() > 2 && now.duration_since(self.samples[0].0) > Self::WINDOW {
@@ -181,7 +181,7 @@ pub fn mirror(path: PathBuf, direction: &'static str, progress: Arc<Progress>) -
                 current: v.current,
                 speed_bps: speed,
                 eta_secs: (speed > 0).then(|| left / speed),
-                updated_at_ms: unix_ms(),
+                updated_at_ms: crate::platform::now_millis(),
             };
             write_atomic(&path2, &snap);
             std::thread::sleep(Duration::from_millis(500));
@@ -261,7 +261,7 @@ mod tests {
         // The first write happens at once; wait for it rather than sleeping blindly.
         let mut seen = None;
         for _ in 0..100 {
-            if let Some(s) = read_live(&path, unix_ms()) {
+            if let Some(s) = read_live(&path, crate::platform::now_millis()) {
                 seen = Some(s);
                 break;
             }

@@ -16,6 +16,7 @@
 //! [`Repo::purge`] applies exactly that plan.
 
 use super::{hash_col, insert_snapshot, ProjectId, Repo, RepoError, Result};
+use crate::db::to_sql_int;
 use crate::ingest::normalize_relative;
 use crate::model::{Hash, Manifest, ManifestEntry, Snapshot};
 use rusqlite::params;
@@ -557,7 +558,7 @@ impl Repo {
                 "nothing in this project's history matches those paths".into(),
             ));
         }
-        let now = self.now() as i64;
+        let now = to_sql_int(self.now());
         self.write_rewritten_history(project, &plan)?;
         let mut done = self.free_garbage(&plan.garbage, grace)?;
         // A purged file's content that no version holds any more: its previews should go too.
@@ -575,9 +576,9 @@ impl Repo {
                 plan.project,
                 now,
                 plan.patterns.join("\n"),
-                plan.versions_rewritten as i64,
-                done.objects_removed as i64,
-                done.bytes_freed as i64
+                crate::db::count_to_sql(plan.versions_rewritten),
+                crate::db::count_to_sql(done.objects_removed),
+                to_sql_int(done.bytes_freed)
             ],
         )?;
         Ok((plan, done))

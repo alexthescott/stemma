@@ -5,6 +5,24 @@
 use rusqlite::Connection;
 use std::path::Path;
 
+/// A time, size or count as SQLite stores it. SQLite's integers are i64 and Stemma's are u64, so
+/// this reinterprets the bits rather than converting: every u64 comes back exactly through
+/// [`from_sql_int`] (a snapshot's timestamp is part of its hash), and every real value (below
+/// 2^63) keeps its order in SQL comparisons.
+pub(crate) fn to_sql_int(v: u64) -> i64 {
+    v.cast_signed()
+}
+
+/// A count as SQLite stores it (no real count comes near i64::MAX).
+pub(crate) fn count_to_sql(n: usize) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+/// The u64 that [`to_sql_int`] stored.
+pub(crate) fn from_sql_int(v: i64) -> u64 {
+    v.cast_unsigned()
+}
+
 /// Append-only. Each entry migrates from version `index` to `index + 1`,
 /// tracked in `PRAGMA user_version`. Never edit an entry that has shipped.
 pub(crate) const MIGRATIONS: &[&str] = &[
@@ -476,7 +494,7 @@ fn migrate(conn: &mut Connection) -> Result<(), DbError> {
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(current) {
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
-        tx.pragma_update(None, "user_version", (i + 1) as u32)?;
+        tx.pragma_update(None, "user_version", count_to_sql(i + 1))?;
         tx.commit()?;
     }
     Ok(())

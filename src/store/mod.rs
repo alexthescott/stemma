@@ -62,6 +62,12 @@ pub struct ObjectStat {
     pub modified: std::time::SystemTime,
 }
 
+/// A byte offset as an index into something `len` long, clamped to it. Never truncates: on a
+/// 32-bit computer an offset past 4 GiB clamps instead of wrapping to a small number.
+pub(crate) fn clamp_to(offset: u64, len: usize) -> usize {
+    usize::try_from(offset).map_or(len, |o| o.min(len))
+}
+
 /// Content-addressed blob storage. Callers never see paths, only ids, so a
 /// pack-file or S3 backend can slot in behind this trait.
 pub trait BlobStore: Send + Sync {
@@ -71,8 +77,8 @@ pub trait BlobStore: Send + Sync {
     /// issue ranged requests should override this; the default reads the whole object.
     fn get_range(&self, id: &Hash, start: u64, end: u64) -> Result<Vec<u8>, StoreError> {
         let all = self.get(id)?;
-        let end = (end as usize).min(all.len());
-        let start = (start as usize).min(end);
+        let end = clamp_to(end, all.len());
+        let start = clamp_to(start, end);
         Ok(all[start..end].to_vec())
     }
     /// Stores `bytes` under `blake3(bytes)`. Idempotent: existing objects are skipped.
