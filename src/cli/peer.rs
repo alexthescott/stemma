@@ -6,9 +6,9 @@ use crate::identity::{fingerprint, NodeKey};
 use crate::net::host::{check_transport, parse_server_url};
 use crate::net::http::Http;
 use crate::peer::pull::{preview_pull, HttpSource, ProjectPull, RemoteProject, Source};
-use crate::peer::push::{plan_push, push_with_plan, HttpSink};
+use crate::peer::push::{plan_push, push_with_plan, HttpSink, PushPlan};
 use crate::peer::PeerRef;
-use crate::repo::{DataDir, Repo, INVITE_TTL_SECS};
+use crate::repo::{DataDir, LineSync, ProjectId, Repo, INVITE_TTL_SECS};
 use clap::{Args, Subcommand};
 use serde_json::json;
 
@@ -215,11 +215,19 @@ pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliR
             project,
             json,
         } => pull_from(dd, repo, &peer, project.as_deref(), json),
-        PeerCommand::Status { peer, json } => print_status(repo, peer.as_deref(), false, json),
+        PeerCommand::Status { peer, json: true } => print_status_json(repo, peer.as_deref()),
+        PeerCommand::Status { peer, json: false } => {
+            print_status(repo, peer.as_deref(), Behind::Report)
+        }
         PeerCommand::Sync { peer, ff } => {
             pull_from(dd, repo, &peer, None, false)?;
             println!();
-            print_status(repo, Some(&peer), ff, false)
+            let behind = if ff {
+                Behind::FastForward
+            } else {
+                Behind::Report
+            };
+            print_status(repo, Some(&peer), behind)
         }
         PeerCommand::Remove { peer } => {
             repo.remove_peer(&peer)?;
@@ -577,24 +585,7 @@ fn push_to(
     };
     let plan = plan_push(repo, &sink, &uid, pid, lines)?;
     if dry_run {
-        if json {
-            println!("{}", serde_json::to_string(&plan)?);
-        } else {
-            println!(
-                "Would send {} version(s), {} file list(s) and {} piece(s), about {}.",
-                plan.snapshots.len(),
-                plan.manifests,
-                plan.chunks,
-                crate::human::bytes(plan.est_bytes)
-            );
-            for (l, _) in &plan.lines {
-                println!(
-                    "  {l} -> arrives as {l}@{}",
-                    crate::client::default_device_name()
-                );
-            }
-        }
-        return Ok(());
+        return print_push_plan(&plan, json);
     }
     let report = push_with_plan(repo, &sink, &uid, &plan)?;
     repo.note_peer_activity(p.id, pid, "push")?;
@@ -612,37 +603,71 @@ fn push_to(
     Ok(())
 }
 
-/// Prints each mirror's state; with `ff`, first moves the local lines that are simply behind.
-fn print_status(repo: &mut Repo, peer: Option<&str>, ff: bool, json: bool) -> CliResult {
-    use crate::repo::LineSync;
+/// `peer push --dry-run`: what a push would send, without sending it.
+fn print_push_plan(plan: &PushPlan, json: bool) -> CliResult {
     if json {
-        let key = match peer {
-            Some(p) => Some(repo.peer_by_name(p)?.pubkey),
-            None => None,
-        };
-        let mut rows = Vec::new();
-        for project in repo.projects()? {
-            for m in repo.mirror_status(project.id)? {
-                if key.as_ref().is_some_and(|k| *k != m.peer_pubkey) {
-                    continue;
-                }
-                rows.push(json!({
-                    "project": project.name,
-                    "peer": m.peer_name,
-                    "mirror": m.mirror,
-                    "remote_line": m.remote_line,
-                    "local_line": m.local,
-                    "state": m.state.as_str(),
-                }));
-            }
-        }
-        println!("{}", serde_json::to_string(&rows)?);
+        println!("{}", serde_json::to_string(plan)?);
         return Ok(());
     }
-    let key = match peer {
+    println!(
+        "Would send {} version(s), {} file list(s) and {} piece(s), about {}.",
+        plan.snapshots.len(),
+        plan.manifests,
+        plan.chunks,
+        crate::human::bytes(plan.est_bytes)
+    );
+    for (l, _) in &plan.lines {
+        println!(
+            "  {l} -> arrives as {l}@{}",
+            crate::client::default_device_name()
+        );
+    }
+    Ok(())
+}
+
+/// What `peer status` / `peer sync` does with a local line that is simply behind its mirror.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Behind {
+    /// Say so, and how to move it.
+    Report,
+    /// Move it forward (`peer sync --ff`).
+    FastForward,
+}
+
+/// The key of the peer named `peer`, or `None` for every peer.
+fn peer_key(repo: &Repo, peer: Option<&str>) -> Result<Option<String>, Box<dyn std::error::Error>> {
+    Ok(match peer {
         Some(p) => Some(repo.peer_by_name(p)?.pubkey),
         None => None,
-    };
+    })
+}
+
+/// `peer status --json`: one row per mirror line.
+fn print_status_json(repo: &mut Repo, peer: Option<&str>) -> CliResult {
+    let key = peer_key(repo, peer)?;
+    let mut rows = Vec::new();
+    for project in repo.projects()? {
+        for m in repo.mirror_status(project.id)? {
+            if key.as_ref().is_some_and(|k| *k != m.peer_pubkey) {
+                continue;
+            }
+            rows.push(json!({
+                "project": project.name,
+                "peer": m.peer_name,
+                "mirror": m.mirror,
+                "remote_line": m.remote_line,
+                "local_line": m.local,
+                "state": m.state.as_str(),
+            }));
+        }
+    }
+    println!("{}", serde_json::to_string(&rows)?);
+    Ok(())
+}
+
+/// Prints each mirror's state, project by project, after what the other node removed.
+fn print_status(repo: &mut Repo, peer: Option<&str>, behind: Behind) -> CliResult {
+    let key = peer_key(repo, peer)?;
     let mut any = false;
     for project in repo.projects()? {
         let mirrors: Vec<_> = repo
@@ -655,21 +680,10 @@ fn print_status(repo: &mut Repo, peer: Option<&str>, ff: bool, json: bool) -> Cl
         }
         any = true;
         println!("{}:", project.name);
-        // What the other node removed (kept here) until a project admin dismisses it.
-        for r in repo.removals(project.id, false)? {
-            if key.as_ref().is_some_and(|k| *k != r.peer_key) {
-                continue;
-            }
-            let who = repo
-                .peer_by_key(&r.peer_key)?
-                .map_or_else(|| "another node".to_owned(), |p| p.name);
-            let x = crate::peer::pull::Removed::from_record(repo, &r)?;
-            println!("  ! {}", x.describe(&who));
-        }
+        print_removals(repo, project.id, key.as_ref())?;
         for m in mirrors {
-            let state = m.state;
             let local = m.local.clone().unwrap_or_else(|| m.remote_line.clone());
-            if ff && state == LineSync::FastForward {
+            if behind == Behind::FastForward && m.state == LineSync::FastForward {
                 let head = repo
                     .line_head(project.id, &m.mirror)?
                     .ok_or("mirror has no head")?;
@@ -677,27 +691,48 @@ fn print_status(repo: &mut Repo, peer: Option<&str>, ff: bool, json: bool) -> Cl
                 println!("  {local}: moved forward to match {}", m.mirror);
                 continue;
             }
-            let what = match state {
-                LineSync::InSync => format!("same as {}", m.mirror),
-                LineSync::FastForward => format!(
-                    "{} is ahead; run `stemma peer sync <peer> --ff` (or merge in the web UI) to move forward",
-                    m.mirror
-                ),
-                LineSync::Ahead => format!("ahead of {} (the peer gets your work when it pulls from you)", m.mirror),
-                LineSync::Diverged => format!(
-                    "diverged from {}: both have new versions. Merge in the web UI, or keep them as two lines",
-                    m.mirror
-                ),
-                LineSync::New => format!(
-                    "no line named {local:?} here yet; adopt it with: stemma fork {} --from {} --line {local}",
-                    project.name, m.mirror
-                ),
-            };
-            println!("  {local}: {what}");
+            println!(
+                "  {local}: {}",
+                describe_line(m.state, &local, &m.mirror, &project.name)
+            );
         }
     }
     if !any {
         println!("Nothing copied from a peer yet. Pull with: stemma peer pull <peer>");
     }
     Ok(())
+}
+
+/// What the other node removed (kept here) until a project admin dismisses it.
+fn print_removals(repo: &mut Repo, project: ProjectId, key: Option<&String>) -> CliResult {
+    for r in repo.removals(project, false)? {
+        if key.is_some_and(|k| *k != r.peer_key) {
+            continue;
+        }
+        let who = repo
+            .peer_by_key(&r.peer_key)?
+            .map_or_else(|| "another node".to_owned(), |p| p.name);
+        let x = crate::peer::pull::Removed::from_record(repo, &r)?;
+        println!("  ! {}", x.describe(&who));
+    }
+    Ok(())
+}
+
+/// How the local line `local` stands against `mirror`, and what to do about it.
+fn describe_line(state: LineSync, local: &str, mirror: &str, project: &str) -> String {
+    match state {
+        LineSync::InSync => format!("same as {mirror}"),
+        LineSync::FastForward => format!(
+            "{mirror} is ahead; run `stemma peer sync <peer> --ff` (or merge in the web UI) to move forward"
+        ),
+        LineSync::Ahead => {
+            format!("ahead of {mirror} (the peer gets your work when it pulls from you)")
+        }
+        LineSync::Diverged => format!(
+            "diverged from {mirror}: both have new versions. Merge in the web UI, or keep them as two lines"
+        ),
+        LineSync::New => format!(
+            "no line named {local:?} here yet; adopt it with: stemma fork {project} --from {mirror} --line {local}"
+        ),
+    }
 }

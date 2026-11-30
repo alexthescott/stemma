@@ -11,8 +11,8 @@ use super::localfiles::{
     current_hash, prune_empty_parents, rename_case, safe_join, same_file_by_case, sync_dir,
     write_path,
 };
-use super::transfer::{fetch_manifest, stage_all, Got, HttpSource};
-use super::{failed, ApplyOptions, Changes, DownError, Entry, Source};
+use super::transfer::{fetch_manifest, line_head, stage_all, Got, HttpSource};
+use super::{failed, ApplyOptions, Changes, DownError, Entry, Source, Voice};
 use std::collections::BTreeMap;
 use std::fs::{self};
 use std::path::{Path, PathBuf};
@@ -246,38 +246,33 @@ pub(in crate::client) fn utc_stamp(secs: u64) -> String {
     )
 }
 
+/// Whether a hard pull only reports what it would change or goes ahead and does it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mirror {
+    Preview,
+    Apply,
+}
+
 /// `stemma sync --down --hard`: make the folder identical to the latest version of its line.
 /// Unlike a soft pull this does not need a clean folder: local edits and extra files are moved
-/// into `.stemma-trash/<time>/` (never deleted). Without `yes` it only reports what it would do.
+/// into `.stemma-trash/<time>/` (never deleted). `Mirror::Preview` only reports what it would do.
 pub fn mirror_once(
     link: &mut Link,
     cfg: &Path,
-    yes: bool,
-    quiet: bool,
+    mode: Mirror,
+    voice: Voice,
 ) -> ClientResult<MirrorReport> {
-    let say = |msg: String| {
-        if !quiet {
-            eprintln!("{msg}");
-        }
-    };
     let id = link_id(&link.dir);
     let _lock = lock_link(cfg, &id, "bringing in the node's version")?;
     let (http, detail, _) = connect(link, cfg)?;
     super::super::sync::follow_purges(&http, link);
 
-    let target = detail["lines"]
-        .as_array()
-        .and_then(|a| {
-            a.iter()
-                .find(|l| l["name"].as_str() == Some(link.line.as_str()))
-                .and_then(|l| l["head"].as_str().map(str::to_owned))
-        })
-        .ok_or_else(|| {
-            ClientError::Refused(format!(
-                "the line {:?} has no versions on the server yet, so there is nothing to mirror",
-                link.line
-            ))
-        })?;
+    let target = line_head(&detail, &link.line).ok_or_else(|| {
+        ClientError::Refused(format!(
+            "the line {:?} has no versions on the server yet, so there is nothing to mirror",
+            link.line
+        ))
+    })?;
     let target_entries = fetch_manifest(&http, &link.project, &target)?;
     // What the folder last matched, to tell the person which of their files the server has never seen.
     let synced: BTreeMap<String, String> = match link.last_synced.as_deref() {
@@ -289,7 +284,7 @@ pub fn mirror_once(
 
     let rules = scan::project_rules(detail.get("ignore"));
     let root = Path::new(&link.dir);
-    say(format!("Checking {} ...", link.dir));
+    voice.say(&format!("Checking {} ...", link.dir));
     let (_, local) = scan::scan_and_hash(root, &rules, cfg, &id)?;
 
     let plan = plan_mirror(&local, &synced, &target_entries);
@@ -300,7 +295,7 @@ pub fn mirror_once(
         applied: None,
         trash: None,
     };
-    if !yes {
+    if mode == Mirror::Preview {
         return Ok(report);
     }
     if report.plan.is_empty() {
@@ -312,7 +307,7 @@ pub fn mirror_once(
     let trash = root
         .join(TRASH_DIR)
         .join(utc_stamp(super::super::now_secs()));
-    say(format!(
+    voice.say(&format!(
         "Making {} match {} ...",
         link.dir,
         crate::platform::short12(&target)

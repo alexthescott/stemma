@@ -221,24 +221,33 @@ fn destination() -> Result<PathBuf, Box<dyn std::error::Error>> {
     Ok(dir.join(exe_name()))
 }
 
-pub(super) fn install(no_load: bool, print: bool, choice: Choice) -> CliResult {
+/// `stemma install --print`: the service definitions install would write, changing nothing.
+pub(super) fn print_install(choice: &Choice) -> CliResult {
     let home = service::home_dir()?;
     let dest = destination()?;
     let config = super::user_config_path().ok_or("cannot find a config folder")?;
-    let hosting = settle(hosting::load(&config)?, &choice)?;
-    if !print && !choice.is_empty() {
+    let hosting = settle(hosting::load(&config)?, choice)?;
+    for kind in kinds() {
+        install_service_of(&dest, request(kind, false, true, &hosting), None, &home)?;
+    }
+    Ok(())
+}
+
+/// `stemma install`: copies the program into place, records the hosting choice, puts the
+/// reach in front, and installs and (unless `no_load`) starts the services.
+pub(super) fn install(no_load: bool, choice: &Choice) -> CliResult {
+    let home = service::home_dir()?;
+    let dest = destination()?;
+    let config = super::user_config_path().ok_or("cannot find a config folder")?;
+    let hosting = settle(hosting::load(&config)?, choice)?;
+    if !choice.is_empty() {
         hosting::save(&config, hosting.role, &hosting.reach)?;
     }
-    if !print {
-        copy_program(&dest)?;
-        println!("installed {}", dest.display());
-    }
-    let reached_at = if print { None } else { apply_reach(&hosting)? };
+    copy_program(&dest)?;
+    println!("installed {}", dest.display());
+    let reached_at = apply_reach(&hosting)?;
     for kind in kinds() {
-        install_service_of(&dest, request(kind, no_load, print, &hosting), None, &home)?;
-    }
-    if print {
-        return Ok(());
+        install_service_of(&dest, request(kind, no_load, false, &hosting), None, &home)?;
     }
     println!(
         "this computer: {}, reached {} (port {})",

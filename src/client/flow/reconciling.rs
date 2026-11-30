@@ -244,7 +244,7 @@ pub fn stash_update(link: &mut Link, cfg: &Path) -> ClientResult<StashRecord> {
     };
     // The folder is moved to the node's version by the existing hard pull, which keeps anything
     // it replaces in the recovery folder too.
-    down::mirror_once(link, cfg, true, true)?;
+    down::mirror_once(link, cfg, down::Mirror::Apply, down::Voice::Quiet)?;
     Ok(rec)
 }
 
@@ -339,7 +339,7 @@ pub fn take_theirs(
             }
         }
     }
-    down::mirror_once(link, cfg, true, true)
+    down::mirror_once(link, cfg, down::Mirror::Apply, down::Voice::Quiet)
 }
 
 impl ApplyReport {

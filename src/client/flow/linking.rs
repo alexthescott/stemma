@@ -304,7 +304,7 @@ pub fn follow(
     let done = if nonempty {
         adopt(&mut link, cfg, choices, progress)
     } else {
-        down::pull_with(&mut link, cfg, true, progress).map(|_| ())
+        down::pull_with(&mut link, cfg, down::Voice::Quiet, progress).map(|_| ())
     };
     match done {
         Ok(_) => {

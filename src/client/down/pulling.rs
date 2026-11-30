@@ -10,6 +10,7 @@ use super::super::scan;
 use super::super::sync::connect;
 use super::applying::{apply, journal_name, read_journal, Journal, Transition};
 use super::transfer::{fetch_manifest, line_head, HttpSource};
+use super::Voice;
 use super::{Applied, ApplyOptions};
 use std::fs::{self};
 use std::path::Path;
@@ -51,22 +52,17 @@ fn pick_target(
     }
 }
 
-pub fn pull_once(link: &mut Link, cfg: &Path, quiet: bool) -> ClientResult<Report> {
-    pull_with(link, cfg, quiet, None)
+pub fn pull_once(link: &mut Link, cfg: &Path, voice: Voice) -> ClientResult<Report> {
+    pull_with(link, cfg, voice, None)
 }
 
 /// `pull_once`, reporting how far the download has got into `progress`.
 pub fn pull_with(
     link: &mut Link,
     cfg: &Path,
-    quiet: bool,
+    voice: Voice,
     progress: Option<std::sync::Arc<Progress>>,
 ) -> ClientResult<Report> {
-    let say = |msg: String| {
-        if !quiet {
-            eprintln!("{msg}");
-        }
-    };
     let id = link_id(&link.dir);
     let _lock = lock_link(cfg, &id, "a pull")?;
     // Interrupted writes of the hash cache (or any config file) leave temp files behind.
@@ -101,12 +97,12 @@ pub fn pull_with(
 
     // What is in the folder right now.
     let root = Path::new(&link.dir);
-    say(format!("Checking {} ...", link.dir));
+    voice.say(&format!("Checking {} ...", link.dir));
     // The project's own rules, as syncing up uses: a file it skips is not unsynced work.
     let rules = scan::project_rules(detail.get("ignore"));
     let (_, local) = scan::scan_and_hash(root, &rules, cfg, &id)?;
 
-    say(format!(
+    voice.say(&format!(
         "Downloading {} ...",
         crate::platform::short12(&target)
     ));

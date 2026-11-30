@@ -577,12 +577,21 @@ pub fn sync_links(target: Option<&str>, mode: SyncMode, yes: bool, dir: &Path) -
 fn sync_one(link: &mut links::Link, mode: SyncMode, yes: bool, dir: &Path) -> CliResult {
     match mode {
         SyncMode::Mirror => {
-            let report = down::mirror_once(link, dir, yes, false)?;
+            let report = down::mirror_once(
+                link,
+                dir,
+                if yes {
+                    down::Mirror::Apply
+                } else {
+                    down::Mirror::Preview
+                },
+                down::Voice::Narrate,
+            )?;
             down::print_mirror_report(link, &report);
             links::store_one(dir, link)?;
         }
         SyncMode::Down => {
-            let report = down::pull_once(link, dir, false)?;
+            let report = down::pull_once(link, dir, down::Voice::Narrate)?;
             down::print_report(link, &report);
             links::store_one(dir, link)?;
         }
