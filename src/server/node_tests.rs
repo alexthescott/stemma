@@ -629,7 +629,7 @@ async fn the_projects_page_can_ask_which_projects_are_arriving() {
 
 #[tokio::test]
 async fn only_a_project_admin_can_dismiss_a_removal_and_only_for_its_own_project() {
-    use crate::repo::RemovalKind;
+    use crate::repo::RemovalEvent;
     let w = access_world().await;
     let (shared, secret) =
         w.e.state
@@ -638,18 +638,18 @@ async fn only_a_project_admin_can_dismiss_a_removal_and_only_for_its_own_project
                 r.record_removal(
                     "peerkey",
                     s,
-                    RemovalKind::LineDeleted,
-                    Some("old"),
-                    Some("aa"),
-                    None,
+                    RemovalEvent::LineDeleted {
+                        line: "old",
+                        old_head: "aa",
+                    },
                 )?;
                 r.record_removal(
                     "peerkey",
                     x,
-                    RemovalKind::LineDeleted,
-                    Some("old"),
-                    Some("bb"),
-                    None,
+                    RemovalEvent::LineDeleted {
+                        line: "old",
+                        old_head: "bb",
+                    },
                 )?;
                 let first = |r: &mut crate::repo::Repo, p| {
                     Ok::<i64, crate::repo::RepoError>(r.removals(p, false)?[0].id)

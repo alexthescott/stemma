@@ -51,7 +51,7 @@ pub use lines::LineRemoval;
 pub use merge::{fit_dirs, AutoKind, MergePreview, MergeState, Resolution};
 pub use peers::{pairing_proof, pairing_secret, Peer, PeerKind, INVITE_TTL_SECS};
 pub use remote::{LineSync, MirrorStatus};
-pub use removals::{Removal, RemovalKind};
+pub use removals::{Removal, RemovalEvent, RemovalKind};
 pub use sigs::SigStatus;
 pub use tokens::validate_token_name;
 pub use users::Role;

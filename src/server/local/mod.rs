@@ -278,15 +278,7 @@ impl LocalState {
             project,
             folder.clone(),
             move |me, progress| {
-                let result = flow::follow(
-                    me.cfg(),
-                    &b.server,
-                    &b.project,
-                    Path::new(&b.dir),
-                    &b.line,
-                    &choices,
-                    Some(progress),
-                );
+                let result = flow::follow(me.cfg(), &b.as_follow(), &choices, Some(progress));
                 me.refresh();
                 match result {
                     Ok(link) => JobStatus::Done { dir: link.dir },

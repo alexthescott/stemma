@@ -107,6 +107,17 @@ pub(super) struct FollowBody {
     pub(super) choices: BTreeMap<String, String>,
 }
 
+impl FollowBody {
+    pub(super) fn as_follow(&self) -> flow::Follow<'_> {
+        flow::Follow {
+            server: &self.server,
+            project: &self.project,
+            line: &self.line,
+            dir: Path::new(&self.dir),
+        }
+    }
+}
+
 pub(super) fn main_line() -> String {
     "main".to_owned()
 }
@@ -117,15 +128,7 @@ pub(super) async fn post_follow(
 ) -> Result<Json<Value>, ApiError> {
     let choices = parse_choices(&b.choices)?;
     let link = blocking(move || {
-        let l = flow::follow(
-            st.cfg(),
-            &b.server,
-            &b.project,
-            Path::new(&b.dir),
-            &b.line,
-            &choices,
-            None,
-        )?;
+        let l = flow::follow(st.cfg(), &b.as_follow(), &choices, None)?;
         st.refresh();
         Ok(l)
     })

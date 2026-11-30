@@ -10,7 +10,7 @@ use super::PeerRef;
 use crate::failure::Failure;
 use crate::ingest::{normalize_relative, validate_paths};
 use crate::model::{Hash, Manifest, Snapshot};
-use crate::repo::{Access, MetaMerge, MetaSet, PeerKind, RemovalKind, Repo};
+use crate::repo::{Access, MetaMerge, MetaSet, PeerKind, RemovalEvent, RemovalKind, Repo};
 use crate::store::{BlobStore, MAX_CHUNK};
 use std::collections::{HashMap, HashSet};
 
@@ -485,10 +485,10 @@ fn note_removals(
                 if repo.record_removal(
                     peer.pubkey,
                     pid,
-                    RemovalKind::LineDeleted,
-                    Some(&line),
-                    Some(&old_hex),
-                    None,
+                    RemovalEvent::LineDeleted {
+                        line: &line,
+                        old_head: &old_hex,
+                    },
                 )? {
                     out.push(Removed {
                         kind: RemovalKind::LineDeleted,
@@ -506,10 +506,11 @@ fn note_removals(
                 if repo.record_removal(
                     peer.pubkey,
                     pid,
-                    RemovalKind::HistoryRewritten,
-                    Some(&line),
-                    Some(&old_hex),
-                    Some(&new_hex),
+                    RemovalEvent::HistoryRewritten {
+                        line: &line,
+                        old_head: &old_hex,
+                        new_head: &new_hex,
+                    },
                 )? {
                     let lost = repo.versions_only_in(&old, &new)?;
                     out.push(Removed {
@@ -543,7 +544,7 @@ pub fn note_unshared(
         if uids.contains(uid.as_str()) {
             continue;
         }
-        if repo.record_removal(peer.pubkey, pid, RemovalKind::Unshared, None, None, None)? {
+        if repo.record_removal(peer.pubkey, pid, RemovalEvent::Unshared)? {
             log_info!("peer", "{} no longer shares {name:?}: kept here", peer.name);
             names.push(name);
         }

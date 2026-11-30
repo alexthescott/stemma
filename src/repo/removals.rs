@@ -34,6 +34,44 @@ impl RemovalKind {
     }
 }
 
+/// One thing another node removed, with what each kind of removal leaves to remember.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemovalEvent<'a> {
+    LineDeleted {
+        line: &'a str,
+        old_head: &'a str,
+    },
+    HistoryRewritten {
+        line: &'a str,
+        old_head: &'a str,
+        new_head: &'a str,
+    },
+    Unshared,
+}
+
+impl<'a> RemovalEvent<'a> {
+    fn kind(self) -> RemovalKind {
+        match self {
+            RemovalEvent::LineDeleted { .. } => RemovalKind::LineDeleted,
+            RemovalEvent::HistoryRewritten { .. } => RemovalKind::HistoryRewritten,
+            RemovalEvent::Unshared => RemovalKind::Unshared,
+        }
+    }
+
+    /// `(line, old_head, new_head)` as they are stored.
+    fn columns(self) -> (Option<&'a str>, Option<&'a str>, Option<&'a str>) {
+        match self {
+            RemovalEvent::LineDeleted { line, old_head } => (Some(line), Some(old_head), None),
+            RemovalEvent::HistoryRewritten {
+                line,
+                old_head,
+                new_head,
+            } => (Some(line), Some(old_head), Some(new_head)),
+            RemovalEvent::Unshared => (None, None, None),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Removal {
     pub id: i64,
@@ -54,12 +92,11 @@ impl Repo {
         &mut self,
         peer_key: &str,
         project: ProjectId,
-        kind: RemovalKind,
-        line: Option<&str>,
-        old_head: Option<&str>,
-        new_head: Option<&str>,
+        event: RemovalEvent,
     ) -> Result<bool> {
         let now = self.now() as i64;
+        let kind = event.kind();
+        let (line, old_head, new_head) = event.columns();
         let n = self.conn.execute(
             "INSERT OR IGNORE INTO peer_removals (peer_key, project_id, kind, line, old_head, new_head, seen_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",

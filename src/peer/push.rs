@@ -18,7 +18,7 @@ use super::pull::{check_peer_manifest, MAX_CHUNK_BYTES, MAX_MANIFEST_BYTES, MAX_
 use super::PeerRef;
 use crate::failure::Failure;
 use crate::model::{Hash, Manifest, Snapshot};
-use crate::repo::{ProjectId, RemovalKind, Repo};
+use crate::repo::{ProjectId, RemovalEvent, Repo};
 use crate::store::BlobStore;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -344,10 +344,11 @@ pub fn record_finish(
                 && repo.record_removal(
                     peer.pubkey,
                     pid,
-                    RemovalKind::HistoryRewritten,
-                    Some(&remote),
-                    Some(&old.to_hex()),
-                    Some(&head.to_hex()),
+                    RemovalEvent::HistoryRewritten {
+                        line: &remote,
+                        old_head: &old.to_hex(),
+                        new_head: &head.to_hex(),
+                    },
                 )?
             {
                 log_info!(

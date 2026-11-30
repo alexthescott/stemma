@@ -249,41 +249,32 @@ pub fn adopt(
     Ok(())
 }
 
+/// What to follow: a line of a project on a node, and the folder it lives in here.
+#[derive(Clone, Copy, Debug)]
+pub struct Follow<'a> {
+    pub server: &'a str,
+    pub project: &'a str,
+    pub line: &'a str,
+    pub dir: &'a Path,
+}
+
 /// Starts following a project on the node in a folder, then brings it in. An empty or new folder
 /// is simply downloaded. A folder with files is reconciled with `choices` (see `compare_new`).
 pub fn follow(
     cfg: &Path,
-    server: &str,
-    project: &str,
-    dir: &Path,
-    line: &str,
+    what: &Follow,
     choices: &BTreeMap<String, Choice>,
     progress: Option<std::sync::Arc<Progress>>,
 ) -> ClientResult<Link> {
     use super::super::links;
-    let server = &super::super::nodes::signed_in_as(&creds::load(cfg)?, server);
+    let server = &super::super::nodes::signed_in_as(&creds::load(cfg)?, what.server);
     let server_url = super::super::parse_server_url(server)?;
-    let folder = if dir.exists() {
-        crate::platform::canonicalize(dir)
-            .map_err(|e| ClientError::local(format!("cannot use {}", dir.display()), e))?
-    } else {
-        fs::create_dir_all(dir)
-            .map_err(|e| ClientError::local(format!("cannot create {}", dir.display()), e))?;
-        crate::platform::canonicalize(dir)
-            .map_err(|e| ClientError::local(format!("cannot use {}", dir.display()), e))?
-    };
-    let nonempty = fs::read_dir(&folder)
-        .map_err(|e| ClientError::local(format!("cannot read {}", folder.display()), e))?
-        .next()
-        .is_some();
-    let folder_str = folder
-        .to_str()
-        .ok_or_else(|| ClientError::Invalid("the folder's path is not valid UTF-8".into()))?
-        .to_owned();
+    let (folder, nonempty) = open_folder(what.dir)?;
+    let line = what.line;
     let mut link = Link {
-        dir: folder_str,
+        dir: folder,
         server: server_url.base,
-        project: project.to_owned(),
+        project: what.project.to_owned(),
         line: line.to_owned(),
         last_synced: None,
         last_synced_at: None,
@@ -296,11 +287,10 @@ pub fn follow(
             "the project has no line {line:?} on the node"
         )));
     }
+    links::update(cfg, |all| all.add(link.clone()))?;
     if line_head(&detail, line).is_none() {
-        links::update(cfg, |all| all.add(link.clone()))?;
         return Ok(link);
     }
-    links::update(cfg, |all| all.add(link.clone()))?;
     let done = if nonempty {
         adopt(&mut link, cfg, choices, progress)
     } else {
@@ -323,4 +313,24 @@ pub fn follow(
             Err(e)
         }
     }
+}
+
+/// The folder to follow in, created if it is new, as a canonical UTF-8 path, and whether it
+/// already has anything in it.
+fn open_folder(dir: &Path) -> ClientResult<(String, bool)> {
+    if !dir.exists() {
+        fs::create_dir_all(dir)
+            .map_err(|e| ClientError::local(format!("cannot create {}", dir.display()), e))?;
+    }
+    let folder = crate::platform::canonicalize(dir)
+        .map_err(|e| ClientError::local(format!("cannot use {}", dir.display()), e))?;
+    let nonempty = fs::read_dir(&folder)
+        .map_err(|e| ClientError::local(format!("cannot read {}", folder.display()), e))?
+        .next()
+        .is_some();
+    let folder = folder
+        .to_str()
+        .ok_or_else(|| ClientError::Invalid("the folder's path is not valid UTF-8".into()))?
+        .to_owned();
+    Ok((folder, nonempty))
 }

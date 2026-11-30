@@ -190,20 +190,20 @@ fn removals_are_recorded_once_and_dismissing_hides_but_keeps_them() {
         r.record_removal(
             KEY_A,
             pid,
-            RemovalKind::LineDeleted,
-            Some("demo"),
-            Some("h1"),
-            None,
+            RemovalEvent::LineDeleted {
+                line: "demo",
+                old_head: "h1",
+            },
         )
         .unwrap()
     };
     assert!(rec(&mut r));
     assert!(!rec(&mut r), "the same event once");
     assert!(r
-        .record_removal(KEY_A, pid, RemovalKind::Unshared, None, None, None)
+        .record_removal(KEY_A, pid, RemovalEvent::Unshared)
         .unwrap());
     assert!(!r
-        .record_removal(KEY_A, pid, RemovalKind::Unshared, None, None, None)
+        .record_removal(KEY_A, pid, RemovalEvent::Unshared)
         .unwrap());
     let all = r.removals(pid, false).unwrap();
     assert_eq!(all.len(), 2);
