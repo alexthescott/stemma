@@ -235,3 +235,5 @@ Left out on purpose:
 - [ ] Linux tray (it errors today).
 - [ ] Signing and notarization of releases, a nightly prerelease channel (owner: not ready to talk about signing).
 - Make a person's own node the home of their account (the vouching direction reverses: the old node vouches for them there). A larger identity change than stage 10 of `docs/build-plan-nodes.md`.
+
+- **Account home move and node retirement.** Let a graduate make their own node the home of their account; a `stemma node retire` that unpairs every peer, reports where the data went and hands over project admin; clients that follow a project to another node. See `docs/people-and-nodes.md`.
