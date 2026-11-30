@@ -158,7 +158,7 @@ pub(super) async fn post_push(
                 l,
                 st.cfg(),
                 &sync::Options {
-                    quiet: true,
+                    voice: crate::client::Voice::Quiet,
                     force: b.force,
                     progress: None,
                 },

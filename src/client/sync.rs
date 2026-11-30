@@ -24,6 +24,7 @@ use super::reply::{field_strings, field_u64};
 use super::resume;
 use super::scan::{self, Hashed};
 use super::upload::upload_all;
+use super::Voice;
 use crate::ingest::IgnoreRules;
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -39,7 +40,7 @@ const BIG_REMOVAL: u64 = 20;
 pub struct Options {
     /// Allow a version that removes most of the files.
     pub force: bool,
-    pub quiet: bool,
+    pub voice: Voice,
     /// Told how far the upload has got, when the page or a caller wants to show it.
     pub progress: Option<Arc<Progress>>,
 }
@@ -124,21 +125,12 @@ pub(super) fn connect(link: &Link, cfg: &Path) -> ClientResult<(Http, Value, Str
 }
 
 pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> ClientResult<Report> {
-    let say = |msg: String| {
-        if !opts.quiet {
-            eprintln!("{msg}");
-        }
-    };
     let id = link_id(&link.dir);
     let _lock = lock_link(cfg, &id, "a sync")?;
     // Interrupted writes of the hash cache (or any config file) leave temp files behind.
     creds::sweep_stale_tmp(cfg, creds::STALE_TMP_AGE);
     let progress = opts.progress.clone().unwrap_or_default();
-    let _mirror = super::progress::mirror(
-        super::progress::mirror_path(cfg, &id),
-        "up",
-        Arc::clone(&progress),
-    );
+    let _mirror = super::progress::mirror_for(cfg, &id, "up", &progress);
 
     let (http, detail, device) = connect(link, cfg)?;
     follow_purges(&http, link);
@@ -149,12 +141,21 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> ClientResult<Re
         hashed,
         files,
         warnings,
-    } = scan_folder(link, cfg, &id, &say)?;
+    } = scan_folder(link, cfg, &id, opts.voice)?;
     let mut report = Report {
         files,
         line: link.line.clone(),
         warnings,
         ..Default::default()
+    };
+    let push = Push {
+        http: &http,
+        cfg,
+        id: &id,
+        hashed: &hashed,
+        opts,
+        progress: &progress,
+        device: &device,
     };
 
     let op = resume::Op::Push { force: opts.force };
@@ -164,52 +165,7 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> ClientResult<Re
                 Some(found) => found,
                 None => open_upload(&http, link, &lines)?,
             };
-        let session_id = session.id.clone();
-        let outcome: ClientResult<Report> = (|| {
-            // What we believe the line looked like. If it differs from the server's idea, it moved.
-            let base = link
-                .last_synced
-                .clone()
-                .or_else(|| line_head.clone())
-                .unwrap_or_default();
-
-            send_files(
-                &Push {
-                    http: &http,
-                    cfg,
-                    id: &id,
-                    hashed: &hashed,
-                    opts,
-                    progress: &progress,
-                    say: &say,
-                },
-                link,
-                &session_id,
-                &mut report,
-            )?;
-
-            if !summarize_upload(&http, &session_id, &mut report)? {
-                report.up_to_date = true;
-                report.behind = line_moved(link, line_head.as_deref());
-                if link.last_synced.is_none() {
-                    link.last_synced = line_head.clone();
-                    link.last_synced_at = Some(super::now_secs());
-                }
-                return Ok(std::mem::take(&mut report));
-            }
-            if !opts.force {
-                let lost = files_lost(&http, link, &base, &hashed, &report);
-                refuse_mass_removal(&report, lost, hashed.is_empty())?;
-            }
-            if let Some(body) = commit_upload(&http, &session_id, &base, &device, &report)? {
-                session.done = true;
-                record_commit(link, &body, &mut report);
-            } else {
-                report.up_to_date = true;
-                report.behind = line_moved(link, line_head.as_deref());
-            }
-            Ok(std::mem::take(&mut report))
-        })();
+        let outcome = upload_and_commit(&push, link, &mut session, line_head, &mut report);
         match &outcome {
             // Cut off: the node keeps what it has received, for the next push.
             Err(e) if !e.needs_attention() => session.done = true,
@@ -219,7 +175,50 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> ClientResult<Re
     })
 }
 
-/// What a push needs besides the link: where it talks, what it found in the folder, and how to say so.
+/// Sends the folder in `session` and commits it as the line's next version, unless the node finds
+/// nothing new or the push would remove most files without `--force`.
+fn upload_and_commit(
+    push: &Push,
+    link: &mut Link,
+    session: &mut Session,
+    line_head: Option<String>,
+    report: &mut Report,
+) -> ClientResult<Report> {
+    let http = push.http;
+    let session_id = session.id.clone();
+    // What we believe the line looked like. If it differs from the server's idea, it moved.
+    let base = link
+        .last_synced
+        .clone()
+        .or_else(|| line_head.clone())
+        .unwrap_or_default();
+
+    send_files(push, link, &session_id, report)?;
+
+    if !summarize_upload(http, &session_id, report)? {
+        report.up_to_date = true;
+        report.behind = line_moved(link, line_head.as_deref());
+        if link.last_synced.is_none() {
+            link.mark_synced(line_head);
+        }
+        return Ok(std::mem::take(report));
+    }
+    if !push.opts.force {
+        let lost = files_lost(http, link, &base, push.hashed, report);
+        refuse_mass_removal(report, lost, push.hashed.is_empty())?;
+    }
+    if let Some(body) = commit_upload(http, &session_id, &base, push.device, report)? {
+        session.done = true;
+        record_commit(link, &body, report);
+    } else {
+        report.up_to_date = true;
+        report.behind = line_moved(link, line_head.as_deref());
+    }
+    Ok(std::mem::take(report))
+}
+
+/// What a push needs besides the link: where it talks, what it found in the folder, and what to
+/// call this computer in the version's message.
 struct Push<'a> {
     http: &'a Http,
     cfg: &'a Path,
@@ -227,7 +226,7 @@ struct Push<'a> {
     hashed: &'a [Hashed],
     opts: &'a Options,
     progress: &'a Progress,
-    say: &'a dyn Fn(String),
+    device: &'a str,
 }
 
 /// Tells the node what the folder holds, remembers the upload (so a cut-off push can carry on),
@@ -240,7 +239,7 @@ fn send_files(push: &Push, link: &Link, session_id: &str, report: &mut Report) -
         hashed,
         opts,
         progress,
-        say,
+        ..
     } = push;
     let declared = declare_all(http, session_id, hashed, report)?;
     resume::save_upload(
@@ -260,7 +259,7 @@ fn send_files(push: &Push, link: &Link, session_id: &str, report: &mut Report) -
         .collect();
     let send_bytes: u64 = to_send.iter().map(|h| h.size).sum();
     if !to_send.is_empty() {
-        say(format!(
+        opts.voice.say(&format!(
             "Uploading {} file{} ({}) ...",
             to_send.len(),
             if to_send.len() == 1 { "" } else { "s" },
@@ -273,7 +272,7 @@ fn send_files(push: &Push, link: &Link, session_id: &str, report: &mut Report) -
         session_id,
         &to_send,
         (declared.staged, declared.staged_bytes),
-        opts.quiet,
+        opts.voice,
         progress,
     )?;
     report.uploaded_files = to_send.len();
@@ -389,19 +388,14 @@ struct FolderScan {
 }
 
 /// Scans and hashes the folder, reusing cached hashes.
-fn scan_folder(
-    link: &Link,
-    cfg: &Path,
-    id: &str,
-    say: &dyn Fn(String),
-) -> ClientResult<FolderScan> {
+fn scan_folder(link: &Link, cfg: &Path, id: &str, voice: Voice) -> ClientResult<FolderScan> {
     let started = SystemTime::now();
-    say(format!("Scanning {} ...", link.dir));
+    voice.say(&format!("Scanning {} ...", link.dir));
     let sc = scan::scan(Path::new(&link.dir), &IgnoreRules::default())?;
     let mut cache = scan::load_cache(cfg, id);
     let hashed = scan::hash_files(&sc.files, &mut cache, started, |i, n| {
         if i > 0 && i % 500 == 0 {
-            say(format!("  hashed {i} of {n} files"));
+            voice.say(&format!("  hashed {i} of {n} files"));
         }
     })?;
     // Even if the rest fails, the hashes are still right.
@@ -570,8 +564,7 @@ fn record_commit(link: &mut Link, body: &Value, report: &mut Report) {
         link.line = line.clone();
     }
     report.line = line;
-    link.last_synced = snapshot.clone();
-    link.last_synced_at = Some(super::now_secs());
+    link.mark_synced(snapshot.clone());
     report.snapshot = snapshot;
 }
 

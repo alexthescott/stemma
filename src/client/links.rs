@@ -29,6 +29,14 @@ pub struct Link {
     pub last_synced_at: Option<u64>,
 }
 
+impl Link {
+    /// Records that the folder now matches `snapshot` on the server (`None`: nothing yet).
+    pub fn mark_synced(&mut self, snapshot: impl Into<Option<String>>) {
+        self.last_synced = snapshot.into();
+        self.last_synced_at = Some(crate::platform::now_secs());
+    }
+}
+
 #[derive(Serialize, Deserialize, Default, Debug, PartialEq, Eq)]
 pub struct Links {
     #[serde(default)]

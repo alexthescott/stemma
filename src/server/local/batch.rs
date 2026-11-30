@@ -151,7 +151,7 @@ pub(super) async fn post_batch_run(
                         l,
                         st.cfg(),
                         &sync::Options {
-                            quiet: true,
+                            voice: crate::client::Voice::Quiet,
                             force: false,
                             progress: None,
                         },

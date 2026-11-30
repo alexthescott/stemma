@@ -328,7 +328,9 @@ impl LocalState {
                 let cfg = me.cfg();
                 let p = Some(progress);
                 let result = with_link(cfg, &dir, |l| match record.op {
-                    resume::Op::Pull => down::pull_with(l, cfg, down::Voice::Quiet, p).map(drop),
+                    resume::Op::Pull => {
+                        down::pull_with(l, cfg, crate::client::Voice::Quiet, p).map(drop)
+                    }
                     resume::Op::Adopt { choices } => flow::adopt(l, cfg, &choices, p),
                     resume::Op::Apply { choices, label } => {
                         flow::apply_with(l, cfg, &choices, &label, flow::Mode::Apply, p).map(drop)
@@ -337,7 +339,7 @@ impl LocalState {
                         l,
                         cfg,
                         &sync::Options {
-                            quiet: true,
+                            voice: crate::client::Voice::Quiet,
                             force,
                             progress: p,
                         },

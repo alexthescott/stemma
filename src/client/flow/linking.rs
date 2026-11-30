@@ -203,11 +203,7 @@ pub fn adopt(
     let id = link_id(&link.dir);
     let _lock = lock_link(cfg, &id, "linking")?;
     let progress = progress.unwrap_or_default();
-    let _mirror = super::super::progress::mirror(
-        super::super::progress::mirror_path(cfg, &id),
-        "down",
-        std::sync::Arc::clone(&progress),
-    );
+    let _mirror = super::super::progress::mirror_for(cfg, &id, "down", &progress);
     let (http, detail, _) = connect(link, cfg)?;
     let head = line_head(&detail, &link.line).ok_or_else(|| {
         ClientError::Refused(format!("the line {:?} has no versions yet", link.line))
@@ -244,8 +240,7 @@ pub fn adopt(
         .map_err(ClientError::from)
     })?;
     save_base_cache(cfg, &id, &head, &theirs);
-    link.last_synced = Some(head);
-    link.last_synced_at = Some(super::super::now_secs());
+    link.mark_synced(head);
     Ok(())
 }
 
@@ -294,7 +289,7 @@ pub fn follow(
     let done = if nonempty {
         adopt(&mut link, cfg, choices, progress)
     } else {
-        down::pull_with(&mut link, cfg, down::Voice::Quiet, progress).map(|_| ())
+        down::pull_with(&mut link, cfg, crate::client::Voice::Quiet, progress).map(|_| ())
     };
     match done {
         Ok(_) => {

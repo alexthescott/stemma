@@ -29,7 +29,7 @@ pub(super) fn upload_all(
     sid: &str,
     files: &[&Hashed],
     already: (u64, u64),
-    quiet: bool,
+    voice: super::Voice,
     progress: &Progress,
 ) -> ClientResult<()> {
     if files.is_empty() {
@@ -48,7 +48,7 @@ pub(super) fn upload_all(
         progress.finish_file(&f.rel);
         let sent_so_far = sent.fetch_add(f.size, Ordering::Relaxed) + f.size;
         let n = done.fetch_add(1, Ordering::SeqCst) + 1;
-        if !quiet {
+        if voice == super::Voice::Narrate {
             say_progress(n, files.len(), f.size, sent_so_far);
         }
         Ok(())

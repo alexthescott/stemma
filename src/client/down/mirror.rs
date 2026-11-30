@@ -6,13 +6,14 @@ use super::super::localcopy::InFolder;
 use super::super::lock::lock_link;
 use super::super::scan;
 use super::super::sync::connect;
-use super::applying::{in_use_or_failed, install_new, journal_name};
+use super::super::Voice;
+use super::applying::{clear_journal, in_use_or_failed, install_new};
 use super::localfiles::{
     current_hash, prune_empty_parents, rename_case, safe_join, same_file_by_case, sync_dir,
     write_path,
 };
 use super::transfer::{fetch_manifest, line_head, stage_all, Got, HttpSource};
-use super::{failed, ApplyOptions, Changes, DownError, Entry, Source, Voice};
+use super::{failed, ApplyOptions, Changes, DownError, Entry, Source};
 use std::collections::BTreeMap;
 use std::fs::{self};
 use std::path::{Path, PathBuf};
@@ -328,8 +329,7 @@ pub fn mirror_once(
         return Ok(report);
     }
     if report.plan.is_empty() {
-        link.last_synced = Some(target);
-        link.last_synced_at = Some(super::super::now_secs());
+        link.mark_synced(target);
         report.applied = Some(Mirrored::default());
         return Ok(report);
     }
@@ -354,9 +354,8 @@ pub fn mirror_once(
         &trash,
         &ApplyOptions::default(),
     )?;
-    let _ = fs::remove_file(cfg.join(journal_name(&id)));
-    link.last_synced = Some(target);
-    link.last_synced_at = Some(super::super::now_secs());
+    clear_journal(cfg, &id);
+    link.mark_synced(target);
     report.trash = trash.exists().then_some(trash);
     report.applied = Some(applied);
     Ok(report)

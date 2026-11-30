@@ -169,11 +169,7 @@ pub fn apply_with(
     };
     let progress = progress.unwrap_or_default();
     // Written for other windows, the tray and `status`, which show it as the folder's activity.
-    let _mirror = super::super::progress::mirror(
-        super::super::progress::mirror_path(cfg, &id),
-        "down",
-        std::sync::Arc::clone(&progress),
-    );
+    let _mirror = super::super::progress::mirror_for(cfg, &id, "down", &progress);
     let op = resume::Op::Apply {
         choices: choices.clone(),
         label: label.to_owned(),
@@ -197,8 +193,7 @@ pub fn apply_with(
         .map_err(ClientError::from)
     })?;
     save_base_cache(cfg, &id, &head, &theirs);
-    link.last_synced = Some(head);
-    link.last_synced_at = Some(super::super::now_secs());
+    link.mark_synced(head);
     report.trash = trash.exists().then_some(trash);
     report.applied = Some(done);
     Ok(report)
@@ -244,7 +239,7 @@ pub fn stash_update(link: &mut Link, cfg: &Path) -> ClientResult<StashRecord> {
     };
     // The folder is moved to the node's version by the existing hard pull, which keeps anything
     // it replaces in the recovery folder too.
-    down::mirror_once(link, cfg, down::Mirror::Apply, down::Voice::Quiet)?;
+    down::mirror_once(link, cfg, down::Mirror::Apply, crate::client::Voice::Quiet)?;
     Ok(rec)
 }
 
@@ -339,7 +334,7 @@ pub fn take_theirs(
             }
         }
     }
-    down::mirror_once(link, cfg, down::Mirror::Apply, down::Voice::Quiet)
+    down::mirror_once(link, cfg, down::Mirror::Apply, crate::client::Voice::Quiet)
 }
 
 impl ApplyReport {

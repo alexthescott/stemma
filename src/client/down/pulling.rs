@@ -8,11 +8,10 @@ use super::super::progress::Progress;
 use super::super::resume;
 use super::super::scan;
 use super::super::sync::connect;
-use super::applying::{apply, journal_name, read_journal, Journal, Transition};
+use super::super::Voice;
+use super::applying::{apply, clear_journal, read_journal, write_journal, Journal, Transition};
 use super::transfer::{fetch_manifest, line_head, HttpSource};
-use super::Voice;
 use super::{Applied, ApplyOptions};
-use std::fs::{self};
 use std::path::Path;
 
 #[derive(Debug, Default)]
@@ -40,7 +39,7 @@ fn pick_target(
         Some(j) if j.base == last => return Ok((j.target, true)),
         // Syncing up (or another download) moved on since: the journal is stale.
         Some(_) => {
-            let _ = fs::remove_file(cfg.join(journal_name(id)));
+            clear_journal(cfg, id);
         }
         None => {}
     }
@@ -69,11 +68,7 @@ pub fn pull_with(
     creds::sweep_stale_tmp(cfg, creds::STALE_TMP_AGE);
     // Whatever the transfer counts is also written for the tray and `status`, while it runs.
     let progress = progress.unwrap_or_default();
-    let _mirror = super::super::progress::mirror(
-        super::super::progress::mirror_path(cfg, &id),
-        "down",
-        std::sync::Arc::clone(&progress),
-    );
+    let _mirror = super::super::progress::mirror_for(cfg, &id, "down", &progress);
     let (http, detail, _) = connect(link, cfg)?;
     super::super::sync::follow_purges(&http, link);
 
@@ -130,16 +125,14 @@ pub fn pull_with(
                     base: last.clone(),
                     target: target.clone(),
                 };
-                let text = serde_json::to_string(&j).map_err(|e| e.to_string())?;
-                Ok(creds::write_private(cfg, &journal_name(&id), &text)?)
+                write_journal(cfg, &id, &j)
             },
         )
         .map_err(ClientError::from)
     })?;
 
-    let _ = fs::remove_file(cfg.join(journal_name(&id)));
-    link.last_synced = Some(target.clone());
-    link.last_synced_at = Some(super::super::now_secs());
+    clear_journal(cfg, &id);
+    link.mark_synced(target.clone());
     Ok(Report {
         up_to_date: false,
         more_on_server: head.as_deref().is_some_and(|h| h != target),

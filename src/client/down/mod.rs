@@ -43,22 +43,6 @@ pub(in crate::client) use transfer::*;
 /// Every temporary download ends with this.
 pub(in crate::client) const PART_SUFFIX: &str = ".stemma-part.tmp";
 
-/// Whether a pull tells the person what it is doing on stderr (the command line) or keeps quiet
-/// (the web UI and the tray, which show progress their own way).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Voice {
-    Narrate,
-    Quiet,
-}
-
-impl Voice {
-    pub(in crate::client) fn say(self, msg: &str) {
-        if self == Voice::Narrate {
-            eprintln!("{msg}");
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub path: String,

@@ -23,10 +23,12 @@ pub mod sync;
 #[cfg(test)]
 mod testkit;
 mod upload;
+mod voice;
 pub mod watch;
 pub mod webcache;
 
 pub use crate::net::{error, host, http};
+pub use voice::Voice;
 
 pub(crate) use host::parse_server_url;
 
@@ -585,13 +587,13 @@ fn sync_one(link: &mut links::Link, mode: SyncMode, yes: bool, dir: &Path) -> Cl
                 } else {
                     down::Mirror::Preview
                 },
-                down::Voice::Narrate,
+                Voice::Narrate,
             )?;
             down::print_mirror_report(link, &report);
             links::store_one(dir, link)?;
         }
         SyncMode::Down => {
-            let report = down::pull_once(link, dir, down::Voice::Narrate)?;
+            let report = down::pull_once(link, dir, Voice::Narrate)?;
             down::print_report(link, &report);
             links::store_one(dir, link)?;
         }
@@ -601,7 +603,7 @@ fn sync_one(link: &mut links::Link, mode: SyncMode, yes: bool, dir: &Path) -> Cl
         } => {
             let opts = sync::Options {
                 force,
-                quiet: false,
+                voice: Voice::Narrate,
                 progress: None,
             };
             let report = sync::sync_once(link, dir, &opts)?;

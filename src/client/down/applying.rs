@@ -342,6 +342,22 @@ pub(in crate::client) fn journal_name(id: &str) -> String {
     format!("down-{id}.json")
 }
 
+/// Notes, before the first file changes, which move is under way, so a crash is finished by
+/// running again.
+pub(super) fn write_journal(cfg: &Path, id: &str, journal: &Journal) -> Result<(), String> {
+    let text = serde_json::to_string(journal).map_err(|e| e.to_string())?;
+    Ok(super::super::creds::write_private(
+        cfg,
+        &journal_name(id),
+        &text,
+    )?)
+}
+
+/// Forgets the move once it is done (or no longer applies).
+pub(super) fn clear_journal(cfg: &Path, id: &str) {
+    let _ = fs::remove_file(cfg.join(journal_name(id)));
+}
+
 pub(super) fn read_journal(cfg: &Path, id: &str) -> Option<Journal> {
     fs::read_to_string(cfg.join(journal_name(id)))
         .ok()

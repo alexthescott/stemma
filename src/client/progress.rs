@@ -114,6 +114,16 @@ pub struct Snapshot {
 pub const FRESH_FOR: Duration = Duration::from_secs(5);
 
 /// Where a folder's live transfer is written: `<cfg>/transfers/<link id>.json`.
+/// Mirrors `progress` for the folder `link_id` while the returned guard lives (see [`mirror`]).
+pub fn mirror_for(
+    cfg: &Path,
+    link_id: &str,
+    direction: &'static str,
+    progress: &Arc<Progress>,
+) -> Mirror {
+    mirror(mirror_path(cfg, link_id), direction, Arc::clone(progress))
+}
+
 pub fn mirror_path(cfg: &Path, link_id: &str) -> PathBuf {
     cfg.join("transfers").join(format!("{link_id}.json"))
 }
