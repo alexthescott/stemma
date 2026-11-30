@@ -4,7 +4,7 @@ use super::args::Command;
 use super::service_cmds::service_command;
 use super::{user_config_path, CliResult};
 use crate::repo::{resolve_data_dir, DATA_DIR_ENV};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Commands that run on this computer and talk to a server; they never open a store.
@@ -56,6 +56,9 @@ pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> Cli
             print_launchd: true,
             ..
         } => return print_watch_launchd(target.as_deref()),
+        Command::Tray {
+            print_launchd: true,
+        } => return print_tray_launchd(),
         _ => {}
     }
     let cfg = client::creds::config_dir()?;
@@ -95,23 +98,7 @@ pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> Cli
             },
             &cfg,
         ),
-        Command::Status { json, remote } => {
-            let env = std::env::var(DATA_DIR_ENV).ok();
-            let data = resolve_data_dir(data_dir, env, user_config_path().as_deref()).ok();
-            client::status::run(data.as_deref(), json, remote, &cfg)
-        }
-        Command::Tray { .. } => {
-            let exe = std::env::current_exe()?;
-            let log = cfg.join("tray.log");
-            print!(
-                "{}",
-                crate::tray::model::launchd_plist(
-                    &exe.display().to_string(),
-                    &log.display().to_string()
-                )
-            );
-            Ok(())
-        }
+        Command::Status { json, remote } => status_command(data_dir, json, remote, &cfg),
         Command::Links => client::list_links(&cfg),
         Command::Unlink { target } => client::unlink(&target, &cfg),
         Command::Sync {
@@ -159,7 +146,7 @@ pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> Cli
             };
             client::watch::watch(target.as_deref(), &watch_cfg, &cfg)
         }
-        _ => unreachable!("run_with sends only client commands here"),
+        _ => unreachable!("answered above, or not a client command (run_with sends only those)"),
     }
 }
 
@@ -185,6 +172,24 @@ impl super::args::ReconcileFlags {
             Action::Inspect
         }
     }
+}
+
+/// `stemma status`: this computer's folders, and the store's state when it has one.
+fn status_command(data_dir: Option<PathBuf>, json: bool, remote: bool, cfg: &Path) -> CliResult {
+    let env = std::env::var(DATA_DIR_ENV).ok();
+    let data = resolve_data_dir(data_dir, env, user_config_path().as_deref()).ok();
+    crate::client::status::run(data.as_deref(), json, remote, cfg)
+}
+
+/// `stemma tray --print-launchd`: the macOS agent that starts the tray at login.
+fn print_tray_launchd() -> CliResult {
+    let exe = std::env::current_exe()?;
+    let log = crate::client::creds::config_dir()?.join("tray.log");
+    print!(
+        "{}",
+        crate::tray::model::launchd_plist(&exe.display().to_string(), &log.display().to_string())
+    );
+    Ok(())
 }
 
 fn print_watch_launchd(target: Option<&str>) -> CliResult {

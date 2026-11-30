@@ -75,102 +75,31 @@ pub(super) fn store_command(command: Command, root: &Path) -> CliResult {
             project,
             from,
             line,
-        } => {
-            let (_dd, mut repo) = open_repo(root)?;
-            let pid = repo.project_id(&project)?;
-            let snap = repo.fork_line(pid, &from, &line)?;
-            println!("line {line:?} now points at {}", short(&snap));
-            Ok(())
-        }
+        } => fork_command(root, &project, &from, &line),
         Command::DeleteLine {
             project,
             line,
             confirm,
-        } => {
-            let (_dd, mut repo) = open_repo(root)?;
-            let pid = repo.project_id(&project)?;
-            let only_here = repo
-                .line_standings(pid)?
-                .into_iter()
-                .find(|l| l.name == line)
-                .map_or(0, |l| l.only_here);
-            if only_here > 0 && !confirm {
-                return Err(format!(
-                    "{line:?} holds {only_here} version(s) no other line has. They stay on the node \
-                     and the line can be restored for 14 days. Run again with --confirm to delete it."
-                )
-                .into());
-            }
-            repo.purge_expired_lines()?;
-            repo.delete_line(pid, &line, "cli")?;
-            println!("line {line:?} deleted; restore it within 14 days with: stemma restore-line {project} {line}");
-            Ok(())
-        }
-        Command::DeletedLines { project } => {
-            let (_dd, mut repo) = open_repo(root)?;
-            let pid = repo.project_id(&project)?;
-            repo.purge_expired_lines()?;
-            for d in repo.deleted_lines(pid)? {
-                println!(
-                    "{}  {} day(s) left  {} version(s) only here{}",
-                    d.name,
-                    d.seconds_left.div_ceil(86_400),
-                    d.only_here,
-                    d.merged_into
-                        .map_or(String::new(), |m| format!("  merged into {m}"))
-                );
-            }
-            Ok(())
-        }
+        } => delete_line_command(root, &project, &line, confirm),
+        Command::DeletedLines { project } => deleted_lines_command(root, &project),
         Command::RestoreLine {
             project,
             line,
             as_name,
-        } => {
-            let (_dd, mut repo) = open_repo(root)?;
-            let pid = repo.project_id(&project)?;
-            let name = repo.restore_line(pid, &line, as_name.as_deref())?;
-            println!("line {name:?} restored");
-            Ok(())
-        }
-        Command::PurgeLine { project, line } => {
-            let (_dd, mut repo) = open_repo(root)?;
-            let pid = repo.project_id(&project)?;
-            repo.purge_deleted_line(pid, &line)?;
-            println!("line {line:?} removed for good (no version or file was deleted)");
-            Ok(())
-        }
+        } => restore_line_command(root, &project, &line, as_name.as_deref()),
+        Command::PurgeLine { project, line } => purge_line_command(root, &project, &line),
         Command::ForkProject {
             project,
             from,
             name,
             owner,
-        } => {
-            let (_dd, mut repo) = open_repo(root)?;
-            let owner_id = repo.cli_owner(owner.as_deref())?;
-            let pid = repo.project_id(&project)?;
-            repo.fork_project_owned(pid, &from, &name, owner_id)?;
-            println!("created project {name:?} forked from {project:?} (no data copied)");
-            Ok(())
-        }
+        } => fork_project_command(root, &project, &from, &name, owner.as_deref()),
         Command::Merge(args) => merge_command(root, args),
         Command::Checkout {
             project,
             reference,
             to,
-        } => {
-            let (_dd, repo) = open_repo(root)?;
-            let pid = repo.project_id(&project)?;
-            let snap = repo.resolve(pid, &reference)?;
-            let r = checkout(&repo, &snap, &to)?;
-            println!(
-                "restored {} files ({} bytes) to {}",
-                r.files,
-                r.bytes,
-                to.display()
-            );
-            Ok(())
-        }
+        } => checkout_command(root, &project, &reference, &to),
         Command::Verify { project, repair } => verify_command(root, project.as_deref(), repair),
         Command::Storage { limit, json } => storage_command(root, limit.as_deref(), json),
         Command::Backup(args) => backup_command(root, &args),
@@ -180,6 +109,114 @@ pub(super) fn store_command(command: Command, root: &Path) -> CliResult {
             command: PreviewsCommand::Prune { max_mb, delete },
         } => prune_previews_command(root, max_mb, delete),
     }
+}
+
+/// The store and one of its projects, for the commands that act on a project.
+fn open_project(
+    root: &Path,
+    project: &str,
+) -> Result<(Repo, crate::repo::ProjectId), Box<dyn std::error::Error>> {
+    let (_dd, repo) = open_repo(root)?;
+    let pid = repo.project_id(project)?;
+    Ok((repo, pid))
+}
+
+/// `stemma fork`: a new line starting where `from` is.
+fn fork_command(root: &Path, project: &str, from: &str, line: &str) -> CliResult {
+    let (mut repo, pid) = open_project(root, project)?;
+    let snap = repo.fork_line(pid, from, line)?;
+    println!("line {line:?} now points at {}", short(&snap));
+    Ok(())
+}
+
+/// `stemma delete-line`: hides a line for 14 days; one holding versions no other line has needs
+/// `--confirm`.
+fn delete_line_command(root: &Path, project: &str, line: &str, confirm: bool) -> CliResult {
+    let (mut repo, pid) = open_project(root, project)?;
+    let only_here = repo
+        .line_standings(pid)?
+        .into_iter()
+        .find(|l| l.name == line)
+        .map_or(0, |l| l.only_here);
+    if only_here > 0 && !confirm {
+        return Err(format!(
+            "{line:?} holds {only_here} version(s) no other line has. They stay on the node \
+             and the line can be restored for 14 days. Run again with --confirm to delete it."
+        )
+        .into());
+    }
+    repo.purge_expired_lines()?;
+    repo.delete_line(pid, line, "cli")?;
+    println!("line {line:?} deleted; restore it within 14 days with: stemma restore-line {project} {line}");
+    Ok(())
+}
+
+/// `stemma deleted-lines`: what can still be restored, and for how long.
+fn deleted_lines_command(root: &Path, project: &str) -> CliResult {
+    let (mut repo, pid) = open_project(root, project)?;
+    repo.purge_expired_lines()?;
+    for d in repo.deleted_lines(pid)? {
+        println!(
+            "{}  {} day(s) left  {} version(s) only here{}",
+            d.name,
+            d.seconds_left.div_ceil(86_400),
+            d.only_here,
+            d.merged_into
+                .map_or(String::new(), |m| format!("  merged into {m}"))
+        );
+    }
+    Ok(())
+}
+
+/// `stemma restore-line`.
+fn restore_line_command(
+    root: &Path,
+    project: &str,
+    line: &str,
+    as_name: Option<&str>,
+) -> CliResult {
+    let (mut repo, pid) = open_project(root, project)?;
+    let name = repo.restore_line(pid, line, as_name)?;
+    println!("line {name:?} restored");
+    Ok(())
+}
+
+/// `stemma purge-line`: forgets a deleted line now (its versions stay).
+fn purge_line_command(root: &Path, project: &str, line: &str) -> CliResult {
+    let (mut repo, pid) = open_project(root, project)?;
+    repo.purge_deleted_line(pid, line)?;
+    println!("line {line:?} removed for good (no version or file was deleted)");
+    Ok(())
+}
+
+/// `stemma fork-project`: a new project starting from a line of this one (no data copied).
+fn fork_project_command(
+    root: &Path,
+    project: &str,
+    from: &str,
+    name: &str,
+    owner: Option<&str>,
+) -> CliResult {
+    let (_dd, mut repo) = open_repo(root)?;
+    let owner_id = repo.cli_owner(owner)?;
+    let pid = repo.project_id(project)?;
+    repo.fork_project_owned(pid, from, name, owner_id)?;
+    println!("created project {name:?} forked from {project:?} (no data copied)");
+    Ok(())
+}
+
+/// `stemma checkout`: writes a version out to a folder.
+fn checkout_command(root: &Path, project: &str, reference: &str, to: &Path) -> CliResult {
+    let (repo, pid) = open_project(root, project)?;
+    let snap = repo.resolve(pid, reference)?;
+    let r = checkout(&repo, &snap, to)?;
+    println!(
+        "restored {} files ({} bytes) to {}",
+        r.files,
+        r.bytes,
+        to.display()
+    );
+    Ok(())
 }
 
 /// `--author`, else the login name ($USER, %USERNAME%), else "unknown".

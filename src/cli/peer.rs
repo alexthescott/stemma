@@ -38,11 +38,7 @@ pub enum PeerCommand {
     /// Whether projects may be cloned to a peer: `on`, `off`, or `default` (on between one
     /// person's nodes, off between two people's). Off keeps what was already allowed; it stops
     /// new grants and hides those projects from the peer's listing.
-    Cloning {
-        peer: String,
-        #[arg(value_parser = ["on", "off", "default"])]
-        setting: String,
-    },
+    Cloning { peer: String, setting: Cloning },
     /// Let a peer push versions into a project. They arrive as `<line>@<peer>` copies; none of
     /// your own lines is ever moved by a push.
     AllowPush { peer: String, project: String },
@@ -146,41 +142,33 @@ pub fn node_command(dd: &DataDir, command: NodeCommand) -> CliResult {
     }
 }
 
+/// `peer cloning`: whether projects may be cloned to a peer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum Cloning {
+    On,
+    Off,
+    /// On between one person's nodes, off between two people's.
+    Default,
+}
+
+impl Cloning {
+    /// As stored: `None` for the pairing's default.
+    fn as_setting(self) -> Option<bool> {
+        match self {
+            Cloning::On => Some(true),
+            Cloning::Off => Some(false),
+            Cloning::Default => None,
+        }
+    }
+}
+
 pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliResult {
     match command {
         PeerCommand::Invite { address } => invite(dd, repo, address),
         PeerCommand::Add(args) => add(dd, repo, args),
         PeerCommand::List => list(repo),
-        PeerCommand::Cloning { peer, setting } => {
-            let value = match setting.as_str() {
-                "on" => Some(true),
-                "off" => Some(false),
-                _ => None,
-            };
-            repo.set_peer_cloning(&peer, value)?;
-            let allowed = repo.cloning_allowed(&peer)?;
-            println!(
-                "Cloning to {peer:?} is {} ({}).",
-                if allowed { "on" } else { "off" },
-                if value.is_some() {
-                    "set by you"
-                } else {
-                    "the default for this pairing"
-                }
-            );
-            Ok(())
-        }
-        PeerCommand::Allow { peer, project } => {
-            if !repo.cloning_allowed(&peer)? {
-                return Err(format!(
-                    "cloning is off for {peer:?}; turn it on first: stemma peer cloning {peer} on"
-                )
-                .into());
-            }
-            repo.allow_peer(&peer, &project)?;
-            println!("{peer:?} may now read {project:?}.");
-            Ok(())
-        }
+        PeerCommand::Cloning { peer, setting } => set_cloning(repo, &peer, setting),
+        PeerCommand::Allow { peer, project } => allow_reading(repo, &peer, &project),
         PeerCommand::Deny { peer, project } => {
             repo.deny_peer(&peer, &project)?;
             println!("{peer:?} may no longer read {project:?}.");
@@ -219,22 +207,54 @@ pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliR
         PeerCommand::Status { peer, json: false } => {
             print_status(repo, peer.as_deref(), Behind::Report)
         }
-        PeerCommand::Sync { peer, ff } => {
-            pull_from(dd, repo, &peer, None, false)?;
-            println!();
-            let behind = if ff {
-                Behind::FastForward
-            } else {
-                Behind::Report
-            };
-            print_status(repo, Some(&peer), behind)
-        }
+        PeerCommand::Sync { peer, ff } => sync_with(dd, repo, &peer, ff),
         PeerCommand::Remove { peer } => {
             repo.remove_peer(&peer)?;
             println!("Unpaired {peer:?}.");
             Ok(())
         }
     }
+}
+
+fn set_cloning(repo: &mut Repo, peer: &str, setting: Cloning) -> CliResult {
+    repo.set_peer_cloning(peer, setting.as_setting())?;
+    let allowed = repo.cloning_allowed(peer)?;
+    println!(
+        "Cloning to {peer:?} is {} ({}).",
+        if allowed { "on" } else { "off" },
+        if setting == Cloning::Default {
+            "the default for this pairing"
+        } else {
+            "set by you"
+        }
+    );
+    Ok(())
+}
+
+/// `peer allow`: lets a peer read a project, once cloning to it is on.
+fn allow_reading(repo: &mut Repo, peer: &str, project: &str) -> CliResult {
+    if !repo.cloning_allowed(peer)? {
+        return Err(format!(
+            "cloning is off for {peer:?}; turn it on first: stemma peer cloning {peer} on"
+        )
+        .into());
+    }
+    repo.allow_peer(peer, project)?;
+    println!("{peer:?} may now read {project:?}.");
+    Ok(())
+}
+
+/// `peer sync`: pulls from the peer, then says how each mirrored line stands (moving those that
+/// are simply behind, with `--ff`).
+fn sync_with(dd: &DataDir, repo: &mut Repo, peer: &str, ff: bool) -> CliResult {
+    pull_from(dd, repo, peer, None, false)?;
+    println!();
+    let behind = if ff {
+        Behind::FastForward
+    } else {
+        Behind::Report
+    };
+    print_status(repo, Some(peer), behind)
 }
 
 /// `stemma peer invite`: a one-time pairing code, and the command to run on the other node.
