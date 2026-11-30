@@ -143,7 +143,7 @@ function offerQueue(project: string, ref: string, siblings: AudioSibling[] | nul
       findArtwork(project, ref, s.origin, folderCover)
         .then((artwork) => { if (artwork) setTrackInfo(trackKey(s.file_hash, s.origin), { artwork }); }).catch(() => {});
       const wave = peekWave(s.file_hash);
-      return { src: await playbackSource(project, ref, s.origin, s.file_hash, s.size, pinned), peaks: wave?.peaks };
+      return { src: await playbackSource(project, ref, s.origin, s.file_hash, s.size, pinned), peaks: wave?.peaks, duration: wave?.duration };
     },
   }));
   const fetchTags = async (it: { origin: string }) => {
@@ -194,7 +194,7 @@ async function showAudio(body: HTMLElement, project: string, ref: string, entry:
     if (!current()) return;
     if (built) src = proxy;
   }
-  loadTrack({ key, title, src, href: location.hash, peaks: warm?.peaks });
+  loadTrack({ key, title, src, href: location.hash, peaks: warm?.peaks, duration: warm?.duration });
   if (warm) {
     player.setData({ peaks: warm.peaks, duration: warm.duration });
     refreshDock();
@@ -214,7 +214,7 @@ async function showAudio(body: HTMLElement, project: string, ref: string, entry:
   if (!current()) return;
   rememberWave(entry.file_hash, { peaks: data.peaks, duration: data.duration });
   // Content-addressed: the same audio in another version or fork is the same track.
-  loadTrack({ key, title, src, href: location.hash, peaks: data.peaks });
+  loadTrack({ key, title, src, href: location.hash, peaks: data.peaks, duration: data.duration });
   player.setData({ peaks: data.peaks, duration: data.duration });
   refreshDock();
 }

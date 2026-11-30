@@ -24,7 +24,7 @@ export function loadTrack(t, { play = false } = {}) {
         // Same content from another place (the synced folder's copy came or went): switch to it where
         // it had got to, playing if it was, rather than keep asking an address that may now refuse.
         const moved = t.src !== track.src;
-        track = { ...track, src: t.src, href: t.href, title: t.title, peaks: t.peaks || track.peaks };
+        track = { ...track, src: t.src, href: t.href, title: t.title, peaks: t.peaks || track.peaks, duration: t.duration || track.duration };
         if (moved) {
             const at = audio.currentTime;
             const playing = !audio.paused && !audio.ended;
@@ -76,7 +76,7 @@ export async function playKey(key) {
     }
     if (!loaded)
         return false;
-    loadTrack({ key: to.key, title: to.title, src: loaded.src, href: to.href, peaks: loaded.peaks }, { play: true });
+    loadTrack({ key: to.key, title: to.title, src: loaded.src, href: to.href, peaks: loaded.peaks, duration: loaded.duration }, { play: true });
     if (onPage && to.href && location.hash !== to.href) {
         history.replaceState(null, '', to.href);
         window.dispatchEvent(new HashChangeEvent('hashchange'));
@@ -144,7 +144,7 @@ export async function step(delta) {
     }
     if (!to || !loaded || !track || track.key !== from)
         return false; // failed, or you moved on while it loaded
-    loadTrack({ key: to.key, title: to.title, src: loaded.src, href: to.href, peaks: loaded.peaks }, { play: true });
+    loadTrack({ key: to.key, title: to.title, src: loaded.src, href: to.href, peaks: loaded.peaks, duration: loaded.duration }, { play: true });
     // If the page was showing the track that just changed, move it along (without a history entry per song).
     if (onPage && to.href && location.hash !== to.href) {
         history.replaceState(null, '', to.href);
@@ -263,6 +263,7 @@ function syncMediaSession() {
         // No cover in the file: the lock screen gets the dithered picture of the sound (once peaks are known).
         artwork: track.artwork?.length ? track.artwork : track.peaks?.length ? [{ src: waveformPlateUrl(track.key, track.peaks), sizes: '256x256', type: 'image/png' }] : [],
     });
+    syncPosition(); // new metadata can reset the OS's timeline (Windows does); say where we are again
 }
 if ('mediaSession' in navigator) {
     const handlers = {
@@ -299,7 +300,9 @@ function syncPosition(position = audio.currentTime) {
     navigator.mediaSession.playbackState = !track ? 'none' : audio.paused ? 'paused' : 'playing';
     if (!navigator.mediaSession.setPositionState)
         return;
-    const d = audio.duration;
+    // The element can report Infinity or NaN for a while (a stream whose length the browser can't tell);
+    // the OS only draws a timeline for a finite duration, so fall back to the one the server measured.
+    const d = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (track?.duration ?? NaN);
     try {
         if (!track || !Number.isFinite(d) || d <= 0) {
             navigator.mediaSession.setPositionState();
@@ -311,9 +314,17 @@ function syncPosition(position = audio.currentTime) {
             position: Math.min(d, Math.max(0, position)),
         });
     }
-    catch { /* not supported here */ }
+    catch (e) {
+        console.warn('[media] setPositionState refused', { d, position, e });
+    }
 }
-for (const ev of ['loadedmetadata', 'durationchange', 'play', 'pause', 'seeked', 'ratechange', 'emptied']) {
+// For triage: run `stemmaMedia()` in the browser console while a track plays.
+window.stemmaMedia = () => ({
+    duration: audio.duration, trackDuration: track?.duration, seekable: audio.seekable.length ? [audio.seekable.start(0), audio.seekable.end(0)] : [],
+    currentTime: audio.currentTime, paused: audio.paused, rate: audio.playbackRate, src: audio.currentSrc, inDom: audio.isConnected,
+    playbackState: navigator.mediaSession?.playbackState, hasSetPositionState: !!navigator.mediaSession?.setPositionState,
+});
+for (const ev of ['loadedmetadata', 'durationchange', 'canplay', 'playing', 'play', 'pause', 'seeked', 'ratechange', 'emptied']) {
     audio.addEventListener(ev, () => syncPosition());
 }
 // Re-sync now and then so the lock screen can't drift.
