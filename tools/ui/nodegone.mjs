@@ -18,6 +18,8 @@ export async function nodegone(ctx) {
   check(true, 'with the node gone a kept project page opens and the banner says so');
   await page.waitFor("document.querySelector('.node-banner-when')?.textContent.includes('trying again in')", 'the banner to count down to the next try', 10000);
   check(await page.eval("!document.querySelector('.node-banner-retry').hidden"), 'the banner offers "retry now" while the node is gone');
+  await page.eval('scrollTo(0, 0)');
+  await page.shot('offline-banner.png', { height: 290 });
   await page.click('.node-banner-retry');
   await page.waitFor("document.querySelector('.node-banner-when')?.textContent.includes('trying again in')", 'the banner to wait again after a try that failed', 10000);
   check(await page.eval("!document.querySelector('.node-banner').hidden"), 'a failed try leaves the banner up');

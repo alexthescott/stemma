@@ -11,5 +11,6 @@ Open problems we know about but haven't fixed yet. Add an entry when a bug can't
 - **Tried:**
   1. `bf9ff85`: `seekto` uses `fastSeek` and reports the target; `syncPosition` sets `playbackState`. This did not fix it on the phone.
   2. `0c7e2b7`: the shared `audio` element was never attached to the document, so `mountDock()` now appends it to `body`. A ui_check check covers it. This is on `main`; it hasn't been confirmed on a device yet.
+  3. `aa6aeb5`: while `audio.duration` is `Infinity` or `NaN`, `setPositionState` uses the duration the server measured, and the position is reported again after new metadata and on `canplay`/`playing`. Not confirmed on a device yet. `stemmaMedia()` in the Web Inspector console shows what the player knows.
 - **To check on the phone:** fully close the PWA, reopen it, play an MP3, lock the phone and drag the bar.
 - **If it still fails:** use Safari Web Inspector on the PWA and look at `audio.seekable`, `audio.duration` (`Infinity` or `NaN` makes iOS disable scrubbing), and `navigator.mediaSession.playbackState` and `setPositionState` while it's playing.

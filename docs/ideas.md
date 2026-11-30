@@ -86,10 +86,12 @@ Carried over from `docs/archive/BUILD_PLAN.md`, which has the context for each.
 * Compose stack not yet run (no Docker on the dev machine): verify with `docker compose up` before relying on it
 
 ### F5: Version graph
-* Still to check by eye on the real library (the graph was screenshot-tested on mock data only)
+* Checked by eye on the real library (SCOTTY_MUSIC on the Windows node, 2026-11-30): lanes, merges and the
+      dashed lines for other copies draw correctly. Nothing left here.
 
 ### Part G: File labels, notes and favorites (owner-decided 2026-11-04, see docs/ideas.md)
 * Still to check by eye in a browser (API and assets smoke-tested on a real server only)
+      2026-11-30: not done; the account signed in on the Windows node is a viewer, so it can't add labels. Needs an owner or editor.
 
 ### I2: Agent that starts at login
 * `stemma agent`: one long-running per-user process that runs the existing watch loop for every link
@@ -209,7 +211,8 @@ Carried over from `docs/archive/BUILD_PLAN.md`, which has the context for each.
 ## Follow-ups from the desktop-resilience branch (reconnect, events, tray settings)
 
 Before merging / opening the PR:
-- [ ] Screenshots (`/screenshots`): the offline banner with countdown, settings ▸ about. README rule 8.
+- [x] Screenshots (`/screenshots`): the offline banner with countdown, settings ▸ about. README rule 8.
+      2026-11-30: `offline-banner.png` and `settings-about.png`, taken by the nodegone and settings scenarios.
 - [ ] `/regress --full` and `/exposure-check` (`src/server/` changed: new `/api/events`, `/api/update-check`).
 - [ ] Build the tray on Windows (`cargo build` there): the tray changes were only compiled on macOS. Since 2026-11-24
       also "Start at login" (`schtasks /Change /ENABLE|/DISABLE`, read from `/Query /XML`) and "Open logs" (`explorer.exe`),
@@ -220,7 +223,9 @@ Before merging / opening the PR:
 - [ ] Try the tray by hand: stop `serve`, expect one "not answering" notice after 10 s and one "answering again"; toggle notifications; press "Check for updates".
       2026-11-30, Windows 11: the not-answering / answering-again pair was seen in the toast history. Still open: toggling
       notifications, "Check for updates".
-- [ ] Press "check for updates" in settings ▸ about once against the real release list.
+- [x] Press "check for updates" in settings ▸ about once against the real release list.
+      2026-11-30, Windows node: answers "no published releases to compare with (the repository has none, or is private)".
+      Check again once a release is published.
 - [ ] Merge with the other agent's branch; re-run `npm run build` for the generated `src/web/assets/*.js`.
 
 Test gaps:

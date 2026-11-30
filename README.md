@@ -308,6 +308,10 @@ stemma serve --bind 127.0.0.1:9000   # no data dir configured: sync-only. Prints
 |---|---|
 | ![Choosing a folder and seeing what will happen before bringing a project in](docs/screenshots/local-bring.png) | ![A calm "already running" note with that sync's progress](docs/screenshots/local-plan-busy.png) |
 
+| Applying the plan | |
+|---|---|
+| ![The plan page while it applies: bytes and files done, and the file being brought in](docs/screenshots/local-plan-applying.png) | |
+
 The folders page shows which folders are followed and where each stands (in sync, changed here, node is ahead, diverged, node not reachable,
 folder not found), the projects the node shares that you are not following (nothing downloads until you bring one in), and a
 reconcile screen for a diverged folder: what changed here, what the node has, the files that differ with this folder's and the
@@ -369,6 +373,14 @@ from the node. While the node answers it is still asked every time, so revoked a
   `~/.cache/stemma`): up to 512 MiB, per account on each node, cleared by `stemma logout`. It is always safe to delete.
 * **A browser or home-screen app** on a node keeps them with a service worker, along with the app itself, and clears them when you
   log out. This needs HTTPS or localhost, and the phone may clear it whenever it likes; see `docs/hosting.md`.
+
+When the node stops answering, a banner says so, counts down to the next try and offers "retry now"; the kept pages stay open.
+
+![The node can't be reached: a kept page with the banner](docs/screenshots/offline-banner.png)
+
+Stemma never looks for updates by itself. Settings ▸ about has a button that asks github.com's release list once, when you press it.
+
+![Settings: about, with the check for updates button](docs/screenshots/settings-about.png)
 
 ### Setup on macOS
 

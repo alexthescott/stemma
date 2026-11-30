@@ -112,10 +112,12 @@ export class Page {
     if (!ok) throw new Error(`nothing to click: ${selector} ${text || ''}`);
   }
   text(selector = 'body') { return this.eval(`document.querySelector(${JSON.stringify(selector)})?.innerText ?? ''`); }
-  async shot(name, { full = true } = {}) {
+  /** `height` keeps only the top of the viewport (CSS pixels), for a shot about one strip of the page. */
+  async shot(name, { full = true, height } = {}) {
     if (!shotsDir) return;
     mkdirSync(shotsDir, { recursive: true });
-    const r = await this.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: full });
+    const clip = height ? { x: 0, y: 0, width: await this.eval('innerWidth'), height, scale: 1 } : undefined;
+    const r = await this.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: full && !height, ...(clip ? { clip } : {}) });
     writeFileSync(join(shotsDir, name), Buffer.from(r.data, 'base64'));
   }
   async theme(t) {

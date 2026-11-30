@@ -57,5 +57,9 @@ export async function settings(ctx) {
   // Put the name back: later steps sign in as admin.
   const back = await page.eval(`fetch('/api/me').then((r) => r.json()).then((m) => fetch('/api/me/name', { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': m.csrf }, body: JSON.stringify({ name: 'admin', current: ${JSON.stringify(PASSWORD)} }) })).then((r) => r.status)`);
   check(back === 200, 'renaming back to admin works');
+  await page.send('Page.reload', { ignoreCache: false }); // redraw with the name put back
+  await page.waitFor("document.body.innerText.includes('never looks for updates by itself') && document.body.innerText.includes('Signed in as admin.')", 'the about window');
+  await page.eval("[...document.querySelectorAll('section.win')].find((w) => w.querySelector('.title')?.textContent.includes('about'))?.scrollIntoView({ block: 'center' })");
+  await page.shot('settings-about.png', { full: false });
 
 }
