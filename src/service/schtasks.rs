@@ -769,6 +769,16 @@ mod tests {
         };
         install(&s, false).unwrap();
         assert_eq!(state(Kind::Watch, &log), State::Installed);
+        // "Start at login" in the tray: the real `/Query /XML` must read back what `/Change` wrote.
+        use super::super::ServiceManager;
+        let m = super::TaskScheduler;
+        assert!(m.starts_at_login(Kind::Watch, dir.path()).unwrap());
+        m.set_starts_at_login(Kind::Watch, dir.path(), false)
+            .unwrap();
+        assert!(!m.starts_at_login(Kind::Watch, dir.path()).unwrap());
+        m.set_starts_at_login(Kind::Watch, dir.path(), true)
+            .unwrap();
+        assert!(m.starts_at_login(Kind::Watch, dir.path()).unwrap());
         assert!(uninstall(Kind::Watch).unwrap());
         assert!(!uninstall(Kind::Watch).unwrap());
         assert_eq!(state(Kind::Watch, &log), State::NotInstalled);

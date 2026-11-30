@@ -214,7 +214,12 @@ Before merging / opening the PR:
 - [ ] Build the tray on Windows (`cargo build` there): the tray changes were only compiled on macOS. Since 2026-11-24
       also "Start at login" (`schtasks /Change /ENABLE|/DISABLE`, read from `/Query /XML`) and "Open logs" (`explorer.exe`),
       and on Linux `systemctl --user enable|disable`: unit-tested on the Mac, never compiled for those targets (no cross C toolchain here).
+      2026-11-30, Windows 11: the release build (tray included) compiles; the tray, service and schtasks tests pass; the
+      ignored `scheduler_round_trip` now also turns starting at login off and on through real Task Scheduler and passes.
+      Still open: Linux, and pressing "Open logs" and "Start at login" in the menu itself.
 - [ ] Try the tray by hand: stop `serve`, expect one "not answering" notice after 10 s and one "answering again"; toggle notifications; press "Check for updates".
+      2026-11-30, Windows 11: the not-answering / answering-again pair was seen in the toast history. Still open: toggling
+      notifications, "Check for updates".
 - [ ] Press "check for updates" in settings ▸ about once against the real release list.
 - [ ] Merge with the other agent's branch; re-run `npm run build` for the generated `src/web/assets/*.js`.
 
