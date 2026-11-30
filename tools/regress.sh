@@ -19,6 +19,12 @@ fails=()
 results=()
 LOGDIR="$(mktemp -d)"
 
+# The first Python that really runs: on Windows `python3` can be the Microsoft Store stub, which
+# exists on PATH but only prints an install hint.
+PY=""
+for c in python3 python py; do "$c" -c 'import sys' >/dev/null 2>&1 && { PY="$c"; break; }; done
+[[ -n "$PY" ]] || PY=python3 # let the stage fail and say so
+
 stage() { # name, command...
   local name="$1"; shift
   local log="$LOGDIR/${name// /_}.log"
@@ -37,7 +43,10 @@ stage() { # name, command...
 ts_build() {
   local out rc=0 f b; out="$(mktemp -d)"
   node_modules/.bin/tsc -p tsconfig.json --outDir "$out" || return 1
-  for f in "$out"/*.js; do cmp "$f" "src/web/assets/$(basename "$f")" || { echo "stale: run npm run build"; rc=1; }; done
+  # Line endings aside: a Windows checkout with core.autocrlf has the committed files in CRLF, tsc writes LF.
+  for f in "$out"/*.js; do
+    cmp <(tr -d '\r' <"$f") <(tr -d '\r' <"src/web/assets/$(basename "$f")") || { echo "stale: $(basename "$f"); run npm run build"; rc=1; }
+  done
   for f in src/web/assets/*.js; do b="$(basename "$f" .js)"; [[ -f "src/web/ts/$b.ts" ]] || { echo "no source for $f"; rc=1; }; done
   return $rc
 }
@@ -59,14 +68,14 @@ stage "tests"          cargo test --all-targets
 stage "typescript"     ts_build
 stage "js syntax"      js_syntax
 stage "web unit"       node tools/web_unit.mjs
-stage "log checker"    env PYTHONDONTWRITEBYTECODE=1 python3 -m doctest tools/check_logs.py
+stage "log checker"    env PYTHONDONTWRITEBYTECODE=1 "$PY" -m doctest tools/check_logs.py
 if [[ "$mode" == "--full" || "$mode" == "--slow" ]]; then
   stage "build (debug)" cargo build
   stage "ui e2e"        node tools/ui_check.mjs
-  stage "exposure"      python3 tools/exposure_check.py
+  stage "exposure"      "$PY" tools/exposure_check.py
   stage "advisories"    advisories
-  stage "perf budget"   python3 tools/perf_check.py
-  stage "screenshots"   python3 tools/shots_check.py
+  stage "perf budget"   "$PY" tools/perf_check.py
+  stage "screenshots"   "$PY" tools/shots_check.py
 fi
 [[ "$mode" == "--slow" ]] && stage "slow tests" cargo test --all-targets -- --ignored
 
