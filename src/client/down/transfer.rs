@@ -69,91 +69,118 @@ pub(super) fn download(
         if attempt > 0 {
             std::thread::sleep(Duration::from_millis(300 * u64::from(attempt)));
         }
-        let have = partial_len(tmp, e.size);
-        let carried_on = if have > 0 {
-            match src.open_from(snapshot, e, have) {
-                Ok(r) => r,
-                Err(m) => {
-                    last = m;
-                    continue;
-                }
-            }
-        } else {
-            None
-        };
-        let (mut reader, start) = match carried_on {
-            Some(r) => (r, have),
-            None => match src.open(snapshot, e) {
-                Ok(r) => (r, 0),
-                Err(m) => {
-                    last = m;
-                    continue;
-                }
-            },
-        };
-        // Told first: re-reading a big partial file takes a while, and the bar should not sit at zero.
-        if let Some(p) = progress {
-            if start > reported {
-                p.add_resumed(start - reported);
-            } else {
-                p.rewind(reported - start);
-            }
+        match download_once(src, snapshot, e, tmp, progress, &mut reported) {
+            Ok(()) => return Ok(()),
+            Err(Attempt::Retry(why)) => last = why,
+            Err(Attempt::Stop(err)) => return Err(err),
         }
-        reported = start;
-        let (mut file, mut hasher) =
-            open_part(tmp, start).map_err(|x| failed("cannot write a temporary file", x))?;
-        let mut buf = vec![0u8; 256 * 1024];
-        let mut total = start;
-        let mut io_err = None;
-        // A server that sends more than it listed would otherwise fill the disk before the size
-        // check below runs.
-        let mut reader = (&mut reader).take((e.size - start).saturating_add(1));
-        loop {
-            match reader.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => {
-                    hasher.update(&buf[..n]);
-                    total += n as u64;
-                    if let Err(x) = file.write_all(&buf[..n]) {
-                        return Err(failed("cannot write a temporary file", x));
-                    }
-                    if let Some(p) = progress {
-                        p.add_bytes(n as u64);
-                        reported += n as u64;
-                    }
-                }
-                Err(x) => {
-                    io_err = Some(x.to_string());
-                    break;
-                }
-            }
-        }
-        if let Some(m) = io_err {
-            last = format!("the connection dropped: {m}");
-            continue;
-        }
-        if total != e.size || hasher.finalize().to_hex().as_str() != e.hash {
-            last = format!(
-                "the bytes received did not match the expected hash ({total} of {} bytes)",
-                e.size
-            );
-            // Bad bytes must not be carried on from.
-            drop(file);
-            let _ = fs::remove_file(tmp);
-            continue;
-        }
-        file.sync_all()
-            .map_err(|x| failed("cannot flush a temporary file", x))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = if e.executable { 0o755 } else { 0o644 };
-            let _ = fs::set_permissions(tmp, fs::Permissions::from_mode(mode));
-        }
-        return Ok(());
     }
     // Whatever arrived stays in the temporary file for the next run.
     Err(DownError::Failed(format!("{}: {last}", e.path)))
+}
+
+/// Why one try at a download did not finish.
+enum Attempt {
+    /// The server or the connection: worth another go.
+    Retry(String),
+    /// This computer (cannot write the temporary file): another go would fail the same way.
+    Stop(DownError),
+}
+
+/// One try at fetching `e` into `tmp`, carrying on from what an earlier try left if it can.
+fn download_once(
+    src: &dyn Source,
+    snapshot: &str,
+    e: &Entry,
+    tmp: &Path,
+    progress: Option<&Progress>,
+    reported: &mut u64,
+) -> Result<(), Attempt> {
+    let (mut reader, start) =
+        open_source(src, snapshot, e, partial_len(tmp, e.size)).map_err(Attempt::Retry)?;
+    // Told first: re-reading a big partial file takes a while, and the bar should not sit at zero.
+    if let Some(p) = progress {
+        if start > *reported {
+            p.add_resumed(start - *reported);
+        } else {
+            p.rewind(*reported - start);
+        }
+    }
+    *reported = start;
+    let (mut file, mut hasher) = open_part(tmp, start)
+        .map_err(|x| Attempt::Stop(failed("cannot write a temporary file", x)))?;
+    // A server that sends more than it listed would otherwise fill the disk before the size
+    // check below runs.
+    let mut reader = (&mut reader).take((e.size - start).saturating_add(1));
+    let total = start + copy_in(&mut reader, &mut file, &mut hasher, progress, reported)?;
+    if total != e.size || hasher.finalize().to_hex().as_str() != e.hash {
+        // Bad bytes must not be carried on from.
+        drop(file);
+        let _ = fs::remove_file(tmp);
+        return Err(Attempt::Retry(format!(
+            "the bytes received did not match the expected hash ({total} of {} bytes)",
+            e.size
+        )));
+    }
+    seal(&file, tmp, e).map_err(Attempt::Stop)
+}
+
+/// The file from byte `have` on when the source can do that, or from the start, and where it
+/// starts.
+fn open_source(
+    src: &dyn Source,
+    snapshot: &str,
+    e: &Entry,
+    have: u64,
+) -> Result<(Box<dyn Read + Send>, u64), String> {
+    if have > 0 {
+        if let Some(r) = src.open_from(snapshot, e, have)? {
+            return Ok((r, have));
+        }
+    }
+    Ok((src.open(snapshot, e)?, 0))
+}
+
+/// Copies `reader` into `file` and `hasher`, counting into `progress`. Returns the bytes copied.
+fn copy_in(
+    reader: &mut dyn Read,
+    file: &mut File,
+    hasher: &mut blake3::Hasher,
+    progress: Option<&Progress>,
+    reported: &mut u64,
+) -> Result<u64, Attempt> {
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut copied = 0u64;
+    loop {
+        let n = match reader.read(&mut buf) {
+            Ok(0) => return Ok(copied),
+            Ok(n) => n,
+            Err(x) => return Err(Attempt::Retry(format!("the connection dropped: {x}"))),
+        };
+        hasher.update(&buf[..n]);
+        copied += n as u64;
+        file.write_all(&buf[..n])
+            .map_err(|x| Attempt::Stop(failed("cannot write a temporary file", x)))?;
+        if let Some(p) = progress {
+            p.add_bytes(n as u64);
+            *reported += n as u64;
+        }
+    }
+}
+
+/// Makes a verified temporary file durable, with the entry's permissions.
+fn seal(file: &File, tmp: &Path, e: &Entry) -> Result<(), DownError> {
+    file.sync_all()
+        .map_err(|x| failed("cannot flush a temporary file", x))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if e.executable { 0o755 } else { 0o644 };
+        let _ = fs::set_permissions(tmp, fs::Permissions::from_mode(mode));
+    }
+    #[cfg(not(unix))]
+    let _ = (tmp, e);
+    Ok(())
 }
 
 /// How a file got into its temporary file.
