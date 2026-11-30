@@ -203,20 +203,17 @@ impl Nodes {
             .as_ref()
             .filter(|p| p.asked == asked)
             .map(|p| (p.found.clone(), p.at.elapsed()));
-        let server = match known {
-            Some((found, age)) => {
-                if age >= PROBE_TTL {
-                    self.refresh();
-                }
-                found?
+        let server = if let Some((found, age)) = known {
+            if age >= PROBE_TTL {
+                self.refresh();
             }
-            None => {
-                // Nothing known yet for these nodes: this one round has to be waited for.
-                let fresh = probe(&all);
-                let found = fresh.found.clone();
-                *self.last.lock_or_recover() = Some(fresh);
-                found?
-            }
+            found?
+        } else {
+            // Nothing known yet for these nodes: this one round has to be waited for.
+            let fresh = probe(&all);
+            let found = fresh.found.clone();
+            *self.last.lock_or_recover() = Some(fresh);
+            found?
         };
         all.into_iter().find(|(s, _)| *s == server)
     }
@@ -675,18 +672,15 @@ async fn forward(State(nodes): State<Arc<Nodes>>, req: Request) -> Response {
         );
     });
 
-    match head_rx.await {
-        Ok(Ok(head)) => {
-            let mut resp = Response::new(Body::from_stream(ReceiverStream::new(chunk_rx)));
-            *resp.status_mut() = head.status;
-            *resp.headers_mut() = head.headers;
-            resp
-        }
-        _ => {
-            // The node stopped answering between the check and the call: say so, and forget it.
-            nodes.forget();
-            offline_answer(nodes, url_for_offline, class).await
-        }
+    if let Ok(Ok(head)) = head_rx.await {
+        let mut resp = Response::new(Body::from_stream(ReceiverStream::new(chunk_rx)));
+        *resp.status_mut() = head.status;
+        *resp.headers_mut() = head.headers;
+        resp
+    } else {
+        // The node stopped answering between the check and the call: say so, and forget it.
+        nodes.forget();
+        offline_answer(nodes, url_for_offline, class).await
     }
 }
 

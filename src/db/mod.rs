@@ -8,7 +8,7 @@ use std::path::Path;
 /// Append-only. Each entry migrates from version `index` to `index + 1`,
 /// tracked in `PRAGMA user_version`. Never edit an entry that has shipped.
 pub(crate) const MIGRATIONS: &[&str] = &[
-    r#"
+    r"
 CREATE TABLE projects (
     id                    INTEGER PRIMARY KEY,
     name                  TEXT NOT NULL UNIQUE,
@@ -64,11 +64,11 @@ CREATE TABLE previews (
     created_at   INTEGER NOT NULL,
     PRIMARY KEY (content_hash, kind)
 );
-"#,
+",
     // v2: per-project ignore patterns, newline separated; NULL means the defaults.
     "ALTER TABLE projects ADD COLUMN ignore_patterns TEXT;",
     // v3: user roles and one-time invite links. An empty password_hash means "invited, not yet set up".
-    r#"
+    r"
 ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'member';
 UPDATE users SET role = 'admin';
 CREATE TABLE invites (
@@ -78,9 +78,9 @@ CREATE TABLE invites (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX invites_user ON invites(user_id);
-"#,
+",
     // v4: who can see which project. Admins implicitly have owner access to everything.
-    r#"
+    r"
 CREATE TABLE project_members (
     project_id INTEGER NOT NULL REFERENCES projects(id),
     user_id    INTEGER NOT NULL REFERENCES users(id),
@@ -88,10 +88,10 @@ CREATE TABLE project_members (
     PRIMARY KEY (project_id, user_id)
 );
 CREATE INDEX project_members_user ON project_members(user_id);
-"#,
+",
     // v5: API tokens for programs (the laptop client). Only a hash is stored; a token acts as
     // its user, like a session, but is revocable per device and does not come from a cookie.
-    r#"
+    r"
 CREATE TABLE api_tokens (
     id         INTEGER PRIMARY KEY,
     token_hash TEXT NOT NULL UNIQUE,
@@ -102,13 +102,13 @@ CREATE TABLE api_tokens (
     expires_at INTEGER NOT NULL
 );
 CREATE INDEX api_tokens_user ON api_tokens(user_id);
-"#,
+",
     // v6: node-to-node trust. `projects.uid` is the identity of a project across nodes (names are
     // local and may differ); existing projects get a random one. `peers` are paired nodes,
     // identified by ed25519 public key; `peer_projects` is what each peer may read;
     // `peer_invites` are one-time pairing codes (only a hash is kept); `peer_nonces` makes a
     // signed request single-use for as long as its timestamp would still be accepted.
-    r#"
+    r"
 ALTER TABLE projects ADD COLUMN uid TEXT;
 UPDATE projects SET uid = lower(hex(randomblob(16)));
 CREATE UNIQUE INDEX projects_uid ON projects(uid);
@@ -135,38 +135,38 @@ CREATE TABLE peer_nonces (
     ts      INTEGER NOT NULL,
     PRIMARY KEY (peer_id, nonce)
 );
-"#,
+",
     // v7: lines that mirror another node's line (named `main@bob`). `remote_peer` is that node's
     // public key, kept even if the peer is later unpaired so the line still reads as remote.
     // Only a pull moves such a line; local work never does, and it is never advertised onward.
     "ALTER TABLE lines ADD COLUMN remote_peer TEXT;",
     // v8: the name of the mirrored line on the other node (`main` for `main@bob`), so matching
     // a mirror to the local line of the same name never depends on parsing names.
-    r#"
+    r"
 ALTER TABLE lines ADD COLUMN remote_name TEXT;
 UPDATE lines SET remote_name = substr(name, 1, length(name) - length(
     (SELECT p.name FROM peers p WHERE p.pubkey = lines.remote_peer)) - 1)
  WHERE remote_peer IS NOT NULL
    AND EXISTS (SELECT 1 FROM peers p WHERE p.pubkey = lines.remote_peer);
-"#,
+",
     // v9: detached signatures. A node signs the id of each snapshot it creates; the signature
     // lives here, beside (never inside) the snapshot, so no snapshot id ever changes. A snapshot
     // may carry several signatures (its creator's, kept when it travels through other nodes).
-    r#"
+    r"
 CREATE TABLE snapshot_sigs (
     snapshot_id TEXT NOT NULL,
     signer      TEXT NOT NULL,
     sig         TEXT NOT NULL,
     PRIMARY KEY (snapshot_id, signer)
 );
-"#,
+",
     // v10: archiving. An archived project keeps all its history and objects but is hidden and
     // read-only everywhere until restored (NULL = active; otherwise the unix time it was archived).
     "ALTER TABLE projects ADD COLUMN archived_at INTEGER;",
     // v11: purging paths from a project's history rewrites snapshots, which gives them new ids.
     // `snapshot_aliases` remembers old -> new so a computer that last synced an old id is still
     // recognised; `history_purges` is an audit log of what was erased and when.
-    r#"
+    r"
 CREATE TABLE snapshot_aliases (
     old_id TEXT PRIMARY KEY,
     new_id TEXT NOT NULL
@@ -180,7 +180,7 @@ CREATE TABLE history_purges (
     objects_removed     INTEGER NOT NULL,
     bytes_freed         INTEGER NOT NULL
 );
-"#,
+",
     // v12: waveforms now keep many more peaks (detail for short sounds, room to zoom on long
     // ones). Previews are a regenerable cache, so forget the old coarse waveforms; each one is
     // rebuilt the next time its file is viewed.
@@ -190,7 +190,7 @@ CREATE TABLE history_purges (
     // id (hex of its bytes) for uniqueness and lookup. `users.webauthn_handle` is a per-user UUID
     // that discoverable (usernameless) login maps back to a user; it is set when a user registers
     // their first passkey, so existing users keep NULL until then.
-    r#"
+    r"
 CREATE TABLE webauthn_credentials (
     id         INTEGER PRIMARY KEY,
     user_id    INTEGER NOT NULL REFERENCES users(id),
@@ -202,7 +202,7 @@ CREATE TABLE webauthn_credentials (
 );
 CREATE INDEX webauthn_credentials_user ON webauthn_credentials(user_id);
 ALTER TABLE users ADD COLUMN webauthn_handle TEXT;
-"#,
+",
     // v14: per-file metadata, keyed by (project, file content hash) so it follows the same file
     // across versions and lines. It lives beside the history, never in a manifest.
     // `file_labels`: one shared color per file, last write wins between nodes by
@@ -210,7 +210,7 @@ ALTER TABLE users ADD COLUMN webauthn_handle TEXT;
     // `file_notes`: an append-only list; a note's text never changes, and deleting one blanks it
     // and sets `deleted_at` (a tombstone that also syncs). `user_id` is the local author, NULL
     // for notes that came from another node. `file_favorites`: per user, this node only.
-    r#"
+    r"
 CREATE TABLE file_labels (
     project_id   INTEGER NOT NULL REFERENCES projects(id),
     content_hash TEXT NOT NULL,
@@ -240,66 +240,66 @@ CREATE TABLE file_favorites (
     created_at   INTEGER NOT NULL,
     PRIMARY KEY (project_id, user_id, content_hash)
 );
-"#,
+",
     // v15: per-user interface preferences (highlight color, theme) as key/value rows, so a new
     // preference needs no migration. This node only; they never sync. Values are validated by
     // `repo::prefs` before they are written, and an invalid row reads back as the default.
-    r#"
+    r"
 CREATE TABLE user_prefs (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     key     TEXT NOT NULL,
     value   TEXT NOT NULL,
     PRIMARY KEY (user_id, key)
 );
-"#,
+",
     // v16: one-time codes that sign a new device in as an existing user (hash only, like
     // `peer_invites`). Already applied on the live Mac Mini store by an earlier build; kept so
     // current builds still open it.
-    r#"
+    r"
 CREATE TABLE device_codes (
     code_hash  TEXT PRIMARY KEY,
     user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     expires_at INTEGER NOT NULL
 );
-"#,
+",
     // v17: an optional cover picture per project. Only the dithered 1-bit PNG plate is kept (a few
     // tens of KB), never the original photo. Presentation only: not part of any snapshot, not
     // synced, and not a GC root because it references no objects.
-    r#"
+    r"
 CREATE TABLE project_covers (
     project_id INTEGER PRIMARY KEY REFERENCES projects(id),
     plate      BLOB NOT NULL,
     updated_at INTEGER NOT NULL
 );
-"#,
+",
     // v18: indexes for lookups that were full scans: a project's snapshots (purge, delete, fork
     // bookkeeping), lines by the snapshot they were forked from, expiring sessions, and the
     // timestamp prune that runs on every signed peer request. Pure additions.
-    r#"
+    r"
 CREATE INDEX snapshots_project ON snapshots(project_id);
 CREATE INDEX lines_forked_from ON lines(forked_from_snapshot);
 CREATE INDEX sessions_expires ON sessions(expires_at);
 CREATE INDEX sessions_user ON sessions(user_id);
 CREATE INDEX peer_nonces_ts ON peer_nonces(ts);
-"#,
+",
     // v19: admins no longer see every project implicitly. So that nothing becomes unreachable,
     // every project that has no owner yet is handed to all current admins; they can drop
     // themselves from it afterwards.
-    r#"
+    r"
 INSERT OR IGNORE INTO project_members (project_id, user_id, role)
 SELECT p.id, u.id, 'owner' FROM projects p, users u
  WHERE u.role = 'admin'
    AND NOT EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.role = 'owner');
-"#,
+",
     // v20: who created (or forked) a project. That person always stays an owner: they can't be
     // demoted or removed. NULL (every project from before this) means nobody is pinned.
-    r#"
+    r"
 ALTER TABLE projects ADD COLUMN created_by INTEGER;
-"#,
+",
     // v21: pushing. `peer_push_grants` is what a peer may push *into* this node (the mirror of
     // `peer_projects`, which is what it may read). `peer_activity` remembers when this node last
     // fetched from, pushed to or received a push from a peer, per project, for the Nodes page.
-    r#"
+    r"
 CREATE TABLE peer_push_grants (
     peer_id    INTEGER NOT NULL REFERENCES peers(id) ON DELETE CASCADE,
     project_id INTEGER NOT NULL REFERENCES projects(id),
@@ -312,22 +312,22 @@ CREATE TABLE peer_activity (
     at         INTEGER NOT NULL,
     PRIMARY KEY (peer_id, project_id, kind)
 );
-"#,
+",
     // v22: profile pictures. One square PNG per user (see preview::avatar), never the original
     // photo. Presentation only: not part of any snapshot, not synced, not a GC root.
-    r#"
+    r"
 CREATE TABLE user_avatars (
     user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
     png        BLOB NOT NULL,
     updated_at INTEGER NOT NULL
 );
-"#,
+",
     // v23: per-user signing keys. Each account gets an ed25519 key whose secret is stored only
     // sealed under the account's password (`key_sealed`). `user_keys` lists every public key
     // this node knows, with this node's attestation that it belongs to this node. A snapshot can
     // carry its maker's signature beside the node's (in `snapshot_sigs`). `projects.owner_key`
     // is the owner's public key, so a remote delete can be checked against it.
-    r#"
+    r"
 ALTER TABLE users ADD COLUMN user_pubkey TEXT;
 ALTER TABLE users ADD COLUMN key_sealed TEXT;
 CREATE TABLE user_keys (
@@ -338,11 +338,11 @@ CREATE TABLE user_keys (
     revoked_at INTEGER
 );
 ALTER TABLE projects ADD COLUMN owner_key TEXT;
-"#,
+",
     // v24: deleting a line moves its row here instead of dropping it, so it can be restored for a
     // while. Nothing else reads this table except the deleted-lines listing: snapshots stay in
     // `snapshots`, so gc keeps their objects whether or not any line (live or deleted) names them.
-    r#"
+    r"
 CREATE TABLE deleted_lines (
     project_id           INTEGER NOT NULL REFERENCES projects(id),
     name                 TEXT NOT NULL,
@@ -353,17 +353,17 @@ CREATE TABLE deleted_lines (
     deleted_by           TEXT NOT NULL,
     PRIMARY KEY (project_id, name)
 );
-"#,
+",
     // v25: accounts another node vouches for. A person signs in at their home node, which signs
     // an assertion for this node; the account here is found by the home node's public key and the
     // account's id there, never by name. `password_hash` of such an account is a marker no
     // password matches. `peers.signin_allowed` is this node's admin letting that peer vouch.
-    r#"
+    r"
 ALTER TABLE users ADD COLUMN home_node TEXT;
 ALTER TABLE users ADD COLUMN home_user INTEGER;
 CREATE UNIQUE INDEX users_home ON users(home_node, home_user) WHERE home_node IS NOT NULL;
 ALTER TABLE peers ADD COLUMN signin_allowed INTEGER NOT NULL DEFAULT 0;
-"#,
+",
     // v26: same-account nodes and carried access. `peers.kind` is 'same' (both nodes are one
     // person's) or 'other'; `peers.cloning` is the node admin's switch for the pairing (NULL means
     // the default for its kind: on for same, off for other). `project_members.via_peer` marks a
@@ -371,7 +371,7 @@ ALTER TABLE peers ADD COLUMN signin_allowed INTEGER NOT NULL DEFAULT 0;
     // NULL is a grant made here. `project_member_claims` holds access for a person with no account
     // here yet, applied the first time they sign in through their home node. `peer_removals` is
     // what a pull saw the other node remove; nothing here is ever deleted because of it.
-    r#"
+    r"
 ALTER TABLE peers ADD COLUMN kind TEXT NOT NULL DEFAULT 'other';
 ALTER TABLE peers ADD COLUMN cloning INTEGER;
 ALTER TABLE project_members ADD COLUMN via_peer TEXT;
@@ -396,7 +396,7 @@ CREATE TABLE peer_removals (
     dismissed_at INTEGER
 );
 CREATE UNIQUE INDEX peer_removals_once ON peer_removals(peer_key, project_id, kind, COALESCE(line, ''), COALESCE(old_head, ''));
-"#,
+",
 ];
 
 #[derive(Debug)]

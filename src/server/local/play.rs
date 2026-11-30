@@ -6,7 +6,8 @@
 
 use super::super::error::ApiError;
 use super::super::files::{parse_range, produce_file, RangeSpec};
-use super::{blocking, content_type, LocalState};
+use super::local_files::content_type;
+use super::{blocking, LocalState};
 use crate::client::localcopy::{self, Found, Want};
 use axum::body::{Body, Bytes};
 use axum::extract::{Extension, Query};

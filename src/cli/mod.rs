@@ -15,9 +15,9 @@ mod install_cmds;
 mod service_cmds;
 mod store_cmds;
 mod users;
-use args::*;
-use client_cmds::*;
-use store_cmds::*;
+use args::{Cli, Command, ServeArgs};
+use client_cmds::client_command;
+use store_cmds::store_command;
 
 type CliResult = Result<(), Box<dyn Error>>;
 

@@ -25,18 +25,17 @@ fn read_new_password(from_stdin: bool, who: &str) -> Result<String, Box<dyn Erro
 /// Prints the invite link at `base_url`, or else at the address that reaches the most people.
 fn print_invite(dd: &DataDir, name: &str, token: &str, base_url: Option<&str>) {
     use crate::net::reach::{self, Reach};
-    let chosen = match base_url {
-        Some(u) => Some((u.trim_end_matches('/').to_owned(), None)),
-        None => {
-            let bind = DataDir::serving_addr(dd.root());
-            let lan = bind
-                .filter(|b| b.ip().is_unspecified())
-                .and_then(|_| reach::lan_ip());
-            reach::addresses(&dd.config.public_urls, bind, lan)
-                .into_iter()
-                .next()
-                .map(|a| (a.url, Some(a.reach)))
-        }
+    let chosen = if let Some(u) = base_url {
+        Some((u.trim_end_matches('/').to_owned(), None))
+    } else {
+        let bind = DataDir::serving_addr(dd.root());
+        let lan = bind
+            .filter(|b| b.ip().is_unspecified())
+            .and_then(|_| reach::lan_ip());
+        reach::addresses(&dd.config.public_urls, bind, lan)
+            .into_iter()
+            .next()
+            .map(|a| (a.url, Some(a.reach)))
     };
     let (url, reach) =
         chosen.unwrap_or_else(|| (crate::DEFAULT_WEB_URL.to_owned(), Some(Reach::ThisComputer)));

@@ -427,18 +427,15 @@ fn apply_members(
         if m.access == Access::None || m.name.is_empty() || m.name.len() > 200 {
             continue;
         }
-        match repo.user_for_identity(&m.home, m.user)? {
-            Some(user) => {
-                people.insert(user);
-                if repo.set_member_via(pid, user, m.access, peer.pubkey)? {
-                    change.set += 1;
-                }
+        if let Some(user) = repo.user_for_identity(&m.home, m.user)? {
+            people.insert(user);
+            if repo.set_member_via(pid, user, m.access, peer.pubkey)? {
+                change.set += 1;
             }
-            None => {
-                claims.insert((m.home.clone(), m.user));
-                repo.add_claim(pid, &m.home, m.user, &m.name, m.access, peer.pubkey)?;
-                change.waiting += 1;
-            }
+        } else {
+            claims.insert((m.home.clone(), m.user));
+            repo.add_claim(pid, &m.home, m.user, &m.name, m.access, peer.pubkey)?;
+            change.waiting += 1;
         }
     }
     if prune {

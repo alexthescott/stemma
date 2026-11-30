@@ -179,13 +179,12 @@ pub async fn chunk_source(state: &AppState, chunks: &[Hash], expected: u64) -> A
         let mut out = Vec::with_capacity(chunks.len());
         let mut total = 0u64;
         for id in chunks {
-            let size = match state.recent_chunk_size(&id) {
-                Some(s) => s,
-                None => {
-                    let s = state.blobs().stat(&id)?.size;
-                    state.remember_chunk_size(id, s);
-                    s
-                }
+            let size = if let Some(s) = state.recent_chunk_size(&id) {
+                s
+            } else {
+                let s = state.blobs().stat(&id)?.size;
+                state.remember_chunk_size(id, s);
+                s
             };
             total += size;
             out.push((id, size));

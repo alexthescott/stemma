@@ -192,29 +192,24 @@ impl Repo {
                 break;
             }
             candidates.remove(&sid);
-            let manifest_id = match self.snapshot(&sid) {
-                Ok(i) => i.snapshot.manifest_id,
-                Err(_) => {
-                    report.skipped =
-                        Some(format!("cannot read snapshot {sid}; run `stemma verify`"));
-                    return Ok((plan, report));
-                }
+            let manifest_id = if let Ok(i) = self.snapshot(&sid) {
+                i.snapshot.manifest_id
+            } else {
+                report.skipped = Some(format!("cannot read snapshot {sid}; run `stemma verify`"));
+                return Ok((plan, report));
             };
             candidates.remove(&manifest_id);
-            match self.manifest_of(&sid) {
-                Ok(m) => {
-                    for e in m.entries() {
-                        for c in &e.chunks {
-                            candidates.remove(c);
-                        }
+            if let Ok(m) = self.manifest_of(&sid) {
+                for e in m.entries() {
+                    for c in &e.chunks {
+                        candidates.remove(c);
                     }
                 }
-                Err(_) => {
-                    report.skipped = Some(format!(
-                        "cannot read manifest of {sid}; run `stemma verify`"
-                    ));
-                    return Ok((plan, report));
-                }
+            } else {
+                report.skipped = Some(format!(
+                    "cannot read manifest of {sid}; run `stemma verify`"
+                ));
+                return Ok((plan, report));
             }
         }
         let now = SystemTime::now();

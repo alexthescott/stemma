@@ -38,13 +38,18 @@ mod local_files;
 mod play;
 mod reconciling;
 mod view;
-use batch::*;
-use bringing_in::*;
-use linking::*;
-use local_files::*;
-use play::*;
-use reconciling::*;
-use view::*;
+use batch::{post_batch_plan, post_batch_run};
+use bringing_in::{get_compare, post_adopt, post_resume};
+use linking::{
+    browse, get_activity, get_job, post_connect, post_follow, post_follow_line, post_follow_start,
+    post_mode, post_relink, post_restore_line, post_scope, post_signout, post_unfollow, FollowBody,
+};
+use local_files::get_file;
+use play::{get_play, get_play_check, get_present};
+use reconciling::{
+    post_apply, post_discard_stash, post_push, post_reapply, post_stash, post_take_theirs,
+};
+use view::{check_now, get_folder, get_overview, get_project};
 
 /// How often the overview is refreshed on its own: a fetch, cheap enough to be left running (file
 /// hashes are cached by size and time, so a quiet folder costs one request). Reading only: it asks the node where its
@@ -586,8 +591,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::linking::nearest_existing_dir;
     use std::path::Path;
 
     #[test]

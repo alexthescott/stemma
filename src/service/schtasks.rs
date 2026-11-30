@@ -688,10 +688,10 @@ mod tests {
         assert!(x.contains(r"<URI>\Stemma\serve</URI>"));
         assert!(x.contains("<Command>conhost.exe</Command>"));
         assert!(x.contains(
-            r#"<Arguments>--headless &quot;C:\Program Files\Stemma &amp; Co\stemma.exe&quot; service run serve --keep-awake --log"#
+            r"<Arguments>--headless &quot;C:\Program Files\Stemma &amp; Co\stemma.exe&quot; service run serve --keep-awake --log"
         ));
         assert!(
-            x.contains(r#"-- --data-dir &quot;E:\My &lt;Drive&gt;\stemma&quot; serve</Arguments>"#)
+            x.contains(r"-- --data-dir &quot;E:\My &lt;Drive&gt;\stemma&quot; serve</Arguments>")
         );
         // `Path::parent` only splits on backslashes on Windows, where this task really runs.
         if cfg!(windows) {

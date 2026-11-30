@@ -459,7 +459,7 @@ fn pull_report_json(r: &ProjectPull) -> serde_json::Value {
         "lines": r.lines.iter().map(|(l, h)| json!({"line": l, "head": h.to_hex()})).collect::<Vec<_>>(),
         "removals": r.removals.iter().map(|x| json!({
             "kind": x.kind.as_str(), "line": x.line, "lost": x.lost,
-            "old_head": x.old_head.map(|h| h.to_hex()), "new_head": x.new_head.map(|h| h.to_hex()),
+            "old_head": x.old_head.map(crate::model::Hash::to_hex), "new_head": x.new_head.map(crate::model::Hash::to_hex),
         })).collect::<Vec<_>>(),
     })
 }

@@ -238,15 +238,14 @@ impl Verifier<'_> {
             Err(e) => return Err(e.into()),
             Ok(bytes) => bytes,
         };
-        match (Hash::of(&bytes) == mid, Manifest::decode(&bytes)) {
-            (true, Ok(m)) => Ok(Some(m)),
-            _ => {
-                self.report.issues.push(Issue::CorruptManifest {
-                    snapshot: sid,
-                    manifest: mid,
-                });
-                Ok(None)
-            }
+        if let (true, Ok(m)) = (Hash::of(&bytes) == mid, Manifest::decode(&bytes)) {
+            Ok(Some(m))
+        } else {
+            self.report.issues.push(Issue::CorruptManifest {
+                snapshot: sid,
+                manifest: mid,
+            });
+            Ok(None)
         }
     }
 

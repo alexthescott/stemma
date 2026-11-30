@@ -201,15 +201,12 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> ClientResult<Re
                 let lost = files_lost(&http, link, &base, &hashed, &report);
                 refuse_mass_removal(&report, lost, hashed.is_empty())?;
             }
-            match commit_upload(&http, &session_id, &base, &device, &report)? {
-                Some(body) => {
-                    session.done = true;
-                    record_commit(link, &body, &mut report);
-                }
-                None => {
-                    report.up_to_date = true;
-                    report.behind = line_moved(link, line_head.as_deref());
-                }
+            if let Some(body) = commit_upload(&http, &session_id, &base, &device, &report)? {
+                session.done = true;
+                record_commit(link, &body, &mut report);
+            } else {
+                report.up_to_date = true;
+                report.behind = line_moved(link, line_head.as_deref());
             }
             Ok(std::mem::take(&mut report))
         })();

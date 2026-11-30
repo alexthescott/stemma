@@ -67,12 +67,11 @@ fn split_host_port(authority: &str) -> Result<(String, Option<u16>), String> {
     let bad_port = || "the port must be a number between 1 and 65535".to_owned();
     if let Some(rest) = authority.strip_prefix('[') {
         let (host, after) = rest.split_once(']').ok_or("unterminated [IPv6] address")?;
-        return match after {
-            "" => Ok((host.to_owned(), None)),
-            _ => {
-                let p = after.strip_prefix(':').ok_or_else(bad_port)?;
-                Ok((host.to_owned(), Some(parse_port(p).ok_or_else(bad_port)?)))
-            }
+        return if after.is_empty() {
+            Ok((host.to_owned(), None))
+        } else {
+            let p = after.strip_prefix(':').ok_or_else(bad_port)?;
+            Ok((host.to_owned(), Some(parse_port(p).ok_or_else(bad_port)?)))
         };
     }
     match authority.rsplit_once(':') {

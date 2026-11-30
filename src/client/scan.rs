@@ -261,13 +261,12 @@ pub fn hash_files(
             .files
             .get(&f.rel)
             .filter(|c| c.size == f.size && c.mtime_ns == f.mtime_ns);
-        let (hash, size, mtime) = match hit {
-            Some(c) => (c.hash.clone(), f.size, f.mtime_ns),
-            None => {
-                // Only real hashing is worth reporting; cache hits are instant.
-                progress(i, files.len());
-                settle(f)?
-            }
+        let (hash, size, mtime) = if let Some(c) = hit {
+            (c.hash.clone(), f.size, f.mtime_ns)
+        } else {
+            // Only real hashing is worth reporting; cache hits are instant.
+            progress(i, files.len());
+            settle(f)?
         };
         if mtime < racy_after {
             fresh.files.insert(

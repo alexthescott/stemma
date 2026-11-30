@@ -175,24 +175,21 @@ pub fn process_label() -> String {
 /// `2026-11-11T19:45:02-08:00`: local time with its offset, so a line is never ambiguous. Falls
 /// back to UTC (`...Z`) where the local zone can't be read.
 pub fn timestamp(secs: u64) -> String {
-    let (y, mo, d, h, mi, s, zone) = match local_parts(secs) {
-        Some((y, mo, d, h, mi, s, off)) => {
-            let sign = if off < 0 { '-' } else { '+' };
-            let a = off.unsigned_abs();
-            (
-                y,
-                mo,
-                d,
-                h,
-                mi,
-                s,
-                format!("{sign}{:02}:{:02}", a / 3600, a / 60 % 60),
-            )
-        }
-        None => {
-            let (y, mo, d, h, mi, s) = utc_parts(secs);
-            (y, mo, d, h, mi, s, "Z".to_owned())
-        }
+    let (y, mo, d, h, mi, s, zone) = if let Some((y, mo, d, h, mi, s, off)) = local_parts(secs) {
+        let sign = if off < 0 { '-' } else { '+' };
+        let a = off.unsigned_abs();
+        (
+            y,
+            mo,
+            d,
+            h,
+            mi,
+            s,
+            format!("{sign}{:02}:{:02}", a / 3600, a / 60 % 60),
+        )
+    } else {
+        let (y, mo, d, h, mi, s) = utc_parts(secs);
+        (y, mo, d, h, mi, s, "Z".to_owned())
     };
     format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}{zone}")
 }
