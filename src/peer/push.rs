@@ -18,7 +18,7 @@ use super::pull::{check_peer_manifest, MAX_CHUNK_BYTES, MAX_MANIFEST_BYTES, MAX_
 use super::PeerRef;
 use crate::failure::Failure;
 use crate::model::{Hash, Manifest, Snapshot};
-use crate::repo::{ProjectId, Repo};
+use crate::repo::{ProjectId, RemovalKind, Repo};
 use crate::store::BlobStore;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -331,7 +331,32 @@ pub fn record_finish(
         snapshots: items.len(),
         lines: Vec::new(),
     };
+    let before: HashMap<String, Hash> = repo
+        .mirror_line_heads(pid, peer.pubkey)?
+        .into_iter()
+        .collect();
     for (mirror, remote, head) in lines {
+        // The mirror follows the sender, as a pull does; a head that does not come after the old
+        // one (a purge, a line made again) is noted the same way. The old versions stay.
+        if let Some(old) = before.get(&remote) {
+            if *old != head
+                && !repo.is_ancestor(old, &head)?
+                && repo.record_removal(
+                    peer.pubkey,
+                    pid,
+                    RemovalKind::HistoryRewritten,
+                    Some(&remote),
+                    Some(&old.to_hex()),
+                    Some(&head.to_hex()),
+                )?
+            {
+                log_info!(
+                    "peer",
+                    "{} pushed {remote} with its history rewritten (project {pid})",
+                    peer.name
+                );
+            }
+        }
         repo.set_mirror_line(pid, &mirror, &remote, peer.pubkey, &head)?;
         reply.lines.push(mirror);
     }
@@ -1002,6 +1027,44 @@ mod tests {
                 assert_eq!(Hash::of(&r.blobs().get(c).unwrap()), *c);
             }
         }
+    }
+
+    #[test]
+    fn a_push_that_rewrote_history_is_noted_like_a_pull_and_followed() {
+        let mut w = world();
+        push_project(&w.alex, &w.bob, &w.uid, w.alex_pid, &["main".into()]).unwrap();
+        let old = w.alex.line_head(w.alex_pid, "main").unwrap().unwrap();
+        w.alex
+            .purge(
+                w.alex_pid,
+                &["notes.txt".to_owned()],
+                &HashSet::new(),
+                std::time::Duration::from_secs(0),
+            )
+            .unwrap();
+        let new = w.alex.line_head(w.alex_pid, "main").unwrap().unwrap();
+        assert_ne!(old, new);
+        push_project(&w.alex, &w.bob, &w.uid, w.alex_pid, &["main".into()]).unwrap();
+
+        let r = w.bob.repo.lock().unwrap();
+        assert_eq!(r.line_head(w.bob.pid, "main@alex").unwrap(), Some(new));
+        let noted: Vec<_> = r
+            .removals(w.bob.pid, false)
+            .unwrap()
+            .into_iter()
+            .filter(|x| x.kind == crate::repo::RemovalKind::HistoryRewritten)
+            .collect();
+        assert_eq!(noted.len(), 1, "{noted:?}");
+        assert_eq!(noted[0].old_head.as_deref(), Some(old.to_hex().as_str()));
+        assert!(
+            r.manifest_of(&old).is_ok(),
+            "the old version stays readable"
+        );
+        drop(r);
+        // Pushing the same again is quiet.
+        push_project(&w.alex, &w.bob, &w.uid, w.alex_pid, &["main".into()]).unwrap();
+        let r = w.bob.repo.lock().unwrap();
+        assert_eq!(r.removals(w.bob.pid, false).unwrap().len(), 1);
     }
 
     #[test]
