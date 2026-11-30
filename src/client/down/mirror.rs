@@ -143,18 +143,54 @@ pub fn mirror_apply(
     let mut near = InFolder::new(root, local, leaving);
     let temps = stage_all(root, &wanted, src, target_snapshot, progress, &mut near)?;
 
-    let changed_meanwhile = |p: &str| {
-        DownError::Refused(format!(
-            "{p} was changed on this computer while this was running, so it was left as it is and \
-             nothing further was touched. Nothing is lost; run again."
-        ))
-    };
     let mut done = Mirrored::default();
+    let case_renamed = rename_cases_in_place(root, local, plan)?;
+    done.moved += case_renamed.len();
     let mut changes = Changes::new(opts);
-    // A file renamed only in case (`Kick.wav` -> `kick.wav`) on a drive that ignores case: the
-    // extra old name and the new one are the same file here, so it is renamed in place rather
-    // than counted as present under the new name and then moved to the trash under the old.
-    // New name -> old name.
+    // 2. Put the version's files in place; a differing local copy goes to the trash first.
+    for (e, dest, tmp, got) in &temps {
+        let was = case_renamed
+            .get(e.path.as_str())
+            .copied()
+            .unwrap_or(&e.path);
+        let Placed::Written { trashed } = place(trash, e, dest, tmp, local.get(was))? else {
+            continue;
+        };
+        done.trashed += usize::from(trashed);
+        done.written += 1;
+        done.moved += usize::from(*got == Got::Local);
+        done.bytes += e.size;
+        changes.count()?;
+    }
+    // 3. Move what the version does not have out of the way.
+    for p in &plan.extras {
+        if case_renamed.values().any(|o| o == p) {
+            continue; // it is the new name now
+        }
+        if trash_extra(root, trash, p, local.get(p))? {
+            done.trashed += 1;
+            changes.count()?;
+        }
+    }
+    Ok(done)
+}
+
+fn changed_meanwhile(p: &str) -> DownError {
+    DownError::Refused(format!(
+        "{p} was changed on this computer while this was running, so it was left as it is and \
+         nothing further was touched. Nothing is lost; run again."
+    ))
+}
+
+/// Files renamed only in case (`Kick.wav` -> `kick.wav`) on a drive that ignores case: the extra
+/// old name and the new one are the same file here, so each is renamed in place rather than
+/// counted as present under the new name and then moved to the trash under the old.
+/// Returns new name -> old name.
+fn rename_cases_in_place<'a>(
+    root: &Path,
+    local: &BTreeMap<String, String>,
+    plan: &'a MirrorPlan,
+) -> Result<BTreeMap<&'a str, &'a str>, DownError> {
     let mut case_renamed: BTreeMap<&str, &str> = BTreeMap::new();
     for e in &plan.new_files {
         let old = plan.extras.iter().find(|p| {
@@ -166,53 +202,61 @@ pub fn mirror_apply(
             }
             rename_case(root, old, &e.path)?;
             case_renamed.insert(&e.path, old);
-            done.moved += 1;
         }
     }
-    // 2. Put the version's files in place; a differing local copy goes to the trash first.
-    for (e, dest, tmp, got) in &temps {
-        let cur = current_hash(dest)?;
-        if cur.as_deref() == Some(e.hash.as_str()) {
-            let _ = fs::remove_file(tmp);
-            continue;
-        }
-        let was = case_renamed
-            .get(e.path.as_str())
-            .copied()
-            .unwrap_or(&e.path);
-        if cur.as_ref() != local.get(was) {
-            return Err(changed_meanwhile(&e.path));
-        }
-        if cur.is_some() {
-            move_to_trash(trash, &e.path, dest)?;
-            done.trashed += 1;
-        }
-        install_new(tmp, dest)?;
-        if let Some(parent) = dest.parent() {
-            sync_dir(parent);
-        }
-        done.written += 1;
-        done.moved += usize::from(*got == Got::Local);
-        done.bytes += e.size;
-        changes.count()?;
+    Ok(case_renamed)
+}
+
+enum Placed {
+    AlreadyThere,
+    Written { trashed: bool },
+}
+
+/// Puts one verified download at `dest`, if `dest` still holds what the scan saw there
+/// (`scanned`; `None` for nothing). A local copy that differs goes to the trash first.
+fn place(
+    trash: &Path,
+    e: &Entry,
+    dest: &Path,
+    tmp: &Path,
+    scanned: Option<&String>,
+) -> Result<Placed, DownError> {
+    let cur = current_hash(dest)?;
+    if cur.as_deref() == Some(e.hash.as_str()) {
+        let _ = fs::remove_file(tmp);
+        return Ok(Placed::AlreadyThere);
     }
-    // 3. Move what the version does not have out of the way.
-    for p in &plan.extras {
-        if case_renamed.values().any(|o| o == p) {
-            continue; // it is the new name now
-        }
-        let dest = write_path(root, p)?;
-        match current_hash(&dest)? {
-            None => continue,
-            Some(h) if Some(&h) == local.get(p) => {}
-            Some(_) => return Err(changed_meanwhile(p)),
-        }
-        move_to_trash(trash, p, &dest)?;
-        prune_empty_parents(root, &dest);
-        done.trashed += 1;
-        changes.count()?;
+    if cur.as_ref() != scanned {
+        return Err(changed_meanwhile(&e.path));
     }
-    Ok(done)
+    let trashed = cur.is_some();
+    if trashed {
+        move_to_trash(trash, &e.path, dest)?;
+    }
+    install_new(tmp, dest)?;
+    if let Some(parent) = dest.parent() {
+        sync_dir(parent);
+    }
+    Ok(Placed::Written { trashed })
+}
+
+/// Moves `p`, which the version does not have, to the trash, if it still holds what the scan saw.
+/// Returns false when it is already gone.
+fn trash_extra(
+    root: &Path,
+    trash: &Path,
+    p: &str,
+    scanned: Option<&String>,
+) -> Result<bool, DownError> {
+    let dest = write_path(root, p)?;
+    match current_hash(&dest)? {
+        None => return Ok(false),
+        Some(h) if Some(&h) == scanned => {}
+        Some(_) => return Err(changed_meanwhile(p)),
+    }
+    move_to_trash(trash, p, &dest)?;
+    prune_empty_parents(root, &dest);
+    Ok(true)
 }
 
 #[derive(Debug)]
