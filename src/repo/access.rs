@@ -56,16 +56,29 @@ pub struct Member {
     pub creator: bool,
 }
 
+/// The caller, as far as access checks are concerned.
+#[derive(Clone, Copy, Debug)]
+pub struct Who {
+    pub user_id: i64,
+    /// Their account role. Today only a membership row grants project access (being an account
+    /// admin grants none), so [`Repo::access`] does not read it; it travels with the caller so a
+    /// policy that does need it changes no signature.
+    #[expect(
+        dead_code,
+        reason = "kept for a future access policy; the first one to read it removes this"
+    )]
+    pub role: Role,
+}
+
 impl Repo {
     /// What this person may do to the project. Only a membership row counts: being an
-    /// account admin grants no access to anyone's projects (`_role` is kept so callers
-    /// don't change, and so a future policy can use it).
-    pub fn access(&self, project: ProjectId, user_id: i64, _role: Role) -> Result<Access> {
+    /// account admin grants no access to anyone's projects.
+    pub fn access(&self, project: ProjectId, who: Who) -> Result<Access> {
         let stored: Option<String> = self
             .conn
             .query_row(
                 "SELECT role FROM project_members WHERE project_id = ?1 AND user_id = ?2",
-                params![project, user_id],
+                params![project, who.user_id],
                 |r| r.get(0),
             )
             .optional()?;
@@ -74,14 +87,8 @@ impl Repo {
 
     /// Looks the project up and checks the caller may do `need` to it.
     /// No access at all is `NotFound`; some access but not enough is `Forbidden`.
-    pub fn require(
-        &self,
-        project: &str,
-        user_id: i64,
-        role: Role,
-        need: Access,
-    ) -> Result<ProjectId> {
-        let id = self.require_incl_archived(project, user_id, role, need)?;
+    pub fn require(&self, project: &str, who: Who, need: Access) -> Result<ProjectId> {
+        let id = self.require_incl_archived(project, who, need)?;
         if self.is_archived(id)? {
             return Err(RepoError::Forbidden(format!(
                 "project {project:?} is archived; restore it first"
@@ -94,14 +101,13 @@ impl Repo {
     pub fn require_incl_archived(
         &self,
         project: &str,
-        user_id: i64,
-        role: Role,
+        who: Who,
         need: Access,
     ) -> Result<ProjectId> {
         let id = self
             .project_id(project)
             .map_err(|_| RepoError::NotFound(format!("project {project:?}")))?;
-        let have = self.access(id, user_id, role)?;
+        let have = self.access(id, who)?;
         if have == Access::None {
             return Err(RepoError::NotFound(format!("project {project:?}")));
         }
@@ -161,10 +167,10 @@ impl Repo {
     }
 
     /// The projects this person can see, with their access level.
-    pub fn projects_for(&self, user_id: i64, role: Role) -> Result<Vec<(ProjectInfo, Access)>> {
+    pub fn projects_for(&self, who: Who) -> Result<Vec<(ProjectInfo, Access)>> {
         let mut out = Vec::new();
         for p in self.projects()? {
-            let access = self.access(p.id, user_id, role)?;
+            let access = self.access(p.id, who)?;
             if access != Access::None {
                 out.push((p, access));
             }

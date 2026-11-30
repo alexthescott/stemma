@@ -10,6 +10,7 @@ use super::PeerRef;
 use crate::failure::Failure;
 use crate::ingest::{normalize_relative, validate_paths};
 use crate::model::{Hash, Manifest, Snapshot};
+use crate::repo::Who;
 use crate::repo::{Access, MetaMerge, MetaSet, PeerKind, RemovalEvent, RemovalKind, Repo};
 use crate::store::{BlobStore, MAX_CHUNK};
 use std::collections::{HashMap, HashSet};
@@ -395,7 +396,14 @@ fn create_mirrored_project(
                 .into_iter()
                 .filter(|u| u.role == crate::repo::Role::Admin)
             {
-                if repo.access(pid, admin.id, crate::repo::Role::Admin)? == Access::None {
+                if repo.access(
+                    pid,
+                    Who {
+                        user_id: admin.id,
+                        role: crate::repo::Role::Admin,
+                    },
+                )? == Access::None
+                {
                     repo.set_member_by_id(pid, admin.id, Access::Viewer)?;
                 }
             }
@@ -993,6 +1001,7 @@ mod tests {
     use crate::model::ManifestEntry;
     use crate::repo::CommitInfo;
     use crate::repo::ProjectId;
+    use crate::repo::Who;
 
     use std::sync::atomic::AtomicBool;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1955,7 +1964,14 @@ mod tests {
     fn access_of(r: &Repo, project: &str, user: &str) -> Access {
         let pid = r.project_id(project).unwrap();
         let id = r.user_by_name(user).unwrap().unwrap().id;
-        r.access(pid, id, crate::repo::Role::Member).unwrap()
+        r.access(
+            pid,
+            Who {
+                user_id: id,
+                role: crate::repo::Role::Member,
+            },
+        )
+        .unwrap()
     }
 
     /// A is where the person (alex) and eve have access; B and C each vouch for alex.
@@ -2058,7 +2074,14 @@ mod tests {
         // Eve signs in to B through her home node later: her access is waiting for her.
         let (eve_b, _) = t.b.linked_user(&t.a_key, t.eve, "eve", "alice").unwrap();
         assert_eq!(
-            t.b.access(pid, eve_b, crate::repo::Role::Member).unwrap(),
+            t.b.access(
+                pid,
+                Who {
+                    user_id: eve_b,
+                    role: crate::repo::Role::Member
+                }
+            )
+            .unwrap(),
             Access::Editor
         );
     }
@@ -2075,7 +2098,16 @@ mod tests {
                 .unwrap();
         t.b.set_member_by_id(pid, friend, Access::Viewer).unwrap();
         let (eve_b, _) = t.b.linked_user(&t.a_key, t.eve, "eve", "alice").unwrap();
-        let level = |r: &Repo, u: i64| r.access(pid, u, crate::repo::Role::Member).unwrap();
+        let level = |r: &Repo, u: i64| {
+            r.access(
+                pid,
+                Who {
+                    user_id: u,
+                    role: crate::repo::Role::Member,
+                },
+            )
+            .unwrap()
+        };
         assert_eq!(level(&t.b, eve_b), Access::Editor);
 
         // A lowers eve to viewer: B follows. Then A removes her: she loses it on B too.

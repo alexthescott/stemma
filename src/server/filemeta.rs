@@ -32,11 +32,11 @@ pub async fn get(
 ) -> ApiResult<Json<Value>> {
     let (view, access) = state
         .with_read(move |r| {
-            let pid = r.require_incl_archived(&project, sess.user_id, sess.role, Access::Viewer)?;
+            let pid = r.require_incl_archived(&project, sess.who(), Access::Viewer)?;
             let access = if r.is_archived(pid)? {
                 Access::Viewer
             } else {
-                r.access(pid, sess.user_id, sess.role)?
+                r.access(pid, sess.who())?
             };
             Ok((r.file_meta_view(pid, sess.user_id)?, access))
         })
@@ -85,7 +85,7 @@ pub async fn set_label(
     let color = body.color.clone();
     state
         .with_repo(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Editor)?;
+            let pid = r.require(&project, sess.who(), Access::Editor)?;
             r.set_label(pid, &hash, color.as_deref(), &sess.name)
         })
         .await?;
@@ -108,7 +108,7 @@ pub async fn set_favorite(
     let on = body.on;
     state
         .with_repo(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
+            let pid = r.require(&project, sess.who(), Access::Viewer)?;
             r.set_favorite(pid, sess.user_id, &hash, on)
         })
         .await?;
@@ -130,7 +130,7 @@ pub async fn add_note(
     let hash = parse_hash(&body.hash)?;
     let note = state
         .with_repo(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
+            let pid = r.require(&project, sess.who(), Access::Viewer)?;
             r.add_note(pid, &hash, sess.user_id, &sess.name, &body.text)
         })
         .await?;
@@ -144,13 +144,11 @@ pub async fn delete_note(
 ) -> ApiResult<Json<Value>> {
     state
         .with_repo(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
+            let pid = r.require(&project, sess.who(), Access::Viewer)?;
             let author = r
                 .note_author(pid, &id)?
                 .ok_or_else(|| RepoError::NotFound("note".into()))?;
-            if author != Some(sess.user_id)
-                && r.access(pid, sess.user_id, sess.role)? < Access::Owner
-            {
+            if author != Some(sess.user_id) && r.access(pid, sess.who())? < Access::Owner {
                 return Err(RepoError::Forbidden(
                     "only its author or a project owner can delete a note".into(),
                 ));

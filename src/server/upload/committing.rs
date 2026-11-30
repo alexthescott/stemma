@@ -119,7 +119,7 @@ fn save_upload(
     sess: &Session,
 ) -> Result<Outcome, RepoError> {
     // Access may have changed since the upload began.
-    let pid = r.require(&up.project, sess.user_id, sess.role, Access::Editor)?;
+    let pid = r.require(&up.project, sess.who(), Access::Editor)?;
     let head = r.line_head(pid, &up.line)?;
     // A version the client remembers may have been rewritten by a purge since.
     let expected = match req.expected {

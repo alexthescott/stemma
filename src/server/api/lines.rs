@@ -25,7 +25,7 @@ pub async fn fork_line(
     let line = body.line.clone();
     state
         .with_repo(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Editor)?;
+            let pid = r.require(&project, sess.who(), Access::Editor)?;
             r.fork_line(pid, &body.from, &body.line)
         })
         .await?;
@@ -51,15 +51,8 @@ pub async fn delete_line(
 ) -> ApiResult<Json<Value>> {
     state
         .with_repo(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Editor)?;
-            r.require_line_removal(
-                pid,
-                sess.user_id,
-                sess.role,
-                &sess.name,
-                &body.line,
-                LineRemoval::Delete,
-            )?;
+            let pid = r.require(&project, sess.who(), Access::Editor)?;
+            r.require_line_removal(pid, sess.who(), &sess.name, &body.line, LineRemoval::Delete)?;
             let only_here = r
                 .line_standings(pid)?
                 .into_iter()
@@ -86,7 +79,7 @@ pub async fn deleted_lines(
 ) -> ApiResult<Json<Value>> {
     state
         .with_repo(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
+            let pid = r.require(&project, sess.who(), Access::Viewer)?;
             r.purge_expired_lines()?;
             let items: Vec<Value> = r
                 .deleted_lines(pid)?
@@ -114,11 +107,10 @@ pub async fn restore_line(
 ) -> ApiResult<Json<Value>> {
     state
         .with_repo(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Editor)?;
+            let pid = r.require(&project, sess.who(), Access::Editor)?;
             r.require_line_removal(
                 pid,
-                sess.user_id,
-                sess.role,
+                sess.who(),
                 &sess.name,
                 &body.line,
                 LineRemoval::RestoreOrPurge,
@@ -139,11 +131,10 @@ pub async fn purge_line(
 ) -> ApiResult<Json<Value>> {
     state
         .with_repo(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Editor)?;
+            let pid = r.require(&project, sess.who(), Access::Editor)?;
             r.require_line_removal(
                 pid,
-                sess.user_id,
-                sess.role,
+                sess.who(),
                 &sess.name,
                 &body.line,
                 LineRemoval::RestoreOrPurge,

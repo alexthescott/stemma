@@ -11,6 +11,7 @@ use super::AppState;
 use crate::ingest::{normalize_relative, windows_problem, IgnoreRules};
 use crate::locks::LockOrRecover;
 use crate::model::Hash;
+use crate::repo::Who;
 use crate::repo::{Access, RepoError};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -249,7 +250,7 @@ pub async fn create(
     let (uid, role) = (sess.user_id, sess.role);
     let (rules, head) = state
         .with_repo(move |r| {
-            let pid = r.require(&p, uid, role, Access::Editor)?;
+            let pid = r.require(&p, Who { user_id: uid, role }, Access::Editor)?;
             let exists = r.lines(pid)?.iter().any(|(n, _)| *n == l);
             if !exists {
                 match &create_from {

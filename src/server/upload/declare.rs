@@ -6,6 +6,7 @@ use super::super::AppState;
 use super::{classify, snapshot_of, with_upload, Staged, Verdict, MAX_FILES_PER_UPLOAD};
 use crate::ingest::IgnoreRules;
 use crate::model::{Hash, Manifest, ManifestEntry};
+use crate::repo::Who;
 use crate::repo::{Access, Repo, RepoError};
 use crate::server::error::blocking;
 use crate::store::BlobStore;
@@ -147,7 +148,7 @@ pub async fn declare(
     let files = body.files;
     let manifests = state
         .with_read(move |r| {
-            let pid = r.require(&project, uid, role, Access::Editor)?;
+            let pid = r.require(&project, Who { user_id: uid, role }, Access::Editor)?;
             known_manifests(r, pid, &line)
         })
         .await?;

@@ -27,7 +27,7 @@ pub async fn members(
 ) -> ApiResult<Json<Value>> {
     let list = state
         .with_read(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Owner)?;
+            let pid = r.require(&project, sess.who(), Access::Owner)?;
             r.members(pid)
         })
         .await?;
@@ -48,8 +48,8 @@ pub async fn access_summary(
 ) -> ApiResult<Json<Value>> {
     let (you, list) = state
         .with_read(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
-            Ok((r.access(pid, sess.user_id, sess.role)?, r.members(pid)?))
+            let pid = r.require(&project, sess.who(), Access::Viewer)?;
+            Ok((r.access(pid, sess.who())?, r.members(pid)?))
         })
         .await?;
     let owners: Vec<&str> = list
@@ -82,7 +82,7 @@ pub async fn set_member(
     let access = Access::parse_grantable(&body.access)?;
     state
         .with_repo(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Owner)?;
+            let pid = r.require(&project, sess.who(), Access::Owner)?;
             r.set_member(pid, &body.user, access)
         })
         .await?;
@@ -96,7 +96,7 @@ pub async fn remove_member(
 ) -> ApiResult<Json<Value>> {
     state
         .with_repo(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Owner)?;
+            let pid = r.require(&project, sess.who(), Access::Owner)?;
             r.remove_member(pid, &user)
         })
         .await?;

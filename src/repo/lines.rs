@@ -115,8 +115,7 @@ impl Repo {
     pub fn require_line_removal(
         &self,
         project: super::ProjectId,
-        user_id: i64,
-        role: super::Role,
+        who: super::Who,
         user_name: &str,
         line: &str,
         what: LineRemoval,
@@ -124,7 +123,7 @@ impl Repo {
         if line == MAIN_LINE {
             return Err(RepoError::Invalid("main cannot be deleted".into()));
         }
-        let access = self.access(project, user_id, role)?;
+        let access = self.access(project, who)?;
         if access < Access::Editor {
             return Err(RepoError::Forbidden(
                 "you cannot change this project's lines".into(),

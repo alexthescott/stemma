@@ -122,9 +122,29 @@ fn carried_access_never_touches_grants_made_here_the_creator_or_the_last_owner()
     // A grant made here wins over what a peer says.
     r.set_member_by_id(pid, other, Access::Viewer).unwrap();
     assert!(!r.set_member_via(pid, other, Access::Editor, KEY_A).unwrap());
-    assert_eq!(r.access(pid, other, Role::Member).unwrap(), Access::Viewer);
+    assert_eq!(
+        r.access(
+            pid,
+            Who {
+                user_id: other,
+                role: Role::Member
+            }
+        )
+        .unwrap(),
+        Access::Viewer
+    );
     assert!(!r.remove_member_via(pid, other, KEY_A).unwrap());
-    assert_eq!(r.access(pid, other, Role::Member).unwrap(), Access::Viewer);
+    assert_eq!(
+        r.access(
+            pid,
+            Who {
+                user_id: other,
+                role: Role::Member
+            }
+        )
+        .unwrap(),
+        Access::Viewer
+    );
 
     // Carried access is added, changed and removed.
     assert!(r.set_member_via(pid, guest, Access::Editor, KEY_A).unwrap());
@@ -133,9 +153,29 @@ fn carried_access_never_touches_grants_made_here_the_creator_or_the_last_owner()
         [(guest, Access::Editor)]
     );
     assert!(r.set_member_via(pid, guest, Access::Viewer, KEY_A).unwrap());
-    assert_eq!(r.access(pid, guest, Role::Member).unwrap(), Access::Viewer);
+    assert_eq!(
+        r.access(
+            pid,
+            Who {
+                user_id: guest,
+                role: Role::Member
+            }
+        )
+        .unwrap(),
+        Access::Viewer
+    );
     assert!(r.remove_member_via(pid, guest, KEY_A).unwrap());
-    assert_eq!(r.access(pid, guest, Role::Member).unwrap(), Access::None);
+    assert_eq!(
+        r.access(
+            pid,
+            Who {
+                user_id: guest,
+                role: Role::Member
+            }
+        )
+        .unwrap(),
+        Access::None
+    );
 
     // The creator is never lowered or removed, even if the grant is marked as carried.
     r.conn
@@ -146,14 +186,34 @@ fn carried_access_never_touches_grants_made_here_the_creator_or_the_last_owner()
         .unwrap();
     assert!(!r.set_member_via(pid, admin, Access::Viewer, KEY_A).unwrap());
     assert!(!r.remove_member_via(pid, admin, KEY_A).unwrap());
-    assert_eq!(r.access(pid, admin, Role::Admin).unwrap(), Access::Owner);
+    assert_eq!(
+        r.access(
+            pid,
+            Who {
+                user_id: admin,
+                role: Role::Admin
+            }
+        )
+        .unwrap(),
+        Access::Owner
+    );
 
     // The last owner stays too.
     r.conn
         .execute("UPDATE projects SET created_by = NULL WHERE id = ?1", [pid])
         .unwrap();
     assert!(!r.remove_member_via(pid, admin, KEY_A).unwrap());
-    assert_eq!(r.access(pid, admin, Role::Admin).unwrap(), Access::Owner);
+    assert_eq!(
+        r.access(
+            pid,
+            Who {
+                user_id: admin,
+                role: Role::Admin
+            }
+        )
+        .unwrap(),
+        Access::Owner
+    );
 }
 
 #[test]
@@ -170,7 +230,17 @@ fn access_waiting_for_a_person_arrives_the_first_time_they_sign_in() {
         .unwrap();
     assert_eq!(r.claims_via(pid, KEY_B).unwrap().len(), 2);
     let (id, _) = r.linked_user(KEY_A, 7, "guest", "macmini").unwrap();
-    assert_eq!(r.access(pid, id, Role::Member).unwrap(), Access::Viewer);
+    assert_eq!(
+        r.access(
+            pid,
+            Who {
+                user_id: id,
+                role: Role::Member
+            }
+        )
+        .unwrap(),
+        Access::Viewer
+    );
     assert_eq!(r.members_via(pid, KEY_B).unwrap(), [(id, Access::Viewer)]);
     assert_eq!(
         r.claims_via(pid, KEY_B).unwrap(),

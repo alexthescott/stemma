@@ -35,7 +35,7 @@ mod users;
 mod verify;
 mod webauthn;
 
-pub use access::Access;
+pub use access::{Access, Who};
 pub use backup::{backup, BackupOptions};
 pub use checkout::checkout;
 pub use datadir::{

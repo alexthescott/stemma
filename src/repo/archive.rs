@@ -4,7 +4,7 @@
 //! (from lists, peers, sync and uploads) and read-only until restored. Nothing is removed, so the
 //! node's history is untouched. The permanent kind of delete is in `delete.rs`.
 
-use super::{ProjectId, ProjectInfo, Repo, RepoError, Result, Role};
+use super::{ProjectId, ProjectInfo, Repo, RepoError, Result};
 use crate::db::to_sql_int;
 use crate::repo::access::Access;
 use rusqlite::{params, OptionalExtension};
@@ -60,8 +60,8 @@ impl Repo {
     }
 
     /// Archived projects this person can see, newest archive first.
-    pub fn archived_projects_for(&self, user_id: i64, role: Role) -> Result<Vec<ArchivedProject>> {
-        self.archived_projects_impl(Some((user_id, role)))
+    pub fn archived_projects_for(&self, who: super::Who) -> Result<Vec<ArchivedProject>> {
+        self.archived_projects_impl(Some(who))
     }
 
     /// Every archived project, for the local operator (the CLI), who is not a web user.
@@ -69,7 +69,7 @@ impl Repo {
         self.archived_projects_impl(None)
     }
 
-    fn archived_projects_impl(&self, who: Option<(i64, Role)>) -> Result<Vec<ArchivedProject>> {
+    fn archived_projects_impl(&self, who: Option<super::Who>) -> Result<Vec<ArchivedProject>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, name, forked_from_project, forked_from_snapshot, archived_at
                FROM projects WHERE archived_at IS NOT NULL ORDER BY archived_at DESC, name",
@@ -87,7 +87,7 @@ impl Repo {
         for row in rows {
             let (id, name, from_project, from_snapshot, archived_at) = row?;
             let access = match who {
-                Some((user_id, role)) => self.access(id, user_id, role)?,
+                Some(who) => self.access(id, who)?,
                 None => Access::Owner,
             };
             if access == Access::None {

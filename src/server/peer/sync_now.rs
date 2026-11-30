@@ -42,12 +42,7 @@ pub async fn sync_status(
     let name = project.clone();
     let n = state
         .with_read(move |r| {
-            let pid = r.require(
-                &project,
-                sess.user_id,
-                sess.role,
-                crate::repo::Access::Viewer,
-            )?;
+            let pid = r.require(&project, sess.who(), crate::repo::Access::Viewer)?;
             Ok(syncable_peers(r, pid)?.len())
         })
         .await?;
@@ -76,12 +71,7 @@ pub async fn sync_now(
     let name = project.clone();
     let peers = state
         .with_repo(move |r| {
-            let pid = r.require(
-                &project,
-                sess.user_id,
-                sess.role,
-                crate::repo::Access::Editor,
-            )?;
+            let pid = r.require(&project, sess.who(), crate::repo::Access::Editor)?;
             syncable_peers(r, pid)
         })
         .await?;

@@ -113,7 +113,7 @@ async fn base_manifest(
     let (project, line) = (up.project.clone(), up.line.clone());
     state
         .with_repo(move |r| {
-            let pid = r.require(&project, who.user_id, who.role, Access::Editor)?;
+            let pid = r.require(&project, who, Access::Editor)?;
             match r.line_head(pid, &line)? {
                 Some(head) => Ok(Some(r.manifest_of(&head)?)),
                 None => Ok(None),

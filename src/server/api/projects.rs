@@ -27,7 +27,7 @@ pub async fn list_projects(
 ) -> ApiResult<Json<Value>> {
     let out = state
         .with_read(move |r| {
-            let projects = r.projects_for(sess.user_id, sess.role)?;
+            let projects = r.projects_for(sess.who())?;
             let names = project_names(&projects);
             projects
                 .iter()
@@ -102,7 +102,7 @@ pub async fn delete_project(
     let protect = state.0.uploads.staged_chunks();
     let (plan, freed) = state
         .with_repo(move |r| {
-            let pid = r.require_incl_archived(&project, sess.user_id, sess.role, Access::Owner)?;
+            let pid = r.require_incl_archived(&project, sess.who(), Access::Owner)?;
             if q.confirm.as_deref() != Some(project.as_str()) {
                 return Err(crate::repo::RepoError::Invalid(
                     "type the project's name to confirm deleting it".into(),
@@ -157,7 +157,7 @@ pub async fn remove_paths(
     }
     let id = state
         .with_repo(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Editor)?;
+            let pid = r.require(&project, sess.who(), Access::Editor)?;
             r.remove_paths(pid, &body.line, &body.paths, &sess.name, &message)
         })
         .await?;
@@ -191,9 +191,9 @@ pub async fn purge_history(
     let previews_dir = state.0.previews_dir.clone();
     let out = state
         .with_repo(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Owner)?;
+            let pid = r.require(&project, sess.who(), Access::Owner)?;
             let visible: std::collections::HashSet<String> = r
-                .projects_for(sess.user_id, sess.role)?
+                .projects_for(sess.who())?
                 .into_iter()
                 .map(|(p, _)| p.name)
                 .collect();
@@ -255,7 +255,7 @@ pub async fn snapshot_alias(
             .map_err(|_| ApiError::bad_request("id must be a full snapshot id"))?;
     let now = state
         .with_read(move |r| {
-            r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
+            r.require(&project, sess.who(), Access::Viewer)?;
             r.resolve_alias(id)
         })
         .await?;
@@ -271,7 +271,7 @@ pub async fn archive_project(
     let name = project.clone();
     state
         .with_repo(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Owner)?;
+            let pid = r.require(&project, sess.who(), Access::Owner)?;
             r.archive_project(pid)
         })
         .await?;
@@ -287,11 +287,12 @@ pub async fn put_cover(
     body: Body,
 ) -> ApiResult<Json<Value>> {
     use crate::preview::dither;
+    let who = sess.who();
     // Check access before reading a large body.
     state
         .with_repo({
             let project = project.clone();
-            move |r| r.require(&project, sess.user_id, sess.role, Access::Editor)
+            move |r| r.require(&project, who, Access::Editor)
         })
         .await?;
     let bytes = axum::body::to_bytes(body, crate::preview::photo::MAX_BYTES)
@@ -307,7 +308,7 @@ pub async fn put_cover(
         .map_err(ApiError::bad_request)?;
     let version = state
         .with_repo(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Editor)?;
+            let pid = r.require(&project, who, Access::Editor)?;
             r.set_cover(pid, &plate)
         })
         .await?;
@@ -321,7 +322,7 @@ pub async fn delete_cover(
 ) -> ApiResult<Json<Value>> {
     state
         .with_repo(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Editor)?;
+            let pid = r.require(&project, sess.who(), Access::Editor)?;
             r.clear_cover(pid)
         })
         .await?;
@@ -336,7 +337,7 @@ pub async fn get_cover(
 ) -> ApiResult<Response> {
     let found = state
         .with_read(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
+            let pid = r.require(&project, sess.who(), Access::Viewer)?;
             r.cover(pid)
         })
         .await?;
@@ -368,7 +369,7 @@ pub async fn restore_project(
     let name = project.clone();
     state
         .with_repo(move |r| {
-            let pid = r.require_incl_archived(&project, sess.user_id, sess.role, Access::Owner)?;
+            let pid = r.require_incl_archived(&project, sess.who(), Access::Owner)?;
             r.restore_project(pid)
         })
         .await?;
@@ -381,7 +382,7 @@ pub async fn list_archived(
 ) -> ApiResult<Json<Value>> {
     let out = state
         .with_read(move |r| {
-            Ok(r.archived_projects_for(sess.user_id, sess.role)?
+            Ok(r.archived_projects_for(sess.who())?
                 .into_iter()
                 .map(|a| {
                     json!({
@@ -403,8 +404,8 @@ pub async fn project_detail(
 ) -> ApiResult<Json<Value>> {
     let detail = state
         .with_read(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
-            let names = project_names(&r.projects_for(sess.user_id, sess.role)?);
+            let pid = r.require(&project, sess.who(), Access::Viewer)?;
+            let names = project_names(&r.projects_for(sess.who())?);
             detail_json(r, &sess, pid, &project, &names)
         })
         .await?;
@@ -419,7 +420,7 @@ fn detail_json(
     name: &str,
     names: &HashMap<ProjectId, String>,
 ) -> Result<Value, RepoError> {
-    let access = r.access(pid, sess.user_id, sess.role)?;
+    let access = r.access(pid, sess.who())?;
     let forked = r
         .project_lineage(pid)?
         .map(|(p, s)| json!({"project": names.get(&p), "snapshot": hex(&s)}));
@@ -474,7 +475,7 @@ pub async fn sync_overview(
 ) -> ApiResult<Json<Value>> {
     let out = state
         .with_read(move |r| {
-            let projects = r.projects_for(sess.user_id, sess.role)?;
+            let projects = r.projects_for(sess.who())?;
             let names = project_names(&projects);
             let mut out = Vec::with_capacity(projects.len());
             for (p, access) in &projects {
@@ -539,7 +540,7 @@ pub async fn log(
     let all = q.all.is_some();
     let snapshots = state
         .with_read(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
+            let pid = r.require(&project, sess.who(), Access::Viewer)?;
             let mut log = if all {
                 r.project_log(pid)?
             } else {
@@ -579,7 +580,7 @@ pub async fn fork_project(
     state
         .with_repo(move |r| {
             // Viewing is enough to fork; the new project is yours.
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
+            let pid = r.require(&project, sess.who(), Access::Viewer)?;
             r.fork_project_owned(pid, &body.from, &body.name, sess.user_id)
                 .map(|_| ())
         })

@@ -7,6 +7,7 @@ use super::session::Session;
 use super::AppState;
 use crate::model::Hash;
 use crate::repo::CommitInfo;
+use crate::repo::Who;
 use crate::repo::{
     apply_edits, describe_edits, Access, EditOp, Repo, RepoError, Role, StoredFile, MAX_EDIT_OPS,
 };
@@ -144,7 +145,7 @@ impl Save {
             message,
             author,
         } = self;
-        let pid = r.require(&project, uid, role, Access::Editor)?;
+        let pid = r.require(&project, Who { user_id: uid, role }, Access::Editor)?;
         let exists = r.lines(pid)?.iter().any(|(n, _)| *n == line);
         // What this save is based on: the line's head, or where a new line would start.
         let head = if exists {
@@ -203,7 +204,10 @@ pub async fn edit(
     // Check access before accepting any bytes.
     let (p, uid, role) = (project.clone(), sess.user_id, sess.role);
     state
-        .with_repo(move |r| r.require(&p, uid, role, Access::Editor).map(|_| ()))
+        .with_repo(move |r| {
+            r.require(&p, Who { user_id: uid, role }, Access::Editor)
+                .map(|_| ())
+        })
         .await?;
 
     let ops = store_text(&state, body.ops).await?;

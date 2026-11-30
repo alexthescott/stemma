@@ -369,7 +369,7 @@ impl AppState {
             .with_read({
                 let inner = inner.clone();
                 move |r| {
-                    let pid = r.require(&project, who.user_id, who.role, Access::Viewer)?;
+                    let pid = r.require(&project, who, Access::Viewer)?;
                     let snap = r.resolve_in(pid, &reference)?;
                     let cached = inner.manifests.lock_or_recover().get(&snap);
                     if let Some(m) = cached {

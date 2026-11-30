@@ -22,8 +22,8 @@ fn require_merge_into(
     project: &str,
     into: &str,
 ) -> Result<crate::repo::ProjectId, crate::repo::RepoError> {
-    let pid = r.require(project, sess.user_id, sess.role, Access::Editor)?;
-    if r.access(pid, sess.user_id, sess.role)? < Access::Owner && into != sess.name {
+    let pid = r.require(project, sess.who(), Access::Editor)?;
+    if r.access(pid, sess.who())? < Access::Owner && into != sess.name {
         return Err(crate::repo::RepoError::Forbidden(format!(
             "you can merge into your own line ({:?}); ask an owner to merge into {into:?}",
             sess.name

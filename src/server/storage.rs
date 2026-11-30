@@ -150,7 +150,7 @@ pub async fn get(
         .with_repo({
             let sess = sess.clone();
             move |r| {
-                Ok(r.projects_for(sess.user_id, sess.role)?
+                Ok(r.projects_for(sess.who())?
                     .into_iter()
                     .map(|(p, _)| p.name)
                     .collect())

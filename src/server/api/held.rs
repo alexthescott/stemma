@@ -22,8 +22,8 @@ pub async fn nodes(
 ) -> ApiResult<Json<Value>> {
     let out = state
         .with_read(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Viewer)?;
-            let you = r.access(pid, sess.user_id, sess.role)?;
+            let pid = r.require(&project, sess.who(), Access::Viewer)?;
+            let you = r.access(pid, sess.who())?;
             let uid = r.project_uid(&project)?;
             let mirrors = r.mirror_status(pid)?;
             let removals = r.removals(pid, false)?;
@@ -100,7 +100,7 @@ pub async fn set_node(
     }
     state
         .with_repo(move |r| {
-            r.require(&project, sess.user_id, sess.role, Access::Owner)?;
+            r.require(&project, sess.who(), Access::Owner)?;
             if body.read == Some(true) && !r.cloning_allowed(&peer)? {
                 return Err(crate::repo::RepoError::Invalid(format!(
                     "cloning is off for {peer}: this node's admin has to turn it on first"
@@ -138,7 +138,7 @@ pub async fn dismiss_removal(
 ) -> ApiResult<Json<Value>> {
     state
         .with_repo(move |r| {
-            let pid = r.require(&project, sess.user_id, sess.role, Access::Owner)?;
+            let pid = r.require(&project, sess.who(), Access::Owner)?;
             // A removal of another project is not this project's to hide.
             if r.removal_project(id)? != Some(pid) {
                 return Err(crate::repo::RepoError::NotFound(format!("removal {id}")));

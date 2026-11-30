@@ -61,12 +61,7 @@ pub struct Session {
     pub token_id: Option<i64>,
 }
 
-/// The caller, as far as access checks are concerned.
-#[derive(Clone, Copy, Debug)]
-pub struct Who {
-    pub user_id: i64,
-    pub role: Role,
-}
+pub use crate::repo::Who;
 
 impl Session {
     pub fn who(&self) -> Who {
