@@ -448,7 +448,7 @@ mod tests {
             .insert("https://a.example.com".into(), signed(None));
         c.servers
             .insert("https://b.example.com".into(), signed(None));
-        assert!(fold_duplicates(&mut c, "https://a.example.com").is_empty());
+        assert_empty!(fold_duplicates(&mut c, "https://a.example.com"));
         assert_eq!(c.servers.len(), 2);
     }
 

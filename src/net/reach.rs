@@ -223,7 +223,7 @@ mod tests {
 
     #[test]
     fn nothing_running_and_nothing_configured_offers_nothing() {
-        assert!(addresses(&[], None, None).is_empty());
+        assert_empty!(addresses(&[], None, None));
         let a = addresses(&["https://node.example.com".to_owned()], None, None);
         assert_eq!(
             urls(&a),

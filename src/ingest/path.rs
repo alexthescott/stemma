@@ -242,7 +242,7 @@ mod tests {
 
     #[test]
     fn clean_paths_pass() {
-        assert!(v(&["a/b.wav", "a/c.wav", "d.txt"]).is_empty());
+        assert_empty!(v(&["a/b.wav", "a/c.wav", "d.txt"]));
     }
 
     #[test]
@@ -262,7 +262,7 @@ mod tests {
 
     #[test]
     fn same_name_in_different_dirs_is_fine() {
-        assert!(v(&["a/kick.wav", "b/Kick.wav"]).is_empty());
+        assert_empty!(v(&["a/kick.wav", "b/Kick.wav"]));
     }
 
     #[test]

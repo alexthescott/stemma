@@ -743,7 +743,7 @@ mod tests {
     #[test]
     fn the_preferred_order_is_kept_across_restarts() {
         let d = tempfile::tempdir().unwrap();
-        assert!(load_order(d.path()).is_empty());
+        assert_empty!(load_order(d.path()));
         let order = vec![
             "https://b.example".to_owned(),
             "https://a.example".to_owned(),

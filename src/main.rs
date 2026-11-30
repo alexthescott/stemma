@@ -1,5 +1,24 @@
 //! Stemma CLI entry point.
 
+/// `assert!(x.is_empty())` that shows what was there when it was not.
+#[cfg(test)]
+macro_rules! assert_empty {
+    ($e:expr $(,)?) => {
+        // A match, as `assert_eq!` does, so temporaries in `$e` live through the check.
+        match &$e {
+            found => assert!(found.is_empty(), "expected nothing, found {found:?}"),
+        }
+    };
+}
+
+/// `assert!(!x.is_empty())` that names what came up empty.
+#[cfg(test)]
+macro_rules! assert_not_empty {
+    ($e:expr $(,)?) => {{
+        assert!(!$e.is_empty(), "{} is empty", stringify!($e));
+    }};
+}
+
 // First, so its macros (`log_info!` and friends) are in scope in every module below.
 #[macro_use]
 mod logging;

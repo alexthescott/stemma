@@ -768,20 +768,23 @@ mod tests {
         let n = |p: Option<&Status>, s: &Status| notifications(p, s);
         let ok = st(HostState::Stopped, &[Synced]);
         // Ordinary states are quiet.
-        assert!(n(None, &st(HostState::Stopped, &[Pending, Behind, Offline])).is_empty());
+        assert_empty!(n(
+            None,
+            &st(HostState::Stopped, &[Pending, Behind, Offline])
+        ));
         // A new conflict is announced once, not on every poll.
         let bad = st(HostState::Stopped, &[Diverged]);
         assert_eq!(n(Some(&ok), &bad).len(), 1);
-        assert!(n(Some(&bad), &bad).is_empty());
+        assert_empty!(n(Some(&bad), &bad));
         // Changing from one loud state to another is news; recovering is not.
         assert_eq!(n(Some(&bad), &st(HostState::Stopped, &[Error])).len(), 1);
-        assert!(n(Some(&bad), &ok).is_empty());
+        assert_empty!(n(Some(&bad), &ok));
         // A problem already there at startup is mentioned once.
         assert_eq!(n(None, &bad).len(), 1);
         // The drive.
         let gone = st(HostState::DriveMissing, &[Synced]);
         assert_eq!(n(Some(&ok), &gone).len(), 1);
-        assert!(n(Some(&gone), &gone).is_empty());
+        assert_empty!(n(Some(&gone), &gone));
         // Storage: announced when it first reaches 90% of the limit, not on every poll.
         let usage = |used| crate::client::status::StoreUsage {
             used_bytes: used,
@@ -793,9 +796,9 @@ mod tests {
             s.host.storage = Some(usage(used));
             s
         };
-        assert!(n(None, &with(89)).is_empty());
+        assert_empty!(n(None, &with(89)));
         assert_eq!(n(Some(&with(89)), &with(90)).len(), 1);
-        assert!(n(Some(&with(90)), &with(95)).is_empty());
+        assert_empty!(n(Some(&with(90)), &with(95)));
         assert_eq!(
             host_line(&with(95)).unwrap(),
             "Server: running (store 95% full)"

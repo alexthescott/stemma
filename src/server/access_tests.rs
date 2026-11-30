@@ -243,7 +243,7 @@ async fn project_list_only_shows_what_you_can_see() {
     assert_eq!(list("olga").await, [("shared".into(), "owner".into())]);
     assert_eq!(list("eddie").await, [("shared".into(), "editor".into())]);
     assert_eq!(list("vera").await, [("shared".into(), "viewer".into())]);
-    assert!(list("sam").await.is_empty());
+    assert_empty!(list("sam").await);
 }
 
 #[tokio::test]
@@ -1394,7 +1394,7 @@ async fn archiving_hides_a_project_keeps_it_and_can_be_undone_or_made_permanent(
     );
     assert_eq!(post("olga", "/api/projects/shared/restore").await, NO);
     let archived = status_json(&w, "olga", "/api/archived-projects").await;
-    assert!(archived["projects"].as_array().unwrap().is_empty());
+    assert_empty!(archived["projects"].as_array().unwrap());
 }
 
 #[tokio::test]

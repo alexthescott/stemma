@@ -291,7 +291,7 @@ mod tests {
         l.add(link("/b/two", "p2")).unwrap();
         assert_eq!(l.select("p2"), vec![1]);
         assert_eq!(l.select("/a/one"), vec![0]);
-        assert!(l.select("nothing").is_empty());
+        assert_empty!(l.select("nothing"));
     }
 
     #[test]

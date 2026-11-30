@@ -333,11 +333,11 @@ fn unchanged_files_keep_their_executable_bit_where_the_os_has_none() {
 #[test]
 fn empty_files_and_empty_folder() {
     let f = fixture();
-    assert!(paths(&ingest(&f).unwrap()).is_empty());
+    assert_empty!(paths(&ingest(&f).unwrap()));
     write(&f.root, "empty.txt", b"");
     let out = ingest(&f).unwrap();
     assert_eq!(out.manifest.entries()[0].size, 0);
-    assert!(out.manifest.entries()[0].chunks.is_empty());
+    assert_empty!(out.manifest.entries()[0].chunks);
 }
 
 #[test]

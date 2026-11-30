@@ -868,11 +868,10 @@ async fn from_another_device_an_admin_may_turn_things_off_but_never_on() {
     )
     .await;
     assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
-    assert!(crate::repo::Repo::open(&e.dd)
+    assert_empty!(crate::repo::Repo::open(&e.dd)
         .unwrap()
         .list_peers()
-        .unwrap()
-        .is_empty());
+        .unwrap());
 }
 
 #[tokio::test]

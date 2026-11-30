@@ -1021,7 +1021,7 @@ mod tests {
                 },
             )
             .unwrap();
-        assert!(reply.chunks.is_empty());
+        assert_empty!(reply.chunks);
     }
 
     #[test]

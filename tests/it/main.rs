@@ -1,5 +1,22 @@
 //! The end-to-end tests, built as one target so they share a single link step.
 
+/// `assert!(x.is_empty())` that shows what was there when it was not.
+macro_rules! assert_empty {
+    ($e:expr $(,)?) => {
+        // A match, as `assert_eq!` does, so temporaries in `$e` live through the check.
+        match &$e {
+            found => assert!(found.is_empty(), "expected nothing, found {found:?}"),
+        }
+    };
+}
+
+/// `assert!(!x.is_empty())` that names what came up empty.
+macro_rules! assert_not_empty {
+    ($e:expr $(,)?) => {{
+        assert!(!$e.is_empty(), "{} is empty", stringify!($e));
+    }};
+}
+
 mod cli;
 mod client_login;
 mod client_sync;

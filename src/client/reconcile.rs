@@ -529,7 +529,7 @@ mod tests {
                 ("their-del", ConflictKind::TheirsDeleted),
             ]
         );
-        assert!(p.apply.is_empty());
+        assert_empty!(p.apply);
     }
 
     #[test]

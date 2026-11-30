@@ -176,7 +176,7 @@ async fn session_tokens_are_stored_hashed_and_expire() {
         .unwrap()
         .map(Result::unwrap)
         .collect();
-    assert!(!stored.is_empty());
+    assert_not_empty!(stored);
     assert!(!stored.contains(&tok), "raw token must not be stored");
     assert!(stored.contains(&session::token_hash(&tok)));
 

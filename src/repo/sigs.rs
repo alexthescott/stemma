@@ -160,7 +160,7 @@ mod tests {
         let sigs = r.signatures_of(&a).unwrap();
         assert_eq!(sigs.len(), 1);
         assert_eq!(sigs[0].0, r.node_pubkey());
-        assert!(r.bad_signatures(&[a, b]).unwrap().is_empty());
+        assert_empty!(r.bad_signatures(&[a, b]).unwrap());
     }
 
     #[test]

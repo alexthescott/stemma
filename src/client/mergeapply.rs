@@ -641,7 +641,7 @@ mod tests {
         // Folder now has theirs' changes; planning again finds nothing left except my own edits.
         let local = local_of(c.dir.path());
         let p = plan(&c.base, &c.theirs, &local);
-        assert!(p.apply.is_empty());
+        assert_empty!(p.apply);
         assert_eq!(tree(c.dir.path()), after);
     }
 

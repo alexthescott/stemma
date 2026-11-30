@@ -76,7 +76,7 @@ mod tests {
 
     #[test]
     fn no_items_and_one_thread_are_fine() {
-        assert!(map(&Vec::<u8>::new(), 4, |n| *n).is_empty());
+        assert_empty!(map(&Vec::<u8>::new(), 4, |n| *n));
         assert_eq!(map(&[1, 2, 3], 0, |n| n + 1), vec![2, 3, 4]);
     }
 

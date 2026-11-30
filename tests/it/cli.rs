@@ -246,7 +246,7 @@ fn rejects_unusable_folder_with_clear_message_and_stores_nothing() {
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("CON.txt") && err.contains("reserved"), "{err}");
-    assert!(walk(&data.join("objects")).is_empty());
+    assert_empty!(walk(&data.join("objects")));
 }
 
 #[test]

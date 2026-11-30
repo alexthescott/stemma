@@ -65,7 +65,7 @@ fn round_trips_at_size_boundaries() {
 fn empty_file_has_no_chunks() {
     let (_d, s) = store();
     let rec = round_trip(&s, b"");
-    assert!(rec.chunks.is_empty());
+    assert_empty!(rec.chunks);
     assert_eq!(rec.file_hash, Hash::of(b""));
 }
 
@@ -143,7 +143,7 @@ fn torn_write_never_appears_at_final_path() {
     let (d, s) = store();
     // A crash mid-write leaves only a partial file in tmp/.
     std::fs::write(d.path().join("tmp").join("999-0.tmp"), b"half a chu").unwrap();
-    assert!(s.list().unwrap().is_empty());
+    assert_empty!(s.list().unwrap());
     assert!(!s.has(&Hash::of(b"half a chu")).unwrap());
 
     // Successful puts leave tmp/ clean.
@@ -197,8 +197,8 @@ fn get_range_reads_only_the_slice_and_clamps() {
     assert_eq!(s.get_range(&id, 100, 200).unwrap(), &data[100..200]);
     assert_eq!(s.get_range(&id, 0, 10_000).unwrap(), data);
     assert_eq!(s.get_range(&id, 9_990, 50_000).unwrap(), &data[9_990..]);
-    assert!(s.get_range(&id, 20_000, 30_000).unwrap().is_empty());
-    assert!(s.get_range(&id, 5, 5).unwrap().is_empty());
+    assert_empty!(s.get_range(&id, 20_000, 30_000).unwrap());
+    assert_empty!(s.get_range(&id, 5, 5).unwrap());
     let missing = Hash::of(b"absent");
     assert!(matches!(
         s.get_range(&missing, 0, 1),

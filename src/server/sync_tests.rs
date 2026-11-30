@@ -216,7 +216,7 @@ async fn first_sync_needs_everything_and_a_resync_needs_nothing() {
     let r = a.declare(&e.app, &id, decl(&files)).await;
     assert_eq!(r.json()["have"], 2);
     assert_eq!(r.json()["have_bytes"], (notes.len() + big.len()) as u64);
-    assert!(need(&r).is_empty());
+    assert_empty!(need(&r));
     let r = a
         .commit(&e.app, &id, json!({"mode": "replace", "base": v1}))
         .await;
@@ -395,7 +395,7 @@ async fn declared_names_are_checked_like_uploaded_ones() {
     a.put(&e.app, &id, "good.txt", &ok).await;
     let r = a.commit(&e.app, &id, json!({"mode": "replace"})).await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(!r.json()["problems"].as_array().unwrap().is_empty());
+    assert_not_empty!(r.json()["problems"].as_array().unwrap());
 }
 
 #[tokio::test]
@@ -492,7 +492,7 @@ async fn declaring_twice_does_not_double_count_and_changes_win() {
 
     // Declare a.txt unchanged (adopted), then declare it again as changed in the same session.
     let (id, _) = a.session(&e.app, "music", json!({})).await;
-    assert!(need(&a.declare(&e.app, &id, decl(&[("a.txt", &v1)])).await).is_empty());
+    assert_empty!(need(&a.declare(&e.app, &id, decl(&[("a.txt", &v1)])).await));
     assert_eq!(
         need(&a.declare(&e.app, &id, decl(&[("a.txt", &v2)])).await),
         vec!["a.txt"]
@@ -506,7 +506,7 @@ async fn declaring_twice_does_not_double_count_and_changes_win() {
         "a.txt is not in the upload any more"
     );
     // (The client always uploads what it was told it needs; this checks the server never keeps old content.)
-    assert!(a.paths(&e.app, "music", "main").await.is_empty());
+    assert_empty!(a.paths(&e.app, "music", "main").await);
 }
 
 #[tokio::test]

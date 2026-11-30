@@ -608,7 +608,7 @@ async fn deleting_lines_follows_the_merge_rules_and_is_restorable() {
     let l = get(&w.e.app, "/api/projects/shared/deleted-lines", &w.admin.0)
         .await
         .json();
-    assert!(l["lines"].as_array().unwrap().is_empty());
+    assert_empty!(l["lines"].as_array().unwrap());
 }
 
 #[tokio::test]

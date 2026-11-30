@@ -425,7 +425,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(paths(&m), ["new/a.txt"]);
-        assert!(m.dirs().is_empty());
+        assert_empty!(m.dirs());
     }
 
     #[test]

@@ -619,12 +619,12 @@ mod tests {
         assert_eq!(g.len(), 1);
         assert_eq!(g[0].1, r.project_uid("album").unwrap());
         r.deny_peer("bob", "album").unwrap();
-        assert!(r.peer_projects(p.id).unwrap().is_empty());
+        assert_empty!(r.peer_projects(p.id).unwrap());
         assert!(r.allow_peer("nobody", "album").is_err());
         assert!(r.allow_peer("bob", "missing").is_err());
         r.allow_peer("bob", "demos").unwrap();
         r.remove_peer("bob").unwrap();
-        assert!(r.list_peers().unwrap().is_empty());
+        assert_empty!(r.list_peers().unwrap());
         assert!(r.remove_peer("bob").is_err());
         // The project is untouched.
         assert!(r.project_uid("demos").is_ok());

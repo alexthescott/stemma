@@ -258,12 +258,9 @@ async fn first_upload_into_an_empty_project() {
         .await
         .json();
     assert_eq!(log["snapshots"].as_array().unwrap().len(), 1);
-    assert!(log["snapshots"][0]["parents"]
-        .as_array()
-        .unwrap()
-        .is_empty());
+    assert_empty!(log["snapshots"][0]["parents"].as_array().unwrap());
     assert_eq!(c.tree_paths("fresh").await, ["a.txt", "empty.bin"]);
-    assert!(c.download("fresh", "empty.bin").await.is_empty());
+    assert_empty!(c.download("fresh", "empty.bin").await);
 }
 
 #[tokio::test]

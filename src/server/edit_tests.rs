@@ -205,10 +205,7 @@ async fn bad_changes_save_nothing() {
         base,
         "nothing was saved"
     );
-    assert!(tree(app, &w.olga, "main").await["dirs"]
-        .as_array()
-        .unwrap()
-        .is_empty());
+    assert_empty!(tree(app, &w.olga, "main").await["dirs"].as_array().unwrap());
 }
 
 #[tokio::test]

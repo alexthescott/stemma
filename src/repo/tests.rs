@@ -44,7 +44,7 @@ fn project_starts_with_empty_main_line() {
     let (_d, mut r) = repo();
     let p = r.create_project("album").unwrap();
     assert_eq!(r.line_head(p, MAIN_LINE).unwrap(), None);
-    assert!(r.log(p, MAIN_LINE).unwrap().is_empty());
+    assert_empty!(r.log(p, MAIN_LINE).unwrap());
     assert!(matches!(
         r.create_project("album"),
         Err(RepoError::AlreadyExists(_))
@@ -64,7 +64,7 @@ fn commit_advances_head_and_links_parent() {
     assert_eq!(r.line_head(p, MAIN_LINE).unwrap(), Some(s2));
     let info = r.snapshot(&s2).unwrap();
     assert_eq!(info.snapshot.parents, vec![s1]);
-    assert!(r.snapshot(&s1).unwrap().snapshot.parents.is_empty());
+    assert_empty!(r.snapshot(&s1).unwrap().snapshot.parents);
 
     let log = r.log(p, MAIN_LINE).unwrap();
     assert_eq!(log.len(), 2);
@@ -486,7 +486,7 @@ fn gc_grace_period_protects_young_objects() {
         .put(b"just written, snapshot not committed yet")
         .unwrap();
     let plan = gc_plan(&r, Duration::from_secs(3600)).unwrap();
-    assert!(plan.garbage.is_empty());
+    assert_empty!(plan.garbage);
     assert_eq!(plan.too_young, 1);
 }
 
@@ -1003,7 +1003,7 @@ fn a_reader_sees_commits_and_cannot_write() {
     let dd = DataDir::init(&dir.path().join("store")).unwrap();
     let mut writer = Repo::open(&dd).unwrap();
     let mut reader = Repo::open_reader(&dd).unwrap();
-    assert!(reader.projects().unwrap().is_empty());
+    assert_empty!(reader.projects().unwrap());
     writer.create_project("album").unwrap();
     assert_eq!(reader.projects().unwrap().len(), 1);
     assert!(reader.create_project("sneaky").is_err());
@@ -1022,12 +1022,12 @@ fn projects_for_filters_by_access() {
         names(r.projects_for(olga, Role::Member).unwrap()),
         ["olgas"]
     );
-    assert!(r.projects_for(sam, Role::Member).unwrap().is_empty());
+    assert_empty!(r.projects_for(sam, Role::Member).unwrap());
     // An admin is just another person here: nothing is theirs until it is shared with them.
     let boss = r
         .create_user_with_role("boss", "$argon2id$x", Role::Admin)
         .unwrap();
-    assert!(r.projects_for(boss, Role::Admin).unwrap().is_empty());
+    assert_empty!(r.projects_for(boss, Role::Admin).unwrap());
     r.set_member(r.project_id("olgas").unwrap(), "boss", Access::Viewer)
         .unwrap();
     assert_eq!(names(r.projects_for(boss, Role::Admin).unwrap()), ["olgas"]);
@@ -1092,7 +1092,7 @@ fn removing_a_user_drops_their_memberships() {
     let p = r.create_project("album").unwrap();
     r.set_member(p, "vera", Access::Viewer).unwrap();
     r.remove_user("vera").unwrap();
-    assert!(r.members(p).unwrap().is_empty());
+    assert_empty!(r.members(p).unwrap());
     assert_eq!(r.access(p, vera, Role::Member).unwrap(), Access::None);
 }
 
@@ -1230,7 +1230,7 @@ fn clean_diverged_merge_takes_each_sides_changes() {
     let pv = r.merge_preview(p, MAIN_LINE, "alt").unwrap();
     assert_eq!(pv.state, MergeState::Diverged);
     assert_eq!(pv.base, Some(base));
-    assert!(pv.conflicts.is_empty());
+    assert_empty!(pv.conflicts);
     let auto: Vec<_> = pv.auto.iter().map(|c| (c.path.as_str(), &c.kind)).collect();
     assert_eq!(auto, [("b", &AutoKind::Modified), ("x", &AutoKind::Added)]);
 
@@ -1289,7 +1289,7 @@ fn already_merged_changes_do_not_conflict_again() {
     let pv = r.merge_preview(p, MAIN_LINE, "alt").unwrap();
     assert_eq!(pv.state, MergeState::Diverged);
     assert_eq!(pv.base, Some(alt2));
-    assert!(pv.conflicts.is_empty());
+    assert_empty!(pv.conflicts);
     assert_eq!(
         pv.auto.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(),
         ["n"]
@@ -1626,7 +1626,7 @@ fn deleting_a_project_removes_its_history_but_never_touches_objects() {
         .into_iter()
         .filter(|c| !chunk_ids(&r, &m2).contains(c))
         .collect::<Vec<_>>();
-    assert!(!unique.is_empty());
+    assert_not_empty!(unique);
     assert!(unique.iter().all(|c| garbage.contains(c)));
     assert!(chunk_ids(&r, &m2).iter().all(|c| !garbage.contains(c)));
     assert!(verify(&r, None).unwrap().is_ok());
@@ -1676,7 +1676,7 @@ fn deleting_the_origin_keeps_every_fork_whole() {
     r.delete_project(b).unwrap();
     assert_eq!(r.log(c, MAIN_LINE).unwrap().len(), 3);
     r.delete_project(c).unwrap();
-    assert!(r.projects().unwrap().is_empty());
+    assert_empty!(r.projects().unwrap());
     r.create_project("origin").unwrap();
 }
 
@@ -1820,7 +1820,7 @@ fn archiving_hides_a_project_but_keeps_everything() {
     assert!(r.archive_project(p).is_err());
     // Nothing was removed, and gc still sees its history as reachable.
     assert_eq!(object_count(&r), before);
-    assert!(gc_plan(&r, Duration::ZERO).unwrap().garbage.is_empty());
+    assert_empty!(gc_plan(&r, Duration::ZERO).unwrap().garbage);
 
     r.restore_project(p).unwrap();
     assert_eq!(r.projects().unwrap().len(), 1);
@@ -1857,7 +1857,7 @@ fn permanent_delete_frees_only_what_nothing_else_reaches() {
     assert!(r
         .manifest_of(&r.line_head(live, MAIN_LINE).unwrap().unwrap())
         .is_ok());
-    assert!(gc_plan(&r, Duration::ZERO).unwrap().garbage.is_empty());
+    assert_empty!(gc_plan(&r, Duration::ZERO).unwrap().garbage);
 }
 
 #[test]
@@ -2171,7 +2171,7 @@ fn purge_rewrites_every_line_and_merge_parents() {
     for s in [&head, &side_head] {
         assert!(!paths_of(&r, s).iter().any(|x| x.starts_with("dir/")));
     }
-    assert!(gc_plan(&r, Duration::ZERO).unwrap().garbage.is_empty());
+    assert_empty!(gc_plan(&r, Duration::ZERO).unwrap().garbage);
 }
 
 #[test]
@@ -2280,7 +2280,7 @@ fn credential_crud_and_uniqueness() {
     r.create_user("alex", "$argon2id$fake").unwrap();
     let uid = r.user_for_login("alex").unwrap().unwrap().0;
 
-    assert!(r.credentials_for_user(uid).unwrap().is_empty());
+    assert_empty!(r.credentials_for_user(uid).unwrap());
     let id = r
         .add_credential(uid, "aabb", "{\"k\":1}", "iPhone")
         .unwrap();
@@ -2314,7 +2314,7 @@ fn credential_crud_and_uniqueness() {
         "not sam's credential"
     );
     assert!(r.delete_credential(uid, id).unwrap());
-    assert!(r.credentials_for_user(uid).unwrap().is_empty());
+    assert_empty!(r.credentials_for_user(uid).unwrap());
 }
 
 #[test]
@@ -2328,7 +2328,7 @@ fn removing_a_user_removes_their_passkeys() {
     r.add_credential(uid, "cc", "{}", "key").unwrap();
     r.remove_user("alex").unwrap();
     // The id is freed; a fresh user with the same row id must not inherit old passkeys.
-    assert!(r.stored_passkeys_for_user(uid).unwrap().is_empty());
+    assert_empty!(r.stored_passkeys_for_user(uid).unwrap());
 }
 
 #[test]
@@ -2363,7 +2363,7 @@ fn project_log_is_the_whole_graph_children_before_parents() {
     assert_eq!(*ids.last().unwrap(), base, "the shared ancestor comes last");
     // An empty project has an empty graph.
     let q = r.create_project("empty").unwrap();
-    assert!(r.project_log(q).unwrap().is_empty());
+    assert_empty!(r.project_log(q).unwrap());
 }
 
 // ---- empty folders (manifest `dirs`) ----
@@ -2515,7 +2515,7 @@ fn delete_line_keeps_every_snapshot_and_object_and_restores() {
 
     assert_eq!(r.restore_line(p, "idea", None).unwrap(), "idea");
     assert_eq!(r.line_head(p, "idea").unwrap(), Some(head));
-    assert!(r.deleted_lines(p).unwrap().is_empty());
+    assert_empty!(r.deleted_lines(p).unwrap());
 }
 
 #[test]
@@ -2627,7 +2627,7 @@ fn a_files_history_holds_only_the_versions_that_changed_it() {
         "newest first, nothing else"
     );
     assert_eq!(ids("notes.txt").len(), 3, "added, then changed twice");
-    assert!(ids("never-there.wav").is_empty());
+    assert_empty!(ids("never-there.wav"));
 }
 
 #[test]

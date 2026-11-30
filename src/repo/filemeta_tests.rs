@@ -179,9 +179,9 @@ fn favorites_are_per_user() {
     r.set_favorite(p, alex, &f, true).unwrap();
     r.set_favorite(p, alex, &f, true).unwrap();
     assert_eq!(r.file_meta_view(p, alex).unwrap().favorites, [f]);
-    assert!(r.file_meta_view(p, sam).unwrap().favorites.is_empty());
+    assert_empty!(r.file_meta_view(p, sam).unwrap().favorites);
     r.set_favorite(p, alex, &f, false).unwrap();
-    assert!(r.file_meta_view(p, alex).unwrap().favorites.is_empty());
+    assert_empty!(r.file_meta_view(p, alex).unwrap().favorites);
     // Never sent to peers.
     r.set_favorite(p, alex, &f, true).unwrap();
     assert_eq!(r.file_meta_export(p).unwrap(), MetaSet::default());

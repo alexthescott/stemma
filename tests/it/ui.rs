@@ -29,7 +29,7 @@ fn frontend_logic_tests_pass() {
         .filter(|p| p.extension().is_some_and(|e| e == "mjs"))
         .collect();
     tests.sort();
-    assert!(!tests.is_empty());
+    assert_not_empty!(tests);
     let res = Command::new("node")
         .arg("--test")
         .args(&tests)

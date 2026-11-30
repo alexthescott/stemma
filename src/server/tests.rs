@@ -551,7 +551,7 @@ async fn project_endpoints_list_detail_log_tree() {
     )
     .await;
     assert_eq!(again.status, StatusCode::NOT_MODIFIED);
-    assert!(again.body.is_empty());
+    assert_empty!(again.body);
     let entries = tree["entries"].as_array().unwrap();
     assert_eq!(entries.len(), sample_files().len());
     let wav = entries.iter().find(|e| e["path"] == "song.wav").unwrap();
@@ -720,7 +720,7 @@ async fn etag_gives_304() {
     let (tok, _) = login(&e.app).await;
     let first = get(&e.app, &file_url("notes.txt"), &tok).await;
     let etag = first.header("etag").to_owned();
-    assert!(!etag.is_empty());
+    assert_not_empty!(etag);
     let again = send(
         &e.app,
         Method::GET,
@@ -733,7 +733,7 @@ async fn etag_gives_304() {
     )
     .await;
     assert_eq!(again.status, StatusCode::NOT_MODIFIED);
-    assert!(again.body.is_empty());
+    assert_empty!(again.body);
 }
 
 #[tokio::test]
@@ -1218,7 +1218,7 @@ async fn audio_waveform_and_proxy_end_to_end() {
     assert_eq!(wave.header("content-type"), "application/json");
     let v = wave.json();
     assert!((v["duration"].as_f64().unwrap() - 3.0).abs() < 0.1);
-    assert!(!v["peaks"].as_array().unwrap().is_empty());
+    assert_not_empty!(v["peaks"].as_array().unwrap());
 
     let proxy = settled(&e.app, &preview_url("stems%2Ftone.wav", "audio"), &tok).await;
     assert_eq!(proxy.status, StatusCode::OK);
@@ -1332,7 +1332,7 @@ async fn static_assets_revalidate_with_etag_and_compress_text() {
     )
     .await;
     assert_eq!(again.status, StatusCode::NOT_MODIFIED);
-    assert!(again.body.is_empty());
+    assert_empty!(again.body);
 
     let gz = send(
         &e.app,

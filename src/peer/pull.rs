@@ -1426,7 +1426,7 @@ mod tests {
             bob_has_nothing_of(&bob, &src.uid),
             "no project, no lines, no snapshots"
         );
-        assert!(bob.all_snapshot_ids().unwrap().is_empty());
+        assert_empty!(bob.all_snapshot_ids().unwrap());
         // None of the damaged chunks were stored under any name.
         let stored = bob.blobs().list().unwrap();
         for id in stored {
@@ -1666,7 +1666,7 @@ mod tests {
         let err = pull(&mut bob, &src).unwrap_err();
         assert!(err.contains("does not verify"), "{err}");
         assert!(bob_has_nothing_of(&bob, &src.uid));
-        assert!(bob.all_snapshot_ids().unwrap().is_empty());
+        assert_empty!(bob.all_snapshot_ids().unwrap());
     }
 
     #[test]
@@ -1722,7 +1722,7 @@ mod tests {
     fn a_line_deleted_there_keeps_its_mirror_and_is_reported_once() {
         let (_a, src, head) = alice();
         let (_b, mut bob) = node("bob");
-        assert!(pull(&mut bob, &src).unwrap().removals.is_empty());
+        assert_empty!(pull(&mut bob, &src).unwrap().removals);
         let (pid, _) = bob.project_by_uid(&src.uid).unwrap().unwrap();
         let alt = bob.line_head(pid, "alt@alice").unwrap();
         {
@@ -1740,7 +1740,7 @@ mod tests {
         assert_eq!(bob.line_head(pid, "alt@alice").unwrap(), alt);
         assert_eq!(bob.line_head(pid, "main@alice").unwrap(), Some(head));
         // A second pull says nothing new, but the record stays for the project page.
-        assert!(pull(&mut bob, &src).unwrap().removals.is_empty());
+        assert_empty!(pull(&mut bob, &src).unwrap().removals);
         let kept = bob.removals(pid, false).unwrap();
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].kind, RemovalKind::LineDeleted);
@@ -1785,7 +1785,7 @@ mod tests {
         let plan = crate::repo::gc_plan(&bob, std::time::Duration::from_secs(0)).unwrap();
         assert!(plan.garbage.is_empty(), "{} objects", plan.garbage.len());
         // Reported once.
-        assert!(pull(&mut bob, &src).unwrap().removals.is_empty());
+        assert_empty!(pull(&mut bob, &src).unwrap().removals);
     }
 
     #[test]
@@ -1795,9 +1795,9 @@ mod tests {
         pull(&mut bob, &src).unwrap();
         let (pid, _) = bob.project_by_uid(&src.uid).unwrap().unwrap();
         let listed = src.projects().unwrap();
-        assert!(note_unshared(&mut bob, ALICE, &listed).unwrap().is_empty());
+        assert_empty!(note_unshared(&mut bob, ALICE, &listed).unwrap());
         assert_eq!(note_unshared(&mut bob, ALICE, &[]).unwrap(), ["album"]);
-        assert!(note_unshared(&mut bob, ALICE, &[]).unwrap().is_empty());
+        assert_empty!(note_unshared(&mut bob, ALICE, &[]).unwrap());
         assert_eq!(bob.line_head(pid, "main@alice").unwrap(), Some(head));
         assert!(bob.manifest_of(&head).is_ok());
         let kept = bob.removals(pid, false).unwrap();
@@ -1904,7 +1904,7 @@ mod tests {
         assert_eq!(access_of(&t.c, "album", &t.alex_on[1]), Access::Owner);
         assert_eq!(access_of(&t.c, "album", "cee-admin"), Access::Viewer);
         let pid_c = t.c.project_id("album").unwrap();
-        assert!(t.c.claims_via(pid_c, KEY).unwrap().is_empty());
+        assert_empty!(t.c.claims_via(pid_c, KEY).unwrap());
 
         // The same person is the same account on both copies, by identity.
         let id = |r: &Repo, n: &str| {
@@ -1971,7 +1971,7 @@ mod tests {
         }
         let r = pull_as(&mut t.c, &t.src, PeerKind::Other);
         assert_eq!(r.access, AccessChange::default());
-        assert!(t.c.claims_via(pid_c, KEY).unwrap().is_empty());
+        assert_empty!(t.c.claims_via(pid_c, KEY).unwrap());
         assert_eq!(t.c.owners(pid_c).unwrap().len(), 1);
     }
 

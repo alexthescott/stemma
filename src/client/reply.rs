@@ -30,6 +30,6 @@ mod tests {
         assert_eq!(field_u64(&v, "bad"), 0);
         assert_eq!(field_u64(&v, "absent"), 0);
         assert_eq!(field_strings(&v, "s"), ["a", "b"]);
-        assert!(field_strings(&v, "n").is_empty());
+        assert_empty!(field_strings(&v, "n"));
     }
 }

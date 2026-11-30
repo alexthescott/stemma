@@ -287,7 +287,7 @@ async fn malformed_and_unknown_tokens_are_unauthorized() {
     ] {
         assert_unauthorized(&e.app, &t).await;
     }
-    assert!(!cookie2.is_empty());
+    assert_not_empty!(cookie2);
     // The real one still works.
     assert_eq!(
         with_token(&e.app, Method::GET, "/api/me", &good, None)
