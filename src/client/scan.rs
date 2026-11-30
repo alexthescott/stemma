@@ -74,81 +74,106 @@ pub fn scan(root: &Path, rules: &IgnoreRules) -> ClientResult<Scan> {
     // Iterative so a very deep tree can't overflow the stack.
     let mut stack: Vec<(PathBuf, String)> = vec![(root.to_path_buf(), String::new())];
     while let Some((dir, prefix)) = stack.pop() {
-        let mut entries: Vec<_> = fs::read_dir(&dir)
-            .map_err(|e| ClientError::local(format!("cannot read {}", dir.display()), e))?
-            .collect::<Result<_, _>>()
-            .map_err(|e| ClientError::local(format!("cannot read {}", dir.display()), e))?;
-        entries.sort_by_key(fs::DirEntry::file_name);
-        for entry in entries {
-            let raw = entry.file_name();
-            let display = raw.to_string_lossy().into_owned();
-            let rel_display = format!("{prefix}{display}");
-            let ft = entry
-                .file_type()
-                .map_err(|e| ClientError::local(format!("cannot inspect {rel_display}"), e))?;
-            let is_dir = ft.is_dir();
-            // Junk is judged on the raw name first: Finder's "Icon\r" must be skipped, not flagged.
-            if rules.is_ignored(&display, is_dir)
-                || (is_dir && ALWAYS_EXCLUDED_DIRS.contains(&display.as_str()))
-            {
-                out.ignored += 1;
-                continue;
-            }
-            // Our own unfinished downloads: kept to carry on from, never part of the folder.
-            if raw.to_string_lossy().ends_with(super::down::PART_SUFFIX) {
-                continue;
-            }
-            if ft.is_symlink() {
-                out.warnings
-                    .push(format!("skipped symlink (never followed): {rel_display}"));
-                continue;
-            }
-            let Ok(name) = component_to_nfc(&raw) else {
-                out.warnings.push(format!(
-                    "skipped {rel_display}: its name is not valid UTF-8 (rename it to sync it)"
-                ));
-                continue;
-            };
-            if let Some(why) = windows_problem(&name) {
-                let what = if is_dir {
-                    "folder (and everything in it)"
-                } else {
-                    "file"
-                };
-                out.warnings.push(format!(
-                    "skipped {what} {prefix}{name}: the name {why}, so it can't exist on Windows (rename it to sync it)"
-                ));
-                continue;
-            }
-            if is_dir {
-                stack.push((entry.path(), format!("{prefix}{name}/")));
-            } else if ft.is_file() {
-                let meta = entry
-                    .metadata()
-                    .map_err(|e| ClientError::local(format!("cannot read {rel_display}"), e))?;
-                out.files.push(ScanFile {
-                    rel: format!("{prefix}{name}"),
-                    abs: entry.path(),
-                    size: meta.len(),
-                    mtime_ns: mtime_ns(&meta),
-                });
-            } else {
-                out.warnings
-                    .push(format!("skipped {rel_display}: not a regular file"));
+        for entry in sorted_entries(&dir)? {
+            if let Some(sub) = look_at(&entry, &prefix, rules, &mut out)? {
+                stack.push(sub);
             }
         }
     }
     out.files.sort_by(|a, b| a.rel.cmp(&b.rel));
-    let paths: Vec<String> = out.files.iter().map(|f| f.rel.clone()).collect();
-    let problems = validate_paths(&paths);
-    if !problems.is_empty() {
-        let list: Vec<String> = problems.iter().map(ToString::to_string).collect();
-        return Err(ClientError::Invalid(format!(
-            "this folder can't be synced as it is:\n  {}",
-            list.join("\n  ")
-        )));
-    }
+    check_paths(&out.files)?;
     Ok(out)
+}
+
+fn sorted_entries(dir: &Path) -> ClientResult<Vec<fs::DirEntry>> {
+    let mut entries: Vec<_> = fs::read_dir(dir)
+        .map_err(|e| ClientError::local(format!("cannot read {}", dir.display()), e))?
+        .collect::<Result<_, _>>()
+        .map_err(|e| ClientError::local(format!("cannot read {}", dir.display()), e))?;
+    entries.sort_by_key(fs::DirEntry::file_name);
+    Ok(entries)
+}
+
+/// Sorts one entry of the folder under `prefix` into `out`: a file to sync, or something
+/// ignored or skipped (with a warning when the person should know). Returns a folder to go into.
+fn look_at(
+    entry: &fs::DirEntry,
+    prefix: &str,
+    rules: &IgnoreRules,
+    out: &mut Scan,
+) -> ClientResult<Option<(PathBuf, String)>> {
+    let raw = entry.file_name();
+    let display = raw.to_string_lossy().into_owned();
+    let rel_display = format!("{prefix}{display}");
+    let ft = entry
+        .file_type()
+        .map_err(|e| ClientError::local(format!("cannot inspect {rel_display}"), e))?;
+    let is_dir = ft.is_dir();
+    // Junk is judged on the raw name first: Finder's "Icon\r" must be skipped, not flagged.
+    if rules.is_ignored(&display, is_dir)
+        || (is_dir && ALWAYS_EXCLUDED_DIRS.contains(&display.as_str()))
+    {
+        out.ignored += 1;
+        return Ok(None);
+    }
+    // Our own unfinished downloads: kept to carry on from, never part of the folder.
+    if display.ends_with(super::down::PART_SUFFIX) {
+        return Ok(None);
+    }
+    if ft.is_symlink() {
+        out.warnings
+            .push(format!("skipped symlink (never followed): {rel_display}"));
+        return Ok(None);
+    }
+    let Ok(name) = component_to_nfc(&raw) else {
+        out.warnings.push(format!(
+            "skipped {rel_display}: its name is not valid UTF-8 (rename it to sync it)"
+        ));
+        return Ok(None);
+    };
+    if let Some(why) = windows_problem(&name) {
+        let what = if is_dir {
+            "folder (and everything in it)"
+        } else {
+            "file"
+        };
+        out.warnings.push(format!(
+            "skipped {what} {prefix}{name}: the name {why}, so it can't exist on Windows (rename it to sync it)"
+        ));
+        return Ok(None);
+    }
+    if is_dir {
+        return Ok(Some((entry.path(), format!("{prefix}{name}/"))));
+    }
+    if ft.is_file() {
+        let meta = entry
+            .metadata()
+            .map_err(|e| ClientError::local(format!("cannot read {rel_display}"), e))?;
+        out.files.push(ScanFile {
+            rel: format!("{prefix}{name}"),
+            abs: entry.path(),
+            size: meta.len(),
+            mtime_ns: mtime_ns(&meta),
+        });
+    } else {
+        out.warnings
+            .push(format!("skipped {rel_display}: not a regular file"));
+    }
+    Ok(None)
+}
+
+/// Refuses a folder whose paths could not be stored as a version (clashing names and the like).
+fn check_paths(files: &[ScanFile]) -> ClientResult<()> {
+    let paths: Vec<String> = files.iter().map(|f| f.rel.clone()).collect();
+    let problems = validate_paths(&paths);
+    if problems.is_empty() {
+        return Ok(());
+    }
+    let list: Vec<String> = problems.iter().map(ToString::to_string).collect();
+    Err(ClientError::Invalid(format!(
+        "this folder can't be synced as it is:\n  {}",
+        list.join("\n  ")
+    )))
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]

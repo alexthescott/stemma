@@ -389,11 +389,7 @@ pub async fn preview(
     // A retry changes state (it clears a failure and queues work), so it must not be triggerable
     // from another site by a link or an image: browsers label such requests, and those are served
     // as an ordinary lookup instead.
-    let cross_site = headers
-        .get("sec-fetch-site")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.eq_ignore_ascii_case("cross-site"));
-    let retry = q.retry.is_some() && !cross_site;
+    let retry = q.retry.is_some() && !is_cross_site(&headers);
     let content = entry.file_hash;
     // Same trick as `file`: the validator is `<content hash>-<kind>`, so a client
     // that already holds this preview needs no DB lookup to be told it is current.
@@ -413,33 +409,8 @@ pub async fn preview(
     }
     match recorded {
         Some((status, Some(rel))) if status == "ok" => {
-            let previews = state.previews().clone();
-            let cached = rel.clone();
-            // Off the async threads: this is a disk that may be a slow USB drive.
-            let found = blocking(move || {
-                previews
-                    .resolve(&cached)
-                    .map(|path| std::fs::metadata(&path).map(|m| (path, m.len())))
-                    .transpose()
-            })
-            .await?
-            .map_err(ApiError::internal)?;
-            if let Some((path, size)) = found {
-                let meta = FileMeta {
-                    content_type: crate::preview::content_type_for(&rel).to_owned(),
-                    disposition: files::content_disposition(
-                        files::Disposition::Inline,
-                        &format!("{kind}.{}", rel.rsplit('.').next().unwrap_or("bin")),
-                    ),
-                    etag: format!("{}-{kind}", hex(&content)),
-                };
-                return Ok(files::respond(
-                    &state,
-                    &headers,
-                    files::Source::File(path),
-                    size,
-                    meta,
-                ));
+            if let Some(res) = serve_cached(&state, &headers, &rel, kind, &preview_etag).await? {
+                return Ok(res);
             }
             // The cache file was deleted (it is disposable); fall through and regenerate.
         }
@@ -462,4 +433,52 @@ pub async fn preview(
         chunks: entry.chunks.clone(),
     });
     Ok(status_reply(StatusCode::ACCEPTED, "pending"))
+}
+
+/// Whether the browser says the request came from another site (`Sec-Fetch-Site`).
+fn is_cross_site(headers: &HeaderMap) -> bool {
+    headers
+        .get("sec-fetch-site")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.eq_ignore_ascii_case("cross-site"))
+}
+
+/// The finished preview at `rel` in the cache, or `None` when the cache file is gone (it is
+/// disposable, and is then made again).
+async fn serve_cached(
+    state: &AppState,
+    headers: &HeaderMap,
+    rel: &str,
+    kind: crate::preview::Kind,
+    etag: &str,
+) -> ApiResult<Option<Response>> {
+    let previews = state.previews().clone();
+    let cached = rel.to_owned();
+    // Off the async threads: this is a disk that may be a slow USB drive.
+    let found = blocking(move || {
+        previews
+            .resolve(&cached)
+            .map(|path| std::fs::metadata(&path).map(|m| (path, m.len())))
+            .transpose()
+    })
+    .await?
+    .map_err(ApiError::internal)?;
+    let Some((path, size)) = found else {
+        return Ok(None);
+    };
+    let meta = FileMeta {
+        content_type: crate::preview::content_type_for(rel).to_owned(),
+        disposition: files::content_disposition(
+            files::Disposition::Inline,
+            &format!("{kind}.{}", rel.rsplit('.').next().unwrap_or("bin")),
+        ),
+        etag: etag.to_owned(),
+    };
+    Ok(Some(files::respond(
+        state,
+        headers,
+        files::Source::File(path),
+        size,
+        meta,
+    )))
 }

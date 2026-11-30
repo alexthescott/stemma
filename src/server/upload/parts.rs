@@ -18,7 +18,7 @@ use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufReader, Read};
+use std::io::{self, BufReader};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -162,59 +162,19 @@ pub async fn part_append(
     let permit = state.try_stream_slot().ok_or_else(ApiError::busy)?;
     let (tx, rx) = mpsc::channel::<Bytes>(4);
     let part_file = p.clone();
-    let worker = tokio::task::spawn_blocking(move || -> io::Result<u64> {
+    let worker = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        // Write + seek rather than append mode: on Windows an append-only handle may not
-        // truncate, and the rollback below needs to.
-        let mut f = OpenOptions::new().write(true).open(&part_file.file)?;
-        // Start exactly where the server's count says, dropping any stray bytes a failed or
-        // abandoned earlier request left past it.
-        f.set_len(start)?;
-        io::Seek::seek(&mut f, io::SeekFrom::Start(start))?;
         let mut reader = ChannelReader {
             rx,
             cur: Bytes::new(),
         };
-        let mut buf = vec![0u8; 256 * 1024];
-        let mut written = 0u64;
-        let result = (|| -> io::Result<u64> {
-            loop {
-                let n = reader.read(&mut buf)?;
-                if n == 0 {
-                    break;
-                }
-                if start + written + n as u64 > part_file.declared {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "more data than the declared file size",
-                    ));
-                }
-                io::Write::write_all(&mut f, &buf[..n])?;
-                written += n as u64;
-            }
-            Ok(written)
-        })();
-        if result.is_err() {
-            // Undo this request's bytes so a retry at the same offset starts clean.
-            let _ = f.set_len(start);
-        }
-        result
+        write_at(&part_file, start, &mut reader)
     });
     let pumped = pump(req.into_body(), tx).await;
-    let written = worker.await.map_err(ApiError::internal)?;
-    let written = match written {
-        Ok(n) => n,
-        Err(e) if e.kind() == io::ErrorKind::InvalidData => {
-            return Err(ApiError::bad_request(e.to_string()))
-        }
-        Err(e) if e.kind() == io::ErrorKind::StorageFull => {
-            return Err(ApiError::new(
-                StatusCode::INSUFFICIENT_STORAGE,
-                "the server's disk is full",
-            ))
-        }
-        Err(e) => return Err(ApiError::internal(e)),
-    };
+    let written = worker
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(write_error)?;
     if let Err(e) = pumped {
         // The connection dropped mid-request: keep what arrived, tell nobody (nobody is listening).
         p.len.fetch_add(written, Ordering::AcqRel);
@@ -222,6 +182,53 @@ pub async fn part_append(
     }
     let new_len = p.len.fetch_add(written, Ordering::AcqRel) + written;
     Ok(Json(json!({ "offset": new_len })).into_response())
+}
+
+/// Writes what `reader` gives into the part file from byte `start`, never past its declared
+/// size. Returns the bytes written; on failure this request's bytes are undone, so a retry at
+/// the same offset starts clean.
+fn write_at(part: &PartFile, start: u64, reader: &mut impl io::Read) -> io::Result<u64> {
+    // Write + seek rather than append mode: on Windows an append-only handle may not
+    // truncate, and the rollback below needs to.
+    let mut f = OpenOptions::new().write(true).open(&part.file)?;
+    // Start exactly where the server's count says, dropping any stray bytes a failed or
+    // abandoned earlier request left past it.
+    f.set_len(start)?;
+    io::Seek::seek(&mut f, io::SeekFrom::Start(start))?;
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut written = 0u64;
+    let result = (|| -> io::Result<u64> {
+        loop {
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                return Ok(written);
+            }
+            if start + written + n as u64 > part.declared {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "more data than the declared file size",
+                ));
+            }
+            io::Write::write_all(&mut f, &buf[..n])?;
+            written += n as u64;
+        }
+    })();
+    if result.is_err() {
+        let _ = f.set_len(start);
+    }
+    result
+}
+
+/// The answer for a part that could not be written.
+fn write_error(e: io::Error) -> ApiError {
+    match e.kind() {
+        io::ErrorKind::InvalidData => ApiError::bad_request(e.to_string()),
+        io::ErrorKind::StorageFull => ApiError::new(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "the server's disk is full",
+        ),
+        _ => ApiError::internal(e),
+    }
 }
 
 pub async fn part_finish(
