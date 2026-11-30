@@ -171,7 +171,7 @@ pub(super) fn store_command(command: Command, root: &Path) -> CliResult {
             );
             Ok(())
         }
-        Command::Verify { project } => verify_command(root, project.as_deref()),
+        Command::Verify { project, repair } => verify_command(root, project.as_deref(), repair),
         Command::Storage { limit, json } => storage_command(root, limit.as_deref(), json),
         Command::Backup(args) => backup_command(root, args),
         Command::Serve(args) => serve_command(root, args),
@@ -540,8 +540,8 @@ fn print_divergence(
     }
 }
 
-fn verify_command(root: &Path, project: Option<&str>) -> CliResult {
-    let (_dd, repo) = open_repo(root)?;
+fn verify_command(root: &Path, project: Option<&str>, repair: bool) -> CliResult {
+    let (dd, repo) = open_repo(root)?;
     let pid = project.map(|p| repo.project_id(p)).transpose()?;
     let report = verify(&repo, pid)?;
     for issue in &report.issues {
@@ -558,10 +558,27 @@ fn verify_command(root: &Path, project: Option<&str>) -> CliResult {
         }
     );
     if report.is_ok() {
-        Ok(())
-    } else {
-        Err("verification failed".into())
+        return Ok(());
     }
+    let damaged = report.damaged();
+    if !damaged.is_empty() && !repair {
+        println!(
+            "{} damaged object(s) can be set aside with `stemma verify --repair`, so a good copy \
+             can take their place",
+            damaged.len()
+        );
+    }
+    if repair && !damaged.is_empty() {
+        let moved = crate::repo::quarantine(&dd, &damaged)?;
+        println!(
+            "moved {} damaged object(s) to {} (nothing deleted). To put good copies back, \
+             upload the same files again or copy the same names from a backup's objects/ folder, \
+             then run `stemma verify` again",
+            moved.len(),
+            dd.root().join(crate::repo::QUARANTINE).display()
+        );
+    }
+    Err("verification failed".into())
 }
 
 fn backup_command(root: &Path, args: BackupArgs) -> CliResult {

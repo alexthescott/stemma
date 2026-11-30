@@ -55,7 +55,7 @@ pub use removals::{Removal, RemovalKind};
 pub use sigs::SigStatus;
 pub use tokens::validate_token_name;
 pub use users::Role;
-pub use verify::verify;
+pub use verify::{quarantine, verify, QUARANTINE};
 
 use crate::db::{self, DbError};
 use crate::ingest::IgnoreRules;

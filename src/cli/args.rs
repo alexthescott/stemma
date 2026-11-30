@@ -304,6 +304,11 @@ pub(super) enum Command {
     Verify {
         #[arg(long)]
         project: Option<String>,
+        /// Move damaged objects into `<data_dir>/quarantine/` (never deleted), so uploading the
+        /// same content again, or copying it from a backup, stores a good one. Without it, only
+        /// report.
+        #[arg(long)]
+        repair: bool,
     },
     /// Show how much room the store takes (per project, and the drive), and set the limit.
     Storage {

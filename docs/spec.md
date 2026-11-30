@@ -93,6 +93,7 @@ The data directory is configurable (`--data-dir`, or `STEMMA_DATA_DIR`, or `conf
   objects/ab/cdef... # loose chunk and manifest files, sharded by hash prefix
   previews/          # derived cache, safe to delete, always regenerable
   tmp/               # staging for atomic writes
+  quarantine/        # damaged objects moved aside by `verify --repair` (only if any)
   LOCK               # prevents two servers on one store
 ```
  
@@ -125,7 +126,7 @@ A **single-node** system. Done when all of the following work:
 - `stemma log <project> [--line main]`
 - `stemma fork <project> --from <snapshot|line> --line <newname>` and `stemma fork-project <project> --from <snapshot|line> --name <newproject>`
 - `stemma checkout <project> <snapshot|line> --to <empty dir>`: materialize a version as real files (DAWs need real files on disk).
-- `stemma verify [--project X]`: rehash chunks, report corruption and missing objects.
+- `stemma verify [--project X] [--repair]`: rehash chunks, report corruption and missing objects. `--repair` moves objects whose bytes no longer match their hash into `quarantine/` (never deleted), since a store never rewrites an object it already holds; uploading the same content again, or copying it from a backup, then stores a good copy.
 - `stemma gc [--dry-run]`: **dry-run by default**. Remove chunks unreachable from any snapshot. Never delete anything reachable from any line head, any snapshot, or any fork. Err heavily on the side of keeping data.
 **Web UI** (login required):
 - Login page. Single admin user in Phase 1 (schema already supports many).

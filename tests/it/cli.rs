@@ -676,3 +676,39 @@ fn store_commands_refuse_a_missing_store_and_create_nothing() {
         assert!(!data.exists(), "stemma {args:?} created the folder");
     }
 }
+
+#[test]
+fn verify_moves_a_damaged_object_aside_only_when_asked_and_a_new_upload_heals_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("store");
+    init_store(&data);
+    let src = tmp.path().join("session");
+    fs::create_dir_all(&src).unwrap();
+    fs::write(src.join("kick.wav"), b"kick drum").unwrap();
+    ok(&data, &["project", "create", "song"]);
+    snap(&data, &src, "main", "v1");
+    let hex = blake3::hash(b"kick drum").to_hex();
+    let object = data.join("objects").join(&hex[..2]).join(&hex[2..]);
+    fs::write(&object, b"kick drun").unwrap(); // a flipped bit on the drive
+
+    let out = stemma(&data, &["verify"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("--repair"));
+    assert_eq!(
+        fs::read(&object).unwrap(),
+        b"kick drun",
+        "plain verify only reports"
+    );
+
+    let out = stemma(&data, &["verify", "--repair"]);
+    assert!(
+        !out.status.success(),
+        "the store is still missing the object"
+    );
+    assert!(!object.exists());
+    let kept = data.join("quarantine").join(hex.as_str());
+    assert_eq!(fs::read(kept).unwrap(), b"kick drun");
+
+    snap(&data, &src, "main", "v1 again");
+    assert!(ok(&data, &["verify"]).contains("all OK"));
+}

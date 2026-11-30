@@ -1,10 +1,11 @@
-//! Integrity check: rehash everything reachable and report, never repair.
+//! Integrity check: rehash everything reachable and report. The one repair is `quarantine`,
+//! asked for separately (`stemma verify --repair`): it moves damaged objects aside, never deletes.
 
-use super::{ProjectId, Repo, RepoError};
+use super::{DataDir, ProjectId, Repo, RepoError};
 use crate::model::{Hash, Hasher, Manifest, ManifestEntry, Snapshot};
-use crate::store::StoreError;
+use crate::store::{LooseFileStore, StoreError};
 use std::collections::HashSet;
-use std::fmt;
+use std::{fmt, fs, io};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Issue {
@@ -96,6 +97,62 @@ impl VerifyReport {
     pub fn is_ok(&self) -> bool {
         self.issues.is_empty()
     }
+
+    /// Objects whose bytes no longer match their name, each once: what `quarantine` sets aside.
+    pub fn damaged(&self) -> Vec<Hash> {
+        let mut out: Vec<Hash> = self
+            .issues
+            .iter()
+            .filter_map(|i| match i {
+                Issue::CorruptSnapshotObject(id)
+                | Issue::CorruptManifest { manifest: id, .. }
+                | Issue::CorruptChunk { chunk: id, .. } => Some(*id),
+                _ => None,
+            })
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+}
+
+/// Where `quarantine` puts damaged objects, inside the data directory.
+pub const QUARANTINE: &str = "quarantine";
+
+/// Moves each of `ids` whose file still does not hash to its name into `<data_dir>/quarantine/`.
+/// A store treats an object that is there as good and never rewrites it, so damage stays until
+/// the file is out of the way; after this, the next upload or copy of the same content writes a
+/// good one. Nothing is deleted, and an object that checks out now is left in place.
+/// Returns the ids moved.
+pub fn quarantine(dd: &DataDir, ids: &[Hash]) -> Result<Vec<Hash>, RepoError> {
+    let store = LooseFileStore::new(dd.objects_dir(), dd.tmp_dir()).map_err(StoreError::from)?;
+    let dir = dd.root().join(QUARANTINE);
+    let mut moved = Vec::new();
+    for id in ids {
+        let path = store.path_for(id);
+        let mut f = match fs::File::open(&path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(StoreError::from(e).into()),
+        };
+        let mut h = Hasher::new();
+        io::copy(&mut f, &mut h).map_err(StoreError::from)?;
+        drop(f);
+        if h.finalize() == *id {
+            continue;
+        }
+        fs::create_dir_all(&dir).map_err(StoreError::from)?;
+        let hex = id.to_hex();
+        let mut dest = dir.join(&hex);
+        let mut n = 1;
+        while fs::symlink_metadata(&dest).is_ok() {
+            dest = dir.join(format!("{hex}.{n}"));
+            n += 1;
+        }
+        fs::rename(&path, &dest).map_err(StoreError::from)?;
+        moved.push(*id);
+    }
+    Ok(moved)
 }
 
 /// Verifies one project's history, or every snapshot when `project` is `None`.

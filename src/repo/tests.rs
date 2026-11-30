@@ -274,6 +274,37 @@ fn verify_detects_corrupted_chunk() {
 }
 
 #[test]
+fn a_damaged_chunk_stays_damaged_until_set_aside_and_then_heals() {
+    let (d, r, _p, _s, m) = committed();
+    let bad = m.entries()[1].chunks[0]; // small.txt
+    let good = m.entries()[0].chunks[0];
+    fs::write(object_path(&d, &bad), b"bit rot").unwrap();
+    // Storing the same content again does not fix it: the store sees the name and moves on.
+    ingest_reader(r.blobs(), &b"hello"[..]).unwrap();
+    let report = verify(&r, None).unwrap();
+    assert_eq!(report.damaged(), vec![bad]);
+
+    let dd = DataDir::open(&d.path().join("store")).unwrap();
+    assert!(
+        quarantine(&dd, &[good]).unwrap().is_empty(),
+        "an object that checks out stays"
+    );
+    assert!(object_path(&d, &good).is_file());
+    assert_eq!(quarantine(&dd, &report.damaged()).unwrap(), vec![bad]);
+    assert!(!object_path(&d, &bad).exists());
+    let kept = d.path().join("store").join(QUARANTINE).join(bad.to_hex());
+    assert_eq!(
+        fs::read(kept).unwrap(),
+        b"bit rot",
+        "set aside, not deleted"
+    );
+
+    ingest_reader(r.blobs(), &b"hello"[..]).unwrap();
+    let after = verify(&r, None).unwrap();
+    assert!(after.is_ok(), "{:?}", after.issues);
+}
+
+#[test]
 fn verify_detects_deleted_chunk() {
     let (d, r, _p, _s, m) = committed();
     let chunk = m.entries()[1].chunks[0];
