@@ -192,18 +192,22 @@ fn rename_cases_in_place<'a>(
     local: &BTreeMap<String, String>,
     plan: &'a MirrorPlan,
 ) -> Result<BTreeMap<&'a str, &'a str>, DownError> {
+    // Every pair is found before anything is renamed: renaming a folder changes how the next
+    // pair's old name is spelled here.
     let mut case_renamed: BTreeMap<&str, &str> = BTreeMap::new();
     for e in &plan.new_files {
         let old = plan.extras.iter().find(|p| {
             !case_renamed.values().any(|o| o == p) && same_file_by_case(root, p, &e.path)
         });
         if let Some(old) = old {
-            if current_hash(&write_path(root, old)?)?.as_ref() != local.get(old) {
-                return Err(changed_meanwhile(old));
-            }
-            rename_case(root, old, &e.path)?;
             case_renamed.insert(&e.path, old);
         }
+    }
+    for (new, old) in &case_renamed {
+        if current_hash(&write_path(root, old)?)?.as_ref() != local.get(*old) {
+            return Err(changed_meanwhile(old));
+        }
+        rename_case(root, old, new)?;
     }
     Ok(case_renamed)
 }

@@ -43,49 +43,70 @@ pub fn write_path(root: &Path, rel: &str) -> Result<PathBuf, DownError> {
     Ok(dest)
 }
 
-/// Whether `old` and `new` (folder-relative, differing only in case, in the same folder) are
-/// one file on this drive: APFS and NTFS by default ignore case, so writing `new` and then
-/// removing `old` would remove the only copy. Read from the folder's listing, which keeps the
-/// name as it was written, so it needs no inode numbers and works the same on every system.
+/// Whether `old` and `new` (folder-relative, differing only in case, in any part of the path)
+/// are one file on this drive: APFS and NTFS by default ignore case, so writing `new` and then
+/// removing `old` would remove the only copy. Read from the folders' listings, which keep names
+/// as they were written, so it needs no inode numbers and works the same on every system.
 pub(in crate::client) fn same_file_by_case(root: &Path, old: &str, new: &str) -> bool {
     if old == new || old.to_lowercase() != new.to_lowercase() {
         return false;
     }
-    fn split(p: &str) -> (&str, &str) {
-        p.rsplit_once('/').unwrap_or(("", p))
-    }
-    let ((old_dir, old_name), (new_dir, new_name)) = (split(old), split(new));
-    // A folder whose name changed case is left to the ordinary path: only a file's own name.
-    if old_dir != new_dir {
-        return false;
-    }
-    let dir = if old_dir.is_empty() {
-        Ok(root.to_path_buf())
-    } else {
-        safe_join(root, old_dir)
-    };
-    let (Ok(dir), Ok(_)) = (dir, safe_join(root, new)) else {
+    let Ok(new_path) = safe_join(root, new) else {
         return false;
     };
-    let Ok(listing) = fs::read_dir(&dir) else {
-        return false;
-    };
-    let names: HashSet<String> = listing
-        .filter_map(Result::ok)
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
-    names.contains(old_name)
-        && !names.contains(new_name)
-        && fs::symlink_metadata(dir.join(new_name)).is_ok()
+    // `new` reaches a file, and the names on the way there are spelled as `old` is: on a drive
+    // that tells case apart, `new` is missing or spelled as itself.
+    fs::symlink_metadata(new_path).is_ok() && spelled_here(root, new).as_deref() == Some(old)
 }
 
-/// Gives `old` the name `new`, which differs only in case (see [`same_file_by_case`]).
+/// How the folder's listings spell `rel`, part by part: the exact name where one is there,
+/// otherwise the one name that differs only in case. `None` if a part is missing or ambiguous.
+fn spelled_here(root: &Path, rel: &str) -> Option<String> {
+    let mut at = root.to_path_buf();
+    let mut out = Vec::new();
+    for part in rel.split('/') {
+        let name = listed_as(&at, part)?;
+        at.push(&name);
+        out.push(name);
+    }
+    Some(out.join("/"))
+}
+
+/// The name in `dir`'s listing that is `want`, or that differs from it only in case.
+fn listed_as(dir: &Path, want: &str) -> Option<String> {
+    let lower = want.to_lowercase();
+    let mut found = None;
+    for e in fs::read_dir(dir).ok()?.filter_map(Result::ok) {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name == want {
+            return Some(name);
+        }
+        if name.to_lowercase() == lower {
+            if found.is_some() {
+                return None; // two spellings side by side: not a case-insensitive drive
+            }
+            found = Some(name);
+        }
+    }
+    found
+}
+
+/// Gives `old` the name `new`, which differs only in case (see [`same_file_by_case`]): each
+/// folder on the way, then the file. A folder already spelled as `new` (renamed for another file
+/// in it) is left as it is, so renaming several files from one folder works in any order.
 pub(in crate::client) fn rename_case(root: &Path, old: &str, new: &str) -> Result<(), DownError> {
-    let (from, to) = (write_path(root, old)?, write_path(root, new)?);
-    crate::platform::retry_in_use(|| fs::rename(&from, &to))
-        .map_err(|x| super::applying::in_use_or_failed("rename", &from, x))?;
-    if let Some(parent) = to.parent() {
-        sync_dir(parent);
+    write_path(root, old)?;
+    write_path(root, new)?;
+    let mut at = root.to_path_buf();
+    for part in new.split('/') {
+        let here = listed_as(&at, part).unwrap_or_else(|| part.to_string());
+        if here != part {
+            let (from, to) = (at.join(&here), at.join(part));
+            crate::platform::retry_in_use(|| fs::rename(&from, &to))
+                .map_err(|x| super::applying::in_use_or_failed("rename", &from, x))?;
+            sync_dir(&at);
+        }
+        at.push(part);
     }
     Ok(())
 }

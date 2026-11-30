@@ -897,6 +897,88 @@ fn a_case_only_rename_from_elsewhere_keeps_the_file() {
     }
 }
 
+/// Another computer renames the folder `Samples/` to `samples/` (and, inside it, `Kick.wav` to
+/// `kick.wav`). On a case-insensitive drive the folder here must take the new spelling too, or
+/// the next scan reports every file in it as moved back.
+#[test]
+fn a_case_only_folder_rename_from_elsewhere_is_followed() {
+    let w = signed_in_world();
+    if !case_insensitive(w.tmp.path()) {
+        eprintln!("skipped: this drive tells names apart by case");
+        return;
+    }
+    let a = w.folder.clone();
+    let b = w.tmp.path().join("second-computer");
+    let c = w.tmp.path().join("third-computer");
+    let kick = pattern(300_000, 22);
+    let snare = pattern(200_000, 23);
+    w.put("Samples/Drums/Kick.wav", &kick);
+    w.put("Samples/Drums/snare.wav", &snare);
+    w.put("Samples/notes.txt", b"notes");
+    w.put("song.als", b"v1");
+    let a_str = a.to_str().unwrap();
+    w.ok(&[
+        "link", "trio", "--dir", a_str, "--create", "--line", "shared",
+    ]);
+    w.ok(&["sync", a_str]);
+    for d in [&b, &c] {
+        fs::create_dir_all(d).unwrap();
+        let s = d.to_str().unwrap();
+        w.ok(&["link", "trio", "--dir", s, "--line", "shared"]);
+        w.ok(&["sync", "--down", s]);
+    }
+
+    fs::rename(a.join("Samples"), a.join("samples")).unwrap();
+    fs::rename(a.join("samples/Drums"), a.join("samples/drums")).unwrap();
+    fs::rename(
+        a.join("samples/drums/Kick.wav"),
+        a.join("samples/drums/kick.wav"),
+    )
+    .unwrap();
+    w.ok(&["sync", a_str]);
+    let tree = w.server_tree("trio", "shared");
+    assert!(tree.contains_key("samples/drums/kick.wav"), "{tree:?}");
+
+    let listing = |d: &Path| -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| !n.starts_with('.'))
+            .collect();
+        v.sort();
+        v
+    };
+    // Following the line (soft), and making the folder match (hard).
+    w.ok(&["sync", "--down", b.to_str().unwrap()]);
+    w.ok(&["sync", "--down", "--hard", "--yes", c.to_str().unwrap()]);
+    for d in [&b, &c] {
+        let at = d.display();
+        assert_eq!(listing(d), ["samples", "song.als"], "{at}");
+        assert_eq!(listing(&d.join("samples")), ["drums", "notes.txt"], "{at}");
+        assert_eq!(
+            listing(&d.join("samples/drums")),
+            ["kick.wav", "snare.wav"],
+            "{at}"
+        );
+        assert!(
+            fs::read(d.join("samples/drums/kick.wav")).unwrap() == kick,
+            "{at}"
+        );
+        assert!(
+            fs::read(d.join("samples/drums/snare.wav")).unwrap() == snare,
+            "{at}"
+        );
+        assert!(
+            w.ok(&["sync", d.to_str().unwrap()]).contains("Up to date"),
+            "{at}"
+        );
+        assert!(
+            !d.join(".stemma-trash").exists(),
+            "{at}: nothing was replaced"
+        );
+    }
+}
+
 #[test]
 fn down_needs_a_line_with_versions_and_rejects_force() {
     let w = signed_in_world();

@@ -486,6 +486,54 @@ mod tests {
         }
     }
 
+    /// They renamed the folder `Samples/` to `samples/` (one file in it also renamed and one
+    /// changed) while I added a file of my own. The folder here takes the new spelling, so the
+    /// next scan does not report it as moved back.
+    #[test]
+    fn a_case_only_folder_rename_is_followed() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = dir.path().to_path_buf();
+        let r = r.as_path();
+        if !case_insensitive(r) {
+            return;
+        }
+        write(r, "Samples/Kick.wav", b"kick");
+        write(r, "Samples/hat.wav", b"hat");
+        write(r, "mine.txt", b"mine");
+        let base = vec![
+            entry("Samples/Kick.wav", b"kick"),
+            entry("Samples/hat.wav", b"hat"),
+        ];
+        let theirs = vec![
+            entry("samples/kick.wav", b"kick"),
+            entry("samples/hat.wav", b"hat v2"),
+        ];
+        let c = Case {
+            dir,
+            base,
+            theirs,
+            src: fake(&[b"hat v2"]),
+        };
+        let done = run(&c, &[], &ApplyOptions::default()).unwrap();
+        let names = |d: &Path| -> Vec<String> {
+            let mut v: Vec<String> = fs::read_dir(d)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|n| !n.starts_with('.'))
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(names(r), ["mine.txt", "samples"]);
+        assert_eq!(names(&r.join("samples")), ["hat.wav", "kick.wav"]);
+        assert_eq!(fs::read(r.join("samples/kick.wav")).unwrap(), b"kick");
+        assert_eq!(fs::read(r.join("samples/hat.wav")).unwrap(), b"hat v2");
+        assert_eq!(
+            done.kept, 0,
+            "everything replaced was synced: nothing to keep"
+        );
+    }
+
     #[test]
     fn deleting_a_file_i_changed_keeps_it_first() {
         let dir = tempfile::tempdir().unwrap();
