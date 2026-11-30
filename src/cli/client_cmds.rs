@@ -134,7 +134,7 @@ pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> Cli
             choices,
             json: _,
         } => client::flow::cli(
-            client::flow::CliRequest {
+            &client::flow::CliRequest {
                 target,
                 action: action.action(),
                 yes,

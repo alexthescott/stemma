@@ -282,20 +282,15 @@ pub fn inherit_executable(scanned: Manifest, previous: &Manifest) -> Result<Mani
         .iter()
         .map(|e| (e.path.as_str(), e))
         .collect();
-    let entries = scanned
-        .entries()
-        .iter()
-        .map(|e| {
-            let mut e = e.clone();
-            if let Some(old) = before.get(e.path.as_str()) {
-                if old.file_hash == e.file_hash {
-                    e.executable = old.executable;
-                }
+    let (mut entries, dirs) = scanned.into_parts();
+    for e in &mut entries {
+        if let Some(old) = before.get(e.path.as_str()) {
+            if old.file_hash == e.file_hash {
+                e.executable = old.executable;
             }
-            e
-        })
-        .collect();
-    Manifest::with_dirs(entries, scanned.dirs().to_vec())
+        }
+    }
+    Manifest::with_dirs(entries, dirs)
 }
 
 #[cfg(unix)]

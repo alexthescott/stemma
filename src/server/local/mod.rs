@@ -135,7 +135,7 @@ impl LocalState {
             let mut last = None;
             loop {
                 std::thread::sleep(BUSY_EVERY);
-                last = me.tell_if_busy_changed(last);
+                last = me.tell_if_busy_changed(last.as_deref());
             }
         });
     }
@@ -143,12 +143,12 @@ impl LocalState {
     /// Compares which folders another process is syncing with `last` and announces `busy` when
     /// that changed. With nobody listening nothing is read; a listener reads activity when it
     /// connects, so the first reading after that is only remembered. Returns the reading.
-    fn tell_if_busy_changed(&self, last: Option<Vec<String>>) -> Option<Vec<String>> {
+    fn tell_if_busy_changed(&self, last: Option<&[String]>) -> Option<Vec<String>> {
         if !self.events.has_listeners() {
             return None;
         }
         let now = busy_folders(self.cfg());
-        if last.as_ref().is_some_and(|l| *l != now) {
+        if last.is_some_and(|l| l != now) {
             self.events.announce(super::events::Kind::Busy);
         }
         Some(now)
@@ -818,11 +818,11 @@ mod events_tests {
 
         let id = crate::client::links::link_id(&dir);
         let held = crate::client::lock::lock_link(cfg.path(), &id, "a sync").unwrap();
-        let busy = st.tell_if_busy_changed(first);
+        let busy = st.tell_if_busy_changed(first.as_deref());
         assert_eq!(busy, Some(vec![dir.clone()]));
-        let same = st.tell_if_busy_changed(busy);
+        let same = st.tell_if_busy_changed(busy.as_deref());
         drop(held);
-        let idle = st.tell_if_busy_changed(same);
+        let idle = st.tell_if_busy_changed(same.as_deref());
         assert_eq!(idle, Some(vec![]));
 
         // Exactly two announcements: busy, then idle again; the unchanged reading said nothing.

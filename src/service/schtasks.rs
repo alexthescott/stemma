@@ -78,7 +78,7 @@ impl super::ServiceManager for TaskScheduler {
     fn set_starts_at_login(&self, kind: Kind, _home: &Path, on: bool) -> Res<()> {
         let flag = if on { "/ENABLE" } else { "/DISABLE" };
         check(
-            schtasks(&["/Change", "/TN", &task_name(kind), flag])?,
+            &schtasks(&["/Change", "/TN", &task_name(kind), flag])?,
             "change the task",
         )
     }
@@ -238,7 +238,7 @@ fn schtasks(args: &[&str]) -> Res<std::process::Output> {
     Ok(Command::new("schtasks.exe").args(args).output()?)
 }
 
-fn check(out: std::process::Output, what: &str) -> Res<()> {
+fn check(out: &std::process::Output, what: &str) -> Res<()> {
     if out.status.success() {
         return Ok(());
     }
@@ -284,11 +284,11 @@ pub fn install(spec: &Spec, start_now: bool) -> Res<String> {
         "/F",
     ]);
     let _ = std::fs::remove_file(&staged);
-    check(created?, "registering the task")?;
+    check(&created?, "registering the task")?;
     if start_now {
         // The old supervisor may take a moment to exit and release the store's lock; the new
         // one simply retries until it can (see `run`).
-        check(schtasks(&["/Run", "/TN", &name])?, "starting the task")?;
+        check(&schtasks(&["/Run", "/TN", &name])?, "starting the task")?;
     }
     Ok(name)
 }
@@ -301,7 +301,7 @@ pub fn uninstall(kind: Kind) -> Res<bool> {
     }
     let _ = schtasks(&["/End", "/TN", &name]);
     check(
-        schtasks(&["/Delete", "/TN", &name, "/F"])?,
+        &schtasks(&["/Delete", "/TN", &name, "/F"])?,
         "removing the task",
     )?;
     wait_stopped(kind)?;
@@ -476,7 +476,7 @@ pub fn restart(kind: Kind) -> Res<()> {
     let name = task_name(kind);
     let _ = schtasks(&["/End", "/TN", &name]);
     wait_stopped(kind)?;
-    check(schtasks(&["/Run", "/TN", &name])?, "starting the task")
+    check(&schtasks(&["/Run", "/TN", &name])?, "starting the task")
 }
 
 /// Starts `cmd` without a console window of its own (Windows; a no-op elsewhere).

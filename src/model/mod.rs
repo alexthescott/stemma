@@ -121,6 +121,11 @@ impl Manifest {
         &self.dirs
     }
 
+    /// The entries and empty directories, for building a changed manifest without copying them.
+    pub fn into_parts(self) -> (Vec<ManifestEntry>, Vec<String>) {
+        (self.entries, self.dirs)
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let entries: Vec<Value> = self.entries.iter().map(ManifestEntry::to_value).collect();
         let mut v = json!({ "entries": entries, "format_version": FORMAT_VERSION });

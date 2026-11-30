@@ -165,7 +165,7 @@ pub async fn file(
         disposition: files::content_disposition(disposition, &q.path),
         etag,
     };
-    Ok(files::respond(&state, &headers, source, entry.size, meta))
+    Ok(files::respond(&state, &headers, source, entry.size, &meta))
 }
 
 /// Forwards `Write` calls into an async channel so a blocking producer can feed a response body.
@@ -479,6 +479,6 @@ async fn serve_cached(
         headers,
         files::Source::File(path),
         size,
-        meta,
+        &meta,
     )))
 }

@@ -58,13 +58,13 @@ fn state_text(state: crate::service::State) -> String {
 fn install_service(install: ServiceInstall, data_dir: Option<PathBuf>, home: &Path) -> CliResult {
     let exe = crate::platform::simplify(std::env::current_exe()?);
     warn_if_build_binary(&exe.to_string_lossy());
-    install_service_of(&exe, install, data_dir, home)
+    install_service_of(&exe, &install, data_dir, home)
 }
 
 /// Installs one service that runs `exe` (the running program, or the copy `stemma install` made).
 pub(super) fn install_service_of(
     exe: &Path,
-    install: ServiceInstall,
+    install: &ServiceInstall,
     data_dir: Option<PathBuf>,
     home: &Path,
 ) -> CliResult {
@@ -73,7 +73,7 @@ pub(super) fn install_service_of(
         return Err("the tray is only available on macOS and Windows for now".into());
     }
     let exe = exe.to_string_lossy().into_owned();
-    let args = service_args(&install, data_dir)?;
+    let args = service_args(install, data_dir)?;
     let spec = Spec {
         kind: install.kind,
         exe,

@@ -43,7 +43,7 @@ impl Plan {
     }
 }
 
-fn skip(dir: &str, project: &str, reason: String) -> Value {
+fn skip(dir: &str, project: &str, reason: &str) -> Value {
     json!({ "dir": dir, "project": project, "reason": reason })
 }
 
@@ -66,7 +66,7 @@ fn plan(st: &LocalState) -> Result<Plan, ClientError> {
             out.skipped.push(skip(
                 dir,
                 project,
-                "a transfer was cut off; resume it first".to_owned(),
+                "a transfer was cut off; resume it first",
             ));
             continue;
         }
@@ -100,7 +100,7 @@ fn plan(st: &LocalState) -> Result<Plan, ClientError> {
             } else {
                 "bringing it in needs a choice from you".to_owned()
             };
-            out.skipped.push(skip(dir, project, why));
+            out.skipped.push(skip(dir, project, &why));
             continue;
         }
         out.moves.push(Move {

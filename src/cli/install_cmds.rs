@@ -228,7 +228,7 @@ pub(super) fn print_install(choice: &Choice) -> CliResult {
     let config = super::user_config_path().ok_or("cannot find a config folder")?;
     let hosting = settle(hosting::load(&config)?, choice)?;
     for kind in kinds() {
-        install_service_of(&dest, request(kind, false, true, &hosting), None, &home)?;
+        install_service_of(&dest, &request(kind, false, true, &hosting), None, &home)?;
     }
     Ok(())
 }
@@ -247,7 +247,7 @@ pub(super) fn install(no_load: bool, choice: &Choice) -> CliResult {
     println!("installed {}", dest.display());
     let reached_at = apply_reach(&hosting)?;
     for kind in kinds() {
-        install_service_of(&dest, request(kind, no_load, false, &hosting), None, &home)?;
+        install_service_of(&dest, &request(kind, no_load, false, &hosting), None, &home)?;
     }
     println!(
         "this computer: {}, reached {} (port {})",

@@ -194,7 +194,7 @@ pub fn home_dir() -> Res<PathBuf> {
         .ok_or_else(|| "neither HOME nor USERPROFILE is set".into())
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     NotInstalled,
     /// The file exists but launchd is not running it (or this is not macOS).

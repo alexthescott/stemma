@@ -192,12 +192,12 @@ fn url_in(line: &str) -> usize {
     line.matches("http://").count() + line.matches("https://").count()
 }
 
-fn check(rule: &str, what: &str, expected: &[(&str, usize)], actual: Counts) {
+fn check(rule: &str, what: &str, expected: &[(&str, usize)], actual: &Counts) {
     let expected: Counts = expected
         .iter()
         .map(|(f, n)| ((*f).to_owned(), *n))
         .collect();
-    if actual == expected {
+    if *actual == expected {
         return;
     }
     let mut report = String::new();
@@ -229,7 +229,7 @@ fn unsafe_code_stays_where_it_is() {
         "unsafe",
         "unsafe code is only for the OS calls listed here",
         UNSAFE,
-        counts(&src(), &[], unsafe_in),
+        &counts(&src(), &[], unsafe_in),
     );
 }
 
@@ -239,7 +239,7 @@ fn programs_are_started_only_from_the_listed_places() {
         "commands",
         "a new place starts a program; check its arguments never come from a request",
         COMMANDS,
-        counts(&src(), &[], command_in),
+        &counts(&src(), &[], command_in),
     );
 }
 
@@ -249,7 +249,7 @@ fn sql_is_never_built_from_request_text() {
         "sql",
         "SQL built with format!; values must be ? parameters, and any name a constant",
         FORMATTED_SQL,
-        counts(&src(), &[], formatted_sql_in),
+        &counts(&src(), &[], formatted_sql_in),
     );
 }
 
@@ -259,7 +259,7 @@ fn request_handling_code_has_no_new_ways_to_panic() {
         "panics",
         "unwrap/expect where a bad request, peer or file must produce an error instead",
         PANICS,
-        counts(&src(), PANIC_SCOPE, panic_in),
+        &counts(&src(), PANIC_SCOPE, panic_in),
     );
 }
 
@@ -269,7 +269,7 @@ fn production_code_names_no_new_web_address() {
         "urls",
         "this app never calls home; a new address in production code needs a reason",
         URLS,
-        counts(&src(), &[], url_in),
+        &counts(&src(), &[], url_in),
     );
 }
 
@@ -288,7 +288,8 @@ fn the_counter_sees_what_it_should_and_ignores_comments_and_tests() {
 #[test]
 fn a_table_that_is_out_of_date_is_reported_with_the_fix() {
     let actual: Counts = [("server/a.rs".to_owned(), 2)].into();
-    let result = std::panic::catch_unwind(|| check("panics", "why", &[("server/a.rs", 1)], actual));
+    let result =
+        std::panic::catch_unwind(|| check("panics", "why", &[("server/a.rs", 1)], &actual));
     let message = *result.unwrap_err().downcast::<String>().unwrap();
     assert!(
         message.contains("server/a.rs: 2 found, 1 allowed"),

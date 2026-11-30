@@ -109,7 +109,7 @@ pub fn content_disposition(disposition: Disposition, name: &str) -> String {
     format!("{kind}; filename=\"{ascii}\"; filename*=UTF-8''{encoded}")
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RangeSpec {
     Full,
     /// Inclusive byte range.
@@ -232,7 +232,7 @@ pub fn respond(
     req_headers: &HeaderMap,
     source: Source,
     size: u64,
-    meta: FileMeta,
+    meta: &FileMeta,
 ) -> Response {
     let etag = format!("\"{}\"", meta.etag);
     let mut res = if client_has(req_headers, &etag) {
@@ -242,7 +242,7 @@ pub fn respond(
             req_headers.get(header::RANGE).and_then(|v| v.to_str().ok()),
             size,
         );
-        build(state, source, size, range, &meta)
+        build(state, source, size, range, meta)
     };
     let h = res.headers_mut();
     if let Ok(v) = HeaderValue::from_str(&etag) {

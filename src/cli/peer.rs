@@ -12,7 +12,7 @@ use crate::repo::{DataDir, LineSync, ProjectId, Repo, INVITE_TTL_SECS};
 use clap::{Args, Subcommand};
 use serde_json::json;
 
-#[derive(Subcommand)]
+#[derive(Subcommand, Clone, Copy)]
 pub enum NodeCommand {
     /// Show this node's name, public key and fingerprint (creating the key the first time).
     Show,

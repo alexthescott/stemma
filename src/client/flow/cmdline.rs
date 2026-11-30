@@ -85,7 +85,7 @@ fn run_action(
 }
 
 /// `stemma reconcile`: prints the result as JSON.
-pub fn cli(req: CliRequest, cfg: &Path) -> Result<(), Box<dyn std::error::Error>> {
+pub fn cli(req: &CliRequest, cfg: &Path) -> Result<(), Box<dyn std::error::Error>> {
     use super::super::links;
     let mut all = links::load(cfg)?;
     let hits = all.select(&req.target);
@@ -97,7 +97,7 @@ pub fn cli(req: CliRequest, cfg: &Path) -> Result<(), Box<dyn std::error::Error>
         )
         .into());
     };
-    let out = run_action(&req, &mut all.links[i], cfg)?;
+    let out = run_action(req, &mut all.links[i], cfg)?;
     links::store_one(cfg, &all.links[i])?;
     println!("{}", serde_json::to_string_pretty(&out)?);
     Ok(())

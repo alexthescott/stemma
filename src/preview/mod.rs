@@ -283,7 +283,7 @@ fn worker(shared: &Shared, rx: &Mutex<Receiver<Job>>) {
                     shared,
                     &job.content,
                     kind,
-                    Err("preview worker panicked".into()),
+                    &Err("preview worker panicked".into()),
                 );
             }
         }
@@ -325,13 +325,13 @@ fn kinds_for(class: Class, ext: &str) -> Vec<Kind> {
     }
 }
 
-fn record(shared: &Shared, content: &Hash, kind: Kind, result: Result<String, Failure>) {
+fn record(shared: &Shared, content: &Hash, kind: Kind, result: &Result<String, Failure>) {
     // Most audio has no embedded art; that is an answer, not something to log.
-    if let (Err(msg), true) = (&result, kind != Kind::Cover) {
+    if let (Err(msg), true) = (result, kind != Kind::Cover) {
         log_warn!("preview", "{kind} for {content} failed: {msg}");
     }
     let mut repo = shared.repo.lock_or_recover();
-    let outcome = match &result {
+    let outcome = match result {
         Ok(rel) => repo.preview_set(content, kind.as_str(), "ok", Some(rel)),
         Err(_) => repo.preview_set(content, kind.as_str(), "failed", None),
     };
@@ -383,7 +383,7 @@ fn process(shared: &Shared, job: &Job) {
     if let Err(msg) = materialize() {
         let _ = fs::remove_file(&input);
         for kind in kinds_for(job.class, &job.ext) {
-            record(shared, &job.content, kind, Err(msg.clone()));
+            record(shared, &job.content, kind, &Err(msg.clone()));
         }
         return;
     }
@@ -413,7 +413,7 @@ fn build_cover(shared: &Shared, job: &Job, input: &Path, stem: &str) {
             })
         }
     };
-    record(shared, &job.content, Kind::Cover, result);
+    record(shared, &job.content, Kind::Cover, &result);
 }
 
 /// Every thumbnail size that is switched on.
@@ -430,7 +430,7 @@ fn build_thumbs(shared: &Shared, job: &Job, input: &Path, stem: &str) {
             size,
         )
         .and_then(|(produced, ext)| publish(shared, &job.content, kind, &produced, ext));
-        record(shared, &job.content, kind, result);
+        record(shared, &job.content, kind, &result);
     }
 }
 
@@ -446,7 +446,7 @@ fn build_audio(shared: &Shared, job: &Job, input: &Path, stem: &str) {
         let meta = audio::probe_json(probe, input).and_then(|json| {
             publish_json(shared, job, Kind::Meta, &format!("{stem}-meta.json"), json)
         });
-        record(shared, &job.content, Kind::Meta, meta);
+        record(shared, &job.content, Kind::Meta, &meta);
     }
     let Some(bin) = shared.tools.ffmpeg.as_deref() else {
         for kind in kinds_for(job.class, &job.ext)
@@ -457,7 +457,7 @@ fn build_audio(shared: &Shared, job: &Job, input: &Path, stem: &str) {
                 shared,
                 &job.content,
                 kind,
-                Err("ffmpeg is not installed".into()),
+                &Err("ffmpeg is not installed".into()),
             );
         }
         return;
@@ -472,7 +472,7 @@ fn build_audio(shared: &Shared, job: &Job, input: &Path, stem: &str) {
                 json,
             )
         });
-        record(shared, &job.content, Kind::Waveform, wave);
+        record(shared, &job.content, Kind::Waveform, &wave);
     }
     if !audio::browser_friendly(&job.ext) && shared.allows(Kind::Audio) {
         let produced = shared.tmp.join(format!("{stem}-proxy.m4a"));
@@ -481,7 +481,7 @@ fn build_audio(shared: &Shared, job: &Job, input: &Path, stem: &str) {
         if proxy.is_err() {
             let _ = fs::remove_file(&produced);
         }
-        record(shared, &job.content, Kind::Audio, proxy);
+        record(shared, &job.content, Kind::Audio, &proxy);
     }
 }
 

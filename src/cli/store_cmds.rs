@@ -173,8 +173,8 @@ pub(super) fn store_command(command: Command, root: &Path) -> CliResult {
         }
         Command::Verify { project, repair } => verify_command(root, project.as_deref(), repair),
         Command::Storage { limit, json } => storage_command(root, limit.as_deref(), json),
-        Command::Backup(args) => backup_command(root, args),
-        Command::Serve(args) => serve_command(root, args),
+        Command::Backup(args) => backup_command(root, &args),
+        Command::Serve(args) => serve_command(root, &args),
         Command::Gc { delete, grace_secs } => gc_command(root, delete, grace_secs),
         Command::Previews {
             command: PreviewsCommand::Prune { max_mb, delete },
@@ -581,7 +581,7 @@ fn verify_command(root: &Path, project: Option<&str>, repair: bool) -> CliResult
     Err("verification failed".into())
 }
 
-fn backup_command(root: &Path, args: BackupArgs) -> CliResult {
+fn backup_command(root: &Path, args: &BackupArgs) -> CliResult {
     let dd = DataDir::open(root)?;
     let options = crate::repo::BackupOptions {
         mirror: args.mirror,
@@ -659,7 +659,7 @@ fn verify_backup(to: &Path) -> CliResult {
     Ok(())
 }
 
-fn serve_command(root: &Path, args: ServeArgs) -> CliResult {
+fn serve_command(root: &Path, args: &ServeArgs) -> CliResult {
     let bind = args.bind;
     if !bind.ip().is_loopback() {
         if !args.allow_remote {
