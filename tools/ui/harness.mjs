@@ -16,6 +16,19 @@ export const BIN = process.env.STEMMA_BIN || join(root, process.platform === 'wi
 export const args = process.argv.slice(2);
 export const shotsDir = args.includes('--shots') ? resolve(args[args.indexOf('--shots') + 1]) : null;
 export const keep = args.includes('--keep');
+/** `--all-sizes` adds the edge sizes (smallest phone, wide desktop) to the layout sweep. */
+export const allSizes = args.includes('--all-sizes');
+/** `--only <scenario>`: set up the nodes and sign in, then run just that scenario. */
+export const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
+/** The sizes the layout sweep runs at. `edge` ones run only with --all-sizes. Touch sizes report
+ *  `pointer: coarse` and `hover: none` like a phone or tablet does. */
+export const VIEWPORTS = {
+  phone: { w: 390, h: 844, touch: true },
+  'small-phone': { w: 320, h: 568, touch: true, edge: true },
+  tablet: { w: 820, h: 1180, touch: true },
+  desktop: { w: 1280, h: 900, touch: false },
+  wide: { w: 1920, h: 1080, touch: false, edge: true },
+};
 export const PASSWORD = 'correct horse battery';
 export const A_PORT = 18480, B_PORT = 18481, LOCAL_PORT = 18482, SETUP_PORT = 18483, CDP_PORT = 19333;
 
@@ -23,6 +36,7 @@ const BROWSERS = [
   process.env.BROWSER,
   '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/Applications/Chromium.app/Contents/MacOS/Chromium',
   '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/microsoft-edge',
   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
   'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
@@ -113,6 +127,19 @@ export class Page {
   async size(w, h, mobile = false) {
     await this.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile });
   }
+  /** One of VIEWPORTS: its size, and touch input (with coarse pointer, no hover) on the touch ones. */
+  async device(name) {
+    const v = VIEWPORTS[name];
+    await this.size(v.w, v.h, v.touch);
+    await this.send('Emulation.setTouchEmulationEnabled', { enabled: v.touch, maxTouchPoints: v.touch ? 5 : 1 });
+    await this.send('Emulation.setEmulatedMedia', { features: [
+      { name: 'prefers-color-scheme', value: 'dark' },
+      { name: 'pointer', value: v.touch ? 'coarse' : 'fine' }, { name: 'any-pointer', value: v.touch ? 'coarse' : 'fine' },
+      { name: 'hover', value: v.touch ? 'none' : 'hover' }, { name: 'any-hover', value: v.touch ? 'none' : 'hover' },
+    ] });
+  }
+  /** Back to the desktop size every scenario starts from. */
+  restore() { return this.device('desktop'); }
 }
 
 /** Throws if something already listens on `port`: a node left over from an earlier run would

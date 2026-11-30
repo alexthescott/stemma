@@ -788,9 +788,16 @@ dialog.editor-dialog { width: min(920px, 96vw); }
   .dock .button.small, .dock .button.round { min-height: 44px; }
 }
 @media (pointer: coarse) {
-  .item .more { display: inline-flex; }
-  .as-list .item .more { width: 36px; height: 36px; }
+  .item .more { display: inline-flex; width: 44px; height: 44px; }
+  .as-list .item .more { width: 44px; height: 44px; }
   .ctx-item { min-height: 44px; }
+  /* Apple's 44x44 tap target for everything a finger presses (tools/ui/layout.mjs checks it). */
+  .button.small, .content select, .toolbar select { min-height: 44px; }
+  .button.small, .toplink, .crumbs a { min-width: 44px; justify-content: center; }
+  .brand, .toplink, .crumb, .crumbs a, .dock-link, td a, th a { display: inline-flex; align-items: center; min-height: 44px; }
+  input[type=checkbox]:not(label input), input[type=radio]:not(label input) { width: 44px; height: 44px; margin: 0; }
+  label:has(> input[type=checkbox], > input[type=radio]) { min-height: 44px; display: flex; align-items: center; }
+  .ls-summary > a, summary { display: flex; align-items: center; min-height: 44px; }
 }
 @media (max-width: 640px) {
   .surface.as-icons { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
@@ -804,6 +811,7 @@ dialog.editor-dialog { width: min(920px, 96vw); }
 .auto-next { white-space: nowrap; }
 .auto-next[aria-pressed="true"] { background: var(--sig); color: var(--on-sig); border-color: var(--sig); }
 .dock .button.small { min-width: 40px; }
+@media (pointer: coarse) { .dock .button.small { min-width: 44px; } }
 
 /* Profile pictures (avatar.js). Round; initials show until a picture is set. */
 .avatar { display: inline-grid; place-items: center; border-radius: 50%; overflow: hidden; flex: none;
@@ -923,6 +931,7 @@ dialog.editor-dialog { width: min(920px, 96vw); }
 .info-pane[open] > summary { color: var(--ink); }
 .info-pane > :not(summary) { border-left: 2px solid var(--ink); padding-left: 1rem; margin-left: .25rem; }
 .cache-win td.toggle input, .cache-win .check input { width: 1.25rem; height: 1.25rem; }
+@media (pointer: coarse) { .cache-win td.toggle input { width: 44px; height: 44px; } }
 .cache-win tr.muted th, .cache-win tr.muted td.num { opacity: .6; }
 
 /* ---- lines: merge flow, delete, deleted lines ---- */
@@ -993,6 +1002,7 @@ dialog.merge-flow { width: min(960px, 96vw); }
 .hub-table .sync-none, .hub-table .ls-never_synced, .hub-table .ls-offline { color: var(--mute); }
 .hub-table .cell-btn { background: none; border: 1px solid var(--ink); padding: .1rem .5rem; font: inherit; color: inherit; cursor: pointer; min-height: 32px; }
 .hub-table .cell-btn:hover { background: var(--ink); color: var(--paper); }
+@media (pointer: coarse) { .hub-table .cell-btn { min-height: 44px; } }
 .hub-table .hub-detail > td { padding: 0; }
 .hub-table .hub-detail[hidden] { display: none; }
 .hub-glyphs { margin: .25rem 0 0; font-size: .85rem; }

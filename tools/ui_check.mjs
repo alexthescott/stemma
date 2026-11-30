@@ -3,7 +3,7 @@
 // --shots <dir>, writes the README screenshots. It never touches a real library: it makes its own
 // temporary data directories, serves on spare localhost ports, and shuts everything down.
 //
-//   cargo build && node tools/ui_check.mjs [--shots docs/screenshots] [--keep]
+//   cargo build && node tools/ui_check.mjs [--shots docs/screenshots] [--keep] [--all-sizes] [--only <scenario>]
 //
 // The harness (tools/ui/harness.mjs) holds what is shared; each scenario is one file in tools/ui/
 // and runs in the order listed below, in the one browser page, on the same two nodes.
@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { rmSync } from 'node:fs';
-import { A_PORT, B_PORT, CDP_PORT, LOCAL_PORT, PASSWORD, SETUP_PORT, Page, browserPath, check, cli, failures, folder, keep, noise, passed, portFree, procs, serve, sleep, tmp, waitHttp } from './ui/harness.mjs';
+import { A_PORT, B_PORT, CDP_PORT, LOCAL_PORT, PASSWORD, SETUP_PORT, Page, browserPath, check, cli, failures, folder, keep, noise, only, passed, portFree, procs, serve, sleep, tmp, waitHttp } from './ui/harness.mjs';
 import { account } from './ui/account.mjs';
 import { player } from './ui/player.mjs';
 import { settings } from './ui/settings.mjs';
@@ -30,6 +30,7 @@ import { worker } from './ui/worker.mjs';
 import { playback } from './ui/playback.mjs';
 import { live } from './ui/live.mjs';
 import { nodegone } from './ui/nodegone.mjs';
+import { layout } from './ui/layout.mjs';
 
 async function main() {
   for (const port of [A_PORT, B_PORT, LOCAL_PORT, SETUP_PORT, CDP_PORT]) await portFree(port);
@@ -86,9 +87,8 @@ async function main() {
   // event stream, so the waveform, live-update and upload-retry checks failed for no fault of the app.
   await page.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await page.send('Page.bringToFront');
-  await page.size(1280, 900);
-  // Screenshots are dark. Pages with no account (client mode) follow the system's choice, so ask for dark there too.
-  await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  // Desktop size, mouse input, and dark: pages with no account (client mode) follow the system's choice.
+  await page.restore();
   const errors = [];
   page.ws.addEventListener('message', (m) => { const d = JSON.parse(m.data); if (d.method === 'Runtime.exceptionThrown') errors.push(d.params.exceptionDetails.exception?.description || d.params.exceptionDetails.text); });
 
@@ -101,23 +101,12 @@ async function main() {
 
 
   const ctx = { page, A, B, aUrl, bUrl, bCode, nodeA, errors };
-  await account(ctx);
-  await player(ctx);
-  await settings(ctx);
-  await lines(ctx);
-  await nodes(ctx);
-  await folders(ctx);
-  await desktop(ctx);
-  await localsync(ctx);
-  await firstrun(ctx);
-  await themes(ctx);
-  // Late: it takes the tab to the laptop and back, and the passkey kept for localhost does not
-  // survive that. Everything after it starts from a fresh page and changes no settings.
-  await signin(ctx);
-  await worker(ctx);
-  await playback(ctx);
-  await live(ctx);
-  await nodegone(ctx);
+  // In order: signin is late because it takes the tab to the laptop and back, and the passkey kept
+  // for localhost does not survive that. Everything after it starts from a fresh page and changes no
+  // settings. layout comes before nodegone, which stops the mini.
+  const scenarios = { account, player, settings, lines, nodes, folders, desktop, localsync, firstrun, themes, signin, worker, playback, live, layout, nodegone };
+  if (only && !scenarios[only]) throw new Error(`no scenario called ${only} (there are: ${Object.keys(scenarios).join(', ')})`);
+  for (const [name, run] of Object.entries(scenarios)) if (!only || only === name) await run(ctx);
 }
 
 try { await main(); } catch (err) { failures.push(String(err.stack || err)); console.error(err); }

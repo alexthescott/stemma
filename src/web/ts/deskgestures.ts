@@ -24,9 +24,20 @@ export function attachLongPress(surface: HTMLElement, onPress: (event: PointerEv
     if (e.pointerType !== 'touch') return;
     const node = (e.target as Element).closest<HTMLElement>('.item');
     clearTimeout(timer);
-    timer = setTimeout(() => { timer = null!; onPress(e, node); }, LONG_PRESS_MS);
+    timer = setTimeout(() => { timer = null!; onPress(e, node); swallowNextClick(); }, LONG_PRESS_MS);
   });
   for (const type of ['pointerup', 'pointercancel', 'pointermove']) surface.addEventListener(type, cancel);
+}
+
+/** The menu a long press opens is under the finger, and lifting it can still send a click: without
+ *  this that click chose the menu item it landed on. Only the click that ends this press is eaten. */
+function swallowNextClick() {
+  const eat = (c: Event) => { c.preventDefault(); c.stopPropagation(); done(); };
+  const done = () => { window.removeEventListener('click', eat, true); window.removeEventListener('pointerdown', later, true); };
+  const later = () => setTimeout(done, 0); // a new touch: its own click is a real one
+  window.addEventListener('click', eat, true);
+  window.addEventListener('pointerdown', later, true);
+  setTimeout(done, 1500);
 }
 
 const rectOf = (a: Point, b: Point): Box => ({

@@ -34,6 +34,12 @@ Hover a version for its card; click it (or the widen button) for the full histor
 | ![Now-playing bar with auto-next while browsing a folder](docs/screenshots/audio-queue-dark.png) | ![Storage: drive, limit and every project's size](docs/screenshots/storage.png) |
 | ![Nodes: linking, directions, fetch](docs/screenshots/nodes.png) | |
 
+On a phone (every page is checked at phone, tablet and desktop sizes, with 44-point touch targets):
+
+| | | |
+|---|---|---|
+| ![Project list on a phone](docs/screenshots/projects-phone.png) | ![Project page on a phone](docs/screenshots/project-phone.png) | ![Audio viewer on a phone](docs/screenshots/audio-phone.png) |
+
 ## Build
 
 ```sh
