@@ -69,12 +69,31 @@ function seekable(bar: HTMLElement) {
     const d = ev.key === 'ArrowRight' ? 5 : ev.key === 'ArrowLeft' ? -5 : 0;
     if (!d) return;
     ev.preventDefault();
-    audio.currentTime = Math.max(0, Math.min(audio.duration || 0, audio.currentTime + d));
+    nudge(d);
   });
 }
 
 const isPlaying = () => !audio.paused && !audio.ended;
 const togglePlay = () => { if (audio.paused) resume(); else audio.pause(); };
+const nudge = (d: number) => { audio.currentTime = Math.max(0, Math.min(audio.duration || 0, audio.currentTime + d)); };
+
+/** The page-wide player keys, as on YouTube: space or k plays and pauses, j and l go back and
+ *  forward 10 seconds. Only while a track is loaded, never while typing, and never over a key
+ *  something on the page already handled (the waveform, the file desktop's type-to-find). */
+export function playerKey(ev: KeyboardEvent): boolean {
+  if (ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || !getTrack()) return false;
+  const t = ev.target as HTMLElement | null;
+  if (t?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return false;
+  const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
+  // Space on a focused button or link presses it; that is its job, not the player's.
+  if (k === ' ' && t?.closest?.('button, a[href], summary, [role="button"], [role="menuitem"]')) return false;
+  if (k === ' ' || k === 'k') { if (!ev.repeat) togglePlay(); } // a held key toggles once, not on every repeat
+  else if (k === 'j') nudge(-10);
+  else if (k === 'l') nudge(10);
+  else return false;
+  ev.preventDefault();
+  return true;
+}
 const trackTitle = (t: Track) => t.tagTitle || t.title || '';
 const artSrc = (t: Track | null) => t?.artwork?.[0]?.src || '';
 const byline = (t: Track) => [t.artist, t.album].filter(Boolean).join(' · ');
@@ -164,7 +183,7 @@ function createSheet(onOpened: () => void) {
     const { signal } = abort;
     const closeBtn = h('button', { type: 'button', class: 'button small', 'aria-label': 'Close the player', onclick: close }, '⌄ close');
     const stop = h('button', { type: 'button', class: 'button small', onclick: () => { close(); clearTrack(); } }, 'stop');
-    const skip = (d: number) => () => { audio.currentTime = Math.max(0, Math.min(audio.duration || 0, audio.currentTime + d)); };
+    const skip = (d: number) => () => nudge(d);
     root = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Now playing' },
       h('div', { class: 'sheet-top' }, closeBtn, h('span', { class: 'muted' }, 'now playing'), stop),
       h('div', { class: 'sheet-scroll' },
@@ -263,6 +282,7 @@ export function mountDock() {
   for (const ev of ['play', 'pause', 'ended']) audio.addEventListener(ev, paintAll);
   for (const ev of ['timeupdate', 'loadedmetadata', 'durationchange']) audio.addEventListener(ev, paintTime);
   onChange(paintAll);
+  document.addEventListener('keydown', playerKey);
   dockRefresh = paintAll;
   paintAll();
 }

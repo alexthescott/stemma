@@ -248,6 +248,7 @@ export function attachInput(d) {
             pending.set(pending.ops.slice(0, -1));
         }
         else if (!mod && !e.altKey && k.length === 1) {
+            e.preventDefault(); // claimed, so dock.ts's player keys (j/k/l) skip it
             const now = Date.now();
             d.typed = typedSoFar(d.typed, d.typedAt, k, now);
             d.typedAt = now;

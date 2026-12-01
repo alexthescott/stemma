@@ -115,6 +115,65 @@ export async function player(ctx) {
   check(sheet.closed, 'Escape closes the sheet');
   check(sheet.stopped, 'stop on the sheet ends playback and hides the mini player');
 
+  // The page-wide player keys (YouTube's): space and k play/pause, j and l skip 10 s; never while
+  // typing, never over a focused button's own space, and never over the desktop's type-to-find.
+  const keys = await page.eval(`${mod('player.js')}.then(async (p) => {
+    const { playerKey } = await ${mod('dock.js')};
+    const a = p.audio;
+    const calls = [];
+    const play = a.play, pause = a.pause;
+    a.play = () => { calls.push('play'); return Promise.resolve(); };
+    a.pause = () => { calls.push('pause'); };
+    let t = 30;
+    Object.defineProperty(a, 'currentTime', { configurable: true, get: () => t, set: (v) => { t = v; } });
+    Object.defineProperty(a, 'duration', { configurable: true, get: () => 60 });
+    Object.defineProperty(a, 'paused', { configurable: true, get: () => !calls.length || calls[calls.length - 1] === 'pause' });
+    const press = (key, target = document.body, extra = {}) => {
+      const ev = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...extra });
+      target.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+    const out = {};
+    out.idle = press('k') || press(' ');
+    // A real (silent) WAV, so the element has a source and nothing errors.
+    const wav = new Uint8Array(46); const dv = new DataView(wav.buffer);
+    [...'RIFF'].forEach((c, i) => { wav[i] = c.charCodeAt(0); }); dv.setUint32(4, 38, true);
+    [...'WAVEfmt '].forEach((c, i) => { wav[8 + i] = c.charCodeAt(0); });
+    dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true); dv.setUint32(24, 8000, true);
+    dv.setUint32(28, 16000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+    [...'data'].forEach((c, i) => { wav[36 + i] = c.charCodeAt(0); }); dv.setUint32(40, 2, true);
+    p.loadTrack({ key: 'ui-keys', title: 'keys.wav', src: URL.createObjectURL(new Blob([wav], { type: 'audio/wav' })) });
+    calls.length = 0;
+    press(' '); press('k'); press('K');
+    out.toggles = calls.join(',');
+    press('k', document.body, { repeat: true });
+    out.repeat = calls.length;
+    press('j'); out.back = t;
+    press('l'); press('l'); out.fwd = t;
+    press('l'); press('l'); press('l'); out.clamped = t;
+    const input = document.createElement('input'); document.body.append(input);
+    out.typing = press('k', input) || press(' ', input);
+    input.remove();
+    const btn = document.createElement('button'); document.body.append(btn);
+    out.buttonSpace = press(' ', btn);
+    out.buttonK = press('k', btn);
+    btn.remove();
+    out.cmd = press('k', document.body, { metaKey: true });
+    const claimed = new KeyboardEvent('keydown', { key: 'l', cancelable: true }); claimed.preventDefault();
+    out.claimed = playerKey(claimed);
+    p.clearTrack();
+    for (const k of ['currentTime', 'duration', 'paused']) delete a[k];
+    a.play = play; a.pause = pause;
+    return out;
+  })`);
+  check(!keys.idle, 'the player keys do nothing while no track is loaded');
+  check(keys.toggles === 'play,pause,play', `space, k and K play and pause the loaded track (${keys.toggles})`);
+  check(keys.repeat === 3, 'holding k toggles once, not on every key repeat');
+  check(keys.back === 20 && keys.fwd === 40 && keys.clamped === 60, `j goes back and l forward 10 s, within the track (${JSON.stringify(keys)})`);
+  check(!keys.typing, 'the player keys leave typing in a field alone');
+  check(!keys.buttonSpace && keys.buttonK, 'space on a focused button presses the button; k still toggles');
+  check(!keys.cmd && !keys.claimed, 'the player keys skip shortcuts with a modifier and keys the page already handled');
+
   await page.go('#/');
   await page.waitFor("document.querySelector('.project-list')", 'the project list');
   await sleep(500);
