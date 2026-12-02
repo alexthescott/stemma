@@ -91,7 +91,7 @@ pub fn compute(
         for m in &p.manifests {
             let chunks = chunk_lists.entry(*m).or_insert_with(|| {
                 let bytes = blobs.get(m).ok()?;
-                let manifest = Manifest::decode(&bytes).ok()?;
+                let manifest = Manifest::decode_stored(&bytes, m).ok()?;
                 Some(Arc::new(
                     manifest
                         .entries()

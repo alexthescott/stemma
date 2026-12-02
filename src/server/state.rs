@@ -365,8 +365,10 @@ impl AppState {
                 .blobs
                 .get(&manifest_id)
                 .map_err(|e| ApiError::from(RepoError::from(e)))?;
-            let manifest =
-                Arc::new(Manifest::decode(&bytes).map_err(|e| ApiError::from(RepoError::from(e)))?);
+            let manifest = Arc::new(
+                Manifest::decode_stored(&bytes, &manifest_id)
+                    .map_err(|e| ApiError::from(RepoError::from(e)))?,
+            );
             inner
                 .manifests
                 .lock_or_recover()

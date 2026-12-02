@@ -17,7 +17,11 @@ changing any rule below requires bumping `format_version`.
 6. Arrays keep their meaningful order (see below).
 
 The reference implementation is `src/model/mod.rs`. Decoders **re-encode and compare**, so any
-non-canonical input (extra keys, whitespace, unsorted entries) is rejected.
+non-canonical input (extra keys, whitespace, unsorted entries) is rejected. One exception: a
+manifest read back from this node's own store whose bytes still hash to its id skips the re-encode,
+because it was checked before it was stored (`Manifest::decode_stored`; see
+`decisions/2026-12-01-model-stored-manifest-decode.md`). Anything from outside, and `stemma verify`,
+always gets the full check.
 
 ## Manifest
 

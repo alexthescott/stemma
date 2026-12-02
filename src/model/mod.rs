@@ -134,6 +134,26 @@ impl Manifest {
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, ModelError> {
+        let m = Self::decode_fields(bytes)?;
+        // Re-encoding rejects unsorted or non-minimal dirs, unknown keys and stray whitespace.
+        if m.encode() != bytes {
+            return Err(ModelError::NonCanonical);
+        }
+        Ok(m)
+    }
+
+    /// A manifest read back from the store under `id`. Bytes that still hash to `id` are the ones
+    /// checked canonical before they were stored, so the re-encode is skipped; anything else gets
+    /// the full check. Why: docs/decisions/2026-12-01-model-stored-manifest-decode.md
+    pub fn decode_stored(bytes: &[u8], id: &Hash) -> Result<Self, ModelError> {
+        if Hash::of(bytes) == *id {
+            Self::decode_fields(bytes)
+        } else {
+            Self::decode(bytes)
+        }
+    }
+
+    fn decode_fields(bytes: &[u8]) -> Result<Self, ModelError> {
         let v = parse(bytes)?;
         check_version(&v)?;
         let entries = field(&v, "entries")?
@@ -155,12 +175,7 @@ impl Manifest {
                 })
                 .collect::<Result<_, _>>()?,
         };
-        // Re-encoding rejects unsorted or non-minimal dirs, unknown keys and stray whitespace.
-        let m = Self::with_dirs(entries, dirs)?;
-        if m.encode() != bytes {
-            return Err(ModelError::NonCanonical);
-        }
-        Ok(m)
+        Self::with_dirs(entries, dirs)
     }
 }
 

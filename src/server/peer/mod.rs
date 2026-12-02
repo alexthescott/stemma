@@ -565,7 +565,8 @@ async fn chunk_set(state: &AppState, snapshot: Hash) -> ApiResult<Arc<HashSet<Ha
         let bytes = store
             .get(&manifest_id)
             .map_err(|e| ApiError::from(RepoError::from(e)))?;
-        let manifest = Manifest::decode(&bytes).map_err(|e| ApiError::from(RepoError::from(e)))?;
+        let manifest = Manifest::decode_stored(&bytes, &manifest_id)
+            .map_err(|e| ApiError::from(RepoError::from(e)))?;
         Ok(Arc::new(
             manifest
                 .entries()

@@ -620,7 +620,7 @@ impl Repo {
             if let Some(s) = states.get(manifest_id) {
                 return Ok(s.clone());
             }
-            let m = Manifest::decode(&self.blobs.get(manifest_id)?)?;
+            let m = Manifest::decode_stored(&self.blobs.get(manifest_id)?, manifest_id)?;
             let s: State = m
                 .entries()
                 .iter()
@@ -656,7 +656,7 @@ impl Repo {
     pub fn manifest_of(&self, snapshot: &Hash) -> Result<Manifest> {
         let info = self.snapshot(snapshot)?;
         let bytes = self.blobs.get(&info.snapshot.manifest_id)?;
-        Ok(Manifest::decode(&bytes)?)
+        Ok(Manifest::decode_stored(&bytes, &info.snapshot.manifest_id)?)
     }
 
     pub fn projects(&self) -> Result<Vec<ProjectInfo>> {

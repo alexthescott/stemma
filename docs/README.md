@@ -40,6 +40,7 @@ lines (`/comment-audit` does this); name it `YYYY-MM-DD-<area>-<topic>.md`.
 | [client-case-only-renames](decisions/2026-11-30-client-case-only-renames.md) | case-only renames on drives that ignore case |
 | [client-down-sync-safety](decisions/2026-11-30-client-down-sync-safety.md) | the rules for bringing a folder down |
 | [peer-project-scoped-references](decisions/2026-11-30-peer-project-scoped-references.md) | a pull or push refers only to what the project holds |
+| [model-stored-manifest-decode](decisions/2026-12-01-model-stored-manifest-decode.md) | stored manifests skip the re-encode when their hash matches |
 | [preview-prebuild](decisions/2026-11-30-preview-prebuild.md) | pre-building previews in the background |
 | [preview-waveform-peaks](decisions/2026-11-30-preview-waveform-peaks.md) | how many peaks a waveform keeps |
 | [repo-history-purge](decisions/2026-11-30-repo-history-purge.md) | purge rewrites one project's history and nothing else |

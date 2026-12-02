@@ -135,6 +135,25 @@ fn decode_rejects_non_canonical() {
 }
 
 #[test]
+fn decode_stored_skips_the_canonical_check_only_when_the_bytes_match_their_id() {
+    let m = Manifest::new(vec![entry("a", 1, false, b"a"), entry("b", 2, true, b"bb")]).unwrap();
+    let bytes = m.encode();
+    assert_eq!(Manifest::decode_stored(&bytes, &m.id()).unwrap(), m);
+    // Bytes that don't hash to the id they were asked for get the full check.
+    let pretty = [bytes.as_slice(), b"\n"].concat();
+    assert_eq!(
+        Manifest::decode_stored(&pretty, &m.id()),
+        Err(ModelError::NonCanonical)
+    );
+    // Trusted when they do: the store only ever holds manifests checked before they were put.
+    assert_eq!(
+        Manifest::decode_stored(&pretty, &Hash::of(&pretty)).unwrap(),
+        m
+    );
+    assert_eq!(Manifest::decode(&pretty), Err(ModelError::NonCanonical));
+}
+
+#[test]
 fn decode_rejects_unsorted_entries() {
     let json = format!(
         r#"{{"entries":[{},{}],"format_version":1}}"#,

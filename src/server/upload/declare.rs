@@ -63,7 +63,7 @@ fn known_files(
 ) -> Result<HashMap<Hash, ManifestEntry>, RepoError> {
     let mut known: HashMap<Hash, ManifestEntry> = HashMap::new();
     for id in manifests {
-        for e in Manifest::decode(&blobs.get(id)?)?.entries() {
+        for e in Manifest::decode_stored(&blobs.get(id)?, id)?.entries() {
             known.insert(e.file_hash, e.clone());
         }
     }
