@@ -55,7 +55,7 @@ export const check = (ok, what) => { if (ok) { passed++; console.log(`  ok   ${w
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function cli(store, argv, input) {
-  const r = spawnSync(BIN, ['--data-dir', store, ...argv], { input, encoding: 'utf8', env: { ...process.env, STEMMA_CLIENT_DIR: join(tmp, 'client') } });
+  const r = spawnSync(BIN, ['--data-dir', store, ...argv], { input, encoding: 'utf8', env: { ...process.env, STEMMA_CLIENT_DIR: join(tmp, 'client'), STEMMA_CACHE_DIR: join(tmp, 'cache') } });
   if (r.status !== 0) throw new Error(`stemma ${argv.join(' ')} failed:\n${r.stdout}${r.stderr}`);
   return r.stdout;
 }

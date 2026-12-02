@@ -57,7 +57,6 @@ Found by reading the code; the speed-ups below were not measured, so measure bef
   A pool of read-only SQLite connections (WAL allows it) would stop long reads from blocking logins.
 * Store chunk sizes in the manifest (a format change) so Range requests need no per-chunk `stat` at all. A short-lived
   in-memory cache covers most of the benefit today.
-* `stemma snapshot` hashes every file each time. A cached (size, mtime) to hash map like the sync client's would skip unchanged ones.
 * Previews copy the source file to `tmp/` before ffmpeg reads it, and decode an image once per thumbnail size.
 * Web UI: about 35 unbundled modules each revalidate on load; content-hashed URLs with long `max-age` would remove that.
 * Release profile: `lto = "fat"` and `codegen-units = 1` may give a few percent; not measured.

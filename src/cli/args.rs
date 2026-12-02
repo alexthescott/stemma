@@ -351,6 +351,10 @@ pub(super) struct SnapshotArgs {
     /// past the limit is kept with a warning.
     #[arg(long)]
     pub(super) within_limit: bool,
+    /// Read every file, even ones whose size and modified time match the last snapshot of this
+    /// folder (for an edit that kept its modified time).
+    #[arg(long)]
+    pub(super) rehash: bool,
 }
 
 #[derive(Args)]

@@ -39,6 +39,7 @@ lines (`/comment-audit` does this); name it `YYYY-MM-DD-<area>-<topic>.md`.
 | [cli-windows-running-binary](decisions/2026-11-30-cli-windows-running-binary.md) | replacing a running program on Windows |
 | [client-case-only-renames](decisions/2026-11-30-client-case-only-renames.md) | case-only renames on drives that ignore case |
 | [client-down-sync-safety](decisions/2026-11-30-client-down-sync-safety.md) | the rules for bringing a folder down |
+| [ingest-snapshot-stat-cache](decisions/2026-12-01-ingest-snapshot-stat-cache.md) | `snapshot` skips files with unchanged size and modified time |
 | [peer-project-scoped-references](decisions/2026-11-30-peer-project-scoped-references.md) | a pull or push refers only to what the project holds |
 | [model-stored-manifest-decode](decisions/2026-12-01-model-stored-manifest-decode.md) | stored manifests skip the re-encode when their hash matches |
 | [preview-prebuild](decisions/2026-11-30-preview-prebuild.md) | pre-building previews in the background |

@@ -27,6 +27,8 @@ PORT = 18487
 PASSWORD = "correct horse battery"
 ENV = dict(os.environ, PATH="/opt/homebrew/opt/rustup/bin:" + os.environ["PATH"])
 ENV.pop("STEMMA_DATA_DIR", None)
+# The snapshot stat cache goes under the run's temp dir (set in seed), never ~/Library/Caches.
+ENV.pop("STEMMA_CACHE_DIR", None)
 
 
 def run(*cmd, env=ENV, stdin=None):
@@ -51,6 +53,7 @@ def write_tree(root, count, rng):
 
 def seed(work, stemma, versions, files):
     store = os.path.join(work, "store")
+    ENV["STEMMA_CACHE_DIR"] = os.path.join(work, "cache")
     base = [stemma, "--data-dir", store]
     run(*base, "init", "--password-stdin", stdin=PASSWORD + "\n")
     run(*base, "project", "create", "song")

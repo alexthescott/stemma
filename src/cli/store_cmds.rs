@@ -4,7 +4,7 @@ use super::args::{
 use super::peer;
 use super::users::{init, user_command};
 use super::{open_repo, short, CliResult};
-use crate::ingest::{ingest_dir, IgnoreRules};
+use crate::ingest::{ingest_dir_reusing, IgnoreRules, Reuse, StatCache};
 use crate::repo::CommitInfo;
 use crate::repo::{checkout, gc_execute, gc_plan, verify, DataDir, Repo, MAIN_LINE};
 use std::error::Error;
@@ -311,20 +311,40 @@ fn delete_project(repo: &mut Repo, name: &str, yes: bool) -> CliResult {
     Ok(())
 }
 
+/// Where the stat cache for snapshotting `folder` into the store at `data_dir` lives. The name is
+/// a hash, so no folder name is ever joined onto a path.
+fn snapshot_cache_path(data_dir: &Path, folder: &Path) -> Option<std::path::PathBuf> {
+    let canon = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_owned());
+    let key = format!("{}\0{}", canon(data_dir).display(), canon(folder).display());
+    let name = format!("snapshot-{}.json", crate::model::Hash::of(key.as_bytes()));
+    crate::platform::cache_dir().map(|d| d.join(name))
+}
+
 fn snapshot_command(root: &Path, args: SnapshotArgs) -> CliResult {
     let (dd, mut repo) = open_repo(root)?;
     let pid = repo.project_id(&args.project)?;
     let rules = repo.ignore_rules(pid)?;
     let exclude = [dd.root().to_owned()];
+    let started = std::time::SystemTime::now();
+    let cache_path = snapshot_cache_path(dd.root(), &args.dir);
+    let cache = match (&cache_path, args.rehash) {
+        (Some(p), false) => StatCache::load(p),
+        _ => StatCache::default(),
+    };
+    let previous = match repo.line_head(pid, &args.line)? {
+        Some(head) if !cache.is_empty() => Some(repo.manifest_of(&head)?),
+        _ => None,
+    };
+    let reuse = Reuse::new(&cache, previous.as_ref(), started);
     if args.within_limit {
         // A dry run first: hash the folder without writing, so a refusal leaves the store as it was.
         let measure = crate::store::Measure::new(repo.blobs());
-        ingest_dir(&measure, &args.dir, &rules, &exclude)?;
+        ingest_dir_reusing(&measure, &args.dir, &rules, &exclude, &reuse)?;
         crate::repo::storage::capacity_now(repo.blobs(), dd.config.storage_limit_bytes, dd.root())?
             .check(measure.new_bytes())
             .map_err(|why| format!("snapshot refused, nothing stored. {why}"))?;
     }
-    let mut out = ingest_dir(repo.blobs(), &args.dir, &rules, &exclude)?;
+    let mut out = ingest_dir_reusing(repo.blobs(), &args.dir, &rules, &exclude, &reuse)?;
     for w in &out.warnings {
         eprintln!("warning: {w}");
     }
@@ -344,7 +364,14 @@ fn snapshot_command(root: &Path, args: SnapshotArgs) -> CliResult {
             message: &args.message,
         },
     )?;
-    println!("{}  {} files, {} bytes", id, out.files, out.bytes);
+    println!(
+        "{}  {} files, {} bytes, {} unchanged since the last snapshot",
+        id, out.files, out.bytes, out.reused
+    );
+    if let Some(p) = &cache_path {
+        // Only a cache: a snapshot that can't save it is still complete.
+        let _ = out.cache.save(p);
+    }
     // Over the limit is refused only with `--within-limit`; otherwise just reported.
     if let Some(limit) = dd.config.storage_limit_bytes {
         if let Ok(used) = crate::repo::storage::used_bytes(repo.blobs()) {

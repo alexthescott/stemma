@@ -56,7 +56,7 @@ Without ffmpeg everything else works and the UI shows a banner.
 ```sh
 stemma init --data-dir /Volumes/MyDrive/stemma          # prompts for the admin password
 stemma project create album
-stemma snapshot album --dir ~/Music/album-session -m "first take"
+stemma snapshot album --dir ~/Music/album-session -m "first take"   # later snapshots skip files whose size and modified time are unchanged; --rehash reads all
 stemma log album
 stemma fork-project album --from main --name album-remix   # zero bytes copied
 stemma checkout album main --to ~/Desktop/restore           # real files on disk (empty dir only)

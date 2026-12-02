@@ -3,11 +3,13 @@
 
 mod ignore;
 mod path;
+mod statcache;
 
 pub use ignore::IgnoreRules;
 pub use path::{
     component_to_nfc, nfc, normalize_relative, safe_join, validate_paths, windows_problem, Problem,
 };
+pub use statcache::{Reuse, StatCache};
 
 use crate::model::{Manifest, ManifestEntry, ModelError};
 use crate::store::{BlobStore, StoreError};
@@ -91,20 +93,39 @@ pub struct IngestOutput {
     pub warnings: Vec<Warning>,
     pub files: usize,
     pub bytes: u64,
+    /// Files taken from the previous version without being read.
+    pub reused: usize,
+    /// What to remember for the next snapshot of this folder.
+    pub cache: StatCache,
 }
 
 struct Found {
     abs: PathBuf,
     rel: String,
     executable: bool,
+    size: u64,
+    mtime_ns: u64,
 }
 
 /// `exclude`: directories (e.g. the data dir) to skip if they sit inside `root`.
+#[cfg(test)]
 pub fn ingest_dir(
     blobs: &dyn BlobStore,
     root: &Path,
     rules: &IgnoreRules,
     exclude: &[PathBuf],
+) -> Result<IngestOutput, IngestError> {
+    ingest_dir_reusing(blobs, root, rules, exclude, &Reuse::nothing())
+}
+
+/// Reads `root` into a manifest, taking unchanged files' entries from `reuse` instead of reading
+/// them. `exclude`: directories (e.g. the data dir) to skip if they sit inside `root`.
+pub fn ingest_dir_reusing(
+    blobs: &dyn BlobStore,
+    root: &Path,
+    rules: &IgnoreRules,
+    exclude: &[PathBuf],
+    reuse: &Reuse,
 ) -> Result<IngestOutput, IngestError> {
     if !root.is_dir() {
         return Err(IngestError::NotADirectory(root.to_owned()));
@@ -116,12 +137,21 @@ pub fn ingest_dir(
 
     let walked = Walk::run(root, rules, &exclude)?;
     reject_bad_paths(&walked.found, walked.problems)?;
-    let (entries, bytes) = store_files(blobs, &walked.found)?;
+    let (entries, bytes, reused) = store_files(blobs, &walked.found, reuse)?;
+    let cache = reuse.next(
+        walked
+            .found
+            .iter()
+            .zip(&entries)
+            .map(|(f, e)| (f.rel.clone(), f.size, f.mtime_ns, e.file_hash)),
+    );
     Ok(IngestOutput {
         files: entries.len(),
         manifest: Manifest::new(entries)?,
         warnings: walked.warnings,
         bytes,
+        reused,
+        cache,
     })
 }
 
@@ -144,16 +174,28 @@ fn reject_bad_paths(found: &[Found], mut problems: Vec<Problem>) -> Result<(), I
     }
 }
 
+/// Entries in `found` order. An error stops the folder: a file left out would read as deleted.
 fn store_files(
     blobs: &dyn BlobStore,
     found: &[Found],
-) -> Result<(Vec<ManifestEntry>, u64), IngestError> {
-    // Overlaps CPU-bound hashing with disk-bound flushes; results keep `found` order.
+    reuse: &Reuse,
+) -> Result<(Vec<ManifestEntry>, u64, usize), IngestError> {
+    let known: Vec<Option<&ManifestEntry>> = found
+        .iter()
+        .map(|f| reuse.unchanged(&f.rel, f.size, f.mtime_ns))
+        .collect();
+    let to_read: Vec<&Found> = found
+        .iter()
+        .zip(&known)
+        .filter(|(_, k)| k.is_none())
+        .map(|(f, _)| f)
+        .collect();
+    // Overlaps CPU-bound hashing with disk-bound flushes; results keep `to_read` order.
     let workers = std::thread::available_parallelism()
         .map_or(2, std::num::NonZero::get)
         .clamp(2, 6)
-        .min(found.len().max(1));
-    let slots = crate::parallel::try_map(found, workers, |f| {
+        .min(to_read.len().max(1));
+    let slots = crate::parallel::try_map(&to_read, workers, |f| {
         File::open(&f.abs)
             .map_err(IngestError::from)
             .and_then(|file| {
@@ -162,24 +204,33 @@ fn store_files(
     });
     // One flush for the whole folder, before any manifest can name these chunks.
     blobs.sync_barrier()?;
+    let mut read = slots.into_iter();
     let mut entries = Vec::with_capacity(found.len());
-    let mut bytes = 0;
-    for (f, slot) in found.iter().zip(slots) {
-        let rec = match slot {
-            Some(r) => r?,
-            // Skipped after another file failed; that error is returned when reached below.
-            None => continue,
+    let (mut bytes, mut reused) = (0, 0);
+    for (f, k) in found.iter().zip(known) {
+        let (size, file_hash, chunks) = if let Some(e) = k {
+            reused += 1;
+            (e.size, e.file_hash, e.chunks.clone())
+        } else {
+            match read.next().flatten() {
+                Some(r) => {
+                    let rec = r?;
+                    (rec.size, rec.file_hash, rec.chunks)
+                }
+                // Skipped after another file failed; that error is returned when reached.
+                None => continue,
+            }
         };
-        bytes += rec.size;
+        bytes += size;
         entries.push(ManifestEntry {
             path: f.rel.clone(),
-            size: rec.size,
+            size,
             executable: f.executable,
-            file_hash: rec.file_hash,
-            chunks: rec.chunks,
+            file_hash,
+            chunks,
         });
     }
-    Ok((entries, bytes))
+    Ok((entries, bytes, reused))
 }
 
 struct Walk<'a> {
@@ -233,8 +284,11 @@ impl<'a> Walk<'a> {
                 }
             } else if ft.is_file() {
                 if !self.rules.is_ignored(&name, false) {
+                    let meta = entry.metadata()?;
                     self.found.push(Found {
-                        executable: is_executable(&entry.metadata()?),
+                        executable: is_executable(&meta),
+                        size: meta.len(),
+                        mtime_ns: crate::platform::mtime_ns(&meta),
                         abs: entry.path(),
                         rel,
                     });

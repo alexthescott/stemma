@@ -122,7 +122,7 @@ A **single-node** system. Done when all of the following work:
 - `stemma init --data-dir <path>`: create store, set the admin password interactively.
 - `stemma serve [--bind 127.0.0.1:8080]`: start the web server. Default bind is **localhost only**. Binding to a non-loopback address requires an explicit flag and prints a warning.
 - `stemma project create <name>`
-- `stemma snapshot <project> --dir <folder> [--line main] -m "message"`: ingest a folder as a new version (chunk, hash, dedup, write manifest and snapshot, advance line head).
+- `stemma snapshot <project> --dir <folder> [--line main] -m "message"`: ingest a folder as a new version (chunk, hash, dedup, write manifest and snapshot, advance line head). A file whose size and modified time match the last snapshot of that folder is not read again; `--rehash` reads everything (`decisions/2026-12-01-ingest-snapshot-stat-cache.md`).
 - `stemma log <project> [--line main]`
 - `stemma fork <project> --from <snapshot|line> --line <newname>` and `stemma fork-project <project> --from <snapshot|line> --name <newproject>`
 - `stemma checkout <project> <snapshot|line> --to <empty dir>`: materialize a version as real files (DAWs need real files on disk).

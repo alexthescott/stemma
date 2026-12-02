@@ -48,12 +48,7 @@ pub struct FileMeta {
     pub executable: bool,
 }
 
-pub fn mtime_ns(meta: &fs::Metadata) -> u64 {
-    meta.modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX))
-}
+pub use crate::platform::mtime_ns;
 
 pub fn scan(root: &Path, rules: &IgnoreRules) -> ClientResult<Scan> {
     let meta = fs::symlink_metadata(root)

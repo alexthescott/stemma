@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::Hash;
 use crate::store::LooseFileStore;
 use std::fs;
 use tempfile::TempDir;
@@ -340,4 +341,114 @@ fn not_a_directory() {
     let f = fixture();
     let err = ingest_dir(&f.store, &f.root.join("nope"), &IgnoreRules::default(), &[]).unwrap_err();
     assert!(matches!(err, IngestError::NotADirectory(_)));
+}
+
+// Snapshot stat cache: docs/decisions/2026-12-01-ingest-snapshot-stat-cache.md
+
+fn set_mtime(root: &Path, rel: &str, secs: u64) {
+    let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+    fs::File::options()
+        .write(true)
+        .open(root.join(rel))
+        .unwrap()
+        .set_modified(t)
+        .unwrap();
+}
+
+/// Long after every file's mtime, so none is racily recent.
+fn later() -> std::time::SystemTime {
+    std::time::SystemTime::now() + std::time::Duration::from_secs(60)
+}
+
+fn ingest_reusing(f: &Fixture, cache: &StatCache, previous: Option<&Manifest>) -> IngestOutput {
+    let reuse = Reuse::new(cache, previous, later());
+    ingest_dir_reusing(&f.store, &f.root, &IgnoreRules::default(), &[], &reuse).unwrap()
+}
+
+#[test]
+fn unchanged_files_are_taken_from_the_previous_version() {
+    let f = fixture();
+    write(&f.root, "a.wav", b"alpha");
+    write(&f.root, "sub/b.wav", b"bravo");
+    set_mtime(&f.root, "a.wav", 1_000);
+    set_mtime(&f.root, "sub/b.wav", 1_000);
+    let first = ingest_reusing(&f, &StatCache::default(), None);
+    assert_eq!(first.reused, 0);
+    let second = ingest_reusing(&f, &first.cache, Some(&first.manifest));
+    assert_eq!(second.reused, 2);
+    assert_eq!(second.manifest.id(), first.manifest.id());
+    assert_eq!((second.files, second.bytes), (2, 10));
+}
+
+#[test]
+fn a_new_size_or_modified_time_is_read_again() {
+    let f = fixture();
+    write(&f.root, "a.wav", b"alpha");
+    write(&f.root, "b.wav", b"bravo");
+    set_mtime(&f.root, "a.wav", 1_000);
+    set_mtime(&f.root, "b.wav", 1_000);
+    let first = ingest_reusing(&f, &StatCache::default(), None);
+    write(&f.root, "a.wav", b"alpha, longer");
+    set_mtime(&f.root, "a.wav", 1_000);
+    write(&f.root, "b.wav", b"BRAVO");
+    set_mtime(&f.root, "b.wav", 2_000);
+    let second = ingest_reusing(&f, &first.cache, Some(&first.manifest));
+    assert_eq!(second.reused, 0);
+    let hashes: Vec<Hash> = second
+        .manifest
+        .entries()
+        .iter()
+        .map(|e| e.file_hash)
+        .collect();
+    assert_eq!(hashes, [Hash::of(b"alpha, longer"), Hash::of(b"BRAVO")]);
+}
+
+#[test]
+fn an_edit_that_keeps_size_and_modified_time_is_not_seen() {
+    // The trade-off the cache makes on purpose; `snapshot --rehash` reads everything.
+    let f = fixture();
+    write(&f.root, "a.wav", b"alpha");
+    set_mtime(&f.root, "a.wav", 1_000);
+    let first = ingest_reusing(&f, &StatCache::default(), None);
+    write(&f.root, "a.wav", b"ALPHA");
+    set_mtime(&f.root, "a.wav", 1_000);
+    let cached = ingest_reusing(&f, &first.cache, Some(&first.manifest));
+    assert_eq!(cached.manifest.entries()[0].file_hash, Hash::of(b"alpha"));
+    let rehashed = ingest_reusing(&f, &StatCache::default(), Some(&first.manifest));
+    assert_eq!(rehashed.manifest.entries()[0].file_hash, Hash::of(b"ALPHA"));
+}
+
+#[test]
+fn nothing_is_reused_unless_the_previous_version_holds_that_content() {
+    // The previous version's chunks are known to be in the store; a cache alone proves nothing.
+    let f = fixture();
+    write(&f.root, "a.wav", b"alpha");
+    set_mtime(&f.root, "a.wav", 1_000);
+    let first = ingest_reusing(&f, &StatCache::default(), None);
+    assert_eq!(ingest_reusing(&f, &first.cache, None).reused, 0);
+    let other = Manifest::new(vec![]).unwrap();
+    assert_eq!(ingest_reusing(&f, &first.cache, Some(&other)).reused, 0);
+}
+
+#[test]
+fn files_modified_just_before_the_snapshot_are_not_remembered() {
+    let f = fixture();
+    write(&f.root, "a.wav", b"alpha");
+    let empty = StatCache::default();
+    let reuse = Reuse::new(&empty, None, std::time::SystemTime::now());
+    let out = ingest_dir_reusing(&f.store, &f.root, &IgnoreRules::default(), &[], &reuse).unwrap();
+    assert!(out.cache.is_empty());
+}
+
+#[test]
+fn the_cache_survives_a_save_and_a_damaged_file_reads_as_empty() {
+    let f = fixture();
+    write(&f.root, "a.wav", b"alpha");
+    set_mtime(&f.root, "a.wav", 1_000);
+    let out = ingest_reusing(&f, &StatCache::default(), None);
+    let path = f._dir.path().join("cache/snapshot.json");
+    out.cache.save(&path).unwrap();
+    assert_eq!(StatCache::load(&path), out.cache);
+    fs::write(&path, b"{not json").unwrap();
+    assert!(StatCache::load(&path).is_empty());
 }

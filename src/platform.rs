@@ -123,6 +123,17 @@ pub fn open_url(url: &str) -> io::Result<()> {
     cmd.spawn().map(drop)
 }
 
+/// A file's modification time in nanoseconds since the epoch (0 when the OS has none).
+pub fn mtime_ns(meta: &std::fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX))
+}
+
+/// Overrides [`cache_dir`], as `STEMMA_CLIENT_DIR` does the config directory.
+pub const CACHE_DIR_ENV: &str = "STEMMA_CACHE_DIR";
+
 /// Only for data that can always be fetched again: macOS does not back up `~/Library/Caches`.
 pub fn cache_dir() -> Option<PathBuf> {
     let var = |k: &str| {
@@ -130,7 +141,9 @@ pub fn cache_dir() -> Option<PathBuf> {
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
     };
-    if cfg!(windows) {
+    if let Some(dir) = var(CACHE_DIR_ENV) {
+        Some(dir)
+    } else if cfg!(windows) {
         var("LOCALAPPDATA").map(|d| d.join(crate::APP_NAME).join("cache"))
     } else if cfg!(target_os = "macos") {
         var("HOME").map(|h| h.join("Library/Caches").join(crate::APP_NAME))

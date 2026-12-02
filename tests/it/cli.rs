@@ -11,6 +11,8 @@ fn stemma(data: &Path, args: &[&str]) -> Output {
         .arg(data)
         .args(args)
         .env_remove("STEMMA_DATA_DIR")
+        // Beside the store, inside the test's temp dir, never the real ~/Library/Caches.
+        .env("STEMMA_CACHE_DIR", data.with_extension("cache"))
         .output()
         .unwrap()
 }
@@ -711,4 +713,51 @@ fn verify_moves_a_damaged_object_aside_only_when_asked_and_a_new_upload_heals_it
 
     snap(&data, &src, "main", "v1 again");
     assert!(ok(&data, &["verify"]).contains("all OK"));
+}
+
+#[test]
+fn a_second_snapshot_skips_unchanged_files_unless_asked_to_rehash() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("store");
+    let src = tmp.path().join("song");
+    fs::create_dir(&src).unwrap();
+    for (name, body) in [("a.wav", &b"alpha"[..]), ("b.wav", b"bravo")] {
+        fs::write(src.join(name), body).unwrap();
+        // Old enough that the cache trusts it (it skips files modified in the last 2 s).
+        fs::File::options()
+            .write(true)
+            .open(src.join(name))
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000))
+            .unwrap();
+    }
+    let mut child = Command::new(env!("CARGO_BIN_EXE_stemma"))
+        .arg("--data-dir")
+        .arg(&data)
+        .args(["init", "--password-stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"longenoughpw\n")
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    ok(&data, &["project", "create", "p"]);
+    let dir = src.to_str().unwrap();
+    let first = ok(&data, &["snapshot", "p", "--dir", dir, "-m", "one"]);
+    assert!(first.contains("0 unchanged"), "{first}");
+    let second = ok(&data, &["snapshot", "p", "--dir", dir, "-m", "two"]);
+    assert!(second.contains("2 unchanged"), "{second}");
+    let forced = ok(
+        &data,
+        &["snapshot", "p", "--dir", dir, "-m", "three", "--rehash"],
+    );
+    assert!(forced.contains("0 unchanged"), "{forced}");
+    // The cache lives where the test put it, never in the real user cache.
+    assert_eq!(walk(&data.with_extension("cache")).len(), 1);
+    ok(&data, &["verify"]);
 }

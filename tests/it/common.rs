@@ -27,6 +27,7 @@ pub fn run(args: &[&str], client_dir: &Path, stdin: Option<&str>) -> Output {
     let mut cmd = Command::new(BIN);
     cmd.args(args)
         .env("STEMMA_CLIENT_DIR", client_dir)
+        .env("STEMMA_CACHE_DIR", client_dir.join("cache"))
         .env_remove("STEMMA_DATA_DIR")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
