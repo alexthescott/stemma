@@ -1,5 +1,5 @@
 {
-  "_about": "Ceilings for tools/perf_check.py. Measured on the dev Mac (60 versions, 1,200 files): seed 12.5s, verify 0.21s, gc 0.16s, log 0.008s, api 0.2/0.8/1.9/0.8 ms, reload 0.14ms. Budgets are about 5x that, because machine drift alone moves a number 40%: they catch a quadratic loop or a lost cache, not a 10% slowdown. For a finer look compare two binaries with perf_baseline.py --stemma. Tighten a number when a deliberate speed-up lands; raise one only with the measurement that justifies it.",
+  "_about": "Ceilings for tools/perf_check.py. Measured on the dev Mac (60 versions, 1,200 files): seed 12.5s, verify 0.21s, gc 0.16s, log 0.008s, api 0.2/0.3/0.5/0.8 ms (detail and log were 0.8/1.9 before batching the history and signature queries), reload 0.14ms. Budgets are about 5x that, because machine drift alone moves a number 40%: they catch a quadratic loop or a lost cache, not a 10% slowdown. For a finer look compare two binaries with perf_baseline.py --stemma. Tighten a number when a deliberate speed-up lands; raise one only with the measurement that justifies it.",
   "config": { "versions": 60, "files": 1200 },
   "max": {
     "seed_s": 60,
@@ -7,8 +7,8 @@
     "gc_dry_run_s": 2,
     "log_s": 0.5,
     "api_ms.projects": 5,
-    "api_ms.project_detail": 10,
-    "api_ms.log": 15,
+    "api_ms.project_detail": 2,
+    "api_ms.log": 3,
     "api_ms.tree": 10,
     "page_load.revalidated_on_reload": 3,
     "page_load.reload_ms": 5

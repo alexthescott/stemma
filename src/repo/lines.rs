@@ -5,7 +5,7 @@ use super::{Access, Repo, RepoError, Result, MAIN_LINE};
 use crate::db::to_sql_int;
 use crate::model::Hash;
 use rusqlite::{params, OptionalExtension};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub const LINE_RETENTION_SECS: u64 = 14 * 24 * 60 * 60;
 
@@ -57,23 +57,38 @@ impl Repo {
             .count())
     }
 
+    /// Each head's full history, from one walk of the graph shared by all of them.
+    fn ancestry(&self, heads: &[Hash]) -> Result<HashMap<Hash, HashSet<Hash>>> {
+        let map = self.edges_from(heads)?;
+        Ok(heads
+            .iter()
+            .map(|h| (*h, Self::ancestors_in(&map, *h)))
+            .collect())
+    }
+
     pub fn line_standings(&self, project: super::ProjectId) -> Result<Vec<LineStanding>> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare_cached(
             "SELECT name, head_snapshot_id, remote_peer IS NOT NULL FROM lines
              WHERE project_id = ?1 ORDER BY name",
         )?;
         let rows: Vec<(String, Option<String>, bool)> = stmt
             .query_map([project], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?;
-        let mut lines: Vec<(String, Option<Hash>, bool, HashSet<Hash>)> = Vec::new();
+        let mut parsed = Vec::with_capacity(rows.len());
         for (name, head, mirror) in rows {
-            let head = head.map(super::hash_col).transpose()?;
-            let anc = match &head {
-                Some(h) => self.ancestors_of(h)?,
-                None => HashSet::new(),
-            };
-            lines.push((name, head, mirror, anc));
+            parsed.push((name, head.map(super::hash_col).transpose()?, mirror));
         }
+        let heads: Vec<Hash> = parsed.iter().filter_map(|(_, h, _)| *h).collect();
+        let ancestry = self.ancestry(&heads)?;
+        let lines: Vec<(String, Option<Hash>, bool, HashSet<Hash>)> = parsed
+            .into_iter()
+            .map(|(name, head, mirror)| {
+                let anc = head
+                    .and_then(|h| ancestry.get(&h).cloned())
+                    .unwrap_or_default();
+                (name, head, mirror, anc)
+            })
+            .collect();
         let mut out = Vec::new();
         for (i, (name, head, mirror, anc)) in lines.iter().enumerate() {
             let others = || lines.iter().enumerate().filter(|(j, _)| *j != i);
@@ -255,32 +270,43 @@ impl Repo {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
             })?
             .collect::<rusqlite::Result<_>>()?;
-        let live = self.line_standings(project)?;
-        let mut theirs: HashSet<Hash> = HashSet::new();
-        for l in &live {
-            if let Some(h) = &l.head {
-                theirs.extend(self.ancestors_of(h)?);
-            }
-        }
-        let mut out = Vec::new();
+        let mut restorable = Vec::with_capacity(rows.len());
         for (name, head, at, by) in rows {
             let at = u64::try_from(at).unwrap_or(0);
             let seconds_left = (at + LINE_RETENTION_SECS).saturating_sub(now);
-            if seconds_left == 0 {
-                continue;
+            if seconds_left > 0 {
+                let head = head.map(super::hash_col).transpose()?;
+                restorable.push((name, head, at, by, seconds_left));
             }
-            let head = head.map(super::hash_col).transpose()?;
+        }
+        if restorable.is_empty() {
+            return Ok(Vec::new());
+        }
+        let live = self.line_standings(project)?;
+        let heads: Vec<Hash> = live
+            .iter()
+            .filter_map(|l| l.head)
+            .chain(restorable.iter().filter_map(|r| r.1))
+            .collect();
+        let ancestry = self.ancestry(&heads)?;
+        let theirs: HashSet<Hash> = live
+            .iter()
+            .filter_map(|l| l.head.and_then(|h| ancestry.get(&h)))
+            .flatten()
+            .copied()
+            .collect();
+        let mut out = Vec::new();
+        for (name, head, at, by, seconds_left) in restorable {
             let (only_here, merged_into) = match &head {
                 Some(h) => {
-                    let anc = self.ancestors_of(h)?;
-                    let only = anc.iter().filter(|s| !theirs.contains(s)).count();
+                    let only = ancestry[h].iter().filter(|s| !theirs.contains(s)).count();
                     let mut into: Vec<&str> = live
                         .iter()
                         .filter(|l| {
                             !l.mirror
-                                && l.head.as_ref().is_some_and(|lh| {
-                                    self.ancestors_of(lh).is_ok_and(|a| a.contains(h))
-                                })
+                                && l.head
+                                    .and_then(|lh| ancestry.get(&lh))
+                                    .is_some_and(|a| a.contains(h))
                         })
                         .map(|l| l.name.as_str())
                         .collect();

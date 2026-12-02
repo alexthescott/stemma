@@ -189,16 +189,21 @@ impl Repo {
         for h in heads {
             map.entry(*h).or_default();
         }
-        let mut stmt = self.conn.prepare(
+        if heads.is_empty() {
+            return Ok(map);
+        }
+        // One walk for every head: ids are hex, so the JSON array needs no escaping.
+        let seeds = serde_json::to_string(&heads.iter().map(|h| h.to_hex()).collect::<Vec<_>>())
+            .map_err(|_| RepoError::Invalid("bad id list".into()))?;
+        let mut stmt = self.conn.prepare_cached(
             "WITH RECURSIVE reach(id) AS (
-                 SELECT ?1 UNION SELECT ?2
+                 SELECT value FROM json_each(?1)
                  UNION SELECT p.parent_id FROM snapshot_parents p JOIN reach ON p.snapshot_id = reach.id
              )
              SELECT p.snapshot_id, p.parent_id FROM snapshot_parents p
              WHERE p.snapshot_id IN (SELECT id FROM reach) ORDER BY p.snapshot_id, p.ord",
         )?;
-        let (a, b) = (heads[0], *heads.get(1).unwrap_or(&heads[0]));
-        let rows = stmt.query_map(params![a.to_hex(), b.to_hex()], |r| {
+        let rows = stmt.query_map(params![seeds], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })?;
         for row in rows {

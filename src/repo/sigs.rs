@@ -5,7 +5,34 @@ use super::{Repo, RepoError, Result};
 use crate::identity::verify_snapshot;
 use crate::model::Hash;
 use rusqlite::params;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
+
+/// Signatures already checked in this process, keyed by the hash of (snapshot, signer, sig).
+/// Verifying is a pure function of those bytes, so a success can never go stale.
+fn verified() -> &'static Mutex<HashSet<Hash>> {
+    static SEEN: OnceLock<Mutex<HashSet<Hash>>> = OnceLock::new();
+    SEEN.get_or_init(Mutex::default)
+}
+
+/// `verify_snapshot`, remembering successes; failures are always rechecked.
+fn verifies(id: &Hash, signer: &str, sig: &str) -> bool {
+    let key = Hash::of(format!("{id}\0{signer}\0{sig}").as_bytes());
+    if verified().lock().is_ok_and(|s| s.contains(&key)) {
+        return true;
+    }
+    let ok = verify_snapshot(signer, &id.to_hex(), sig).is_ok();
+    if ok {
+        if let Ok(mut seen) = verified().lock() {
+            // A bound, not an eviction policy: 32 bytes each, so about 8 MB at most.
+            if seen.len() >= 250_000 {
+                seen.clear();
+            }
+            seen.insert(key);
+        }
+    }
+    ok
+}
 
 /// Who stands behind a snapshot, best first.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +73,29 @@ impl Repo {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Every `(snapshot, signer, signature)` stored for `ids`, in one query.
+    fn signatures_of_many(&self, ids: &[Hash]) -> Result<Vec<(Hash, String, String)>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Ids are hex, so the JSON array needs no escaping.
+        let wanted = serde_json::to_string(&ids.iter().map(|h| h.to_hex()).collect::<Vec<_>>())
+            .map_err(|_| RepoError::Invalid("bad id list".into()))?;
+        let mut st = self.conn.prepare_cached(
+            "SELECT snapshot_id, signer, sig FROM snapshot_sigs
+             WHERE snapshot_id IN (SELECT value FROM json_each(?1)) ORDER BY snapshot_id, signer",
+        )?;
+        let rows = st.query_map(params![wanted], |r| {
+            Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, signer, sig) = row?;
+            out.push((super::hash_col(id)?, signer, sig));
+        }
+        Ok(out)
+    }
+
     /// Stores signatures received with snapshots. Each one is checked first: a signature that
     /// does not verify for its snapshot id and signer is an error, and nothing is stored.
     pub fn import_signatures(&mut self, items: &[(Hash, String, String)]) -> Result<()> {
@@ -74,19 +124,23 @@ impl Repo {
             .into_iter()
             .map(|p| (p.pubkey, p.name))
             .collect();
+        let mut stored: HashMap<Hash, Vec<(String, String)>> = HashMap::new();
+        for (id, signer, sig) in self.signatures_of_many(ids)? {
+            stored.entry(id).or_default().push((signer, sig));
+        }
         let mut out = HashMap::new();
         for id in ids {
             let mut best = SigStatus::Unsigned;
-            for (signer, sig) in self.signatures_of(id)? {
-                if verify_snapshot(&signer, &id.to_hex(), &sig).is_err() {
+            for (signer, sig) in stored.get(id).map_or(&[][..], Vec::as_slice) {
+                if !verifies(id, signer, sig) {
                     continue;
                 }
-                let found = if signer == mine {
+                let found = if *signer == mine {
                     SigStatus::ThisNode
-                } else if let Some(name) = peers.get(&signer) {
+                } else if let Some(name) = peers.get(signer) {
                     SigStatus::Peer(name.clone())
                 } else {
-                    SigStatus::UnknownKey(signer)
+                    SigStatus::UnknownKey(signer.clone())
                 };
                 let rank = |s: &SigStatus| match s {
                     SigStatus::ThisNode => 3,
@@ -163,6 +217,9 @@ mod tests {
         let st = r.signature_status(&[a, b]).unwrap();
         assert_eq!(st[&a], SigStatus::ThisNode);
         assert_eq!(st[&b], SigStatus::ThisNode);
+        // The same id asked for twice is still signed.
+        let twice = r.signature_status(&[a, a]).unwrap();
+        assert_eq!(twice[&a], SigStatus::ThisNode);
         let sigs = r.signatures_of(&a).unwrap();
         assert_eq!(sigs.len(), 1);
         assert_eq!(sigs[0].0, r.node_pubkey());

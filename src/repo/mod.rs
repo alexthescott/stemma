@@ -570,16 +570,40 @@ impl Repo {
     }
 
     fn history_from(&self, heads: Vec<Hash>) -> Result<Vec<SnapshotInfo>> {
-        let mut seen = std::collections::HashSet::new();
-        let mut stack = heads;
-        let mut out = Vec::new();
-        while let Some(id) = stack.pop() {
-            if !seen.insert(id) {
-                continue;
-            }
-            let info = self.snapshot(&id)?;
-            stack.extend(info.snapshot.parents.iter().copied());
-            out.push(info);
+        // Two queries for the whole history, not two per version.
+        let mut parents = self.edges_from(&heads)?;
+        let wanted = serde_json::to_string(&parents.keys().map(|h| h.to_hex()).collect::<Vec<_>>())
+            .map_err(|_| RepoError::Invalid("bad id list".into()))?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, manifest_id, author, timestamp, message FROM snapshots
+             WHERE id IN (SELECT value FROM json_each(?1))",
+        )?;
+        let rows = stmt.query_map([wanted], |r| {
+            Ok((
+                hash_col(r.get(0)?)?,
+                hash_col(r.get(1)?)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })?;
+        let mut out = Vec::with_capacity(parents.len());
+        for row in rows {
+            let (id, manifest_id, author, timestamp, message) = row?;
+            out.push(SnapshotInfo {
+                id,
+                snapshot: Snapshot {
+                    manifest_id,
+                    parents: parents.remove(&id).unwrap_or_default(),
+                    author,
+                    timestamp: from_sql_int(timestamp),
+                    message,
+                },
+            });
+        }
+        // Whatever is left was reached as a parent but has no row: the walk used to fail on it.
+        if let Some(missing) = parents.keys().next() {
+            return Err(RepoError::NotFound(format!("snapshot {missing}")));
         }
         Ok(topological_newest_first(out))
     }
