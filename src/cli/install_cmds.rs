@@ -78,7 +78,7 @@ fn settle(saved: Hosting, choice: &Choice) -> Result<Hosting, Box<dyn std::error
     Ok(h)
 }
 
-fn request(kind: Kind, no_load: bool, print: bool, hosting: &Hosting) -> ServiceInstall {
+fn request(kind: Kind, hosting: &Hosting) -> ServiceInstall {
     ServiceInstall {
         kind,
         // Always loopback: a tailnet or public address is put in front by something else.
@@ -91,8 +91,8 @@ fn request(kind: Kind, no_load: bool, print: bool, hosting: &Hosting) -> Service
         // No `--data-dir` either way: `serve` serves the store the user config remembers.
         sync_only: true,
         target: None,
-        no_load,
-        print,
+        no_load: false,
+        print: false,
     }
 }
 
@@ -210,7 +210,15 @@ pub(super) fn print_install(choice: &Choice) -> CliResult {
     let config = super::user_config_path().ok_or("cannot find a config folder")?;
     let hosting = settle(hosting::load(&config)?, choice)?;
     for kind in kinds() {
-        install_service_of(&dest, &request(kind, false, true, &hosting), None, &home)?;
+        install_service_of(
+            &dest,
+            &ServiceInstall {
+                print: true,
+                ..request(kind, &hosting)
+            },
+            None,
+            &home,
+        )?;
     }
     Ok(())
 }
@@ -227,7 +235,15 @@ pub(super) fn install(no_load: bool, choice: &Choice) -> CliResult {
     println!("installed {}", dest.display());
     let reached_at = apply_reach(&hosting)?;
     for kind in kinds() {
-        install_service_of(&dest, &request(kind, no_load, false, &hosting), None, &home)?;
+        install_service_of(
+            &dest,
+            &ServiceInstall {
+                no_load,
+                ..request(kind, &hosting)
+            },
+            None,
+            &home,
+        )?;
     }
     println!(
         "this computer: {}, reached {} (port {})",
@@ -321,7 +337,7 @@ mod tests {
         .unwrap();
         let again = settle(saved.clone(), &Choice::default()).unwrap();
         assert_eq!(again, saved);
-        let serve = request(Kind::Serve, false, false, &again);
+        let serve = request(Kind::Serve, &again);
         assert_eq!(serve.bind.to_string(), "127.0.0.1:9000");
         assert!(!serve.no_caffeinate, "a host stays awake");
         assert!(!serve.allow_remote, "never on a network interface");
@@ -356,7 +372,7 @@ mod tests {
             ok.reach.public_url.as_deref(),
             Some("https://node.example.com")
         );
-        let laptop = request(Kind::Serve, false, false, &Hosting::default());
+        let laptop = request(Kind::Serve, &Hosting::default());
         assert!(laptop.no_caffeinate, "a laptop that only syncs may sleep");
     }
 

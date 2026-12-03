@@ -347,95 +347,110 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let p = proxy.clone();
     std::thread::spawn(move || poll_status(&p, &wake, &listening));
 
-    let mut tray: Option<TrayIcon> = None;
-    let mut last: Option<Result<Status, String>> = None;
+    let mut shell = Shell {
+        tray: None,
+        last: None,
+        proxy,
+        nudge,
+    };
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
-            Event::NewEvents(StartCause::Init) => {
-                tray = match TrayIconBuilder::new()
-                    .with_icon(icon(Dot::Grey))
-                    .with_tooltip("Stemma: checking...")
-                    .build()
-                {
-                    Ok(t) => Some(t),
-                    Err(e) => {
-                        log_error!("tray", "could not create the tray icon: {e}");
-                        None
-                    }
-                };
-                os::first_run_hint();
-            }
-            Event::UserEvent(Msg::Status(r)) => {
-                if let Some(t) = &tray {
-                    show(t, &r);
-                }
-                if let Ok(now) = &*r {
-                    let before = last.as_ref().and_then(|l| l.as_ref().ok());
-                    if notifications_on() {
-                        for msg in model::notifications(before, now) {
-                            os::notify(&msg);
-                        }
-                    }
-                }
-                last = Some(*r);
-            }
+            Event::NewEvents(StartCause::Init) => shell.start(),
+            Event::UserEvent(Msg::Status(r)) => shell.on_status(*r),
             Event::UserEvent(Msg::Notice(text)) => {
                 if notifications_on() {
                     os::notify(&text);
                 }
             }
-            Event::UserEvent(Msg::Redraw) => {
-                if let (Some(t), Some(r)) = (&tray, &last) {
-                    show(t, r);
-                }
-            }
+            Event::UserEvent(Msg::Redraw) => shell.redraw(),
             Event::UserEvent(Msg::Quit) => {
-                tray = None;
+                shell.tray = None;
                 *flow = ControlFlow::Exit;
             }
             Event::UserEvent(Msg::Restarted) => {
-                tray = None;
+                shell.tray = None;
                 *flow = ControlFlow::ExitWithCode(super::RESTART_EXIT_CODE);
             }
-            Event::UserEvent(Msg::Menu(id)) => match id.as_ref() {
-                QUIT => {
-                    // The icon goes first, so it does not linger while the server and watcher stop.
-                    tray = None;
-                    let p = proxy.clone();
-                    os::quit(move || {
-                        let _ = p.send_event(Msg::Quit);
-                    });
-                }
-                REFRESH => {
-                    let _ = nudge.send(Wake::CheckNow);
-                }
-                NOTIFY => {
-                    set_notifications(!notifications_on());
-                    if let (Some(t), Some(r)) = (&tray, &last) {
-                        show(t, r);
-                    }
-                }
-                UPDATE => check_for_updates(),
-                LOGIN => {
-                    let p = proxy.clone();
-                    toggle_at_login(move || {
-                        let _ = p.send_event(Msg::Redraw);
-                    });
-                }
-                LOGS => open_logs(),
-                RESTART => {
-                    let p = proxy.clone();
-                    os::restart(move || {
-                        let _ = p.send_event(Msg::Restarted);
-                    });
-                }
-                OPEN => open_web_ui(last.as_ref()),
-                _ => {}
-            },
+            Event::UserEvent(Msg::Menu(id)) => shell.on_menu(id.as_ref()),
             _ => {}
         }
     })
+}
+
+struct Shell {
+    tray: Option<TrayIcon>,
+    last: Option<Result<Status, String>>,
+    proxy: EventLoopProxy<Msg>,
+    nudge: std::sync::mpsc::Sender<Wake>,
+}
+
+impl Shell {
+    fn start(&mut self) {
+        self.tray = match TrayIconBuilder::new()
+            .with_icon(icon(Dot::Grey))
+            .with_tooltip("Stemma: checking...")
+            .build()
+        {
+            Ok(t) => Some(t),
+            Err(e) => {
+                log_error!("tray", "could not create the tray icon: {e}");
+                None
+            }
+        };
+        os::first_run_hint();
+    }
+
+    fn on_status(&mut self, r: Result<Status, String>) {
+        if let Some(t) = &self.tray {
+            show(t, &r);
+        }
+        if let Ok(now) = &r {
+            let before = self.last.as_ref().and_then(|l| l.as_ref().ok());
+            if notifications_on() {
+                for msg in model::notifications(before, now) {
+                    os::notify(&msg);
+                }
+            }
+        }
+        self.last = Some(r);
+    }
+
+    fn redraw(&self) {
+        if let (Some(t), Some(r)) = (&self.tray, &self.last) {
+            show(t, r);
+        }
+    }
+
+    fn send_later(&self, msg: fn() -> Msg) -> impl FnOnce() + Send + 'static {
+        let p = self.proxy.clone();
+        move || {
+            let _ = p.send_event(msg());
+        }
+    }
+
+    fn on_menu(&mut self, id: &str) {
+        match id {
+            QUIT => {
+                // The icon goes first, so it does not linger while the server and watcher stop.
+                self.tray = None;
+                os::quit(self.send_later(|| Msg::Quit));
+            }
+            REFRESH => {
+                let _ = self.nudge.send(Wake::CheckNow);
+            }
+            NOTIFY => {
+                set_notifications(!notifications_on());
+                self.redraw();
+            }
+            UPDATE => check_for_updates(),
+            LOGIN => toggle_at_login(self.send_later(|| Msg::Redraw)),
+            LOGS => open_logs(),
+            RESTART => os::restart(self.send_later(|| Msg::Restarted)),
+            OPEN => open_web_ui(self.last.as_ref()),
+            _ => {}
+        }
+    }
 }
 
 /// Returns when the event loop is gone.

@@ -104,8 +104,18 @@ impl Repo {
         Ok(n == 1)
     }
 
-    /// Newest first; dismissed ones only when asked for.
-    pub fn removals(&self, project: ProjectId, include_dismissed: bool) -> Result<Vec<Removal>> {
+    /// Newest first, leaving out dismissed ones.
+    pub fn removals(&self, project: ProjectId) -> Result<Vec<Removal>> {
+        self.query_removals(project, false)
+    }
+
+    /// Newest first, dismissed ones too.
+    #[cfg(test)]
+    pub fn removals_with_dismissed(&self, project: ProjectId) -> Result<Vec<Removal>> {
+        self.query_removals(project, true)
+    }
+
+    fn query_removals(&self, project: ProjectId, include_dismissed: bool) -> Result<Vec<Removal>> {
         let mut st = self.conn.prepare(
             "SELECT id, peer_key, project_id, kind, line, old_head, new_head, seen_at, dismissed_at
              FROM peer_removals WHERE project_id = ?1 AND (?2 OR dismissed_at IS NULL)

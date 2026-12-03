@@ -636,7 +636,7 @@ async fn only_a_project_admin_can_dismiss_a_removal_and_only_for_its_own_project
                     },
                 )?;
                 let first = |r: &mut crate::repo::Repo, p| {
-                    Ok::<i64, crate::repo::RepoError>(r.removals(p, false)?[0].id)
+                    Ok::<i64, crate::repo::RepoError>(r.removals(p)?[0].id)
                 };
                 Ok((first(r, s)?, first(r, x)?))
             })
@@ -664,7 +664,7 @@ async fn only_a_project_admin_can_dismiss_a_removal_and_only_for_its_own_project
         w.e.state
             .with_repo(|r| {
                 let s = r.project_id("shared")?;
-                Ok((r.removals(s, false)?.len(), r.removals(s, true)?.len()))
+                Ok((r.removals(s)?.len(), r.removals_with_dismissed(s)?.len()))
             })
             .await
             .unwrap();

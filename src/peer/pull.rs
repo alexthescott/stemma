@@ -265,7 +265,9 @@ pub fn pull_project_reporting(
     // else it was taken once, at the first clone (docs/sync-model.md).
     if existing.is_some() && peer.kind == PeerKind::Same {
         match &members {
-            Ok(Some(list)) => report.access = apply_members(repo, pid, peer, list, true)?,
+            Ok(Some(list)) => {
+                report.access = apply_members(repo, pid, peer, list, Unlisted::Remove)?
+            }
             Ok(None) => {}
             Err(why) => report.access_skipped = Some(why.clone()),
         }
@@ -366,7 +368,7 @@ fn create_mirrored_project(
         // The source's people own the copy (now, or at first sign-in); this node's admins get at
         // least viewer, so they can always see and remove it.
         Some(list) => {
-            let change = apply_members(repo, pid, peer, list, false)?;
+            let change = apply_members(repo, pid, peer, list, Unlisted::Keep)?;
             for admin in repo
                 .list_users()?
                 .into_iter()
@@ -394,15 +396,21 @@ fn create_mirrored_project(
     Ok((pid, name, change))
 }
 
-/// People are matched by home node and account id, never by name; the rest wait as claims. With
-/// `prune`, access an earlier pull brought is removed when no longer listed. Local grants are
-/// never touched.
+/// What happens to access an earlier pull brought that the peer no longer lists.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Unlisted {
+    Remove,
+    Keep,
+}
+
+/// People are matched by home node and account id, never by name; the rest wait as claims.
+/// Local grants are never touched.
 fn apply_members(
     repo: &mut Repo,
     pid: crate::repo::ProjectId,
     peer: PeerRef,
     list: &[RemoteMember],
-    prune: bool,
+    unlisted: Unlisted,
 ) -> Result<AccessChange, Failure> {
     let mut change = AccessChange::default();
     let (mut people, mut claims) = (HashSet::new(), HashSet::new());
@@ -421,7 +429,7 @@ fn apply_members(
             change.waiting += 1;
         }
     }
-    if prune {
+    if unlisted == Unlisted::Remove {
         for (user, _) in repo.members_via(pid, peer.pubkey)? {
             if !people.contains(&user) && repo.remove_member_via(pid, user, peer.pubkey)? {
                 change.removed += 1;
@@ -1820,7 +1828,7 @@ mod tests {
         assert_eq!(bob.line_head(pid, "alt@alice").unwrap(), alt);
         assert_eq!(bob.line_head(pid, "main@alice").unwrap(), Some(head));
         assert_empty!(pull(&mut bob, &src).unwrap().removals);
-        let kept = bob.removals(pid, false).unwrap();
+        let kept = bob.removals(pid).unwrap();
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].kind, RemovalKind::LineDeleted);
         assert_eq!(kept[0].peer_key, KEY);
@@ -1876,7 +1884,7 @@ mod tests {
         assert_empty!(note_unshared(&mut bob, ALICE, &[]).unwrap());
         assert_eq!(bob.line_head(pid, "main@alice").unwrap(), Some(head));
         assert!(bob.manifest_of(&head).is_ok());
-        let kept = bob.removals(pid, false).unwrap();
+        let kept = bob.removals(pid).unwrap();
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].kind, RemovalKind::Unshared);
     }

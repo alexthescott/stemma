@@ -22,7 +22,7 @@ pub async fn nodes(
             let you = r.access(pid, sess.who())?;
             let uid = r.project_uid(&project)?;
             let mirrors = r.mirror_status(pid)?;
-            let removals = r.removals(pid, false)?;
+            let removals = r.removals(pid)?;
             let mut nodes = Vec::new();
             for p in r.list_peers()? {
                 let may_read = r.peer_project(p.id, &uid)?.is_some();

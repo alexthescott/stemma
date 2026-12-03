@@ -268,7 +268,7 @@ fn removals_are_recorded_once_and_dismissing_hides_but_keeps_them() {
     assert!(!r
         .record_removal(KEY_A, pid, RemovalEvent::Unshared)
         .unwrap());
-    let all = r.removals(pid, false).unwrap();
+    let all = r.removals(pid).unwrap();
     assert_eq!(all.len(), 2);
     let id = all
         .iter()
@@ -276,8 +276,8 @@ fn removals_are_recorded_once_and_dismissing_hides_but_keeps_them() {
         .unwrap()
         .id;
     r.dismiss_removal(id).unwrap();
-    assert_eq!(r.removals(pid, false).unwrap().len(), 1);
-    assert_eq!(r.removals(pid, true).unwrap().len(), 2);
+    assert_eq!(r.removals(pid).unwrap().len(), 1);
+    assert_eq!(r.removals_with_dismissed(pid).unwrap().len(), 2);
     assert!(!rec(&mut r), "a dismissed event is not raised again");
     assert!(r.dismiss_removal(9999).is_err());
 }

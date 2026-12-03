@@ -707,7 +707,7 @@ fn print_status(repo: &mut Repo, peer: Option<&str>, behind: Behind) -> CliResul
 
 /// What the other node removed (kept here) until a project admin dismisses it.
 fn print_removals(repo: &mut Repo, project: ProjectId, key: Option<&String>) -> CliResult {
-    for r in repo.removals(project, false)? {
+    for r in repo.removals(project)? {
         if key.is_some_and(|k| *k != r.peer_key) {
             continue;
         }

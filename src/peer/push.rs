@@ -1079,7 +1079,7 @@ mod tests {
         let r = w.bob.repo.lock().unwrap();
         assert_eq!(r.line_head(w.bob.pid, "main@alex").unwrap(), Some(new));
         let noted: Vec<_> = r
-            .removals(w.bob.pid, false)
+            .removals(w.bob.pid)
             .unwrap()
             .into_iter()
             .filter(|x| x.kind == crate::repo::RemovalKind::HistoryRewritten)
@@ -1094,7 +1094,7 @@ mod tests {
         // Pushing the same again is quiet.
         push_project(&w.alex, &w.bob, &w.uid, w.alex_pid, &["main".into()]).unwrap();
         let r = w.bob.repo.lock().unwrap();
-        assert_eq!(r.removals(w.bob.pid, false).unwrap().len(), 1);
+        assert_eq!(r.removals(w.bob.pid).unwrap().len(), 1);
     }
 
     #[test]
