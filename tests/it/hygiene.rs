@@ -97,7 +97,8 @@ const CRYPTO: &[(&str, usize)] = &[
     ("net/http.rs", 3),
     ("server/auth.rs", 2),
     ("server/state.rs", 5),
-    ("server/webauthn.rs", 1),
+    // The passkey ceremony, and naming each passkey's algorithm (docs/crypto.md, "Passkeys").
+    ("server/webauthn.rs", 3),
 ];
 
 const CRYPTO_CRATES: &[&str] = &[

@@ -392,14 +392,38 @@ pub(super) async fn list_credentials(
     Extension(s): Extension<Session>,
 ) -> ApiResult<Json<Value>> {
     let user_id = s.user_id;
-    let creds = state
-        .with_repo(move |r| r.credentials_for_user(user_id))
+    let (creds, keys) = state
+        .with_repo(move |r| Ok((r.credentials_for_user(user_id)?, r.passkeys_by_id(user_id)?)))
         .await?;
+    // The algorithm only, never the key: a passkey's public key is what a quantum attacker
+    // would need (docs/crypto.md, "Passkeys").
+    let algorithms: std::collections::HashMap<i64, &'static str> = keys
+        .iter()
+        .filter_map(|(id, json)| {
+            let p: Passkey = serde_json::from_str(json).ok()?;
+            Some((*id, algorithm_name(p.cred_algorithm())))
+        })
+        .collect();
     Ok(Json(json!({
         "passkeys": creds.iter().map(|c| json!({
             "id": c.id, "name": c.name, "created_at": c.created_at, "last_used": c.last_used,
+            "algorithm": algorithms.get(&c.id),
         })).collect::<Vec<_>>()
     })))
+}
+
+/// How a passkey's algorithm is shown. Every one an authenticator offers today is classical.
+fn algorithm_name(a: &webauthn_rs::prelude::COSEAlgorithm) -> &'static str {
+    use webauthn_rs::prelude::COSEAlgorithm as A;
+    match a {
+        A::ES256 => "ES256",
+        A::ES384 => "ES384",
+        A::ES521 => "ES521",
+        A::EDDSA => "EdDSA",
+        A::RS256 | A::RS384 | A::RS512 => "RSA",
+        A::PS256 | A::PS384 | A::PS512 => "RSA-PSS",
+        _ => "other",
+    }
 }
 
 pub(super) async fn delete_credential(

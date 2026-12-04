@@ -418,11 +418,15 @@ their own that the owner reviews and merges.
 Stemma doesn't do TLS itself, so how well a visitor's connection resists "record now, decrypt
 later" depends on what sits in front of it (`crypto.md`, "Transport"):
 
-* **Cloudflare Tunnel**: Cloudflare's edge offers the hybrid X25519MLKEM768 key exchange to
-  browsers that support it.
+* **Cloudflare Tunnel**: Cloudflare's edge offers the hybrid X25519MLKEM768 key exchange, but
+  only over TLS 1.3. Check **SSL/TLS → Edge Certificates → TLS 1.3** is on for the zone: with it
+  off, visitors get TLS 1.2 and a classical key exchange.
 * **Caddy** 2.10 or later (built with Go 1.24 or later) offers X25519MLKEM768 by default.
-* **Tailscale**: WireGuard's handshake is classical (Curve25519). Check Tailscale's current
-  documentation before relying on a tailnet for post-quantum protection.
+* **Tailscale**: `tailscale serve` terminates HTTPS with Go's TLS, which offers X25519MLKEM768
+  (`tailscale version` shows the Go version; 1.24 or later). The WireGuard tunnel underneath is
+  classical, but the HTTPS inside it is not.
+
+`crypto.md`, "Transport", has a one-line check for any address.
 
 Connections a node makes itself (pulls, pushes, sign-in on another node) offer X25519MLKEM768
 first, whichever way the other node is reached.

@@ -125,6 +125,16 @@ impl Repo {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// `(row id, passkey JSON)` per credential, for the server to read each one's algorithm.
+    /// The JSON holds the public key: it never goes into an answer or a log.
+    pub fn passkeys_by_id(&self, user_id: i64) -> Result<Vec<(i64, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, passkey FROM webauthn_credentials WHERE user_id = ?1")?;
+        let rows = stmt.query_map([user_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Persists a credential's updated state (the signature counter) after a login.
     pub fn update_credential(&mut self, cred_id: &str, passkey_json: &str) -> Result<()> {
         let now = to_sql_int(self.now());

@@ -22,7 +22,7 @@ only lose margin and stay.
 | user keys at rest | both seeds sealed together (`v2`) | `src/identity/userkey.rs` | hybrid |
 | node identity | id = blake3 of both public keys | `src/identity/mod.rs`, `src/repo/node_keys.rs` | names no algorithm (see "Node identity and binding") |
 | peer requests, cross-node sign-in, user-key attestations | Ed25519 + ML-DSA-87 | `src/identity/`, `src/server/peer/mod.rs` | hybrid: the ML-DSA signature is required once the other node's key is pinned |
-| passkeys | ES256, EdDSA, RS256 (the authenticator's choice) | `webauthn-rs`, `src/server/webauthn.rs` | **quantum-vulnerable**, waits on browsers and platforms |
+| passkeys | ES256, EdDSA, RS256 (the authenticator's choice) | `webauthn-rs`, `src/server/webauthn.rs` | **quantum-vulnerable**, waits on platforms and `webauthn-rs` (see "Passkeys") |
 | outgoing HTTPS | rustls on aws-lc-rs, hybrid X25519MLKEM768 first | `src/net/http.rs` | post-quantum key exchange where the server supports it (see Transport) |
 | incoming HTTPS | not Stemma's: the proxy in front | `hosting.md` | depends on the proxy (see Transport) |
 
@@ -36,7 +36,31 @@ recorded now and decrypted later; the certificates that authenticate a server ar
 and are the certificate authorities' to change.
 
 Stemma does not terminate TLS itself. Incoming connections are as post-quantum as the proxy in
-front: see `hosting.md`, "Post-quantum HTTPS".
+front: see `hosting.md`, "Post-quantum HTTPS". To check an address, offer only the hybrid group:
+`openssl s_client -connect <host>:443 -groups X25519MLKEM768` (OpenSSL 3.5 or later) must print
+`Negotiated TLS1.3 group: X25519MLKEM768`; a handshake failure means classical only.
+
+## Passkeys
+
+A passkey's signature is made by the person's device (Secure Enclave, Windows Hello, a security
+key) with what it offers: ES256, EdDSA or RSA, all broken by the same quantum attack as RSA.
+Stemma cannot change that, and `webauthn-rs` 0.6 cannot verify an ML-DSA passkey either. What
+narrows the risk until then:
+
+- **The public key stays secret.** Forging a passkey needs its public key, and unlike a node key it
+  is published nowhere: it lives in the database and travels once, at registration. The
+  credential listing answers names, dates and the algorithm only
+  (`webauthn_tests::register_list_and_delete_a_passkey` pins the fields), nothing logs a key,
+  and backups are owner-only. Keep the store drive encrypted (`hosting.md`, "Own and encrypt the
+  store drive").
+- **Register over post-quantum TLS**, so the registration cannot be recorded now and its key read
+  later: on the node's own computer (`localhost`), or through a proxy that passes the check above.
+- **It is a live attack.** A forgery needs a quantum computer at the moment of signing in; nothing
+  recorded today lets one sign in later.
+
+Account settings show each passkey's algorithm. When `webauthn-rs` and the platforms support
+ML-DSA (COSE algorithms -48, -49, -50), offer it first in registration, ask people to add a new
+passkey, and retire the classical ones.
 
 ## Signatures
 

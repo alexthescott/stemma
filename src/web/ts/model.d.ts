@@ -204,7 +204,8 @@ export interface StorageReport { projects: ProjectStorage[]; store?: StoreStatus
 
 /** `home`: the node that signs this person in, for an account another node vouches for. */
 export interface AccountRow { name: string; role: Role; pending?: boolean; created_at: number; home?: string | null }
-export interface PasskeyRow { id: string; name: string; created_at: number; last_used?: number | null }
+/** `algorithm`: what the authenticator signs with (ES256, EdDSA, RSA...); all classical today. */
+export interface PasskeyRow { id: string; name: string; created_at: number; last_used?: number | null; algorithm?: string | null }
 export interface DeviceToken { id: string; name: string; current?: boolean; last_used?: number | null; expires_at: number }
 
 export type ChangeKind = 'added' | 'modified' | 'deleted';

@@ -67,6 +67,19 @@ async fn register_list_and_delete_a_passkey() {
     assert_eq!(keys.len(), 1);
     assert_eq!(keys[0]["name"], "My Mac");
     assert!(keys[0]["last_used"].is_null());
+    assert_eq!(keys[0]["algorithm"], "ES256");
+    // Names, dates and the algorithm: never the public key, which a quantum attacker would need.
+    let mut fields: Vec<&str> = keys[0]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    fields.sort_unstable();
+    assert_eq!(
+        fields,
+        ["algorithm", "created_at", "id", "last_used", "name"]
+    );
     let id = keys[0]["id"].as_i64().unwrap();
 
     assert_eq!(

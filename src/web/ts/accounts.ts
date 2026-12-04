@@ -255,7 +255,8 @@ export async function passkeysDialog() {
     if (!passkeys.length) { body.append(h('p', { class: 'muted' }, 'no passkeys yet. add one to sign in without a password.')); return; }
     body.append(h('ul', { class: 'user-list' }, passkeys.map((k) => h('li', { class: 'user-row' },
       h('div', null, h('strong', null, k.name), h('br'),
-        h('span', { class: 'muted' }, `added ${fmtDate(k.created_at)} · last used ${when(k.last_used)}`)),
+        h('span', { class: 'muted' }, `added ${fmtDate(k.created_at)} · last used ${when(k.last_used)}`
+          + (k.algorithm ? ` · ${k.algorithm.toLowerCase()}, not yet post-quantum` : ''))),
       h('button', { class: 'button small danger', onclick: async () => {
         if (!confirm(`remove the passkey "${k.name}"? it can no longer be used to sign in.`)) return;
         try { await del(`/api/webauthn/credentials/${k.id}`); await load(); }
