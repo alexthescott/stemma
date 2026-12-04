@@ -36,9 +36,10 @@ public-key cryptography falls. The inventory is `docs/crypto.md`.
    format changes. The table of a node's pinned keys arrives with the node id in phase 4, where
    it is first used.
 6. **Rollout.** Peers pin each other's ML-DSA keys through a statement signed by both keys while
-   Ed25519 is still trustworthy; new pairings bind both keys through the pairing MAC, which is
-   symmetric. Once a peer's ML-DSA key is pinned, Ed25519-only signatures from it are refused. A
-   `require_pq` setting turns that on for the whole store. Existing snapshots are signed again
+   Ed25519 is still trustworthy; new pairings bind both keys right after the code exchange.
+   Nothing from a peer is accepted on Ed25519 alone: a peer without a pinned ML-DSA key may only
+   send its binding. (First built with a `require_pq` setting, off by default; removed the same
+   day, 2026-12-04, once both of the owner's nodes had bound, since every node is the owner's.) Existing snapshots are signed again
    with ML-DSA (`stemma sign --backfill`, additive only).
 
 7. **A new, algorithm-free node id** (`docs/crypto.md`, "Node identity and binding"), 64 hex

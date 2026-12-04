@@ -85,8 +85,6 @@ pub(super) struct Inner {
     pub(super) same_account_pending: Mutex<std::collections::HashMap<String, (String, i64, u64)>>,
     pub(super) exposure: std::sync::RwLock<Arc<super::exposure::Exposure>>,
     pub(super) events: super::events::Bus,
-    /// `require_pq` in config.toml, read at start.
-    pub(super) require_pq: bool,
 }
 
 /// How long a passkey confirmation lets an admin change this computer's settings.
@@ -251,7 +249,6 @@ impl AppState {
             same_account_pending: Mutex::default(),
             exposure: std::sync::RwLock::new(Arc::new(exposure)),
             events: super::events::Bus::default(),
-            require_pq: dd.config.require_pq,
         })))
     }
 

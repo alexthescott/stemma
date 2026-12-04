@@ -5,14 +5,17 @@ use serde_json::json;
 /// A and B, paired both ways; B lets A sign people in unless `allow` is false.
 async fn pair(allow: bool) -> (Env, Env) {
     let (a, b) = (env(), env());
-    let (ka, kb) = (a.state.node().public_hex(), b.state.node().public_hex());
+    let (sa, sb) = (a.state.clone(), b.state.clone());
     a.state
-        .with_repo(move |r| r.add_peer("pc", &kb, Some("http://b.test")).map(|_| ()))
+        .with_repo(move |r| {
+            r.add_bound_peer("pc", sb.node(), Some("http://b.test"))
+                .map(|_| ())
+        })
         .await
         .unwrap();
     b.state
         .with_repo(move |r| {
-            r.add_peer("mac", &ka, Some("http://a.test"))?;
+            r.add_bound_peer("mac", sa.node(), Some("http://a.test"))?;
             r.set_peer_signin("mac", allow)
         })
         .await
@@ -243,11 +246,11 @@ async fn nothing_happens_unless_b_lets_a_sign_people_in() {
 async fn a_node_vouches_only_for_requests_from_nodes_it_is_paired_with() {
     let (a, _b) = pair(true).await;
     let stranger = env();
-    let ka = a.state.node().public_hex();
+    let sa = a.state.clone();
     stranger
         .state
         .with_repo(move |r| {
-            r.add_peer("mac", &ka, Some("http://a.test"))?;
+            r.add_bound_peer("mac", sa.node(), Some("http://a.test"))?;
             r.set_peer_signin("mac", true)
         })
         .await

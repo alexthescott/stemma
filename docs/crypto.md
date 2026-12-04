@@ -85,9 +85,11 @@ nodes and clients know, and it says which key to check. Each node maps it to the
 (`Repo::node_name`, `peer_by_signing_key`). A request may be addressed to a node's Ed25519 key or
 its id.
 
-**What is checked.** Once a peer's ML-DSA key is pinned, everything from it must carry a good
-ML-DSA signature as well as the Ed25519 one, and anything without is refused, so a forged
-Ed25519 signature alone gets nowhere:
+**What is checked.** Everything from a peer must carry a good ML-DSA signature under its pinned
+key as well as the Ed25519 one, so a forged Ed25519 signature alone gets nowhere. A paired node
+that has not bound an ML-DSA key (one older than ML-DSA) is refused everything except
+`POST /api/peer/bind`, whose body carries both signatures; that is how a fresh pairing gets its
+key pinned. There is no setting to accept Ed25519 alone.
 
 | what | Ed25519 signs | ML-DSA signs |
 |---|---|---|
@@ -95,6 +97,5 @@ Ed25519 signature alone gets nowhere:
 | sign-in request and assertion | `stemma-signin-request-v1`, `stemma-signin-v1` | the same as `-v2`, in `sig_pq` |
 | user-key attestation | `stemma-user-attest-v1` | `stemma-user-attest-v2`, which also names the ML-DSA half of the user's key |
 
-A peer that has not bound (an older node) is still accepted on Ed25519 alone, unless
-`require_pq = true` is set in `config.toml`: then only peers with a pinned ML-DSA key get in.
-Turn it on once `stemma peer list` shows every peer as `post-quantum`.
+`stemma peer list` shows each peer as `post-quantum` or `ed25519 only`; one that stays
+`ed25519 only` needs updating before it can sync again.

@@ -46,6 +46,21 @@ pub(super) fn forget_keys(tx: &Transaction, node: &str) -> Result<()> {
 }
 
 impl Repo {
+    /// Pairs with `node` and takes its binding, as `stemma peer add` leaves two nodes.
+    #[cfg(test)]
+    pub fn add_bound_peer(
+        &mut self,
+        name: &str,
+        node: &crate::identity::NodeKey,
+        url: Option<&str>,
+    ) -> Result<Peer> {
+        self.add_peer(name, &node.public_hex(), url)?;
+        match self.accept_binding(&node.binding())? {
+            Bound::Now(p) | Bound::Already(p) => Ok(p),
+            Bound::Stranger => Err(RepoError::NotFound(name.to_owned())),
+        }
+    }
+
     /// The paired node that signs with `key` (an Ed25519 public key, as a request names it).
     pub fn peer_by_signing_key(&self, key: &str) -> Result<Option<Peer>> {
         let node: Option<String> = self

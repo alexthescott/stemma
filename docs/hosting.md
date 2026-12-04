@@ -427,10 +427,10 @@ later" depends on what sits in front of it (`crypto.md`, "Transport"):
 Connections a node makes itself (pulls, pushes, sign-in on another node) offer X25519MLKEM768
 first, whichever way the other node is reached.
 
-Between nodes, requests and sign-ins are also signed with ML-DSA-87 once two nodes have bound
-their keys, which they do when they pair and at each start (`crypto.md`, "Node identity and
-binding"). When `stemma peer list` shows every peer as `post-quantum`, add `require_pq = true` to
-`config.toml` and restart, so a node that has not bound a key can no longer get in.
+Between nodes, every request and sign-in is also signed with ML-DSA-87, under keys the two nodes
+bind when they pair and at each start (`crypto.md`, "Node identity and binding"). A node older
+than ML-DSA cannot sync with this one until it is updated; `stemma peer list` shows which peers
+are `post-quantum`.
 
 ## Storage limit and the drive
 

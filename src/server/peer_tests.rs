@@ -46,14 +46,8 @@ async fn call_ed25519_only(env: &Env, key: &NodeKey, uri: &str) -> Reply {
 #[tokio::test]
 async fn binding_pins_the_peers_ml_dsa_key_and_from_then_on_it_is_required() {
     let w = world();
-    let bob = paired(&w).await;
-    // Before binding, a request without ML-DSA is fine: bob might be an older node.
-    assert_eq!(
-        call_ed25519_only(&w.env, &bob, "/api/peer/hello")
-            .await
-            .status,
-        StatusCode::OK
-    );
+    let bob = NodeKey::generate();
+    assert_eq!(pair(&w, &bob, "bob", &w.code).await.status, StatusCode::OK);
 
     let r = call(
         &w.env,
@@ -129,21 +123,32 @@ async fn binding_pins_the_peers_ml_dsa_key_and_from_then_on_it_is_required() {
 }
 
 #[tokio::test]
-async fn with_require_pq_a_peer_that_never_bound_is_refused() {
+async fn a_paired_node_that_never_bound_may_only_bind() {
     let w = world();
-    let bob = paired(&w).await;
     let carol = NodeKey::generate();
-    let code = w
-        .env
-        .state
-        .with_repo(|r| r.create_peer_invite())
-        .await
-        .unwrap();
     assert_eq!(
-        pair(&w, &carol, "carol", &code).await.status,
+        pair(&w, &carol, "carol", &w.code).await.status,
         StatusCode::OK
     );
-    call(
+    let r = call(&w.env, &carol, "GET", "/api/peer/hello", None).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "nothing on Ed25519 alone");
+    assert!(r.json()["error"].as_str().unwrap().contains("post-quantum"));
+    // A bad signature reads the same as from a stranger: nothing says carol is paired.
+    let h = carol.sign_request("GET", "/api/peer/hello", b"", now(), &to(&w.env));
+    let forged = SignedHeaders {
+        sig: "00".repeat(64),
+        ..h
+    };
+    let r = send(
+        &w.env.app,
+        Method::GET,
+        "/api/peer/hello",
+        with_headers(&forged, None),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+
+    let r = call(
         &w.env,
         &carol,
         "POST",
@@ -151,20 +156,9 @@ async fn with_require_pq_a_peer_that_never_bound_is_refused() {
         Some(json!(carol.binding())),
     )
     .await;
-
-    let mut cfg = w.env.dd.config.clone();
-    cfg.require_pq = true;
-    std::fs::write(
-        w.env.dd.root().join("config.toml"),
-        toml::to_string(&cfg).unwrap(),
-    )
-    .unwrap();
-    let env = w.env.with_options(Default::default());
-    let r = call(&env, &bob, "GET", "/api/peer/hello", None).await;
-    assert_eq!(r.status, StatusCode::FORBIDDEN);
-    assert!(r.json()["error"].as_str().unwrap().contains("post-quantum"));
+    assert_eq!(r.status, StatusCode::OK);
     assert_eq!(
-        call(&env, &carol, "GET", "/api/peer/hello", None)
+        call(&w.env, &carol, "GET", "/api/peer/hello", None)
             .await
             .status,
         StatusCode::OK
@@ -345,9 +339,19 @@ async fn a_name_clash_does_not_burn_the_code() {
     );
 }
 
+/// Paired and bound, as `stemma peer add` leaves two nodes.
 async fn paired(w: &World) -> NodeKey {
     let bob = NodeKey::generate();
     assert_eq!(pair(w, &bob, "bob", &w.code).await.status, StatusCode::OK);
+    let r = call(
+        &w.env,
+        &bob,
+        "POST",
+        "/api/peer/bind",
+        Some(json!(bob.binding())),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
     bob
 }
 
@@ -1033,14 +1037,7 @@ async fn put_obj(w: &World, key: &NodeKey, uid: &str, id: &str, kind: &str, data
         &uri,
         Req {
             raw: Some(data.to_vec()),
-            extra: vec![
-                (HDR_NODE, h.node.clone()),
-                (HDR_TS, h.ts.to_string()),
-                (HDR_NONCE, h.nonce.clone()),
-                (HDR_SIG, h.sig.clone()),
-                (HDR_BODY, h.body.clone()),
-            ],
-            ..Default::default()
+            ..with_headers(&h, None)
         },
     )
     .await
@@ -1587,8 +1584,8 @@ async fn a_peer_is_told_who_may_use_a_project_as_much_as_its_pairing_allows() {
     let carol = NodeKey::generate();
     {
         let mut r = Repo::open(&w.e.dd).unwrap();
-        r.add_peer("bob", &bob.public_hex(), None).unwrap();
-        r.add_peer("carol", &carol.public_hex(), None).unwrap();
+        r.add_bound_peer("bob", &bob, None).unwrap();
+        r.add_bound_peer("carol", &carol, None).unwrap();
         r.set_peer_kind("carol", crate::repo::PeerKind::Same)
             .unwrap();
         for p in ["bob", "carol"] {

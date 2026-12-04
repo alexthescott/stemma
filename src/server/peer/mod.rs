@@ -244,17 +244,6 @@ pub async fn require_peer(
             "this node is not paired with us",
         )));
     };
-    if pq.is_none() && state.0.require_pq {
-        log_warn!(
-            "peer",
-            "refused {}: it has not bound an ML-DSA key and this node requires one",
-            peer.name
-        );
-        return Err(fail(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "this node only accepts peers with a post-quantum (ML-DSA) key; update that node",
-        )));
-    }
     identity::verify_request_by(
         &h,
         parts.method.as_str(),
@@ -264,33 +253,30 @@ pub async fn require_peer(
         pq.as_deref(),
     )
     .map_err(|e| fail(refuse(&e)))?;
+    // Nothing is accepted on Ed25519 alone, except the binding itself, which carries both
+    // signatures in its body and is how a freshly paired node gets its ML-DSA key pinned.
+    if pq.is_none() && parts.uri.path() != "/api/peer/bind" {
+        log_warn!(
+            "peer",
+            "refused {}: it has not bound an ML-DSA key (it may need updating)",
+            peer.name
+        );
+        return Err(fail(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "this node only accepts peers with a post-quantum (ML-DSA) key; update that node",
+        )));
+    }
     let (nonce, ts, id) = (h.nonce.clone(), h.ts, peer.id);
     // Only a verified, known peer's nonce is recorded, so strangers can't fill the table.
     let fresh = state
         .with_repo(move |r| r.claim_peer_nonce(id, &nonce, ts))
         .await?;
-    let peer = if fresh {
-        Some((true, peer))
-    } else {
-        Some((false, peer))
-    };
-    let peer = match peer {
-        Some((true, p)) => p,
-        Some((false, _)) => {
-            state.limiter().record_failure(&key, Instant::now());
-            return Err(ApiError::new(
-                StatusCode::UNAUTHORIZED,
-                "this request was already used",
-            ));
-        }
-        None => {
-            state.limiter().record_failure(&key, Instant::now());
-            return Err(ApiError::new(
-                StatusCode::FORBIDDEN,
-                "this node is not paired with us",
-            ));
-        }
-    };
+    if !fresh {
+        return Err(fail(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "this request was already used",
+        )));
+    }
     let body = read_signed_body(body, &h, &ip, &state, limit).await?;
     let mut req = Request::from_parts(parts, Body::from(body));
     req.extensions_mut().insert(PeerIdentity(peer));

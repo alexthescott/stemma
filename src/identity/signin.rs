@@ -63,6 +63,8 @@ pub enum SigninError {
     Expired,
     BadSignature,
     WrongPurpose,
+    /// The other node never bound an ML-DSA key, and nothing is accepted on Ed25519 alone.
+    NotPostQuantum,
 }
 
 impl std::fmt::Display for SigninError {
@@ -73,6 +75,9 @@ impl std::fmt::Display for SigninError {
             Self::Expired => "that sign-in link has expired; start again",
             Self::BadSignature => "that sign-in link was not signed by the node it names",
             Self::WrongPurpose => "that link was made for something else",
+            Self::NotPostQuantum => {
+                "that node has no post-quantum (ML-DSA) key bound here; update it to this version"
+            }
         })
     }
 }
@@ -170,8 +175,8 @@ pub fn request_for(
     r
 }
 
-/// Once the visitor's ML-DSA key is pinned here (`pq`), its request must carry a good ML-DSA
-/// signature as well, so a forged Ed25519 signature cannot send an answer somewhere else.
+/// The visitor's request must carry a good ML-DSA signature under its pinned key (`pq`; `None`,
+/// never bound, is refused), so a forged Ed25519 signature cannot send an answer somewhere else.
 pub fn check_request_pq(r: &Request, pq: Option<&str>) -> Result<(), SigninError> {
     check_pq(
         pq,
@@ -191,7 +196,7 @@ pub fn check_assertion_pq(a: &Assertion, pq: Option<&str>) -> Result<(), SigninE
 
 fn check_pq(pq: Option<&str>, sig: Option<&str>, text: &str) -> Result<(), SigninError> {
     let Some(key) = pq else {
-        return Ok(());
+        return Err(SigninError::NotPostQuantum);
     };
     verify(key, text.as_bytes(), sig.ok_or(SigninError::BadSignature)?)?;
     Ok(())
@@ -357,18 +362,17 @@ mod tests {
             encode(&r).len() <= MAX_TEXT,
             "fits the limit with both signatures"
         );
-        check_request_pq(&r, None).unwrap();
+        assert_eq!(check_request_pq(&r, None), Err(SigninError::NotPostQuantum));
         check_request_pq(&r, Some(&b.pq_public())).unwrap();
         assert_eq!(
             check_request_pq(&r, Some(&a.pq_public())),
             Err(SigninError::BadSignature)
         );
-        // A request from a node older than ML-DSA carries none: fine until its key is pinned.
+        // A request without one (an older node, or Ed25519 forged alone) is refused.
         let old = Request {
             sig_pq: None,
             ..r.clone()
         };
-        check_request_pq(&old, None).unwrap();
         assert_eq!(
             check_request_pq(&old, Some(&b.pq_public())),
             Err(SigninError::BadSignature)

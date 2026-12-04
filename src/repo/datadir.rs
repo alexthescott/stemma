@@ -93,10 +93,6 @@ pub struct StoreConfig {
     /// on connections from this computer.
     #[serde(default)]
     pub client_ip_header: Option<String>,
-    /// Refuse paired nodes that have not bound an ML-DSA key (`docs/crypto.md`, "Node identity
-    /// and binding"). Off until every peer runs a build with ML-DSA.
-    #[serde(default)]
-    pub require_pq: bool,
 }
 
 fn yes() -> bool {
@@ -130,7 +126,6 @@ impl Default for StoreConfig {
             previews_off: heavy_kinds(),
             public_urls: Vec::new(),
             client_ip_header: None,
-            require_pq: false,
         }
     }
 }
