@@ -131,6 +131,8 @@ export interface PeerActivity { kind: string; project: string; at: number }
 export interface Peer {
   name: string;
   fingerprint: string;
+  /** Its ML-DSA key is pinned here: requests and sign-ins from it are checked post-quantum. */
+  post_quantum?: boolean;
   url?: string | null;
   last_seen?: number | null;
   /** This node's admin lets the node sign its people in here. */

@@ -1,8 +1,6 @@
 # Moving to post-quantum (lattice) cryptography
 
-Status: accepted. Built: phase 1 (transport), 2 (algorithm tags and negotiation), 3a–c (ML-DSA
-node key, hybrid snapshot signatures, hybrid user keys). To come: 3d (requests), 4 (node id,
-binding, attestations).
+Status: accepted and built (phases 1–4). How it works now: `docs/crypto.md`.
 
 ## Context
 
@@ -43,22 +41,31 @@ public-key cryptography falls. The inventory is `docs/crypto.md`.
    `require_pq` setting turns that on for the whole store. Existing snapshots are signed again
    with ML-DSA (`stemma sign --backfill`, additive only).
 
-7. **A new, algorithm-free node id**: `blake3("stemma-node-id-v1" ‖ ed25519 public key ‖ ML-DSA
-   public key)`, 64 hex digits like today's keys, so a later key change never renames a node. Each
-   peer learns the new id from the binding statement in 6 and rewrites, in one transaction, every
-   place the old key named the node (pairings, mirror lines, accounts from other nodes, project
-   access, attestations). Old signatures keep their old key, recorded as a retired key of that
-   node. A node answers to both until every peer has moved. Rejected: keeping the Ed25519 key as
-   the name (ties the name to one algorithm forever); pairing everything again (people visiting
-   from other nodes lose their access).
+7. **A new, algorithm-free node id** (`docs/crypto.md`, "Node identity and binding"), 64 hex
+   digits like today's keys, so a later key change never renames a node. Each peer learns it from
+   the binding in 6 and renames, in one transaction, every place the old key named the node
+   (pairings, mirror lines, accounts from other nodes, project access, claims, removals,
+   attestations). Rejected: keeping the Ed25519 key as the stored name (ties the name to one
+   algorithm forever); pairing everything again (people visiting from other nodes lose their
+   access).
+8. **On the wire a node keeps naming itself by its Ed25519 key.** Older nodes, sign-in links
+   and computers that sync all know a node by it, and it says which key to check; each node maps
+   it to the stored name. The id lives in storage and in bindings.
 
 Storage: an ML-DSA row in `snapshot_sigs` is ~14.5 KB (5.2 KB key + 9.3 KB signature, hex), so
 1,000 versions add ~15 MB to the database. The full key is the signer, like Ed25519's, so a row
 verifies on its own.
 
 User keys were never wired into anything before ML-DSA, so their sealed form went straight to
-`v2` (both seeds) with no `v1` keys to carry. Their attestations become hybrid with phase 4,
-because another node checks them against the attesting node's pinned keys.
+`v2` (both seeds) with no `v1` keys to carry, and this node's attestations of them are hybrid.
+Checking another node's attestation against its pinned ML-DSA key is part of wiring user keys
+into the peer protocol, which has not happened yet (`docs/sync-model.md`).
+
+The ML-DSA request signature travels base64 in its header (~6.2 KB), not hex (~9.3 KB), so the
+line fits nginx's default 8 KB header buffer. Everything stored stays hex.
+
+Push sends every signature in its finish request, now capped at 128 MB (was 32 MB); past ~8,800
+new versions in one push it is too large (`docs/known-bugs.md`).
 
 ## Consequences
 
@@ -68,6 +75,13 @@ because another node checks them against the attesting node's pinned keys.
 - BLAKE3, Argon2id and ChaCha20-Poly1305 are unchanged.
 
 ## Affected files
+
+- `src/identity/pq.rs`, `src/identity/mod.rs` (`Alg`, node id, `Binding`, hybrid requests),
+  `src/identity/signin.rs`, `src/identity/userkey.rs`
+- `src/repo/node_keys.rs` (pinning, binding, renaming), `src/repo/sigs.rs` (hybrid snapshot
+  signatures, backfill), `src/db/mod.rs` (v27)
+- `src/server/peer/mod.rs` (`require_peer`, `/api/peer/bind`), `src/server/mod.rs` (start-up
+  backfill and binding), `src/peer/bind.rs`
 
 - `Cargo.toml`: ureq without ring, rustls on aws-lc-rs
 - `src/net/http.rs`: `tls()`, used by every ureq agent (also `net/update.rs`,

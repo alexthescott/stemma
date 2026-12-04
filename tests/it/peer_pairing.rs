@@ -93,6 +93,8 @@ fn two_nodes_pair_with_a_code_and_share_nothing_until_allowed() {
     let code = n.invite();
     let out = n.ok(&b, &["peer", "add", &n.url, "--code", &code, "--as", "bob"]);
     assert!(out.contains("Paired with"), "{out}");
+    // Pairing binds both nodes' ML-DSA keys at once, on both sides.
+    assert!(out.contains("Bound post-quantum"), "{out}");
 
     // B knows A, A knows B, and neither shares anything yet.
     let list_b = n.ok(&b, &["peer", "list"]);
@@ -105,6 +107,8 @@ fn two_nodes_pair_with_a_code_and_share_nothing_until_allowed() {
         list_a.contains("bob") && list_a.contains("nothing"),
         "{list_a}"
     );
+    assert!(list_a.contains("post-quantum"), "{list_a}");
+    assert!(list_b.contains("post-quantum"), "{list_b}");
 
     // The fingerprint B stored for A is the one A shows for itself, and vice versa.
     let a_fp = n.ok(&n.a, &["node", "show"]);

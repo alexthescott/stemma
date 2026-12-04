@@ -170,3 +170,28 @@ fn a_friends_user_key_is_accepted_only_with_their_attestation() {
         .may_delete_remotely(&carla_pub, &r.node_pubkey(), &snap)
         .unwrap());
 }
+
+#[test]
+fn this_nodes_attestation_holds_only_with_its_ml_dsa_half() {
+    let (_d, mut r) = repo();
+    r.create_user_with_role("sam", "$argon2id$x", Role::Member)
+        .unwrap();
+    let pk = r.ensure_user_key("sam", "pw").unwrap();
+    let node = r.node_pubkey();
+    assert!(r.key_attested_by(&pk, &node).unwrap());
+    // The Ed25519 attestation alone, as someone who could forge only that would leave it.
+    r.conn
+        .execute(
+            "UPDATE user_keys SET attest_sig_pq = ?1 WHERE pubkey = ?2",
+            params!["00".repeat(4627), pk],
+        )
+        .unwrap();
+    assert!(!r.key_attested_by(&pk, &node).unwrap());
+    r.conn
+        .execute(
+            "UPDATE user_keys SET attest_sig_pq = NULL WHERE pubkey = ?1",
+            [&pk],
+        )
+        .unwrap();
+    assert!(!r.key_attested_by(&pk, &node).unwrap());
+}

@@ -68,8 +68,14 @@ pub(super) async fn start(
         return Err(forbidden("start signing in from this node's own page"));
     };
     let home = body.home;
-    let peer = state
-        .with_read(move |r| r.signin_peer(&home))
+    let (peer, home_key) = state
+        .with_read(move |r| {
+            let Some(p) = r.signin_peer(&home)? else {
+                return Ok(None);
+            };
+            let key = r.wire_key(&p)?;
+            Ok(Some((p, key)))
+        })
         .await?
         .ok_or_else(|| forbidden("that node may not sign people in here"))?;
     let Some(url) = peer.url.clone() else {
@@ -86,9 +92,9 @@ pub(super) async fn start(
                 30,
             ));
         }
-        pending.insert(nonce.clone(), (peer.pubkey.clone(), t + SIGNIN_TTL_SECS));
+        pending.insert(nonce.clone(), (home_key.clone(), t + SIGNIN_TTL_SECS));
     }
-    let req = signin::request(state.node(), &peer.pubkey, &back, &nonce, t);
+    let req = signin::request(state.node(), &home_key, &back, &nonce, t);
     let go = format!(
         "{}/#/vouch/{}",
         url.trim_end_matches('/'),
@@ -143,10 +149,17 @@ pub(super) async fn vouch(
         }
     };
     let visitor = req.visitor.clone();
-    let peer = state
-        .with_read(move |r| r.peer_by_key(&visitor))
+    let (peer, visitor_pq) = state
+        .with_read(move |r| {
+            let Some(p) = r.peer_by_signing_key(&visitor)? else {
+                return Ok(None);
+            };
+            let pq = r.peer_key(&p.pubkey, crate::identity::Alg::MlDsa87)?;
+            Ok(Some((p, pq)))
+        })
         .await?
         .ok_or_else(|| forbidden("this node is not paired with the node asking"))?;
+    signin::check_request_pq(&req, visitor_pq.as_deref()).map_err(bad)?;
     // Vouching passes on only this node's own accounts: someone another node signed in here is
     // that node's to vouch for, not ours.
     let me = s.user_id;
@@ -227,14 +240,23 @@ pub(super) async fn finish(
             ))
         }
     }
-    let Assertion {
-        home, user, name, ..
-    } = a;
     let linked = state
         .with_repo(move |r| {
-            let Some(peer) = r.signin_peer(&home)? else {
+            let Some(peer) = r.signin_peer(&a.home)? else {
                 return Ok(None);
             };
+            let pq = r.peer_key(&peer.pubkey, crate::identity::Alg::MlDsa87)?;
+            if signin::check_assertion_pq(&a, pq.as_deref()).is_err() {
+                log_warn!(
+                    "signin",
+                    "{} sent an assertion without a good ML-DSA signature",
+                    peer.name
+                );
+                return Ok(None);
+            }
+            let Assertion {
+                home, user, name, ..
+            } = a;
             let (id, local) = r.linked_user(&home, user, &name, &peer.name)?;
             Ok(Some((id, local, peer.name)))
         })

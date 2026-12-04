@@ -307,7 +307,7 @@ impl Repo {
     }
 
     pub fn user_for_identity(&self, home_node: &str, home_user: i64) -> Result<Option<i64>> {
-        if home_node == self.node.public_hex() {
+        if self.node.is_me(home_node) {
             return Ok(self
                 .conn
                 .query_row(
@@ -321,7 +321,7 @@ impl Repo {
             .conn
             .query_row(
                 "SELECT id FROM users WHERE home_node = ?1 AND home_user = ?2",
-                params![home_node, home_user],
+                params![self.node_name(home_node)?, home_user],
                 |r| r.get(0),
             )
             .optional()?)
@@ -454,6 +454,7 @@ impl Repo {
         if access == Access::None {
             return Err(RepoError::Invalid("a claim needs an access level".into()));
         }
+        let home_node = &self.node_name(home_node)?;
         self.conn.execute(
             "INSERT INTO project_member_claims (project_id, home_node, home_user, name, access, via_peer)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -480,6 +481,7 @@ impl Repo {
         home_node: &str,
         home_user: i64,
     ) -> Result<()> {
+        let home_node = &self.node_name(home_node)?;
         self.conn.execute(
             "DELETE FROM project_member_claims WHERE project_id = ?1 AND home_node = ?2 AND home_user = ?3",
             params![project, home_node, home_user],

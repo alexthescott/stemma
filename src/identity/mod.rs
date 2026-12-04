@@ -18,6 +18,10 @@ pub const KEY_FILE: &str = "node.key";
 pub const PQ_KEY_FILE: &str = "node.pq.key";
 pub const MAX_SKEW_SECS: u64 = 300;
 const SIGN_PREFIX: &str = "stemma-peer-v2";
+/// The ML-DSA signature on a request signs the same fields under its own prefix.
+const SIGN_PREFIX_PQ: &str = "stemma-peer-v3";
+const BIND_PREFIX: &str = "stemma-key-bind-v1";
+const NODE_ID_PREFIX: &str = "stemma-node-id-v1";
 /// Audience before the nodes know each other's keys; a pairing proof is tied to a one-time code.
 pub const PAIRING_AUDIENCE: &str = "pairing";
 
@@ -25,6 +29,13 @@ pub const HDR_NODE: &str = "x-stemma-node";
 pub const HDR_TS: &str = "x-stemma-ts";
 pub const HDR_NONCE: &str = "x-stemma-nonce";
 pub const HDR_SIG: &str = "x-stemma-sig";
+/// ML-DSA-87 over the same request (`docs/crypto.md`, "Node identity and binding").
+/// Base64, unlike every other signature (hex), so it fits an 8 KB header line.
+pub const HDR_SIG_PQ: &str = "x-stemma-sig-pq";
+
+fn base64() -> base64::engine::GeneralPurpose {
+    base64::engine::general_purpose::STANDARD
+}
 /// The hash of the body. Signed, so the signature can be checked before the body is read.
 pub const HDR_BODY: &str = "x-stemma-body";
 
@@ -129,6 +140,16 @@ impl NodeKey {
         }
     }
 
+    /// Another node with `other`'s Ed25519 key and an ML-DSA key of its own: what someone who
+    /// could forge Ed25519 would hold.
+    #[cfg(test)]
+    pub fn with_ed25519_of(other: &NodeKey) -> Self {
+        Self {
+            key: other.key.clone(),
+            pq: pq::PqKey::generate(),
+        }
+    }
+
     /// `node.key` and `node.pq.key`, each made the first time it is missing.
     pub fn load_or_create(root: &Path, tmp: &Path) -> Result<Self, IdentityError> {
         let ed = load_or_create_seed(root, tmp, KEY_FILE)?;
@@ -142,6 +163,29 @@ impl NodeKey {
     /// `mldsa87:<hex>`.
     pub fn pq_public(&self) -> String {
         self.pq.public_tagged()
+    }
+
+    /// This node's name among nodes, from both its public keys; 64 hex digits.
+    pub fn id(&self) -> String {
+        node_id(&self.public_hex(), &self.pq_public())
+    }
+
+    /// Whether `s` names this node: its id, or its Ed25519 key, which named it before ids.
+    pub fn is_me(&self, s: &str) -> bool {
+        s == self.public_hex() || s == self.id()
+    }
+
+    /// The statement that ties this node's Ed25519 key to its ML-DSA key and id.
+    pub fn binding(&self) -> Binding {
+        let (ed, pq, id) = (self.public_hex(), self.pq_public(), self.id());
+        let msg = binding_message(&ed, &pq, &id);
+        Binding {
+            sig: self.sign(msg.as_bytes()),
+            sig_pq: self.sign_pq(msg.as_bytes()),
+            id,
+            ed25519: ed,
+            mldsa87: pq,
+        }
     }
 
     /// Returns hex.
@@ -189,10 +233,15 @@ impl NodeKey {
         let nonce = random_hex(16);
         let body = blake3::hash(body).to_hex().to_string();
         let msg = signing_string(method, target, ts, &nonce, &body, to);
+        let msg_pq = signing_string_as(SIGN_PREFIX_PQ, method, target, ts, &nonce, &body, to);
         SignedHeaders {
             node: self.public_hex(),
             ts,
             sig: self.sign(msg.as_bytes()),
+            sig_pq: Some(base64::Engine::encode(
+                &base64(),
+                self.pq.sign_bytes(msg_pq.as_bytes()),
+            )),
             nonce,
             body,
         }
@@ -226,6 +275,9 @@ pub struct SignedHeaders {
     pub ts: u64,
     pub nonce: String,
     pub sig: String,
+    /// ML-DSA-87 over the same fields, base64 ([`HDR_SIG_PQ`]); absent from a node older than
+    /// ML-DSA.
+    pub sig_pq: Option<String>,
     /// blake3 hex of the body.
     pub body: String,
 }
@@ -244,10 +296,59 @@ pub fn signing_string(
     body_hash: &str,
     to: &str,
 ) -> String {
+    signing_string_as(SIGN_PREFIX, method, target, ts, nonce, body_hash, to)
+}
+
+fn signing_string_as(
+    prefix: &str,
+    method: &str,
+    target: &str,
+    ts: u64,
+    nonce: &str,
+    body_hash: &str,
+    to: &str,
+) -> String {
     format!(
-        "{SIGN_PREFIX}\n{}\n{target}\n{ts}\n{nonce}\n{body_hash}\n{to}",
+        "{prefix}\n{}\n{target}\n{ts}\n{nonce}\n{body_hash}\n{to}",
         method.to_ascii_uppercase(),
     )
+}
+
+/// A node's id: blake3 of `"stemma-node-id-v1\n<ed25519 hex>\n<mldsa87:hex>"`. Names no
+/// algorithm, so a later change of key never has to rename a node.
+pub fn node_id(ed25519: &str, mldsa87: &str) -> String {
+    blake3::hash(format!("{NODE_ID_PREFIX}\n{ed25519}\n{mldsa87}").as_bytes())
+        .to_hex()
+        .to_string()
+}
+
+/// A node's statement that its Ed25519 key, ML-DSA key and id belong together, signed by both
+/// keys. why: docs/crypto.md, "Node identity and binding"
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Binding {
+    pub id: String,
+    pub ed25519: String,
+    pub mldsa87: String,
+    pub sig: String,
+    pub sig_pq: String,
+}
+
+fn binding_message(ed25519: &str, mldsa87: &str, id: &str) -> String {
+    format!("{BIND_PREFIX}\n{ed25519}\n{mldsa87}\n{id}")
+}
+
+/// The statement is internally consistent and signed by both keys it names. Whether the
+/// Ed25519 key is one this node trusts is the caller's question.
+pub fn verify_binding(b: &Binding) -> Result<(), IdentityError> {
+    if key_alg(&b.ed25519)? != Alg::Ed25519 || key_alg(&b.mldsa87)? != Alg::MlDsa87 {
+        return Err(IdentityError::BadKey("binding keys".into()));
+    }
+    if node_id(&b.ed25519, &b.mldsa87) != b.id {
+        return Err(IdentityError::BadKey("binding id".into()));
+    }
+    let msg = binding_message(&b.ed25519, &b.mldsa87, &b.id);
+    verify(&b.ed25519, msg.as_bytes(), &b.sig)?;
+    verify(&b.mldsa87, msg.as_bytes(), &b.sig_pq)
 }
 
 /// A signature algorithm. Keys name theirs; why: docs/encoding.md, "Key and signature algorithms"
@@ -391,14 +492,40 @@ pub fn verify_request(
     to: &str,
     now: u64,
 ) -> Result<(), IdentityError> {
+    verify_request_by(h, method, target, &[to], now, None)
+}
+
+/// [`verify_request`] for a known peer: `audiences` are the names this node answers to (its id
+/// and its Ed25519 key), and once the peer's ML-DSA key is pinned (`pq`), the request must carry
+/// a good ML-DSA signature too, so a forged Ed25519 signature alone gets nowhere.
+pub fn verify_request_by(
+    h: &SignedHeaders,
+    method: &str,
+    target: &str,
+    audiences: &[&str],
+    now: u64,
+    pq: Option<&str>,
+) -> Result<(), IdentityError> {
     if h.ts.abs_diff(now) > MAX_SKEW_SECS {
         return Err(IdentityError::Stale);
     }
     if h.nonce.len() < 16 || h.nonce.len() > 64 {
         return Err(IdentityError::BadSignature);
     }
-    let msg = signing_string(method, target, h.ts, &h.nonce, &h.body, to);
-    verify(&h.node, msg.as_bytes(), &h.sig)
+    let to = audiences
+        .iter()
+        .find(|to| {
+            let msg = signing_string(method, target, h.ts, &h.nonce, &h.body, to);
+            verify(&h.node, msg.as_bytes(), &h.sig).is_ok()
+        })
+        .ok_or(IdentityError::BadSignature)?;
+    let Some(pq) = pq else {
+        return Ok(());
+    };
+    let sig = h.sig_pq.as_deref().ok_or(IdentityError::BadSignature)?;
+    let sig = base64::Engine::decode(&base64(), sig).map_err(|_| IdentityError::BadSignature)?;
+    let msg = signing_string_as(SIGN_PREFIX_PQ, method, target, h.ts, &h.nonce, &h.body, to);
+    verify(pq, msg.as_bytes(), &hex(&sig))
 }
 
 /// A short, readable form of a public key for people to compare: `ab12-cd34-ef56-7890`.

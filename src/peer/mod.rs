@@ -3,6 +3,7 @@
 
 pub mod announce;
 pub mod arriving;
+pub mod bind;
 pub mod pairing;
 pub mod pull;
 pub mod push;

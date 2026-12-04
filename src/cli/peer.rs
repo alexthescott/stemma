@@ -131,9 +131,11 @@ pub fn node_command(dd: &DataDir, command: NodeCommand) -> CliResult {
             println!("Name:        {}", crate::client::default_device_name());
             println!("Fingerprint: {}", fingerprint(&pk));
             println!("Public key:  {pk}");
+            println!("Node id:     {} (Ed25519 + ML-DSA-87)", key.id());
             println!(
-                "Key file:    {} (keep it private; it is this node's identity)",
-                dd.root().join(crate::identity::KEY_FILE).display()
+                "Key files:   {} and {} (keep both private; together they are this node's identity)",
+                dd.root().join(crate::identity::KEY_FILE).display(),
+                dd.root().join(crate::identity::PQ_KEY_FILE).display()
             );
             Ok(())
         }
@@ -289,6 +291,18 @@ fn add(dd: &DataDir, repo: &mut Repo, args: AddArgs) -> CliResult {
     let joined = crate::peer::pairing::join(&key, &url, &code, &me, my_url.as_deref())?;
     let local = name.as_deref().unwrap_or(&joined.name).to_owned();
     repo.add_peer(&local, &joined.pubkey, Some(&joined.url))?;
+    match crate::peer::bind::exchange(&key, &joined.url, &joined.pubkey) {
+        Ok(Some(b)) => {
+            repo.accept_binding(&b)?;
+            println!("Bound post-quantum (ML-DSA) keys with {local:?}.");
+        }
+        Ok(None) => {
+            println!("{local:?} runs an older version; its ML-DSA key binds once it updates.")
+        }
+        Err(e) => eprintln!(
+            "Could not bind ML-DSA keys with {local:?} yet ({e}); it is tried again at each start."
+        ),
+    }
     let (pubkey, server) = (joined.pubkey, joined.url);
     println!(
         "Paired with {local:?} at {server}. Its fingerprint: {}",
@@ -316,10 +330,14 @@ fn list(repo: &Repo) -> CliResult {
             .into_iter()
             .map(|(n, _)| n)
             .collect();
+        let pq = repo
+            .peer_key(&p.pubkey, crate::identity::Alg::MlDsa87)?
+            .is_some();
         println!(
-            "{}  {}  {}  last seen {}",
+            "{}  {}  {}  {}  last seen {}",
             p.name,
-            fingerprint(&p.pubkey),
+            fingerprint(&repo.wire_key(&p)?),
+            if pq { "post-quantum" } else { "ed25519 only" },
             p.url.as_deref().unwrap_or("(no address)"),
             p.last_seen
                 .map_or("never".to_owned(), |t| crate::client::status::ago(

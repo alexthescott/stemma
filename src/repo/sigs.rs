@@ -177,11 +177,14 @@ impl Repo {
     /// make a snapshot look signed.
     pub fn signature_status(&self, ids: &[Hash]) -> Result<HashMap<Hash, SigStatus>> {
         let mine = [self.node.public_hex(), self.node.pq_public()];
-        let peers: HashMap<String, String> = self
-            .list_peers()?
-            .into_iter()
-            .map(|p| (p.pubkey, p.name))
-            .collect();
+        // Every key a peer signs with, Ed25519 and (once bound) ML-DSA, to its name.
+        let peers: HashMap<String, String> = {
+            let mut st = self.conn.prepare_cached(
+                "SELECT k.pubkey, p.name FROM node_keys k JOIN peers p ON p.pubkey = k.node",
+            )?;
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
         let mut stored: HashMap<Hash, Vec<(String, String)>> = HashMap::new();
         for (id, signer, sig) in self.signatures_of_many(ids)? {
             stored.entry(id).or_default().push((signer, sig));
@@ -390,6 +393,27 @@ mod tests {
             .unwrap();
         assert_eq!(r.signature_status(&[id]).unwrap()[&id], SigStatus::Unsigned);
         assert_eq!(r.bad_signatures(&[id]).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_bound_peers_signatures_by_either_key_name_the_peer() {
+        let (_d, mut r) = repo();
+        let friend = NodeKey::generate();
+        r.add_peer("friend", &friend.public_hex(), None).unwrap();
+        r.accept_binding(&friend.binding()).unwrap();
+        let (ed, pq) = (Hash::of(b"ed"), Hash::of(b"pq"));
+        r.import_signatures(&[
+            (ed, friend.public_hex(), friend.sign_snapshot(&ed.to_hex())),
+            (
+                pq,
+                friend.pq_public(),
+                friend.sign_snapshot_pq(&pq.to_hex()),
+            ),
+        ])
+        .unwrap();
+        let st = r.signature_status(&[ed, pq]).unwrap();
+        assert_eq!(st[&ed], SigStatus::Peer("friend".into()));
+        assert_eq!(st[&pq], SigStatus::Peer("friend".into()));
     }
 
     #[test]

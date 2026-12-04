@@ -1,6 +1,8 @@
 use super::error::{ClientError, ClientResult};
 use super::host::ServerUrl;
-use crate::identity::{SignFor, SignedHeaders, HDR_BODY, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS};
+use crate::identity::{
+    SignFor, SignedHeaders, HDR_BODY, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_SIG_PQ, HDR_TS,
+};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -317,11 +319,16 @@ pub fn probe_node(server: &ServerUrl) -> Option<Option<String>> {
 }
 
 fn with_signature<B>(req: ureq::RequestBuilder<B>, h: &SignedHeaders) -> ureq::RequestBuilder<B> {
-    req.header(HDR_NODE, &h.node)
+    let req = req
+        .header(HDR_NODE, &h.node)
         .header(HDR_TS, h.ts.to_string())
         .header(HDR_NONCE, &h.nonce)
         .header(HDR_BODY, &h.body)
-        .header(HDR_SIG, &h.sig)
+        .header(HDR_SIG, &h.sig);
+    match &h.sig_pq {
+        Some(sig) => req.header(HDR_SIG_PQ, sig),
+        None => req,
+    }
 }
 
 fn finish(

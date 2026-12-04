@@ -296,7 +296,8 @@ fn fetch_signatures(
     ids: &[Hash],
 ) -> Result<Vec<(Hash, String, String)>, Failure> {
     let mut sigs = Vec::new();
-    for batch in ids.chunks(500) {
+    // ~15 KB of ML-DSA signature per version: 100 keeps a reply well under the client's limit.
+    for batch in ids.chunks(100) {
         for (id, signer, sig) in src.signatures(uid, batch)? {
             if !batch.contains(&id) {
                 continue;

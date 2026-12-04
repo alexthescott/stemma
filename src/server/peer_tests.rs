@@ -18,17 +18,178 @@ fn now() -> u64 {
 }
 
 fn with_headers(h: &SignedHeaders, json: Option<Value>) -> Req<'static> {
+    let mut extra = vec![
+        (HDR_NODE, h.node.clone()),
+        (HDR_TS, h.ts.to_string()),
+        (HDR_NONCE, h.nonce.clone()),
+        (HDR_SIG, h.sig.clone()),
+        (HDR_BODY, h.body.clone()),
+    ];
+    if let Some(sig) = &h.sig_pq {
+        extra.push((crate::identity::HDR_SIG_PQ, sig.clone()));
+    }
     Req {
         json,
-        extra: vec![
-            (HDR_NODE, h.node.clone()),
-            (HDR_TS, h.ts.to_string()),
-            (HDR_NONCE, h.nonce.clone()),
-            (HDR_SIG, h.sig.clone()),
-            (HDR_BODY, h.body.clone()),
-        ],
+        extra,
         ..Default::default()
     }
+}
+
+/// `key`'s request without its ML-DSA signature, as a node older than ML-DSA sends it (or as
+/// someone who could forge only Ed25519 would).
+async fn call_ed25519_only(env: &Env, key: &NodeKey, uri: &str) -> Reply {
+    let h = key.sign_request("GET", uri, b"", now(), &to(env));
+    let h = SignedHeaders { sig_pq: None, ..h };
+    send(&env.app, Method::GET, uri, with_headers(&h, None)).await
+}
+
+#[tokio::test]
+async fn binding_pins_the_peers_ml_dsa_key_and_from_then_on_it_is_required() {
+    let w = world();
+    let bob = paired(&w).await;
+    // Before binding, a request without ML-DSA is fine: bob might be an older node.
+    assert_eq!(
+        call_ed25519_only(&w.env, &bob, "/api/peer/hello")
+            .await
+            .status,
+        StatusCode::OK
+    );
+
+    let r = call(
+        &w.env,
+        &bob,
+        "POST",
+        "/api/peer/bind",
+        Some(json!(bob.binding())),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+    let theirs: crate::identity::Binding =
+        serde_json::from_value(r.json()["binding"].clone()).unwrap();
+    crate::identity::verify_binding(&theirs).unwrap();
+    assert_eq!(
+        theirs.ed25519,
+        to(&w.env),
+        "the answer is the node's own binding"
+    );
+    let peer = w
+        .env
+        .state
+        .with_read(|r| r.peer_by_name("bob"))
+        .await
+        .unwrap();
+    assert_eq!(peer.pubkey, bob.id(), "known here by its id now");
+
+    assert_eq!(
+        call(&w.env, &bob, "GET", "/api/peer/hello", None)
+            .await
+            .status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call_ed25519_only(&w.env, &bob, "/api/peer/hello")
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED,
+        "a pinned peer's request needs its ML-DSA signature"
+    );
+    // Bob's Ed25519 key with some other ML-DSA key: the forgery Ed25519 alone would allow.
+    let impostor = NodeKey::with_ed25519_of(&bob);
+    assert_eq!(
+        call(&w.env, &impostor, "GET", "/api/peer/hello", None)
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+    let r = call(
+        &w.env,
+        &impostor,
+        "POST",
+        "/api/peer/bind",
+        Some(json!(impostor.binding())),
+    )
+    .await;
+    assert_ne!(r.status, StatusCode::OK, "nor can it re-bind another key");
+    // Addressed to the node's id rather than its Ed25519 key works too.
+    let h = bob.sign_request(
+        "GET",
+        "/api/peer/hello",
+        b"",
+        now(),
+        &w.env.state.node().id(),
+    );
+    let r = send(
+        &w.env.app,
+        Method::GET,
+        "/api/peer/hello",
+        with_headers(&h, None),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn with_require_pq_a_peer_that_never_bound_is_refused() {
+    let w = world();
+    let bob = paired(&w).await;
+    let carol = NodeKey::generate();
+    let code = w
+        .env
+        .state
+        .with_repo(|r| r.create_peer_invite())
+        .await
+        .unwrap();
+    assert_eq!(
+        pair(&w, &carol, "carol", &code).await.status,
+        StatusCode::OK
+    );
+    call(
+        &w.env,
+        &carol,
+        "POST",
+        "/api/peer/bind",
+        Some(json!(carol.binding())),
+    )
+    .await;
+
+    let mut cfg = w.env.dd.config.clone();
+    cfg.require_pq = true;
+    std::fs::write(
+        w.env.dd.root().join("config.toml"),
+        toml::to_string(&cfg).unwrap(),
+    )
+    .unwrap();
+    let env = w.env.with_options(Default::default());
+    let r = call(&env, &bob, "GET", "/api/peer/hello", None).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    assert!(r.json()["error"].as_str().unwrap().contains("post-quantum"));
+    assert_eq!(
+        call(&env, &carol, "GET", "/api/peer/hello", None)
+            .await
+            .status,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn a_signed_request_with_both_signatures_fits_ordinary_header_limits() {
+    let bob = NodeKey::generate();
+    let h = bob.sign_request("GET", "/api/peer/hello", b"", now(), "x");
+    let total: usize = with_headers(&h, None)
+        .extra
+        .iter()
+        .map(|(k, v)| k.len() + v.len())
+        .sum();
+    assert!(total < 12 * 1024, "{total} bytes of signature headers");
+    let longest = with_headers(&h, None)
+        .extra
+        .iter()
+        .map(|(k, v)| k.len() + v.len())
+        .max();
+    assert!(
+        longest.unwrap() < 8 * 1024,
+        "every line fits nginx's default 8 KB buffer"
+    );
 }
 
 /// The public key of the node under test: who its signed requests are addressed to.

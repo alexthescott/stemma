@@ -59,6 +59,7 @@ impl Repo {
         name: &str,
         peer_name: &str,
     ) -> Result<(i64, String)> {
+        let home_node = &self.node_name(home_node)?;
         let found: Option<(i64, String)> = self
             .conn
             .query_row(
@@ -107,7 +108,9 @@ impl Repo {
 
     /// The paired node whose key is `pubkey`, if it may vouch for people signing in here.
     pub fn signin_peer(&self, pubkey: &str) -> Result<Option<super::Peer>> {
-        Ok(self.peer_by_key(pubkey)?.filter(|p| p.signin_allowed))
+        Ok(self
+            .peer_by_name_or_key(pubkey)?
+            .filter(|p| p.signin_allowed))
     }
 
     /// Whether this account may be a node admin here: one made here always may; one another node

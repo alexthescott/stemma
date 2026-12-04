@@ -6,7 +6,7 @@ use super::session::ClientIp;
 use super::AppState;
 use crate::client::now_secs as now;
 use crate::identity::{
-    self, IdentityError, SignedHeaders, HDR_BODY, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_TS,
+    self, IdentityError, SignedHeaders, HDR_BODY, HDR_NODE, HDR_NONCE, HDR_SIG, HDR_SIG_PQ, HDR_TS,
     PAIRING_AUDIENCE,
 };
 use crate::locks::LockOrRecover;
@@ -35,7 +35,7 @@ const MAX_BODY: usize = 1024 * 1024;
 const PUSH_SMALL_OBJECT_BODY: usize = 9 * 1024 * 1024;
 const PUSH_MANIFEST_BODY: usize = 257 * 1024 * 1024;
 /// The list of versions and lines that closes a push (up to 200,000 ids).
-const PUSH_FINISH_BODY: usize = 32 * 1024 * 1024;
+const PUSH_FINISH_BODY: usize = 128 * 1024 * 1024;
 
 /// How much of a request body to read, by what the request is. Only push uploads may be large.
 fn body_limit(method: &str, path: &str, query: Option<&str>) -> usize {
@@ -59,6 +59,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
     let known = Router::new()
         .route("/api/peer/hello", get(hello))
         .route("/api/peer/addresses", post(addresses))
+        .route("/api/peer/bind", post(bind))
         .route("/api/peer/signout", post(signout))
         .route("/api/peer/same-account", post(same_account))
         .route("/api/peer/projects/{uid}/refs", get(refs))
@@ -95,6 +96,7 @@ fn signed_headers(h: &HeaderMap) -> Option<SignedHeaders> {
         ts: header(h, HDR_TS)?.parse().ok()?,
         nonce: header(h, HDR_NONCE)?.to_owned(),
         sig: header(h, HDR_SIG)?.to_owned(),
+        sig_pq: header(h, HDR_SIG_PQ).map(str::to_owned),
         body: header(h, HDR_BODY)?.to_owned(),
     })
 }
@@ -118,12 +120,42 @@ fn client_ip(req: &Request) -> String {
 }
 
 /// The body's hash is signed, so this needs no body: nobody can make this node read a large body
-/// before proving who they are.
+/// before proving who they are. For pairing, where the key in the request is all there is.
 fn check_signed(
     parts: &axum::http::request::Parts,
     ip: &str,
     state: &AppState,
     audience: &str,
+) -> Result<SignedHeaders, ApiError> {
+    let h = read_signed_headers(parts, ip, state)?;
+    identity::verify_request(
+        &h,
+        parts.method.as_str(),
+        &target_of(parts),
+        audience,
+        now(),
+    )
+    .map_err(|e| {
+        state
+            .limiter()
+            .record_failure(&format!("peer:{ip}"), Instant::now());
+        refuse(&e)
+    })?;
+    Ok(h)
+}
+
+fn target_of(parts: &axum::http::request::Parts) -> String {
+    parts
+        .uri
+        .path_and_query()
+        .map_or_else(|| parts.uri.path().to_owned(), |p| p.as_str().to_owned())
+}
+
+/// The signature headers, not yet checked, behind the per-address limit on failures.
+fn read_signed_headers(
+    parts: &axum::http::request::Parts,
+    ip: &str,
+    state: &AppState,
 ) -> Result<SignedHeaders, ApiError> {
     let key = format!("peer:{ip}");
     if let Err(wait) = state.limiter().check(&key, Instant::now()) {
@@ -142,12 +174,6 @@ fn check_signed(
             "peer signature required (the other node may need updating to this version)",
         ))
     })?;
-    let target = parts
-        .uri
-        .path_and_query()
-        .map_or_else(|| parts.uri.path().to_owned(), |p| p.as_str().to_owned());
-    identity::verify_request(&h, parts.method.as_str(), &target, audience, now())
-        .map_err(|e| fail(refuse(&e)))?;
     Ok(h)
 }
 
@@ -181,21 +207,73 @@ pub async fn require_peer(
     let ip = client_ip(&req);
     let limit = body_limit(req.method().as_str(), req.uri().path(), req.uri().query());
     let (parts, body) = req.into_parts();
-    let me = state.node().public_hex();
-    let h = check_signed(&parts, &ip, &state, &me)?;
+    let h = read_signed_headers(&parts, &ip, &state)?;
+    let key = format!("peer:{ip}");
+    let fail = |e: ApiError| {
+        state.limiter().record_failure(&key, Instant::now());
+        e
+    };
+    // The request names the Ed25519 key it was signed with; the peer behind it may also have an
+    // ML-DSA key pinned, and then that signature is required too (docs/crypto.md, "Node identity
+    // and binding").
     let node = h.node.clone();
-    let nonce = h.nonce.clone();
-    let ts = h.ts;
-    let peer = state
-        .with_repo(move |r| {
-            let Some(peer) = r.peer_by_key(&node)? else {
+    let known = state
+        .with_read(move |r| {
+            let Some(peer) = r.peer_by_signing_key(&node)? else {
                 return Ok(None);
             };
-            // Only a verified, known peer's nonce is recorded, so strangers can't fill the table.
-            Ok(Some((r.claim_peer_nonce(peer.id, &nonce, ts)?, peer)))
+            let pq = r.peer_key(&peer.pubkey, identity::Alg::MlDsa87)?;
+            Ok(Some((peer, pq)))
         })
         .await?;
-    let key = format!("peer:{ip}");
+    let (me, my_id) = (state.node().public_hex(), state.node().id());
+    let Some((peer, pq)) = known else {
+        // A stranger learns it is not paired only by signing correctly, as before keys were
+        // looked up first: a bad signature reads the same whoever's key it names.
+        identity::verify_request_by(
+            &h,
+            parts.method.as_str(),
+            &target_of(&parts),
+            &[&me, &my_id],
+            now(),
+            None,
+        )
+        .map_err(|e| fail(refuse(&e)))?;
+        return Err(fail(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "this node is not paired with us",
+        )));
+    };
+    if pq.is_none() && state.0.require_pq {
+        log_warn!(
+            "peer",
+            "refused {}: it has not bound an ML-DSA key and this node requires one",
+            peer.name
+        );
+        return Err(fail(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "this node only accepts peers with a post-quantum (ML-DSA) key; update that node",
+        )));
+    }
+    identity::verify_request_by(
+        &h,
+        parts.method.as_str(),
+        &target_of(&parts),
+        &[&me, &my_id],
+        now(),
+        pq.as_deref(),
+    )
+    .map_err(|e| fail(refuse(&e)))?;
+    let (nonce, ts, id) = (h.nonce.clone(), h.ts, peer.id);
+    // Only a verified, known peer's nonce is recorded, so strangers can't fill the table.
+    let fresh = state
+        .with_repo(move |r| r.claim_peer_nonce(id, &nonce, ts))
+        .await?;
+    let peer = if fresh {
+        Some((true, peer))
+    } else {
+        Some((false, peer))
+    };
     let peer = match peer {
         Some((true, p)) => p,
         Some((false, _)) => {
@@ -337,13 +415,21 @@ async fn same_account(
         ApiError::new(StatusCode::FORBIDDEN, e.to_string())
     };
     let a: signin::Assertion = signin::decode(&text).map_err(refuse)?;
+    let peer_key = state
+        .with_read({
+            let p = peer.clone();
+            move |r| r.wire_key(&p)
+        })
+        .await?;
     signin::check_issued(
         &a,
         &state.node().public_hex(),
-        &peer.pubkey,
+        &peer_key,
         crate::platform::now_secs(),
     )
     .map_err(refuse)?;
+    // This node's own word: both of its signatures must be there.
+    signin::check_assertion_pq(&a, Some(&state.node().pq_public())).map_err(refuse)?;
     signin::expect_purpose(&a, Some(signin::SAME_ACCOUNT)).map_err(refuse)?;
     state
         .with_repo(move |r| r.set_peer_kind(&name, crate::repo::PeerKind::Same))
@@ -386,6 +472,30 @@ async fn signout(
         );
     }
     Ok(Json(json!({ "ended": ended })))
+}
+
+/// A paired node's key binding: pins its ML-DSA key and renames it to its id here. Answers with
+/// this node's own, so one exchange binds both ways. why: docs/crypto.md, "Node identity and
+/// binding"
+async fn bind(
+    State(state): State<AppState>,
+    Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
+    Json(b): Json<identity::Binding>,
+) -> ApiResult<Json<Value>> {
+    let outcome = state.with_repo(move |r| r.accept_binding(&b)).await;
+    match &outcome {
+        Ok(crate::repo::node_keys::Bound::Now(p)) => {
+            log_info!(
+                "peer",
+                "{} bound its ML-DSA key and is now known by its id",
+                p.name
+            );
+        }
+        Ok(_) => {}
+        Err(e) => log_warn!("peer", "refused a key binding from {}: {e:?}", peer.name),
+    }
+    outcome?;
+    Ok(Json(json!({ "binding": state.node().binding() })))
 }
 
 /// The address on record changes only when it is no longer among them; loopback is never taken.

@@ -8,12 +8,17 @@ use serde::{Deserialize, Serialize};
 
 const REQUEST_PREFIX: &str = "stemma-signin-request-v1";
 const ASSERTION_PREFIX: &str = "stemma-signin-v1";
+/// The ML-DSA signatures sign the same fields under their own prefixes.
+const REQUEST_PREFIX_PQ: &str = "stemma-signin-request-v2";
+const ASSERTION_PREFIX_PQ: &str = "stemma-signin-v2";
 /// Purpose of a request pairing two nodes as one person's own; signing in has no purpose.
 pub const SAME_ACCOUNT: &str = "same-account";
 /// From pressing "sign in with another node" to arriving back.
 pub const SIGNIN_TTL_SECS: u64 = 600;
 /// A real message is under 2 KB of hex.
-const MAX_TEXT: usize = 8192;
+/// Room for an ML-DSA-87 signature (~9.3 KB hex, twice that once encoded). These travel in a
+/// URL fragment, which never reaches a server or proxy.
+const MAX_TEXT: usize = 32768;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
@@ -28,6 +33,9 @@ pub struct Request {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
     pub sig: String,
+    /// The visitor's ML-DSA signature; absent from a node older than ML-DSA.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sig_pq: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +51,9 @@ pub struct Assertion {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<String>,
     pub sig: String,
+    /// The home node's ML-DSA signature; absent from a node older than ML-DSA.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sig_pq: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -84,8 +95,12 @@ fn one_line(parts: &[&str]) -> Result<(), SigninError> {
 
 /// A purpose goes on a last line, so a message with and without one never share a signature.
 fn request_text(r: &Request) -> String {
+    request_text_as(REQUEST_PREFIX, r)
+}
+
+fn request_text_as(prefix: &str, r: &Request) -> String {
     let mut text = format!(
-        "{REQUEST_PREFIX}\n{}\n{}\n{}\n{}\n{}",
+        "{prefix}\n{}\n{}\n{}\n{}\n{}",
         r.home, r.visitor, r.back, r.nonce, r.expires
     );
     if let Some(p) = &r.purpose {
@@ -96,8 +111,12 @@ fn request_text(r: &Request) -> String {
 }
 
 fn assertion_text(a: &Assertion) -> String {
+    assertion_text_as(ASSERTION_PREFIX, a)
+}
+
+fn assertion_text_as(prefix: &str, a: &Assertion) -> String {
     let mut text = format!(
-        "{ASSERTION_PREFIX}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{prefix}\n{}\n{}\n{}\n{}\n{}\n{}",
         a.visitor, a.home, a.user, a.name, a.nonce, a.expires
     );
     if let Some(p) = &a.purpose {
@@ -144,9 +163,38 @@ pub fn request_for(
         expires: now + SIGNIN_TTL_SECS,
         purpose: purpose.map(str::to_owned),
         sig: String::new(),
+        sig_pq: None,
     };
     r.sig = key.sign(request_text(&r).as_bytes());
+    r.sig_pq = Some(key.sign_pq(request_text_as(REQUEST_PREFIX_PQ, &r).as_bytes()));
     r
+}
+
+/// Once the visitor's ML-DSA key is pinned here (`pq`), its request must carry a good ML-DSA
+/// signature as well, so a forged Ed25519 signature cannot send an answer somewhere else.
+pub fn check_request_pq(r: &Request, pq: Option<&str>) -> Result<(), SigninError> {
+    check_pq(
+        pq,
+        r.sig_pq.as_deref(),
+        &request_text_as(REQUEST_PREFIX_PQ, r),
+    )
+}
+
+/// The same for an assertion and the home node's pinned key.
+pub fn check_assertion_pq(a: &Assertion, pq: Option<&str>) -> Result<(), SigninError> {
+    check_pq(
+        pq,
+        a.sig_pq.as_deref(),
+        &assertion_text_as(ASSERTION_PREFIX_PQ, a),
+    )
+}
+
+fn check_pq(pq: Option<&str>, sig: Option<&str>, text: &str) -> Result<(), SigninError> {
+    let Some(key) = pq else {
+        return Ok(());
+    };
+    verify(key, text.as_bytes(), sig.ok_or(SigninError::BadSignature)?)?;
+    Ok(())
 }
 
 /// At the home node. The caller must still check that the visitor is a paired node.
@@ -174,8 +222,10 @@ pub fn vouch(key: &NodeKey, r: &Request, user: i64, name: &str) -> Result<Assert
         expires: r.expires,
         purpose: r.purpose.clone(),
         sig: String::new(),
+        sig_pq: None,
     };
     a.sig = key.sign(assertion_text(&a).as_bytes());
+    a.sig_pq = Some(key.sign_pq(assertion_text_as(ASSERTION_PREFIX_PQ, &a).as_bytes()));
     Ok(a)
 }
 
@@ -300,6 +350,49 @@ mod tests {
     }
 
     #[test]
+    fn once_a_key_is_pinned_the_ml_dsa_signature_is_required_and_checked() {
+        let (a, b) = (NodeKey::generate(), NodeKey::generate());
+        let r = request(&b, &a.public_hex(), "https://b.example", "n1", NOW);
+        assert!(
+            encode(&r).len() <= MAX_TEXT,
+            "fits the limit with both signatures"
+        );
+        check_request_pq(&r, None).unwrap();
+        check_request_pq(&r, Some(&b.pq_public())).unwrap();
+        assert_eq!(
+            check_request_pq(&r, Some(&a.pq_public())),
+            Err(SigninError::BadSignature)
+        );
+        // A request from a node older than ML-DSA carries none: fine until its key is pinned.
+        let old = Request {
+            sig_pq: None,
+            ..r.clone()
+        };
+        check_request_pq(&old, None).unwrap();
+        assert_eq!(
+            check_request_pq(&old, Some(&b.pq_public())),
+            Err(SigninError::BadSignature)
+        );
+        // Moving the answer elsewhere breaks the ML-DSA signature as well as the Ed25519 one.
+        let moved = Request {
+            back: "https://evil.example".into(),
+            ..r.clone()
+        };
+        assert!(check_request_pq(&moved, Some(&b.pq_public())).is_err());
+
+        let ok = vouch(&a, &r, 7, "alex").unwrap();
+        assert!(encode(&ok).len() <= MAX_TEXT);
+        check_assertion_pq(&ok, Some(&a.pq_public())).unwrap();
+        let renamed = Assertion {
+            name: "root".into(),
+            ..ok.clone()
+        };
+        assert!(check_assertion_pq(&renamed, Some(&a.pq_public())).is_err());
+        let stripped = Assertion { sig_pq: None, ..ok };
+        assert!(check_assertion_pq(&stripped, Some(&a.pq_public())).is_err());
+    }
+
+    #[test]
     fn a_message_without_a_purpose_is_byte_for_byte_what_it_always_was() {
         // Pinned text: a change to plain sign-ins must fail here, not against an older node.
         let r = Request {
@@ -310,6 +403,7 @@ mod tests {
             expires: 1_700_000_600,
             purpose: None,
             sig: String::new(),
+            sig_pq: None,
         };
         assert_eq!(
             request_text(&r),
@@ -324,6 +418,7 @@ mod tests {
             expires: 1_700_000_600,
             purpose: None,
             sig: String::new(),
+            sig_pq: None,
         };
         assert_eq!(
             assertion_text(&a),

@@ -20,7 +20,8 @@ only lose margin and stay.
 | user signing key at rest | Argon2id + ChaCha20-Poly1305 (256-bit) | `src/identity/userkey.rs` | stays |
 | snapshot signatures (node and user) | Ed25519 + ML-DSA-87, one row each | `src/identity/`, `src/identity/pq.rs` | hybrid: the ML-DSA row holds if Ed25519 falls |
 | user keys at rest | both seeds sealed together (`v2`) | `src/identity/userkey.rs` | hybrid |
-| node identity; peer-request, sign-in and attestation signatures | Ed25519 | `src/identity/` | **quantum-vulnerable**: hybrid in progress (phase 3d/4 of the decision record) |
+| node identity | id = blake3 of both public keys | `src/identity/mod.rs`, `src/repo/node_keys.rs` | names no algorithm (see "Node identity and binding") |
+| peer requests, cross-node sign-in, user-key attestations | Ed25519 + ML-DSA-87 | `src/identity/`, `src/server/peer/mod.rs` | hybrid: the ML-DSA signature is required once the other node's key is pinned |
 | passkeys | ES256, EdDSA, RS256 (the authenticator's choice) | `webauthn-rs`, `src/server/webauthn.rs` | **quantum-vulnerable**, waits on browsers and platforms |
 | outgoing HTTPS | rustls on aws-lc-rs, hybrid X25519MLKEM768 first | `src/net/http.rs` | post-quantum key exchange where the server supports it (see Transport) |
 | incoming HTTPS | not Stemma's: the proxy in front | `hosting.md` | depends on the proxy (see Transport) |
@@ -46,10 +47,54 @@ breaking older nodes.
 Ed25519 signatures cannot be harvested now and forged later the way traffic can be decrypted
 later, but snapshot signatures are meant to prove history for years. The plan is hybrid
 Ed25519 + ML-DSA-87 signatures, valid only when both parts verify, with existing snapshots signed
-again with ML-DSA while Ed25519 is still trustworthy. Snapshots are signed both ways now, and a
-node adds the ML-DSA signature to its older versions at the next start; requests, sign-in and
-attestations follow (see the decision record).
+again with ML-DSA while Ed25519 is still trustworthy. Snapshots are signed both ways, and a node
+adds the ML-DSA signature to its older versions at the next start.
 
 ML-DSA-87 comes from aws-lc-rs (FIPS-validated AWS-LC). A key is stored as its 32-byte seed; the
 derivation from seed to key is pinned by a test whose value was checked against RustCrypto's
 independent implementation, because a change there would silently replace every stored key.
+
+## Node identity and binding
+
+A node has two keys, `node.key` (Ed25519) and `node.pq.key` (ML-DSA-87), and an **id**: blake3 of
+`"stemma-node-id-v1\n<ed25519 hex>\n<mldsa87:hex>"`. `stemma node show` prints all three. Losing
+`node.pq.key` gives the node a new ML-DSA key and a new id, which its peers will not accept;
+backups copy both files.
+
+**Binding.** A node's binding states its Ed25519 key, ML-DSA key and id, signed by both keys
+(`"stemma-key-bind-v1\n<ed25519>\n<mldsa87>\n<id>"`). Nodes exchange bindings when they pair and
+at every start (`POST /api/peer/bind`, answered with the other node's own binding). A node
+accepts a binding when it verifies and its Ed25519 key is one it paired with, then in one
+transaction:
+
+- pins the ML-DSA key in `node_keys`, beside the Ed25519 key it paired with;
+- renames the peer from its Ed25519 key to its id wherever it is recorded: `peers.pubkey`,
+  mirror lines, accounts and access that came through it, claims, removals, user-key
+  attestations. Labels and notes keep the node string they were written with, because it only
+  breaks ties between two edits made at the same second.
+
+A pinned ML-DSA key is never replaced by a later binding: a node whose keys really changed is
+unpaired and paired again. That is what holds once Ed25519 can be forged, since a forger can
+make a binding with a key of their own. So bindings are worth exchanging *before* that day; a
+peer that stays offline past it pairs again with a code (the pairing proof is a keyed BLAKE3
+MAC, which a quantum computer does not break).
+
+**On the wire a node is still named by its Ed25519 key**: in a request's `x-stemma-node`, in
+sign-in requests and assertions, in what a computer that syncs remembers. That is what older
+nodes and clients know, and it says which key to check. Each node maps it to the peer's name
+(`Repo::node_name`, `peer_by_signing_key`). A request may be addressed to a node's Ed25519 key or
+its id.
+
+**What is checked.** Once a peer's ML-DSA key is pinned, everything from it must carry a good
+ML-DSA signature as well as the Ed25519 one, and anything without is refused, so a forged
+Ed25519 signature alone gets nowhere:
+
+| what | Ed25519 signs | ML-DSA signs |
+|---|---|---|
+| request | `stemma-peer-v2` fields | the same fields as `stemma-peer-v3`, in `x-stemma-sig-pq` (base64, so the header fits an 8 KB line) |
+| sign-in request and assertion | `stemma-signin-request-v1`, `stemma-signin-v1` | the same as `-v2`, in `sig_pq` |
+| user-key attestation | `stemma-user-attest-v1` | `stemma-user-attest-v2`, which also names the ML-DSA half of the user's key |
+
+A peer that has not bound (an older node) is still accepted on Ed25519 alone, unless
+`require_pq = true` is set in `config.toml`: then only peers with a pinned ML-DSA key get in.
+Turn it on once `stemma peer list` shows every peer as `post-quantum`.

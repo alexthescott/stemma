@@ -13,6 +13,7 @@ pub mod hosting;
 mod lines;
 pub mod linked;
 pub(crate) mod merge;
+pub mod node_keys;
 mod peers;
 pub mod prefs;
 mod purge;

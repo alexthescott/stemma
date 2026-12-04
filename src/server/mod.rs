@@ -65,12 +65,52 @@ pub async fn serve(
     // Paired nodes learn where this one answers now, so either side can start a transfer.
     node_info::announce_to_peers(&state);
     sign_older_snapshots(&state);
+    bind_with_peers(&state);
     serve_on(listener, router(state), HEADER_READ_TIMEOUT, async {
         crate::platform::shutdown_signal().await;
         log_info!("serve", "shutting down");
     })
     .await;
     Ok(())
+}
+
+/// Exchanges key bindings with every paired node that has an address, in the background. One
+/// that is offline or older is tried again at the next start.
+fn bind_with_peers(state: &AppState) {
+    let st = state.clone();
+    tokio::spawn(async move {
+        let peers = match st.with_read(Repo::list_peers).await {
+            Ok(p) => p,
+            Err(e) => {
+                log_warn!("peer", "cannot list peers to bind keys with: {e:?}");
+                return;
+            }
+        };
+        for p in peers {
+            let Some(url) = p.url.clone() else {
+                continue;
+            };
+            let (st2, to) = (st.clone(), p.pubkey.clone());
+            let theirs = tokio::task::spawn_blocking(move || {
+                crate::peer::bind::exchange(st2.node(), &url, &to)
+            })
+            .await;
+            match theirs {
+                Ok(Ok(Some(b))) => match st.with_repo(move |r| r.accept_binding(&b)).await {
+                    Ok(crate::repo::node_keys::Bound::Now(_)) => {
+                        log_info!("peer", "bound keys with {}", p.name);
+                    }
+                    Ok(_) => {}
+                    Err(e) => log_warn!("peer", "{}'s key binding was refused: {e:?}", p.name),
+                },
+                Ok(Ok(None)) => {
+                    log_debug!("peer", "{} is older than ML-DSA; not bound yet", p.name)
+                }
+                Ok(Err(e)) => log_debug!("peer", "could not bind keys with {}: {e}", p.name),
+                Err(_) => {}
+            }
+        }
+    });
 }
 
 /// Gives versions made before this node had an ML-DSA key that signature too, in the background.

@@ -51,7 +51,9 @@ fn list_peer(r: &crate::repo::Repo, p: &Peer) -> Result<Value, crate::repo::Repo
     };
     Ok(json!({
         "name": p.name,
-        "fingerprint": fingerprint(&p.pubkey),
+        // Of the Ed25519 key: what both sides compared when they paired.
+        "fingerprint": fingerprint(&r.wire_key(p)?),
+        "post_quantum": r.peer_key(&p.pubkey, crate::identity::Alg::MlDsa87)?.is_some(),
         "url": p.url,
         "last_seen": p.last_seen,
         "signin_allowed": p.signin_allowed,
@@ -166,9 +168,24 @@ pub async fn join(
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| joined.name.clone());
     let (pubkey, url) = (joined.pubkey.clone(), joined.url.clone());
+    let name = state
+        .with_repo(move |r| Ok(r.add_peer(&local, &pubkey, Some(&url))?.name))
+        .await?;
+    // Pin each other's ML-DSA keys now, while the pairing is fresh.
+    let (st, to, url) = (state.clone(), joined.pubkey.clone(), joined.url.clone());
+    match blocking(move || crate::peer::bind::exchange(st.node(), &url, &to)).await? {
+        Ok(Some(b)) => {
+            state.with_repo(move |r| r.accept_binding(&b)).await?;
+        }
+        Ok(None) => log_info!(
+            "peer",
+            "{name} is older than ML-DSA; keys bind once it updates"
+        ),
+        Err(e) => log_warn!("peer", "could not bind keys with {name} yet: {e}"),
+    }
     let peer = state
-        .with_repo(move |r| {
-            let p = r.add_peer(&local, &pubkey, Some(&url))?;
+        .with_read(move |r| {
+            let p = r.peer_by_name(&name)?;
             list_peer(r, &p)
         })
         .await?;
@@ -307,7 +324,13 @@ pub async fn same_account_start(
             "start from this node's own page",
         ));
     };
-    let p = state.with_read(move |r| r.peer_by_name(&peer)).await?;
+    let (p, home_key) = state
+        .with_read(move |r| {
+            let p = r.peer_by_name(&peer)?;
+            let key = r.wire_key(&p)?;
+            Ok((p, key))
+        })
+        .await?;
     let Some(url) = p.url.clone() else {
         return Err(ApiError::bad_request(
             "this node has no address on record for that node, so your browser can't be sent there to sign in; set its address first",
@@ -326,12 +349,12 @@ pub async fn same_account_start(
         }
         pending.insert(
             nonce.clone(),
-            (p.pubkey.clone(), s.user_id, t + signin::SIGNIN_TTL_SECS),
+            (home_key.clone(), s.user_id, t + signin::SIGNIN_TTL_SECS),
         );
     }
     let req = signin::request_for(
         state.node(),
-        &p.pubkey,
+        &home_key,
         &back,
         &nonce,
         t,
@@ -367,12 +390,18 @@ pub async fn same_account_finish(
     let t = now();
     signin::check_assertion(&a, &state.node().public_hex(), t).map_err(bad)?;
     signin::expect_purpose(&a, Some(signin::SAME_ACCOUNT)).map_err(bad)?;
-    let p = state
+    let (p, home_key, home_pq) = state
         .with_read({
             let peer = peer.clone();
-            move |r| r.peer_by_name(&peer)
+            move |r| {
+                let p = r.peer_by_name(&peer)?;
+                let key = r.wire_key(&p)?;
+                let pq = r.peer_key(&p.pubkey, crate::identity::Alg::MlDsa87)?;
+                Ok((p, key, pq))
+            }
         })
         .await?;
+    signin::check_assertion_pq(&a, home_pq.as_deref()).map_err(bad)?;
     let waiting = state
         .0
         .same_account_pending
@@ -380,7 +409,7 @@ pub async fn same_account_finish(
         .remove(&a.nonce);
     match waiting {
         Some((home, who, until))
-            if home == p.pubkey && a.home == p.pubkey && who == s.user_id && until > t => {}
+            if home == home_key && a.home == home_key && who == s.user_id && until > t => {}
         _ => {
             return Err(ApiError::new(
                 StatusCode::FORBIDDEN,

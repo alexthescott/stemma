@@ -13,6 +13,8 @@ use ed25519_dalek::{Signer, SigningKey};
 /// wired into anything before ML-DSA (`docs/sync-model.md`).
 const SEAL_VERSION: &str = "v2";
 const ATTEST_PREFIX: &str = "stemma-user-attest-v1";
+/// Names both halves of the user's key; signed by the node's ML-DSA key.
+const ATTEST_PREFIX_PQ: &str = "stemma-user-attest-v2";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum UserKeyError {
@@ -154,6 +156,29 @@ pub fn attestation_message(node_pubkey: &str, user_pubkey: &str) -> String {
 pub fn attest(node: &NodeKey, user_pubkey: &str) -> String {
     let node_pub = node.public_hex();
     node.sign(attestation_message(&node_pub, user_pubkey).as_bytes())
+}
+
+pub fn attestation_message_pq(node_pubkey: &str, user_pubkey: &str, user_pq: &str) -> String {
+    format!("{ATTEST_PREFIX_PQ}\n{node_pubkey}\n{user_pubkey}\n{user_pq}\n")
+}
+
+/// The node's ML-DSA attestation that both halves of a user's key are its user's.
+pub fn attest_pq(node: &NodeKey, user_pubkey: &str, user_pq: &str) -> String {
+    node.sign_pq(attestation_message_pq(&node.public_hex(), user_pubkey, user_pq).as_bytes())
+}
+
+pub fn verify_attestation_pq(
+    node_pubkey: &str,
+    node_pq: &str,
+    user_pubkey: &str,
+    user_pq: &str,
+    sig: &str,
+) -> Result<(), IdentityError> {
+    verify(
+        node_pq,
+        attestation_message_pq(node_pubkey, user_pubkey, user_pq).as_bytes(),
+        sig,
+    )
 }
 
 pub fn verify_attestation(

@@ -6,9 +6,14 @@
 
 use super::{sigs, Repo, RepoError, Result};
 use crate::db::to_sql_int;
-use crate::identity::userkey::{attest, verify_attestation, UserKey};
+use crate::identity::userkey::{
+    attest, attest_pq, verify_attestation, verify_attestation_pq, UserKey,
+};
 use crate::model::Hash;
 use rusqlite::{params, OptionalExtension};
+
+/// `(attest_sig, revoked_at, pq_pubkey, attest_sig_pq)` of a `user_keys` row.
+type AttestRow = (String, Option<i64>, Option<String>, Option<String>);
 
 impl Repo {
     /// `None` if the account has no key yet.
@@ -68,20 +73,30 @@ impl Repo {
     }
 
     /// Whether `pubkey` is a live key that `node` attested to (not revoked, attestation verifies).
+    /// For this node's own keys both attestations must hold, Ed25519 and ML-DSA.
     pub fn key_attested_by(&self, pubkey: &str, node: &str) -> Result<bool> {
-        let row: Option<(String, Option<i64>)> = self
+        let row: Option<AttestRow> = self
             .conn
             .query_row(
-                "SELECT attest_sig, revoked_at FROM user_keys
+                "SELECT attest_sig, revoked_at, pq_pubkey, attest_sig_pq FROM user_keys
                  WHERE pubkey = ?1 AND node_pubkey = ?2",
                 params![pubkey, node],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
-        Ok(match row {
-            Some((sig, None)) => verify_attestation(node, pubkey, &sig).is_ok(),
-            _ => false,
-        })
+        let Some((sig, None, user_pq, sig_pq)) = row else {
+            return Ok(false);
+        };
+        if verify_attestation(node, pubkey, &sig).is_err() {
+            return Ok(false);
+        }
+        if node != self.node.public_hex() {
+            return Ok(true);
+        }
+        let (Some(user_pq), Some(sig_pq)) = (user_pq, sig_pq) else {
+            return Ok(false);
+        };
+        Ok(verify_attestation_pq(node, &self.node.pq_public(), pubkey, &user_pq, &sig_pq).is_ok())
     }
 
     /// Adds `key`'s signature to a snapshot made on this node. The key must be a live key of
@@ -167,6 +182,8 @@ impl Repo {
             .seal(password)
             .map_err(|e| RepoError::Invalid(e.to_string()))?;
         let attestation = attest(&self.node, &public);
+        let user_pq = key.pq_public();
+        let attestation_pq = attest_pq(&self.node, &public, &user_pq);
         let node = self.node.public_hex();
         let now = to_sql_int(self.now());
         let tx = self.conn.transaction()?;
@@ -177,9 +194,10 @@ impl Repo {
             )?;
         }
         tx.execute(
-            "INSERT INTO user_keys (pubkey, node_pubkey, attest_sig, user_id, revoked_at)
-             VALUES (?1, ?2, ?3, ?4, NULL)",
-            params![public, node, attestation, user_id],
+            "INSERT INTO user_keys
+               (pubkey, node_pubkey, attest_sig, user_id, revoked_at, pq_pubkey, attest_sig_pq)
+             VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6)",
+            params![public, node, attestation, user_id, user_pq, attestation_pq],
         )?;
         tx.execute(
             "UPDATE users SET user_pubkey = ?1, key_sealed = ?2 WHERE id = ?3",

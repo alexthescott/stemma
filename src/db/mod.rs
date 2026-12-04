@@ -411,6 +411,23 @@ CREATE TABLE peer_removals (
 );
 CREATE UNIQUE INDEX peer_removals_once ON peer_removals(peer_key, project_id, kind, COALESCE(line, ''), COALESCE(old_head, ''));
 ",
+    // v27: post-quantum node identity (docs/crypto.md, "Node identity and binding"). `node_keys`
+    // is every public key this node trusts for a peer, under the peer's name in `peers.pubkey`:
+    // the Ed25519 key it paired with, and its ML-DSA key once it sends a binding, when that name
+    // becomes its id. `user_keys` gains the ML-DSA half of a user's key and the attesting node's
+    // ML-DSA signature.
+    r"
+CREATE TABLE node_keys (
+    node      TEXT NOT NULL,
+    pubkey    TEXT NOT NULL UNIQUE,
+    pinned_at INTEGER NOT NULL,
+    how       TEXT NOT NULL,
+    PRIMARY KEY (node, pubkey)
+);
+INSERT INTO node_keys (node, pubkey, pinned_at, how) SELECT pubkey, pubkey, created_at, 'paired' FROM peers;
+ALTER TABLE user_keys ADD COLUMN pq_pubkey TEXT;
+ALTER TABLE user_keys ADD COLUMN attest_sig_pq TEXT;
+",
 ];
 
 #[derive(Debug)]

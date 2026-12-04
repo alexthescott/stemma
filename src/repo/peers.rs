@@ -126,6 +126,7 @@ fn insert_peer(
         "INSERT INTO peers (name, pubkey, url, created_at) VALUES (?1, ?2, ?3, ?4)",
         params![name, pubkey, url, now],
     )?;
+    super::node_keys::pin_paired_key(tx, pubkey, now)?;
     Ok(Peer {
         id: tx.last_insert_rowid(),
         name: name.to_owned(),
@@ -260,6 +261,7 @@ impl Repo {
         let key = self.peer_by_name(name)?.pubkey;
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM peers WHERE name = ?1", params![name])?;
+        super::node_keys::forget_keys(&tx, &key)?;
         // Their sessions rest on its trust, so they end; accounts and access stay in case it pairs
         // again.
         super::linked::end_sessions_from(&tx, &key)?;

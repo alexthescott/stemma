@@ -45,12 +45,17 @@ impl PqKey {
 
     /// Returns hex.
     pub fn sign(&self, msg: &[u8]) -> String {
+        hex(&self.sign_bytes(msg))
+    }
+
+    pub fn sign_bytes(&self, msg: &[u8]) -> Vec<u8> {
         let mut sig = vec![0u8; SIG_LEN];
         let n = self
             .pair
             .sign(msg, &mut sig)
             .expect("the buffer is exactly ML-DSA-87's signature length");
-        hex(&sig[..n])
+        sig.truncate(n);
+        sig
     }
 }
 
