@@ -1,6 +1,6 @@
 # Moving to post-quantum (lattice) cryptography
 
-Status: accepted. Phase 1 (transport) built; phases 2–4 in progress.
+Status: accepted. Phases 1 (transport) and 2 (algorithm tags and negotiation) built; 3–4 to come.
 
 ## Context
 
@@ -24,12 +24,17 @@ public-key cryptography falls. The inventory is `docs/crypto.md`.
    unaudited).
 3. **ML-DSA-87**, CNSA 2.0's level, for every signature. A signature is ~4.6 KB (~6.2 KB in base64
    in a request header); within Cloudflare, Caddy and hyper header limits, pinned by a test.
+   Keys and signatures stay hex like everything else in the store (~9.3 KB for a signature).
 4. **Hybrid, indefinitely.** Each signature is Ed25519 + ML-DSA-87 and is valid only when both
    verify, so a flaw in the new lattice code does not weaken anything.
-5. **Agility in the formats.** Keys and signatures are tagged with their algorithm
-   (`ed25519:<hex>`, `mldsa87:<base64>`; untagged hex means Ed25519), `snapshot_sigs` records the
-   algorithm, and every signed message gets a new versioned prefix. Schema changes are append-only
-   migrations.
+5. **Agility in the formats** (`docs/encoding.md`, "Key and signature algorithms"). A key names its
+   algorithm (`mldsa87:<hex>`; bare hex is Ed25519 and its only spelling), so `snapshot_sigs`
+   needs no algorithm column: the signer says it. Nodes tell each other which algorithms they
+   accept and send only those, and a signature in an algorithm a build does not know is skipped
+   rather than failing the sync. Without this, a node from before phase 3 would refuse every
+   pull and push from an upgraded one. Every signed message gets a new versioned prefix when its
+   format changes. The table of a node's pinned keys arrives with the node id in phase 4, where
+   it is first used.
 6. **Rollout.** Peers pin each other's ML-DSA keys through a statement signed by both keys while
    Ed25519 is still trustworthy; new pairings bind both keys through the pairing MAC, which is
    symmetric. Once a peer's ML-DSA key is pinned, Ed25519-only signatures from it are refused. A

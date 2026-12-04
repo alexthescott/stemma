@@ -507,6 +507,9 @@ async fn members(
 #[derive(Deserialize)]
 struct SigBody {
     snapshots: Vec<String>,
+    /// What the asking node can verify; absent from a node older than the list.
+    #[serde(default)]
+    algs: Vec<String>,
 }
 
 /// Signatures held for some of the project's snapshots (any number of signers each).
@@ -525,6 +528,7 @@ async fn signatures(
         .iter()
         .map(|h| parse_hash(h))
         .collect::<ApiResult<Vec<_>>>()?;
+    let accepted = identity::Alg::accepted_by(&body.algs);
     let out = state
         .with_read(move |r| {
             let mut out = Vec::new();
@@ -533,6 +537,9 @@ async fn signatures(
                     continue;
                 }
                 for (signer, sig) in r.signatures_of(&id)? {
+                    if !identity::sendable(&signer, &accepted) {
+                        continue;
+                    }
                     out.push(json!({ "snapshot": id.to_hex(), "signer": signer, "sig": sig }));
                 }
             }

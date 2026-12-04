@@ -37,6 +37,10 @@ front: see `hosting.md`, "Post-quantum HTTPS".
 
 ## Signatures
 
+Keys name their algorithm and nodes negotiate which signatures they exchange
+(`encoding.md`, "Key and signature algorithms"), so a new algorithm can be added without
+breaking older nodes.
+
 Ed25519 signatures cannot be harvested now and forged later the way traffic can be decrypted
 later, but snapshot signatures are meant to prove history for years. The plan is hybrid
 Ed25519 + ML-DSA-87 signatures, valid only when both parts verify, with existing snapshots signed

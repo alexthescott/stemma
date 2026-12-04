@@ -109,6 +109,7 @@ pub(super) async fn push_have(
         "snapshots": missing_snapshots.iter().map(|h| h.to_hex()).collect::<Vec<_>>(),
         "chunks": chunks.iter().map(|h| h.to_hex()).collect::<Vec<_>>(),
         "room": room,
+        "sig_algs": crate::identity::Alg::supported_names(),
     })))
 }
 

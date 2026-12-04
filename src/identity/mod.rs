@@ -30,6 +30,8 @@ pub enum IdentityError {
     BadKey(String),
     BadSignature,
     Stale,
+    /// A key tagged with an algorithm this build cannot verify (named, at most 16 characters).
+    UnknownAlgorithm(String),
 }
 
 impl fmt::Display for IdentityError {
@@ -39,6 +41,12 @@ impl fmt::Display for IdentityError {
             Self::BadKey(e) => write!(f, "node key is not valid: {e}"),
             Self::BadSignature => write!(f, "signature does not match"),
             Self::Stale => write!(f, "request time is too far from this node's clock"),
+            Self::UnknownAlgorithm(a) => {
+                write!(
+                    f,
+                    "signature algorithm {a:?} is not supported by this version"
+                )
+            }
         }
     }
 }
@@ -203,7 +211,78 @@ pub fn signing_string(
     )
 }
 
-pub fn verify(pubkey_hex: &str, msg: &[u8], sig_hex: &str) -> Result<(), IdentityError> {
+/// A signature algorithm. Keys name theirs; why: docs/encoding.md, "Key and signature algorithms"
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Alg {
+    Ed25519,
+}
+
+impl Alg {
+    /// Every algorithm this build can verify.
+    pub const SUPPORTED: &'static [Alg] = &[Alg::Ed25519];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Alg::Ed25519 => "ed25519",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Alg> {
+        Alg::SUPPORTED.iter().copied().find(|a| a.name() == name)
+    }
+
+    /// What this build accepts, as sent to a peer.
+    pub fn supported_names() -> Vec<String> {
+        Alg::SUPPORTED.iter().map(|a| a.name().to_owned()).collect()
+    }
+
+    /// The algorithms a peer said it accepts, keeping only those this build knows. A peer that
+    /// names none predates the list and accepts Ed25519 only.
+    pub fn accepted_by(names: &[String]) -> Vec<Alg> {
+        if names.is_empty() {
+            return vec![Alg::Ed25519];
+        }
+        names.iter().filter_map(|n| Alg::from_name(n)).collect()
+    }
+}
+
+/// The algorithm of a public key: 64 bare hex digits is Ed25519 (and is its only spelling, so a
+/// key compares equal to itself everywhere it is stored); anything else is `<alg>:<hex>`.
+pub fn key_alg(pubkey: &str) -> Result<Alg, IdentityError> {
+    let Some((name, _)) = pubkey.split_once(':') else {
+        return if pubkey.len() == 64 {
+            Ok(Alg::Ed25519)
+        } else {
+            Err(IdentityError::BadKey("public key".into()))
+        };
+    };
+    let plausible = !name.is_empty()
+        && name.len() <= 16
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+    if !plausible {
+        return Err(IdentityError::BadKey("public key".into()));
+    }
+    match Alg::from_name(name) {
+        // Ed25519 is never tagged: `ed25519:<hex>` would be a second spelling of a bare key.
+        Some(Alg::Ed25519) => Err(IdentityError::BadKey("public key".into())),
+        None => Err(IdentityError::UnknownAlgorithm(name.to_owned())),
+    }
+}
+
+/// Whether a signature by `pubkey` may be sent to a peer that accepts `accepted`.
+pub fn sendable(pubkey: &str, accepted: &[Alg]) -> bool {
+    key_alg(pubkey).is_ok_and(|a| accepted.contains(&a))
+}
+
+pub fn verify(pubkey: &str, msg: &[u8], sig_hex: &str) -> Result<(), IdentityError> {
+    match key_alg(pubkey)? {
+        Alg::Ed25519 => verify_ed25519(pubkey, msg, sig_hex),
+    }
+}
+
+fn verify_ed25519(pubkey_hex: &str, msg: &[u8], sig_hex: &str) -> Result<(), IdentityError> {
     let pk = unhex::<32>(pubkey_hex).ok_or_else(|| IdentityError::BadKey("public key".into()))?;
     let pk = VerifyingKey::from_bytes(&pk).map_err(|e| IdentityError::BadKey(e.to_string()))?;
     let sig = unhex::<64>(sig_hex).ok_or(IdentityError::BadSignature)?;
@@ -297,6 +376,56 @@ mod tests {
         assert!(verify_request(&b, "GET", "/api/peer/x?a=1", ME, 1000).is_err());
         let t = SignedHeaders { ts: 1001, ..h };
         assert!(verify_request(&t, "GET", "/api/peer/x?a=1", ME, 1001).is_err());
+    }
+
+    #[test]
+    fn a_bare_key_is_ed25519_and_a_tagged_one_names_its_algorithm() {
+        let k = NodeKey::generate().public_hex();
+        assert_eq!(key_alg(&k), Ok(Alg::Ed25519));
+        // One spelling per key: a tagged Ed25519 key would be a second one.
+        assert!(matches!(
+            key_alg(&format!("ed25519:{k}")),
+            Err(IdentityError::BadKey(_))
+        ));
+        assert_eq!(
+            key_alg("mldsa87:00ff"),
+            Err(IdentityError::UnknownAlgorithm("mldsa87".into()))
+        );
+        for junk in [
+            "",
+            "abc",
+            ":00",
+            "ML-DSA:00",
+            &format!("{}:00", "a".repeat(17)),
+        ] {
+            assert!(
+                matches!(key_alg(junk), Err(IdentityError::BadKey(_))),
+                "{junk}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_signature_by_an_unknown_algorithm_is_named_not_called_forged() {
+        let k = NodeKey::generate();
+        let sig = k.sign_snapshot(&"a".repeat(64));
+        assert!(verify_snapshot(&k.public_hex(), &"a".repeat(64), &sig).is_ok());
+        assert_eq!(
+            verify_snapshot("future9:abcd", &"a".repeat(64), &sig),
+            Err(IdentityError::UnknownAlgorithm("future9".into()))
+        );
+    }
+
+    #[test]
+    fn a_peer_that_names_no_algorithms_accepts_ed25519_only() {
+        assert_eq!(Alg::accepted_by(&[]), vec![Alg::Ed25519]);
+        let named = vec!["future9".to_owned(), "ed25519".to_owned()];
+        assert_eq!(Alg::accepted_by(&named), vec![Alg::Ed25519]);
+        assert_eq!(Alg::accepted_by(&["future9".to_owned()]), Vec::<Alg>::new());
+        let k = NodeKey::generate().public_hex();
+        assert!(sendable(&k, &[Alg::Ed25519]));
+        assert!(!sendable(&k, &[]));
+        assert!(!sendable("future9:abcd", &[Alg::Ed25519]));
     }
 
     #[test]

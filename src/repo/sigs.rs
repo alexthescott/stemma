@@ -64,6 +64,15 @@ impl Repo {
         self.node.public_hex()
     }
 
+    /// A signature row as a newer build might have stored it, without checking it.
+    #[cfg(test)]
+    pub fn store_signature_unchecked(&mut self, id: &Hash, signer: &str, sig: &str) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        insert_sig(&tx, &id.to_hex(), signer, sig)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Every `(signer, signature)` stored for a snapshot.
     pub fn signatures_of(&self, id: &Hash) -> Result<Vec<(String, String)>> {
         let mut st = self.conn.prepare_cached(
@@ -162,8 +171,10 @@ impl Repo {
         let mut bad = Vec::new();
         for id in ids {
             for (signer, sig) in self.signatures_of(id)? {
-                if verify_snapshot(&signer, &id.to_hex(), &sig).is_err() {
-                    bad.push((*id, signer));
+                match verify_snapshot(&signer, &id.to_hex(), &sig) {
+                    // Stored by a newer build: this one cannot judge it, so it is not damage.
+                    Ok(()) | Err(crate::identity::IdentityError::UnknownAlgorithm(_)) => {}
+                    Err(_) => bad.push((*id, signer)),
                 }
             }
         }
@@ -294,5 +305,15 @@ mod tests {
             .unwrap();
         assert_eq!(r.signature_status(&[id]).unwrap()[&id], SigStatus::Unsigned);
         assert_eq!(r.bad_signatures(&[id]).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_signature_stored_by_a_newer_build_is_not_reported_as_damage() {
+        let (_d, mut r) = repo();
+        let id = Hash::of(b"later");
+        r.store_signature_unchecked(&id, "future9:abcd", &"00".repeat(64))
+            .unwrap();
+        assert_empty!(r.bad_signatures(&[id]).unwrap());
+        assert_eq!(r.signature_status(&[id]).unwrap()[&id], SigStatus::Unsigned);
     }
 }

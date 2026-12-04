@@ -301,10 +301,15 @@ fn fetch_signatures(
             if !batch.contains(&id) {
                 continue;
             }
-            crate::identity::verify_snapshot(&signer, &id.to_hex(), &sig).map_err(|_| {
-                format!("the peer sent a signature on version {id} that does not verify; nothing was recorded")
-            })?;
-            sigs.push((id, signer, sig));
+            match crate::identity::verify_snapshot(&signer, &id.to_hex(), &sig) {
+                Ok(()) => sigs.push((id, signer, sig)),
+                // A newer algorithm than this build knows: not evidence here, but not forged.
+                // why: docs/encoding.md, "Key and signature algorithms"
+                Err(crate::identity::IdentityError::UnknownAlgorithm(_)) => {}
+                Err(_) => return Err(format!(
+                    "the peer sent a signature on version {id} that does not verify; nothing was recorded"
+                ).into()),
+            }
         }
     }
     Ok(sigs)
@@ -842,8 +847,10 @@ impl Source for HttpSource<'_> {
     }
 
     fn signatures(&self, uid: &str, ids: &[Hash]) -> Result<Vec<(Hash, String, String)>, String> {
-        let body =
-            serde_json::json!({ "snapshots": ids.iter().map(|h| h.to_hex()).collect::<Vec<_>>() });
+        let body = serde_json::json!({
+            "snapshots": ids.iter().map(|h| h.to_hex()).collect::<Vec<_>>(),
+            "algs": crate::identity::Alg::supported_names(),
+        });
         let b = ok_json(self.http.signed(
             "POST",
             &format!("/api/peer/projects/{uid}/signatures"),
@@ -1018,6 +1025,8 @@ mod tests {
         fail_all_chunks: AtomicBool,
         forge_signatures: AtomicBool,
         drop_signatures: AtomicBool,
+        /// Adds a signature in an algorithm no build knows yet, beside each real one.
+        future_signatures: AtomicBool,
         fail_meta: AtomicBool,
         /// Members as told to a pairing of this kind; `None` is a node without the route.
         members_kind: Mutex<Option<PeerKind>>,
@@ -1036,6 +1045,7 @@ mod tests {
                 fail_all_chunks: AtomicBool::new(false),
                 forge_signatures: AtomicBool::new(false),
                 drop_signatures: AtomicBool::new(false),
+                future_signatures: AtomicBool::new(false),
                 fail_meta: AtomicBool::new(false),
                 members_kind: Mutex::new(None),
                 extra_ref: Mutex::new(None),
@@ -1081,6 +1091,9 @@ mod tests {
                         sig
                     };
                     out.push((*id, signer, sig));
+                }
+                if self.future_signatures.load(Ordering::SeqCst) {
+                    out.push((*id, "future9:abcd".into(), "00".repeat(64)));
                 }
             }
             Ok(out)
@@ -1745,6 +1758,23 @@ mod tests {
             bob.signature_status(&[head]).unwrap()[&head],
             crate::repo::SigStatus::Unsigned
         );
+    }
+
+    #[test]
+    fn a_signature_in_an_algorithm_this_build_does_not_know_is_skipped_not_fatal() {
+        let (_a, src, head) = alice();
+        let (_b, mut bob) = node("bob");
+        src.future_signatures.store(true, Ordering::SeqCst);
+        let r = pull(&mut bob, &src).unwrap();
+        assert_eq!((r.unsigned, r.unknown_signer), (0, 2));
+        let alice_key = src.repo.lock().unwrap().node_pubkey();
+        let kept: Vec<String> = bob
+            .signatures_of(&head)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.0)
+            .collect();
+        assert_eq!(kept, vec![alice_key]);
     }
 
     #[test]

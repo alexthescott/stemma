@@ -61,3 +61,21 @@ id, manifest id or chunk id, and the golden tests are unchanged. The `signature`
 
 Request signatures between nodes use a different prefix (`stemma-peer-v1`), so a signature made
 for one purpose can never be replayed as the other.
+
+## Key and signature algorithms
+
+A public key names its algorithm, so a signature row says how to check it (`crypto.md`):
+
+- 64 bare hex digits is an Ed25519 key. It is the only spelling of one: `ed25519:<hex>` is
+  refused, so a key compares equal everywhere it is stored (`peers`, `snapshot_sigs.signer`).
+- Any other algorithm is `<name>:<hex>`, the name 1–16 lowercase letters and digits.
+
+A node passes the names it can verify when it asks a peer for signatures (`algs`, on
+`/api/peer/projects/<uid>/signatures`) and when it answers a push (`sig_algs`, in the reply to
+`have`). A peer sends only signatures in those algorithms; a node that names none is older than
+the list and gets Ed25519 only.
+
+A signature in an algorithm this build does not know is skipped on a pull or push, never stored
+and never fatal; one in a known algorithm that does not verify still stops the transfer. `stemma
+verify` does not count an unknown algorithm as damage, so a database a newer build wrote to can
+still be checked by an older one.

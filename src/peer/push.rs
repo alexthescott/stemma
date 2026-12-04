@@ -5,6 +5,7 @@
 use super::pull::{check_peer_manifest, MAX_CHUNK_BYTES, MAX_MANIFEST_BYTES, MAX_SNAPSHOT_BYTES};
 use super::PeerRef;
 use crate::failure::Failure;
+use crate::identity::{Alg, IdentityError};
 use crate::model::{Hash, Manifest, Snapshot};
 use crate::repo::{ProjectId, RemovalEvent, Repo};
 use crate::store::BlobStore;
@@ -66,6 +67,9 @@ pub struct HaveReply {
     pub chunks: Vec<String>,
     /// Bytes the receiver can still accept (`None`: no limit applies).
     pub room: Option<u64>,
+    /// Signature algorithms the receiver accepts; empty from a node older than the list.
+    #[serde(default)]
+    pub sig_algs: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -335,10 +339,17 @@ fn verified_signatures(
         if !belongs(&id) {
             continue;
         }
-        crate::identity::verify_snapshot(&s.signer, &id.to_hex(), &s.sig).map_err(|_| {
-            format!("a signature on version {id} does not verify; nothing was recorded")
-        })?;
-        sigs.push((id, s.signer.clone(), s.sig.clone()));
+        match crate::identity::verify_snapshot(&s.signer, &id.to_hex(), &s.sig) {
+            Ok(()) => sigs.push((id, s.signer.clone(), s.sig.clone())),
+            // why: docs/encoding.md, "Key and signature algorithms"
+            Err(IdentityError::UnknownAlgorithm(_)) => {}
+            Err(_) => {
+                return Err(format!(
+                    "a signature on version {id} does not verify; nothing was recorded"
+                )
+                .into())
+            }
+        }
     }
     Ok(sigs)
 }
@@ -381,6 +392,8 @@ pub struct PushPlan {
     /// Estimated from file sizes.
     pub est_bytes: u64,
     pub room: Option<u64>,
+    #[serde(skip)]
+    sig_algs: Vec<Alg>,
     #[serde(skip)]
     missing_snapshots: Vec<Hash>,
     #[serde(skip)]
@@ -450,6 +463,7 @@ pub fn plan_push(
     let all = ancestry(repo, &heads)?;
     let mut missing: Vec<Hash> = Vec::new();
     let mut room = None;
+    let mut sig_algs = Vec::new();
     for batch in all.chunks(HAVE_BATCH) {
         let r = sink.have(
             uid,
@@ -459,6 +473,7 @@ pub fn plan_push(
             },
         )?;
         room = r.room;
+        sig_algs = Alg::accepted_by(&r.sig_algs);
         for s in r.snapshots {
             missing.push(parse_hash(&s)?);
         }
@@ -512,6 +527,7 @@ pub fn plan_push(
         chunks: missing_chunks.len(),
         est_bytes,
         room,
+        sig_algs,
         missing_snapshots: missing,
         missing_chunks,
     })
@@ -591,6 +607,9 @@ pub fn push_with_plan(
     let mut signatures = Vec::new();
     for id in &plan.missing_snapshots {
         for (signer, sig) in repo.signatures_of(id)? {
+            if !crate::identity::sendable(&signer, &plan.sig_algs) {
+                continue;
+            }
             signatures.push(FinishSig {
                 snapshot: id.to_hex(),
                 signer,
@@ -745,6 +764,7 @@ mod tests {
                 snapshots: s.iter().map(|h| h.to_hex()).collect(),
                 chunks: c.iter().map(|h| h.to_hex()).collect(),
                 room: self.room,
+                sig_algs: Alg::supported_names(),
             })
         }
         fn put(&self, _: &str, kind: ObjectKind, id: &Hash, bytes: &[u8]) -> Result<(), String> {
@@ -1109,6 +1129,45 @@ mod tests {
         let r = w.bob.repo.lock().unwrap();
         // Mirrors are read-only to local work, so Bob can't commit onto what Alex pushed.
         assert!(r.is_remote_line(w.bob.pid, "main@alex").unwrap());
+    }
+
+    #[test]
+    fn only_signatures_the_receiver_can_verify_are_sent() {
+        let mut w = world();
+        let head = w.alex.line_head(w.alex_pid, "feature").unwrap().unwrap();
+        w.alex
+            .store_signature_unchecked(&head, "future9:abcd", &"00".repeat(64))
+            .unwrap();
+        push_project(&w.alex, &w.bob, &w.uid, w.alex_pid, &["feature".into()]).unwrap();
+        let r = w.bob.repo.lock().unwrap();
+        let signers: Vec<String> = r
+            .signatures_of(&head)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.0)
+            .collect();
+        assert_eq!(signers, vec![w.alex.node_pubkey()]);
+    }
+
+    #[test]
+    fn a_pushed_signature_in_an_unknown_algorithm_is_skipped_and_a_forged_one_refused() {
+        let id = Hash::of(b"v");
+        let sig = |signer: &str| FinishSig {
+            snapshot: id.to_hex(),
+            signer: signer.into(),
+            sig: "00".repeat(64),
+        };
+        let future = FinishBody {
+            signatures: vec![sig("future9:abcd")],
+            ..Default::default()
+        };
+        assert_empty!(verified_signatures(&future, &|_| true).unwrap());
+        let key = crate::identity::NodeKey::generate().public_hex();
+        let forged = FinishBody {
+            signatures: vec![sig(&key)],
+            ..Default::default()
+        };
+        assert!(verified_signatures(&forged, &|_| true).is_err());
     }
 
     #[test]
