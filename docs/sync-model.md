@@ -63,7 +63,7 @@ Nothing is removed until the person confirms. Declining changes nothing.
 
 ## Keys (built)
 
-- Each account has an ed25519 key. Secret stored only sealed under the password (argon2id + ChaCha20-Poly1305, public key as associated data). Password change re-seals the same key; admin reset revokes it and makes a new one.
+- Each account has an Ed25519 key and an ML-DSA-87 key beside it (`crypto.md`). Both secrets are stored only sealed under the password (format `v2`: argon2id + ChaCha20-Poly1305, the Ed25519 public key as associated data). Password change re-seals the same key; admin reset revokes it and makes a new one.
 - The node attests each user public key. Peers accept a user key only with that attestation (`import_user_key`).
 - A snapshot made by a user can carry that user's detached signature (`sign_as_user`), beside the node's.
 - Remote delete allowed for the snapshot's uploader (key that signed it) or the project owner key, only via a node that attested the requester's live key.

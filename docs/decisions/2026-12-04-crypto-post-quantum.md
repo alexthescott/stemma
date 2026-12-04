@@ -1,6 +1,8 @@
 # Moving to post-quantum (lattice) cryptography
 
-Status: accepted. Phases 1 (transport) and 2 (algorithm tags and negotiation) built; 3–4 to come.
+Status: accepted. Built: phase 1 (transport), 2 (algorithm tags and negotiation), 3a–c (ML-DSA
+node key, hybrid snapshot signatures, hybrid user keys). To come: 3d (requests), 4 (node id,
+binding, attestations).
 
 ## Context
 
@@ -19,9 +21,9 @@ public-key cryptography falls. The inventory is `docs/crypto.md`.
    X25519MLKEM768 first (`net::http::tls()`); ring, which has no ML-KEM, is gone. Incoming TLS is
    the proxy's: the hosting docs name which proxies are post-quantum.
 2. **Library: aws-lc-rs**, for ML-DSA too. It is already in the tree for TLS and AWS-LC's ML-DSA is
-   FIPS-validated. Its Rust ML-DSA API is behind the `unstable` feature, so it sits behind a small
-   trait in `src/identity`. Rejected: RustCrypto `ml-dsa` 0.1 and `fips204` 0.5 (pre-1.0,
-   unaudited).
+   FIPS-validated; since 1.19 its ML-DSA API is stable (`aws_lc_rs::signature`), so it is used
+   directly, on by default, from `src/identity/pq.rs`. Rejected: RustCrypto `ml-dsa` 0.1 and
+   `fips204` 0.5 (pre-1.0, unaudited); `ml-dsa` serves only to cross-check the seed derivation.
 3. **ML-DSA-87**, CNSA 2.0's level, for every signature. A signature is ~4.6 KB (~6.2 KB in base64
    in a request header); within Cloudflare, Caddy and hyper header limits, pinned by a test.
    Keys and signatures stay hex like everything else in the store (~9.3 KB for a signature).
@@ -49,6 +51,14 @@ public-key cryptography falls. The inventory is `docs/crypto.md`.
    node. A node answers to both until every peer has moved. Rejected: keeping the Ed25519 key as
    the name (ties the name to one algorithm forever); pairing everything again (people visiting
    from other nodes lose their access).
+
+Storage: an ML-DSA row in `snapshot_sigs` is ~14.5 KB (5.2 KB key + 9.3 KB signature, hex), so
+1,000 versions add ~15 MB to the database. The full key is the signer, like Ed25519's, so a row
+verifies on its own.
+
+User keys were never wired into anything before ML-DSA, so their sealed form went straight to
+`v2` (both seeds) with no `v1` keys to carry. Their attestations become hybrid with phase 4,
+because another node checks them against the attesting node's pinned keys.
 
 ## Consequences
 

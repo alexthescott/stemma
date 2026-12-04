@@ -1,5 +1,6 @@
 //! The node key and the request-signing scheme (pure: no clock, no network, no database).
 
+pub mod pq;
 pub mod signin;
 pub mod userkey;
 
@@ -12,6 +13,9 @@ use std::path::Path;
 
 /// File in the data directory holding the node's secret seed (hex), mode 0600 on Unix.
 pub const KEY_FILE: &str = "node.key";
+/// The node's ML-DSA-87 seed (hex), beside [`KEY_FILE`] and kept the same way. Made at the first
+/// start of a build that signs with ML-DSA; losing it later makes a new key peers do not trust.
+pub const PQ_KEY_FILE: &str = "node.pq.key";
 pub const MAX_SKEW_SECS: u64 = 300;
 const SIGN_PREFIX: &str = "stemma-peer-v2";
 /// Audience before the nodes know each other's keys; a pairing proof is tied to a one-time code.
@@ -74,53 +78,75 @@ fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {
     Some(out)
 }
 
+/// Both of a node's keys: Ed25519, and ML-DSA-87 beside it (`docs/crypto.md`, "Signatures").
 pub struct NodeKey {
     key: SigningKey,
+    pq: pq::PqKey,
+}
+
+fn random_seed() -> [u8; 32] {
+    let mut seed = [0u8; 32];
+    getrandom::fill(&mut seed).expect("OS randomness unavailable");
+    seed
+}
+
+/// Reads a 32-byte seed kept as hex in `root/file`, creating it the first time by write, sync
+/// and rename from `tmp` (the store's staging directory), so a torn write never leaves half a key.
+fn load_or_create_seed(root: &Path, tmp: &Path, file: &str) -> Result<[u8; 32], IdentityError> {
+    let path = root.join(file);
+    let parse = |t: &str| {
+        unhex::<32>(t.trim())
+            .ok_or_else(|| IdentityError::BadKey(format!("{file}: expected 64 hex digits")))
+    };
+    match fs::read_to_string(&path) {
+        Ok(t) => return parse(&t),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(io(e)),
+    }
+    fs::create_dir_all(tmp).map_err(io)?;
+    let staged = tmp.join(format!("{file}-{}", random_hex(6)));
+    {
+        let mut f = private_file(&staged).map_err(io)?;
+        f.write_all(hex(&random_seed()).as_bytes()).map_err(io)?;
+        f.write_all(b"\n").map_err(io)?;
+        f.sync_all().map_err(io)?;
+    }
+    // Two processes racing to create the key: the first rename wins, both then read it.
+    if path.exists() {
+        let _ = fs::remove_file(&staged);
+    } else {
+        fs::rename(&staged, &path).map_err(io)?;
+    }
+    parse(&fs::read_to_string(&path).map_err(io)?)
 }
 
 impl NodeKey {
+    #[cfg(test)]
     pub fn generate() -> Self {
-        let mut seed = [0u8; 32];
-        getrandom::fill(&mut seed).expect("OS randomness unavailable");
         Self {
-            key: SigningKey::from_bytes(&seed),
+            key: SigningKey::from_bytes(&random_seed()),
+            pq: pq::PqKey::generate(),
         }
     }
 
-    /// Creates `node.key` the first time by write, sync and rename from `tmp` (the store's
-    /// staging directory), so a torn write never leaves a half-written key.
+    /// `node.key` and `node.pq.key`, each made the first time it is missing.
     pub fn load_or_create(root: &Path, tmp: &Path) -> Result<Self, IdentityError> {
-        let path = root.join(KEY_FILE);
-        match fs::read_to_string(&path) {
-            Ok(t) => return Self::from_hex(t.trim()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(io(e)),
-        }
-        let me = Self::generate();
-        fs::create_dir_all(tmp).map_err(io)?;
-        let staged = tmp.join(format!("node-key-{}", random_hex(6)));
-        {
-            let mut f = private_file(&staged).map_err(io)?;
-            f.write_all(hex(&me.key.to_bytes()).as_bytes())
-                .map_err(io)?;
-            f.write_all(b"\n").map_err(io)?;
-            f.sync_all().map_err(io)?;
-        }
-        // Two processes racing to create the key: the first rename wins, both then read it.
-        if path.exists() {
-            let _ = fs::remove_file(&staged);
-        } else {
-            fs::rename(&staged, &path).map_err(io)?;
-        }
-        Self::from_hex(fs::read_to_string(&path).map_err(io)?.trim())
+        let ed = load_or_create_seed(root, tmp, KEY_FILE)?;
+        let pq = load_or_create_seed(root, tmp, PQ_KEY_FILE)?;
+        Ok(Self {
+            key: SigningKey::from_bytes(&ed),
+            pq: pq::PqKey::from_seed(pq),
+        })
     }
 
-    pub fn from_hex(s: &str) -> Result<Self, IdentityError> {
-        let seed =
-            unhex::<32>(s).ok_or_else(|| IdentityError::BadKey("expected 64 hex digits".into()))?;
-        Ok(Self {
-            key: SigningKey::from_bytes(&seed),
-        })
+    /// `mldsa87:<hex>`.
+    pub fn pq_public(&self) -> String {
+        self.pq.public_tagged()
+    }
+
+    /// Returns hex.
+    pub fn sign_pq(&self, msg: &[u8]) -> String {
+        self.pq.sign(msg)
     }
 
     pub fn public_hex(&self) -> String {
@@ -132,9 +158,22 @@ impl NodeKey {
         hex(&self.key.sign(msg).to_bytes())
     }
 
-    /// Signs a snapshot id (64 hex digits); returns hex.
+    /// Signs a snapshot id (64 hex digits) with the Ed25519 key; returns hex.
     pub fn sign_snapshot(&self, snapshot_hex: &str) -> String {
         self.sign(snapshot_signing_string(snapshot_hex).as_bytes())
+    }
+
+    /// Signs a snapshot id with the ML-DSA key; returns hex.
+    pub fn sign_snapshot_pq(&self, snapshot_hex: &str) -> String {
+        self.sign_pq(snapshot_message(Alg::MlDsa87, snapshot_hex).as_bytes())
+    }
+
+    /// Both signatures a node puts on a snapshot it vouches for, as `(signer, signature)`.
+    pub fn snapshot_signatures(&self, snapshot_hex: &str) -> [(String, String); 2] {
+        [
+            (self.public_hex(), self.sign_snapshot(snapshot_hex)),
+            (self.pq_public(), self.sign_snapshot_pq(snapshot_hex)),
+        ]
     }
 
     /// Signs one request to the node with public key `to`. `target` is the path plus query
@@ -215,15 +254,17 @@ pub fn signing_string(
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Alg {
     Ed25519,
+    MlDsa87,
 }
 
 impl Alg {
     /// Every algorithm this build can verify.
-    pub const SUPPORTED: &'static [Alg] = &[Alg::Ed25519];
+    pub const SUPPORTED: &'static [Alg] = &[Alg::Ed25519, Alg::MlDsa87];
 
     pub fn name(self) -> &'static str {
         match self {
             Alg::Ed25519 => "ed25519",
+            Alg::MlDsa87 => "mldsa87",
         }
     }
 
@@ -267,6 +308,7 @@ pub fn key_alg(pubkey: &str) -> Result<Alg, IdentityError> {
     match Alg::from_name(name) {
         // Ed25519 is never tagged: `ed25519:<hex>` would be a second spelling of a bare key.
         Some(Alg::Ed25519) => Err(IdentityError::BadKey("public key".into())),
+        Some(a) => Ok(a),
         None => Err(IdentityError::UnknownAlgorithm(name.to_owned())),
     }
 }
@@ -279,7 +321,27 @@ pub fn sendable(pubkey: &str, accepted: &[Alg]) -> bool {
 pub fn verify(pubkey: &str, msg: &[u8], sig_hex: &str) -> Result<(), IdentityError> {
     match key_alg(pubkey)? {
         Alg::Ed25519 => verify_ed25519(pubkey, msg, sig_hex),
+        Alg::MlDsa87 => {
+            let public = unhex_vec(&pubkey[pq::TAG.len()..])
+                .ok_or_else(|| IdentityError::BadKey("public key".into()))?;
+            let sig = unhex_vec(sig_hex).ok_or(IdentityError::BadSignature)?;
+            if pq::verify(&public, msg, &sig) {
+                Ok(())
+            } else {
+                Err(IdentityError::BadSignature)
+            }
+        }
     }
+}
+
+fn unhex_vec(s: &str) -> Option<Vec<u8>> {
+    if !s.len().is_multiple_of(2) || !s.is_ascii() {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
+        .collect()
 }
 
 fn verify_ed25519(pubkey_hex: &str, msg: &[u8], sig_hex: &str) -> Result<(), IdentityError> {
@@ -293,17 +355,26 @@ fn verify_ed25519(pubkey_hex: &str, msg: &[u8], sig_hex: &str) -> Result<(), Ide
 /// What a node signs to vouch for a snapshot: only the snapshot's id, so the signature is
 /// detached (stored beside the snapshot) and adding signing never changes any id.
 pub fn snapshot_signing_string(snapshot_hex: &str) -> String {
-    format!("stemma-snapshot-v1\n{snapshot_hex}")
+    snapshot_message(Alg::Ed25519, snapshot_hex)
+}
+
+/// Each algorithm signs its own versioned message (`docs/encoding.md`, "Signatures").
+pub fn snapshot_message(alg: Alg, snapshot_hex: &str) -> String {
+    match alg {
+        Alg::Ed25519 => format!("stemma-snapshot-v1\n{snapshot_hex}"),
+        Alg::MlDsa87 => format!("stemma-snapshot-v2\n{snapshot_hex}"),
+    }
 }
 
 pub fn verify_snapshot(
-    pubkey_hex: &str,
+    pubkey: &str,
     snapshot_hex: &str,
     sig_hex: &str,
 ) -> Result<(), IdentityError> {
+    let alg = key_alg(pubkey)?;
     verify(
-        pubkey_hex,
-        snapshot_signing_string(snapshot_hex).as_bytes(),
+        pubkey,
+        snapshot_message(alg, snapshot_hex).as_bytes(),
         sig_hex,
     )
 }
@@ -387,9 +458,10 @@ mod tests {
             key_alg(&format!("ed25519:{k}")),
             Err(IdentityError::BadKey(_))
         ));
+        assert_eq!(key_alg("mldsa87:00ff"), Ok(Alg::MlDsa87));
         assert_eq!(
-            key_alg("mldsa87:00ff"),
-            Err(IdentityError::UnknownAlgorithm("mldsa87".into()))
+            key_alg("future9:00ff"),
+            Err(IdentityError::UnknownAlgorithm("future9".into()))
         );
         for junk in [
             "",
@@ -414,6 +486,39 @@ mod tests {
             verify_snapshot("future9:abcd", &"a".repeat(64), &sig),
             Err(IdentityError::UnknownAlgorithm("future9".into()))
         );
+    }
+
+    #[test]
+    fn an_ml_dsa_signature_verifies_under_its_tagged_key_and_nowhere_else() {
+        let k = NodeKey::generate();
+        let sig = k.sign_pq(b"msg");
+        assert!(verify(&k.pq_public(), b"msg", &sig).is_ok());
+        assert_eq!(
+            verify(&k.pq_public(), b"msh", &sig),
+            Err(IdentityError::BadSignature)
+        );
+        let short = &k.pq_public()[..100];
+        assert!(verify(short, b"msg", &sig).is_err());
+        assert!(verify(&k.pq_public(), b"msg", "zz").is_err());
+        // Neither key's signature passes for the other.
+        assert!(verify(&k.public_hex(), b"msg", &sig).is_err());
+        assert!(verify(&k.pq_public(), b"msg", &k.sign(b"msg")).is_err());
+    }
+
+    #[test]
+    fn both_key_files_are_made_once_and_read_back_the_same() {
+        let d = tempfile::tempdir().unwrap();
+        let tmp = d.path().join("tmp");
+        let a = NodeKey::load_or_create(d.path(), &tmp).unwrap();
+        let b = NodeKey::load_or_create(d.path(), &tmp).unwrap();
+        assert_eq!(a.public_hex(), b.public_hex());
+        assert_eq!(a.pq_public(), b.pq_public());
+        // A store from before ML-DSA has only node.key: it keeps that key and gains the other.
+        std::fs::remove_file(d.path().join(PQ_KEY_FILE)).unwrap();
+        let c = NodeKey::load_or_create(d.path(), &tmp).unwrap();
+        assert_eq!(c.public_hex(), a.public_hex());
+        assert_ne!(c.pq_public(), a.pq_public());
+        assert!(d.path().join(PQ_KEY_FILE).exists());
     }
 
     #[test]
@@ -465,8 +570,12 @@ mod tests {
     fn garbage_keys_and_signatures_are_errors_not_panics() {
         assert!(verify("zz", b"m", "00").is_err());
         assert!(verify(&"00".repeat(32), b"m", &"00".repeat(64)).is_err());
-        assert!(NodeKey::from_hex("nope").is_err());
-        assert!(NodeKey::from_hex(&"é".repeat(32)).is_err());
+        assert!(verify(&format!("mldsa87:{}", "é".repeat(8)), b"m", "00").is_err());
+        let d = tempfile::tempdir().unwrap();
+        for bad in ["nope", &"é".repeat(32)] {
+            std::fs::write(d.path().join(KEY_FILE), bad).unwrap();
+            assert!(NodeKey::load_or_create(d.path(), &d.path().join("tmp")).is_err());
+        }
     }
 
     #[test]

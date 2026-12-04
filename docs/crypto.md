@@ -18,7 +18,9 @@ only lose margin and stay.
 | pairing proof | BLAKE3 keyed MAC from the one-time code | `src/peer/pairing.rs` | stays: symmetric, so quantum-safe |
 | passwords | Argon2id | `src/server/auth.rs` | stays |
 | user signing key at rest | Argon2id + ChaCha20-Poly1305 (256-bit) | `src/identity/userkey.rs` | stays |
-| node and user identity; snapshot, peer-request, sign-in and attestation signatures | Ed25519 | `src/identity/` | **quantum-vulnerable**: moving to hybrid Ed25519 + ML-DSA-87 |
+| snapshot signatures (node and user) | Ed25519 + ML-DSA-87, one row each | `src/identity/`, `src/identity/pq.rs` | hybrid: the ML-DSA row holds if Ed25519 falls |
+| user keys at rest | both seeds sealed together (`v2`) | `src/identity/userkey.rs` | hybrid |
+| node identity; peer-request, sign-in and attestation signatures | Ed25519 | `src/identity/` | **quantum-vulnerable**: hybrid in progress (phase 3d/4 of the decision record) |
 | passkeys | ES256, EdDSA, RS256 (the authenticator's choice) | `webauthn-rs`, `src/server/webauthn.rs` | **quantum-vulnerable**, waits on browsers and platforms |
 | outgoing HTTPS | rustls on aws-lc-rs, hybrid X25519MLKEM768 first | `src/net/http.rs` | post-quantum key exchange where the server supports it (see Transport) |
 | incoming HTTPS | not Stemma's: the proxy in front | `hosting.md` | depends on the proxy (see Transport) |
@@ -44,4 +46,10 @@ breaking older nodes.
 Ed25519 signatures cannot be harvested now and forged later the way traffic can be decrypted
 later, but snapshot signatures are meant to prove history for years. The plan is hybrid
 Ed25519 + ML-DSA-87 signatures, valid only when both parts verify, with existing snapshots signed
-again with ML-DSA while Ed25519 is still trustworthy. Not built yet; see the decision record.
+again with ML-DSA while Ed25519 is still trustworthy. Snapshots are signed both ways now, and a
+node adds the ML-DSA signature to its older versions at the next start; requests, sign-in and
+attestations follow (see the decision record).
+
+ML-DSA-87 comes from aws-lc-rs (FIPS-validated AWS-LC). A key is stored as its 32-byte seed; the
+derivation from seed to key is pinned by a test whose value was checked against RustCrypto's
+independent implementation, because a change there would silently replace every stored key.

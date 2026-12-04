@@ -101,9 +101,10 @@ impl Repo {
         if !exists {
             return Err(RepoError::NotFound(format!("snapshot {snapshot}")));
         }
-        let sig = key.sign_snapshot(&snapshot.to_hex());
         let tx = self.conn.transaction()?;
-        sigs::insert_sig(&tx, &snapshot.to_hex(), &pk, &sig)?;
+        for (signer, sig) in key.snapshot_signatures(&snapshot.to_hex()) {
+            sigs::insert_sig(&tx, &snapshot.to_hex(), &signer, &sig)?;
+        }
         tx.commit()?;
         Ok(())
     }

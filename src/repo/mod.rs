@@ -360,12 +360,7 @@ impl Repo {
             )));
         }
         insert_snapshot(&tx, project, &id, &snapshot)?;
-        sigs::insert_sig(
-            &tx,
-            &id.to_hex(),
-            &self.node.public_hex(),
-            &self.node.sign_snapshot(&id.to_hex()),
-        )?;
+        sigs::insert_node_sigs(&tx, &self.node, &id.to_hex())?;
         tx.execute(
             "UPDATE lines SET head_snapshot_id = ?1 WHERE project_id = ?2 AND name = ?3",
             params![id.to_hex(), project, line],

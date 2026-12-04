@@ -1,6 +1,7 @@
 //! Per-user signing keys (pure). Sealing and attestation: docs/sync-model.md, user keys.
 //! A user's snapshot signature proves who made it, not that they may do anything.
 
+use super::pq::{PqKey, SEED_LEN};
 use super::{snapshot_signing_string, verify, IdentityError, NodeKey};
 use crate::model::to_hex as hex;
 use argon2::Argon2;
@@ -8,7 +9,9 @@ use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use ed25519_dalek::{Signer, SigningKey};
 
-const SEAL_VERSION: &str = "v1";
+/// v2 seals both seeds, Ed25519 then ML-DSA-87. No v1 key was ever stored: user keys were not
+/// wired into anything before ML-DSA (`docs/sync-model.md`).
+const SEAL_VERSION: &str = "v2";
 const ATTEST_PREFIX: &str = "stemma-user-attest-v1";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -31,18 +34,33 @@ impl std::fmt::Display for UserKeyError {
 
 impl std::error::Error for UserKeyError {}
 
-/// Unlocked; never written to disk in this form.
+/// Unlocked; never written to disk in this form. Ed25519 and ML-DSA-87, like a node's key; the
+/// Ed25519 public key names the account's key.
 pub struct UserKey {
     key: SigningKey,
+    pq: PqKey,
 }
 
 impl UserKey {
     pub fn generate() -> Self {
-        let mut seed = [0u8; 32];
-        getrandom::fill(&mut seed).expect("OS randomness unavailable");
         Self {
-            key: SigningKey::from_bytes(&seed),
+            key: SigningKey::from_bytes(&random_bytes::<32>()),
+            pq: PqKey::generate(),
         }
+    }
+
+    /// `mldsa87:<hex>`.
+    pub fn pq_public(&self) -> String {
+        self.pq.public_tagged()
+    }
+
+    /// Both signatures this key puts on a snapshot, as `(signer, signature)`.
+    pub fn snapshot_signatures(&self, snapshot_hex: &str) -> [(String, String); 2] {
+        let pq_msg = super::snapshot_message(super::Alg::MlDsa87, snapshot_hex);
+        [
+            (self.public_hex(), self.sign_snapshot(snapshot_hex)),
+            (self.pq_public(), self.pq.sign(pq_msg.as_bytes())),
+        ]
     }
 
     pub fn public_hex(&self) -> String {
@@ -61,11 +79,13 @@ impl UserKey {
         let nonce = random_bytes::<12>();
         let public = self.public_hex();
         let aead = ChaCha20Poly1305::new(&derive(password, &salt)?);
+        let mut seeds = self.key.to_bytes().to_vec();
+        seeds.extend_from_slice(self.pq.seed());
         let ct = aead
             .encrypt(
                 &Nonce::from(nonce),
                 Payload {
-                    msg: &self.key.to_bytes(),
+                    msg: &seeds,
                     aad: public.as_bytes(),
                 },
             )
@@ -100,14 +120,18 @@ impl UserKey {
                 },
             )
             .map_err(|_| UserKeyError::WrongPassword)?;
-        let seed: [u8; 32] = seed
+        let seeds: [u8; 32 + SEED_LEN] = seed
             .try_into()
             .map_err(|_| UserKeyError::BadFormat("secret has the wrong length".into()))?;
-        let key = SigningKey::from_bytes(&seed);
+        let (mut ed, mut pq) = ([0u8; 32], [0u8; SEED_LEN]);
+        ed.copy_from_slice(&seeds[..32]);
+        pq.copy_from_slice(&seeds[32..]);
+        let key = SigningKey::from_bytes(&ed);
         if hex(key.verifying_key().as_bytes()) != public_hex {
             return Err(UserKeyError::WrongPassword);
         }
-        Ok(Self { key })
+        let pq = PqKey::from_seed(pq);
+        Ok(Self { key, pq })
     }
 }
 
@@ -175,7 +199,13 @@ mod tests {
         let sealed = k.seal("correct horse").unwrap();
         let back = UserKey::open("correct horse", &sealed, &k.public_hex()).unwrap();
         assert_eq!(back.public_hex(), k.public_hex());
+        assert_eq!(
+            back.pq_public(),
+            k.pq_public(),
+            "the ML-DSA key is sealed too"
+        );
         assert_eq!(back.sign_snapshot("ab"), k.sign_snapshot("ab"));
+        assert!(sealed.starts_with("v2$"));
     }
 
     #[test]
@@ -216,7 +246,8 @@ mod tests {
     #[test]
     fn malformed_sealed_text_is_a_format_error() {
         let k = UserKey::generate();
-        for bad_text in ["", "v1$aa", "v9$00$00$00", "v1$zz$00$00"] {
+        // v1 (Ed25519 only) was never written; it is refused like any unknown version.
+        for bad_text in ["", "v2$aa", "v9$00$00$00", "v2$zz$00$00", "v1$00$00$00"] {
             assert!(matches!(
                 UserKey::open("pw", bad_text, &k.public_hex()),
                 Err(UserKeyError::BadFormat(_))
@@ -245,5 +276,13 @@ mod tests {
         assert!(verify_snapshot(&k.public_hex(), &"22".repeat(32), &sig).is_err());
         let other = UserKey::generate().public_hex();
         assert!(verify_snapshot(&other, &id, &sig).is_err());
+        for (signer, sig) in k.snapshot_signatures(&id) {
+            assert!(
+                verify_snapshot(&signer, &id, &sig).is_ok(),
+                "{}",
+                &signer[..8]
+            );
+            assert!(verify_snapshot(&signer, &"22".repeat(32), &sig).is_err());
+        }
     }
 }

@@ -54,7 +54,7 @@ fn key_is_created_once_and_stored_only_sealed() {
         })
         .unwrap();
     assert!(
-        sealed.starts_with("v1$"),
+        sealed.starts_with("v2$"),
         "sealed form is stored, not the raw secret"
     );
     assert_eq!(r.unlock_user_key("sam", "pw-one").unwrap().public_hex(), pk);

@@ -1767,14 +1767,15 @@ mod tests {
         src.future_signatures.store(true, Ordering::SeqCst);
         let r = pull(&mut bob, &src).unwrap();
         assert_eq!((r.unsigned, r.unknown_signer), (0, 2));
-        let alice_key = src.repo.lock().unwrap().node_pubkey();
-        let kept: Vec<String> = bob
+        let alice = src.repo.lock().unwrap().node_signers();
+        let mut kept: Vec<String> = bob
             .signatures_of(&head)
             .unwrap()
             .into_iter()
             .map(|s| s.0)
             .collect();
-        assert_eq!(kept, vec![alice_key]);
+        kept.sort();
+        assert_eq!(kept, alice);
     }
 
     #[test]

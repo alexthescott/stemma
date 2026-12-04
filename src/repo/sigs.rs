@@ -58,10 +58,59 @@ pub(super) fn insert_sig(
     Ok(())
 }
 
+/// This node's two signatures on a snapshot it made (`docs/crypto.md`, "Signatures").
+pub(super) fn insert_node_sigs(
+    tx: &rusqlite::Transaction,
+    node: &crate::identity::NodeKey,
+    snapshot: &str,
+) -> Result<()> {
+    for (signer, sig) in node.snapshot_signatures(snapshot) {
+        insert_sig(tx, snapshot, &signer, &sig)?;
+    }
+    Ok(())
+}
+
 impl Repo {
+    /// Adds this node's ML-DSA signature to every snapshot it signed with Ed25519 alone (made
+    /// before it had an ML-DSA key), while that Ed25519 signature can still be trusted. Adds
+    /// rows only; returns how many. why: docs/crypto.md, "Signatures"
+    pub fn sign_older_snapshots_with_pq(&mut self) -> Result<usize> {
+        let (ed, pq) = (self.node.public_hex(), self.node.pq_public());
+        let ids: Vec<(String, String)> = {
+            let mut st = self.conn.prepare(
+                "SELECT snapshot_id, sig FROM snapshot_sigs WHERE signer = ?1
+                   AND snapshot_id NOT IN (SELECT snapshot_id FROM snapshot_sigs WHERE signer = ?2)",
+            )?;
+            let rows = st.query_map(params![ed, pq], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let mut added = 0;
+        for batch in ids.chunks(500) {
+            let tx = self.conn.transaction()?;
+            for (id, sig) in batch {
+                // Only what this node really vouched for: a damaged row gains nothing.
+                if verify_snapshot(&ed, id, sig).is_err() {
+                    continue;
+                }
+                insert_sig(&tx, id, &pq, &self.node.sign_snapshot_pq(id))?;
+                added += 1;
+            }
+            tx.commit()?;
+        }
+        Ok(added)
+    }
+
     #[cfg(test)]
     pub fn node_pubkey(&self) -> String {
         self.node.public_hex()
+    }
+
+    /// Both of this node's signing keys, sorted.
+    #[cfg(test)]
+    pub fn node_signers(&self) -> Vec<String> {
+        let mut both = vec![self.node.public_hex(), self.node.pq_public()];
+        both.sort();
+        both
     }
 
     /// A signature row as a newer build might have stored it, without checking it.
@@ -127,7 +176,7 @@ impl Repo {
     /// Who vouches for each snapshot. Signatures are re-verified here, so a damaged row can't
     /// make a snapshot look signed.
     pub fn signature_status(&self, ids: &[Hash]) -> Result<HashMap<Hash, SigStatus>> {
-        let mine = self.node.public_hex();
+        let mine = [self.node.public_hex(), self.node.pq_public()];
         let peers: HashMap<String, String> = self
             .list_peers()?
             .into_iter()
@@ -144,7 +193,7 @@ impl Repo {
                 if !verifies(id, signer, sig) {
                     continue;
                 }
-                let found = if *signer == mine {
+                let found = if mine.contains(signer) {
                     SigStatus::ThisNode
                 } else if let Some(name) = peers.get(signer) {
                     SigStatus::Peer(name.clone())
@@ -231,10 +280,42 @@ mod tests {
         // The same id asked for twice is still signed.
         let twice = r.signature_status(&[a, a]).unwrap();
         assert_eq!(twice[&a], SigStatus::ThisNode);
-        let sigs = r.signatures_of(&a).unwrap();
-        assert_eq!(sigs.len(), 1);
-        assert_eq!(sigs[0].0, r.node_pubkey());
+        let mut signers: Vec<String> = r
+            .signatures_of(&a)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.0)
+            .collect();
+        signers.sort();
+        let mut both = vec![r.node_pubkey(), r.node.pq_public()];
+        both.sort();
+        assert_eq!(signers, both, "Ed25519 and ML-DSA-87");
         assert_empty!(r.bad_signatures(&[a, b]).unwrap());
+    }
+
+    #[test]
+    fn versions_signed_before_ml_dsa_gain_that_signature_once_and_only_if_genuine() {
+        let (_d, mut r) = repo();
+        let pid = r.create_project("album").unwrap();
+        let old = commit(&mut r, pid, b"one");
+        let damaged = commit(&mut r, pid, b"two");
+        let pq = r.node.pq_public();
+        // As a node from before ML-DSA left them: the Ed25519 signature alone.
+        r.conn
+            .execute("DELETE FROM snapshot_sigs WHERE signer = ?1", [&pq])
+            .unwrap();
+        r.conn
+            .execute(
+                "UPDATE snapshot_sigs SET sig = ?1 WHERE snapshot_id = ?2",
+                params!["00".repeat(64), damaged.to_hex()],
+            )
+            .unwrap();
+        assert_eq!(r.sign_older_snapshots_with_pq().unwrap(), 1);
+        assert_eq!(r.sign_older_snapshots_with_pq().unwrap(), 0);
+        let has_pq = |r: &Repo, id: &Hash| r.signatures_of(id).unwrap().iter().any(|s| s.0 == pq);
+        assert!(has_pq(&r, &old));
+        assert!(!has_pq(&r, &damaged));
+        assert_empty!(r.bad_signatures(&[old]).unwrap());
     }
 
     #[test]
@@ -259,7 +340,11 @@ mod tests {
 
         let bad = (id, friend.public_hex(), stranger.sign_snapshot(&hex));
         assert!(r.import_signatures(&[bad]).is_err());
-        assert_eq!(r.signatures_of(&id).unwrap().len(), 1);
+        assert_eq!(
+            r.signatures_of(&id).unwrap().len(),
+            2,
+            "this node's own two"
+        );
 
         let other = commit(&mut r, pid, b"two");
         r.import_signatures(&[(

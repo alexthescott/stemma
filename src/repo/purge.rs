@@ -575,16 +575,10 @@ impl Repo {
         for r in &plan.rewrites {
             self.blobs.put(&r.snapshot.encode())?;
         }
-        let me = self.node.public_hex();
         let tx = self.conn.transaction()?;
         for r in &plan.rewrites {
             insert_snapshot(&tx, project, &r.id, &r.snapshot)?;
-            super::sigs::insert_sig(
-                &tx,
-                &r.id.to_hex(),
-                &me,
-                &self.node.sign_snapshot(&r.id.to_hex()),
-            )?;
+            super::sigs::insert_node_sigs(&tx, &self.node, &r.id.to_hex())?;
         }
         for (line, head) in &plan.line_heads {
             tx.execute(

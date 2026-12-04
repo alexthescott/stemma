@@ -52,10 +52,16 @@ a snapshot, and a Unicode path. If one fails, the encoding changed.
 
 ## Signatures (detached; no effect on any id)
 
-A node vouches for a snapshot by signing its id with its ed25519 node key. The signed message is
-`"stemma-snapshot-v1\n" + <64 hex digits of the snapshot id>`; the signature (hex) and the
-signer's public key (hex) are stored in the `snapshot_sigs` table, beside the snapshot and never
-inside it. Because they are not part of the canonical encoding, adding signing changed no snapshot
+A node vouches for a snapshot by signing its id with both of its keys, one row each in the
+`snapshot_sigs` table (signer's public key and signature, hex), beside the snapshot and never
+inside it. Each algorithm signs its own message:
+
+- Ed25519: `"stemma-snapshot-v1\n" + <64 hex digits of the snapshot id>`
+- ML-DSA-87: `"stemma-snapshot-v2\n" + <64 hex digits of the snapshot id>`
+
+A node signs the versions it made before it had an ML-DSA key with that key too, at the next
+start, for each one whose Ed25519 signature still verifies. A user's key signs the same two
+messages. Because they are not part of the canonical encoding, adding signing changed no snapshot
 id, manifest id or chunk id, and the golden tests are unchanged. The `signature` and
 `author_pubkey` fields once reserved in the snapshot encoding stay unused.
 

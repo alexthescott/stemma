@@ -471,10 +471,13 @@ mod tests {
         let brepo = Repo::open(&DataDir::open(&dest).unwrap()).unwrap();
         assert_eq!(brepo.projects().unwrap().len(), 1);
         assert!(crate::repo::verify(&brepo, None).unwrap().is_ok());
-        assert_eq!(
-            fs::read(dest.join("node.key")).unwrap(),
-            fs::read(dd.root().join("node.key")).unwrap()
-        );
+        for key in ["node.key", "node.pq.key"] {
+            assert_eq!(
+                fs::read(dest.join(key)).unwrap(),
+                fs::read(dd.root().join(key)).unwrap(),
+                "{key}"
+            );
+        }
 
         // Close the copy first: Windows cannot replace a database another process has open.
         drop(brepo);

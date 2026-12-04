@@ -9,7 +9,8 @@ moves whole versions (snapshots).
 
 ## Model
 
-* A **node** is a data directory with an ed25519 key (`node.key`, mode 0600). `stemma node show`
+* A **node** is a data directory with an Ed25519 key (`node.key`) and an ML-DSA-87 key
+  (`node.pq.key`), both mode 0600 (`crypto.md`). `stemma node show`
   prints its fingerprint.
 * A **project** has a `uid` (random, fixed at creation). Nodes match projects by `uid`, so
   either side may rename its copy.

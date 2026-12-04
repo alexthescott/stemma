@@ -1140,13 +1140,14 @@ mod tests {
             .unwrap();
         push_project(&w.alex, &w.bob, &w.uid, w.alex_pid, &["feature".into()]).unwrap();
         let r = w.bob.repo.lock().unwrap();
-        let signers: Vec<String> = r
+        let mut signers: Vec<String> = r
             .signatures_of(&head)
             .unwrap()
             .into_iter()
             .map(|s| s.0)
             .collect();
-        assert_eq!(signers, vec![w.alex.node_pubkey()]);
+        signers.sort();
+        assert_eq!(signers, w.alex.node_signers());
     }
 
     #[test]

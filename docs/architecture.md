@@ -84,7 +84,8 @@ endpoints require a session and CSRF. The `conditional-ui` feature is enabled; r
 *state* serialisation is not (ceremony state is kept as live values, never persisted).
 
 ## Nodes, pairing and signatures
-Each data directory has an ed25519 node key (`node.key`, mode 0600). Nodes pair once with a
+Each data directory has an Ed25519 node key (`node.key`) and an ML-DSA-87 one (`node.pq.key`),
+both mode 0600. Nodes pair once with a
 one-time code, then talk through signed, replay-protected requests (`src/identity/mod.rs`,
 `src/server/peer.rs`). A peer sees only projects it has been allowed. A pull
 (`src/peer/pull.rs`) only adds: objects are hashed before they are stored, the database learns of

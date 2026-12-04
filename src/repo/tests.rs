@@ -2576,7 +2576,11 @@ fn purge_erases_paths_from_every_version_and_frees_only_their_files() {
         "nothing left to collect"
     );
     assert_eq!(done.unreferenced_files.len(), 2);
-    assert_eq!(r.signatures_of(&head).unwrap().len(), 1);
+    assert_eq!(
+        r.signatures_of(&head).unwrap().len(),
+        2,
+        "this node's Ed25519 and ML-DSA"
+    );
 }
 
 #[test]

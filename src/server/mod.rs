@@ -27,7 +27,7 @@ mod upload;
 mod vouch;
 mod webauthn;
 
-use crate::repo::DataDir;
+use crate::repo::{DataDir, Repo};
 use std::net::SocketAddr;
 
 pub(crate) mod request_log;
@@ -64,12 +64,28 @@ pub async fn serve(
     );
     // Paired nodes learn where this one answers now, so either side can start a transfer.
     node_info::announce_to_peers(&state);
+    sign_older_snapshots(&state);
     serve_on(listener, router(state), HEADER_READ_TIMEOUT, async {
         crate::platform::shutdown_signal().await;
         log_info!("serve", "shutting down");
     })
     .await;
     Ok(())
+}
+
+/// Gives versions made before this node had an ML-DSA key that signature too, in the background.
+fn sign_older_snapshots(state: &AppState) {
+    let st = state.clone();
+    tokio::spawn(async move {
+        match st.with_repo(Repo::sign_older_snapshots_with_pq).await {
+            Ok(0) => {}
+            Ok(n) => log_info!(
+                "serve",
+                "signed {n} older versions with this node's ML-DSA key"
+            ),
+            Err(e) => log_warn!("serve", "could not sign older versions with ML-DSA: {e:?}"),
+        }
+    });
 }
 
 /// Serves `app` on `listener` until `shutdown` resolves, giving each connection `header_timeout`
