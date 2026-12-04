@@ -167,9 +167,9 @@ everything here and reports, on the project page and in `peer pull` / `peer stat
 Nothing another node does deletes anything here. Removing a copy is a local act under the local delete rules above.
 So a node that only pulls (a Pi as a backup) still has everything when another node's drive fails or someone deletes.
 
-### What the project page shows
+### What the sync page shows
 
-A "held on" row: every node with a copy of the project (it keeps its id across nodes), whether it is same or different
+In each project's detail on the sync page (not the project page, which stays about files and history), a "held on" row: every node with a copy of the project (it keeps its id across nodes), whether it is same or different
 account, how far ahead or behind it is, when it was last pulled, and any removals reported. Each has the one button
 that moves it.
 

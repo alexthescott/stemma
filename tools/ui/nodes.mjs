@@ -76,8 +76,12 @@ export async function nodes(ctx) {
   await page.go('#/p/Night%20Drive?line=brighter');
   await page.waitFor("[...document.querySelectorAll('button')].some((b) => b.textContent.trim().startsWith('push'))", 'push button on the project page');
   check(true, 'an admin sees a push button on a line of their own');
-  check(await page.eval("!!document.querySelector('.held [data-node=\"laptop\"]')"), 'the project page says which nodes hold it: the laptop is listed under "held on"');
-  check(await page.eval("document.querySelectorAll('.held [data-node=\"laptop\"] input[type=checkbox]').length === 2"), 'a project admin sees the read and push switches for each node');
+  check(await page.eval("!document.querySelector('.held')"), 'the project page no longer shows "held on": that lives on the sync page');
+  await page.go('#/sync');
+  await page.waitFor("document.querySelector('.hub-detail .held [data-node=\"laptop\"]')", 'the sync page lists the laptop under "held on"');
+  check(await page.eval("document.querySelector('tr[data-project=\"Night Drive\"] + .hub-detail').querySelectorAll('.held [data-node=\"laptop\"] input[type=checkbox]').length === 2"), 'a project admin sees the read and push switches for each node on the sync page');
+  await page.go('#/p/Night%20Drive?line=brighter');
+  await page.waitFor("[...document.querySelectorAll('button')].some((b) => b.textContent.trim().startsWith('push'))", 'push button on the project page');
   // What the row shows for a removal, and who sees the switches, drawn from canned answers (an editor, and a removal).
   const drawn = await page.eval(`(async () => {
     const real = window.fetch;

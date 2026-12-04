@@ -1,6 +1,7 @@
 // Layout and routes: docs/decisions/2026-11-30-web-sync-page.md
 import { h, windowBox } from './dom.js';
 import { get, post } from './api.js';
+import { heldRow } from './held.js';
 import { legendPane, loadSyncData, peerState, projectWindow, STATES } from './sync.js';
 import type { ProjectDetails, SyncData } from './sync.js';
 import { folderAction, markLiveRows, stateNote, watchOverview } from './folderoverview.js';
@@ -174,6 +175,8 @@ function projectsTable(opts: {
       const body = h('td', { colspan: String(span) });
       const detailTr = h('tr', { class: 'hub-detail', hidden: true }, body);
       body.append(projectWindow(row.detail, data.heads, () => { void again(); }));
+      // Who may read and push this project lives here, not on the project page.
+      void heldRow(row.project, () => { void again(); }).then((held) => { if (held) body.append(held); });
       detailRows.set(row.project, detailTr);
       trs.push(detailTr);
     }
