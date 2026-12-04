@@ -17,6 +17,7 @@ pub struct Latest {
 /// `current` is compared locally, never sent.
 pub fn check(current: &str) -> Result<Latest, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(super::http::tls())
         .timeout_global(Some(Duration::from_secs(10)))
         .build()
         .into();

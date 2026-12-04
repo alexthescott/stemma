@@ -1,0 +1,60 @@
+# Moving to post-quantum (lattice) cryptography
+
+Status: accepted. Phase 1 (transport) built; phases 2–4 in progress.
+
+## Context
+
+NSA's advisory of December 2026 tells owners to move to post-quantum cryptography now, citing
+quantum computing and new, undisclosed attacks on "some cryptographic systems currently in use".
+It asks for an inventory, a risk assessment, and cryptographic agility. CNSA 2.0 names ML-KEM-1024
+and ML-DSA-87, both lattice-based. Stemma is not a National Security System, but it holds people's
+unreleased work for years, and its peers trust each other through Ed25519 keys.
+
+Shor's algorithm breaks RSA and elliptic curves alike, so the plan assumes all classical
+public-key cryptography falls. The inventory is `docs/crypto.md`.
+
+## Decision
+
+1. **Transport first.** Outgoing TLS uses rustls on aws-lc-rs, which offers hybrid
+   X25519MLKEM768 first (`net::http::tls()`); ring, which has no ML-KEM, is gone. Incoming TLS is
+   the proxy's: the hosting docs name which proxies are post-quantum.
+2. **Library: aws-lc-rs**, for ML-DSA too. It is already in the tree for TLS and AWS-LC's ML-DSA is
+   FIPS-validated. Its Rust ML-DSA API is behind the `unstable` feature, so it sits behind a small
+   trait in `src/identity`. Rejected: RustCrypto `ml-dsa` 0.1 and `fips204` 0.5 (pre-1.0,
+   unaudited).
+3. **ML-DSA-87**, CNSA 2.0's level, for every signature. A signature is ~4.6 KB (~6.2 KB in base64
+   in a request header); within Cloudflare, Caddy and hyper header limits, pinned by a test.
+4. **Hybrid, indefinitely.** Each signature is Ed25519 + ML-DSA-87 and is valid only when both
+   verify, so a flaw in the new lattice code does not weaken anything.
+5. **Agility in the formats.** Keys and signatures are tagged with their algorithm
+   (`ed25519:<hex>`, `mldsa87:<base64>`; untagged hex means Ed25519), `snapshot_sigs` records the
+   algorithm, and every signed message gets a new versioned prefix. Schema changes are append-only
+   migrations.
+6. **Rollout.** Peers pin each other's ML-DSA keys through a statement signed by both keys while
+   Ed25519 is still trustworthy; new pairings bind both keys through the pairing MAC, which is
+   symmetric. Once a peer's ML-DSA key is pinned, Ed25519-only signatures from it are refused. A
+   `require_pq` setting turns that on for the whole store. Existing snapshots are signed again
+   with ML-DSA (`stemma sign --backfill`, additive only).
+
+7. **A new, algorithm-free node id**: `blake3("stemma-node-id-v1" ‖ ed25519 public key ‖ ML-DSA
+   public key)`, 64 hex digits like today's keys, so a later key change never renames a node. Each
+   peer learns the new id from the binding statement in 6 and rewrites, in one transaction, every
+   place the old key named the node (pairings, mirror lines, accounts from other nodes, project
+   access, attestations). Old signatures keep their old key, recorded as a retired key of that
+   node. A node answers to both until every peer has moved. Rejected: keeping the Ed25519 key as
+   the name (ties the name to one algorithm forever); pairing everything again (people visiting
+   from other nodes lose their access).
+
+## Consequences
+
+- aws-lc-sys compiles C; Windows builds use its prebuilt NASM.
+- A peer that stays offline past the point Ed25519 can be forged must pair again with a code.
+- Passkeys stay classical until browsers and platforms offer ML-DSA in WebAuthn.
+- BLAKE3, Argon2id and ChaCha20-Poly1305 are unchanged.
+
+## Affected files
+
+- `Cargo.toml`: ureq without ring, rustls on aws-lc-rs
+- `src/net/http.rs`: `tls()`, used by every ureq agent (also `net/update.rs`,
+  `server/node_proxy.rs`, `tray/shell.rs`)
+- `tests/it/hygiene.rs`: crypto inventory and the every-agent check

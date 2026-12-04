@@ -155,6 +155,7 @@ struct Local {
 fn local_endpoint() -> Option<Local> {
     let (host, token) = model::parse_local_url(&client_mode_url()?)?;
     let agent = ureq::Agent::config_builder()
+        .tls_config(crate::net::http::tls())
         .timeout_global(Some(Duration::from_secs(5)))
         .build()
         .into();
@@ -181,6 +182,7 @@ impl Local {
     fn events(&self, wake: &std::sync::mpsc::Sender<Wake>, listening: &AtomicBool) -> bool {
         use std::io::BufRead;
         let agent: ureq::Agent = ureq::Agent::config_builder()
+            .tls_config(crate::net::http::tls())
             .timeout_connect(Some(Duration::from_secs(2)))
             .timeout_recv_response(Some(Duration::from_secs(5)))
             .timeout_per_read(Some(EVENTS_SILENCE))
@@ -239,6 +241,7 @@ fn answering(base: &str) -> bool {
         return false;
     }
     let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(crate::net::http::tls())
         .timeout_global(Some(Duration::from_secs(2)))
         .build()
         .into();

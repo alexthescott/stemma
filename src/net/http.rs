@@ -4,6 +4,17 @@ use crate::identity::{SignFor, SignedHeaders, HDR_BODY, HDR_NODE, HDR_NONCE, HDR
 use serde_json::Value;
 use std::time::Duration;
 
+/// Every agent's TLS settings: the aws-lc-rs provider, which puts post-quantum key exchange first.
+pub(crate) fn tls() -> ureq::tls::TlsConfig {
+    static PROVIDER: std::sync::OnceLock<std::sync::Arc<rustls::crypto::CryptoProvider>> =
+        std::sync::OnceLock::new();
+    let provider =
+        PROVIDER.get_or_init(|| std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
+    ureq::tls::TlsConfig::builder()
+        .unversioned_rustls_crypto_provider(provider.clone())
+        .build()
+}
+
 pub struct Http {
     agent: ureq::Agent,
     /// Downloads: a stalled read fails so the transfer retries. Apart from `agent`, because the
@@ -48,6 +59,7 @@ impl Reply {
 
 fn build_agent(per_read: Option<Duration>) -> ureq::Agent {
     ureq::Agent::config_builder()
+        .tls_config(tls())
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_recv_response(Some(Duration::from_secs(30 * 60)))
@@ -63,6 +75,7 @@ impl Http {
     /// For a request a person is watching: gives up after [`CHECK_TIMEOUT`] in all.
     pub fn quick(server: &ServerUrl, token: Option<String>) -> Self {
         let agent: ureq::Agent = ureq::Agent::config_builder()
+            .tls_config(tls())
             .http_status_as_error(false)
             .timeout_global(Some(CHECK_TIMEOUT))
             .user_agent(format!("stemma/{}", env!("CARGO_PKG_VERSION")))
@@ -288,6 +301,7 @@ pub fn probe_node(server: &ServerUrl) -> Option<Option<String>> {
     static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
     let agent = AGENT.get_or_init(|| {
         ureq::Agent::config_builder()
+            .tls_config(tls())
             .http_status_as_error(false)
             .timeout_global(Some(PROBE_TIMEOUT))
             .user_agent(format!("stemma/{}", env!("CARGO_PKG_VERSION")))
@@ -345,6 +359,17 @@ pub fn enc(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tls_offers_the_post_quantum_hybrid_key_exchange_first() {
+        let provider = super::tls();
+        let provider = provider
+            .unversioned_rustls_crypto_provider()
+            .as_ref()
+            .expect("tls() sets a provider");
+        let first = provider.kx_groups.first().map(|g| g.name());
+        assert_eq!(first, Some(rustls::NamedGroup::X25519MLKEM768));
+    }
+
     use super::{enc, ClientError, Reply};
     use serde_json::{json, Value};
 

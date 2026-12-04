@@ -24,6 +24,7 @@ means updating its pointers. When a rule changes, change the doc first; the comm
 | [sync-model.md](sync-model.md) | accounts across nodes, signing, files-only folder sync, the local web UI |
 | [people-and-nodes.md](people-and-nodes.md) | how people, nodes and accounts relate and move between each other |
 | [hosting.md](hosting.md) | the ways to run a node, reach, start at login, public addresses |
+| [crypto.md](crypto.md) | every cryptographic algorithm in use, and its post-quantum status |
 | [threat-model.md](threat-model.md) | who can reach what, and what Stemma does not protect |
 | [acceptance.md](acceptance.md) | the spec's acceptance tests and the tests that cover them |
 
@@ -39,6 +40,7 @@ lines (`/comment-audit` does this); name it `YYYY-MM-DD-<area>-<topic>.md`.
 | [cli-windows-running-binary](decisions/2026-11-30-cli-windows-running-binary.md) | replacing a running program on Windows |
 | [client-case-only-renames](decisions/2026-11-30-client-case-only-renames.md) | case-only renames on drives that ignore case |
 | [client-down-sync-safety](decisions/2026-11-30-client-down-sync-safety.md) | the rules for bringing a folder down |
+| [crypto-post-quantum](decisions/2026-12-04-crypto-post-quantum.md) | moving to lattice (post-quantum) cryptography: TLS, then hybrid ML-DSA signatures |
 | [ingest-snapshot-stat-cache](decisions/2026-12-01-ingest-snapshot-stat-cache.md) | `snapshot` skips files with unchanged size and modified time |
 | [peer-project-scoped-references](decisions/2026-11-30-peer-project-scoped-references.md) | a pull or push refers only to what the project holds |
 | [model-stored-manifest-decode](decisions/2026-12-01-model-stored-manifest-decode.md) | stored manifests skip the re-encode when their hash matches |

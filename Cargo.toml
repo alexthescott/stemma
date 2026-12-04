@@ -32,7 +32,10 @@ tokio-stream = { version = "0.1.19", features = ["sync"] }
 toml = "0.9"
 tower-http = { version = "0.7.1", features = ["compression-gzip", "compression-br"] }
 unicode-normalization = "0.1"
-ureq = { version = "3.5.1", default-features = false, features = ["rustls", "json"] }
+# TLS through rustls on aws-lc-rs, not ring: rustls' default `prefer-post-quantum` offers the
+# hybrid X25519MLKEM768 key exchange first. why: docs/decisions/2026-12-04-crypto-post-quantum.md
+ureq = { version = "3.5.1", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
+rustls = "0.23.46"
 # WebAuthn / passkeys. Hand-rolling the ceremony (CBOR/COSE parsing, attestation, multi-algorithm
 # signature verification) is a security footgun; this is the mature implementation. `conditional-ui`
 # exposes the discoverable (usernameless) authentication API. Ceremony state is held in memory as

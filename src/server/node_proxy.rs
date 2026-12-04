@@ -75,6 +75,7 @@ pub fn candidates(cfg: &Path) -> Vec<(String, Entry)> {
 
 fn agent(timeout: Option<Duration>) -> ureq::Agent {
     ureq::Agent::config_builder()
+        .tls_config(crate::net::http::tls())
         .http_status_as_error(false)
         .timeout_global(timeout)
         .timeout_connect(Some(Duration::from_secs(15)))

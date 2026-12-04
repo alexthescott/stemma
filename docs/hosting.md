@@ -413,6 +413,20 @@ their own that the owner reviews and merges.
 * Keep `--trust-proxy` off unless a proxy you control is the only way in. With a tunnel or proxy on
   the same machine, prefer `client_ip_header`, which is believed only from this computer.
 
+## Post-quantum HTTPS
+
+Stemma doesn't do TLS itself, so how well a visitor's connection resists "record now, decrypt
+later" depends on what sits in front of it (`crypto.md`, "Transport"):
+
+* **Cloudflare Tunnel**: Cloudflare's edge offers the hybrid X25519MLKEM768 key exchange to
+  browsers that support it.
+* **Caddy** 2.10 or later (built with Go 1.24 or later) offers X25519MLKEM768 by default.
+* **Tailscale**: WireGuard's handshake is classical (Curve25519). Check Tailscale's current
+  documentation before relying on a tailnet for post-quantum protection.
+
+Connections a node makes itself (pulls, pushes, sign-in on another node) offer X25519MLKEM768
+first, whichever way the other node is reached.
+
 ## Storage limit and the drive
 
 New stores start with a **500 GB** limit (see `config.toml`, `storage_limit_bytes`; an older store has none

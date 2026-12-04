@@ -85,6 +85,28 @@ const URLS: &[(&str, usize)] = &[
     ("tray/shell.rs", 3),
 ];
 
+/// Lines that use a cryptographic library: the inventory of docs/crypto.md, kept honest. A new
+/// signature, cipher, key derivation or TLS setting is a decision; see that doc for which
+/// algorithms are quantum-vulnerable. Hashing with blake3 is content addressing and not counted.
+const CRYPTO: &[(&str, usize)] = &[
+    ("identity/mod.rs", 1),
+    ("identity/userkey.rs", 4),
+    ("net/http.rs", 3),
+    ("server/auth.rs", 2),
+    ("server/state.rs", 5),
+    ("server/webauthn.rs", 1),
+];
+
+const CRYPTO_CRATES: &[&str] = &[
+    "ed25519_dalek",
+    "chacha20poly1305",
+    "argon2",
+    "rustls",
+    "aws_lc_rs",
+    "ml_dsa",
+    "webauthn_rs",
+];
+
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
@@ -192,6 +214,10 @@ fn url_in(line: &str) -> usize {
     line.matches("http://").count() + line.matches("https://").count()
 }
 
+fn crypto_in(line: &str) -> usize {
+    usize::from(CRYPTO_CRATES.iter().any(|c| line.contains(c)))
+}
+
 fn check(rule: &str, what: &str, expected: &[(&str, usize)], actual: &Counts) {
     let expected: Counts = expected
         .iter()
@@ -270,6 +296,31 @@ fn production_code_names_no_new_web_address() {
         "this app never calls home; a new address in production code needs a reason",
         URLS,
         &counts(&src(), &[], url_in),
+    );
+}
+
+#[test]
+fn cryptography_is_used_only_from_the_inventoried_places() {
+    check(
+        "crypto",
+        "a new use of a crypto library; add it to docs/crypto.md with its quantum status",
+        CRYPTO,
+        &counts(&src(), &[], crypto_in),
+    );
+}
+
+/// An agent built without `tls()` would use no provider (or ring's classical key exchange) and
+/// fail its first HTTPS connection. why: docs/crypto.md, "Transport"
+#[test]
+fn every_http_agent_uses_the_post_quantum_tls_provider() {
+    let built = counts(&src(), &[], |l| {
+        l.matches("ureq::Agent::config_builder()").count()
+    });
+    let with_tls = counts(&src(), &[], |l| l.matches(".tls_config(").count());
+    assert!(!built.is_empty(), "the counter found no agents at all");
+    assert_eq!(
+        built, with_tls,
+        "every ureq agent must call .tls_config(crate::net::http::tls())"
     );
 }
 
