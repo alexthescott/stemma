@@ -33,15 +33,11 @@ async fn note(app: &Router, who: &(String, String), text: &str) -> Reply {
 }
 
 async fn delete_note(app: &Router, who: &(String, String), id: &str) -> Reply {
-    send(
+    delete_as(
         app,
-        Method::DELETE,
         &format!("/api/projects/shared/filemeta/notes/{id}"),
-        Req {
-            cookie: Some(&who.0),
-            csrf: Some(&who.1),
-            ..Default::default()
-        },
+        &who.0,
+        &who.1,
     )
     .await
 }

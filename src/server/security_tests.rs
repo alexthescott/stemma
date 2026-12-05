@@ -188,14 +188,10 @@ async fn login_does_not_reveal_which_part_was_wrong() {
     let attempt = |name: &'static str, password: &'static str| {
         let app = e.app.clone();
         async move {
-            send(
+            post_anon(
                 &app,
-                Method::POST,
                 "/api/login",
-                Req {
-                    json: Some(json!({"name": name, "password": password})),
-                    ..Default::default()
-                },
+                json!({"name": name, "password": password}),
             )
             .await
         }
@@ -233,14 +229,10 @@ async fn login_rejects_foreign_origins_and_wrong_shapes() {
     .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     assert!(r.headers.get("set-cookie").is_none());
-    let r = send(
+    let r = post_anon(
         &e.app,
-        Method::POST,
         "/api/login",
-        Req {
-            json: Some(json!({"name": ["alex"], "password": {"$ne": ""}})),
-            ..Default::default()
-        },
+        json!({"name": ["alex"], "password": {"$ne": ""}}),
     )
     .await;
     assert!(r.status.is_client_error());

@@ -39,31 +39,25 @@ impl Ctx {
     }
 
     async fn put(&self, id: &str, path: &str, data: Vec<u8>) -> Reply {
-        send(
+        send_bytes(
             &self.e.app,
             Method::PUT,
             &format!("/api/uploads/{id}/file?path={}", enc(path)),
-            Req {
-                cookie: Some(&self.tok),
-                csrf: Some(&self.csrf),
-                raw: Some(data),
-                ..Default::default()
-            },
+            &self.tok,
+            &self.csrf,
+            data,
         )
         .await
     }
 
     async fn zip(&self, id: &str, data: Vec<u8>) -> Reply {
-        send(
+        send_bytes(
             &self.e.app,
             Method::POST,
             &format!("/api/uploads/{id}/zip"),
-            Req {
-                cookie: Some(&self.tok),
-                csrf: Some(&self.csrf),
-                raw: Some(data),
-                ..Default::default()
-            },
+            &self.tok,
+            &self.csrf,
+            data,
         )
         .await
     }
@@ -658,16 +652,7 @@ async fn upload_endpoints_are_protected() {
     )
     .await;
     assert_eq!(anon.status, StatusCode::UNAUTHORIZED);
-    let anon_create = send(
-        &c.e.app,
-        Method::POST,
-        "/api/projects/album/uploads",
-        Req {
-            json: Some(json!({})),
-            ..Default::default()
-        },
-    )
-    .await;
+    let anon_create = post_anon(&c.e.app, "/api/projects/album/uploads", json!({})).await;
     assert_eq!(anon_create.status, StatusCode::UNAUTHORIZED);
 
     assert_eq!(
@@ -703,17 +688,7 @@ async fn abort_discards_the_session_and_changes_nothing() {
     let c = ctx(album).await;
     let id = c.create("album").await;
     c.put(&id, "x.txt", b"x".to_vec()).await;
-    let r = send(
-        &c.e.app,
-        Method::DELETE,
-        &format!("/api/uploads/{id}"),
-        Req {
-            cookie: Some(&c.tok),
-            csrf: Some(&c.csrf),
-            ..Default::default()
-        },
-    )
-    .await;
+    let r = delete_as(&c.e.app, &format!("/api/uploads/{id}"), &c.tok, &c.csrf).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(
         get(&c.e.app, &format!("/api/uploads/{id}"), &c.tok)
@@ -786,16 +761,13 @@ impl Ctx {
     }
 
     async fn part_patch(&self, id: &str, part: &str, offset: u64, data: &[u8]) -> Reply {
-        send(
+        send_bytes(
             &self.e.app,
             Method::PATCH,
             &format!("/api/uploads/{id}/parts/{part}?offset={offset}"),
-            Req {
-                cookie: Some(&self.tok),
-                csrf: Some(&self.csrf),
-                raw: Some(data.to_vec()),
-                ..Default::default()
-            },
+            &self.tok,
+            &self.csrf,
+            data.to_vec(),
         )
         .await
     }
@@ -1003,15 +975,11 @@ async fn temp_files_do_not_outlive_the_upload() {
     let part = new_part(&c, &id, "a.bin", 50).await;
     c.part_patch(&id, &part, 0, &[1u8; 10]).await;
     assert_eq!(c.part_files(), 1);
-    let del = send(
+    let del = delete_as(
         &c.e.app,
-        Method::DELETE,
         &format!("/api/uploads/{id}/parts/{part}"),
-        Req {
-            cookie: Some(&c.tok),
-            csrf: Some(&c.csrf),
-            ..Default::default()
-        },
+        &c.tok,
+        &c.csrf,
     )
     .await;
     assert_eq!(del.status, StatusCode::OK);
@@ -1021,17 +989,7 @@ async fn temp_files_do_not_outlive_the_upload() {
     let _p2 = new_part(&c, &id, "c.bin", 50).await;
     c.part_patch(&id, &p1, 0, &[1u8; 10]).await;
     assert_eq!(c.part_files(), 2);
-    let abort = send(
-        &c.e.app,
-        Method::DELETE,
-        &format!("/api/uploads/{id}"),
-        Req {
-            cookie: Some(&c.tok),
-            csrf: Some(&c.csrf),
-            ..Default::default()
-        },
-    )
-    .await;
+    let abort = delete_as(&c.e.app, &format!("/api/uploads/{id}"), &c.tok, &c.csrf).await;
     assert_eq!(abort.status, StatusCode::OK);
     assert_eq!(c.part_files(), 0);
 
@@ -1360,17 +1318,7 @@ async fn a_part_whose_bytes_are_not_the_declared_file_is_refused_and_dropped() {
 
 impl Ctx {
     async fn delete(&self, uri: &str) -> Reply {
-        send(
-            &self.e.app,
-            Method::DELETE,
-            uri,
-            Req {
-                cookie: Some(&self.tok),
-                csrf: Some(&self.csrf),
-                ..Default::default()
-            },
-        )
-        .await
+        delete_as(&self.e.app, uri, &self.tok, &self.csrf).await
     }
 }
 

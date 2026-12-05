@@ -2,7 +2,7 @@
 //! resolution is covered by the repo tests; these check the login endpoints' framing (challenge,
 //! rate limit, cross-site refusal, unknown challenge).
 
-use super::tests::{env, get, login, post, send, Reply, Req, PASSWORD};
+use super::tests::{delete_as, env, get, login, post, post_anon, send, Reply, Req, PASSWORD};
 use axum::http::Method;
 use axum::http::StatusCode;
 use axum::Router;
@@ -93,15 +93,11 @@ async fn register_list_and_delete_a_passkey() {
         .json();
     assert_eq!(after["passkeys"].as_array().unwrap().len(), 2);
 
-    let del = send(
+    let del = delete_as(
         &e.app,
-        Method::DELETE,
         &format!("/api/webauthn/credentials/{id}"),
-        Req {
-            cookie: Some(&cookie),
-            csrf: Some(&csrf),
-            ..Default::default()
-        },
+        &cookie,
+        &csrf,
     )
     .await;
     assert_eq!(del.status, StatusCode::OK);
@@ -175,14 +171,10 @@ async fn login_finish_with_unknown_challenge_is_rejected() {
             "signature": "AA", "userHandle": null
         }
     });
-    let r = send(
+    let r = post_anon(
         &e.app,
-        Method::POST,
         "/api/webauthn/login/finish",
-        Req {
-            json: Some(json!({ "state_id": "nope", "credential": credential })),
-            ..Default::default()
-        },
+        json!({ "state_id": "nope", "credential": credential }),
     )
     .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
@@ -209,14 +201,10 @@ async fn an_admin_with_a_passkey_can_no_longer_sign_in_with_a_password() {
     let e = env();
     let (cookie, csrf) = login(&e.app).await;
     let try_password = || async {
-        send(
+        post_anon(
             &e.app,
-            Method::POST,
             "/api/login",
-            Req {
-                json: Some(json!({"name": USER, "password": PASSWORD})),
-                ..Default::default()
-            },
+            json!({"name": USER, "password": PASSWORD}),
         )
         .await
     };
@@ -241,14 +229,10 @@ async fn an_admin_with_a_passkey_can_no_longer_sign_in_with_a_password() {
         "a refused sign-in leaves no session behind"
     );
     // A wrong password still answers like any wrong password: the passkey is not announced.
-    let wrong = send(
+    let wrong = post_anon(
         &e.app,
-        Method::POST,
         "/api/login",
-        Req {
-            json: Some(json!({"name": USER, "password": "not the password"})),
-            ..Default::default()
-        },
+        json!({"name": USER, "password": "not the password"}),
     )
     .await;
     assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);

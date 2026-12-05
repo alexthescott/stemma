@@ -14,27 +14,6 @@ fn two_users() -> Env {
     })
 }
 
-async fn login_other(app: &Router) -> (String, String) {
-    let r = send(
-        app,
-        Method::POST,
-        "/api/login",
-        Req {
-            json: Some(json!({"name": OTHER, "password": OTHER_PASSWORD})),
-            ..Default::default()
-        },
-    )
-    .await;
-    assert_eq!(r.status, StatusCode::OK);
-    let cookie = r
-        .header("set-cookie")
-        .strip_prefix("stemma_session=")
-        .and_then(|s| s.split(';').next())
-        .unwrap()
-        .to_owned();
-    (cookie, r.json()["csrf"].as_str().unwrap().to_owned())
-}
-
 async fn theme_js(app: &Router, cookie: Option<&str>) -> Reply {
     send(
         app,
@@ -153,7 +132,7 @@ async fn bad_values_are_refused_and_nothing_changes() {
 async fn prefs_are_per_user() {
     let e = two_users();
     let (a, a_csrf) = login(&e.app).await;
-    let (b, _) = login_other(&e.app).await;
+    let (b, _) = login_as(&e.app, OTHER, OTHER_PASSWORD).await;
     post(
         &e.app,
         "/api/me/prefs",
@@ -204,7 +183,7 @@ async fn theme_js_applies_the_callers_prefs_or_the_defaults() {
 async fn ui_settings_follow_the_account_and_are_validated() {
     let e = two_users();
     let (cookie, csrf) = login(&e.app).await;
-    let (other, other_csrf) = login_other(&e.app).await;
+    let (other, other_csrf) = login_as(&e.app, OTHER, OTHER_PASSWORD).await;
 
     let v = get(&e.app, "/api/me/prefs", &cookie).await.json();
     assert_eq!(v["ui"], json!({}), "nothing chosen yet");

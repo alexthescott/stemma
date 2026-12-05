@@ -9,14 +9,10 @@ use serde_json::{json, Value};
 const PW: &str = "token-test-password";
 
 async fn mint(app: &Router, name: &str, password: &str, device: &str) -> Reply {
-    send(
+    post_anon(
         app,
-        Method::POST,
         "/api/token-login",
-        Req {
-            json: Some(json!({"name": name, "password": password, "device": device})),
-            ..Default::default()
-        },
+        json!({"name": name, "password": password, "device": device}),
     )
     .await
 }
@@ -127,16 +123,7 @@ async fn token_login_is_as_strict_as_the_browser_login() {
         json!({"name": USER, "password": PASSWORD, "device": "a\nb"}),
         json!({"name": USER, "password": PASSWORD, "device": "x".repeat(81)}),
     ] {
-        let r = send(
-            &e.app,
-            Method::POST,
-            "/api/token-login",
-            Req {
-                json: Some(body.clone()),
-                ..Default::default()
-            },
-        )
-        .await;
+        let r = post_anon(&e.app, "/api/token-login", body.clone()).await;
         assert_eq!(r.status, StatusCode::BAD_REQUEST, "{body}");
     }
 
@@ -172,14 +159,10 @@ async fn token_login_shares_the_login_rate_limit() {
     assert!(r.header("retry-after").parse::<u64>().unwrap() > 0);
     let e = env();
     for _ in 0..5 {
-        let r = send(
+        let r = post_anon(
             &e.app,
-            Method::POST,
             "/api/login",
-            Req {
-                json: Some(json!({"name": USER, "password": "wrong password"})),
-                ..Default::default()
-            },
+            json!({"name": USER, "password": "wrong password"}),
         )
         .await;
         assert_eq!(r.status, StatusCode::UNAUTHORIZED);
@@ -398,17 +381,7 @@ async fn expired_and_revoked_tokens_stop_working() {
         )
         .unwrap();
     assert_eq!(list["tokens"].as_array().unwrap().len(), 2);
-    let del = send(
-        &e.app,
-        Method::DELETE,
-        &format!("/api/tokens/{id_of_a}"),
-        Req {
-            cookie: Some(&cookie),
-            csrf: Some(&csrf),
-            ..Default::default()
-        },
-    )
-    .await;
+    let del = delete_as(&e.app, &format!("/api/tokens/{id_of_a}"), &cookie, &csrf).await;
     assert_eq!(del.status, StatusCode::OK);
     assert_eq!(
         with_token(&e.app, Method::GET, "/api/me", &a, None)
@@ -422,17 +395,7 @@ async fn expired_and_revoked_tokens_stop_working() {
             .status,
         StatusCode::OK
     );
-    let del = send(
-        &e.app,
-        Method::DELETE,
-        &format!("/api/tokens/{id_of_a}"),
-        Req {
-            cookie: Some(&cookie),
-            csrf: Some(&csrf),
-            ..Default::default()
-        },
-    )
-    .await;
+    let del = delete_as(&e.app, &format!("/api/tokens/{id_of_a}"), &cookie, &csrf).await;
     assert_eq!(del.status, StatusCode::NOT_FOUND);
 
     db(&e)
@@ -482,17 +445,7 @@ async fn a_token_can_sign_itself_out_but_a_cookie_cannot_use_current() {
     let token = token_for(&e.app, USER, PASSWORD).await;
     let other = token_for(&e.app, USER, PASSWORD).await;
     let (cookie, csrf) = e.admin().await;
-    let r = send(
-        &e.app,
-        Method::DELETE,
-        "/api/tokens/current",
-        Req {
-            cookie: Some(&cookie),
-            csrf: Some(&csrf),
-            ..Default::default()
-        },
-    )
-    .await;
+    let r = delete_as(&e.app, "/api/tokens/current", &cookie, &csrf).await;
     assert_eq!(
         r.status,
         StatusCode::BAD_REQUEST,
@@ -601,37 +554,9 @@ async fn a_new_password_or_removing_the_user_ends_every_token() {
         StatusCode::OK
     );
 
-    let (cookie, csrf) = {
-        let r = send(
-            &e.app,
-            Method::POST,
-            "/api/login",
-            Req {
-                json: Some(json!({"name": USER, "password": "a brand new passphrase"})),
-                ..Default::default()
-            },
-        )
-        .await;
-        let tok = r
-            .header("set-cookie")
-            .strip_prefix("stemma_session=")
-            .and_then(|s| s.split(';').next())
-            .unwrap()
-            .to_owned();
-        (tok, r.json()["csrf"].as_str().unwrap().to_owned())
-    };
+    let (cookie, csrf) = login_as(&e.app, USER, "a brand new passphrase").await;
     e.state.mark_confirmed(&csrf);
-    let r = send(
-        &e.app,
-        Method::DELETE,
-        "/api/users/buddy",
-        Req {
-            cookie: Some(&cookie),
-            csrf: Some(&csrf),
-            ..Default::default()
-        },
-    )
-    .await;
+    let r = delete_as(&e.app, "/api/users/buddy", &cookie, &csrf).await;
     assert_eq!(
         r.status,
         StatusCode::OK,

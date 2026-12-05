@@ -60,16 +60,13 @@ impl As {
             .await
     }
     async fn put(&self, app: &Router, id: &str, path: &str, data: &[u8]) -> Reply {
-        send(
+        send_bytes(
             app,
             Method::PUT,
             &format!("/api/uploads/{id}/file?path={}", enc(path)),
-            Req {
-                cookie: Some(&self.tok),
-                csrf: Some(&self.csrf),
-                raw: Some(data.to_vec()),
-                ..Default::default()
-            },
+            &self.tok,
+            &self.csrf,
+            data.to_vec(),
         )
         .await
     }
@@ -529,14 +526,10 @@ async fn only_editors_with_their_own_live_session_can_declare() {
             StatusCode::NOT_FOUND
         );
     }
-    let r = send(
+    let r = post_anon(
         &w.e.app,
-        Method::POST,
         &format!("/api/uploads/{id}/declare"),
-        Req {
-            json: Some(body.clone()),
-            ..Default::default()
-        },
+        body.clone(),
     )
     .await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED);
@@ -557,15 +550,11 @@ async fn only_editors_with_their_own_live_session_can_declare() {
         eddie.declare(&w.e.app, &id, body.clone()).await.status,
         StatusCode::OK
     );
-    let r = send(
+    let r = delete_as(
         &w.e.app,
-        Method::DELETE,
         "/api/projects/shared/members/eddie",
-        Req {
-            cookie: Some(&olga.tok),
-            csrf: Some(&olga.csrf),
-            ..Default::default()
-        },
+        &olga.tok,
+        &olga.csrf,
     )
     .await;
     assert_eq!(r.status, StatusCode::OK);
@@ -775,16 +764,13 @@ async fn uploads_report_the_hash_the_server_computed() {
         )
         .await;
     let part = r.json()["part"].as_str().unwrap().to_owned();
-    let r = send(
+    let r = send_bytes(
         &e.app,
         Method::PATCH,
         &format!("/api/uploads/{id}/parts/{part}?offset=0"),
-        Req {
-            cookie: Some(&a.tok),
-            csrf: Some(&a.csrf),
-            raw: Some(data.clone()),
-            ..Default::default()
-        },
+        &a.tok,
+        &a.csrf,
+        data.clone(),
     )
     .await;
     assert_eq!(

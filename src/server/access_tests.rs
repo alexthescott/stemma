@@ -17,27 +17,6 @@ pub(super) struct World {
     pub(super) secret_snapshot: String,
 }
 
-async fn login_as(app: &Router, name: &str) -> (String, String) {
-    let r = send(
-        app,
-        Method::POST,
-        "/api/login",
-        Req {
-            json: Some(json!({"name": name, "password": PW})),
-            ..Default::default()
-        },
-    )
-    .await;
-    assert_eq!(r.status, StatusCode::OK, "login {name}");
-    let tok = r
-        .header("set-cookie")
-        .strip_prefix("stemma_session=")
-        .and_then(|s| s.split(';').next())
-        .unwrap()
-        .to_owned();
-    (tok, r.json()["csrf"].as_str().unwrap().to_owned())
-}
-
 pub(super) async fn world() -> World {
     let hash = auth::hash_password(PW).unwrap();
     let e = env_with(|r| {
@@ -64,10 +43,10 @@ pub(super) async fn world() -> World {
         .unwrap()
         .to_owned();
     let (olga, eddie, vera, sam) = (
-        login_as(&e.app, "olga").await,
-        login_as(&e.app, "eddie").await,
-        login_as(&e.app, "vera").await,
-        login_as(&e.app, "sam").await,
+        login_as(&e.app, "olga", PW).await,
+        login_as(&e.app, "eddie", PW).await,
+        login_as(&e.app, "vera", PW).await,
+        login_as(&e.app, "sam", PW).await,
     );
     World {
         e,
@@ -116,17 +95,7 @@ pub(super) async fn status(
 
 async fn status_json(w: &World, name: &str, uri: &str) -> Value {
     let (tok, _) = who(w, name);
-    send(
-        &w.e.app,
-        Method::GET,
-        uri,
-        Req {
-            cookie: Some(tok),
-            ..Default::default()
-        },
-    )
-    .await
-    .json()
+    get(&w.e.app, uri, tok).await.json()
 }
 
 const OK: StatusCode = StatusCode::OK;
@@ -620,15 +589,11 @@ async fn a_project_keeps_at_least_one_owner() {
     )
     .await;
     assert_eq!(demote.status, StatusCode::BAD_REQUEST);
-    let remove = send(
+    let remove = delete_as(
         &w.e.app,
-        Method::DELETE,
         &format!("/api/projects/secret/members/{USER}"),
-        Req {
-            cookie: Some(tok),
-            csrf: Some(csrf),
-            ..Default::default()
-        },
+        tok,
+        csrf,
     )
     .await;
     assert_eq!(remove.status, StatusCode::BAD_REQUEST);
@@ -675,17 +640,7 @@ async fn only_the_admin_at_a_browser_can_reach_the_hosts_own_folders() {
     let cfg = tempfile::tempdir().unwrap();
     let app = with_local_routes(&w, cfg.path());
     for (who, session) in [("owner", &w.olga), ("editor", &w.eddie), ("member", &w.sam)] {
-        let read = |uri| {
-            send(
-                &app,
-                Method::GET,
-                uri,
-                Req {
-                    cookie: Some(&session.0),
-                    ..Default::default()
-                },
-            )
-        };
+        let read = |uri| get(&app, uri, &session.0);
         assert_eq!(
             read("/api/local/browse").await.status,
             StatusCode::FORBIDDEN,
@@ -696,30 +651,17 @@ async fn only_the_admin_at_a_browser_can_reach_the_hosts_own_folders() {
             StatusCode::FORBIDDEN,
             "{who}"
         );
-        let change = send(
+        let change = post(
             &app,
-            Method::POST,
             "/api/local/follow",
-            Req {
-                cookie: Some(&session.0),
-                csrf: Some(&session.1),
-                json: Some(json!({"server": "http://x", "project": "shared", "dir": "/tmp/any"})),
-                ..Default::default()
-            },
+            &session.0,
+            &session.1,
+            json!({"server": "http://x", "project": "shared", "dir": "/tmp/any"}),
         )
         .await;
         assert_eq!(change.status, StatusCode::FORBIDDEN, "{who}");
     }
-    let admin = send(
-        &app,
-        Method::GET,
-        "/api/local/overview?peek=1",
-        Req {
-            cookie: Some(&w.admin.0),
-            ..Default::default()
-        },
-    )
-    .await;
+    let admin = get(&app, "/api/local/overview?peek=1", &w.admin.0).await;
     assert_eq!(admin.status, OK);
 }
 
@@ -825,18 +767,7 @@ async fn the_set_up_screens_node_list_exists_on_a_node_host_for_its_admin_only()
     let app = with_local_routes(&w, cfg.path());
     let get_nodes = |cookie: String| {
         let app = app.clone();
-        async move {
-            send(
-                &app,
-                Method::GET,
-                "/api/local/nodes",
-                Req {
-                    cookie: Some(&cookie),
-                    ..Default::default()
-                },
-            )
-            .await
-        }
+        async move { get(&app, "/api/local/nodes", &cookie).await }
     };
     let admin = get_nodes(w.admin.0.clone()).await;
     assert_eq!(admin.status, OK);
@@ -854,14 +785,10 @@ async fn an_admins_device_token_cannot_reach_the_hosts_own_folders() {
     let w = world().await;
     let cfg = tempfile::tempdir().unwrap();
     let app = with_local_routes(&w, cfg.path());
-    let issued = send(
+    let issued = post_anon(
         &app,
-        Method::POST,
         "/api/token-login",
-        Req {
-            json: Some(json!({"name": USER, "password": PASSWORD})),
-            ..Default::default()
-        },
+        json!({"name": USER, "password": PASSWORD}),
     )
     .await;
     assert_eq!(issued.status, OK);
@@ -991,16 +918,13 @@ async fn losing_access_mid_upload_blocks_the_commit() {
     )
     .await;
     let id = created.json()["id"].as_str().unwrap().to_owned();
-    let put = send(
+    let put = send_bytes(
         &w.e.app,
         Method::PUT,
         &format!("/api/uploads/{id}/file?path=idea.txt"),
-        Req {
-            cookie: Some(&w.eddie.0),
-            csrf: Some(&w.eddie.1),
-            raw: Some(b"hello".to_vec()),
-            ..Default::default()
-        },
+        &w.eddie.0,
+        &w.eddie.1,
+        b"hello".to_vec(),
     )
     .await;
     assert_eq!(put.status, OK);
@@ -1052,16 +976,13 @@ async fn editors_upload_and_the_author_is_recorded() {
     )
     .await;
     let id = created.json()["id"].as_str().unwrap().to_owned();
-    send(
+    send_bytes(
         &w.e.app,
         Method::PUT,
         &format!("/api/uploads/{id}/file?path=idea.txt"),
-        Req {
-            cookie: Some(&w.eddie.0),
-            csrf: Some(&w.eddie.1),
-            raw: Some(b"hello".to_vec()),
-            ..Default::default()
-        },
+        &w.eddie.0,
+        &w.eddie.1,
+        b"hello".to_vec(),
     )
     .await;
     let commit = post(
@@ -1084,17 +1005,7 @@ async fn editors_upload_and_the_author_is_recorded() {
 #[tokio::test]
 async fn removing_a_user_removes_their_access() {
     let w = world().await;
-    let del = send(
-        &w.e.app,
-        Method::DELETE,
-        "/api/users/vera",
-        Req {
-            cookie: Some(&w.admin.0),
-            csrf: Some(&w.admin.1),
-            ..Default::default()
-        },
-    )
-    .await;
+    let del = delete_as(&w.e.app, "/api/users/vera", &w.admin.0, &w.admin.1).await;
     assert_eq!(del.status, OK);
     let members = get(&w.e.app, "/api/projects/shared/members", &w.olga.0)
         .await
@@ -1136,14 +1047,10 @@ async fn invited_people_can_be_given_access_before_they_join() {
         .unwrap();
     assert_eq!(newbie["pending"], true);
 
-    let accepted = send(
+    let accepted = post_anon(
         &w.e.app,
-        Method::POST,
         &format!("/api/invites/{token}"),
-        Req {
-            json: Some(json!({"password": "newbie-password"})),
-            ..Default::default()
-        },
+        json!({"password": "newbie-password"}),
     )
     .await;
     assert_eq!(accepted.status, OK);
@@ -1182,17 +1089,7 @@ async fn deleting_a_project_is_owner_only_and_must_be_confirmed() {
     for bad in ["", "wrong", "Shared", "shared%20", "secret"] {
         assert_eq!(del("olga", bad).await, StatusCode::BAD_REQUEST, "{bad:?}");
     }
-    let r = send(
-        &w.e.app,
-        Method::DELETE,
-        "/api/projects/shared",
-        Req {
-            cookie: Some(&w.olga.0),
-            csrf: Some(&w.olga.1),
-            ..Default::default()
-        },
-    )
-    .await;
+    let r = delete_as(&w.e.app, "/api/projects/shared", &w.olga.0, &w.olga.1).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST, "no confirm at all");
     assert_eq!(
         status(&w, "vera", Method::GET, "/api/projects/shared", None).await,
@@ -1212,15 +1109,11 @@ async fn deleting_a_project_is_owner_only_and_must_be_confirmed() {
     .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
 
-    let r = send(
+    let r = delete_as(
         &w.e.app,
-        Method::DELETE,
         "/api/projects/shared?confirm=shared",
-        Req {
-            cookie: Some(&w.olga.0),
-            csrf: Some(&w.olga.1),
-            ..Default::default()
-        },
+        &w.olga.0,
+        &w.olga.1,
     )
     .await;
     assert_eq!(r.status, OK, "{}", String::from_utf8_lossy(&r.body));
@@ -1371,18 +1264,7 @@ async fn purging_history_is_owner_only_confirmed_and_previewable() {
         let w = &w;
         async move {
             let (tok, csrf) = who(w, name);
-            send(
-                &w.e.app,
-                Method::POST,
-                uri,
-                Req {
-                    cookie: Some(tok),
-                    csrf: Some(csrf),
-                    json: Some(body),
-                    ..Default::default()
-                },
-            )
-            .await
+            post(&w.e.app, uri, tok, csrf, body).await
         }
     };
     let latest = |who: &'static str| {
@@ -1466,18 +1348,7 @@ async fn removing_a_path_needs_editor_access_and_keeps_old_versions() {
         let w = &w;
         async move {
             let (tok, csrf) = who(w, name);
-            send(
-                &w.e.app,
-                Method::POST,
-                "/api/projects/shared/remove",
-                Req {
-                    cookie: Some(tok),
-                    csrf: Some(csrf),
-                    json: Some(body),
-                    ..Default::default()
-                },
-            )
-            .await
+            post(&w.e.app, "/api/projects/shared/remove", tok, csrf, body).await
         }
     };
     let body = json!({"line": "main", "paths": ["dir"]});

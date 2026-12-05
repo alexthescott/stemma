@@ -182,31 +182,94 @@ pub async fn post(app: &Router, uri: &str, cookie: &str, csrf: &str, json: Value
     .await
 }
 
-/// Logs in and returns `(session cookie value, csrf token)`.
-pub async fn login(app: &Router) -> (String, String) {
-    let r = send(
+/// A JSON POST with no session: logins, setup, sign-in ceremonies.
+pub async fn post_anon(app: &Router, uri: &str, json: Value) -> Reply {
+    send(
         app,
         Method::POST,
-        "/api/login",
+        uri,
         Req {
-            json: Some(json!({"name": USER, "password": PASSWORD})),
+            json: Some(json),
             ..Default::default()
         },
     )
-    .await;
+    .await
+}
+
+pub async fn delete_as(app: &Router, uri: &str, cookie: &str, csrf: &str) -> Reply {
+    send(
+        app,
+        Method::DELETE,
+        uri,
+        Req {
+            cookie: Some(cookie),
+            csrf: Some(csrf),
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+/// A raw body (an upload) sent in a session.
+pub async fn send_bytes(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    cookie: &str,
+    csrf: &str,
+    data: Vec<u8>,
+) -> Reply {
+    send(
+        app,
+        method,
+        uri,
+        Req {
+            cookie: Some(cookie),
+            csrf: Some(csrf),
+            raw: Some(data),
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+/// The session cookie a reply set.
+pub fn cookie_of(r: &Reply) -> String {
+    r.headers
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find_map(|c| c.strip_prefix("stemma_session="))
+        .and_then(|s| s.split(';').next())
+        .unwrap()
+        .to_owned()
+}
+
+/// The reply to a login attempt, whatever it is.
+pub async fn try_login(app: &Router, name: &str, password: &str) -> Reply {
+    post_anon(
+        app,
+        "/api/login",
+        json!({"name": name, "password": password}),
+    )
+    .await
+}
+
+/// Logs in and returns `(session cookie value, csrf token)`.
+pub async fn login_as(app: &Router, name: &str, password: &str) -> (String, String) {
+    let r = try_login(app, name, password).await;
     assert_eq!(
         r.status,
         StatusCode::OK,
-        "{:?}",
+        "login {name}: {:?}",
         String::from_utf8_lossy(&r.body)
     );
-    let set = r.header("set-cookie").to_owned();
-    let token = set
-        .strip_prefix("stemma_session=")
-        .and_then(|s| s.split(';').next())
-        .unwrap()
-        .to_owned();
-    (token, r.json()["csrf"].as_str().unwrap().to_owned())
+    (cookie_of(&r), r.json()["csrf"].as_str().unwrap().to_owned())
+}
+
+/// Logs in as the admin and returns `(session cookie value, csrf token)`.
+pub async fn login(app: &Router) -> (String, String) {
+    login_as(app, USER, PASSWORD).await
 }
 
 #[tokio::test]
@@ -241,16 +304,7 @@ async fn static_page_served_with_security_headers() {
 async fn malformed_api_bodies_get_a_generic_error_not_serde_text() {
     let e = env();
     for body in [json!({"name": USER}), json!({"name": 5, "password": []})] {
-        let r = send(
-            &e.app,
-            Method::POST,
-            "/api/login",
-            Req {
-                json: Some(body),
-                ..Default::default()
-            },
-        )
-        .await;
+        let r = post_anon(&e.app, "/api/login", body).await;
         assert!(r.status.is_client_error(), "{}", r.status);
         assert_eq!(r.json()["error"], "invalid request body");
         let text = String::from_utf8_lossy(&r.body).to_lowercase();
@@ -271,14 +325,10 @@ async fn pages_carry_a_permissions_policy() {
 #[tokio::test]
 async fn login_session_and_logout_flow() {
     let e = env();
-    let r = send(
+    let r = post_anon(
         &e.app,
-        Method::POST,
         "/api/login",
-        Req {
-            json: Some(json!({"name": USER, "password": PASSWORD})),
-            ..Default::default()
-        },
+        json!({"name": USER, "password": PASSWORD}),
     )
     .await;
     assert_eq!(r.status, StatusCode::OK);
@@ -347,16 +397,7 @@ async fn login_session_and_logout_flow() {
 async fn bad_credentials_rejected_identically() {
     let e = env();
     for (name, pw) in [(USER, "wrong password"), ("nobody", PASSWORD)] {
-        let r = send(
-            &e.app,
-            Method::POST,
-            "/api/login",
-            Req {
-                json: Some(json!({"name": name, "password": pw})),
-                ..Default::default()
-            },
-        )
-        .await;
+        let r = post_anon(&e.app, "/api/login", json!({"name": name, "password": pw})).await;
         assert_eq!(r.status, StatusCode::UNAUTHORIZED);
         assert_eq!(r.json()["error"], "invalid name or password");
         assert!(r.headers.get("set-cookie").is_none());
@@ -384,26 +425,18 @@ async fn cross_site_login_refused() {
 async fn login_is_rate_limited() {
     let e = env();
     for _ in 0..5 {
-        let r = send(
+        let r = post_anon(
             &e.app,
-            Method::POST,
             "/api/login",
-            Req {
-                json: Some(json!({"name": USER, "password": "nope"})),
-                ..Default::default()
-            },
+            json!({"name": USER, "password": "nope"}),
         )
         .await;
         assert_eq!(r.status, StatusCode::UNAUTHORIZED);
     }
-    let r = send(
+    let r = post_anon(
         &e.app,
-        Method::POST,
         "/api/login",
-        Req {
-            json: Some(json!({"name": USER, "password": PASSWORD})),
-            ..Default::default()
-        },
+        json!({"name": USER, "password": PASSWORD}),
     )
     .await;
     assert_eq!(r.status, StatusCode::TOO_MANY_REQUESTS);
@@ -1371,14 +1404,10 @@ async fn the_log_names_refusals_by_route_and_never_holds_secrets() {
     let zip = "/api/projects/album/zip?ref=main&path=nope&t=query-secret-77e1";
     assert_eq!(get(&e.app, zip, &tok).await.status, StatusCode::NOT_FOUND);
     for _ in 0..7 {
-        send(
+        post_anon(
             &e.app,
-            Method::POST,
             "/api/login",
-            Req {
-                json: Some(json!({"name": USER, "password": "wrong-pw-secret-31b"})),
-                ..Default::default()
-            },
+            json!({"name": USER, "password": "wrong-pw-secret-31b"}),
         )
         .await;
     }

@@ -383,17 +383,7 @@ async fn invites_unpairing_and_job_argument_checks() {
         get(&e.app, "/api/nodes/jobs/nope", &tok).await.status,
         StatusCode::NOT_FOUND
     );
-    let r = send(
-        &e.app,
-        Method::DELETE,
-        "/api/nodes/bob",
-        Req {
-            cookie: Some(&tok),
-            csrf: Some(&csrf),
-            ..Default::default()
-        },
-    )
-    .await;
+    let r = delete_as(&e.app, "/api/nodes/bob", &tok, &csrf).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(
         get(&e.app, "/api/nodes", &tok).await.json()["peers"],
@@ -532,16 +522,13 @@ async fn a_zip_that_expands_past_the_limit_is_refused_before_anything_is_stored(
     let zip = |data: Vec<u8>| {
         let (app, tok, csrf, id) = (e.app.clone(), tok.clone(), csrf.clone(), id.clone());
         async move {
-            send(
+            send_bytes(
                 &app,
                 Method::POST,
                 &format!("/api/uploads/{id}/zip"),
-                Req {
-                    cookie: Some(&tok),
-                    csrf: Some(&csrf),
-                    raw: Some(data),
-                    ..Default::default()
-                },
+                &tok,
+                &csrf,
+                data,
             )
             .await
         }

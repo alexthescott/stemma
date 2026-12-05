@@ -95,23 +95,7 @@ async fn only_an_admin_sees_or_clears_the_cache() {
         .unwrap();
     });
     let thumb = put(&e.dd.previews_dir(), 2, "thumb256", 100);
-    let r = send(
-        &e.app,
-        axum::http::Method::POST,
-        "/api/login",
-        Req {
-            json: Some(json!({"name": "bo", "password": "another long password"})),
-            ..Default::default()
-        },
-    )
-    .await;
-    let cookie = r
-        .header("set-cookie")
-        .strip_prefix("stemma_session=")
-        .and_then(|s| s.split(';').next())
-        .unwrap()
-        .to_owned();
-    let csrf = r.json()["csrf"].as_str().unwrap().to_owned();
+    let (cookie, csrf) = login_as(&e.app, "bo", "another long password").await;
     assert_eq!(
         get(&e.app, "/api/storage/previews", &cookie).await.status,
         StatusCode::FORBIDDEN

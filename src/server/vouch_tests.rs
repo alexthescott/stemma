@@ -84,17 +84,6 @@ async fn finish(b: &Env, assertion: &str, state: Option<&str>) -> Reply {
     .await
 }
 
-fn session_of(r: &Reply) -> String {
-    r.headers
-        .get_all("set-cookie")
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-        .find_map(|c| c.strip_prefix("stemma_session="))
-        .and_then(|s| s.split(';').next())
-        .unwrap()
-        .to_owned()
-}
-
 #[tokio::test]
 async fn a_person_signs_in_at_b_through_a_and_gets_their_own_account() {
     let (a, b) = pair(true).await;
@@ -139,7 +128,7 @@ async fn a_person_signs_in_at_b_through_a_and_gets_their_own_account() {
     // B has its own alex, who is someone else: A's alex gets a name of their own.
     assert_eq!(done.json()["user"], "alex@mac");
     assert_eq!(done.json()["role"], "member");
-    let me = get(&b.app, "/api/me", &session_of(&done)).await;
+    let me = get(&b.app, "/api/me", &cookie_of(&done)).await;
     assert_eq!(me.json()["user"], "alex@mac");
     let left: i64 = rusqlite::Connection::open(b.dd.root().join("meta.db"))
         .unwrap()
@@ -158,21 +147,17 @@ async fn a_person_signs_in_at_b_through_a_and_gets_their_own_account() {
         finish(&b, &assertion, Some(&cookie)).await.status,
         StatusCode::FORBIDDEN
     );
-    let pw = send(
+    let pw = post_anon(
         &b.app,
-        Method::POST,
         "/api/login",
-        Req {
-            json: Some(json!({ "name": "alex@mac", "password": PASSWORD })),
-            ..Default::default()
-        },
+        json!({ "name": "alex@mac", "password": PASSWORD }),
     )
     .await;
     assert_eq!(pw.status, StatusCode::UNAUTHORIZED);
 
     b.state.with_repo(|r| r.remove_peer("mac")).await.unwrap();
     assert_eq!(
-        get(&b.app, "/api/me", &session_of(&done)).await.status,
+        get(&b.app, "/api/me", &cookie_of(&done)).await.status,
         StatusCode::UNAUTHORIZED
     );
 }
@@ -295,7 +280,7 @@ async fn a_new_password_at_home_signs_the_person_out_here_too() {
         .unwrap()
         .to_owned();
     let done = finish(&b, after(&back, "/#/signin-from/"), Some(&cookie)).await;
-    let session = session_of(&done);
+    let session = cookie_of(&done);
     assert_eq!(
         get(&b.app, "/api/me", &session).await.status,
         StatusCode::OK
@@ -524,23 +509,14 @@ async fn only_a_node_admin_can_agree_that_a_node_is_their_own() {
         })
         .await
         .unwrap();
-    let login = send(
+    let login = post_anon(
         &a.app,
-        Method::POST,
         "/api/login",
-        Req {
-            json: Some(json!({"name": "sam", "password": PASSWORD})),
-            ..Default::default()
-        },
+        json!({"name": "sam", "password": PASSWORD}),
     )
     .await;
     assert_eq!(login.status, StatusCode::OK);
-    let cookie = login
-        .header("set-cookie")
-        .strip_prefix("stemma_session=")
-        .and_then(|s| s.split(';').next())
-        .unwrap()
-        .to_owned();
+    let cookie = cookie_of(&login);
     let csrf = login.json()["csrf"].as_str().unwrap().to_owned();
     for peek in [true, false] {
         let r = post(
@@ -686,17 +662,17 @@ async fn an_admin_who_signs_in_through_their_own_node_at_this_computer_may_chang
     // At this computer, signing in through their node is the confirmation.
     let here = sign_in_from(&a, &b, "localhost").await;
     assert_eq!(here.json()["role"], "admin");
-    let me = get(&b.app, "/api/me", &session_of(&here)).await.json();
+    let me = get(&b.app, "/api/me", &cookie_of(&here)).await.json();
     assert!(me["admin_mode_secs"].as_u64().unwrap() > 0, "{me}");
     // Elsewhere it is not: they are an admin, but cannot change this computer from there.
     let there = sign_in_from(&a, &b, "b.test").await;
     assert_eq!(there.json()["role"], "admin");
-    let me = get(&b.app, "/api/me", &session_of(&there)).await.json();
+    let me = get(&b.app, "/api/me", &cookie_of(&there)).await.json();
     assert_eq!(me["admin_mode_secs"], 0, "{me}");
     let ask = post(
         &b.app,
         "/api/webauthn/confirm/start",
-        &session_of(&here),
+        &cookie_of(&here),
         here.json()["csrf"].as_str().unwrap(),
         json!({}),
     )

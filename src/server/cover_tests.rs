@@ -19,18 +19,7 @@ fn photo() -> Vec<u8> {
 
 async fn put(w: &World, name: &str, uri: &str, raw: Vec<u8>) -> Reply {
     let (tok, csrf) = super::access_tests::who(w, name);
-    send(
-        &w.e.app,
-        Method::PUT,
-        uri,
-        Req {
-            cookie: Some(tok),
-            csrf: Some(csrf),
-            raw: Some(raw),
-            ..Default::default()
-        },
-    )
-    .await
+    send_bytes(&w.e.app, Method::PUT, uri, tok, csrf, raw).await
 }
 
 const COVER: &str = "/api/projects/shared/cover";

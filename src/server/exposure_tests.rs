@@ -1,4 +1,4 @@
-use super::tests::{env, get, login, post, send, Env, Req};
+use super::tests::{env, get, login, login_as, post, send, Env, Req};
 use super::webauthn_tests::{origin, register};
 use axum::http::{Method, StatusCode};
 use serde_json::{json, Value};
@@ -228,23 +228,7 @@ async fn members_cannot_confirm() {
         )
         .unwrap();
     });
-    let r = send(
-        &e.app,
-        Method::POST,
-        "/api/login",
-        Req {
-            json: Some(json!({"name": "sam", "password": "sam's long password"})),
-            ..Default::default()
-        },
-    )
-    .await;
-    let cookie = r
-        .header("set-cookie")
-        .strip_prefix("stemma_session=")
-        .and_then(|s| s.split(';').next())
-        .unwrap()
-        .to_owned();
-    let csrf = r.json()["csrf"].as_str().unwrap().to_owned();
+    let (cookie, csrf) = login_as(&e.app, "sam", "sam's long password").await;
     let r = post(
         &e.app,
         "/api/webauthn/confirm/start",

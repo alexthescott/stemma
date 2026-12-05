@@ -31,16 +31,13 @@ async fn upload(
     }
     let id = created.json()["id"].as_str().unwrap().to_owned();
     for (path, data) in files {
-        let r = send(
+        let r = send_bytes(
             &w.e.app,
             Method::PUT,
             &format!("/api/uploads/{id}/file?path={}", enc(path)),
-            Req {
-                cookie: Some(tok),
-                csrf: Some(csrf),
-                raw: Some(data.to_vec()),
-                ..Default::default()
-            },
+            tok,
+            csrf,
+            data.to_vec(),
         )
         .await;
         assert_eq!(r.status, OK, "{path}");
@@ -73,18 +70,14 @@ async fn heads(w: &World) -> std::collections::HashMap<String, String> {
 }
 
 async fn preview(w: &World, name: &str, from: &str, into: &str) -> Reply {
-    send(
+    get(
         &w.e.app,
-        Method::GET,
         &format!(
             "/api/projects/shared/merge-preview?from={}&into={}",
             enc(from),
             enc(into)
         ),
-        Req {
-            cookie: Some(&who(w, name).0),
-            ..Default::default()
-        },
+        &who(w, name).0,
     )
     .await
 }

@@ -23,35 +23,10 @@ async fn add(app: &Router, tok: &str, csrf: &str, name: &str, role: &str) -> Str
 }
 
 async fn accept(app: &Router, token: &str, password: &str) -> Reply {
-    send(
+    post_anon(
         app,
-        Method::POST,
         &format!("/api/invites/{token}"),
-        Req {
-            json: Some(json!({ "password": password })),
-            ..Default::default()
-        },
-    )
-    .await
-}
-
-fn cookie_of(r: &Reply) -> String {
-    r.header("set-cookie")
-        .strip_prefix("stemma_session=")
-        .and_then(|s| s.split(';').next())
-        .unwrap()
-        .to_owned()
-}
-
-async fn login_as(app: &Router, name: &str, password: &str) -> Reply {
-    send(
-        app,
-        Method::POST,
-        "/api/login",
-        Req {
-            json: Some(json!({"name": name, "password": password})),
-            ..Default::default()
-        },
+        json!({ "password": password }),
     )
     .await
 }
@@ -90,11 +65,11 @@ async fn invite_flow_end_to_end() {
     assert_eq!(info.json()["user"], "buddy");
 
     assert_eq!(
-        login_as(&e.app, "buddy", "").await.status,
+        try_login(&e.app, "buddy", "").await.status,
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(
-        login_as(&e.app, "buddy", "anything at all").await.status,
+        try_login(&e.app, "buddy", "anything at all").await.status,
         StatusCode::UNAUTHORIZED
     );
 
@@ -129,11 +104,11 @@ async fn invite_flow_end_to_end() {
     );
 
     assert_eq!(
-        login_as(&e.app, "buddy", "buddy-password").await.status,
+        try_login(&e.app, "buddy", "buddy-password").await.status,
         StatusCode::OK
     );
     assert_eq!(
-        login_as(&e.app, "buddy", "wrong-password").await.status,
+        try_login(&e.app, "buddy", "wrong-password").await.status,
         StatusCode::UNAUTHORIZED
     );
 }
@@ -180,17 +155,7 @@ async fn members_cannot_manage_users() {
         let r = post(&e.app, uri, &btok, &bcsrf, body).await;
         assert_eq!(r.status, StatusCode::FORBIDDEN, "{uri}");
     }
-    let del = send(
-        &e.app,
-        Method::DELETE,
-        "/api/users/buddy",
-        Req {
-            cookie: Some(&btok),
-            csrf: Some(&bcsrf),
-            ..Default::default()
-        },
-    )
-    .await;
+    let del = delete_as(&e.app, "/api/users/buddy", &btok, &bcsrf).await;
     assert_eq!(del.status, StatusCode::FORBIDDEN);
 }
 
@@ -252,38 +217,18 @@ async fn admin_lists_users_and_writes_need_csrf() {
 async fn removing_a_user_kills_their_sessions() {
     let (e, (atok, acsrf), (btok, _)) = with_buddy().await;
     assert_eq!(get(&e.app, "/api/me", &btok).await.status, StatusCode::OK);
-    let del = send(
-        &e.app,
-        Method::DELETE,
-        "/api/users/buddy",
-        Req {
-            cookie: Some(&atok),
-            csrf: Some(&acsrf),
-            ..Default::default()
-        },
-    )
-    .await;
+    let del = delete_as(&e.app, "/api/users/buddy", &atok, &acsrf).await;
     assert_eq!(del.status, StatusCode::OK);
     assert_eq!(
         get(&e.app, "/api/me", &btok).await.status,
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(
-        login_as(&e.app, "buddy", "buddy-password").await.status,
+        try_login(&e.app, "buddy", "buddy-password").await.status,
         StatusCode::UNAUTHORIZED
     );
 
-    let me = send(
-        &e.app,
-        Method::DELETE,
-        "/api/users/alex",
-        Req {
-            cookie: Some(&atok),
-            csrf: Some(&acsrf),
-            ..Default::default()
-        },
-    )
-    .await;
+    let me = delete_as(&e.app, "/api/users/alex", &atok, &acsrf).await;
     assert_eq!(me.status, StatusCode::BAD_REQUEST);
     let demote = post(
         &e.app,
@@ -325,7 +270,7 @@ async fn promoting_changes_what_a_user_may_do() {
 #[tokio::test]
 async fn changing_your_password() {
     let (e, _, (btok, bcsrf)) = with_buddy().await;
-    let other = cookie_of(&login_as(&e.app, "buddy", "buddy-password").await);
+    let other = cookie_of(&try_login(&e.app, "buddy", "buddy-password").await);
 
     let wrong = post(
         &e.app,
@@ -366,11 +311,13 @@ async fn changing_your_password() {
         "other sessions end"
     );
     assert_eq!(
-        login_as(&e.app, "buddy", "buddy-password").await.status,
+        try_login(&e.app, "buddy", "buddy-password").await.status,
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(
-        login_as(&e.app, "buddy", "brand-new-password").await.status,
+        try_login(&e.app, "buddy", "brand-new-password")
+            .await
+            .status,
         StatusCode::OK
     );
 }
@@ -430,23 +377,19 @@ async fn changing_your_name_from_another_computer() {
         "same session, new name"
     );
     assert_eq!(
-        login_as(&e.app, "buddy", "buddy-password").await.status,
+        try_login(&e.app, "buddy", "buddy-password").await.status,
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(
-        login_as(&e.app, "buddy2", "buddy-password").await.status,
+        try_login(&e.app, "buddy2", "buddy-password").await.status,
         StatusCode::OK
     );
 
     // A token left on a laptop can't rename the account.
-    let minted = send(
+    let minted = post_anon(
         &e.app,
-        Method::POST,
         "/api/token-login",
-        Req {
-            json: Some(json!({"name": "buddy2", "password": "buddy-password", "device": "laptop"})),
-            ..Default::default()
-        },
+        json!({"name": "buddy2", "password": "buddy-password", "device": "laptop"}),
     )
     .await;
     let token = minted.json()["token"].as_str().unwrap().to_owned();
@@ -471,7 +414,7 @@ async fn reinvite_resets_a_forgotten_password() {
     assert_eq!(r.status, StatusCode::OK);
     let token = r.json()["token"].as_str().unwrap().to_owned();
     assert_eq!(
-        login_as(&e.app, "buddy", "buddy-password").await.status,
+        try_login(&e.app, "buddy", "buddy-password").await.status,
         StatusCode::OK
     );
     assert_eq!(
@@ -484,11 +427,11 @@ async fn reinvite_resets_a_forgotten_password() {
         "old sessions end"
     );
     assert_eq!(
-        login_as(&e.app, "buddy", "buddy-password").await.status,
+        try_login(&e.app, "buddy", "buddy-password").await.status,
         StatusCode::UNAUTHORIZED
     );
     assert_eq!(
-        login_as(&e.app, "buddy", "reset-password-1").await.status,
+        try_login(&e.app, "buddy", "reset-password-1").await.status,
         StatusCode::OK
     );
     let unknown = post(&e.app, "/api/users/ghost/invite", &atok, &acsrf, json!({})).await;
@@ -510,7 +453,7 @@ async fn guessing_invite_tokens_is_rate_limited() {
 #[tokio::test]
 async fn login_and_invite_responses_say_who_and_what_role() {
     let e = env();
-    let admin = login_as(&e.app, "alex", PASSWORD).await;
+    let admin = try_login(&e.app, "alex", PASSWORD).await;
     assert_eq!(
         (admin.json()["user"].as_str(), admin.json()["role"].as_str()),
         (Some("alex"), Some("admin"))
