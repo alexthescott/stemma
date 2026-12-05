@@ -27,29 +27,6 @@ fn ok(data: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-fn tree(root: &Path) -> Vec<(String, Vec<u8>)> {
-    fn rec(base: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) {
-        for e in fs::read_dir(dir).unwrap() {
-            let e = e.unwrap();
-            if e.file_type().unwrap().is_dir() {
-                rec(base, &e.path(), out);
-            } else {
-                let rel = e
-                    .path()
-                    .strip_prefix(base)
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                out.push((rel, fs::read(e.path()).unwrap()));
-            }
-        }
-    }
-    let mut out = Vec::new();
-    rec(root, root, &mut out);
-    out.sort();
-    out
-}
-
 #[test]
 fn full_workflow() {
     let tmp = tempfile::tempdir().unwrap();
@@ -151,7 +128,7 @@ fn full_workflow() {
         &data,
         &["checkout", "album", &id1, "--to", out1.to_str().unwrap()],
     );
-    let t = tree(&out1);
+    let t = crate::common::tree_sorted(&out1);
     assert_eq!(t.len(), 2);
     assert_eq!(
         t[0],
@@ -164,7 +141,7 @@ fn full_workflow() {
         &data,
         &["checkout", "album", "main", "--to", out2.to_str().unwrap()],
     );
-    assert_eq!(tree(&out2)[1].1, b"project file v2");
+    assert_eq!(crate::common::tree_sorted(&out2)[1].1, b"project file v2");
 
     // checkout into a non-empty dir is refused
     assert!(!stemma(

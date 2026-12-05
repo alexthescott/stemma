@@ -237,27 +237,6 @@ fn noise(len: usize, seed: u64) -> Vec<u8> {
         .collect()
 }
 
-fn tree(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
-    fn rec(base: &Path, dir: &Path, out: &mut std::collections::BTreeMap<String, Vec<u8>>) {
-        for e in fs::read_dir(dir).unwrap() {
-            let p = e.unwrap().path();
-            if p.is_dir() {
-                rec(base, &p, out);
-            } else {
-                let rel = p
-                    .strip_prefix(base)
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                out.insert(rel, fs::read(&p).unwrap());
-            }
-        }
-    }
-    let mut out = Default::default();
-    rec(root, root, &mut out);
-    out
-}
-
 fn chunk_files(store: &Path) -> Vec<PathBuf> {
     let mut v = Vec::new();
     for shard in fs::read_dir(store.join("objects")).unwrap() {

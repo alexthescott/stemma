@@ -2,7 +2,7 @@
 //! files-only reconcile flow (`stemma reconcile`) brings them together without losing anything.
 //! "Laptop" is folder A, "mac" is folder B; both follow the `main` line.
 
-use crate::common::*;
+use crate::common::{self, *};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
@@ -90,7 +90,7 @@ impl World {
         let out = self
             .tmp
             .path()
-            .join(format!("checkout-{}", self.lines().len() + rand()));
+            .join(format!("checkout-{}", self.lines().len() as u64 + unique()));
         let store = self.tmp.path().join("store");
         let o = run(
             &[
@@ -110,35 +110,11 @@ impl World {
     }
 }
 
-fn rand() -> usize {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static N: AtomicUsize = AtomicUsize::new(0);
-    N.fetch_add(1, Ordering::SeqCst)
-}
-
+/// The folder's files, leaving out the recovery folder.
 fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
-    fn rec(base: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
-        for e in fs::read_dir(dir).unwrap() {
-            let e = e.unwrap();
-            let rel = e
-                .path()
-                .strip_prefix(base)
-                .unwrap()
-                .to_string_lossy()
-                .replace('\\', "/");
-            if rel.starts_with(".stemma-trash") {
-                continue;
-            }
-            if e.file_type().unwrap().is_dir() {
-                rec(base, &e.path(), out);
-            } else {
-                out.insert(rel, fs::read(e.path()).unwrap());
-            }
-        }
-    }
-    let mut out = BTreeMap::new();
-    rec(root, root, &mut out);
-    out
+    let mut t = common::tree(root);
+    t.retain(|rel, _| !rel.starts_with(".stemma-trash"));
+    t
 }
 
 fn s(v: &[(&str, &[u8])]) -> BTreeMap<String, Vec<u8>> {

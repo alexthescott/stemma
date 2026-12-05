@@ -97,7 +97,7 @@ impl World {
 
     /// What the server holds for a line, checked out into a fresh directory.
     fn server_tree(&self, project: &str, line: &str) -> BTreeMap<String, Vec<u8>> {
-        let out = self.tmp.path().join(format!("checkout-{}", rand_suffix()));
+        let out = self.tmp.path().join(format!("checkout-{}", unique()));
         self.store_ok(&["checkout", project, line, "--to", out.to_str().unwrap()]);
         tree(&out)
     }
@@ -109,34 +109,6 @@ impl World {
             .filter(|l| l.starts_with("snapshot "))
             .count()
     }
-}
-
-fn rand_suffix() -> u64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static N: AtomicU64 = AtomicU64::new(0);
-    N.fetch_add(1, Ordering::SeqCst)
-}
-
-fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
-    fn rec(base: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
-        for e in fs::read_dir(dir).unwrap() {
-            let e = e.unwrap();
-            if e.file_type().unwrap().is_dir() {
-                rec(base, &e.path(), out);
-            } else {
-                let rel = e
-                    .path()
-                    .strip_prefix(base)
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                out.insert(rel, fs::read(e.path()).unwrap());
-            }
-        }
-    }
-    let mut out = BTreeMap::new();
-    rec(root, root, &mut out);
-    out
 }
 
 fn start_world() -> World {
