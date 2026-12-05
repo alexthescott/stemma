@@ -232,6 +232,8 @@ fn outcome_response(outcome: Outcome) -> ApiResult<Response> {
             "added": diff.added.len(),
             "modified": diff.modified.len(),
             "removed": diff.removed.len(),
+            "folders_added": diff.dirs_added.len(),
+            "folders_removed": diff.dirs_removed.len(),
             "unchanged": diff.unchanged,
         }))
         .into_response()),

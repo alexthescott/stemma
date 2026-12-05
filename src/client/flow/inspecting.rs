@@ -18,6 +18,9 @@ use std::path::Path;
 struct BaseCache {
     snapshot: String,
     entries: Vec<Entry>,
+    /// The version's empty folders; `None` in a cache written before folders were synced.
+    #[serde(default)]
+    dirs: Option<Vec<String>>,
 }
 
 pub(super) fn cache_name(id: &str) -> String {
@@ -31,10 +34,17 @@ pub fn load_base_cache(cfg: &Path, id: &str, snapshot: &str) -> Option<Vec<Entry
     (c.snapshot == snapshot).then_some(c.entries)
 }
 
-pub fn save_base_cache(cfg: &Path, id: &str, snapshot: &str, entries: &[Entry]) {
+pub fn save_base_cache_with(
+    cfg: &Path,
+    id: &str,
+    snapshot: &str,
+    entries: &[Entry],
+    dirs: Option<&[String]>,
+) {
     let c = BaseCache {
         snapshot: snapshot.to_owned(),
         entries: entries.to_vec(),
+        dirs: dirs.map(<[String]>::to_vec),
     };
     if let Ok(text) = serde_json::to_string(&c) {
         let _ = creds::write_private(cfg, &cache_name(id), &text);
@@ -77,6 +87,9 @@ pub struct Inspect {
     pub head: Option<String>,
     /// What changed in the folder since the base.
     pub mine: Vec<Change>,
+    /// Empty folders the folder gained and lost since the base.
+    pub folders_added: Vec<String>,
+    pub folders_removed: Vec<String>,
     /// What bringing in the node's newer version would do. `None` unless the line moved.
     pub plan: Option<Plan>,
     /// The node's versions after the base, newest first.
@@ -88,12 +101,19 @@ pub struct Inspect {
 }
 
 impl Inspect {
+    /// Whether the folder differs from its base: files, or empty folders.
+    pub fn has_changes(&self) -> bool {
+        !(self.mine.is_empty() && self.folders_added.is_empty() && self.folders_removed.is_empty())
+    }
+
     fn bare(state: FolderState) -> Self {
         Inspect {
             state,
             base: None,
             head: None,
             mine: Vec::new(),
+            folders_added: Vec::new(),
+            folders_removed: Vec::new(),
             plan: None,
             theirs: Vec::new(),
             detail: None,
@@ -137,7 +157,11 @@ pub(super) fn scan_local(
             (f.rel.clone(), m)
         })
         .collect();
-    Ok(scan::LocalFiles { hashes, meta })
+    Ok(scan::LocalFiles {
+        hashes,
+        meta,
+        dirs: sc.dirs,
+    })
 }
 
 #[cfg(unix)]
@@ -186,9 +210,37 @@ pub(super) fn base_entries(
     if let Some(e) = load_base_cache(cfg, id, last) {
         return Ok(e);
     }
-    let e = down::fetch_manifest(http, &link.project, last)?;
-    save_base_cache(cfg, id, last, &e);
+    let (e, dirs) = down::fetch_tree(http, &link.project, last)?;
+    save_base_cache_with(cfg, id, last, &e, Some(&dirs));
     Ok(e)
+}
+
+/// The empty folders of `last`, from the cache when it holds them.
+pub(super) fn base_dirs(
+    http: &Http,
+    link: &Link,
+    cfg: &Path,
+    id: &str,
+    last: &str,
+) -> ClientResult<Vec<String>> {
+    let cached = fs::read_to_string(cfg.join(cache_name(id)))
+        .ok()
+        .and_then(|t| serde_json::from_str::<BaseCache>(&t).ok())
+        .filter(|c| c.snapshot == last);
+    if let Some(dirs) = cached.and_then(|c| c.dirs) {
+        return Ok(dirs);
+    }
+    let (e, dirs) = down::fetch_tree(http, &link.project, last)?;
+    save_base_cache_with(cfg, id, last, &e, Some(&dirs));
+    Ok(dirs)
+}
+
+/// Empty folders in `now` and not in `base` (gained), and the other way round (lost).
+fn folder_changes(base: &[String], now: &[String]) -> (Vec<String>, Vec<String>) {
+    let missing_from = |of: &[String], list: &[String]| -> Vec<String> {
+        list.iter().filter(|d| !of.contains(d)).cloned().collect()
+    };
+    (missing_from(base, now), missing_from(now, base))
 }
 
 /// Compares the folder with the node. Changes nothing but the config directory's caches.
@@ -229,17 +281,23 @@ pub fn inspect(link: &Link, cfg: &Path) -> ClientResult<Inspect> {
     let head = line_head(&detail, &link.line);
     let merged_into = line_merged_into(&detail, &link.line);
     let base = base_entries(&http, link, cfg, &id, &last)?;
-    let local = scan_local(link, cfg, Some(&detail["ignore"]))?.hashes;
+    let here = scan_local(link, cfg, Some(&detail["ignore"]))?;
+    let local = here.hashes;
     let mine = reconcile::changes_since(&base, &local);
+    let (folders_added, folders_removed) =
+        folder_changes(&base_dirs(&http, link, cfg, &id, &last)?, &here.dirs);
     if !line_exists(&detail, &link.line) {
         // The line was deleted on the node. Nothing here changes; the person chooses what next.
         let mut out = Inspect::bare(FolderState::LineGone);
         out.base = Some(last);
         out.mine = mine;
+        out.folders_added = folders_added;
+        out.folders_removed = folders_removed;
         return finish(out);
     }
     let moved = head.as_deref().is_some_and(|h| h != last);
-    let state = match (moved, !mine.is_empty()) {
+    let changed = !(mine.is_empty() && folders_added.is_empty() && folders_removed.is_empty());
+    let state = match (moved, changed) {
         (false, false) => FolderState::Synced,
         (false, true) => FolderState::Pending,
         (true, false) => FolderState::Behind,
@@ -250,6 +308,8 @@ pub fn inspect(link: &Link, cfg: &Path) -> ClientResult<Inspect> {
     out.base = Some(last.clone());
     out.head = head.clone();
     out.mine = mine;
+    out.folders_added = folders_added;
+    out.folders_removed = folders_removed;
     if let (true, Some(h)) = (moved, head.as_deref()) {
         let theirs = down::fetch_manifest(&http, &link.project, h)?;
         out.plan = Some(reconcile::plan(&base, &theirs, &local));
@@ -266,6 +326,10 @@ impl Inspect {
             "head": self.head,
             "detail": self.detail,
             "mine": changes_json(&self.mine),
+            "folders": serde_json::json!({
+                "added": self.folders_added,
+                "removed": self.folders_removed,
+            }),
             "theirs": self.theirs,
             "stash": self.stash,
             "merged_into": self.merged_into,

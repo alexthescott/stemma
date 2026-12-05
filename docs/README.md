@@ -41,6 +41,7 @@ lines (`/comment-audit` does this); name it `YYYY-MM-DD-<area>-<topic>.md`.
 | [client-case-only-renames](decisions/2026-11-30-client-case-only-renames.md) | case-only renames on drives that ignore case |
 | [client-down-sync-safety](decisions/2026-11-30-client-down-sync-safety.md) | the rules for bringing a folder down |
 | [crypto-post-quantum](decisions/2026-12-04-crypto-post-quantum.md) | moving to lattice (post-quantum) cryptography: TLS, then hybrid ML-DSA signatures |
+| [sync-empty-folders](decisions/2026-12-05-sync-empty-folders.md) | empty folders travel with a synced folder, and their removal follows |
 | [ingest-snapshot-stat-cache](decisions/2026-12-01-ingest-snapshot-stat-cache.md) | `snapshot` skips files with unchanged size and modified time |
 | [peer-project-scoped-references](decisions/2026-11-30-peer-project-scoped-references.md) | a pull or push refers only to what the project holds |
 | [model-stored-manifest-decode](decisions/2026-12-01-model-stored-manifest-decode.md) | stored manifests skip the re-encode when their hash matches |

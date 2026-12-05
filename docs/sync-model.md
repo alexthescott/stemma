@@ -294,6 +294,34 @@ The file list marks each saved file `●` on this computer or `○` only on the 
 (`GET /api/local/present?project`). A file the sync hasn't hashed yet is hashed then, up to 1.5 s per request. Any left
 over are `unsure` and get no mark, rather than a wrong one.
 
+### Empty folders
+
+A version lists its empty folders (`encoding.md`, "Empty folders"), and a synced folder carries them
+both ways, so a project that depends on one (Ableton's `Ableton Project Info/`) opens on the other
+computer as a project. They are never a conflict and never ask the person to decide.
+
+- **Looking.** The scan lists every folder with no syncable file or folder under it. The project's
+  ignore rules decide what is syncable, so a folder holding only `.DS_Store` counts as empty.
+- **Going up.** The push sends the whole list in the upload's `declare` (`dirs`, replacing any earlier
+  list of that session). The node makes it the new version's list, so a folder deleted here is gone from
+  the version. A change to the list alone is a change: it commits a version, and `status` counts it
+  (`folders` in the inspection, added to `mine`). A web upload that adds files keeps the line's empty
+  folders; a push replaces them.
+- **Coming down** (bring in, `sync --down`, take theirs, linking a folder). The version's folders are made.
+  A folder the new version no longer lists is removed when the old version had it **and** it is still
+  empty here, then the empty folders above it that it alone kept alive. Empty means nothing but the
+  files the operating system scatters (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`, `Icon\r`); a
+  file the project's own ignore rules skip still makes a folder not empty, because those rules can match
+  real work. Nothing non-empty is ever removed, and no folder is removed that the old version did not
+  list: an empty folder made here and never pushed stays.
+- **Take theirs** (a hard pull) also removes the empty folders here that the version lacks, since it makes
+  the folder identical.
+- **Merging.** Folders merge as a union of the three lists. The node's new ones arrive, the ones it
+  dropped go (when empty), and this folder's own stay and go up with the next push. A conflict on a
+  file never involves a folder.
+- **Older nodes.** A node that sends no `dirs` is read as having none, and one that ignores `dirs` in
+  `declare` simply never keeps them; neither breaks the sync.
+
 ### Lines that move or go away
 
 A folder follows one line. The node can change that line under it without touching any file here:

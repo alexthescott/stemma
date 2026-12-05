@@ -309,6 +309,15 @@ pub(in crate::client) fn fetch_manifest(
     project: &str,
     reference: &str,
 ) -> ClientResult<Vec<Entry>> {
+    fetch_tree(http, project, reference).map(|(entries, _)| entries)
+}
+
+/// A version's files and its empty folders.
+pub(in crate::client) fn fetch_tree(
+    http: &Http,
+    project: &str,
+    reference: &str,
+) -> ClientResult<(Vec<Entry>, Vec<String>)> {
     let r = http.get(&format!(
         "/api/projects/{}/tree?ref={}",
         enc(project),
@@ -324,7 +333,17 @@ pub(in crate::client) fn fetch_manifest(
     let list = r.body["entries"]
         .as_array()
         .ok_or_else(|| not_understood("the server's file list was not understood"))?;
-    list.iter()
+    // A node from before empty folders sends no list: there are none.
+    let dirs = r.body["dirs"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|d| d.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    let entries = list
+        .iter()
         .map(|e| {
             Ok(Entry {
                 path: e["path"]
@@ -341,5 +360,6 @@ pub(in crate::client) fn fetch_manifest(
                 executable: e["executable"] == Value::Bool(true),
             })
         })
-        .collect()
+        .collect::<ClientResult<Vec<Entry>>>()?;
+    Ok((entries, dirs))
 }

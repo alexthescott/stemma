@@ -23,11 +23,17 @@ pub struct DeclaredFile {
 
 #[derive(Deserialize)]
 pub struct DeclareBody {
-    files: Vec<DeclaredFile>,
+    files: Option<Vec<DeclaredFile>>,
+    /// The folder's empty folders, whole: sending it replaces any earlier list, and leaving it out
+    /// leaves the list alone. Why: docs/encoding.md, "Empty folders".
+    dirs: Option<Vec<String>>,
 }
 
 /// Most files one `declare` call may carry (keeps requests small; clients send batches).
 const MAX_DECLARED_PER_CALL: usize = 5_000;
+
+/// Empty folders arrive in one call, because each list replaces the last.
+const MAX_DECLARED_DIRS: usize = 50_000;
 
 struct Decision {
     adopted: Vec<(String, Staged)>,
@@ -129,7 +135,18 @@ pub async fn declare(
     Path(id): Path<String>,
     Json(body): Json<DeclareBody>,
 ) -> ApiResult<Json<Value>> {
-    if body.files.len() > MAX_DECLARED_PER_CALL {
+    if body.files.is_none() && body.dirs.is_none() {
+        return Err(ApiError::bad_request(
+            "declare needs `files`, `dirs` or both",
+        ));
+    }
+    let files = body.files.unwrap_or_default();
+    if files.len() > MAX_DECLARED_PER_CALL
+        || body
+            .dirs
+            .as_ref()
+            .is_some_and(|d| d.len() > MAX_DECLARED_DIRS)
+    {
         return Err(ApiError::bad_request(format!(
             "declare at most {MAX_DECLARED_PER_CALL} files per request"
         )));
@@ -138,7 +155,7 @@ pub async fn declare(
     let (uid, role) = (sess.user_id, sess.role);
     let rules = up.rules.clone();
     let (project, line) = (up.project.clone(), up.line.clone());
-    let files = body.files;
+    let declared_dirs = body.dirs;
     let manifests = state
         .with_read(move |r| {
             let pid = r.require(&project, Who { user_id: uid, role }, Access::Editor)?;
@@ -153,6 +170,20 @@ pub async fn declare(
     })
     .await?
     .map_err(ApiError::from)?;
+
+    let mut dirs: Option<Vec<String>> = None;
+    let mut bad_dirs: Vec<String> = Vec::new();
+    if let Some(list) = declared_dirs {
+        let mut kept = Vec::new();
+        for raw in list {
+            match classify(&up.rules, &raw) {
+                Verdict::Ignored => {}
+                Verdict::Bad(msg) => bad_dirs.push(msg),
+                Verdict::Keep(norm) => kept.push(norm),
+            }
+        }
+        dirs = Some(kept);
+    }
 
     let (have, have_bytes) = (
         d.adopted.len(),
@@ -178,6 +209,10 @@ pub async fn declare(
         }
         u.skipped += d.skipped;
         u.problems.extend(d.rejected.iter().cloned());
+        u.problems.extend(bad_dirs);
+        if let Some(dirs) = dirs {
+            u.dirs = dirs;
+        }
         // A file declared again as changed must not keep an earlier adoption of its old content.
         for p in &need {
             u.files.remove(p);

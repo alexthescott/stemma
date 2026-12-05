@@ -12,7 +12,7 @@ use super::super::resume;
 use super::super::scan;
 use super::super::stash::{self};
 use super::super::sync::connect;
-use super::inspecting::{cache_name, line_exists, save_base_cache, scan_local};
+use super::inspecting::{cache_name, line_exists, save_base_cache_with, scan_local};
 use super::reconciling::{settle, stamp, Mode};
 use std::collections::BTreeMap;
 use std::fs;
@@ -199,7 +199,7 @@ pub fn adopt(
     let head = line_head(&detail, &link.line).ok_or_else(|| {
         ClientError::Refused(format!("the line {:?} has no versions yet", link.line))
     })?;
-    let theirs = down::fetch_manifest(&http, &link.project, &head)?;
+    let (theirs, theirs_dirs) = down::fetch_tree(&http, &link.project, &head)?;
     let local = scan_local(link, cfg, Some(&detail["ignore"]))?.hashes;
     let p = reconcile::plan(&[], &theirs, &local);
     let (items, _open) = settle(&p, choices, "node", &local, &theirs, Mode::Apply)?;
@@ -228,9 +228,11 @@ pub fn adopt(
             },
             &items,
         )
-        .map_err(ClientError::from)
+        .map_err(ClientError::from)?;
+        down::apply_folders(root, &[], &theirs_dirs).map_err(ClientError::from)?;
+        Ok(())
     })?;
-    save_base_cache(cfg, &id, &head, &theirs);
+    save_base_cache_with(cfg, &id, &head, &theirs, Some(&theirs_dirs));
     link.mark_synced(head);
     Ok(())
 }

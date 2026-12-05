@@ -38,7 +38,7 @@ mod tests {
             hash: "h".into(),
             executable: false,
         }];
-        save_base_cache(cfg.path(), "id", "v1", &e);
+        save_base_cache_with(cfg.path(), "id", "v1", &e, None);
         assert_eq!(load_base_cache(cfg.path(), "id", "v1"), Some(e));
         assert_eq!(load_base_cache(cfg.path(), "id", "v2"), None);
         assert_eq!(load_base_cache(cfg.path(), "other", "v1"), None);

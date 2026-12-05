@@ -35,11 +35,18 @@ pub(super) struct Diff {
     pub(super) modified: Vec<String>,
     pub(super) removed: Vec<String>,
     pub(super) unchanged: usize,
+    /// Empty folders the version gains or loses.
+    pub(super) dirs_added: Vec<String>,
+    pub(super) dirs_removed: Vec<String>,
 }
 
 impl Diff {
     pub(super) fn changed(&self) -> bool {
-        !(self.added.is_empty() && self.modified.is_empty() && self.removed.is_empty())
+        !(self.added.is_empty()
+            && self.modified.is_empty()
+            && self.removed.is_empty()
+            && self.dirs_added.is_empty()
+            && self.dirs_removed.is_empty())
     }
 }
 
@@ -86,19 +93,51 @@ pub(super) fn plan(base: Option<&Manifest>, up: &Upload, mode: Mode) -> Plan {
         }
     }
     diff.removed.sort();
-    let all_paths: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
     let mut problems = up.problems.clone();
+    let base_dirs = base.map(Manifest::dirs).unwrap_or_default();
+    let mut wanted = up.dirs.clone();
+    if mode == Mode::Merge {
+        wanted.extend(base_dirs.iter().cloned());
+    }
+    let dirs = leaf_dirs(crate::repo::fit_dirs(wanted, &entries), &entries);
+    let all_paths: Vec<String> = entries
+        .iter()
+        .map(|e| e.path.clone())
+        .chain(dirs.iter().cloned())
+        .collect();
     problems.extend(validate_paths(&all_paths).iter().map(ToString::to_string));
-    let dirs = match (mode, base) {
-        (Mode::Merge, Some(b)) => crate::repo::fit_dirs(b.dirs().to_vec(), &entries),
-        _ => Vec::new(),
-    };
+    diff.dirs_added = dirs
+        .iter()
+        .filter(|d| !base_dirs.contains(d))
+        .cloned()
+        .collect();
+    diff.dirs_removed = base_dirs
+        .iter()
+        .filter(|d| !dirs.contains(d))
+        .cloned()
+        .collect();
     Plan {
         entries,
         dirs,
         diff,
         problems,
     }
+}
+
+/// Only the folders with nothing under them, byte-sorted, as a manifest keeps them.
+fn leaf_dirs(mut dirs: Vec<String>, entries: &[ManifestEntry]) -> Vec<String> {
+    let mut has_content: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for p in entries
+        .iter()
+        .map(|e| e.path.as_str())
+        .chain(dirs.iter().map(String::as_str))
+    {
+        has_content.extend(p.match_indices('/').map(|(i, _)| p[..i].to_owned()));
+    }
+    dirs.retain(|d| !has_content.contains(d));
+    dirs.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    dirs.dedup();
+    dirs
 }
 
 async fn base_manifest(
@@ -148,6 +187,8 @@ pub async fn summary(
         "modified": p.diff.modified.len(),
         "unchanged": p.diff.unchanged,
         "removed": p.diff.removed.len(),
+        "folders_added": p.diff.dirs_added.len(),
+        "folders_removed": p.diff.dirs_removed.len(),
         // Every removed path (capped), so a client can offer to erase them from history too.
         "removed_paths": p.diff.removed.iter().take(20_000).collect::<Vec<_>>(),
         "examples": {

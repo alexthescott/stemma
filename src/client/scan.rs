@@ -28,6 +28,9 @@ pub struct ScanFile {
 #[derive(Debug, Default)]
 pub struct Scan {
     pub files: Vec<ScanFile>,
+    /// Folders with nothing syncable under them, byte-sorted (the manifest's `dirs`). A folder
+    /// holding only ignored files counts as empty. Why: docs/encoding.md, "Empty folders".
+    pub dirs: Vec<String>,
     /// Things that were skipped, each worth telling the person about.
     pub warnings: Vec<String>,
     /// Junk files and folders skipped by the ignore rules.
@@ -40,6 +43,8 @@ pub struct Scan {
 pub struct LocalFiles {
     pub hashes: std::collections::BTreeMap<String, String>,
     pub meta: std::collections::BTreeMap<String, FileMeta>,
+    /// Empty folders ([`Scan::dirs`]).
+    pub dirs: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -70,8 +75,24 @@ pub fn scan(root: &Path, rules: &IgnoreRules) -> ClientResult<Scan> {
         }
     }
     out.files.sort_by(|a, b| a.rel.cmp(&b.rel));
-    check_paths(&out.files)?;
+    out.dirs = empty_leaves(&out.files, std::mem::take(&mut out.dirs));
+    check_paths(&out.files, &out.dirs)?;
     Ok(out)
+}
+
+/// Of every folder the walk went into, those with no file and no folder beneath them.
+fn empty_leaves(files: &[ScanFile], mut visited: Vec<String>) -> Vec<String> {
+    let mut has_content: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for p in files
+        .iter()
+        .map(|f| f.rel.as_str())
+        .chain(visited.iter().map(String::as_str))
+    {
+        has_content.extend(p.match_indices('/').map(|(i, _)| p[..i].to_owned()));
+    }
+    visited.retain(|d| !has_content.contains(d.as_str()));
+    visited.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    visited
 }
 
 fn sorted_entries(dir: &Path) -> ClientResult<Vec<fs::DirEntry>> {
@@ -132,6 +153,8 @@ fn look_at(
         return Ok(None);
     }
     if is_dir {
+        // `out.dirs` holds every folder entered until `scan` keeps only the empty ones.
+        out.dirs.push(format!("{prefix}{name}"));
         return Ok(Some((entry.path(), format!("{prefix}{name}/"))));
     }
     if ft.is_file() {
@@ -152,8 +175,12 @@ fn look_at(
 }
 
 /// Refuses a folder whose paths could not be stored as a version (clashing names and the like).
-fn check_paths(files: &[ScanFile]) -> ClientResult<()> {
-    let paths: Vec<String> = files.iter().map(|f| f.rel.clone()).collect();
+fn check_paths(files: &[ScanFile], dirs: &[String]) -> ClientResult<()> {
+    let paths: Vec<String> = files
+        .iter()
+        .map(|f| f.rel.clone())
+        .chain(dirs.iter().cloned())
+        .collect();
     let problems = validate_paths(&paths);
     if problems.is_empty() {
         return Ok(());
@@ -371,6 +398,24 @@ mod tests {
         );
         assert_eq!(s.ignored, 5 + usize::from(icon), "{:?}", s.warnings);
         assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+    }
+
+    #[test]
+    fn folders_with_nothing_syncable_in_them_are_listed() {
+        let d = tempfile::tempdir().unwrap();
+        write(d.path(), "song.als", b"als");
+        // Ableton's marker folder: empty, or holding only junk, it still has to arrive.
+        fs::create_dir(d.path().join("Ableton Project Info")).unwrap();
+        write(d.path(), "Bounces/.DS_Store", b"junk");
+        write(d.path(), "Samples/kick.wav", b"kick");
+        fs::create_dir_all(d.path().join("Samples/Processed/Empty")).unwrap();
+        // Ignored folders are not part of the folder at all.
+        fs::create_dir(d.path().join("Backup")).unwrap();
+        let s = scan(d.path(), &IgnoreRules::default()).unwrap();
+        assert_eq!(
+            s.dirs,
+            vec!["Ableton Project Info", "Bounces", "Samples/Processed/Empty"]
+        );
     }
 
     #[test]

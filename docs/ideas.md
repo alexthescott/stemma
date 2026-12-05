@@ -2,7 +2,6 @@
 
 * Resumable uploads and skipping unchanged files client-side (needs a hash exchange before sending bytes).
 * Upload progress that survives a page reload; per-file retry in the upload dialog.
-* Record empty directories when ingesting a folder or syncing (the manifest has `dirs` now, and the web UI uses it; `stemma snapshot`, the sync client and `sync --down` still skip them).
 * An option to *store with a mapped name* for Windows-invalid names instead of rejecting the folder (needs a format decision).
 * Windows: a `stemma agent` that runs every link's watch loop plus status for a future tray, with a
   single-instance guard (named mutex) and a named pipe for "sync now" / "pause" (BUILD_PLAN I2).

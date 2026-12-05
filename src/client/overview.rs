@@ -23,7 +23,7 @@ fn folder_json(link: &Link, cfg: &Path) -> Value {
             (
                 serde_json::to_value(i.state).unwrap_or(Value::Null),
                 i.detail,
-                i.mine.len(),
+                i.mine.len() + i.folders_added.len() + i.folders_removed.len(),
                 i.theirs.len(),
                 i.plan.as_ref().map_or(0, |p| p.conflicts.len()),
                 serde_json::to_value(&i.stash).unwrap_or(Value::Null),

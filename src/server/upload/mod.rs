@@ -115,6 +115,8 @@ pub struct Upload {
     line: String,
     rules: IgnoreRules,
     files: BTreeMap<String, Staged>,
+    /// Empty folders a client declared (`declare`'s `dirs`); the latest declaration replaces them.
+    dirs: Vec<String>,
     problems: Vec<String>,
     warnings: Vec<String>,
     skipped: usize,
@@ -272,6 +274,7 @@ pub async fn create(
             warnings: Vec::new(),
             skipped: 0,
             stripped_root: None,
+            dirs: Vec::new(),
             parts: HashMap::new(),
             created: Instant::now(),
         },

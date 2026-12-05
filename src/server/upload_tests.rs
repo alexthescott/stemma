@@ -1169,6 +1169,64 @@ async fn an_upload_keeps_the_empty_folders_unless_it_replaces_everything() {
     );
 }
 
+#[tokio::test]
+async fn a_replacing_upload_keeps_the_empty_folders_it_declares_and_drops_the_rest() {
+    let c = ctx(album_with_folders).await;
+    let tree = |c: &Ctx| {
+        let (app, tok) = (c.e.app.clone(), c.tok.clone());
+        async move { get(&app, "/api/projects/album/tree", &tok).await.json()["dirs"].clone() }
+    };
+
+    // Declared: the version gains the folder (and the old one goes, as the folder no longer has it).
+    let id = c.create("album").await;
+    c.put(&id, "song.wav", b"song".to_vec()).await;
+    let r = c
+        .declare_dirs(
+            &id,
+            json!(["Ableton Project Info", "Samples/Empty", ".DS_Store/x"]),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let sum = get(&c.e.app, &format!("/api/uploads/{id}?mode=replace"), &c.tok)
+        .await
+        .json();
+    assert_eq!(sum["folders_added"], 2);
+    assert_eq!(sum["folders_removed"], 1);
+    assert_eq!(sum["can_commit"], true, "a folder-only change is a change");
+    assert_eq!(c.commit(&id, "", "replace").await.status, StatusCode::OK);
+    assert_eq!(
+        tree(&c).await,
+        json!(["Ableton Project Info", "Samples/Empty"])
+    );
+
+    // The same folders again change nothing.
+    let id = c.create("album").await;
+    c.put(&id, "song.wav", b"song".to_vec()).await;
+    c.declare_dirs(&id, json!(["Samples/Empty", "Ableton Project Info"]))
+        .await;
+    assert_eq!(
+        c.commit(&id, "", "replace").await.status,
+        StatusCode::CONFLICT
+    );
+
+    // Only folders differ: still a version. A folder that now has a file in it is no longer empty.
+    let id = c.create("album").await;
+    c.put(&id, "song.wav", b"song".to_vec()).await;
+    c.put(&id, "Samples/Empty/a.wav", b"a".to_vec()).await;
+    c.declare_dirs(&id, json!(["Ableton Project Info"])).await;
+    assert_eq!(c.commit(&id, "", "replace").await.status, StatusCode::OK);
+    assert_eq!(tree(&c).await, json!(["Ableton Project Info"]));
+
+    // Names a Windows machine could not hold are refused like file names.
+    let id = c.create("album").await;
+    c.put(&id, "song.wav", b"song".to_vec()).await;
+    c.declare_dirs(&id, json!(["bad|name"])).await;
+    assert_eq!(
+        c.commit(&id, "", "replace").await.status,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+}
+
 fn blake(b: &[u8]) -> String {
     blake3::hash(b).to_hex().to_string()
 }
@@ -1185,6 +1243,17 @@ impl Ctx {
         .await;
         assert_eq!(r.status, StatusCode::OK);
         r.json()
+    }
+
+    async fn declare_dirs(&self, id: &str, dirs: Value) -> crate::server::tests::Reply {
+        post(
+            &self.e.app,
+            &format!("/api/uploads/{id}/declare"),
+            &self.tok,
+            &self.csrf,
+            json!({ "dirs": dirs }),
+        )
+        .await
     }
 
     async fn part_with_hash(&self, id: &str, path: &str, data: &[u8]) -> Value {

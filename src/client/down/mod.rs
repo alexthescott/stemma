@@ -13,11 +13,13 @@ use std::fmt;
 use std::io::Read;
 
 mod applying;
+mod folders;
 mod localfiles;
 mod mirror;
 mod pulling;
 mod transfer;
 pub use applying::*;
+pub use folders::*;
 pub use localfiles::*;
 pub use mirror::*;
 pub use pulling::*;
@@ -120,6 +122,9 @@ pub struct Applied {
     pub moved: usize,
     pub removed: usize,
     pub bytes: u64,
+    /// Empty folders made and removed.
+    pub folders_made: usize,
+    pub folders_removed: usize,
 }
 
 #[cfg(test)]

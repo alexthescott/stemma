@@ -136,6 +136,8 @@ and chunked straight into the store through a bounded channel (no buffering); a 
 entry. Staged files are unreferenced objects (gc's grace period protects them) until `commit`, which builds a manifest from the
 staged files (replace) or overlays them on the line's head manifest (merge), re-validates every path, refuses a no-op, and
 calls the normal `Repo::commit`. Path rules are shared with folder ingest (`ingest::path`).
+`POST .../declare` also takes `dirs`, the folder's empty folders as a whole list that replaces any earlier one; a replace commit
+uses it as the version's `dirs`, a merge keeps the line's own as well (`sync-model.md`, "Empty folders").
 
 Large files use a resumable variant: `POST .../parts` declares `{path, size}` and returns a part id; `PATCH .../parts/{id}?offset=N`
 appends the body at `N` (a mismatch answers `409 {offset}` so a retrying client learns where to resume; writes past the declared size are

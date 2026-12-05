@@ -486,13 +486,17 @@ fn print_report(link: &links::Link, r: &sync::Report) {
         }
     } else {
         println!(
-            "Synced {} -> {:?}/{}: {} new, {} changed, {} removed; sent {} file{} ({}), {} already on the server.",
+            "Synced {} -> {:?}/{}: {} new, {} changed, {} removed{}; sent {} file{} ({}), {} already on the server.",
             link.dir,
             link.project,
             r.line,
             r.added,
             r.modified,
             r.removed,
+            match (r.folders_added, r.folders_removed) {
+                (0, 0) => String::new(),
+                (a, g) => format!(", empty folders: {a} added, {g} removed"),
+            },
             r.uploaded_files,
             if r.uploaded_files == 1 { "" } else { "s" },
             crate::human::bytes(r.uploaded_bytes),

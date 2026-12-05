@@ -136,7 +136,7 @@ pub fn ingest_dir_reusing(
         .collect();
 
     let walked = Walk::run(root, rules, &exclude)?;
-    reject_bad_paths(&walked.found, walked.problems)?;
+    reject_bad_paths(&walked.found, &walked.dirs, walked.problems)?;
     let (entries, bytes, reused) = store_files(blobs, &walked.found, reuse)?;
     let cache = reuse.next(
         walked
@@ -147,7 +147,8 @@ pub fn ingest_dir_reusing(
     );
     Ok(IngestOutput {
         files: entries.len(),
-        manifest: Manifest::new(entries)?,
+        // Every folder walked into: the manifest keeps only the ones nothing is under.
+        manifest: Manifest::with_dirs(entries, walked.dirs)?,
         warnings: walked.warnings,
         bytes,
         reused,
@@ -155,7 +156,11 @@ pub fn ingest_dir_reusing(
     })
 }
 
-fn reject_bad_paths(found: &[Found], mut problems: Vec<Problem>) -> Result<(), IngestError> {
+fn reject_bad_paths(
+    found: &[Found],
+    dirs: &[String],
+    mut problems: Vec<Problem>,
+) -> Result<(), IngestError> {
     let mut seen: BTreeMap<&str, ()> = BTreeMap::new();
     for f in found {
         if seen.insert(&f.rel, ()).is_some() {
@@ -165,7 +170,11 @@ fn reject_bad_paths(found: &[Found], mut problems: Vec<Problem>) -> Result<(), I
         }
     }
     problems.extend(path::validate_paths(
-        &found.iter().map(|f| f.rel.clone()).collect::<Vec<_>>(),
+        &found
+            .iter()
+            .map(|f| f.rel.clone())
+            .chain(dirs.iter().cloned())
+            .collect::<Vec<_>>(),
     ));
     if problems.is_empty() {
         Ok(())
@@ -237,6 +246,8 @@ struct Walk<'a> {
     rules: &'a IgnoreRules,
     exclude: &'a [PathBuf],
     found: Vec<Found>,
+    /// Every folder entered, `/`-separated without a trailing slash.
+    dirs: Vec<String>,
     warnings: Vec<Warning>,
     problems: Vec<Problem>,
 }
@@ -251,6 +262,7 @@ impl<'a> Walk<'a> {
             rules,
             exclude,
             found: Vec::new(),
+            dirs: Vec::new(),
             warnings: Vec::new(),
             problems: Vec::new(),
         };
@@ -280,6 +292,7 @@ impl<'a> Walk<'a> {
                 self.warnings.push(Warning::SkippedSymlink(rel));
             } else if ft.is_dir() {
                 if !self.skips_dir(&name, &entry.path()) {
+                    self.dirs.push(rel.clone());
                     self.visit(&entry.path(), &format!("{rel}/"))?;
                 }
             } else if ft.is_file() {

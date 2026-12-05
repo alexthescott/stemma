@@ -10,7 +10,8 @@ use super::localfiles::{
     current_hash, prune_empty_parents, rename_case, safe_join, same_file_by_case, sync_dir,
     write_path,
 };
-use super::transfer::{fetch_manifest, line_head, stage_all, Got, HttpSource};
+use super::match_folders;
+use super::transfer::{fetch_manifest, fetch_tree, line_head, stage_all, Got, HttpSource};
 use super::{failed, ApplyOptions, Changes, DownError, Entry, Source};
 use std::collections::BTreeMap;
 use std::fs::{self};
@@ -47,6 +48,9 @@ pub struct Mirrored {
     pub moved: usize,
     pub trashed: usize,
     pub bytes: u64,
+    /// Empty folders made and removed.
+    pub folders_made: usize,
+    pub folders_removed: usize,
 }
 
 /// `local` and `synced` are path -> hash (the folder now, and the version it last matched).
@@ -296,7 +300,7 @@ pub fn mirror_once(
             link.line
         ))
     })?;
-    let target_entries = fetch_manifest(&http, &link.project, &target)?;
+    let (target_entries, target_dirs) = fetch_tree(&http, &link.project, &target)?;
     // What the folder last matched, to tell the person which of their files the server has never seen.
     let synced: BTreeMap<String, String> = match link.last_synced.as_deref() {
         Some(last) => fetch_manifest(&http, &link.project, last)
@@ -308,7 +312,7 @@ pub fn mirror_once(
     let rules = scan::project_rules(detail.get("ignore"));
     let root = Path::new(&link.dir);
     voice.say(&format!("Checking {} ...", link.dir));
-    let (_, local) = scan::scan_and_hash(root, &rules, cfg, &id)?;
+    let (scanned, local) = scan::scan_and_hash(root, &rules, cfg, &id)?;
 
     let plan = plan_mirror(&local, &synced, &target_entries);
     let mut report = MirrorReport {
@@ -322,8 +326,13 @@ pub fn mirror_once(
         return Ok(report);
     }
     if report.plan.is_empty() {
+        let folders = match_folders(root, &scanned.dirs, &target_dirs)?;
         link.mark_synced(target);
-        report.applied = Some(Mirrored::default());
+        report.applied = Some(Mirrored {
+            folders_made: folders.made,
+            folders_removed: folders.removed,
+            ..Mirrored::default()
+        });
         return Ok(report);
     }
     let trash = root
@@ -338,7 +347,7 @@ pub fn mirror_once(
         http: &http,
         project: &link.project,
     };
-    let applied = mirror_apply(
+    let mut applied = mirror_apply(
         root,
         &local,
         &report.plan,
@@ -347,6 +356,9 @@ pub fn mirror_once(
         &trash,
         &ApplyOptions::default(),
     )?;
+    let folders = match_folders(root, &scanned.dirs, &target_dirs)?;
+    applied.folders_made = folders.made;
+    applied.folders_removed = folders.removed;
     clear_journal(cfg, &id);
     link.mark_synced(target);
     report.trash = trash.exists().then_some(trash);
@@ -426,10 +438,14 @@ pub fn print_mirror_report(link: &Link, r: &MirrorReport) {
         ),
         (Some(a), t) => {
             println!(
-                "\nDone: {} file(s) written{}, {} moved to the trash.",
+                "\nDone: {} file(s) written{}, {} moved to the trash{}.",
                 a.written,
                 super::pulling::moved_note(a.moved),
-                a.trashed
+                a.trashed,
+                match (a.folders_made, a.folders_removed) {
+                    (0, 0) => String::new(),
+                    (m, r) => format!(", empty folders: {m} made, {r} removed"),
+                }
             );
             if let Some(t) = t {
                 println!("Trash: {} (delete it yourself once you are sure)", t.display());

@@ -29,10 +29,37 @@ always gets the full check.
 {"entries":[{"chunks":["<hex>"],"executable":false,"file_hash":"<hex>","path":"a/b.wav","size":123}],"format_version":1}
 ```
 
+With empty folders (below), a `dirs` key sits first, sorted among the keys like any other:
+
+```json
+{"dirs":["Ableton Project Info"],"entries":[],"format_version":1}
+```
+
 - `entries` are sorted by `path` in byte order; duplicate paths are an error.
 - `path`: relative, `/`-separated, Unicode NFC (enforced at ingest, milestone M4).
 - `file_hash = blake3(entire file)`; `chunks` are the ordered chunk ids (empty for an empty file).
 - mtime, permissions other than the executable bit, and ownership are **not** recorded.
+
+### Empty folders
+
+`dirs` lists the folders with nothing under them, so a folder that only marks something survives
+the trip: Ableton calls a folder a Live Project only if it holds an `Ableton Project Info/`
+folder, and that folder is empty until Live writes into it.
+
+- Only the *leaves*: a folder with a file or another folder under it is implied by the path of
+  what is under it and is never listed. A folder holding only ignored files (`.DS_Store`) is empty.
+- Byte-sorted, no duplicates, same path rules as `path` (relative, `/`-separated, NFC).
+- A folder may not share its path with a file or sit inside one.
+- The key is **absent when the list is empty**, so every manifest written before folders were
+  recorded keeps its bytes and its id, and `format_version` stays 1. That is why this is not a
+  format break for stored data. A node from before the key rejects a manifest that has it as
+  non-canonical, so a peer pull from a build older than this one fails on a version with an empty
+  folder; upgrade the older node.
+- A version that empties a folder by adding a file to it, or drops a folder by deleting it, is just
+  a different list: nothing special is recorded for removals.
+
+How a folder is synced, and when one is removed from a computer, is in `sync-model.md`
+("Empty folders").
 
 ## Snapshot
 

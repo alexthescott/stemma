@@ -10,7 +10,7 @@ use super::super::reconcile::{self, Choice, Conflict, FromFolder, Plan, PlanItem
 use super::super::resume;
 use super::super::stash::{self, StashRecord, StashSource};
 use super::super::sync::connect;
-use super::inspecting::{base_entries, inspect, save_base_cache, scan_local};
+use super::inspecting::{base_dirs, base_entries, inspect, save_base_cache_with, scan_local};
 use super::report::{conflicts_json, items_json};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -140,7 +140,7 @@ pub fn apply_with(
         ));
     }
     let base = base_entries(&http, link, cfg, &id, &last)?;
-    let theirs = down::fetch_manifest(&http, &link.project, &head)?;
+    let (theirs, theirs_dirs) = down::fetch_tree(&http, &link.project, &head)?;
     let local = scan_local(link, cfg, Some(&detail["ignore"]))?.hashes;
     let p = reconcile::plan(&base, &theirs, &local);
     let (items, open) = settle(&p, choices, label, &local, &theirs, mode)?;
@@ -162,8 +162,9 @@ pub fn apply_with(
         choices: choices.clone(),
         label: label.to_owned(),
     };
+    let last_dirs = base_dirs(&http, link, cfg, &id, &last)?;
     let done = resume::track(cfg, &id, op, &progress, || {
-        apply_plan(
+        let done = apply_plan(
             &Target {
                 root,
                 local: &local,
@@ -178,9 +179,13 @@ pub fn apply_with(
             },
             &items,
         )
-        .map_err(ClientError::from)
+        .map_err(ClientError::from)?;
+        // Folders merge as a union (docs/sync-model.md, "Empty folders"): the node's arrive, the
+        // ones it dropped go if still empty, and this folder's own stay for the next push.
+        down::apply_folders(root, &last_dirs, &theirs_dirs).map_err(ClientError::from)?;
+        Ok(done)
     })?;
-    save_base_cache(cfg, &id, &head, &theirs);
+    save_base_cache_with(cfg, &id, &head, &theirs, Some(&theirs_dirs));
     link.mark_synced(head);
     report.trash = trash.exists().then_some(trash);
     report.applied = Some(done);
@@ -315,7 +320,7 @@ pub fn take_theirs(
 ) -> ClientResult<down::MirrorReport> {
     if push_first {
         let before = inspect(link, cfg)?;
-        if !before.mine.is_empty() {
+        if before.has_changes() {
             let original_line = link.line.clone();
             let head = before.head;
             let r =

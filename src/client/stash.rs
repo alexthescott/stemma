@@ -169,7 +169,11 @@ mod tests {
                 (f.rel.clone(), m)
             })
             .collect();
-        LocalFiles { hashes, meta }
+        LocalFiles {
+            hashes,
+            meta,
+            dirs: sc.dirs.clone(),
+        }
     }
 
     #[test]

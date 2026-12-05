@@ -7,8 +7,9 @@ use super::super::resume;
 use super::super::scan;
 use super::super::sync::connect;
 use super::super::Voice;
+use super::apply_folders;
 use super::applying::{apply, clear_journal, read_journal, write_journal, Journal, Transition};
-use super::transfer::{fetch_manifest, line_head, HttpSource};
+use super::transfer::{fetch_tree, line_head, HttpSource};
 use super::{Applied, ApplyOptions};
 use std::path::Path;
 
@@ -78,12 +79,12 @@ pub fn pull_with(
         });
     }
 
-    let base = if last.is_empty() {
-        Vec::new()
+    let (base, base_dirs) = if last.is_empty() {
+        (Vec::new(), Vec::new())
     } else {
-        fetch_manifest(&http, &link.project, &last)?
+        fetch_tree(&http, &link.project, &last)?
     };
-    let target_entries = fetch_manifest(&http, &link.project, &target)?;
+    let (target_entries, target_dirs) = fetch_tree(&http, &link.project, &target)?;
 
     let root = Path::new(&link.dir);
     voice.say(&format!("Checking {} ...", link.dir));
@@ -100,7 +101,7 @@ pub fn pull_with(
         project: &link.project,
     };
     let applied = resume::track(cfg, &id, resume::Op::Pull, &progress, || {
-        apply(
+        let mut applied = apply(
             root,
             &local,
             Transition {
@@ -122,7 +123,11 @@ pub fn pull_with(
                 write_journal(cfg, &id, &j)
             },
         )
-        .map_err(ClientError::from)
+        .map_err(ClientError::from)?;
+        let folders = apply_folders(root, &base_dirs, &target_dirs).map_err(ClientError::from)?;
+        applied.folders_made = folders.made;
+        applied.folders_removed = folders.removed;
+        Ok(applied)
     })?;
 
     clear_journal(cfg, &id);
@@ -145,13 +150,14 @@ pub fn print_report(link: &Link, r: &Report) {
         return;
     }
     println!(
-        "Downloaded into {}: {} file{} written ({}{}), {} removed.{}",
+        "Downloaded into {}: {} file{} written ({}{}), {} removed{}.{}",
         link.dir,
         r.applied.written,
         if r.applied.written == 1 { "" } else { "s" },
         crate::human::bytes(r.applied.bytes),
         moved_note(r.applied.moved),
         r.applied.removed,
+        folders_note(&r.applied),
         if r.resumed {
             " (finished an interrupted download)"
         } else {
@@ -167,5 +173,13 @@ pub(in crate::client) fn moved_note(moved: usize) -> String {
     match moved {
         0 => String::new(),
         n => format!(", {n} moved here without downloading"),
+    }
+}
+
+/// ", 2 empty folders made, 1 removed", or nothing when no folder changed.
+pub(in crate::client) fn folders_note(a: &Applied) -> String {
+    match (a.folders_made, a.folders_removed) {
+        (0, 0) => String::new(),
+        (m, r) => format!(", empty folders: {m} made, {r} removed"),
     }
 }

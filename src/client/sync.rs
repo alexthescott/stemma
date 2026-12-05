@@ -53,6 +53,9 @@ pub struct Report {
     pub added: u64,
     pub modified: u64,
     pub removed: u64,
+    /// Empty folders gained and lost.
+    pub folders_added: u64,
+    pub folders_removed: u64,
     /// The paths behind `removed` (the server caps the list; used by `sync --hard`).
     pub removed_paths: Vec<String>,
     pub unchanged: u64,
@@ -128,9 +131,16 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> ClientResult<Re
 
     let FolderScan {
         hashed,
+        dirs,
         files,
         warnings,
-    } = scan_folder(link, cfg, &id, opts.voice)?;
+    } = scan_folder(
+        link,
+        cfg,
+        &id,
+        opts.voice,
+        &scan::project_rules(detail.get("ignore")),
+    )?;
     let mut report = Report {
         files,
         line: link.line.clone(),
@@ -142,6 +152,7 @@ pub fn sync_once(link: &mut Link, cfg: &Path, opts: &Options) -> ClientResult<Re
         cfg,
         id: &id,
         hashed: &hashed,
+        dirs: &dirs,
         opts,
         progress: &progress,
         device: &device,
@@ -211,6 +222,8 @@ struct Push<'a> {
     cfg: &'a Path,
     id: &'a str,
     hashed: &'a [Hashed],
+    /// The folder's empty folders.
+    dirs: &'a [String],
     opts: &'a Options,
     progress: &'a Progress,
     device: &'a str,
@@ -224,11 +237,12 @@ fn send_files(push: &Push, link: &Link, session_id: &str, report: &mut Report) -
         cfg,
         id,
         hashed,
+        dirs,
         opts,
         progress,
         ..
     } = push;
-    let declared = declare_all(http, session_id, hashed, report)?;
+    let declared = declare_all(http, session_id, hashed, dirs, report)?;
     resume::save_upload(
         cfg,
         id,
@@ -276,8 +290,12 @@ fn commit_upload(
     device: &str,
     report: &Report,
 ) -> ClientResult<Option<Value>> {
+    let folders = match (report.folders_added, report.folders_removed) {
+        (0, 0) => String::new(),
+        (a, r) => format!(", {a} empty folders added, {r} removed"),
+    };
     let message = format!(
-        "sync: {} new, {} changed, {} removed ({})",
+        "sync: {} new, {} changed, {} removed{folders} ({})",
         report.added, report.modified, report.removed, device
     );
     let r = http.post_json(
@@ -368,14 +386,21 @@ fn project_lines(detail: &Value) -> Vec<(String, Option<String>)> {
 
 struct FolderScan {
     hashed: Vec<Hashed>,
+    dirs: Vec<String>,
     files: usize,
     warnings: Vec<String>,
 }
 
-fn scan_folder(link: &Link, cfg: &Path, id: &str, voice: Voice) -> ClientResult<FolderScan> {
+fn scan_folder(
+    link: &Link,
+    cfg: &Path,
+    id: &str,
+    voice: Voice,
+    rules: &IgnoreRules,
+) -> ClientResult<FolderScan> {
     let started = SystemTime::now();
     voice.say(&format!("Scanning {} ...", link.dir));
-    let sc = scan::scan(Path::new(&link.dir), &IgnoreRules::default())?;
+    let sc = scan::scan(Path::new(&link.dir), rules)?;
     let mut cache = scan::load_cache(cfg, id);
     let hashed = scan::hash_files(&sc.files, &mut cache, started, |i, n| {
         if i > 0 && i % 500 == 0 {
@@ -386,6 +411,7 @@ fn scan_folder(link: &Link, cfg: &Path, id: &str, voice: Voice) -> ClientResult<
     let _ = scan::save_cache(cfg, id, &cache);
     Ok(FolderScan {
         hashed,
+        dirs: sc.dirs,
         files: sc.files.len(),
         warnings: sc.warnings,
     })
@@ -439,6 +465,7 @@ fn declare_all(
     http: &Http,
     sid: &str,
     hashed: &[Hashed],
+    dirs: &[String],
     report: &mut Report,
 ) -> ClientResult<Declared> {
     let mut declared = Declared {
@@ -470,6 +497,14 @@ fn declare_all(
         declared.staged += field_u64(&r.body, "staged");
         declared.staged_bytes += field_u64(&r.body, "staged_bytes");
     }
+    // Always sent, even empty: it replaces the node's list, which is how a removed folder goes.
+    let r = http.post_json(
+        &format!("/api/uploads/{sid}/declare"),
+        &json!({ "files": [], "dirs": dirs }),
+    )?;
+    if !r.ok() {
+        return Err(r.error());
+    }
     Ok(declared)
 }
 
@@ -490,6 +525,8 @@ fn summarize_upload(http: &Http, sid: &str, report: &mut Report) -> ClientResult
     report.added = field_u64(&sum.body, "added");
     report.modified = field_u64(&sum.body, "modified");
     report.removed = field_u64(&sum.body, "removed");
+    report.folders_added = field_u64(&sum.body, "folders_added");
+    report.folders_removed = field_u64(&sum.body, "folders_removed");
     report.removed_paths = field_strings(&sum.body, "removed_paths");
     report.unchanged = field_u64(&sum.body, "unchanged");
     Ok(sum.body["can_commit"] == json!(true))

@@ -62,6 +62,7 @@ pub struct Snapshot {
 
 impl Manifest {
     /// Sorts entries by path (byte order) and rejects duplicates.
+    #[cfg(test)]
     pub fn new(entries: Vec<ManifestEntry>) -> Result<Self, ModelError> {
         Self::with_dirs(entries, Vec::new())
     }

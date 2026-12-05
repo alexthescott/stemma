@@ -802,6 +802,105 @@ fn down_follows_the_line_only_onto_a_clean_folder() {
     assert!(text(&w.store_cmd(&["verify"])).contains("all OK"));
 }
 
+/// Every folder under `root`, `/`-separated and sorted, empty or not.
+fn folders(root: &Path) -> Vec<String> {
+    fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) {
+        for e in fs::read_dir(dir).unwrap().flatten() {
+            if e.path().is_dir() {
+                let rel = format!("{prefix}{}", e.file_name().to_string_lossy());
+                out.push(rel.clone());
+                walk(&e.path(), &format!("{rel}/"), out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, "", &mut out);
+    out.sort();
+    out
+}
+
+/// An Ableton project made on one computer opens on another: its empty `Ableton Project Info`
+/// folder (the mark Live looks for) has to arrive, and folders dropped later have to leave.
+#[test]
+fn empty_folders_travel_both_ways_and_removals_follow() {
+    let w = signed_in_world();
+    let a = w.folder.clone();
+    let b = w.tmp.path().join("second-computer");
+    fs::create_dir_all(&b).unwrap();
+    let (a_str, b_str) = (a.to_str().unwrap(), b.to_str().unwrap());
+
+    w.put("MiddleEffort.als", b"set");
+    w.put("Samples/Imported/track_1.wav", &pattern(100_000, 3));
+    fs::create_dir_all(a.join("Ableton Project Info")).unwrap();
+    // A folder Finder has only scribbled in is empty as far as syncing goes.
+    w.put("Bounces/.DS_Store", b"junk");
+    w.ok(&[
+        "link", "duet", "--dir", a_str, "--create", "--line", "shared",
+    ]);
+    w.ok(&["sync", a_str]);
+
+    let checkout = w.tmp.path().join("checkout-one");
+    w.store_ok(&[
+        "checkout",
+        "duet",
+        "shared",
+        "--to",
+        checkout.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        folders(&checkout),
+        [
+            "Ableton Project Info",
+            "Bounces",
+            "Samples",
+            "Samples/Imported"
+        ],
+        "the node's version has the empty folders"
+    );
+
+    // The second computer gets the marker folder along with the files.
+    w.ok(&["link", "duet", "--dir", b_str, "--line", "shared"]);
+    w.ok(&["sync", "--down", b_str]);
+    assert!(b.join("Ableton Project Info").is_dir());
+    assert!(b.join("Bounces").is_dir());
+    assert!(
+        w.ok(&["sync", b_str]).contains("Up to date"),
+        "what came down is what the node holds"
+    );
+    assert!(w.ok(&["sync", a_str]).contains("Up to date"));
+    assert_eq!(w.versions("duet", "shared"), 1);
+
+    // A folder-only change is a version of its own, and the removal reaches the other side.
+    fs::remove_dir(a.join("Ableton Project Info")).unwrap();
+    fs::create_dir(a.join("Stems")).unwrap();
+    let out = w.ok(&["sync", a_str]);
+    assert!(out.contains("empty folders: 1 added, 1 removed"), "{out}");
+    assert_eq!(w.versions("duet", "shared"), 2);
+    let out = w.ok(&["sync", "--down", b_str]);
+    assert!(out.contains("empty folders: 1 made, 1 removed"), "{out}");
+    assert!(!b.join("Ableton Project Info").exists());
+    assert!(b.join("Stems").is_dir());
+    assert!(b.join("Bounces").is_dir(), "still in the version");
+
+    // A folder that gains a file stops being a folder entry, and arrives as part of the file.
+    fs::write(b.join("Stems/vocal.wav"), b"sung").unwrap();
+    w.ok(&["sync", b_str]);
+    w.ok(&["sync", "--down", a_str]);
+    assert_eq!(fs::read(a.join("Stems/vocal.wav")).unwrap(), b"sung");
+
+    // A removed folder goes only while it is empty: one holding a file the sync ignores (so it
+    // looks empty to the scan) keeps that file, and the folder with it.
+    fs::create_dir(a.join("Ideas")).unwrap();
+    w.ok(&["sync", a_str]);
+    w.ok(&["sync", "--down", b_str]);
+    fs::write(b.join("Ideas/riff.tmp"), b"riff").unwrap();
+    fs::remove_dir(a.join("Ideas")).unwrap();
+    w.ok(&["sync", a_str]);
+    w.ok(&["sync", "--down", b_str]);
+    assert_eq!(fs::read(b.join("Ideas/riff.tmp")).unwrap(), b"riff");
+    assert!(text(&w.store_cmd(&["verify"])).contains("all OK"));
+}
+
 #[test]
 fn down_leaves_files_the_project_ignores_alone() {
     let w = signed_in_world();

@@ -337,6 +337,33 @@ fn empty_files_and_empty_folder() {
 }
 
 #[test]
+fn empty_folders_are_recorded_and_ones_with_content_are_implied() {
+    let f = fixture();
+    write(&f.root, "song.als", b"set");
+    write(&f.root, "Samples/kick.wav", b"kick");
+    fs::create_dir_all(f.root.join("Ableton Project Info")).unwrap();
+    fs::create_dir_all(f.root.join("Samples/Processed/Empty")).unwrap();
+    // Ignored folders are not part of the folder.
+    fs::create_dir_all(f.root.join("Backup")).unwrap();
+    let out = ingest(&f).unwrap();
+    assert_eq!(
+        out.manifest.dirs(),
+        ["Ableton Project Info", "Samples/Processed/Empty"]
+    );
+    assert_eq!(paths(&out), ["Samples/kick.wav", "song.als"]);
+    // The same folder twice is the same version.
+    assert_eq!(ingest(&f).unwrap().manifest.id(), out.manifest.id());
+}
+
+#[test]
+fn an_empty_folder_a_windows_machine_could_not_hold_is_refused() {
+    let f = fixture();
+    write(&f.root, "song.als", b"set");
+    fs::create_dir_all(f.root.join("con")).unwrap();
+    assert!(matches!(ingest(&f), Err(IngestError::Rejected(_))));
+}
+
+#[test]
 fn not_a_directory() {
     let f = fixture();
     let err = ingest_dir(&f.store, &f.root.join("nope"), &IgnoreRules::default(), &[]).unwrap_err();
