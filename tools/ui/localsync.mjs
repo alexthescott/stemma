@@ -171,6 +171,8 @@ export async function localsync(ctx) {
     // Reconcile: files that differ, with both versions playable side by side.
     await page.click('a', 'reconcile');
     await page.waitFor("document.querySelector('.ls-files')", 'the file list');
+    check(await page.eval("document.querySelectorAll('.ls-opt').length === 4 && [...document.querySelectorAll('.ls-opt')].every((c) => { const r = c.getBoundingClientRect(); return [...c.querySelectorAll('.button')].every((b) => { const q = b.getBoundingClientRect(); return q.left >= r.left - 0.5 && q.right <= r.right + 0.5; }); })"), 'every choice\'s button stays inside its card');
+    check(await page.eval("new Set([...document.querySelectorAll('.ls-opt p')].map((p) => Math.round(p.getBoundingClientRect().top))).size === 1"), 'the choices\' texts start level even when a title wraps');
     t = await page.text();
     check(/rain\.flac/.test(t) && /conflict/.test(t) && /wind\.wav/.test(t) && /idea\.txt/.test(t), 'the reconcile screen lists conflicts, the node\'s files and mine');
     await page.click('.ls-file', 'rain.flac');
