@@ -1,3 +1,4 @@
+use super::testkit::{manifest, repo};
 use super::*;
 use crate::ingest::IgnoreRules;
 use crate::model::ManifestEntry;
@@ -9,30 +10,6 @@ use crate::repo::AutoKind;
 use crate::store::ingest_reader;
 use std::sync::Arc;
 use tempfile::TempDir;
-
-pub(super) fn repo() -> (TempDir, Repo) {
-    let dir = TempDir::new().unwrap();
-    let dd = DataDir::init(&dir.path().join("store")).unwrap();
-    let repo = Repo::open(&dd).unwrap().with_clock(|| 1_700_000_000);
-    (dir, repo)
-}
-
-fn manifest(repo: &Repo, files: &[(&str, &[u8])]) -> Manifest {
-    let entries = files
-        .iter()
-        .map(|(path, data)| {
-            let rec = ingest_reader(repo.blobs(), *data).unwrap();
-            ManifestEntry {
-                path: (*path).into(),
-                size: rec.size,
-                executable: false,
-                file_hash: rec.file_hash,
-                chunks: rec.chunks,
-            }
-        })
-        .collect();
-    Manifest::new(entries).unwrap()
-}
 
 fn object_count(repo: &Repo) -> usize {
     repo.blobs().list().unwrap().len()

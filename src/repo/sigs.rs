@@ -238,27 +238,12 @@ impl Repo {
 mod tests {
     use super::*;
     use crate::identity::NodeKey;
-    use crate::model::{Manifest, ManifestEntry};
+    use crate::repo::testkit::{manifest, repo};
     use crate::repo::CommitInfo;
-    use crate::repo::{DataDir, MAIN_LINE};
-    use crate::store::ingest_reader;
-
-    fn repo() -> (tempfile::TempDir, Repo) {
-        let dir = tempfile::tempdir().unwrap();
-        let dd = DataDir::init(&dir.path().join("s")).unwrap();
-        (dir, Repo::open(&dd).unwrap().with_clock(|| 1_700_000_000))
-    }
+    use crate::repo::MAIN_LINE;
 
     fn commit(r: &mut Repo, pid: i64, text: &[u8]) -> Hash {
-        let rec = ingest_reader(r.blobs(), text).unwrap();
-        let m = Manifest::new(vec![ManifestEntry {
-            path: "a.txt".into(),
-            size: rec.size,
-            executable: false,
-            file_hash: rec.file_hash,
-            chunks: rec.chunks,
-        }])
-        .unwrap();
+        let m = manifest(r, &[("a.txt", text)]);
         r.commit(
             pid,
             MAIN_LINE,

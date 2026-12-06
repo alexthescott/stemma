@@ -149,7 +149,7 @@ impl Repo {
 
 #[cfg(test)]
 mod tests {
-    use crate::repo::tests::repo;
+    use crate::repo::testkit::repo;
     use crate::repo::Role;
 
     const HOME: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

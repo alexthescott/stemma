@@ -165,13 +165,7 @@ impl Repo {
 mod tests {
     use super::*;
     use crate::identity::NodeKey;
-    use crate::repo::DataDir;
-
-    fn repo() -> (tempfile::TempDir, Repo) {
-        let dir = tempfile::tempdir().unwrap();
-        let dd = DataDir::init(&dir.path().join("s")).unwrap();
-        (dir, Repo::open(&dd).unwrap().with_clock(|| 1_700_000_000))
-    }
+    use crate::repo::testkit::repo;
 
     #[test]
     fn a_binding_pins_the_ml_dsa_key_and_renames_the_peer_everywhere() {

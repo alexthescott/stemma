@@ -947,4 +947,6 @@ fn insert_snapshot(
 }
 
 #[cfg(test)]
+pub(crate) mod testkit;
+#[cfg(test)]
 mod tests;

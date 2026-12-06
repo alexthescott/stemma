@@ -407,7 +407,7 @@ fn prune_removed(to: &LooseFileStore, kept: &[Hash]) -> Result<usize, RepoError>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Manifest, ManifestEntry};
+    use crate::repo::testkit::manifest;
     use crate::repo::CommitInfo;
     use crate::repo::{Repo, MAIN_LINE};
     use crate::store::ingest_reader;
@@ -421,23 +421,11 @@ mod tests {
     }
 
     fn commit(repo: &mut Repo, pid: i64, files: &[(&str, &[u8])], msg: &str) {
-        let entries = files
-            .iter()
-            .map(|(p, d)| {
-                let r = ingest_reader(repo.blobs(), *d).unwrap();
-                ManifestEntry {
-                    path: (*p).into(),
-                    size: r.size,
-                    executable: false,
-                    file_hash: r.file_hash,
-                    chunks: r.chunks,
-                }
-            })
-            .collect();
+        let m = manifest(repo, files);
         repo.commit(
             pid,
             MAIN_LINE,
-            &Manifest::new(entries).unwrap(),
+            &m,
             CommitInfo {
                 author: "t",
                 message: msg,

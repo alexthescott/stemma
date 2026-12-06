@@ -268,7 +268,6 @@ pub fn parse_size(text: &str) -> std::result::Result<u64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::repo::CommitInfo;
 
     #[test]
     fn sizes_are_read_in_the_units_people_type() {
@@ -291,42 +290,12 @@ mod tests {
         assert!(parse_size("").is_err());
     }
 
-    use crate::model::ManifestEntry;
-    use crate::repo::DataDir;
-    use crate::store::ingest_reader;
-
-    fn repo() -> (tempfile::TempDir, Repo) {
-        let d = tempfile::tempdir().unwrap();
-        let dd = DataDir::init(&d.path().join("s")).unwrap();
-        (d, Repo::open(&dd).unwrap().with_clock(|| 1_700_000_000))
-    }
+    use crate::repo::testkit::{commit_files, repo};
 
     fn commit(r: &mut Repo, project: &str, line: &str, files: &[(&str, Vec<u8>)]) {
         let pid = r.project_id(project).unwrap();
-        let entries = files
-            .iter()
-            .map(|(p, data)| {
-                let rec = ingest_reader(r.blobs(), &data[..]).unwrap();
-                ManifestEntry {
-                    path: (*p).into(),
-                    size: rec.size,
-                    executable: false,
-                    file_hash: rec.file_hash,
-                    chunks: rec.chunks,
-                }
-            })
-            .collect();
-        let m = crate::model::Manifest::new(entries).unwrap();
-        r.commit(
-            pid,
-            line,
-            &m,
-            CommitInfo {
-                author: "t",
-                message: "m",
-            },
-        )
-        .unwrap();
+        let files: Vec<(&str, &[u8])> = files.iter().map(|(p, d)| (*p, &d[..])).collect();
+        commit_files(r, pid, line, &files);
     }
 
     fn measure(r: &Repo) -> StorageReport {

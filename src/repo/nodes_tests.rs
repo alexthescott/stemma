@@ -1,16 +1,10 @@
+use super::testkit::repo;
 use super::*;
 use crate::db::MIGRATIONS;
 use tempfile::TempDir;
 
 const KEY_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const KEY_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-
-fn repo() -> (TempDir, Repo) {
-    let dir = TempDir::new().unwrap();
-    let dd = DataDir::init(&dir.path().join("store")).unwrap();
-    let repo = Repo::open(&dd).unwrap().with_clock(|| 1_700_000_000);
-    (dir, repo)
-}
 
 #[test]
 fn v26_applies_to_a_v25_database_and_keeps_what_was_there() {

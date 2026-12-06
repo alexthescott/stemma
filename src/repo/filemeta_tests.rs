@@ -1,8 +1,7 @@
 use super::*;
-use crate::model::{Manifest, ManifestEntry};
+use crate::repo::testkit::manifest;
 use crate::repo::CommitInfo;
 use crate::repo::{DataDir, Role, MAIN_LINE};
-use crate::store::ingest_reader;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -18,23 +17,6 @@ fn node(start: u64) -> (TempDir, Repo, Arc<AtomicU64>) {
         .unwrap()
         .with_clock(move || c.load(Ordering::SeqCst));
     (dir, repo, clock)
-}
-
-fn manifest(repo: &Repo, files: &[(&str, &[u8])]) -> Manifest {
-    let entries = files
-        .iter()
-        .map(|(path, data)| {
-            let rec = ingest_reader(repo.blobs(), *data).unwrap();
-            ManifestEntry {
-                path: (*path).into(),
-                size: rec.size,
-                executable: false,
-                file_hash: rec.file_hash,
-                chunks: rec.chunks,
-            }
-        })
-        .collect();
-    Manifest::new(entries).unwrap()
 }
 
 fn user(r: &mut Repo, name: &str) -> i64 {

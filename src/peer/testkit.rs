@@ -1,30 +1,10 @@
-use crate::model::{Manifest, ManifestEntry};
-use crate::repo::{DataDir, Repo};
-use crate::store::ingest_reader;
-use tempfile::TempDir;
-
-pub fn node(name: &str) -> (TempDir, Repo) {
-    let dir = TempDir::new().unwrap();
-    let dd = DataDir::init(&dir.path().join(name)).unwrap();
-    let repo = Repo::open(&dd).unwrap().with_clock(|| 1_700_000_000);
-    (dir, repo)
-}
+use crate::model::Manifest;
+pub use crate::repo::testkit::repo_named as node;
+use crate::repo::Repo;
 
 pub fn manifest(repo: &Repo, files: &[(&str, Vec<u8>)]) -> Manifest {
-    let entries = files
-        .iter()
-        .map(|(path, data)| {
-            let rec = ingest_reader(repo.blobs(), &data[..]).unwrap();
-            ManifestEntry {
-                path: (*path).into(),
-                size: rec.size,
-                executable: false,
-                file_hash: rec.file_hash,
-                chunks: rec.chunks,
-            }
-        })
-        .collect();
-    Manifest::new(entries).unwrap()
+    let files: Vec<(&str, &[u8])> = files.iter().map(|(p, d)| (*p, &d[..])).collect();
+    crate::repo::testkit::manifest(repo, &files)
 }
 
 /// `len` bytes that don't compress or chunk alike, different for each `seed`.
