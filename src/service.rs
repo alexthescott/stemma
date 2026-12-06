@@ -64,7 +64,9 @@ pub trait ServiceManager {
     /// False when it was not installed.
     fn uninstall(&self, kind: Kind, home: &Path) -> Res<bool>;
     fn state(&self, kind: Kind, home: &Path) -> State;
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))] // only the tray asks
     fn starts_at_login(&self, kind: Kind, home: &Path) -> Res<bool>;
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))] // only the tray asks
     /// Affects only the next login: never removes, stops or starts the agent, so the tray can turn
     /// its own agent off and keep running.
     fn set_starts_at_login(&self, kind: Kind, home: &Path, on: bool) -> Res<()>;

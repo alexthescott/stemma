@@ -79,6 +79,18 @@ pub fn pairing_proof(secret: &str, joiner_pubkey: &str) -> String {
 
 const MAX_PEER_NAME: usize = 64;
 
+/// A name another node (or this computer's host name) offers, cut to what a peer name may hold.
+pub fn fit_peer_name(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if out.len() + c.len_utf8() > MAX_PEER_NAME {
+            break;
+        }
+        out.push(c);
+    }
+    out.trim_end().to_owned()
+}
+
 fn peer_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Peer> {
     Ok(Peer {
         id: r.get(0)?,
@@ -464,6 +476,14 @@ impl Repo {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_long_host_name_is_cut_to_a_valid_peer_name() {
+        let long = "é".repeat(80);
+        let fit = super::fit_peer_name(&long);
+        assert!(fit.len() <= super::MAX_PEER_NAME && !fit.is_empty());
+        assert_eq!(super::fit_peer_name("mini"), "mini");
+    }
+
     use super::*;
     use crate::repo::DataDir;
     use std::sync::atomic::{AtomicU64, Ordering};
