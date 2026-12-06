@@ -4,7 +4,6 @@
 use super::error::{ClientError, ClientResult};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub const CLIENT_DIR_ENV: &str = "STEMMA_CLIENT_DIR";
@@ -220,25 +219,14 @@ mod vault {
 
 /// Writes `dir/name` atomically (temp file, fsync, rename) with owner-only permissions.
 pub fn write_private(dir: &Path, name: &str, text: &str) -> ClientResult<()> {
-    // The server, the tray and the command line all write here, so the temp name is their own.
-    static NEXT_TMP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let io = |what: &str, e: std::io::Error| ClientError::local(what, e);
     create_private_dir(dir).map_err(|e| io("cannot create the config directory", e))?;
-    let n = NEXT_TMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = dir.join(format!("{name}.{}-{n}.tmp", std::process::id()));
-    let written = private_file(&tmp)
-        .and_then(|mut file| {
-            file.write_all(text.as_bytes())
-                .and_then(|()| file.sync_all())
-        })
+    let how = crate::platform::Atomic {
+        private: true,
+        ..Default::default()
+    };
+    crate::platform::write_atomic(&dir.join(name), text.as_bytes(), how)
         .map_err(|e| io(&format!("cannot write {name}"), e))
-        .and_then(|()| {
-            std::fs::rename(&tmp, dir.join(name)).map_err(|e| io(&format!("cannot save {name}"), e))
-        });
-    if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    written
 }
 
 /// How old a temp file of [`write_private`] must be before [`sweep_stale_tmp`] removes it. A
@@ -287,25 +275,6 @@ pub fn sweep_stale_tmp(dir: &Path, older_than: std::time::Duration) -> usize {
         }
     }
     removed
-}
-
-#[cfg(unix)]
-pub(crate) fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)
-}
-
-/// Windows: created, then locked to its owner before anything is written into it.
-#[cfg(not(unix))]
-pub(crate) fn private_file(path: &Path) -> std::io::Result<std::fs::File> {
-    let f = std::fs::File::create(path)?;
-    crate::platform::restrict_to_owner(path)?;
-    Ok(f)
 }
 
 #[cfg(unix)]

@@ -68,7 +68,7 @@ pub fn update<T>(
     creds::create_private_dir(dir)
         .map_err(|e| ClientError::local("cannot create the config directory", e))?;
     let lock_path = dir.join(LOCK_FILE);
-    let lock = creds::private_file(&lock_path)
+    let lock = crate::platform::private_file(&lock_path, false)
         .map_err(|e| ClientError::local("cannot open the links lock", e))?;
     lock.lock()
         .map_err(|e| ClientError::local("cannot lock the links", e))?;

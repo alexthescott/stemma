@@ -301,13 +301,11 @@ impl DataDir {
         change(&mut config);
         let text =
             toml::to_string_pretty(&config).map_err(|e| DataDirError::BadConfig(e.to_string()))?;
-        let tmp = self.root.join("tmp").join("config.toml.new");
-        {
-            let mut f = File::create(&tmp)?;
-            io::Write::write_all(&mut f, text.as_bytes())?;
-            f.sync_all()?;
-        }
-        fs::rename(&tmp, Self::config_path(&self.root))?;
+        let how = crate::platform::Atomic {
+            staging: Some(&self.root.join("tmp")),
+            ..Default::default()
+        };
+        crate::platform::write_atomic(&Self::config_path(&self.root), text.as_bytes(), how)?;
         self.config = config;
         Ok(())
     }
@@ -347,9 +345,7 @@ impl DataDir {
         io::Write::write_all(&mut f, line.as_bytes())?;
         lock.sync_all()?;
         // Written beside and renamed into place, so a reader never sees half an address.
-        let staged = root.join("LOCK.addr.tmp");
-        fs::write(&staged, line)?;
-        fs::rename(staged, root.join("LOCK.addr"))
+        crate::platform::replace_file(&root.join("LOCK.addr"), line.as_bytes())
     }
 
     /// Exclusive advisory lock; keep the returned file alive while serving.

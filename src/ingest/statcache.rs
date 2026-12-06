@@ -6,7 +6,6 @@ use crate::model::{Hash, Manifest, ManifestEntry};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -39,21 +38,8 @@ impl StatCache {
 
     /// Written to a temporary name and renamed, so a crash leaves the old cache or the new one.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        let dir = path.parent().unwrap_or(Path::new("."));
-        fs::create_dir_all(dir)?;
-        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-        let written = serde_json::to_vec(self)
-            .map_err(std::io::Error::other)
-            .and_then(|bytes| {
-                let mut f = fs::File::create(&tmp)?;
-                f.write_all(&bytes)?;
-                f.sync_all()
-            })
-            .and_then(|()| fs::rename(&tmp, path));
-        if written.is_err() {
-            let _ = fs::remove_file(&tmp);
-        }
-        written
+        let bytes = serde_json::to_vec(self).map_err(std::io::Error::other)?;
+        crate::platform::replace_file(path, &bytes)
     }
 
     pub fn is_empty(&self) -> bool {

@@ -57,10 +57,11 @@ impl ArrivalFile {
             return;
         };
         // Whole or not at all: the server may read it at any moment.
-        let tmp = self.path.with_extension("tmp");
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, &self.path);
-        }
+        let how = crate::platform::Atomic {
+            quick: true,
+            ..Default::default()
+        };
+        let _ = crate::platform::write_atomic(&self.path, &text, how);
     }
 }
 

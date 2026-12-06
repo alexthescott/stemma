@@ -204,14 +204,12 @@ impl Drop for Mirror {
 /// Writes through a temporary file and a rename, so a reader never sees half a snapshot. No
 /// fsync: this runs twice a second during a transfer, and a lost snapshot is replaced by the next.
 fn write_atomic(path: &Path, snap: &Snapshot) {
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let tmp = path.with_extension("json.tmp");
     if let Ok(bytes) = serde_json::to_vec(snap) {
-        if std::fs::write(&tmp, bytes).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
-        }
+        let how = crate::platform::Atomic {
+            quick: true,
+            ..Default::default()
+        };
+        let _ = crate::platform::write_atomic(path, &bytes, how);
     }
 }
 

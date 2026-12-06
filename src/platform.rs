@@ -32,23 +32,86 @@ pub fn sync_dir(dir: &Path) {
     let _ = dir;
 }
 
-/// Atomic replace (`<path>.new`, fsync, rename): a reader sees the old file or the new one, never
-/// half. Small files only (config, service definitions, status).
-pub fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// How [`write_atomic`] treats the file.
+#[derive(Clone, Copy, Default)]
+pub struct Atomic<'a> {
+    /// Owner-only (`0600`; an owner-only ACL on Windows) from the moment it exists.
+    pub private: bool,
+    /// No fsync of the file or the folder: for files rewritten often, where a lost write is
+    /// replaced by the next one.
+    pub quick: bool,
+    /// Stage in this folder instead of beside `path`. It must be on the same filesystem.
+    pub staging: Option<&'a Path>,
+}
+
+/// Replaces `path` so a reader sees the old file or the new one, never half. The staging file is
+/// `<name>.<pid>-<n>.tmp`, which is unique to this call because several processes may write one
+/// file, and which `client::creds::sweep_stale_tmp` cleans up after a crash. Small files only.
+pub fn write_atomic(path: &Path, bytes: &[u8], how: Atomic) -> io::Result<()> {
     use std::io::Write;
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let dir = path.parent().unwrap_or(Path::new("."));
+    let stage_dir = how.staging.unwrap_or(dir);
     std::fs::create_dir_all(dir)?;
-    let mut staged_name = path.file_name().unwrap_or_default().to_owned();
-    staged_name.push(".new");
-    let staged = dir.join(staged_name);
-    let written = std::fs::File::create(&staged)
-        .and_then(|mut f| f.write_all(bytes).and_then(|()| f.sync_all()))
-        .and_then(|()| std::fs::rename(&staged, path));
+    std::fs::create_dir_all(stage_dir)?;
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let staged = stage_dir.join(format!("{name}.{}-{n}.tmp", std::process::id()));
+    let written = if how.private {
+        private_file(&staged, true)
+    } else {
+        std::fs::File::create(&staged)
+    }
+    .and_then(|mut f| {
+        f.write_all(bytes)?;
+        if !how.quick {
+            f.sync_all()?;
+        }
+        Ok(())
+    })
+    .and_then(|()| std::fs::rename(&staged, path));
     if written.is_err() {
         let _ = std::fs::remove_file(&staged);
     }
-    sync_dir(dir);
+    if !how.quick {
+        sync_dir(dir);
+    }
     written
+}
+
+/// [`write_atomic`] with the defaults: fsynced, readable as usual, staged beside the file.
+pub fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_atomic(path, bytes, Atomic::default())
+}
+
+/// A file only its owner can read, for keys and tokens. `create_new` refuses a file that is
+/// already there; otherwise it is emptied.
+#[cfg(unix)]
+pub fn private_file(path: &Path, create_new: bool) -> io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).mode(0o600);
+    if create_new {
+        open.create_new(true);
+    } else {
+        open.create(true).truncate(true);
+    }
+    open.open(path)
+}
+
+/// Windows: created, then locked to its owner before anything is written into it.
+#[cfg(not(unix))]
+pub fn private_file(path: &Path, create_new: bool) -> io::Result<std::fs::File> {
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true);
+    if create_new {
+        open.create_new(true);
+    } else {
+        open.create(true).truncate(true);
+    }
+    let f = open.open(path)?;
+    restrict_to_owner(path)?;
+    Ok(f)
 }
 
 /// The filesystem root if neither `$HOME` nor `%USERPROFILE%` is set.
@@ -490,6 +553,52 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names, vec![std::ffi::OsString::from("config.toml")]);
+    }
+
+    #[test]
+    fn two_writers_of_one_file_never_share_a_staging_name() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("links.json");
+        std::thread::scope(|s| {
+            for i in 0..8 {
+                let path = &path;
+                s.spawn(move || {
+                    for _ in 0..20 {
+                        write_atomic(path, format!("{i}").as_bytes(), Atomic::default()).unwrap();
+                    }
+                });
+            }
+        });
+        let left: Vec<_> = std::fs::read_dir(d.path()).unwrap().collect();
+        assert_eq!(left.len(), 1, "no staging file is left behind");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_private_write_is_owner_only_and_can_stage_elsewhere() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let (path, stage) = (d.path().join("entries/a.json"), d.path().join("tmp"));
+        let how = Atomic {
+            private: true,
+            quick: true,
+            staging: Some(&stage),
+        };
+        write_atomic(&path, b"x", how).unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(std::fs::read_dir(&stage).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_private_file_can_be_refused_when_it_exists() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("k");
+        private_file(&path, true).unwrap();
+        assert!(private_file(&path, true).is_err());
+        assert!(private_file(&path, false).is_ok());
     }
 
     #[test]

@@ -182,7 +182,7 @@ impl Store {
         let tmp_dir = account.join("tmp");
         creds::create_private_dir(&tmp_dir).ok()?;
         let tmp = self.fresh_tmp(&tmp_dir);
-        let file = creds::private_file(&tmp).ok()?;
+        let file = crate::platform::private_file(&tmp, false).ok()?;
         // Keyed by the content when it has an identity, so two addresses share one copy.
         let body = match meta.etag.as_deref() {
             Some(etag) => hash_hex(&[etag]),
@@ -214,17 +214,14 @@ impl Store {
         let tmp_dir = account.join("tmp");
         let path = Self::entry_path(account, url);
         creds::create_private_dir(path.parent()?).ok()?;
-        let tmp = self.fresh_tmp(&tmp_dir);
-        let mut file = creds::private_file(&tmp).ok()?;
-        let written = file
-            .write_all(serde_json::to_string(entry).ok()?.as_bytes())
-            .and_then(|()| file.sync_all())
-            .and_then(|()| fs::rename(&tmp, &path));
-        if written.is_err() {
-            let _ = fs::remove_file(&tmp);
-            return None;
-        }
-        Some(())
+        creds::create_private_dir(&tmp_dir).ok()?;
+        let how = crate::platform::Atomic {
+            private: true,
+            staging: Some(&tmp_dir),
+            ..Default::default()
+        };
+        let bytes = serde_json::to_vec(entry).ok()?;
+        crate::platform::write_atomic(&path, &bytes, how).ok()
     }
 
     fn wrote_one(&self) {

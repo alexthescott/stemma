@@ -109,7 +109,7 @@ fn load_or_create_seed(root: &Path, tmp: &Path, file: &str) -> Result<[u8; 32], 
     fs::create_dir_all(tmp).map_err(io)?;
     let staged = tmp.join(format!("{file}-{}", random_hex(6)));
     {
-        let mut f = private_file(&staged).map_err(io)?;
+        let mut f = crate::platform::private_file(&staged, true).map_err(io)?;
         f.write_all(hex(&random_seed()).as_bytes()).map_err(io)?;
         f.write_all(b"\n").map_err(io)?;
         f.sync_all().map_err(io)?;
@@ -238,27 +238,6 @@ impl NodeKey {
             body,
         }
     }
-}
-
-#[cfg(unix)]
-fn private_file(path: &Path) -> std::io::Result<fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-}
-
-/// Windows: created, then locked to its owner before the key is written into it.
-#[cfg(not(unix))]
-fn private_file(path: &Path) -> std::io::Result<fs::File> {
-    let f = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)?;
-    crate::platform::restrict_to_owner(path)?;
-    Ok(f)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
