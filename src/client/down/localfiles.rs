@@ -14,6 +14,61 @@ pub fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, DownError> {
     })
 }
 
+/// A file the person changed while a sync was running: it is left as it is, nothing further is
+/// touched, and nothing is lost. One text for every flow that writes into a folder.
+pub(in crate::client) fn changed_meanwhile(p: &str) -> DownError {
+    DownError::Refused(format!(
+        "{p} was changed on this computer while this was running, so it was left as it is and \
+         nothing further was touched. Nothing is lost; check the folder and try again."
+    ))
+}
+
+/// A new file's name is taken by something no synced version has (an ignored junk file, say).
+pub(in crate::client) fn unseen_in_the_way(p: &str) -> DownError {
+    DownError::Refused(format!(
+        "{p} already exists here but is not part of any synced version, so it will not be \
+         overwritten. Move it away and try again. Nothing was changed."
+    ))
+}
+
+/// Pairs each new name with an old one that is the same file on a drive that ignores case, so a
+/// case-only rename is done in place and never as a write followed by a delete (which would
+/// delete the file). Each old name is used once. Returns `(new, old)` in the order of `news`.
+pub(in crate::client) fn pair_case_renames<'a>(
+    root: &Path,
+    news: impl IntoIterator<Item = &'a str>,
+    olds: impl IntoIterator<Item = &'a str>,
+) -> Vec<(&'a str, &'a str)> {
+    let olds: Vec<&str> = olds.into_iter().collect();
+    let mut out: Vec<(&str, &str)> = Vec::new();
+    for new in news {
+        let old = olds
+            .iter()
+            .find(|o| !out.iter().any(|(_, used)| used == *o) && same_file_by_case(root, o, new));
+        if let Some(old) = old {
+            out.push((new, old));
+        }
+    }
+    out
+}
+
+/// `trash/<rel>`, or `trash/<rel>.<n>` when that is taken, with its folder made: nothing already
+/// in the trash is ever replaced.
+pub(in crate::client) fn trash_slot(trash: &Path, rel: &str) -> Result<PathBuf, DownError> {
+    let base = safe_join(trash, rel)?;
+    if let Some(parent) = base.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|x| failed(&format!("cannot create {}", parent.display()), x))?;
+    }
+    let mut to = base.clone();
+    let mut n = 0u32;
+    while fs::symlink_metadata(&to).is_ok() {
+        n += 1;
+        to = PathBuf::from(format!("{}.{n}", base.display()));
+    }
+    Ok(to)
+}
+
 /// Where a server file may be written or removed: inside the folder and never through a symlink
 /// in it. Scanning never follows symlinks, so a file behind one looks missing and is refetched.
 pub fn write_path(root: &Path, rel: &str) -> Result<PathBuf, DownError> {
@@ -187,5 +242,37 @@ pub(in crate::client) fn prune_empty_parents(root: &Path, file: &Path) {
             break; // not empty (or not ours to remove): stop, never recurse
         }
         dir = d.parent();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trash_slot_never_reuses_a_name_and_makes_its_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let first = trash_slot(d.path(), "a/b.wav").unwrap();
+        assert_eq!(first, d.path().join("a/b.wav"));
+        fs::write(&first, b"1").unwrap();
+        let second = trash_slot(d.path(), "a/b.wav").unwrap();
+        assert_eq!(second, d.path().join("a/b.wav.1"));
+        assert!(trash_slot(d.path(), "../x").is_err());
+    }
+
+    #[test]
+    fn case_renames_pair_each_old_name_once() {
+        let d = tempfile::tempdir().unwrap();
+        // Only a drive that ignores case ever pairs; on one that doesn't, nothing does.
+        fs::write(d.path().join("Kick.wav"), b"k").unwrap();
+        let pairs = pair_case_renames(
+            d.path(),
+            ["kick.wav", "KICK.wav", "snare.wav"],
+            ["Kick.wav"],
+        );
+        assert!(pairs.len() <= 1, "{pairs:?}");
+        if let Some((new, old)) = pairs.first() {
+            assert_eq!((*new, *old), ("kick.wav", "Kick.wav"));
+        }
     }
 }

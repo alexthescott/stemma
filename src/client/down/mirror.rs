@@ -7,12 +7,12 @@ use super::super::sync::connect;
 use super::super::Voice;
 use super::applying::{clear_journal, in_use_or_failed, install_new};
 use super::localfiles::{
-    current_hash, prune_empty_parents, rename_case, safe_join, same_file_by_case, sync_dir,
-    write_path,
+    changed_meanwhile, current_hash, pair_case_renames, prune_empty_parents, rename_case, sync_dir,
+    trash_slot, write_path,
 };
 use super::match_folders;
 use super::transfer::{fetch_manifest, fetch_tree, line_head, stage_all, Got, HttpSource};
-use super::{failed, ApplyOptions, Changes, DownError, Entry, Source};
+use super::{ApplyOptions, Changes, DownError, Entry, Source};
 use std::collections::BTreeMap;
 use std::fs::{self};
 use std::path::{Path, PathBuf};
@@ -97,17 +97,7 @@ pub(in crate::client) fn move_to_trash(
     rel: &str,
     from: &Path,
 ) -> Result<(), DownError> {
-    let mut to = safe_join(trash, rel)?;
-    if let Some(parent) = to.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|x| failed(&format!("cannot create {}", parent.display()), x))?;
-    }
-    let mut n = 0u32;
-    while fs::symlink_metadata(&to).is_ok() {
-        n += 1;
-        let name = format!("{}.{n}", safe_join(trash, rel)?.display());
-        to = PathBuf::from(name);
-    }
+    let to = trash_slot(trash, rel)?;
     crate::platform::retry_in_use(|| fs::rename(from, &to))
         .map_err(|x| in_use_or_failed("move to the trash", from, x))?;
     if let Some(parent) = to.parent() {
@@ -172,13 +162,6 @@ pub fn mirror_apply(
     Ok(done)
 }
 
-fn changed_meanwhile(p: &str) -> DownError {
-    DownError::Refused(format!(
-        "{p} was changed on this computer while this was running, so it was left as it is and \
-         nothing further was touched. Nothing is lost; run again."
-    ))
-}
-
 /// Case-only renames on a drive that ignores case: the old and new names are one file here, so
 /// each is renamed in place rather than trashed under the old name. Returns new name -> old name.
 fn rename_cases_in_place<'a>(
@@ -188,15 +171,13 @@ fn rename_cases_in_place<'a>(
 ) -> Result<BTreeMap<&'a str, &'a str>, DownError> {
     // Every pair is found before anything is renamed: renaming a folder changes how the next
     // pair's old name is spelled here.
-    let mut case_renamed: BTreeMap<&str, &str> = BTreeMap::new();
-    for e in &plan.new_files {
-        let old = plan.extras.iter().find(|p| {
-            !case_renamed.values().any(|o| o == p) && same_file_by_case(root, p, &e.path)
-        });
-        if let Some(old) = old {
-            case_renamed.insert(&e.path, old);
-        }
-    }
+    let case_renamed: BTreeMap<&str, &str> = pair_case_renames(
+        root,
+        plan.new_files.iter().map(|e| e.path.as_str()),
+        plan.extras.iter().map(String::as_str),
+    )
+    .into_iter()
+    .collect();
     for (new, old) in &case_renamed {
         if current_hash(&write_path(root, old)?)?.as_ref() != local.get(*old) {
             return Err(changed_meanwhile(old));

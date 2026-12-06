@@ -1,7 +1,7 @@
 use super::super::localcopy::InFolder;
 use super::localfiles::{
-    current_hash, prune_empty_parents, rename_case, safe_join, same_file_by_case, sync_dir,
-    write_path,
+    changed_meanwhile, current_hash, pair_case_renames, prune_empty_parents, rename_case,
+    safe_join, sync_dir, unseen_in_the_way, write_path,
 };
 use super::transfer::{stage_all, Got};
 use super::{failed, Applied, ApplyOptions, Changes, DownError, Entry, Source};
@@ -83,10 +83,7 @@ fn check_state(
         {
             let dest = safe_join(root, p)?;
             if fs::symlink_metadata(&dest).is_ok() {
-                return Err(DownError::Refused(format!(
-                    "{p} already exists here but is not part of any synced version, so it will not be \
-                     overwritten. Move it away and run again. Nothing was changed."
-                )));
+                return Err(unseen_in_the_way(p));
             }
         }
     }
@@ -213,26 +210,24 @@ fn by_path(entries: &[Entry]) -> BTreeMap<&str, &Entry> {
     entries.iter().map(|e| (e.path.as_str(), e)).collect()
 }
 
-/// Case-only renames on a drive that ignores case: both names are one file here, so it is renamed
-/// in place, never written and then removed. New name -> the old entry.
+/// New name -> the old entry, for files renamed only in case (see `pair_case_renames`). Only an
+/// old file the folder still has, unchanged, can be renamed in place.
 fn case_renames<'a>(
     root: &Path,
     local: &BTreeMap<String, String>,
     base: &BTreeMap<&'a str, &'a Entry>,
     target: &BTreeMap<&'a str, &'a Entry>,
 ) -> BTreeMap<&'a str, &'a Entry> {
-    target
-        .keys()
-        .filter(|p| !base.contains_key(*p))
-        .filter_map(|new| {
-            base.values()
-                .find(|old| {
-                    !target.contains_key(old.path.as_str())
-                        && local.get(&old.path) == Some(&old.hash)
-                        && same_file_by_case(root, &old.path, new)
-                })
-                .map(|old| (*new, *old))
+    let olds = base
+        .values()
+        .filter(|old| {
+            !target.contains_key(old.path.as_str()) && local.get(&old.path) == Some(&old.hash)
         })
+        .map(|old| old.path.as_str());
+    let news = target.keys().copied().filter(|p| !base.contains_key(p));
+    pair_case_renames(root, news, olds)
+        .into_iter()
+        .map(|(new, old)| (new, base[old]))
         .collect()
 }
 
@@ -277,12 +272,7 @@ fn commit_write(
         return Ok(false);
     }
     if cur.as_deref() != expected {
-        return Err(DownError::Refused(format!(
-            "{} was changed on this computer while the download was being applied, so it was not \
-             overwritten and no further files were touched. Nothing is lost; resolve it and run \
-             again.",
-            e.path
-        )));
+        return Err(changed_meanwhile(&e.path));
     }
     if expected.is_none() {
         install_new(tmp, dest)?;
@@ -303,13 +293,7 @@ fn commit_remove(root: &Path, e: &Entry) -> Result<bool, DownError> {
     match current_hash(&dest)? {
         None => return Ok(false),
         Some(h) if h == e.hash => {}
-        Some(_) => {
-            return Err(DownError::Refused(format!(
-                "{} was changed on this computer while the download was being applied, so it was \
-                 not removed and no further files were touched.",
-                e.path
-            )))
-        }
+        Some(_) => return Err(changed_meanwhile(&e.path)),
     }
     crate::platform::retry_in_use(|| fs::remove_file(&dest))
         .map_err(|x| in_use_or_failed("remove", &dest, x))?;

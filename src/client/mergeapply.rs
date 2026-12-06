@@ -4,9 +4,9 @@
 //! right before it changes; safe to re-plan and run again after an interruption.
 
 use super::down::{
-    announce, current_hash, failed, fetch_one, in_use_or_failed, install_new, prune_empty_parents,
-    rename_case, safe_join, same_file_by_case, sync_dir, temp_path, ApplyOptions, Changes,
-    DownError, Entry, Got, Source,
+    announce, changed_meanwhile, current_hash, failed, fetch_one, in_use_or_failed, install_new,
+    pair_case_renames, prune_empty_parents, rename_case, sync_dir, temp_path, trash_slot,
+    unseen_in_the_way, write_path, ApplyOptions, Changes, DownError, Entry, Got, Source,
 };
 use super::localcopy::InFolder;
 use super::reconcile::{Op, PlanItem};
@@ -29,17 +29,7 @@ pub struct PlanApplied {
 /// Never replaces something already at `trash/<rel>`. A hard link where allowed (the bytes survive
 /// the original being replaced, which then happens in one step), otherwise a copy.
 fn keep_in_trash(trash: &Path, rel: &str, from: &Path) -> Result<(), DownError> {
-    let base = safe_join(trash, rel)?;
-    if let Some(parent) = base.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|x| failed(&format!("cannot create {}", parent.display()), x))?;
-    }
-    let mut to = base.clone();
-    let mut n = 0u32;
-    while fs::symlink_metadata(&to).is_ok() {
-        n += 1;
-        to = PathBuf::from(format!("{}.{n}", base.display()));
-    }
+    let to = trash_slot(trash, rel)?;
     if fs::hard_link(from, &to).is_err() {
         fs::copy(from, &to).map_err(|x| failed("cannot keep a copy in the recovery folder", x))?;
     }
@@ -47,13 +37,6 @@ fn keep_in_trash(trash: &Path, rel: &str, from: &Path) -> Result<(), DownError> 
         sync_dir(parent);
     }
     Ok(())
-}
-
-fn changed_meanwhile(p: &str) -> DownError {
-    DownError::Refused(format!(
-        "{p} was changed on this computer while this was running, so it was left as it is and \
-         nothing further was touched. Nothing is lost; check again."
-    ))
 }
 
 #[derive(Clone, Copy)]
@@ -84,26 +67,24 @@ type Renames = BTreeMap<String, String>;
 /// Case-only renames on a drive that ignores case: the two names are one file here, so writing
 /// the new and deleting the old would delete it. These are renamed in place instead.
 fn case_renames(target: &Target, items: &[PlanItem]) -> Renames {
-    let mut out = Renames::new();
-    for add in items.iter().filter(|i| i.op == Op::Add) {
-        let old = items.iter().find(|d| {
-            d.op == Op::Delete
-                && target.local.contains_key(&d.path)
-                && !out.values().any(|o| *o == d.path)
-                && same_file_by_case(target.root, &d.path, &add.path)
-        });
-        if let Some(d) = old {
-            out.insert(add.path.clone(), d.path.clone());
-        }
-    }
-    out
+    let path = |op| {
+        items
+            .iter()
+            .filter(move |i| i.op == op)
+            .map(|i| i.path.as_str())
+    };
+    let olds = path(Op::Delete).filter(|p| target.local.contains_key(*p));
+    pair_case_renames(target.root, path(Op::Add), olds)
+        .into_iter()
+        .map(|(new, old)| (new.to_owned(), old.to_owned()))
+        .collect()
 }
 
 /// Looks before touching anything: names are safe and nothing unseen is in the way.
 fn check_plan(target: &Target, items: &[PlanItem], renamed: &Renames) -> Result<(), DownError> {
     let Target { root, local, .. } = *target;
     for it in items {
-        let dest = super::down::write_path(root, &it.path)?;
+        let dest = write_path(root, &it.path)?;
         let source_hash = it.source.as_ref().map(|s| s.hash.as_str());
         match it.op {
             Op::Add => {
@@ -112,11 +93,7 @@ fn check_plan(target: &Target, items: &[PlanItem], renamed: &Renames) -> Result<
                     && fs::symlink_metadata(&dest).is_ok()
                     && current_hash(&dest)?.as_deref() != source_hash
                 {
-                    return Err(DownError::Refused(format!(
-                        "{} already exists here but is not part of any synced version, so it will \
-                         not be overwritten. Move it away and check again. Nothing was changed.",
-                        it.path
-                    )));
+                    return Err(unseen_in_the_way(&it.path));
                 }
             }
             Op::Replace | Op::Delete => {
@@ -157,7 +134,7 @@ fn fetch_all<'a>(target: &Target, items: &'a [PlanItem]) -> Result<Vec<Staged<'a
     let mut staged = Vec::new();
     for it in items.iter().filter(|i| i.op != Op::Delete) {
         let Some(entry) = &it.source else { continue };
-        let dest = safe_join(root, &it.path)?;
+        let dest = write_path(root, &it.path)?;
         let tmp = temp_path(&dest, entry);
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)
@@ -207,9 +184,7 @@ impl<'a, 't> Applying<'a, 't> {
     fn write(&mut self, staged: &[Staged]) -> Result<(), DownError> {
         let local = self.target.local;
         for (new, old) in self.renamed {
-            if current_hash(&super::down::write_path(self.target.root, old)?)?.as_ref()
-                != local.get(old)
-            {
+            if current_hash(&write_path(self.target.root, old)?)?.as_ref() != local.get(old) {
                 return Err(changed_meanwhile(old));
             }
             rename_case(self.target.root, old, new)?;
@@ -263,7 +238,7 @@ impl<'a, 't> Applying<'a, 't> {
             if self.renamed.values().any(|old| *old == it.path) {
                 continue; // renamed in place: the same file is under its new name now
             }
-            let dest = safe_join(root, &it.path)?;
+            let dest = write_path(root, &it.path)?;
             let Some(cur) = current_hash(&dest)? else {
                 continue;
             };
@@ -369,6 +344,26 @@ mod tests {
             },
             &items,
         )
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nothing_is_written_through_a_symlinked_folder() {
+        let c = case();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), c.dir.path().join("new")).unwrap();
+        let err = run(&c, &[("both.wav", Choice::Mine)], &ApplyOptions::default()).unwrap_err();
+        assert!(matches!(err, DownError::Refused(_)), "{err}");
+        assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+        // Refused before anything changed, so the other files are still as they were.
+        assert_eq!(fs::read(c.dir.path().join("edit.txt")).unwrap(), b"edit-v1");
+    }
+
+    #[test]
+    fn a_name_taken_by_an_unseen_file_and_a_file_changed_meanwhile_read_the_same_everywhere() {
+        let msg = |e: DownError| e.to_string();
+        assert!(msg(unseen_in_the_way("a.wav")).contains("a.wav already exists here"));
+        assert!(msg(changed_meanwhile("a.wav")).contains("a.wav was changed on this computer"));
     }
 
     #[test]
