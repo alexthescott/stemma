@@ -1,11 +1,11 @@
-import { h, whenClosed, byName } from './dom.js';
+import { h, byName } from './dom.js';
+import { FormError, formDialog } from './formdialog.js';
 import { baseName, within } from './editmodel.js';
 /** Asks where `paths` should go (never into themselves) and calls `onPick(folder)`. */
 export function pickFolder(staged, paths, onPick) {
     const folders = ['', ...[...staged.allDirs()].sort(byName)]
         .filter((d) => !paths.some((p) => d === p || within(d, p)));
     let choice = null;
-    const error = h('p', { class: 'error', role: 'alert' });
     const list = h('div', { class: 'folder-pick', role: 'radiogroup', 'aria-label': 'Folder' }, folders.map((d) => {
         const depth = d ? d.split('/').length : 0;
         const input = h('input', { type: 'radio', name: 'dest', value: d, onchange: () => { choice = d; } });
@@ -13,17 +13,14 @@ export function pickFolder(staged, paths, onPick) {
         row.style.paddingLeft = `${depth * 1.2}rem`; // set from script: the page's CSP forbids style attributes
         return row;
     }));
-    const ok = h('button', { type: 'submit', class: 'button primary' }, 'move here');
-    const dialog = h('dialog', null, h('form', { method: 'dialog', class: 'stack', onsubmit: (e) => {
-            e.preventDefault();
-            if (choice === null) {
-                error.textContent = 'pick a folder.';
-                return;
-            }
-            dialog.close();
+    formDialog({
+        title: paths.length === 1 ? `Move \u201C${baseName(paths[0])}\u201D to\u2026` : `Move ${paths.length} items to\u2026`,
+        ok: 'move here', body: [list],
+        submit: (close) => {
+            if (choice === null)
+                throw new FormError('pick a folder.');
+            close();
             onPick(choice);
-        } }, h('h2', null, paths.length === 1 ? `Move “${baseName(paths[0])}” to…` : `Move ${paths.length} items to…`), list, error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), ok)));
-    whenClosed(dialog);
-    document.body.append(dialog);
-    dialog.showModal();
+        },
+    });
 }

@@ -2,7 +2,7 @@
 import { h, clear, windowBox, fmtDate } from './dom.js';
 import { get, post } from './api.js';
 import { ago } from './ago.js';
-import { getNodes, unpair, nodeUrls } from './jobs.js';
+import { activityWords, getNodes, unpair, nodeUrls } from './jobs.js';
 import { fetchPanel } from './fetchpanel.js';
 import { openPushDialog } from './push.js';
 import { hashFor } from './project.js';
@@ -105,7 +105,7 @@ function peerWindow(p: Peer, projects: string[], refresh: Refresh) {
   const grants = grantTable(p, projects, refresh);
   const history = p.activity.length
     ? h('ul', { class: 'plain' }, p.activity.map((a) => h('li', { class: 'muted' },
-      `${({ fetch: 'You fetched', push: 'You pushed', received: 'They pushed' } as Record<string, string>)[a.kind] || a.kind} “${a.project}” ${ago(a.at)}`,
+      `${activityWords(a.kind, 'sentence')} “${a.project}” ${ago(a.at)}`,
       h('span', { class: 'when' }, ` (${fmtDate(a.at)})`))))
     : h('p', { class: 'muted' }, 'no transfers with this node yet.');
 

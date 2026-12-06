@@ -4,6 +4,7 @@ import { passkeysSupported, registerPasskey, PasskeyCancelled } from './webauthn
 import type { AccountRow, SigninHome, DeviceToken, Invite, Renamed, NodeAddress, PasskeyRow, Reach, SignedIn } from './model.js';
 import { avatar } from './avatar.js';
 import { errorText } from './util.js';
+import { FormError, formDialog } from './formdialog.js';
 
 
 function passkeyAddressAdvice(): string {
@@ -126,49 +127,16 @@ export async function usersView(root: HTMLElement, me: string, rerender: () => v
 function addDialog(rerender: () => void) {
   const name = h('input', { type: 'text', required: true, autocomplete: 'off', placeholder: 'e.g. sam' });
   const role = h('select', null, h('option', { value: 'member' }, 'Member'), h('option', { value: 'admin' }, 'Admin'));
-  const error = h('p', { class: 'error', role: 'alert' });
-  const dialog: HTMLDialogElement = h('dialog', null, h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
-    e.preventDefault();
-    try {
+  formDialog({
+    title: 'invite someone', ok: 'create invite', focus: name,
+    body: [h('label', null, 'Name (no spaces)', name), h('label', null, 'Role', role)],
+    submit: async (close) => {
       const r = await post<Invite>(accountUrls.users, { name: name.value.trim(), role: role.value });
-      dialog.close();
+      close();
       showInvite(r);
       rerender();
-    } catch (err) { error.textContent = errorText(err); }
-  } },
-    h('h2', null, 'invite someone'),
-    h('label', null, 'Name (no spaces)', name),
-    h('label', null, 'Role', role),
-    error,
-    h('div', { class: 'row end' },
-      h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
-      h('button', { type: 'submit', class: 'button primary' }, 'create invite'))));
-  whenClosed(dialog);
-  document.body.append(dialog);
-  dialog.showModal();
-  name.focus();
-}
-
-/** A modal form with an error line and cancel / submit buttons. `submit` may throw: the message is
- *  shown and the dialog stays; call `close` when done. */
-function formDialog(o: { title: string; fields: (Node | string)[]; ok?: string; focus?: HTMLInputElement; submit: (close: () => void) => Promise<void> }) {
-  const error = h('p', { class: 'error', role: 'alert' });
-  const dialog: HTMLDialogElement = h('dialog', null, h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
-    e.preventDefault();
-    error.textContent = '';
-    try { await o.submit(() => dialog.close()); } catch (err) { error.textContent = errorText(err); }
-  } },
-    h('h2', null, o.title),
-    ...o.fields,
-    error,
-    h('div', { class: 'row end' },
-      h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
-      o.ok ? h('button', { type: 'submit', class: 'button primary' }, o.ok) : '')));
-  whenClosed(dialog);
-  document.body.append(dialog);
-  dialog.showModal();
-  o.focus?.focus();
-  if (o.focus?.type === 'text') o.focus.select();
+    },
+  });
 }
 
 export function passwordDialog() {
@@ -177,13 +145,13 @@ export function passwordDialog() {
   const again = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
   formDialog({
     title: 'change password', ok: 'change password', focus: current,
-    fields: [
+    body: [
       h('p', { class: 'muted' }, 'your other sessions are signed out.'),
       h('label', null, 'Current password', current),
       h('label', null, 'New password (at least 8 characters)', next),
       h('label', null, 'Repeat new password', again)],
     submit: async (close) => {
-      if (next.value !== again.value) throw new Error('the new passwords do not match.');
+      if (next.value !== again.value) throw new FormError('the new passwords do not match.');
       await post(accountUrls.password, { current: current.value, new: next.value });
       close();
     },
@@ -194,7 +162,7 @@ export function passwordDialog() {
 export async function moveHomeDialog() {
   const { homes } = await get<{ homes: SigninHome[] }>('/api/signin/homes');
   if (!homes.length) {
-    formDialog({ title: 'move this account to my own node', fields: [
+    formDialog({ title: 'move this account to my own node', body: [
       h('p', { class: 'muted' }, 'no paired node may sign people in here yet. pair your node, then ask this node\u2019s admin to turn on "sign in with this node" for it.')],
     submit: async () => {} });
     return;
@@ -203,7 +171,7 @@ export async function moveHomeDialog() {
   const current = h('input', { type: 'password', autocomplete: 'current-password', required: true });
   formDialog({
     title: 'move this account to my own node', ok: 'continue',
-    fields: [
+    body: [
       h('p', { class: 'muted' }, 'the node you pick becomes where you sign in here. your projects, access and devices stay; this password and your passkeys stop working, and you sign in here through that node from then on. you are sent there to confirm.'),
       h('label', null, 'Your node', pick),
       h('label', null, 'Current password', current)],
@@ -221,7 +189,7 @@ export function nameDialog(user: string) {
   const current = h('input', { type: 'password', autocomplete: 'current-password', required: true });
   formDialog({
     title: 'change name', ok: 'change name', focus: name,
-    fields: [
+    body: [
       h('p', { class: 'muted' }, 'you sign in with the new name from now on. you stay signed in everywhere, and earlier versions still show the old name as their author.'),
       h('label', null, 'New name (no spaces)', name),
       h('label', null, 'Current password', current)],

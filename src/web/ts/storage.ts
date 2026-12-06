@@ -6,7 +6,7 @@ import { get, post, urls } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
 import { deviceCacheWindow } from './devicecache.js';
 import { ago } from './ago.js';
-import { asciiBar, getNodes } from './jobs.js';
+import { activityWords, asciiBar, getNodes } from './jobs.js';
 import type { NodesOverview, PreviewCache, Project, ProjectStorage, Role, StorageReport, StoreStatus } from './model.js';
 import { errorText } from './util.js';
 
@@ -154,8 +154,7 @@ function lastActivity(nodes: Nodes, project: string) {
   for (const peer of nodes?.peers || []) {
     for (const a of peer.activity) {
       if (a.project !== project) continue;
-      const verb = ({ fetch: 'fetched from', push: 'pushed to', received: 'received a push from' } as Record<string, string>)[a.kind] || a.kind;
-      events.push({ at: a.at, text: `${verb} ${peer.name} ${ago(a.at)}` });
+      events.push({ at: a.at, text: `${activityWords(a.kind, 'phrase')} ${peer.name} ${ago(a.at)}` });
     }
   }
   events.sort((a, b) => b.at - a.at);

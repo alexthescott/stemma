@@ -6,7 +6,7 @@ import { get, post, urls } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
 import { deviceCacheWindow } from './devicecache.js';
 import { ago } from './ago.js';
-import { asciiBar, getNodes } from './jobs.js';
+import { activityWords, asciiBar, getNodes } from './jobs.js';
 import { errorText } from './util.js';
 const UNITS = [['MB', 1e6], ['GB', 1e9], ['TB', 1e12]];
 export async function storageView(root, role) {
@@ -162,8 +162,7 @@ function lastActivity(nodes, project) {
         for (const a of peer.activity) {
             if (a.project !== project)
                 continue;
-            const verb = { fetch: 'fetched from', push: 'pushed to', received: 'received a push from' }[a.kind] || a.kind;
-            events.push({ at: a.at, text: `${verb} ${peer.name} ${ago(a.at)}` });
+            events.push({ at: a.at, text: `${activityWords(a.kind, 'phrase')} ${peer.name} ${ago(a.at)}` });
         }
     }
     events.sort((a, b) => b.at - a.at);

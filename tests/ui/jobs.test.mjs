@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { asciiBar, ago, describeCheck } from '../../src/web/assets/jobs.js';
+import { asciiBar, describeCheck } from '../../src/web/assets/jobs.js';
+import { ago } from '../../src/web/assets/ago.js';
 import { plural } from '../../src/web/assets/dom.js';
 import { fmtBytes } from '../../src/web/assets/dom.js';
 
@@ -26,7 +27,7 @@ test('times are said plainly', () => {
   assert.equal(ago(now - 10, now), 'just now');
   assert.equal(ago(now - 600, now), '10 min ago');
   assert.equal(ago(now - 7200, now), '2 h ago');
-  assert.equal(ago(now - 3 * 86400, now), '3 days ago');
+  assert.equal(ago(now - 3 * 86400, now), '3 d ago');
 });
 
 test('a check result becomes one sentence per project, and "nothing new" is recognised', () => {

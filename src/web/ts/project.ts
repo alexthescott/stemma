@@ -1,4 +1,5 @@
-import { h, clear, fmtBytes, fmtDate, shortId, windowBox, whenClosed } from './dom.js';
+import { formDialog } from './formdialog.js';
+import { h, clear, fmtBytes, fmtDate, shortId, windowBox } from './dom.js';
 import { get, post, del, sendFile, urls, deleteProjectUrl, ApiError } from './api.js';
 import { renderViewer } from './viewer.js';
 import { openUploadDialog, setUploadContext, collectDropped } from './upload.js';
@@ -590,94 +591,52 @@ function historyPanel(name: string, snapshots: Snapshot[], onLine: Set<string>, 
 
 // Hides the project and makes it read-only; nothing is removed.
 function archiveDialog(name: string) {
-  const error = h('p', { class: 'error', role: 'alert' });
-  const confirmBtn = h('button', { type: 'submit', class: 'button primary' }, 'archive project');
-  const dialog: HTMLDialogElement = h('dialog', null,
-    h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
-      e.preventDefault();
-      confirmBtn.disabled = true;
-      try {
-        await post(urls.archive(name));
-        dialog.close();
-        location.hash = '#/';
-      } catch (err) {
-        error.textContent = errorText(err);
-        confirmBtn.disabled = false;
-      }
-    } },
-      h('h2', null, `Archive \u201C${name}\u201D?`),
+  formDialog({
+    title: `Archive \u201C${name}\u201D?`, ok: 'archive project',
+    body: [
       h('p', null, 'it disappears from the project list and becomes read-only (no uploads or syncing) for everyone. all of its history and files are kept on this node.'),
-      h('p', { class: 'muted' }, 'folders on your computers that are linked to it are not touched. you can restore it from \u201CArchived\u201D on the project list at any time.'),
-      error,
-      h('div', { class: 'row end' },
-        h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
-        confirmBtn)));
-  whenClosed(dialog);
-  document.body.append(dialog);
-  dialog.showModal();
+      h('p', { class: 'muted' }, 'folders on your computers that are linked to it are not touched. you can restore it from \u201CArchived\u201D on the project list at any time.')],
+    submit: async (close) => {
+      await post(urls.archive(name));
+      close();
+      location.hash = '#/';
+    },
+  });
 }
 
 // Removes the project from this node's history and frees its files; the name must be typed back
 // (the server checks it too).
 export function deleteDialog(name: string, detail: Project | null, onDone: () => void = () => { location.hash = '#/'; }) {
   const input = h('input', { type: 'text', autocomplete: 'off', 'aria-label': 'Project name', placeholder: name });
-  const error = h('p', { class: 'error', role: 'alert' });
-  const confirmBtn = h('button', { type: 'submit', class: 'button danger solid', disabled: true }, 'delete permanently');
-  input.addEventListener('input', () => { confirmBtn.disabled = input.value !== name; });
-  const dialog: HTMLDialogElement = h('dialog', null,
-    h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
-      e.preventDefault();
-      if (input.value !== name) return;
-      confirmBtn.disabled = true;
-      try {
-        await del(deleteProjectUrl(name));
-        dialog.close();
-        onDone();
-      } catch (err) {
-        error.textContent = errorText(err);
-        confirmBtn.disabled = input.value !== name;
-      }
-    } },
-      h('h2', null, `Delete \u201C${name}\u201D permanently?`),
+  const d = formDialog({
+    title: `Delete \u201C${name}\u201D permanently?`, ok: 'delete permanently', okClass: 'button danger solid', focus: input,
+    canSubmit: () => input.value === name,
+    body: [
       h('p', null, 'this removes the project and its whole version history from this node, for everyone, and frees the files only it used. it can\u2019t be undone.'),
       h('p', { class: 'muted' }, 'want to keep the history? use \u201CArchive\u201D instead. folders on your computers that were synced to it are not touched.'),
-      h('label', null, `Type \u201C${name}\u201D to confirm`, input),
-      error,
-      h('div', { class: 'row end' },
-        h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
-        confirmBtn)));
-  whenClosed(dialog);
-  document.body.append(dialog);
-  dialog.showModal();
-  input.focus();
+      h('label', null, `Type \u201C${name}\u201D to confirm`, input)],
+    submit: async (close) => {
+      await del(deleteProjectUrl(name));
+      close();
+      onDone();
+    },
+  });
+  input.addEventListener('input', d.refresh);
 }
 
 function forkDialog(project: string, snapshotId: string) {
   const nameInput = h('input', { type: 'text', required: true, name: 'name', autocomplete: 'off', placeholder: 'new line name' });
-  const error = h('p', { class: 'error', role: 'alert' });
-  const dialog: HTMLDialogElement = h('dialog', null,
-    h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
-      e.preventDefault();
-      const name = nameInput.value.trim();
-      error.textContent = '';
-      try {
-        await post(urls.forkLine(project), { from: snapshotId, line: name });
-        dialog.close();
-        location.hash = hashFor(project, { line: name });
-        if (location.hash === hashFor(project, { line: name })) location.reload();
-      } catch (err) {
-        error.textContent = errorText(err);
-      }
-    } },
-      h('h2', null, `New line from ${shortId(snapshotId)}`),
+  formDialog({
+    title: `New line from ${shortId(snapshotId)}`, ok: 'new line', focus: nameInput,
+    body: [
       h('p', { class: 'muted' }, 'a line is a named branch of this project. nothing is copied: it shares all data with the others.'),
-      h('label', null, 'Name', nameInput),
-      error,
-      h('div', { class: 'row end' },
-        h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
-        h('button', { type: 'submit', class: 'button primary' }, 'new line'))));
-  whenClosed(dialog);
-  document.body.append(dialog);
-  dialog.showModal();
-  nameInput.focus();
+      h('label', null, 'Name', nameInput)],
+    submit: async (close) => {
+      const line = nameInput.value.trim();
+      await post(urls.forkLine(project), { from: snapshotId, line });
+      close();
+      location.hash = hashFor(project, { line });
+      if (location.hash === hashFor(project, { line })) location.reload();
+    },
+  });
 }

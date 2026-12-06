@@ -55,6 +55,15 @@ export function asciiBar(fraction: number, width = 28) {
   return '█'.repeat(filled) + '░'.repeat(width - filled);
 }
 
+/** What a transfer in a node's history was, in words. `sentence`: "You fetched" (a node's own page);
+ *  `phrase`: "fetched from" (it is followed by the node's name). */
+const ACTIVITY: Record<string, { sentence: string; phrase: string }> = {
+  fetch: { sentence: 'You fetched', phrase: 'fetched from' },
+  push: { sentence: 'You pushed', phrase: 'pushed to' },
+  received: { sentence: 'They pushed', phrase: 'received a push from' },
+};
+export const activityWords = (kind: string, form: 'sentence' | 'phrase') => ACTIVITY[kind]?.[form] || kind;
+
 // "about 1.2 GB": download sizes are estimates, so they are never shown as exact.
 export function approx(bytes: number, fmt: (bytes: number) => string) {
   return bytes === 0 ? '0 B' : `about ${fmt(bytes)}`;

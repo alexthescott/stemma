@@ -3,6 +3,7 @@
 import { h, clear, fmtDate, whenClosed, plural } from './dom.js';
 import { get, post, lineUrls, ApiError } from './api.js';
 import { errorText } from './util.js';
+import { formDialog } from './formdialog.js';
 /** '' if nothing to say. main gets no note: it is what the others are measured against, and its
   *  count would only be versions other nodes' copies have not caught up with. */
 export function lineNote(l) {
@@ -77,32 +78,27 @@ export function openTidyDialog({ project, lines, onDone }) {
 }
 export function openDeleteLineDialog({ project, line, onDone }) {
     const holds = line.only_here || 0;
-    const error = h('p', { class: 'error', role: 'alert' });
     const typed = h('input', { type: 'text', autocomplete: 'off', 'aria-label': 'Line name', placeholder: line.name });
-    const go = h('button', { type: 'submit', class: 'button primary', disabled: holds > 0 }, 'delete line');
-    typed.addEventListener('input', () => { go.disabled = typed.value !== line.name; });
-    const dialog = h('dialog', { class: 'line-dialog' }, h('form', { class: 'stack', method: 'dialog', onsubmit: async (e) => {
-            e.preventDefault();
-            go.disabled = true;
-            error.textContent = '';
-            try {
-                await post(lineUrls.remove(project), { line: line.name, confirm: holds ? typed.value : undefined });
-                dialog.close();
-                showUndoToast(project, [line.name]);
-                onDone(line.name);
-            }
-            catch (err) {
-                error.textContent = errorText(err);
-                go.disabled = holds > 0 && typed.value !== line.name;
-            }
-        } }, h('h2', null, `Delete line “${line.name}”?`), holds
-        ? h('div', { class: 'callout' }, h('strong', null, `${plural(holds, 'version')} ${holds === 1 ? 'is' : 'are'} in no other line.`), h('p', null, 'you can restore the line for 14 days from “deleted lines”. after that the line is gone for good; the versions stay on the node until its storage is cleaned up.'))
-        : h('p', null, line.merged_into
-            ? `Every version is in ${line.merged_into}. Nothing is lost.`
-            : 'No version is lost. You can restore the line for 14 days.'), h('p', { class: 'muted' }, 'folders that follow this line keep all their files. they will show “line gone”.'), holds ? h('label', null, 'Type the line name to confirm', typed) : null, error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), go)));
-    whenClosed(dialog);
-    document.body.append(dialog);
-    dialog.showModal();
+    const d = formDialog({
+        title: `Delete line \u201C${line.name}\u201D?`, ok: 'delete line', className: 'line-dialog',
+        canSubmit: () => !holds || typed.value === line.name,
+        body: [
+            holds
+                ? h('div', { class: 'callout' }, h('strong', null, `${plural(holds, 'version')} ${holds === 1 ? 'is' : 'are'} in no other line.`), h('p', null, 'you can restore the line for 14 days from \u201Cdeleted lines\u201D. after that the line is gone for good; the versions stay on the node until its storage is cleaned up.'))
+                : h('p', null, line.merged_into
+                    ? `Every version is in ${line.merged_into}. Nothing is lost.`
+                    : 'No version is lost. You can restore the line for 14 days.'),
+            h('p', { class: 'muted' }, 'folders that follow this line keep all their files. they will show \u201Cline gone\u201D.'),
+            holds ? h('label', null, 'Type the line name to confirm', typed) : null
+        ],
+        submit: async (close) => {
+            await post(lineUrls.remove(project), { line: line.name, confirm: holds ? typed.value : undefined });
+            close();
+            showUndoToast(project, [line.name]);
+            onDone(line.name);
+        },
+    });
+    typed.addEventListener('input', d.refresh);
 }
 const daysLeft = (s) => {
     const d = Math.ceil(s / 86_400);

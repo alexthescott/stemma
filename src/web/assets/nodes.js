@@ -2,7 +2,7 @@
 import { h, clear, windowBox, fmtDate } from './dom.js';
 import { get, post } from './api.js';
 import { ago } from './ago.js';
-import { getNodes, unpair, nodeUrls } from './jobs.js';
+import { activityWords, getNodes, unpair, nodeUrls } from './jobs.js';
 import { fetchPanel } from './fetchpanel.js';
 import { openPushDialog } from './push.js';
 import { hashFor } from './project.js';
@@ -89,7 +89,7 @@ function peerWindow(p, projects, refresh) {
     });
     const grants = grantTable(p, projects, refresh);
     const history = p.activity.length
-        ? h('ul', { class: 'plain' }, p.activity.map((a) => h('li', { class: 'muted' }, `${{ fetch: 'You fetched', push: 'You pushed', received: 'They pushed' }[a.kind] || a.kind} “${a.project}” ${ago(a.at)}`, h('span', { class: 'when' }, ` (${fmtDate(a.at)})`))))
+        ? h('ul', { class: 'plain' }, p.activity.map((a) => h('li', { class: 'muted' }, `${activityWords(a.kind, 'sentence')} “${a.project}” ${ago(a.at)}`, h('span', { class: 'when' }, ` (${fmtDate(a.at)})`))))
         : h('p', { class: 'muted' }, 'no transfers with this node yet.');
     return windowBox(`node ▸ ${p.name}`, [
         h('div', { class: 'row wrap center' }, h('span', { class: 'badge' }, p.fingerprint), state, h('span', { class: 'muted' }, p.url || 'no address (it linked to you, so you can’t reach it from here)'), p.last_seen && h('span', { class: 'muted' }, `last heard from ${ago(p.last_seen)}`)),

@@ -1,4 +1,4 @@
-import { h, clear, logoMark, windowBox, ditherBand, fmtBytes, fmtDate, nameHash, whenClosed } from './dom.js';
+import { h, clear, logoMark, windowBox, ditherBand, fmtBytes, fmtDate, nameHash } from './dom.js';
 import { get, post, login, urls } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
 import { openUploadDialog, setUploadContext, collectPicked } from './upload.js';
@@ -8,6 +8,7 @@ import { knownNames, rememberName } from './knownnames.js';
 import { passkeysSupported, loginWithPasskey, PasskeyCancelled } from './webauthn.js';
 import { homeButtons } from './vouch.js';
 import { errorText } from './util.js';
+import { formDialog } from './formdialog.js';
 export function loginView(root, signedIn) {
     const onLoggedIn = (r) => { rememberName(r.user); signedIn(r); };
     const error = h('p', { class: 'error', role: 'alert' });
@@ -184,20 +185,13 @@ function archivedSection(archived, refresh) {
 }
 function newProjectDialog() {
     const input = h('input', { type: 'text', required: true, autocomplete: 'off' });
-    const error = h('p', { class: 'error', role: 'alert' });
-    const dialog = h('dialog', null, h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
-            e.preventDefault();
-            try {
-                await post('/api/projects', { name: input.value.trim() });
-                dialog.close();
-                location.hash = hashFor(input.value.trim());
-            }
-            catch (err) {
-                error.textContent = errorText(err);
-            }
-        } }, h('h2', null, 'new project'), h('label', null, 'Name', input), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'create'))));
-    whenClosed(dialog);
-    document.body.append(dialog);
-    dialog.showModal();
-    input.focus();
+    formDialog({
+        title: 'new project', ok: 'create', focus: input,
+        body: [h('label', null, 'Name', input)],
+        submit: async (close) => {
+            await post('/api/projects', { name: input.value.trim() });
+            close();
+            location.hash = hashFor(input.value.trim());
+        },
+    });
 }
