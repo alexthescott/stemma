@@ -208,6 +208,26 @@ pub fn client_has(req_headers: &HeaderMap, etag: &str) -> bool {
         })
 }
 
+/// A small stored PNG named by its version, or a 304 when the browser has that version. Both
+/// carry `cache`: a 304 replaces the browser's stored headers.
+pub fn versioned_png(png: Vec<u8>, etag: &str, cache: &'static str, req: &HeaderMap) -> Response {
+    let quoted = format!("\"{etag}\"");
+    let mut res = if client_has(req, &quoted) {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        let mut res = Response::new(Body::from(png));
+        res.headers_mut()
+            .insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
+        res
+    };
+    let h = res.headers_mut();
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    if let Ok(v) = HeaderValue::from_str(&quoted) {
+        h.insert(header::ETAG, v);
+    }
+    res
+}
+
 /// A bodiless 304 carrying the same validators `respond` would send.
 pub fn not_modified(meta_etag: &str) -> Response {
     let mut res = StatusCode::NOT_MODIFIED.into_response();

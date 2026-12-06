@@ -9,7 +9,7 @@ use crate::server::error::blocking;
 use crate::server::error::ok_reply;
 use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::{Extension, Json};
 use serde_json::{json, Value};
@@ -72,20 +72,11 @@ fn picture(found: Option<(Vec<u8>, u64)>, headers: &HeaderMap) -> ApiResult<Resp
         // Most people have none, and the page asks on every visit.
         return Err(ApiError::not_found("no picture").expected());
     };
-    let etag = format!("avatar-{version}");
-    if files::client_has(headers, &format!("\"{etag}\"")) {
-        return Ok(files::not_modified(&etag));
-    }
-    let mut res = Response::new(Body::from(png));
-    let h = res.headers_mut();
-    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
     // Asked again each time (a 304 when unchanged), so a new picture shows at once everywhere.
-    h.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, no-cache"),
-    );
-    if let Ok(v) = HeaderValue::from_str(&format!("\"{etag}\"")) {
-        h.insert(header::ETAG, v);
-    }
-    Ok(res)
+    Ok(files::versioned_png(
+        png,
+        &format!("avatar-{version}"),
+        "private, no-cache",
+        headers,
+    ))
 }

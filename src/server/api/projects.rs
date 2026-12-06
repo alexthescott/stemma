@@ -9,7 +9,7 @@ use crate::server::error::blocking;
 use crate::server::error::ok_reply;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderMap, HeaderValue};
+use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::{Extension, Json};
 use serde::Deserialize;
@@ -318,21 +318,12 @@ pub async fn get_cover(
     let Some((plate, version)) = found else {
         return Err(ApiError::not_found("no cover"));
     };
-    let etag = format!("cover-{version}");
-    if files::client_has(&headers, &format!("\"{etag}\"")) {
-        return Ok(files::not_modified(&etag));
-    }
-    let mut res = Response::new(Body::from(plate));
-    let h = res.headers_mut();
-    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
-    h.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, max-age=3600"),
-    );
-    if let Ok(v) = HeaderValue::from_str(&format!("\"{etag}\"")) {
-        h.insert(header::ETAG, v);
-    }
-    Ok(res)
+    Ok(files::versioned_png(
+        plate,
+        &format!("cover-{version}"),
+        "private, max-age=3600",
+        &headers,
+    ))
 }
 
 pub async fn restore_project(

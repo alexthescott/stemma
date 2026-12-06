@@ -97,6 +97,29 @@ async fn removing_a_picture_falls_back_to_initials_and_a_missing_one_is_404() {
     );
 }
 
+/// A 304 replaces the cached headers, so it must not turn "ask every time" into an hour's cache.
+#[tokio::test]
+async fn an_unchanged_picture_is_still_asked_for_every_time() {
+    let w = world().await;
+    send_raw(&w, "vera", Method::PUT, Some(photo(64, 64))).await;
+    let (tok, _) = who(&w, "eddie");
+    let first = get(&w.e.app, "/api/people/vera/avatar", tok).await;
+    let again = send(
+        &w.e.app,
+        Method::GET,
+        "/api/people/vera/avatar",
+        Req {
+            cookie: Some(tok.as_str()),
+            extra: vec![("if-none-match", first.header("etag").to_owned())],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(again.status, StatusCode::NOT_MODIFIED);
+    assert_eq!(again.header("cache-control"), "private, no-cache");
+    assert_eq!(again.header("etag"), first.header("etag"));
+}
+
 #[tokio::test]
 async fn signed_out_callers_cannot_read_pictures() {
     let w = world().await;
