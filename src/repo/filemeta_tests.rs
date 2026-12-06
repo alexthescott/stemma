@@ -1,6 +1,6 @@
 use super::*;
+use crate::repo::testkit::by;
 use crate::repo::testkit::manifest;
-use crate::repo::CommitInfo;
 use crate::repo::{DataDir, Role, MAIN_LINE};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -296,16 +296,7 @@ fn purging_a_file_erases_its_metadata_as_tombstones() {
         .find(|e| e.path == "secret.wav")
         .unwrap()
         .file_hash;
-    r.commit(
-        p,
-        MAIN_LINE,
-        &m,
-        CommitInfo {
-            author: "alex",
-            message: "one",
-        },
-    )
-    .unwrap();
+    r.commit(p, MAIN_LINE, &m, by("alex", "one")).unwrap();
     for f in [&keep, &secret] {
         r.set_label(p, f, Some("red"), "alex").unwrap();
         r.add_note(p, f, alex, "alex", "note").unwrap();

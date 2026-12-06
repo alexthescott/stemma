@@ -4,7 +4,7 @@ use crate::identity::{
     PAIRING_AUDIENCE,
 };
 use crate::peer::pairing::pairing_mac;
-use crate::repo::CommitInfo;
+use crate::repo::testkit::by;
 use crate::repo::Repo;
 use axum::http::{Method, StatusCode};
 use serde_json::{json, Value};
@@ -743,16 +743,7 @@ fn mirror_env() -> Env {
                 chunks: rec.chunks,
             }])
             .unwrap();
-            r.commit(
-                pid,
-                "main",
-                &m,
-                CommitInfo {
-                    author: "alex",
-                    message: msg,
-                },
-            )
-            .unwrap()
+            r.commit(pid, "main", &m, by("alex", msg)).unwrap()
         }
         let v1 = head(r, pid, b"one", "v1");
         r.fork_line(pid, "main", "old").unwrap();

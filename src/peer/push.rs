@@ -702,7 +702,7 @@ impl Sink for HttpSink<'_> {
 mod tests {
     use super::super::testkit::{manifest, node, noise};
     use super::*;
-    use crate::repo::CommitInfo;
+    use crate::repo::testkit::by;
 
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Mutex;
@@ -819,16 +819,7 @@ mod tests {
                 ("notes.txt", b"v1".to_vec()),
             ],
         );
-        alex.commit(
-            pid,
-            "main",
-            &m1,
-            CommitInfo {
-                author: "alex",
-                message: "first",
-            },
-        )
-        .unwrap();
+        alex.commit(pid, "main", &m1, by("alex", "first")).unwrap();
         let uid = alex.project_uid("album").unwrap();
         let (db, mut bob) = node("bob");
         let bpid = bob.create_project_with_uid("album", &uid).unwrap();
@@ -842,16 +833,7 @@ mod tests {
                 ("notes.txt", b"v2".to_vec()),
             ],
         );
-        alex.commit(
-            pid,
-            "main",
-            &m2,
-            CommitInfo {
-                author: "alex",
-                message: "second",
-            },
-        )
-        .unwrap();
+        alex.commit(pid, "main", &m2, by("alex", "second")).unwrap();
         alex.fork_line(pid, "main", "feature").unwrap();
         let m3 = manifest(
             &alex,
@@ -860,16 +842,8 @@ mod tests {
                 ("extra.wav", noise(2_000_000, 9)),
             ],
         );
-        alex.commit(
-            pid,
-            "feature",
-            &m3,
-            CommitInfo {
-                author: "alex",
-                message: "feature work",
-            },
-        )
-        .unwrap();
+        alex.commit(pid, "feature", &m3, by("alex", "feature work"))
+            .unwrap();
         World {
             _a: da,
             _b: db,
@@ -940,16 +914,7 @@ mod tests {
                     ("extra.wav", noise(2_000_000, 9)),
                 ],
             );
-            r.commit(
-                secret,
-                "main",
-                &m,
-                CommitInfo {
-                    author: "bob",
-                    message: "private",
-                },
-            )
-            .unwrap();
+            r.commit(secret, "main", &m, by("bob", "private")).unwrap();
         }
         let (finished, chunks) = push_without_chunks(&w);
         let err = finished.unwrap_err();
@@ -984,16 +949,7 @@ mod tests {
             let mut r = w.bob.repo.lock().unwrap();
             let secret = r.create_project("secret").unwrap();
             let m = manifest(&r, &[("private.txt", b"private".to_vec())]);
-            r.commit(
-                secret,
-                "main",
-                &m,
-                CommitInfo {
-                    author: "bob",
-                    message: "private",
-                },
-            )
-            .unwrap()
+            r.commit(secret, "main", &m, by("bob", "private")).unwrap()
         };
         let err = w
             .bob

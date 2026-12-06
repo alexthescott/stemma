@@ -133,7 +133,7 @@ mod tests {
     use super::*;
     use crate::model::{Manifest, ManifestEntry};
     use crate::preview::ffmpeg::MediaTools;
-    use crate::repo::CommitInfo;
+    use crate::repo::testkit::by;
     use crate::repo::{DataDir, MAIN_LINE};
     use crate::store::{ingest_reader, LooseFileStore};
     use std::io::Cursor;
@@ -199,10 +199,7 @@ mod tests {
                 e.pid,
                 MAIN_LINE,
                 &Manifest::new(entries).unwrap(),
-                CommitInfo {
-                    author: "t",
-                    message: "m",
-                },
+                by("t", "m"),
             )
             .unwrap();
     }

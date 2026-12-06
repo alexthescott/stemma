@@ -36,17 +36,13 @@ pub fn manifest(repo: &Repo, files: &[(&str, &[u8])]) -> Manifest {
     Manifest::new(entries).unwrap()
 }
 
+/// A version's author and message: `by("Alex", "first")`.
+pub fn by<'a>(author: &'a str, message: &'a str) -> CommitInfo<'a> {
+    CommitInfo { author, message }
+}
+
 /// Commits `files` as the next version of `line`.
 pub fn commit_files(r: &mut Repo, pid: i64, line: &str, files: &[(&str, &[u8])]) -> Hash {
     let m = manifest(r, files);
-    r.commit(
-        pid,
-        line,
-        &m,
-        CommitInfo {
-            author: "t",
-            message: "m",
-        },
-    )
-    .unwrap()
+    r.commit(pid, line, &m, by("t", "m")).unwrap()
 }

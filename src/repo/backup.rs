@@ -409,8 +409,8 @@ fn prune_removed(to: &LooseFileStore, kept: &[Hash]) -> Result<usize, RepoError>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::repo::testkit::by;
     use crate::repo::testkit::manifest;
-    use crate::repo::CommitInfo;
     use crate::repo::{Repo, MAIN_LINE};
     use crate::store::ingest_reader;
     use tempfile::TempDir;
@@ -424,16 +424,7 @@ mod tests {
 
     fn commit(repo: &mut Repo, pid: i64, files: &[(&str, &[u8])], msg: &str) {
         let m = manifest(repo, files);
-        repo.commit(
-            pid,
-            MAIN_LINE,
-            &m,
-            CommitInfo {
-                author: "t",
-                message: msg,
-            },
-        )
-        .unwrap();
+        repo.commit(pid, MAIN_LINE, &m, by("t", msg)).unwrap();
     }
 
     fn run(dd: &DataDir, dest: &Path, opts: &BackupOptions) -> Result<BackupReport, RepoError> {

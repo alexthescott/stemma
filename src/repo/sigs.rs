@@ -235,22 +235,13 @@ impl Repo {
 mod tests {
     use super::*;
     use crate::identity::NodeKey;
+    use crate::repo::testkit::by;
     use crate::repo::testkit::{manifest, repo};
-    use crate::repo::CommitInfo;
     use crate::repo::MAIN_LINE;
 
     fn commit(r: &mut Repo, pid: i64, text: &[u8]) -> Hash {
         let m = manifest(r, &[("a.txt", text)]);
-        r.commit(
-            pid,
-            MAIN_LINE,
-            &m,
-            CommitInfo {
-                author: "alex",
-                message: "m",
-            },
-        )
-        .unwrap()
+        r.commit(pid, MAIN_LINE, &m, by("alex", "m")).unwrap()
     }
 
     #[test]

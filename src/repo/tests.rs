@@ -4,6 +4,7 @@ use crate::ingest::IgnoreRules;
 use crate::model::ManifestEntry;
 use crate::repo::lines::LINE_RETENTION_SECS;
 use crate::repo::merge::{conflict_copy_name, three_way};
+use crate::repo::testkit::by;
 use crate::repo::tokens::MAX_TOKENS_PER_USER;
 use crate::repo::verify::Issue;
 use crate::repo::AutoKind;
@@ -33,29 +34,9 @@ fn commit_advances_head_and_links_parent() {
     let (_d, mut r) = repo();
     let p = r.create_project("album").unwrap();
     let m1 = manifest(&r, &[("a.txt", b"one")]);
-    let s1 = r
-        .commit(
-            p,
-            MAIN_LINE,
-            &m1,
-            CommitInfo {
-                author: "Alex",
-                message: "first",
-            },
-        )
-        .unwrap();
+    let s1 = r.commit(p, MAIN_LINE, &m1, by("Alex", "first")).unwrap();
     let m2 = manifest(&r, &[("a.txt", b"two")]);
-    let s2 = r
-        .commit(
-            p,
-            MAIN_LINE,
-            &m2,
-            CommitInfo {
-                author: "Alex",
-                message: "second",
-            },
-        )
-        .unwrap();
+    let s2 = r.commit(p, MAIN_LINE, &m2, by("Alex", "second")).unwrap();
 
     assert_eq!(r.line_head(p, MAIN_LINE).unwrap(), Some(s2));
     let info = r.snapshot(&s2).unwrap();
@@ -80,28 +61,8 @@ fn same_input_gives_identical_ids() {
     let ma = manifest(&r, files);
     let mb = manifest(&r, files);
     assert_eq!(ma.id(), mb.id());
-    let sa = r
-        .commit(
-            a,
-            MAIN_LINE,
-            &ma,
-            CommitInfo {
-                author: "Alex",
-                message: "v1",
-            },
-        )
-        .unwrap();
-    let sb = r
-        .commit(
-            b,
-            MAIN_LINE,
-            &mb,
-            CommitInfo {
-                author: "Alex",
-                message: "v1",
-            },
-        )
-        .unwrap();
+    let sa = r.commit(a, MAIN_LINE, &ma, by("Alex", "v1")).unwrap();
+    let sb = r.commit(b, MAIN_LINE, &mb, by("Alex", "v1")).unwrap();
     assert_eq!(sa, sb);
 }
 
@@ -111,17 +72,7 @@ fn fork_project_copies_nothing() {
     let p = r.create_project("album").unwrap();
     let big = vec![7u8; 3 * 1024 * 1024];
     let m = manifest(&r, &[("big.bin", &big), ("small.txt", b"x")]);
-    let s = r
-        .commit(
-            p,
-            MAIN_LINE,
-            &m,
-            CommitInfo {
-                author: "Alex",
-                message: "v1",
-            },
-        )
-        .unwrap();
+    let s = r.commit(p, MAIN_LINE, &m, by("Alex", "v1")).unwrap();
 
     let before = r.blobs().list().unwrap();
     let forked = r.fork_project(p, &s.to_hex(), "album-remix").unwrap();
@@ -136,15 +87,7 @@ fn diverging_forks_are_separate_heads() {
     let (_d, mut r) = repo();
     let p = r.create_project("album").unwrap();
     let s1 = r
-        .commit(
-            p,
-            MAIN_LINE,
-            &manifest(&r, &[("a", b"1")]),
-            CommitInfo {
-                author: "A",
-                message: "v1",
-            },
-        )
+        .commit(p, MAIN_LINE, &manifest(&r, &[("a", b"1")]), by("A", "v1"))
         .unwrap();
     r.fork_line(p, MAIN_LINE, "remix").unwrap();
     let s2 = r
@@ -152,10 +95,7 @@ fn diverging_forks_are_separate_heads() {
             p,
             MAIN_LINE,
             &manifest(&r, &[("a", b"2")]),
-            CommitInfo {
-                author: "A",
-                message: "main v2",
-            },
+            by("A", "main v2"),
         )
         .unwrap();
     let s3 = r
@@ -163,10 +103,7 @@ fn diverging_forks_are_separate_heads() {
             p,
             "remix",
             &manifest(&r, &[("a", b"3")]),
-            CommitInfo {
-                author: "A",
-                message: "remix v2",
-            },
+            by("A", "remix v2"),
         )
         .unwrap();
 
@@ -185,15 +122,7 @@ fn resolve_by_line_full_id_and_prefix() {
     let (_d, mut r) = repo();
     let p = r.create_project("album").unwrap();
     let s = r
-        .commit(
-            p,
-            MAIN_LINE,
-            &manifest(&r, &[("a", b"1")]),
-            CommitInfo {
-                author: "A",
-                message: "v1",
-            },
-        )
+        .commit(p, MAIN_LINE, &manifest(&r, &[("a", b"1")]), by("A", "v1"))
         .unwrap();
     assert_eq!(r.resolve(p, "main").unwrap(), s);
     assert_eq!(r.resolve(p, &s.to_hex()).unwrap(), s);
@@ -253,16 +182,7 @@ fn state_persists_across_reopen() {
         let mut r = Repo::open(&dd).unwrap();
         let p = r.create_project("album").unwrap();
         let m = manifest(&r, &[("a", b"1")]);
-        r.commit(
-            p,
-            MAIN_LINE,
-            &m,
-            CommitInfo {
-                author: "A",
-                message: "v1",
-            },
-        )
-        .unwrap()
+        r.commit(p, MAIN_LINE, &m, by("A", "v1")).unwrap()
     };
     let r = Repo::open(&DataDir::open(&root).unwrap()).unwrap();
     let p = r.project_id("album").unwrap();
@@ -303,17 +223,7 @@ fn committed() -> (TempDir, Repo, ProjectId, Hash, Manifest) {
         .map(|i| (i.wrapping_mul(2654435761) >> 13).to_le_bytes()[0])
         .collect();
     let m = manifest(&r, &[("big.bin", &big), ("small.txt", b"hello")]);
-    let s = r
-        .commit(
-            p,
-            MAIN_LINE,
-            &m,
-            CommitInfo {
-                author: "A",
-                message: "v1",
-            },
-        )
-        .unwrap();
+    let s = r.commit(p, MAIN_LINE, &m, by("A", "v1")).unwrap();
     (d, r, p, s, m)
 }
 
@@ -405,16 +315,7 @@ fn verify_project_scope_ignores_other_projects() {
     let (d, mut r, _p, _s, m) = committed();
     let other = r.create_project("other").unwrap();
     let m2 = manifest(&r, &[("x.txt", b"unrelated")]);
-    r.commit(
-        other,
-        MAIN_LINE,
-        &m2,
-        CommitInfo {
-            author: "A",
-            message: "v1",
-        },
-    )
-    .unwrap();
+    r.commit(other, MAIN_LINE, &m2, by("A", "v1")).unwrap();
     fs::remove_file(object_path(&d, &m.entries()[1].chunks[0])).unwrap();
     assert!(verify(&r, Some(other)).unwrap().is_ok());
     assert!(!verify(&r, None).unwrap().is_ok());
@@ -454,15 +355,7 @@ fn checkout_restores_ingested_folder_byte_for_byte() {
     let out = ingest_dir(r.blobs(), &src, &IgnoreRules::default(), &[]).unwrap();
     let p = r.create_project("p").unwrap();
     let s = r
-        .commit(
-            p,
-            MAIN_LINE,
-            &out.manifest,
-            CommitInfo {
-                author: "A",
-                message: "v1",
-            },
-        )
+        .commit(p, MAIN_LINE, &out.manifest, by("A", "v1"))
         .unwrap();
 
     let dest = d.path().join("restored");
@@ -483,15 +376,7 @@ fn checkout_restores_executable_bit() {
     let out = ingest_dir(r.blobs(), &src, &IgnoreRules::default(), &[]).unwrap();
     let p = r.create_project("p").unwrap();
     let s = r
-        .commit(
-            p,
-            MAIN_LINE,
-            &out.manifest,
-            CommitInfo {
-                author: "A",
-                message: "v1",
-            },
-        )
+        .commit(p, MAIN_LINE, &out.manifest, by("A", "v1"))
         .unwrap();
     let dest = d.path().join("out");
     checkout(&r, &s, &dest).unwrap();
@@ -544,17 +429,7 @@ fn checkout_rejects_unsafe_paths_in_manifest() {
         }])
         .unwrap();
         let p = r.create_project("p").unwrap();
-        let s = r
-            .commit(
-                p,
-                MAIN_LINE,
-                &evil,
-                CommitInfo {
-                    author: "A",
-                    message: "evil",
-                },
-            )
-            .unwrap();
+        let s = r.commit(p, MAIN_LINE, &evil, by("A", "evil")).unwrap();
         let dest = d.path().join("out");
         assert!(
             matches!(checkout(&r, &s, &dest), Err(RepoError::Invalid(_))),
@@ -686,16 +561,8 @@ fn gc_property_random_fork_graphs() {
                         .map(|(n, d)| (n.as_str(), d.as_slice()))
                         .collect();
                     let m = manifest(&r, &refs);
-                    r.commit(
-                        pid,
-                        &line,
-                        &m,
-                        CommitInfo {
-                            author: "A",
-                            message: &format!("step {step}"),
-                        },
-                    )
-                    .unwrap();
+                    r.commit(pid, &line, &m, by("A", &format!("step {step}")))
+                        .unwrap();
                 }
                 3 => {
                     if let Ok(Some(_)) = r.line_head(pid, &line) {
@@ -1273,26 +1140,10 @@ fn snapshot_ids_only_resolve_inside_their_own_project() {
     let a = r.create_project("a").unwrap();
     let b = r.create_project("b").unwrap();
     let sa = r
-        .commit(
-            a,
-            MAIN_LINE,
-            &manifest(&r, &[("x", b"1")]),
-            CommitInfo {
-                author: "A",
-                message: "a1",
-            },
-        )
+        .commit(a, MAIN_LINE, &manifest(&r, &[("x", b"1")]), by("A", "a1"))
         .unwrap();
     let sb = r
-        .commit(
-            b,
-            MAIN_LINE,
-            &manifest(&r, &[("y", b"2")]),
-            CommitInfo {
-                author: "A",
-                message: "b1",
-            },
-        )
+        .commit(b, MAIN_LINE, &manifest(&r, &[("y", b"2")]), by("A", "b1"))
         .unwrap();
 
     assert!(r.snapshot_in_project(a, &sa).unwrap());
@@ -1317,38 +1168,14 @@ fn history_before_a_fork_belongs_to_the_fork_too() {
     let (_d, mut r) = repo();
     let a = r.create_project("a").unwrap();
     let s1 = r
-        .commit(
-            a,
-            MAIN_LINE,
-            &manifest(&r, &[("x", b"1")]),
-            CommitInfo {
-                author: "A",
-                message: "v1",
-            },
-        )
+        .commit(a, MAIN_LINE, &manifest(&r, &[("x", b"1")]), by("A", "v1"))
         .unwrap();
     let s2 = r
-        .commit(
-            a,
-            MAIN_LINE,
-            &manifest(&r, &[("x", b"2")]),
-            CommitInfo {
-                author: "A",
-                message: "v2",
-            },
-        )
+        .commit(a, MAIN_LINE, &manifest(&r, &[("x", b"2")]), by("A", "v2"))
         .unwrap();
     let fork = r.fork_project(a, &s2.to_hex(), "fork").unwrap();
     let s3 = r
-        .commit(
-            a,
-            MAIN_LINE,
-            &manifest(&r, &[("x", b"3")]),
-            CommitInfo {
-                author: "A",
-                message: "v3",
-            },
-        )
+        .commit(a, MAIN_LINE, &manifest(&r, &[("x", b"3")]), by("A", "v3"))
         .unwrap();
 
     // The fork shares everything up to where it branched (it needed it to be forkable)...
@@ -1417,16 +1244,7 @@ fn a_sole_owner_cannot_be_removed_until_someone_else_owns_the_project() {
 
 fn put(r: &mut Repo, p: ProjectId, line: &str, files: &[(&str, &[u8])], msg: &str) -> Hash {
     let m = manifest(r, files);
-    r.commit(
-        p,
-        line,
-        &m,
-        CommitInfo {
-            author: "A",
-            message: msg,
-        },
-    )
-    .unwrap()
+    r.commit(p, line, &m, by("A", msg)).unwrap()
 }
 
 fn tree_of(r: &Repo, snap: &Hash) -> Vec<(String, Vec<u8>)> {
@@ -1464,16 +1282,7 @@ fn fast_forward_and_up_to_date() {
     );
 
     let out = r
-        .apply_merge(
-            p,
-            MAIN_LINE,
-            "alt",
-            &HashMap::new(),
-            CommitInfo {
-                author: "A",
-                message: "ignored",
-            },
-        )
+        .apply_merge(p, MAIN_LINE, "alt", &HashMap::new(), by("A", "ignored"))
         .unwrap();
     assert!(out.fast_forward);
     assert_eq!(out.snapshot, v2);
@@ -1555,10 +1364,7 @@ fn clean_diverged_merge_takes_each_sides_changes() {
             MAIN_LINE,
             "alt",
             &HashMap::new(),
-            CommitInfo {
-                author: "Alex",
-                message: "merge alt",
-            },
+            by("Alex", "merge alt"),
         )
         .unwrap();
     assert!(!out.fast_forward);
@@ -1598,17 +1404,8 @@ fn already_merged_changes_do_not_conflict_again() {
     r.fork_line(p, MAIN_LINE, "alt").unwrap();
     put(&mut r, p, MAIN_LINE, &[("a", b"1"), ("m", b"m")], "main");
     let alt2 = put(&mut r, p, "alt", &[("a", b"alt-edit")], "alt 2");
-    r.apply_merge(
-        p,
-        MAIN_LINE,
-        "alt",
-        &HashMap::new(),
-        CommitInfo {
-            author: "A",
-            message: "first merge",
-        },
-    )
-    .unwrap();
+    r.apply_merge(p, MAIN_LINE, "alt", &HashMap::new(), by("A", "first merge"))
+        .unwrap();
 
     // alt moves on; only the new change should show up (the base is alt2, not the original).
     let alt3 = put(
@@ -1632,10 +1429,7 @@ fn already_merged_changes_do_not_conflict_again() {
             MAIN_LINE,
             "alt",
             &HashMap::new(),
-            CommitInfo {
-                author: "A",
-                message: "second merge",
-            },
+            by("A", "second merge"),
         )
         .unwrap();
     assert_eq!(r.snapshot(&out.snapshot).unwrap().snapshot.parents[1], alt3);
@@ -1696,16 +1490,7 @@ fn conflicts_need_a_decision_for_every_file() {
     let mut res = HashMap::new();
     res.insert("song.wav".to_owned(), Resolution::Theirs);
     let err = r
-        .apply_merge(
-            p,
-            MAIN_LINE,
-            "alt",
-            &res,
-            CommitInfo {
-                author: "A",
-                message: "m",
-            },
-        )
+        .apply_merge(p, MAIN_LINE, "alt", &res, by("A", "m"))
         .unwrap_err()
         .to_string();
     assert!(
@@ -1717,16 +1502,7 @@ fn conflicts_need_a_decision_for_every_file() {
     res.insert("gone.txt".to_owned(), Resolution::Theirs); // accept the deletion
     res.insert("both.txt".to_owned(), Resolution::Both);
     let out = r
-        .apply_merge(
-            p,
-            MAIN_LINE,
-            "alt",
-            &res,
-            CommitInfo {
-                author: "A",
-                message: "resolved",
-            },
-        )
+        .apply_merge(p, MAIN_LINE, "alt", &res, by("A", "resolved"))
         .unwrap();
     assert_eq!(
         tree_of(&r, &out.snapshot),
@@ -1765,16 +1541,7 @@ fn keep_ours_and_keep_both_when_the_other_side_deleted() {
     ]
     .into();
     let out = r
-        .apply_merge(
-            p,
-            MAIN_LINE,
-            "alt",
-            &res,
-            CommitInfo {
-                author: "A",
-                message: "m",
-            },
-        )
+        .apply_merge(p, MAIN_LINE, "alt", &res, by("A", "m"))
         .unwrap();
     assert_eq!(
         tree_of(&r, &out.snapshot),
@@ -1910,16 +1677,7 @@ fn merge_checks_out_to_real_files() {
     put(&mut r, p, MAIN_LINE, &[("a", b"1"), ("m", b"m")], "main");
     put(&mut r, p, "alt", &[("a", b"1"), ("x", b"x")], "alt");
     let out = r
-        .apply_merge(
-            p,
-            MAIN_LINE,
-            "alt",
-            &HashMap::new(),
-            CommitInfo {
-                author: "A",
-                message: "m",
-            },
-        )
+        .apply_merge(p, MAIN_LINE, "alt", &HashMap::new(), by("A", "m"))
         .unwrap();
     let dest = d.path().join("restored");
     checkout(&r, &out.snapshot, &dest).unwrap();
@@ -1941,16 +1699,7 @@ fn log_lists_children_before_parents_even_within_one_second() {
     let m2 = put(&mut r, p, MAIN_LINE, &[("a", b"1"), ("m", b"m")], "main 2");
     let a2 = put(&mut r, p, "alt", &[("a", b"1"), ("x", b"x")], "alt 2");
     let merged = r
-        .apply_merge(
-            p,
-            MAIN_LINE,
-            "alt",
-            &HashMap::new(),
-            CommitInfo {
-                author: "A",
-                message: "merge",
-            },
-        )
+        .apply_merge(p, MAIN_LINE, "alt", &HashMap::new(), by("A", "merge"))
         .unwrap()
         .snapshot;
 
@@ -1986,28 +1735,10 @@ fn deleting_a_project_removes_its_history_but_never_touches_objects() {
     let (_d, mut r) = repo();
     let p = r.create_project("album").unwrap();
     let m1 = manifest(&r, &[("a.txt", b"one"), ("b.txt", b"shared")]);
-    r.commit(
-        p,
-        MAIN_LINE,
-        &m1,
-        CommitInfo {
-            author: "Alex",
-            message: "first",
-        },
-    )
-    .unwrap();
+    r.commit(p, MAIN_LINE, &m1, by("Alex", "first")).unwrap();
     let keep = r.create_project("other").unwrap();
     let m2 = manifest(&r, &[("b.txt", b"shared")]);
-    r.commit(
-        keep,
-        MAIN_LINE,
-        &m2,
-        CommitInfo {
-            author: "Alex",
-            message: "kept",
-        },
-    )
-    .unwrap();
+    r.commit(keep, MAIN_LINE, &m2, by("Alex", "kept")).unwrap();
     let before = object_count(&r);
 
     let plan = r.plan_delete_project(p).unwrap();
@@ -2038,55 +1769,17 @@ fn deleting_the_origin_keeps_every_fork_whole() {
     let (_d, mut r) = repo();
     let a = r.create_project("origin").unwrap();
     let m1 = manifest(&r, &[("song.wav", b"take one"), ("keep.txt", b"k")]);
-    let s1 = r
-        .commit(
-            a,
-            MAIN_LINE,
-            &m1,
-            CommitInfo {
-                author: "Alex",
-                message: "one",
-            },
-        )
-        .unwrap();
+    let s1 = r.commit(a, MAIN_LINE, &m1, by("Alex", "one")).unwrap();
     let m2 = manifest(&r, &[("song.wav", b"take two"), ("keep.txt", b"k")]);
-    let s2 = r
-        .commit(
-            a,
-            MAIN_LINE,
-            &m2,
-            CommitInfo {
-                author: "Alex",
-                message: "two",
-            },
-        )
-        .unwrap();
+    let s2 = r.commit(a, MAIN_LINE, &m2, by("Alex", "two")).unwrap();
     let m3 = manifest(&r, &[("song.wav", b"take three"), ("keep.txt", b"k")]);
-    r.commit(
-        a,
-        MAIN_LINE,
-        &m3,
-        CommitInfo {
-            author: "Alex",
-            message: "three (not forked)",
-        },
-    )
-    .unwrap();
+    r.commit(a, MAIN_LINE, &m3, by("Alex", "three (not forked)"))
+        .unwrap();
 
     // A chain of forks: origin -> b (at s2) -> c (at b's head, after b adds its own version).
     let b = r.fork_project(a, &s2.to_hex(), "fork-b").unwrap();
     let mb = manifest(&r, &[("song.wav", b"b's take"), ("keep.txt", b"k")]);
-    let sb = r
-        .commit(
-            b,
-            MAIN_LINE,
-            &mb,
-            CommitInfo {
-                author: "Bea",
-                message: "b adds",
-            },
-        )
-        .unwrap();
+    let sb = r.commit(b, MAIN_LINE, &mb, by("Bea", "b adds")).unwrap();
     let c = r.fork_project(b, &sb.to_hex(), "fork-c").unwrap();
 
     let plan = r.delete_project(a).unwrap();
@@ -2121,17 +1814,7 @@ fn deleting_a_fork_leaves_its_origin_alone() {
     let (_d, mut r) = repo();
     let a = r.create_project("origin").unwrap();
     let m = manifest(&r, &[("a.txt", b"x")]);
-    let s = r
-        .commit(
-            a,
-            MAIN_LINE,
-            &m,
-            CommitInfo {
-                author: "Alex",
-                message: "one",
-            },
-        )
-        .unwrap();
+    let s = r.commit(a, MAIN_LINE, &m, by("Alex", "one")).unwrap();
     let f = r.fork_project(a, &s.to_hex(), "fork").unwrap();
     let plan = r.delete_project(f).unwrap();
     assert_eq!((plan.snapshots_removed, plan.snapshots_kept), (0, 0));
@@ -2238,16 +1921,7 @@ fn archiving_hides_a_project_but_keeps_everything() {
     let olga = member(&mut r, "olga");
     let p = r.create_project_owned("album", olga).unwrap();
     let m = manifest(&r, &[("a.txt", b"one")]);
-    r.commit(
-        p,
-        MAIN_LINE,
-        &m,
-        CommitInfo {
-            author: "Alex",
-            message: "first",
-        },
-    )
-    .unwrap();
+    r.commit(p, MAIN_LINE, &m, by("Alex", "first")).unwrap();
     let before = object_count(&r);
 
     r.archive_project(p).unwrap();
@@ -2309,28 +1983,10 @@ fn permanent_delete_frees_only_what_nothing_else_reaches() {
         &r,
         &[("a.txt", b"only mine"), ("b.txt", b"shared with live")],
     );
-    r.commit(
-        p,
-        MAIN_LINE,
-        &m1,
-        CommitInfo {
-            author: "Alex",
-            message: "first",
-        },
-    )
-    .unwrap();
+    r.commit(p, MAIN_LINE, &m1, by("Alex", "first")).unwrap();
     let live = r.create_project("live").unwrap();
     let m2 = manifest(&r, &[("b.txt", b"shared with live")]);
-    r.commit(
-        live,
-        MAIN_LINE,
-        &m2,
-        CommitInfo {
-            author: "Alex",
-            message: "kept",
-        },
-    )
-    .unwrap();
+    r.commit(live, MAIN_LINE, &m2, by("Alex", "kept")).unwrap();
 
     let (plan, freed) = r
         .delete_project_and_reclaim(p, &Default::default(), Duration::ZERO)
@@ -2359,28 +2015,10 @@ fn permanent_delete_keeps_what_an_archived_project_or_a_staged_upload_needs() {
             ("c.txt", b"staged"),
         ],
     );
-    r.commit(
-        p,
-        MAIN_LINE,
-        &m1,
-        CommitInfo {
-            author: "Alex",
-            message: "first",
-        },
-    )
-    .unwrap();
+    r.commit(p, MAIN_LINE, &m1, by("Alex", "first")).unwrap();
     let old = r.create_project("old").unwrap();
     let m2 = manifest(&r, &[("b.txt", b"also archived")]);
-    r.commit(
-        old,
-        MAIN_LINE,
-        &m2,
-        CommitInfo {
-            author: "Alex",
-            message: "x",
-        },
-    )
-    .unwrap();
+    r.commit(old, MAIN_LINE, &m2, by("Alex", "x")).unwrap();
     r.archive_project(old).unwrap();
     let staged: std::collections::HashSet<Hash> = manifest_chunks(&r, &m1, "c.txt");
 
@@ -2397,16 +2035,7 @@ fn permanent_delete_leaves_young_objects_for_gc() {
     let (_d, mut r) = repo();
     let p = r.create_project("album").unwrap();
     let m = manifest(&r, &[("a.txt", b"fresh")]);
-    r.commit(
-        p,
-        MAIN_LINE,
-        &m,
-        CommitInfo {
-            author: "Alex",
-            message: "first",
-        },
-    )
-    .unwrap();
+    r.commit(p, MAIN_LINE, &m, by("Alex", "first")).unwrap();
     let (_, freed) = r
         .delete_project_and_reclaim(p, &Default::default(), Duration::from_secs(3600))
         .unwrap();
@@ -2447,39 +2076,9 @@ fn purge_fixture(r: &mut Repo) -> (ProjectId, Manifest, [Hash; 3]) {
         r,
         &[("a.txt", b"alpha"), ("c.txt", b"gamma"), ("e.txt", b"echo")],
     );
-    let v1 = r
-        .commit(
-            p,
-            MAIN_LINE,
-            &m1,
-            CommitInfo {
-                author: "Alex",
-                message: "one",
-            },
-        )
-        .unwrap();
-    let v2 = r
-        .commit(
-            p,
-            MAIN_LINE,
-            &m2,
-            CommitInfo {
-                author: "Alex",
-                message: "two",
-            },
-        )
-        .unwrap();
-    let v3 = r
-        .commit(
-            p,
-            MAIN_LINE,
-            &m3,
-            CommitInfo {
-                author: "Alex",
-                message: "three",
-            },
-        )
-        .unwrap();
+    let v1 = r.commit(p, MAIN_LINE, &m1, by("Alex", "one")).unwrap();
+    let v2 = r.commit(p, MAIN_LINE, &m2, by("Alex", "two")).unwrap();
+    let v3 = r.commit(p, MAIN_LINE, &m3, by("Alex", "three")).unwrap();
     (p, m2, [v1, v2, v3])
 }
 
@@ -2570,16 +2169,7 @@ fn purge_matches_whole_path_components_only() {
             ("dir.txt", b"4"),
         ],
     );
-    r.commit(
-        p,
-        MAIN_LINE,
-        &m,
-        CommitInfo {
-            author: "Alex",
-            message: "v",
-        },
-    )
-    .unwrap();
+    r.commit(p, MAIN_LINE, &m, by("Alex", "v")).unwrap();
     r.purge(p, &["dir".into()], &no_protect(), Duration::ZERO)
         .unwrap();
     let head = r.line_head(p, MAIN_LINE).unwrap().unwrap();
@@ -2690,17 +2280,7 @@ fn purge_rewrites_every_line_and_merge_parents() {
             ("dir/z.wav", b"SECRET-z"),
         ],
     );
-    let side = r
-        .commit(
-            p,
-            "side",
-            &ms,
-            CommitInfo {
-                author: "Alex",
-                message: "side work",
-            },
-        )
-        .unwrap();
+    let side = r.commit(p, "side", &ms, by("Alex", "side work")).unwrap();
     let mm = manifest(
         &r,
         &[
@@ -2710,16 +2290,7 @@ fn purge_rewrites_every_line_and_merge_parents() {
         ],
     );
     let merged = r
-        .commit_merge(
-            p,
-            MAIN_LINE,
-            side,
-            &mm,
-            CommitInfo {
-                author: "Alex",
-                message: "merge",
-            },
-        )
+        .commit_merge(p, MAIN_LINE, side, &mm, by("Alex", "merge"))
         .unwrap();
 
     let plan = r.plan_purge(p, &["dir".into()], &no_protect()).unwrap();
@@ -2786,16 +2357,7 @@ fn purge_keeps_a_chunk_that_a_kept_file_shares() {
             ("drop/same.wav", b"identical bytes"),
         ],
     );
-    r.commit(
-        p,
-        MAIN_LINE,
-        &m,
-        CommitInfo {
-            author: "Alex",
-            message: "v",
-        },
-    )
-    .unwrap();
+    r.commit(p, MAIN_LINE, &m, by("Alex", "v")).unwrap();
     let shared = manifest_chunks(&r, &m, "drop/same.wav");
     r.purge(p, &["drop".into()], &no_protect(), Duration::ZERO)
         .unwrap();
@@ -2907,15 +2469,7 @@ fn project_log_is_the_whole_graph_children_before_parents() {
     let (_d, mut r) = repo();
     let p = r.create_project("song").unwrap();
     let base = r
-        .commit(
-            p,
-            MAIN_LINE,
-            &manifest(&r, &[("a", b"1")]),
-            CommitInfo {
-                author: "t",
-                message: "base",
-            },
-        )
+        .commit(p, MAIN_LINE, &manifest(&r, &[("a", b"1")]), by("t", "base"))
         .unwrap();
     r.fork_line(p, "main", "alt").unwrap();
     let m = r
@@ -2923,22 +2477,11 @@ fn project_log_is_the_whole_graph_children_before_parents() {
             p,
             MAIN_LINE,
             &manifest(&r, &[("a", b"2")]),
-            CommitInfo {
-                author: "t",
-                message: "main work",
-            },
+            by("t", "main work"),
         )
         .unwrap();
     let a = r
-        .commit(
-            p,
-            "alt",
-            &manifest(&r, &[("a", b"3")]),
-            CommitInfo {
-                author: "t",
-                message: "alt work",
-            },
-        )
+        .commit(p, "alt", &manifest(&r, &[("a", b"3")]), by("t", "alt work"))
         .unwrap();
 
     assert_eq!(r.log(p, MAIN_LINE).unwrap().len(), 2);
@@ -2968,15 +2511,7 @@ fn checkout_recreates_empty_folders() {
     let p = r.create_project("album").unwrap();
     let m = manifest_with_dirs(&r, &[("a.txt", b"x")], &["Bounces", "Takes/Old"]);
     let snap = r
-        .commit(
-            p,
-            MAIN_LINE,
-            &m,
-            CommitInfo {
-                author: "Alex",
-                message: "with folders",
-            },
-        )
+        .commit(p, MAIN_LINE, &m, by("Alex", "with folders"))
         .unwrap();
     let out = d.path().join("out");
     crate::repo::checkout(&r, &snap, &out).unwrap();
@@ -2995,16 +2530,7 @@ fn removing_and_purging_paths_keeps_other_empty_folders() {
         &[("a.txt", b"x"), ("b.txt", b"y")],
         &["Bounces", "Gone/Sub"],
     );
-    r.commit(
-        p,
-        MAIN_LINE,
-        &m,
-        CommitInfo {
-            author: "Alex",
-            message: "v1",
-        },
-    )
-    .unwrap();
+    r.commit(p, MAIN_LINE, &m, by("Alex", "v1")).unwrap();
     let v2 = r
         .remove_paths(p, MAIN_LINE, &["b.txt".into()], "Alex", "rm b")
         .unwrap();
@@ -3074,17 +2600,8 @@ fn standing_says_where_a_line_was_merged_and_what_only_it_holds() {
     let e = find(&r, "eddie");
     assert_eq!((e.merged_into.clone(), e.only_here), (None, 2));
 
-    r.apply_merge(
-        p,
-        MAIN_LINE,
-        "eddie",
-        &HashMap::new(),
-        CommitInfo {
-            author: "A",
-            message: "m",
-        },
-    )
-    .unwrap();
+    r.apply_merge(p, MAIN_LINE, "eddie", &HashMap::new(), by("A", "m"))
+        .unwrap();
     let e = find(&r, "eddie");
     assert_eq!(e.merged_into.as_deref(), Some(MAIN_LINE));
     assert_eq!(e.only_here, 0);
@@ -3301,29 +2818,10 @@ fn shared_with_a_damaged_neighbour() -> (TempDir, Repo, ProjectId, Vec<Hash>) {
         &r,
         &[("a.txt", b"only mine"), ("b.txt", b"shared with live")],
     );
-    r.commit(
-        p,
-        MAIN_LINE,
-        &m1,
-        CommitInfo {
-            author: "Alex",
-            message: "first",
-        },
-    )
-    .unwrap();
+    r.commit(p, MAIN_LINE, &m1, by("Alex", "first")).unwrap();
     let live = r.create_project("live").unwrap();
     let m2 = manifest(&r, &[("b.txt", b"shared with live")]);
-    let s2 = r
-        .commit(
-            live,
-            MAIN_LINE,
-            &m2,
-            CommitInfo {
-                author: "Alex",
-                message: "kept",
-            },
-        )
-        .unwrap();
+    let s2 = r.commit(live, MAIN_LINE, &m2, by("Alex", "kept")).unwrap();
     let mid = r.snapshot(&s2).unwrap().snapshot.manifest_id;
     fs::remove_file(object_path(&d, &mid)).unwrap();
     let all = r.blobs().list().unwrap();
