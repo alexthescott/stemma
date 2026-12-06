@@ -17,11 +17,9 @@ only lose margin and stay.
 | session and API tokens, stored hashed | BLAKE3 over 256-bit random | `src/server/session.rs`, `src/repo/tokens.rs` | stays |
 | pairing proof | BLAKE3 keyed MAC from the one-time code | `src/peer/pairing.rs` | stays: symmetric, so quantum-safe |
 | passwords | Argon2id | `src/server/auth.rs` | stays |
-| user signing key at rest | Argon2id + ChaCha20-Poly1305 (256-bit) | `src/identity/userkey.rs` | stays |
-| snapshot signatures (node and user) | Ed25519 + ML-DSA-87, one row each | `src/identity/`, `src/identity/pq.rs` | hybrid: the ML-DSA row holds if Ed25519 falls |
-| user keys at rest | both seeds sealed together (`v2`) | `src/identity/userkey.rs` | hybrid |
+| snapshot signatures | Ed25519 + ML-DSA-87, one row each | `src/identity/`, `src/identity/pq.rs` | hybrid: the ML-DSA row holds if Ed25519 falls |
 | node identity | id = blake3 of both public keys | `src/identity/mod.rs`, `src/repo/node_keys.rs` | names no algorithm (see "Node identity and binding") |
-| peer requests, cross-node sign-in, user-key attestations | Ed25519 + ML-DSA-87 | `src/identity/`, `src/server/peer/mod.rs` | hybrid: the ML-DSA signature is required once the other node's key is pinned |
+| peer requests, cross-node sign-in | Ed25519 + ML-DSA-87 | `src/identity/`, `src/server/peer/mod.rs` | hybrid: the ML-DSA signature is required once the other node's key is pinned |
 | passkeys | ES256, EdDSA, RS256 (the authenticator's choice) | `webauthn-rs`, `src/server/webauthn.rs` | **quantum-vulnerable**, waits on platforms and `webauthn-rs` (see "Passkeys") |
 | outgoing HTTPS | rustls on aws-lc-rs, hybrid X25519MLKEM768 first | `src/net/http.rs` | post-quantum key exchange where the server supports it (see Transport) |
 | incoming HTTPS | not Stemma's: the proxy in front | `hosting.md` | depends on the proxy (see Transport) |
@@ -119,7 +117,6 @@ key pinned. There is no setting to accept Ed25519 alone.
 |---|---|---|
 | request | `stemma-peer-v2` fields | the same fields as `stemma-peer-v3`, in `x-stemma-sig-pq` (base64, so the header fits an 8 KB line) |
 | sign-in request and assertion | `stemma-signin-request-v1`, `stemma-signin-v1` | the same as `-v2`, in `sig_pq` |
-| user-key attestation | `stemma-user-attest-v1` | `stemma-user-attest-v2`, which also names the ML-DSA half of the user's key |
 
 `stemma peer list` shows each peer as `post-quantum` or `ed25519 only`; one that stays
 `ed25519 only` needs updating before it can sync again.

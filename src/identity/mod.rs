@@ -2,7 +2,6 @@
 
 pub mod pq;
 pub mod signin;
-pub mod userkey;
 
 use crate::model::to_hex as hex;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};

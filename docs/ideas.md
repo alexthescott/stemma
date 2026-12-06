@@ -23,7 +23,7 @@ Windows toasts use PowerShell's app identity for now; a real AppUserModelID come
 ## Left over from sync (see docs/sync.md "Not done")
 * Prune mirrors of lines the peer deleted; offer it in `peer status`.
 * Pairing that works both ways at once.
-* Per-user signing keys; optional backfill signing for versions this node can prove it made.
+* Per-user signing keys (design in `docs/sync-model.md`, "Keys (parked)"; the unwired code was removed); optional backfill signing for versions this node can prove it made.
 * Serve and fetch very large manifests as streams instead of reading them whole.
 * Optional auto-purge of archived projects after N days (archiving currently keeps them until someone deletes them permanently).
 * File metadata (labels, notes, favorites; design notes in `src/repo/filemeta.rs`): filter the file list by label or favorites; editing a note (today: delete and re-add); per-file

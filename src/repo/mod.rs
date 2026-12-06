@@ -25,9 +25,6 @@ mod removals;
 mod sigs;
 pub(crate) mod storage;
 mod tokens;
-mod userkeys;
-#[cfg(test)]
-mod userkeys_tests;
 mod users;
 mod verify;
 mod webauthn;

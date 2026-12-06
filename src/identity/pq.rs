@@ -2,7 +2,7 @@
 //! why: docs/decisions/2026-12-04-crypto-post-quantum.md
 //!
 //! A key is kept as its 32-byte seed, from which FIPS 204 derives the whole key pair, so the
-//! seed is all that is ever stored or sealed.
+//! seed is all that is ever stored.
 
 use crate::model::to_hex as hex;
 use aws_lc_rs::signature::{
@@ -17,7 +17,6 @@ pub const TAG: &str = "mldsa87:";
 
 pub struct PqKey {
     pair: PqdsaKeyPair,
-    seed: [u8; SEED_LEN],
 }
 
 impl PqKey {
@@ -25,17 +24,14 @@ impl PqKey {
         // The only failure is a seed of the wrong length, which the type rules out.
         let pair = PqdsaKeyPair::from_seed(&ML_DSA_87_SIGNING, &seed)
             .expect("a 32-byte seed always makes an ML-DSA-87 key");
-        Self { pair, seed }
+        Self { pair }
     }
 
+    #[cfg(test)]
     pub fn generate() -> Self {
         let mut seed = [0u8; SEED_LEN];
         getrandom::fill(&mut seed).expect("OS randomness unavailable");
         Self::from_seed(seed)
-    }
-
-    pub fn seed(&self) -> &[u8; SEED_LEN] {
-        &self.seed
     }
 
     /// `mldsa87:<hex>`.

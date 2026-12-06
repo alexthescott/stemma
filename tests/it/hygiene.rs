@@ -47,7 +47,6 @@ const PANICS: &[(&str, usize)] = &[
     ("identity/mod.rs", 2),
     // A fixed-length seed, an exact-length signature buffer, OS randomness; never on verify.
     ("identity/pq.rs", 3),
-    ("identity/userkey.rs", 1),
     ("model/mod.rs", 1),
     ("server/session.rs", 1),
     ("server/state.rs", 2),
@@ -93,7 +92,6 @@ const URLS: &[(&str, usize)] = &[
 const CRYPTO: &[(&str, usize)] = &[
     ("identity/mod.rs", 1),
     ("identity/pq.rs", 1),
-    ("identity/userkey.rs", 4),
     ("net/http.rs", 3),
     ("server/auth.rs", 2),
     ("server/state.rs", 5),
@@ -103,7 +101,6 @@ const CRYPTO: &[(&str, usize)] = &[
 
 const CRYPTO_CRATES: &[&str] = &[
     "ed25519_dalek",
-    "chacha20poly1305",
     "argon2",
     "rustls",
     "aws_lc_rs",

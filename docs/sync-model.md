@@ -1,6 +1,6 @@
 # Sync model
 
-Status: design agreed. Core built and tested (user keys, attestation, user signatures, remote-delete rule). Server, CLI and peer-protocol wiring not yet done. Extends `docs/sync.md`.
+Status: design agreed. Per-user keys (below) are parked: their code was removed unwired on 2026-12-05 and the `user_keys` table is left empty. Extends `docs/sync.md`.
 
 ## Principle
 
@@ -61,25 +61,19 @@ The warning:
 
 Nothing is removed until the person confirms. Declining changes nothing.
 
-## Keys (built)
+## Keys (parked)
 
-- Each account has an Ed25519 key and an ML-DSA-87 key beside it (`crypto.md`). Both secrets are stored only sealed under the password (format `v2`: argon2id + ChaCha20-Poly1305, the Ed25519 public key as associated data). Password change re-seals the same key; admin reset revokes it and makes a new one.
-- The node attests each user public key. Peers accept a user key only with that attestation (`import_user_key`).
-- A snapshot made by a user can carry that user's detached signature (`sign_as_user`), beside the node's.
-- Remote delete allowed for the snapshot's uploader (key that signed it) or the project owner key, only via a node that attested the requester's live key.
-- Attestation binds the key, not the display name. Names stay unverified labels.
+Designed, built, never wired, and removed on 2026-12-05 (the last version is in git history before that date); listed in `docs/ideas.md`. The design, should it come back:
 
-## Not yet wired
-
-- Login unlocks the key into the session; password set paths call `ensure_user_key` / `rekey_user`.
-- Snapshot creation from the web and CLI adds the user signature.
-- Pull/push send and check user keys and attestations.
-- Remote-delete endpoint and its UI/confirmation flow.
-- `projects.owner_key` set at project creation.
+- Each account has an Ed25519 key and an ML-DSA-87 key beside it, both secrets stored only sealed under the password (argon2id + ChaCha20-Poly1305). A password change re-seals the same key; an admin reset revokes it and makes a new one.
+- The node attests each user public key; peers accept a user key only with that attestation.
+- A snapshot made by a user can carry that user's detached signature beside the node's.
+- Remote delete is allowed for the snapshot's uploader or the project owner key, only via a node that attested the requester's live key.
+- Attestation binds the key, not the display name.
 
 ## Open issues
 
-1. **Shared-node accounts.** Resolved by the home node vouching (see "Signing in with another node" below), not by user keys: an account that only uses passkeys has no key, and an admin reset makes a new one, which would split the person in two. User keys remain for signatures and remote delete.
+1. **Shared-node accounts.** Resolved by the home node vouching (see "Signing in with another node" below), not by user keys: an account that only uses passkeys has no key, and an admin reset makes a new one, which would split the person in two.
 
 ## Signing in with another node (built)
 
