@@ -104,15 +104,11 @@ async fn an_unchanged_picture_is_still_asked_for_every_time() {
     send_raw(&w, "vera", Method::PUT, Some(photo(64, 64))).await;
     let (tok, _) = who(&w, "eddie");
     let first = get(&w.e.app, "/api/people/vera/avatar", tok).await;
-    let again = send(
+    let again = get_if_none_match(
         &w.e.app,
-        Method::GET,
         "/api/people/vera/avatar",
-        Req {
-            cookie: Some(tok.as_str()),
-            extra: vec![("if-none-match", first.header("etag").to_owned())],
-            ..Default::default()
-        },
+        tok,
+        first.header("etag"),
     )
     .await;
     assert_eq!(again.status, StatusCode::NOT_MODIFIED);

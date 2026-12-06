@@ -14,6 +14,23 @@ struct World {
 }
 
 impl World {
+    /// Someone else adds a version (`theirs.txt`) to `shared`'s line while this folder is away.
+    fn someone_else_commits(&self) {
+        let other = self.tmp.path().join("other");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("theirs.txt"), b"their work").unwrap();
+        self.store_ok(&[
+            "snapshot",
+            "shared",
+            "--dir",
+            other.to_str().unwrap(),
+            "--line",
+            LINE,
+            "-m",
+            "someone else",
+        ]);
+    }
+
     fn store(&self) -> PathBuf {
         self.tmp.path().join("store")
     }
@@ -352,19 +369,7 @@ fn a_line_that_moved_on_the_server_is_branched_never_overwritten() {
     w.ok(&["sync"]);
 
     // Someone else adds a version on our line while we are away.
-    let other = w.tmp.path().join("other");
-    fs::create_dir_all(&other).unwrap();
-    fs::write(other.join("theirs.txt"), b"their work").unwrap();
-    w.store_ok(&[
-        "snapshot",
-        "shared",
-        "--dir",
-        other.to_str().unwrap(),
-        "--line",
-        LINE,
-        "-m",
-        "someone else",
-    ]);
+    w.someone_else_commits();
     assert_eq!(w.versions("shared", LINE), 2);
 
     w.put("song.als", b"v2 from the laptop");
@@ -922,15 +927,6 @@ fn a_case_only_rename_from_elsewhere_keeps_the_file() {
     w.ok(&["sync", a_str]);
     assert!(w.server_tree("duet", "shared").contains_key("kick.wav"));
 
-    let names = |d: &Path| -> Vec<String> {
-        let mut v: Vec<String> = fs::read_dir(d)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|n| !n.starts_with('.'))
-            .collect();
-        v.sort();
-        v
-    };
     // Following the line (soft), and making the folder match (hard).
     w.ok(&["sync", "--down", b.to_str().unwrap()]);
     w.ok(&["sync", "--down", "--hard", "--yes", c.to_str().unwrap()]);
@@ -939,9 +935,14 @@ fn a_case_only_rename_from_elsewhere_keeps_the_file() {
             fs::read(d.join("kick.wav")).ok().as_deref() == Some(&kick[..]),
             "{}: {:?}",
             d.display(),
-            names(d)
+            visible_names(d)
         );
-        assert_eq!(names(d), ["kick.wav", "song.als"], "{}", d.display());
+        assert_eq!(
+            visible_names(d),
+            ["kick.wav", "song.als"],
+            "{}",
+            d.display()
+        );
         assert!(
             w.ok(&["sync", d.to_str().unwrap()]).contains("Up to date"),
             "{}",
@@ -992,24 +993,19 @@ fn a_case_only_folder_rename_from_elsewhere_is_followed() {
     let tree = w.server_tree("trio", "shared");
     assert!(tree.contains_key("samples/drums/kick.wav"), "{tree:?}");
 
-    let listing = |d: &Path| -> Vec<String> {
-        let mut v: Vec<String> = fs::read_dir(d)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|n| !n.starts_with('.'))
-            .collect();
-        v.sort();
-        v
-    };
     // Following the line (soft), and making the folder match (hard).
     w.ok(&["sync", "--down", b.to_str().unwrap()]);
     w.ok(&["sync", "--down", "--hard", "--yes", c.to_str().unwrap()]);
     for d in [&b, &c] {
         let at = d.display();
-        assert_eq!(listing(d), ["samples", "song.als"], "{at}");
-        assert_eq!(listing(&d.join("samples")), ["drums", "notes.txt"], "{at}");
+        assert_eq!(visible_names(d), ["samples", "song.als"], "{at}");
         assert_eq!(
-            listing(&d.join("samples/drums")),
+            visible_names(&d.join("samples")),
+            ["drums", "notes.txt"],
+            "{at}"
+        );
+        assert_eq!(
+            visible_names(&d.join("samples/drums")),
             ["kick.wav", "snare.wav"],
             "{at}"
         );
@@ -1073,19 +1069,7 @@ fn status_remote_reports_pending_behind_and_diverged() {
     w.ok(&["sync"]);
     assert_eq!(state(&w), "synced");
 
-    let other = w.tmp.path().join("other");
-    fs::create_dir_all(&other).unwrap();
-    fs::write(other.join("theirs.txt"), b"their work").unwrap();
-    w.store_ok(&[
-        "snapshot",
-        "shared",
-        "--dir",
-        other.to_str().unwrap(),
-        "--line",
-        LINE,
-        "-m",
-        "someone else",
-    ]);
+    w.someone_else_commits();
     assert_eq!(state(&w), "behind");
     w.put("mine.txt", b"unsynced");
     assert_eq!(state(&w), "diverged");
@@ -1250,4 +1234,15 @@ fn hard_pull_mirrors_the_server_and_moves_things_to_the_trash_never_deleting() {
     assert!(out.contains("Up to date"), "{out}");
     assert_eq!(w.versions("music", LINE), 1, "no version was made");
     assert!(text(&w.store_cmd(&["verify"])).contains("all OK"));
+}
+
+/// The names in `d`, sorted, leaving out hidden ones.
+fn visible_names(d: &Path) -> Vec<String> {
+    let mut v: Vec<String> = fs::read_dir(d)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| !n.starts_with('.'))
+        .collect();
+    v.sort();
+    v
 }

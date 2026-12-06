@@ -167,6 +167,21 @@ pub async fn get(app: &Router, uri: &str, cookie: &str) -> Reply {
     .await
 }
 
+/// [`get`] that says the browser already holds `etag`.
+pub async fn get_if_none_match(app: &Router, uri: &str, cookie: &str, etag: &str) -> Reply {
+    send(
+        app,
+        Method::GET,
+        uri,
+        Req {
+            cookie: Some(cookie),
+            extra: vec![("if-none-match", etag.to_owned())],
+            ..Default::default()
+        },
+    )
+    .await
+}
+
 pub async fn post(app: &Router, uri: &str, cookie: &str, csrf: &str, json: Value) -> Reply {
     send(
         app,
@@ -587,17 +602,7 @@ async fn project_endpoints_list_detail_log_tree() {
     let first = get(&e.app, "/api/projects/album/tree?ref=main", &tok).await;
     let etag = first.header("etag").to_owned();
     assert_eq!(etag, format!("\"tree-{head}\""));
-    let again = send(
-        &e.app,
-        Method::GET,
-        "/api/projects/album/tree?ref=main",
-        Req {
-            cookie: Some(&tok),
-            extra: vec![("if-none-match", etag)],
-            ..Default::default()
-        },
-    )
-    .await;
+    let again = get_if_none_match(&e.app, "/api/projects/album/tree?ref=main", &tok, &etag).await;
     assert_eq!(again.status, StatusCode::NOT_MODIFIED);
     assert_empty!(again.body);
     let entries = tree["entries"].as_array().unwrap();
@@ -765,17 +770,7 @@ async fn etag_gives_304() {
     let first = get(&e.app, &file_url("notes.txt"), &tok).await;
     let etag = first.header("etag").to_owned();
     assert_not_empty!(etag);
-    let again = send(
-        &e.app,
-        Method::GET,
-        &file_url("notes.txt"),
-        Req {
-            cookie: Some(&tok),
-            extra: vec![("if-none-match", etag)],
-            ..Default::default()
-        },
-    )
-    .await;
+    let again = get_if_none_match(&e.app, &file_url("notes.txt"), &tok, &etag).await;
     assert_eq!(again.status, StatusCode::NOT_MODIFIED);
     assert_empty!(again.body);
 }

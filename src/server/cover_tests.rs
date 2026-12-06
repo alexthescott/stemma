@@ -50,17 +50,7 @@ async fn editors_set_a_cover_and_everyone_with_access_sees_a_dithered_plate() {
     assert!(shared["cover"].is_u64());
 
     let etag = r.header("etag").to_owned();
-    let again = send(
-        &w.e.app,
-        Method::GET,
-        COVER,
-        Req {
-            cookie: Some(tok),
-            extra: vec![("if-none-match", etag)],
-            ..Default::default()
-        },
-    )
-    .await;
+    let again = get_if_none_match(&w.e.app, COVER, tok, &etag).await;
     assert_eq!(again.status, StatusCode::NOT_MODIFIED);
 }
 
