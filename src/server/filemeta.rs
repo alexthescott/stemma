@@ -7,6 +7,7 @@ use super::session::Session;
 use super::AppState;
 use crate::model::Hash;
 use crate::repo::{Access, RepoError, LABEL_COLORS, MAX_NOTE_CHARS};
+use crate::server::error::ok_reply;
 use axum::extract::{Path, State};
 use axum::{Extension, Json};
 use serde::Deserialize;
@@ -154,5 +155,5 @@ pub async fn delete_note(
             r.delete_note(pid, &id)
         })
         .await?;
-    Ok(Json(json!({ "ok": true })))
+    ok_reply()
 }

@@ -6,6 +6,7 @@ use super::{
     classify, refuse_bad_name, skip_ignored, with_upload, PartFile, PartGuard, Staged, Verdict,
 };
 use crate::server::error::blocking;
+use crate::server::error::ok_reply;
 use crate::store::ingest_reader;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, Request, State};
@@ -306,5 +307,5 @@ pub async fn part_abort(
         u.parts.remove(&part);
         Ok(())
     })?;
-    Ok(Json(json!({ "ok": true })))
+    ok_reply()
 }

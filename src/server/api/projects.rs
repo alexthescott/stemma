@@ -6,6 +6,7 @@ use super::DEFAULT_REF;
 use crate::model::Hash;
 use crate::repo::{Access, ProjectId, ProjectInfo, Repo, RepoError, SigStatus, SnapshotInfo};
 use crate::server::error::blocking;
+use crate::server::error::ok_reply;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue};
@@ -299,7 +300,7 @@ pub async fn delete_cover(
             r.clear_cover(pid)
         })
         .await?;
-    Ok(Json(json!({ "ok": true })))
+    ok_reply()
 }
 
 pub async fn get_cover(

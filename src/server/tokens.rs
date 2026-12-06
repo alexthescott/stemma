@@ -5,6 +5,7 @@ use super::error::{ApiError, ApiResult};
 use super::session::{self, ClientIp, Session};
 use super::{check_credentials, AppState};
 use crate::repo::{validate_token_name, RepoError};
+use crate::server::error::ok_reply;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::{Extension, Json};
@@ -112,7 +113,7 @@ pub async fn revoke(
         .with_repo(move |r| r.revoke_api_token(sess.user_id, id))
         .await?;
     if removed {
-        Ok(Json(json!({ "ok": true })))
+        ok_reply()
     } else {
         Err(ApiError::not_found("no such token"))
     }

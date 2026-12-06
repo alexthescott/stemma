@@ -6,6 +6,7 @@ use crate::client::flow;
 use crate::client::links::{self};
 use crate::client::scope::Scope;
 use crate::platform::home_dir;
+use crate::server::error::ok_reply;
 use axum::extract::{Extension, Query};
 use axum::Json;
 use serde::Deserialize;
@@ -70,7 +71,7 @@ pub(super) async fn post_scope(
     Json(b): Json<ScopeBody>,
 ) -> Result<Json<Value>, ApiError> {
     blocking(move || st.set_scope(&b.server, b.scope)).await?;
-    Ok(Json(json!({ "ok": true })))
+    ok_reply()
 }
 
 #[derive(Deserialize)]
@@ -88,7 +89,7 @@ pub(super) async fn post_mode(
         Ok(())
     })
     .await?;
-    Ok(Json(json!({ "ok": true })))
+    ok_reply()
 }
 
 #[derive(Deserialize)]
@@ -271,7 +272,7 @@ pub(super) async fn post_unfollow(
         Ok(())
     })
     .await?;
-    Ok(Json(json!({ "ok": true })))
+    ok_reply()
 }
 
 #[derive(Deserialize)]
@@ -306,7 +307,7 @@ pub(super) async fn post_restore_line(
         Ok(())
     })
     .await?;
-    Ok(Json(json!({ "ok": true })))
+    ok_reply()
 }
 
 #[derive(Deserialize)]

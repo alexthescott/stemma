@@ -10,6 +10,7 @@ use crate::locks::LockOrRecover;
 use crate::model::Hash;
 use crate::repo::Who;
 use crate::repo::{Access, RepoError};
+use crate::server::error::ok_reply;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
@@ -318,7 +319,7 @@ pub async fn abort(
     if map.get(&id).is_some_and(|u| u.user_id == sess.user_id) {
         map.remove(&id);
     }
-    Ok(Json(json!({ "ok": true })))
+    ok_reply()
 }
 
 /// Temp files from uploads that were in flight when the server last stopped. Sessions

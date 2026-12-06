@@ -138,3 +138,8 @@ impl IntoResponse for ApiError {
 }
 
 pub type ApiResult<T> = Result<T, ApiError>;
+
+/// The reply of a write that has nothing to report: `{"ok": true}`.
+pub fn ok_reply() -> ApiResult<Json<serde_json::Value>> {
+    Ok(Json(json!({ "ok": true })))
+}

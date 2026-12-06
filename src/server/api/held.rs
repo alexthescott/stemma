@@ -5,6 +5,7 @@ use super::super::error::{ApiError, ApiResult};
 use super::super::session::Session;
 use super::super::AppState;
 use crate::repo::Access;
+use crate::server::error::ok_reply;
 use axum::extract::{Path, State};
 use axum::{Extension, Json};
 use serde::Deserialize;
@@ -120,7 +121,7 @@ pub async fn set_node(
             Ok(())
         })
         .await?;
-    Ok(Json(json!({ "ok": true })))
+    ok_reply()
 }
 
 /// The record stays; nothing is deleted.
@@ -145,5 +146,5 @@ pub async fn dismiss_removal(
             Ok(())
         })
         .await?;
-    Ok(Json(json!({ "ok": true })))
+    ok_reply()
 }

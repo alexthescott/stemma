@@ -7,6 +7,7 @@ use super::session::{self, ClientIp, Session};
 use super::{issue_session, AppState};
 use crate::model::to_hex as hex;
 use crate::server::error::blocking;
+use crate::server::error::ok_reply;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
@@ -430,7 +431,7 @@ pub(super) async fn delete_credential(
     if !removed {
         return Err(ApiError::not_found("passkey"));
     }
-    Ok(Json(json!({ "ok": true })))
+    ok_reply()
 }
 
 /// Only an admin, signed in at a browser on this computer, confirms changes to it.

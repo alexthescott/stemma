@@ -12,6 +12,7 @@ use crate::identity::fingerprint;
 use crate::locks::LockOrRecover;
 use crate::repo::Peer;
 use crate::server::error::blocking;
+use crate::server::error::ok_reply;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
@@ -193,7 +194,7 @@ pub async fn remove(
     Path(peer): Path<String>,
 ) -> ApiResult<Json<Value>> {
     state.with_repo(move |r| r.remove_peer(&peer)).await?;
-    Ok(Json(json!({ "ok": true })))
+    ok_reply()
 }
 
 #[derive(Deserialize)]

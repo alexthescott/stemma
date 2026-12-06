@@ -6,6 +6,7 @@ use super::files;
 use super::session::Session;
 use super::AppState;
 use crate::server::error::blocking;
+use crate::server::error::ok_reply;
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -37,7 +38,7 @@ pub async fn delete_mine(
     state
         .with_repo(move |r| r.clear_avatar(sess.user_id))
         .await?;
-    Ok(Json(json!({ "ok": true })))
+    ok_reply()
 }
 
 pub async fn get_for_user(

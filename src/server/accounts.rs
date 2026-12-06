@@ -3,6 +3,7 @@ use super::session::{self, ClientIp, Session};
 use super::{auth, issue_session, AppState};
 use crate::repo::Role;
 use crate::server::error::blocking;
+use crate::server::error::ok_reply;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::response::Response;
@@ -145,7 +146,7 @@ pub async fn remove_user(
     if let Some(id) = gone {
         super::vouch::sign_out_elsewhere(&state, id);
     }
-    Ok(Json(json!({ "ok": true })))
+    ok_reply()
 }
 
 #[derive(Deserialize)]
@@ -160,7 +161,7 @@ pub async fn set_role(
 ) -> ApiResult<Json<Value>> {
     let role = Role::try_parse(&body.role)?;
     state.with_repo(move |r| r.set_role(&name, role)).await?;
-    Ok(Json(json!({ "ok": true })))
+    ok_reply()
 }
 
 #[derive(Deserialize)]
@@ -206,7 +207,7 @@ pub async fn change_password(
         .with_repo(move |r| r.set_password(&name, &hash, keep.as_deref()))
         .await?;
     super::vouch::sign_out_elsewhere(&state, s.user_id);
-    Ok(Json(json!({ "ok": true })))
+    ok_reply()
 }
 
 #[derive(Deserialize)]

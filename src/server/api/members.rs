@@ -2,6 +2,7 @@ use super::super::error::ApiResult;
 use super::super::session::Session;
 use super::super::AppState;
 use crate::repo::Access;
+use crate::server::error::ok_reply;
 use axum::extract::{Path, State};
 use axum::{Extension, Json};
 use serde::Deserialize;
@@ -80,7 +81,7 @@ pub async fn set_member(
             r.set_member(pid, &body.user, access)
         })
         .await?;
-    Ok(Json(json!({ "ok": true })))
+    ok_reply()
 }
 
 pub async fn remove_member(
@@ -94,5 +95,5 @@ pub async fn remove_member(
             r.remove_member(pid, &user)
         })
         .await?;
-    Ok(Json(json!({ "ok": true })))
+    ok_reply()
 }
