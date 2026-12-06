@@ -359,11 +359,23 @@ fn names_or_nothing(names: &[String]) -> String {
     }
 }
 
-fn connect(
-    dd: &DataDir,
-    repo: &Repo,
-    peer: &str,
-) -> Result<(crate::repo::Peer, Http, NodeKey), Box<dyn std::error::Error>> {
+/// A paired node reached over HTTP, and the key this node signs to it with.
+struct Reached {
+    peer: crate::repo::Peer,
+    http: Http,
+    key: NodeKey,
+}
+
+impl Reached {
+    fn signer(&self) -> SignFor<'_> {
+        SignFor {
+            key: &self.key,
+            to: &self.peer.pubkey,
+        }
+    }
+}
+
+fn connect(dd: &DataDir, repo: &Repo, peer: &str) -> Result<Reached, Box<dyn std::error::Error>> {
     let p = repo.peer_by_name(peer)?;
     let url = p.url.as_deref().ok_or(
         "this peer has no address on record (it paired with us); pair from this side \
@@ -372,7 +384,11 @@ fn connect(
     let server = parse_server_url(url)?;
     check_transport(&server)?;
     let key = node_key(dd)?;
-    Ok((p, Http::new(&server, None), key))
+    Ok(Reached {
+        http: Http::new(&server, None),
+        peer: p,
+        key,
+    })
 }
 
 fn room_for_new_data(dd: &DataDir, repo: &Repo) -> Result<Option<u64>, Box<dyn std::error::Error>> {
@@ -408,19 +424,16 @@ fn pull_from(
     project: Option<&str>,
     json: bool,
 ) -> CliResult {
-    let (p, http, key) = connect(dd, repo, peer)?;
+    let c = connect(dd, repo, peer)?;
     let src = HttpSource {
-        http: &http,
-        signer: SignFor {
-            key: &key,
-            to: &p.pubkey,
-        },
+        http: &c.http,
+        signer: c.signer(),
     };
     let mut reports = Vec::new();
     let listed = src.projects()?;
     // Asking for everything also notices projects the peer stopped sharing; they stay here.
     let unshared = if project.is_none() {
-        crate::peer::pull::note_unshared(repo, PeerRef::of(&p), &listed)?
+        crate::peer::pull::note_unshared(repo, PeerRef::of(&c.peer), &listed)?
     } else {
         Vec::new()
     };
@@ -458,7 +471,7 @@ fn pull_from(
         let r = crate::peer::pull::pull_project_reporting(
             repo,
             &src,
-            PeerRef::of(&p),
+            PeerRef::of(&c.peer),
             RemoteProject {
                 name: &name,
                 uid: &uid,
@@ -471,7 +484,7 @@ fn pull_from(
             },
         )?;
         if let Some((pid, _)) = repo.project_by_uid(&uid)? {
-            repo.note_peer_activity(p.id, pid, "fetch")?;
+            repo.note_peer_activity(c.peer.id, pid, "fetch")?;
         }
         if json {
             reports.push(pull_report_json(&r));
@@ -550,13 +563,10 @@ fn check_peer(
     project: Option<&str>,
     json: bool,
 ) -> CliResult {
-    let (p, http, key) = connect(dd, repo, peer)?;
+    let c = connect(dd, repo, peer)?;
     let src = HttpSource {
-        http: &http,
-        signer: SignFor {
-            key: &key,
-            to: &p.pubkey,
-        },
+        http: &c.http,
+        signer: c.signer(),
     };
     let room = room_for_new_data(dd, repo)?;
     let mut out = Vec::new();
@@ -564,7 +574,7 @@ fn check_peer(
         out.push(preview_pull(
             repo,
             &src,
-            &p.pubkey,
+            &c.peer.pubkey,
             RemoteProject {
                 name: &name,
                 uid: &uid,
@@ -599,24 +609,21 @@ fn push_to(
     dry_run: bool,
     json: bool,
 ) -> CliResult {
-    let (p, http, key) = connect(dd, repo, peer)?;
+    let c = connect(dd, repo, peer)?;
     let pid = repo.project_id(project)?;
     let uid = repo.project_uid(project)?;
     let sink = HttpSink {
-        http: &http,
-        signer: SignFor {
-            key: &key,
-            to: &p.pubkey,
-        },
+        http: &c.http,
+        signer: c.signer(),
     };
     let plan = plan_push(repo, &sink, &uid, pid, lines)?;
     if dry_run {
         return print_push_plan(&plan, json);
     }
     let report = push_with_plan(repo, &sink, &uid, &plan)?;
-    repo.note_peer_activity(p.id, pid, "push")?;
+    repo.note_peer_activity(c.peer.id, pid, "push")?;
     if json {
-        println!("{}", json!({ "report": report, "peer": p.name }));
+        println!("{}", json!({ "report": report, "peer": c.peer.name }));
     } else {
         println!(
             "Pushed {} version(s), {} piece(s), {}. On {peer} the lines are: {}",

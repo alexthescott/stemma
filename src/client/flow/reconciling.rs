@@ -172,10 +172,7 @@ pub fn apply_with(
                 snapshot: &head,
                 src: &src,
                 trash: &trash,
-                opts: &ApplyOptions {
-                    progress: Some(std::sync::Arc::clone(&progress)),
-                    ..ApplyOptions::default()
-                },
+                opts: &ApplyOptions::reporting_to(&progress),
             },
             &items,
         )
@@ -292,10 +289,7 @@ pub fn reapply(
             snapshot: "stash",
             src: &src,
             trash: &trash,
-            opts: &ApplyOptions {
-                progress: Some(std::sync::Arc::clone(&progress)),
-                ..ApplyOptions::default()
-            },
+            opts: &ApplyOptions::reporting_to(&progress),
         },
         &items,
     )?;

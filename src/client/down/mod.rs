@@ -92,6 +92,16 @@ pub struct ApplyOptions {
     pub progress: Option<std::sync::Arc<super::progress::Progress>>,
 }
 
+impl ApplyOptions {
+    /// Counts what it does into `progress`.
+    pub fn reporting_to(progress: &std::sync::Arc<super::progress::Progress>) -> Self {
+        Self {
+            progress: Some(std::sync::Arc::clone(progress)),
+            ..Self::default()
+        }
+    }
+}
+
 /// Stops after [`ApplyOptions::stop_after`] changes, the way tests simulate a crash part-way.
 pub(in crate::client) struct Changes {
     stop_after: Option<usize>,
@@ -288,10 +298,7 @@ mod tests {
         let target = vec![entry("drums/kick.wav", &data)];
         let src = fake(&[&data]);
         let progress = std::sync::Arc::new(Progress::default());
-        let opts = ApplyOptions {
-            progress: Some(std::sync::Arc::clone(&progress)),
-            ..ApplyOptions::default()
-        };
+        let opts = ApplyOptions::reporting_to(&progress);
         let done = run(d.path(), &base, &target, &src, false, &opts).unwrap();
         assert_eq!(src.served(), 0);
         assert_eq!((done.written, done.moved, done.removed), (1, 1, 1));
@@ -469,10 +476,7 @@ mod tests {
     fn progress_counts_every_file_and_byte_that_is_fetched() {
         let (d, base, target, src) = scenario();
         let progress = std::sync::Arc::new(Progress::default());
-        let opts = ApplyOptions {
-            progress: Some(progress.clone()),
-            ..Default::default()
-        };
+        let opts = ApplyOptions::reporting_to(&progress);
         run(d.path(), &base, &target, &src, false, &opts).unwrap();
         let v = progress.view();
         // Three files are fetched: a.txt (6 bytes), d.txt (5) and sub2/e.txt (5).
@@ -487,10 +491,7 @@ mod tests {
         // attempt counted must have been taken back, never left over the file's size.
         src.corrupt.push(hash(b"a-new!"));
         let progress = std::sync::Arc::new(Progress::default());
-        let opts = ApplyOptions {
-            progress: Some(progress.clone()),
-            ..Default::default()
-        };
+        let opts = ApplyOptions::reporting_to(&progress);
         assert!(run(d.path(), &base, &target, &src, false, &opts).is_err());
         let v = progress.view();
         assert!(v.bytes_done <= v.bytes_total, "{v:?}");

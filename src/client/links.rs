@@ -166,6 +166,29 @@ impl Links {
             .map(|(i, _)| i)
             .collect()
     }
+
+    /// [`select`](Self::select), refusing a name that matches nothing.
+    pub fn matching(&self, what: &str) -> Result<Vec<usize>, String> {
+        let hits = self.select(what);
+        if hits.is_empty() {
+            return Err(format!(
+                "no linked folder or project matches {what:?}; see: stemma links"
+            ));
+        }
+        Ok(hits)
+    }
+
+    /// The links `target` names, or every link when it is `None`; refuses when there are none.
+    pub fn pick(&self, target: Option<&str>) -> Result<Vec<usize>, String> {
+        let picked = match target {
+            Some(t) => self.matching(t)?,
+            None => (0..self.links.len()).collect(),
+        };
+        if picked.is_empty() {
+            return Err("no folders are linked; use: stemma link <project> --dir <folder>".into());
+        }
+        Ok(picked)
+    }
 }
 
 #[cfg(test)]

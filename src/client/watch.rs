@@ -97,22 +97,11 @@ fn settle(
 
 pub fn watch(target: Option<&str>, cfg: &Config, dir: &Path) -> CliResult {
     let all = links::load(dir)?;
-    let picked: Vec<String> = match target {
-        Some(t) => {
-            let hits = all.select(t);
-            if hits.is_empty() {
-                return Err(format!(
-                    "no linked folder or project matches {t:?}; see: stemma links"
-                )
-                .into());
-            }
-            hits.into_iter().map(|i| all.links[i].dir.clone()).collect()
-        }
-        None => all.links.iter().map(|l| l.dir.clone()).collect(),
-    };
-    if picked.is_empty() {
-        return Err("no folders are linked; use: stemma link <project> --dir <folder>".into());
-    }
+    let picked: Vec<String> = all
+        .pick(target)?
+        .into_iter()
+        .map(|i| all.links[i].dir.clone())
+        .collect();
     log_info!(
         "watch",
         "looking at {} folder{} every {}s. This only looks: nothing is sent or changed. Ctrl-C to stop.",

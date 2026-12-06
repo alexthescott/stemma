@@ -410,23 +410,14 @@ pub fn list_links(dir: &Path) -> CliResult {
 
 pub fn unlink(target: &str, dir: &Path) -> CliResult {
     let mut all = links::load(dir)?;
-    let hits = all.select(target);
-    match hits.len() {
-        0 => {
-            return Err(format!(
-                "no linked folder or project matches {target:?}; see: stemma links"
-            )
-            .into())
-        }
-        1 => {}
-        _ => {
-            let list: Vec<_> = hits.iter().map(|&i| all.links[i].dir.as_str()).collect();
-            return Err(format!(
-                "{target:?} matches several folders ({}); give the folder path",
-                list.join(", ")
-            )
-            .into());
-        }
+    let hits = all.matching(target)?;
+    if hits.len() > 1 {
+        let list: Vec<_> = hits.iter().map(|&i| all.links[i].dir.as_str()).collect();
+        return Err(format!(
+            "{target:?} matches several folders ({}); give the folder path",
+            list.join(", ")
+        )
+        .into());
     }
     // A sync of this folder (usually `stemma watch`) holds its lock; unlinking under it would
     // leave the lock and cache files behind (Windows refuses to delete a locked file).
@@ -528,22 +519,7 @@ impl SyncMode {
 /// modes only show what they would do unless `yes` is given.
 pub fn sync_links(target: Option<&str>, mode: SyncMode, yes: bool, dir: &Path) -> CliResult {
     let mut all = links::load(dir)?;
-    let picked: Vec<usize> = match target {
-        Some(t) => {
-            let hits = all.select(t);
-            if hits.is_empty() {
-                return Err(format!(
-                    "no linked folder or project matches {t:?}; see: stemma links"
-                )
-                .into());
-            }
-            hits
-        }
-        None => (0..all.links.len()).collect(),
-    };
-    if picked.is_empty() {
-        return Err("no folders are linked; use: stemma link <project> --dir <folder>".into());
-    }
+    let picked = all.pick(target)?;
     let mut failed = 0;
     for &i in &picked {
         if let Err(e) = sync_one(&mut all.links[i], mode, yes, dir) {

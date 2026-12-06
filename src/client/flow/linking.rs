@@ -221,10 +221,7 @@ pub fn adopt(
                 snapshot: &head,
                 src: &src,
                 trash: &trash,
-                opts: &ApplyOptions {
-                    progress: Some(std::sync::Arc::clone(&progress)),
-                    ..ApplyOptions::default()
-                },
+                opts: &ApplyOptions::reporting_to(&progress),
             },
             &items,
         )

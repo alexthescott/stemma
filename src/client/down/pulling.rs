@@ -111,10 +111,7 @@ pub fn pull_with(
                 resuming,
             },
             &source,
-            &ApplyOptions {
-                progress: Some(std::sync::Arc::clone(&progress)),
-                ..Default::default()
-            },
+            &ApplyOptions::reporting_to(&progress),
             &mut || {
                 let j = Journal {
                     base: last.clone(),
