@@ -185,7 +185,7 @@ async fn host(State(setup): State<Setup>, Json(request): Json<HostRequest>) -> R
             Json(json!({ "data_dir": data_dir.display().to_string() })).into_response()
         }
         Err(Refusal::Invalid(m)) => ApiError::bad_request(m).into_response(),
-        Err(Refusal::AlreadySetUp(m)) => ApiError::new(StatusCode::CONFLICT, m).into_response(),
+        Err(Refusal::AlreadySetUp(m)) => ApiError::conflict(m).into_response(),
         Err(Refusal::NeedsInternalOk(m)) => (
             StatusCode::CONFLICT,
             Json(json!({ "error": m, "needs": "internal-ok" })),

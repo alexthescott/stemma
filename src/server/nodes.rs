@@ -2,7 +2,7 @@
 //! process with the command line's checks. Reading is for admins; changing is for an admin at the
 //! web page, not a token (a pairing is a trust decision).
 
-use super::accounts::{require_admin, require_admin_browser};
+use super::accounts::require_admin;
 use super::error::{ApiError, ApiResult};
 use super::session::Session;
 use super::AppState;
@@ -102,11 +102,7 @@ pub async fn list(
     })))
 }
 
-pub async fn invite(
-    State(state): State<AppState>,
-    Extension(s): Extension<Session>,
-) -> ApiResult<Json<Value>> {
-    require_admin_browser(&s)?;
+pub async fn invite(State(state): State<AppState>) -> ApiResult<Json<Value>> {
     let code = state
         .with_repo(crate::repo::Repo::create_peer_invite)
         .await?;
@@ -136,10 +132,8 @@ pub struct JoinBody {
 
 pub async fn join(
     State(state): State<AppState>,
-    Extension(s): Extension<Session>,
     Json(body): Json<JoinBody>,
 ) -> ApiResult<Json<Value>> {
-    require_admin_browser(&s)?;
     if body.code.trim().is_empty() || body.url.trim().is_empty() {
         return Err(ApiError::bad_request(
             "enter the node's address and its code",
@@ -195,10 +189,8 @@ pub async fn join(
 /// Copies already received stay.
 pub async fn remove(
     State(state): State<AppState>,
-    Extension(s): Extension<Session>,
     Path(peer): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    require_admin_browser(&s)?;
     state.with_repo(move |r| r.remove_peer(&peer)).await?;
     Ok(Json(json!({ "ok": true })))
 }
@@ -211,11 +203,9 @@ pub struct AddressBody {
 /// Pairing itself, the keys, is untouched.
 pub async fn set_address(
     State(state): State<AppState>,
-    Extension(s): Extension<Session>,
     Path(peer): Path<String>,
     Json(body): Json<AddressBody>,
 ) -> ApiResult<Json<Value>> {
-    require_admin_browser(&s)?;
     let url = body.url.filter(|u| !u.trim().is_empty());
     let out = state
         .with_repo(move |r| {
@@ -235,11 +225,9 @@ pub struct SigninBody {
 /// Stopping signs out everyone it signed in.
 pub async fn set_signin(
     State(state): State<AppState>,
-    Extension(s): Extension<Session>,
     Path(peer): Path<String>,
     Json(body): Json<SigninBody>,
 ) -> ApiResult<Json<Value>> {
-    require_admin_browser(&s)?;
     let out = state
         .with_repo(move |r| {
             r.set_peer_signin(&peer, body.allowed)?;
@@ -259,11 +247,9 @@ pub struct KindBody {
 /// removed.
 pub async fn set_kind(
     State(state): State<AppState>,
-    Extension(s): Extension<Session>,
     Path(peer): Path<String>,
     Json(body): Json<KindBody>,
 ) -> ApiResult<Json<Value>> {
-    require_admin_browser(&s)?;
     if body.kind != "other" {
         return Err(ApiError::bad_request(
             "a pairing becomes \"same account\" only by signing in through your home node",
@@ -312,17 +298,13 @@ pub async fn same_account_start(
     Path(peer): Path<String>,
 ) -> ApiResult<Json<Value>> {
     use crate::identity::signin;
-    require_admin_browser(&s)?;
     let back = headers
         .get(axum::http::header::ORIGIN)
         .and_then(|v| v.to_str().ok())
         .filter(|o| super::vouch::web_origin(o))
         .map(str::to_owned);
     let Some(back) = back.filter(|_| super::session::origin_matches_host(&headers)) else {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "start from this node's own page",
-        ));
+        return Err(ApiError::forbidden("start from this node's own page"));
     };
     let (p, home_key) = state
         .with_read(move |r| {
@@ -384,7 +366,6 @@ pub async fn same_account_finish(
     Json(body): Json<SameAccountFinishBody>,
 ) -> ApiResult<Json<Value>> {
     use crate::identity::signin;
-    require_admin_browser(&s)?;
     let bad = |e: signin::SigninError| ApiError::bad_request(e.to_string());
     let a: signin::Assertion = signin::decode(&body.assertion).map_err(bad)?;
     let t = now();
@@ -411,8 +392,7 @@ pub async fn same_account_finish(
         Some((home, who, until))
             if home == home_key && a.home == home_key && who == s.user_id && until > t => {}
         _ => {
-            return Err(ApiError::new(
-                StatusCode::FORBIDDEN,
+            return Err(ApiError::forbidden(
                 "that pairing was not started here, was already used, or has expired; start again",
             ))
         }
@@ -455,11 +435,9 @@ pub struct CloningBody {
 /// Off keeps what was already given; it only stops new grants and the listing.
 pub async fn set_cloning(
     State(state): State<AppState>,
-    Extension(s): Extension<Session>,
     Path(peer): Path<String>,
     Json(body): Json<CloningBody>,
 ) -> ApiResult<Json<Value>> {
-    require_admin_browser(&s)?;
     let out = state
         .with_repo(move |r| {
             r.set_peer_cloning(&peer, body.allowed)?;
@@ -483,11 +461,9 @@ pub struct GrantBody {
 
 pub async fn set_grants(
     State(state): State<AppState>,
-    Extension(s): Extension<Session>,
     Path(peer): Path<String>,
     Json(body): Json<GrantBody>,
 ) -> ApiResult<Json<Value>> {
-    require_admin_browser(&s)?;
     let peer_json = state
         .with_repo(move |r| {
             if body.read == Some(true) && !r.cloning_allowed(&peer)? {
@@ -634,10 +610,9 @@ fn register_job(state: &AppState, peer: &str, action: &str) -> ApiResult<String>
         .values()
         .any(|j| j.peer == peer && j.state == "running")
     {
-        return Err(ApiError::new(
-            StatusCode::CONFLICT,
-            format!("another transfer with {peer} is still running"),
-        ));
+        return Err(ApiError::conflict(format!(
+            "another transfer with {peer} is still running"
+        )));
     }
     if jobs.len() >= KEEP_JOBS {
         let mut done: Vec<_> = jobs
@@ -775,11 +750,9 @@ pub async fn arriving(
 
 pub async fn start_job(
     State(state): State<AppState>,
-    Extension(s): Extension<Session>,
     Path(peer): Path<String>,
     Json(body): Json<JobBody>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
-    require_admin_browser(&s)?;
     let project = body.project.as_deref().filter(|p| !p.is_empty());
     let args = job_args(&body.action, &peer, project, &body.lines)?;
     let name = peer.clone();

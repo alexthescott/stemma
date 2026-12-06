@@ -239,10 +239,7 @@ pub async fn require_peer(
             None,
         )
         .map_err(|e| fail(refuse(&e)))?;
-        return Err(fail(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "this node is not paired with us",
-        )));
+        return Err(fail(ApiError::forbidden("this node is not paired with us")));
     };
     identity::verify_request_by(
         &h,
@@ -261,8 +258,7 @@ pub async fn require_peer(
             "refused {}: it has not bound an ML-DSA key (it may need updating)",
             peer.name
         );
-        return Err(fail(ApiError::new(
-            StatusCode::FORBIDDEN,
+        return Err(fail(ApiError::forbidden(
             "this node only accepts peers with a post-quantum (ML-DSA) key; update that node",
         )));
     }
@@ -316,8 +312,7 @@ async fn pair(
         state
             .limiter()
             .record_failure(&format!("peer:{}", ip.0), Instant::now());
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
+        return Err(ApiError::forbidden(
             "that pairing code is wrong, already used, or expired",
         ));
     };
@@ -398,7 +393,7 @@ async fn same_account(
             "{} sent a same-account proof that does not hold: {e}",
             peer.name
         );
-        ApiError::new(StatusCode::FORBIDDEN, e.to_string())
+        ApiError::forbidden(e.to_string())
     };
     let a: signin::Assertion = signin::decode(&text).map_err(refuse)?;
     let peer_key = state

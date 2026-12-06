@@ -9,7 +9,6 @@ use crate::client::reconcile::Op;
 use crate::client::sync;
 use crate::net::error::ClientError;
 use axum::extract::Extension;
-use axum::http::StatusCode;
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -125,12 +124,8 @@ pub(super) async fn post_batch_run(
     if b.moves.is_empty() {
         return Err(ApiError::bad_request("there is nothing in the plan to run"));
     }
-    let stale = || {
-        ApiError::new(
-            StatusCode::CONFLICT,
-            "something changed since the plan was made; look at the new plan",
-        )
-    };
+    let stale =
+        || ApiError::conflict("something changed since the plan was made; look at the new plan");
     let results = blocking(move || {
         let fresh = plan(&st)?;
         if b.moves.iter().any(|m| !fresh.moves.contains(m)) {

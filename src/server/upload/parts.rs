@@ -4,7 +4,6 @@ use super::super::AppState;
 use super::transfer::{pump, ChannelReader};
 use super::{
     classify, refuse_bad_name, skip_ignored, with_upload, PartFile, PartGuard, Staged, Verdict,
-    MAX_FILES_PER_UPLOAD,
 };
 use crate::server::error::blocking;
 use crate::store::ingest_reader;
@@ -275,13 +274,10 @@ pub async fn part_finish(
                 u.parts.remove(&part);
                 Ok(())
             })?;
-            return Err(ApiError::new(
-                StatusCode::CONFLICT,
-                format!(
-                    "{} arrived different from the file that was announced; send it again",
-                    p.path
-                ),
-            ));
+            return Err(ApiError::conflict(format!(
+                "{} arrived different from the file that was announced; send it again",
+                p.path
+            )));
         }
     }
     let staged = Staged {
@@ -292,10 +288,7 @@ pub async fn part_finish(
     let (path, size, file_hash) = (p.path.clone(), staged.size, staged.file_hash.to_hex());
     let done = p.clone();
     with_upload(&state, &id, sess.user_id, move |u| {
-        if u.files.len() >= MAX_FILES_PER_UPLOAD && !u.files.contains_key(&path) {
-            return Err(ApiError::bad_request("too many files in one upload"));
-        }
-        u.files.insert(path.clone(), staged);
+        u.stage(path, staged)?;
         // Its bytes are in the store now, so the room it took stays taken.
         done.staged.store(true, Ordering::Release);
         u.parts.remove(&part); // the temp file goes with the last reference

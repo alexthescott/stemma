@@ -1,9 +1,7 @@
 use super::super::error::{ApiError, ApiResult};
 use super::super::session::Session;
 use super::super::AppState;
-use super::{
-    classify, refuse_bad_name, skip_ignored, with_upload, Staged, Verdict, MAX_FILES_PER_UPLOAD,
-};
+use super::{classify, refuse_bad_name, skip_ignored, with_upload, Staged, Verdict};
 use crate::store::ingest_reader;
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, Request, State};
@@ -171,13 +169,7 @@ pub async fn put_file(
             let size = staged.size;
             let file_hash = staged.file_hash.to_hex();
             let p = path.clone();
-            with_upload(&state, &id, sess.user_id, move |u| {
-                if u.files.len() >= MAX_FILES_PER_UPLOAD && !u.files.contains_key(&p) {
-                    return Err(ApiError::bad_request("too many files in one upload"));
-                }
-                u.files.insert(p, staged);
-                Ok(())
-            })?;
+            with_upload(&state, &id, sess.user_id, move |u| u.stage(p, staged))?;
             // The hash lets a sync client notice that a file changed while it was being sent.
             Ok(Json(
                 json!({ "path": path, "size": size, "file_hash": file_hash }),

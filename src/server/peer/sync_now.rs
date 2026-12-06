@@ -80,10 +80,7 @@ pub async fn sync_now(
     {
         let mut runs = state.0.peer_sync.lock_or_recover();
         if runs.get(&name).is_some_and(|r| r.running) {
-            return Err(ApiError::new(
-                StatusCode::CONFLICT,
-                "a sync is already running",
-            ));
+            return Err(ApiError::conflict("a sync is already running"));
         }
         runs.insert(
             name.clone(),

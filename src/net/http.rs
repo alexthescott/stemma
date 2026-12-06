@@ -59,14 +59,19 @@ impl Reply {
     }
 }
 
-fn build_agent(per_read: Option<Duration>) -> ureq::Agent {
+/// What every agent shares: this TLS setup, a status code as an answer, and the client's name.
+pub fn agent_builder() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScope> {
     ureq::Agent::config_builder()
         .tls_config(tls())
         .http_status_as_error(false)
+        .user_agent(format!("stemma/{}", env!("CARGO_PKG_VERSION")))
+}
+
+fn build_agent(per_read: Option<Duration>) -> ureq::Agent {
+    agent_builder()
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_recv_response(Some(Duration::from_secs(30 * 60)))
         .timeout_per_call(per_read)
-        .user_agent(format!("stemma/{}", env!("CARGO_PKG_VERSION")))
         .build()
         .into()
 }
@@ -76,11 +81,8 @@ pub const CHECK_TIMEOUT: Duration = Duration::from_secs(6);
 impl Http {
     /// For a request a person is watching: gives up after [`CHECK_TIMEOUT`] in all.
     pub fn quick(server: &ServerUrl, token: Option<String>) -> Self {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .tls_config(tls())
-            .http_status_as_error(false)
+        let agent: ureq::Agent = agent_builder()
             .timeout_global(Some(CHECK_TIMEOUT))
-            .user_agent(format!("stemma/{}", env!("CARGO_PKG_VERSION")))
             .build()
             .into();
         Self {
@@ -302,11 +304,8 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 pub fn probe_node(server: &ServerUrl) -> Option<Option<String>> {
     static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
     let agent = AGENT.get_or_init(|| {
-        ureq::Agent::config_builder()
-            .tls_config(tls())
-            .http_status_as_error(false)
+        agent_builder()
             .timeout_global(Some(PROBE_TIMEOUT))
-            .user_agent(format!("stemma/{}", env!("CARGO_PKG_VERSION")))
             .build()
             .into()
     });

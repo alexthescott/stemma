@@ -74,12 +74,9 @@ pub fn candidates(cfg: &Path) -> Vec<(String, Entry)> {
 }
 
 fn agent(timeout: Option<Duration>) -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .tls_config(crate::net::http::tls())
-        .http_status_as_error(false)
+    crate::net::http::agent_builder()
         .timeout_global(timeout)
         .timeout_connect(Some(Duration::from_secs(15)))
-        .user_agent(format!("stemma/{}", env!("CARGO_PKG_VERSION")))
         .build()
         .into()
 }

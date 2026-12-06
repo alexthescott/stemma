@@ -225,8 +225,7 @@ pub async fn edit(
             })),
         )
             .into_response()),
-        Saved::Unchanged => Err(ApiError::new(
-            StatusCode::CONFLICT,
+        Saved::Unchanged => Err(ApiError::conflict(
             "no changes: these edits leave the version exactly as it was",
         )),
         Saved::Made {

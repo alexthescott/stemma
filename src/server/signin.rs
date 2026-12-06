@@ -77,10 +77,7 @@ pub(super) async fn login(
     Json(body): Json<LoginRequest>,
 ) -> ApiResult<Response> {
     if !session::origin_matches_host(&headers) {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "cross-site login refused",
-        ));
+        return Err(ApiError::forbidden("cross-site login refused"));
     }
     let user_id = check_credentials(&state, &ip, &body.name, body.password).await?;
     // An admin who has a passkey signs in with it: a password is one more thing that can be
@@ -98,8 +95,7 @@ pub(super) async fn login(
             "auth",
             "an admin tried to sign in with a password but has a passkey"
         );
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
+        return Err(ApiError::forbidden(
             "this admin account signs in with a passkey",
         ));
     }
@@ -115,10 +111,9 @@ pub(crate) async fn issue_session(
     // An account another node vouches for signs in only through that node (a passkey made here
     // would otherwise outlive unpairing it).
     if let Some(home) = state.with_read(move |r| r.home_of(user_id)).await? {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            format!("this account signs in through {home}"),
-        ));
+        return Err(ApiError::forbidden(format!(
+            "this account signs in through {home}"
+        )));
     }
     issue_session_for(
         state,

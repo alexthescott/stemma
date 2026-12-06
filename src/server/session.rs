@@ -367,10 +367,7 @@ pub async fn require_auth(
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
         if !secrets_equal(sent, &csrf) {
-            return Err(ApiError::new(
-                axum::http::StatusCode::FORBIDDEN,
-                "missing or invalid CSRF token",
-            ));
+            return Err(ApiError::forbidden("missing or invalid CSRF token"));
         }
     }
     req.extensions_mut().insert(Session {
@@ -392,8 +389,7 @@ pub async fn require_host_admin(
 ) -> Result<Response, ApiError> {
     super::accounts::require_admin_browser(&session)?;
     if !super::locality::is_local(req.extensions().get(), req.headers()) {
-        return Err(ApiError::new(
-            axum::http::StatusCode::FORBIDDEN,
+        return Err(ApiError::forbidden(
             "this computer's folders can only be managed from a browser on this computer",
         ));
     }
@@ -471,8 +467,7 @@ pub async fn require_machine_admin(
         return Ok(next.run(req).await);
     }
     if !super::locality::is_local(req.extensions().get(), req.headers()) {
-        return Err(ApiError::new(
-            axum::http::StatusCode::FORBIDDEN,
+        return Err(ApiError::forbidden(
             "this computer's settings can only be changed from a browser on it",
         ));
     }

@@ -208,8 +208,7 @@ fn outcome_response(outcome: Outcome) -> ApiResult<Response> {
             Json(json!({ "error": "this upload can't be saved as it is", "problems": problems })),
         )
             .into_response()),
-        Outcome::NoChanges => Err(ApiError::new(
-            StatusCode::CONFLICT,
+        Outcome::NoChanges => Err(ApiError::conflict(
             "no changes: this upload matches the current version",
         )),
         Outcome::Moved(head) => Ok((

@@ -61,6 +61,12 @@ impl ApiError {
     pub fn bad_request(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, message)
     }
+    pub fn forbidden(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::FORBIDDEN, message)
+    }
+    pub fn conflict(message: impl Into<String>) -> Self {
+        Self::new(StatusCode::CONFLICT, message)
+    }
     pub fn not_found(message: impl Into<String>) -> Self {
         Self::new(StatusCode::NOT_FOUND, message)
     }
@@ -92,7 +98,7 @@ impl From<RepoError> for ApiError {
     fn from(e: RepoError) -> Self {
         match e {
             RepoError::NotFound(m) => Self::not_found(format!("not found: {m}")),
-            RepoError::Forbidden(m) => Self::new(StatusCode::FORBIDDEN, m),
+            RepoError::Forbidden(m) => Self::forbidden(m),
             RepoError::AlreadyExists(m) => {
                 Self::new(StatusCode::CONFLICT, format!("already exists: {m}"))
             }

@@ -4,7 +4,7 @@ use super::{auth, issue_session, AppState};
 use crate::repo::Role;
 use crate::server::error::blocking;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::{Extension, Json};
 use serde::Deserialize;
@@ -17,10 +17,7 @@ pub(super) fn require_admin(s: &Session) -> ApiResult<()> {
     if s.role == Role::Admin {
         Ok(())
     } else {
-        Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "only admins can do this",
-        ))
+        Err(ApiError::forbidden("only admins can do this"))
     }
 }
 
@@ -29,8 +26,7 @@ pub(super) fn require_admin(s: &Session) -> ApiResult<()> {
 pub(super) fn require_admin_browser(s: &Session) -> ApiResult<()> {
     require_admin(s)?;
     if s.token_id.is_some() {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
+        return Err(ApiError::forbidden(
             "account changes are not available to signed-in devices; use the web page",
         ));
     }
@@ -93,10 +89,8 @@ pub struct NewUser {
 
 pub async fn add_user(
     State(state): State<AppState>,
-    Extension(s): Extension<Session>,
     Json(body): Json<NewUser>,
 ) -> ApiResult<Json<Value>> {
-    require_admin_browser(&s)?;
     let role = Role::try_parse(body.role.as_deref().unwrap_or("member"))?;
     let (token, hash) = new_invite();
     let name = body.name.clone();
@@ -115,10 +109,8 @@ pub async fn add_user(
 
 pub async fn reinvite(
     State(state): State<AppState>,
-    Extension(s): Extension<Session>,
     Path(name): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    require_admin_browser(&s)?;
     let (token, hash) = new_invite();
     let n = name.clone();
     let expires = state
@@ -138,7 +130,6 @@ pub async fn remove_user(
     Extension(s): Extension<Session>,
     Path(name): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    require_admin_browser(&s)?;
     if name == s.name {
         return Err(ApiError::bad_request(
             "you can't remove your own account here",
@@ -164,11 +155,9 @@ pub struct RoleBody {
 
 pub async fn set_role(
     State(state): State<AppState>,
-    Extension(s): Extension<Session>,
     Path(name): Path<String>,
     Json(body): Json<RoleBody>,
 ) -> ApiResult<Json<Value>> {
-    require_admin_browser(&s)?;
     let role = Role::try_parse(&body.role)?;
     state.with_repo(move |r| r.set_role(&name, role)).await?;
     Ok(Json(json!({ "ok": true })))
@@ -192,10 +181,7 @@ async fn verify_current_password(state: &AppState, s: &Session, current: String)
     };
     let ok = blocking(move || auth::verify_password(&current, &phc)).await?;
     if !ok {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "current password is wrong",
-        ));
+        return Err(ApiError::forbidden("current password is wrong"));
     }
     state.limiter().reset(&key);
     Ok(())
@@ -237,8 +223,7 @@ pub async fn change_name(
     Json(body): Json<NameChange>,
 ) -> ApiResult<Json<Value>> {
     if s.token_id.is_some() {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
+        return Err(ApiError::forbidden(
             "account changes are not available to signed-in devices; use the web page",
         ));
     }
@@ -283,10 +268,7 @@ pub async fn accept_invite(
     Json(body): Json<AcceptBody>,
 ) -> ApiResult<Response> {
     if !session::origin_matches_host(&headers) {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "cross-site request refused",
-        ));
+        return Err(ApiError::forbidden("cross-site request refused"));
     }
     auth::check_password_policy(&body.password).map_err(ApiError::bad_request)?;
     let key = format!("invite:{}", ip.0);

@@ -80,17 +80,7 @@ async fn gate(State(g): State<Gate>, req: Request, next: Next) -> Response {
             .headers()
             .get("x-stemma-local")
             .is_some_and(|v| v == "1");
-        let origin_ok = req
-            .headers()
-            .get(header::ORIGIN)
-            .and_then(|o| o.to_str().ok())
-            .is_none_or(|o| {
-                let host = req
-                    .headers()
-                    .get(header::HOST)
-                    .and_then(|h| h.to_str().ok());
-                o.split_once("://").map(|(_, h)| h) == host
-            });
+        let origin_ok = session::origin_matches_host(req.headers());
         if !own_page || !origin_ok {
             return (StatusCode::FORBIDDEN, "refused: not from this page").into_response();
         }

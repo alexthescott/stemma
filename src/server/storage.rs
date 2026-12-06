@@ -2,7 +2,6 @@
 //! plus what was accepted since. The limit is re-read from `config.toml` at each refresh, so
 //! `stemma storage --limit` applies without a restart.
 
-use super::accounts::require_admin_browser;
 use super::error::{ApiError, ApiResult};
 use super::session::Session;
 use super::AppState;
@@ -224,10 +223,8 @@ pub struct PreviewSettingsBody {
 /// Saved in `config.toml`, applied at once. Switching off never deletes what is cached.
 pub async fn set_preview_settings(
     State(state): State<AppState>,
-    Extension(sess): Extension<Session>,
     Json(body): Json<PreviewSettingsBody>,
 ) -> ApiResult<Json<Value>> {
-    require_admin_browser(&sess)?;
     if body.kinds.keys().any(|k| Kind::parse(k).is_none()) {
         return Err(ApiError::bad_request("unknown kind of preview"));
     }
@@ -265,10 +262,8 @@ pub struct ClearBody {
 /// ones too.
 pub async fn clear_previews(
     State(state): State<AppState>,
-    Extension(sess): Extension<Session>,
     Json(body): Json<ClearBody>,
 ) -> ApiResult<Json<Value>> {
-    require_admin_browser(&sess)?;
     let kind = body
         .kind
         .as_deref()
@@ -295,10 +290,8 @@ pub struct LimitBody {
 /// It never removes data; it only decides what new data is accepted.
 pub async fn set_limit(
     State(state): State<AppState>,
-    Extension(sess): Extension<Session>,
     Json(body): Json<LimitBody>,
 ) -> ApiResult<Json<Value>> {
-    require_admin_browser(&sess)?;
     if body.limit_bytes == Some(0) {
         return Err(ApiError::bad_request(
             "a limit of zero would refuse everything; remove the limit instead",
@@ -360,7 +353,6 @@ pub async fn remove_copy(
     axum::extract::Path(uid): axum::extract::Path<String>,
     Json(body): Json<RemoveCopyBody>,
 ) -> ApiResult<Json<Value>> {
-    require_admin_browser(&sess)?;
     let protect = state.0.uploads.staged_chunks();
     let admin = sess.name.clone();
     let (plan, freed) = state

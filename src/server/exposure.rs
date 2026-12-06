@@ -5,7 +5,7 @@
 use super::error::ApiError;
 use super::state::AppState;
 use axum::extract::{Request, State};
-use axum::http::{header, HeaderMap, HeaderName, Method, StatusCode};
+use axum::http::{HeaderMap, HeaderName, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 use std::net::IpAddr;
@@ -132,17 +132,10 @@ impl Exposure {
     }
 }
 
-fn host_of(headers: &HeaderMap) -> &str {
-    headers
-        .get(header::HOST)
-        .and_then(|h| h.to_str().ok())
-        .unwrap_or("")
-}
-
 /// Refuses hosts this node does not answer to, and plain-HTTP requests for a public address.
 pub async fn guard(State(state): State<AppState>, req: Request, next: Next) -> Response {
     let exposure = state.exposure();
-    let host = host_of(req.headers());
+    let host = super::locality::host_header(req.headers());
     if !exposure.host_allowed(host) {
         return ApiError::new(
             StatusCode::MISDIRECTED_REQUEST,
@@ -159,7 +152,7 @@ pub async fn guard(State(state): State<AppState>, req: Request, next: Next) -> R
                 .to_owned();
             return Redirect::permanent(&format!("https://{host}{path}")).into_response();
         }
-        return ApiError::new(StatusCode::FORBIDDEN, "use the https:// address").into_response();
+        return ApiError::forbidden("use the https:// address").into_response();
     }
     next.run(req).await
 }

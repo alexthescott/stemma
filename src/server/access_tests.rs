@@ -1433,3 +1433,48 @@ async fn the_hosts_admin_can_choose_which_projects_its_folders_list() {
         crate::client::scope::Scope::Node
     );
 }
+
+/// The handlers of these routes rely on `session::require_machine_admin` alone to keep members out.
+#[tokio::test]
+async fn every_change_to_this_computer_is_refused_to_a_member() {
+    let w = world().await;
+    let (tok, csrf) = &w.olga;
+    w.e.state.mark_confirmed(csrf);
+    let routes = [
+        (Method::POST, "/api/users"),
+        (Method::DELETE, "/api/users/sam"),
+        (Method::POST, "/api/users/sam/invite"),
+        (Method::POST, "/api/users/sam/role"),
+        (Method::POST, "/api/nodes/invite"),
+        (Method::POST, "/api/nodes/join"),
+        (Method::DELETE, "/api/nodes/other"),
+        (Method::POST, "/api/nodes/other/grants"),
+        (Method::POST, "/api/nodes/other/cloning"),
+        (Method::POST, "/api/nodes/other/kind"),
+        (Method::POST, "/api/nodes/other/same-account/start"),
+        (Method::POST, "/api/nodes/other/same-account/finish"),
+        (Method::POST, "/api/nodes/other/address"),
+        (Method::POST, "/api/nodes/other/signin"),
+        (Method::POST, "/api/nodes/other/jobs"),
+        (Method::POST, "/api/reach"),
+        (Method::POST, "/api/storage/copies/some-uid/remove"),
+        (Method::POST, "/api/storage/limit"),
+        (Method::POST, "/api/storage/previews/clear"),
+        (Method::POST, "/api/storage/previews/settings"),
+    ];
+    for (method, uri) in routes {
+        let r = send(
+            &w.e.app,
+            method.clone(),
+            uri,
+            Req {
+                cookie: Some(tok),
+                csrf: Some(csrf),
+                json: Some(json!({})),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{method} {uri}");
+    }
+}

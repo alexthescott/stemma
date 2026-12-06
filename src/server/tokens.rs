@@ -6,7 +6,7 @@ use super::session::{self, ClientIp, Session};
 use super::{check_credentials, AppState};
 use crate::repo::{validate_token_name, RepoError};
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::HeaderMap;
 use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -32,10 +32,7 @@ pub async fn token_login(
 ) -> ApiResult<Json<Value>> {
     // Same browser-origin guard as the cookie login.
     if !session::origin_matches_host(&headers) {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "cross-site login refused",
-        ));
+        return Err(ApiError::forbidden("cross-site login refused"));
     }
     let device = body.device.unwrap_or_else(|| "device".to_owned());
     validate_token_name(&device).map_err(ApiError::from)?;

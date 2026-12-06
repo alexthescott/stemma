@@ -125,6 +125,17 @@ pub struct Upload {
     created: Instant,
 }
 
+impl Upload {
+    /// Keeps a received file, unless that would pass the per-upload file limit.
+    fn stage(&mut self, path: String, staged: Staged) -> ApiResult<()> {
+        if self.files.len() >= MAX_FILES_PER_UPLOAD && !self.files.contains_key(&path) {
+            return Err(ApiError::bad_request("too many files in one upload"));
+        }
+        self.files.insert(path, staged);
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 pub struct Uploads(Mutex<HashMap<String, Upload>>);
 

@@ -10,7 +10,7 @@ use crate::identity::random_hex;
 use crate::identity::signin::{self, Assertion, Request, SIGNIN_TTL_SECS};
 use crate::locks::LockOrRecover;
 use axum::extract::State;
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use serde::Deserialize;
@@ -28,10 +28,6 @@ const HTTPS: &str = "https://";
 /// A page address the browser can be sent back to: plain http(s), nothing else.
 pub(super) fn web_origin(s: &str) -> bool {
     s.starts_with("http://") || s.starts_with(HTTPS)
-}
-
-fn forbidden(msg: &str) -> ApiError {
-    ApiError::new(StatusCode::FORBIDDEN, msg)
 }
 
 pub(super) async fn homes(State(state): State<AppState>) -> ApiResult<Json<Value>> {
@@ -65,7 +61,9 @@ pub(super) async fn start(
         .filter(|o| web_origin(o))
         .map(str::to_owned);
     let Some(back) = back.filter(|_| session::origin_matches_host(&headers)) else {
-        return Err(forbidden("start signing in from this node's own page"));
+        return Err(ApiError::forbidden(
+            "start signing in from this node's own page",
+        ));
     };
     let home = body.home;
     let (peer, home_key) = state
@@ -77,9 +75,11 @@ pub(super) async fn start(
             Ok(Some((p, key)))
         })
         .await?
-        .ok_or_else(|| forbidden("that node may not sign people in here"))?;
+        .ok_or_else(|| ApiError::forbidden("that node may not sign people in here"))?;
     let Some(url) = peer.url.clone() else {
-        return Err(forbidden("this node does not know where that node is"));
+        return Err(ApiError::forbidden(
+            "this node does not know where that node is",
+        ));
     };
     let nonce = random_hex(16);
     let t = now();
@@ -129,7 +129,7 @@ pub(super) async fn vouch(
     Json(body): Json<VouchBody>,
 ) -> ApiResult<Json<Value>> {
     if s.token_id.is_some() {
-        return Err(forbidden(
+        return Err(ApiError::forbidden(
             "only a person at a browser can sign in elsewhere",
         ));
     }
@@ -158,20 +158,20 @@ pub(super) async fn vouch(
             Ok(Some((p, pq)))
         })
         .await?
-        .ok_or_else(|| forbidden("this node is not paired with the node asking"))?;
+        .ok_or_else(|| ApiError::forbidden("this node is not paired with the node asking"))?;
     signin::check_request_pq(&req, visitor_pq.as_deref()).map_err(bad)?;
     // Vouching passes on only this node's own accounts: someone another node signed in here is
     // that node's to vouch for, not ours.
     let me = s.user_id;
     if let Some(home) = state.with_read(move |r| r.home_of(me)).await? {
-        return Err(forbidden(&format!(
+        return Err(ApiError::forbidden(format!(
             "you are signed in here through {home}; sign in with {home} instead"
         )));
     }
     // Pairing nodes as one's own hands that node a copy of the person's projects and access, so
     // only a node admin here may agree to it.
     if same_account && s.role != crate::repo::Role::Admin {
-        return Err(forbidden(
+        return Err(ApiError::forbidden(
             "only a node admin can pair a node as their own; sign in as an admin",
         ));
     }
@@ -215,7 +215,7 @@ pub(super) async fn finish(
     Json(body): Json<FinishBody>,
 ) -> ApiResult<Response> {
     if !session::origin_matches_host(&headers) {
-        return Err(forbidden("cross-site login refused"));
+        return Err(ApiError::forbidden("cross-site login refused"));
     }
     let bad = |e: signin::SigninError| ApiError::bad_request(e.to_string());
     let a: Assertion = signin::decode(&body.assertion).map_err(bad)?;
@@ -229,13 +229,15 @@ pub(super) async fn finish(
             "signin",
             "an assertion arrived in a browser that did not start it"
         );
-        return Err(forbidden("start signing in from this browser again"));
+        return Err(ApiError::forbidden(
+            "start signing in from this browser again",
+        ));
     }
     let waiting = state.0.signins_pending.lock_or_recover().remove(&a.nonce);
     match waiting {
         Some((home, until)) if home == a.home && until > t => {}
         _ => {
-            return Err(forbidden(
+            return Err(ApiError::forbidden(
                 "that sign-in was already used or has expired; start again",
             ))
         }
@@ -262,7 +264,7 @@ pub(super) async fn finish(
         })
         .await?;
     let Some((id, local, from)) = linked else {
-        return Err(forbidden("that node may not sign people in here"));
+        return Err(ApiError::forbidden("that node may not sign people in here"));
     };
     log_info!("signin", "{local} signed in through {from}");
     let mut resp =

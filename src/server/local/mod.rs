@@ -417,7 +417,7 @@ fn api_err(e: ClientError) -> ApiError {
 /// Nothing failed: the page shows a sync in progress, and the request log leaves it to the lock's
 /// own line.
 fn busy_answer(b: &crate::net::error::Busy) -> ApiError {
-    ApiError::new(StatusCode::CONFLICT, b.message.clone())
+    ApiError::conflict(b.message.clone())
         .expected()
         .with_fields(json!({
             "busy": true,
@@ -430,10 +430,7 @@ fn busy_answer(b: &crate::net::error::Busy) -> ApiError {
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, ClientError> + Send + 'static,
 ) -> Result<T, ApiError> {
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(ApiError::internal)?
-        .map_err(api_err)
+    super::error::blocking(f).await?.map_err(api_err)
 }
 
 fn with_link<T>(

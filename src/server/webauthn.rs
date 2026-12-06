@@ -161,10 +161,7 @@ pub(super) async fn login_start(
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     if !session::origin_matches_host(&headers) {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "cross-site login refused",
-        ));
+        return Err(ApiError::forbidden("cross-site login refused"));
     }
     let (rcr, ceremony) = state
         .webauthn_for(here)
@@ -200,10 +197,7 @@ pub(super) async fn login_finish(
         ));
     }
     if !session::origin_matches_host(&headers) {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "cross-site login refused",
-        ));
+        return Err(ApiError::forbidden("cross-site login refused"));
     }
 
     let fail = |state: &AppState| {
@@ -281,8 +275,7 @@ pub(super) async fn register_start(
     Json(body): Json<RegisterStart>,
 ) -> ApiResult<Json<Value>> {
     if s.token_id.is_some() {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
+        return Err(ApiError::forbidden(
             "passkeys can only be added from a signed-in browser",
         ));
     }
@@ -304,7 +297,7 @@ pub(super) async fn register_start(
         state
             .limiter()
             .record_failure(&key, std::time::Instant::now());
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "password is wrong"));
+        return Err(ApiError::forbidden("password is wrong"));
     }
     state.limiter().reset(&key);
     let user_id = s.user_id;
@@ -351,8 +344,7 @@ pub(super) async fn register_finish(
     Json(body): Json<RegisterFinish>,
 ) -> ApiResult<Json<Value>> {
     if s.token_id.is_some() {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
+        return Err(ApiError::forbidden(
             "passkeys can only be added from a signed-in browser",
         ));
     }
@@ -367,7 +359,7 @@ pub(super) async fn register_finish(
     };
     // A registration challenge belongs to the user who started it.
     if user_id != s.user_id {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "wrong account"));
+        return Err(ApiError::forbidden("wrong account"));
     }
 
     let passkey = state
@@ -445,8 +437,7 @@ pub(super) async fn delete_credential(
 fn confirm_allowed(s: &Session, here: bool) -> ApiResult<()> {
     super::accounts::require_admin_browser(s)?;
     if !here {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
+        return Err(ApiError::forbidden(
             "this computer's settings can only be changed from a browser on it",
         ));
     }
@@ -473,13 +464,11 @@ pub(super) async fn confirm_start(
         // An admin another node vouches for has no passkey made here; signing in again through
         // that node, at this computer, is its confirmation.
         if let Some(home) = state.with_read(move |r| r.home_of(user_id)).await? {
-            return Err(ApiError::new(
-                StatusCode::CONFLICT,
-                format!("sign in again through {home} on this computer to confirm"),
-            ));
+            return Err(ApiError::conflict(format!(
+                "sign in again through {home} on this computer to confirm"
+            )));
         }
-        return Err(ApiError::new(
-            StatusCode::CONFLICT,
+        return Err(ApiError::conflict(
             "add a passkey on this computer first (settings, then passkeys)",
         ));
     }
@@ -537,7 +526,7 @@ pub(super) async fn confirm_finish(
         ));
     };
     if user_id != s.user_id {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "wrong account"));
+        return Err(ApiError::forbidden("wrong account"));
     }
     let auth = state
         .local_webauthn()
@@ -545,7 +534,7 @@ pub(super) async fn confirm_finish(
         .map_err(|e| {
             log_webauthn("confirm/finish", &e);
             state.limiter().record_failure(&key, Instant::now());
-            ApiError::new(StatusCode::FORBIDDEN, "that passkey was not accepted")
+            ApiError::forbidden("that passkey was not accepted")
         })?;
     let cred_hex = hex(auth.cred_id());
     let stored = state

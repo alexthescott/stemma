@@ -38,7 +38,7 @@ fn names_loopback(name: &str) -> bool {
     })
 }
 
-fn host_header(headers: &HeaderMap) -> &str {
+pub(super) fn host_header(headers: &HeaderMap) -> &str {
     headers
         .get(header::HOST)
         .and_then(|h| h.to_str().ok())
