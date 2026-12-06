@@ -64,5 +64,5 @@ lines (`/comment-audit` does this); name it `YYYY-MM-DD-<area>-<topic>.md`.
 ## Working notes
 
 [ideas.md](ideas.md) (later ideas, out of scope), [known-bugs.md](known-bugs.md) (open problems),
-[build-plan-nodes.md](build-plan-nodes.md) and [archive/](archive/) (finished build plans, kept as
+[archive/](archive/) (finished build plans, kept as
 the record).

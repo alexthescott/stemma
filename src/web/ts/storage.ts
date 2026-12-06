@@ -1,11 +1,11 @@
 // Read-only except the limit (admin), which only decides what new data is accepted; nothing
 // already stored is ever removed from here.
 import { machineAdmin } from './instance.js';
-import { h, clear, windowBox, whenClosed, fmtBytes } from './dom.js';
+import { h, clear, windowBox, whenClosed, fmtBytes, plural } from './dom.js';
 import { get, post, urls } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
 import { deviceCacheWindow } from './devicecache.js';
-import { asciiBar, ago, getNodes, plural } from './jobs.js';
+import { asciiBar, ago, getNodes } from './jobs.js';
 import type { NodesOverview, PreviewCache, Project, ProjectStorage, Role, StorageReport, StoreStatus } from './model.js';
 import { errorText } from './util.js';
 

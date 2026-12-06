@@ -1,6 +1,6 @@
 // Edits collect as pending changes and become one new version on "save version" (editmodel.ts,
 // src/repo/edit.rs); nothing touches the store before that.
-import { h, clear, fmtBytes } from './dom.js';
+import { h, clear, fmtBytes, plural } from './dom.js';
 import { urls } from './api.js';
 import { icon } from './viewer.js';
 import { getTrack, onChange as onTrackChange } from './player.js';
@@ -10,7 +10,7 @@ import { fileMarks } from './filemeta.js';
 import { keptHere } from './localplay.js';
 import { openMenu } from './contextmenu.js';
 import { applyAll, parentOf, join, within } from './editmodel.js';
-import { kindLabel, plural, lazyThumbnail, flashMessage } from './deskutil.js';
+import { kindLabel, lazyThumbnail, flashMessage } from './deskutil.js';
 import { whereAll, whereMark } from './deskwhere.js';
 import { errorText } from './util.js';
 import { uiPref, saveUiPref } from './prefs.js';

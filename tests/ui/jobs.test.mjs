@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { asciiBar, ago, describeCheck, plural } from '../../src/web/assets/jobs.js';
+import { asciiBar, ago, describeCheck } from '../../src/web/assets/jobs.js';
+import { plural } from '../../src/web/assets/dom.js';
 import { fmtBytes } from '../../src/web/assets/dom.js';
 
 test('sizes read the way drives are sold, so a 500 GB limit says 500 GB', () => {

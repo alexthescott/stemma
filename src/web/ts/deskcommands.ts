@@ -1,11 +1,10 @@
 // Each command stages a change (nothing reaches the store until "save version"), so they all go
 // through `d.stage`.
-import { h } from './dom.js';
+import { h, plural } from './dom.js';
 import { getText, urls } from './api.js';
 import { clipboard } from './deskstate.js';
 import { openTextEditor } from './texteditor.js';
 import { uniqueName, nameProblem, parentOf, baseName, join, splitName } from './editmodel.js';
-import { plural } from './deskutil.js';
 import { planPaste, planDuplicate, planMove } from './deskplan.js';
 import { pickFolder } from './movepicker.js';
 import { openInfo as showInfo } from './fileinfo.js';

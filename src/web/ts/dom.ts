@@ -58,6 +58,12 @@ export function fmtDuration(sec: number) {
 }
 
 export const shortId = (id: string) => id.slice(0, 8);
+/** "1 file", "3 files"; `many` for words that don't just take an s. */
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** The last part of a path, either slash, ignoring a trailing one. */
+export const basename = (p: string) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
+/** Names as a person sorts them: numbers by value, case ignored. */
+export const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 
 /** Watches the `open` attribute rather than the "close" event: Chrome 156 does not fire it for
   *  `dialog.close()`. Runs `then` once. */

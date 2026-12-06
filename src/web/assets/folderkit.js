@@ -16,8 +16,6 @@ const STATE = {
     never_synced: 'never synced',
     error: 'could not check',
 };
-export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-export const basename = (p) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
 /** The same folder, however the path is written: slashes either way, a trailing one, a `\\?\` prefix,
  *  and (for a Windows path, where the filesystem ignores case) upper or lower case. */
 export function sameDir(a, b) {

@@ -1,7 +1,7 @@
-import { h, fmtBytes, whenClosed } from './dom.js';
+import { h, fmtBytes, whenClosed, plural } from './dom.js';
 import { fileMetaPanel } from './filemeta.js';
 import { parentOf, baseName, within } from './editmodel.js';
-import { kindLabel, plural } from './deskutil.js';
+import { kindLabel } from './deskutil.js';
 import type { DeskItem } from './deskplan.js';
 import type { Tree } from './editmodel.js';
 import type { FileMeta } from './filemeta.js';

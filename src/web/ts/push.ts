@@ -1,9 +1,9 @@
 // Lines arrive at the node as copies named line@you; nothing of theirs moves. The preview sends
 // nothing.
 import { machineAdmin } from './instance.js';
-import { h, whenClosed, fmtBytes } from './dom.js';
+import { h, whenClosed, fmtBytes, plural } from './dom.js';
 import { get } from './api.js';
-import { runJob, getNodes, nodeUrls, plural } from './jobs.js';
+import { runJob, getNodes, nodeUrls } from './jobs.js';
 import type { PeerRemote, Project, PushPreview, SignedIn } from './model.js';
 import { enc, errorText } from './util.js';
 

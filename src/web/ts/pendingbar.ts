@@ -1,8 +1,8 @@
-import { h, clear } from './dom.js';
+import { h, clear, plural } from './dom.js';
 import { post, urls, ApiError } from './api.js';
 import { closeMenu } from './contextmenu.js';
 import { describeOp } from './editmodel.js';
-import { KEYS, plural } from './deskutil.js';
+import { KEYS } from './deskutil.js';
 import type { PendingChanges } from './editmodel.js';
 import type { SavedEdit } from './model.js';
 import { errorText } from './util.js';

@@ -1,9 +1,8 @@
 // A new version without a file or folder, with an optional permanent erase from every earlier
 // version.
-import { h, clear, fmtBytes, whenClosed } from './dom.js';
+import { h, clear, fmtBytes, whenClosed, plural } from './dom.js';
 import { post, urls } from './api.js';
 import { errorText } from './util.js';
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export function openRemoveDialog({ project, line, path, isDir, canErase, onDone }) {
     const what = isDir ? 'folder' : 'file';
     const error = h('p', { class: 'error', role: 'alert' });

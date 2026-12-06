@@ -1,13 +1,12 @@
 // A new version without a file or folder, with an optional permanent erase from every earlier
 // version.
-import { h, clear, fmtBytes, whenClosed } from './dom.js';
+import { h, clear, fmtBytes, whenClosed, plural } from './dom.js';
 import { post, urls } from './api.js';
 import type { PurgePlan } from './model.js';
 import { errorText } from './util.js';
 
 export interface RemoveOptions { project: string; line: string; path: string; isDir: boolean; canErase: boolean; onDone: () => void }
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export function openRemoveDialog({ project, line, path, isDir, canErase, onDone }: RemoveOptions) {
   const what = isDir ? 'folder' : 'file';

@@ -1,6 +1,6 @@
 // Looking changes nothing; the download is a second, separate press.
-import { h, fmtBytes } from './dom.js';
-import { runJob, describeCheck, plural } from './jobs.js';
+import { h, fmtBytes, plural } from './dom.js';
+import { runJob, describeCheck } from './jobs.js';
 import { errorText } from './util.js';
 /** `peer`: the node's name here. `project`: the node's name for one project, or null for
   *  everything it shares. */

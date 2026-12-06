@@ -1,8 +1,7 @@
-import { h, fmtBytes, shortId } from './dom.js';
+import { h, fmtBytes, shortId, plural } from './dom.js';
 import { getText, post, lineUrls, urls } from './api.js';
 import { errorText } from './util.js';
 const KIND = { added: 'new', modified: 'changed', deleted: 'deleted' };
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const ext = (p) => (p.split('.').pop() || '').toLowerCase();
 const IMAGE = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp']);
 const AUDIO = new Set(['wav', 'mp3', 'flac', 'aif', 'aiff', 'ogg', 'm4a', 'aac', 'opus']);

@@ -1,7 +1,7 @@
-import { h, clear, windowBox, fmtBytes } from './dom.js';
+import { h, clear, windowBox, fmtBytes, basename, plural } from './dom.js';
 import { ApiError, get, post } from './api.js';
 import { enc } from './util.js';
-import { act, basename, plural, sameDir, stateLabel, wasCutOff } from './folderkit.js';
+import { act, sameDir, stateLabel, wasCutOff } from './folderkit.js';
 import { activityBand, folderProgress } from './foldertransfer.js';
 const conflictText = {
     both_modified: 'both changed it',

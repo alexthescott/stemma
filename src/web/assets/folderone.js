@@ -1,7 +1,7 @@
-import { h, clear, windowBox, fmtDate } from './dom.js';
+import { h, clear, windowBox, fmtDate, basename, plural } from './dom.js';
 import { get, post } from './api.js';
 import { enc } from './util.js';
-import { AUDIO, IMAGE, act, ago, basename, confirmButton, pickFolder, plural, pushDir, render, sameDir, tag, wasCutOff } from './folderkit.js';
+import { AUDIO, IMAGE, act, ago, confirmButton, pickFolder, pushDir, render, sameDir, tag, wasCutOff } from './folderkit.js';
 import { markLiveRows } from './folderoverview.js';
 import { activityBand, elsewhereText, interruptedWindow, watchJob } from './foldertransfer.js';
 import { comparePanel } from './foldercompare.js';

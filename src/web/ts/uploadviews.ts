@@ -1,9 +1,8 @@
-import { h } from './dom.js';
+import { h, plural } from './dom.js';
 import { ApiError, post } from './api.js';
 import type { UploadItem, UploadState, NamePlan } from './upload.js';
 import type { UploadSummary } from './model.js';
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 export const radio = (name: string, value: string, label: string, hint: string, checked: boolean, onchange: (value: string) => void) => h('label', { class: 'radio' },
   h('input', { type: 'radio', name, value, checked, onchange: () => onchange(value) }),

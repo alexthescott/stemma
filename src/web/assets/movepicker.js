@@ -1,6 +1,5 @@
-import { h, whenClosed } from './dom.js';
+import { h, whenClosed, byName } from './dom.js';
 import { baseName, within } from './editmodel.js';
-import { byName } from './deskutil.js';
 /** Asks where `paths` should go (never into themselves) and calls `onPick(folder)`. */
 export function pickFolder(staged, paths, onPick) {
     const folders = ['', ...[...staged.allDirs()].sort(byName)]

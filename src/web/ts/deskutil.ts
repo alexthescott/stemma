@@ -6,11 +6,9 @@ const MOD = MAC ? '⌘' : 'Ctrl+';
 export const KEYS = { open: '↵', rename: 'F2', del: MAC ? '⌫' : 'Del', copy: `${MOD}C`, cut: `${MOD}X`, paste: `${MOD}V`, dup: `${MOD}D`, info: `${MOD}I`, all: `${MOD}A`, undo: `${MOD}Z` };
 
 /** Natural, case-insensitive name order ("track 2" before "track 10"). */
-export const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 const extOf = (name: string) => (name.includes('.') ? name.split('.').pop()!.toLowerCase() : '');
 const KIND_NAMES: Record<string, string> = { image: 'image', audio: 'audio', video: 'video', text: 'text', pdf: 'pdf' };
 export const kindLabel = (it: { name: string; isDir?: boolean; kind?: string }) => (it.isDir ? 'folder' : (KIND_NAMES[it.kind!] || (extOf(it.name) ? `${extOf(it.name)} file` : 'file')));
-export const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /** A one-line status message that hides itself: after 3.5 s, or 7 s when it reports a problem. */
 export function flashMessage() {

@@ -1,5 +1,5 @@
 // Which lines are drawn is decided in raillayout.ts. All text goes through textContent.
-import { h, fmtDate, shortId } from './dom.js';
+import { h, fmtDate, shortId, plural } from './dom.js';
 import { get, urls } from './api.js';
 import { layoutGraph, edgePath } from './graphlayout.js';
 import { lineOwners, shownLines, foldRail, divergedFrom } from './raillayout.js';
@@ -31,7 +31,6 @@ function svg(tag: string, attrs: Record<string, string | number>) {
   return el;
 }
 
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 export function historyRail(o: RailOptions) {
   const body = h('div', { class: 'rail-body' }, h('p', { class: 'muted rail-wait' }, '…'));

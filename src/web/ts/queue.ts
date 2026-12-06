@@ -1,4 +1,4 @@
-const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+import { byName } from './dom.js';
 
 /** "3" or "3/12" (and "1/2" for discs) -> 3. Anything else -> null. */
 export function parseNumber(tag: unknown) {

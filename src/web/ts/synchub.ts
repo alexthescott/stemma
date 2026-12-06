@@ -1,5 +1,5 @@
 // Layout and routes: docs/decisions/2026-11-30-web-sync-page.md
-import { h, windowBox } from './dom.js';
+import { h, windowBox, plural, basename } from './dom.js';
 import { get, post } from './api.js';
 import { heldRow } from './held.js';
 import { legendPane, loadSyncData, peerState, projectWindow, STATES } from './sync.js';
@@ -14,8 +14,6 @@ import { enc, errorText } from './util.js';
 export type HubTab = 'overview' | 'folders' | 'projects';
 
 type Me = { role: Role; user: string | null };
-const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
-const base = (p: string) => p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
 /** More linked nodes than this fold into one column of the table. */
 const MAX_PEER_COLUMNS = 4;
 
@@ -23,7 +21,7 @@ interface Need { project: string; where: string; text: string; label: string; pr
 
 function waiting(f: FolderSummary): Need | null {
   const folder = `#/folders/folder?dir=${enc(f.dir)}`;
-  const need = (text: string, href: string, label: string, primary: boolean): Need => ({ project: f.project, where: base(f.dir), text, href, label, primary });
+  const need = (text: string, href: string, label: string, primary: boolean): Need => ({ project: f.project, where: basename(f.dir), text, href, label, primary });
   switch (f.state) {
     case 'diverged':
       return need(`${f.merged_into ? `merged into ${f.merged_into} · ` : ''}diverged: ${plural(f.mine, 'file')} changed here, node +${f.behind}`,

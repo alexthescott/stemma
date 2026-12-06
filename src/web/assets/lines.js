@@ -1,9 +1,8 @@
 // A deleted line is only hidden for 14 days: no version or file is removed, and a line holding
 // versions nobody else has asks for its name first.
-import { h, clear, fmtDate, whenClosed } from './dom.js';
+import { h, clear, fmtDate, whenClosed, plural } from './dom.js';
 import { get, post, lineUrls, ApiError } from './api.js';
 import { errorText } from './util.js';
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 /** '' if nothing to say. main gets no note: it is what the others are measured against, and its
   *  count would only be versions other nodes' copies have not caught up with. */
 export function lineNote(l) {

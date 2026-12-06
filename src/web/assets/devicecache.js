@@ -1,7 +1,6 @@
 // The service worker (sw.ts) fills these caches; the page may read and empty them (same origin).
 // iOS reports only rough totals, so the sizes are estimates.
-import { h, windowBox, fmtBytes } from './dom.js';
-import { plural } from './jobs.js';
+import { h, windowBox, fmtBytes, plural } from './dom.js';
 import { errorText } from './util.js';
 const PREFIX = 'stemma-';
 const GROUPS = [

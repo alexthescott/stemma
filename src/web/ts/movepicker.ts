@@ -1,6 +1,5 @@
-import { h, whenClosed } from './dom.js';
+import { h, whenClosed, byName } from './dom.js';
 import { baseName, within } from './editmodel.js';
-import { byName } from './deskutil.js';
 import type { Tree } from './editmodel.js';
 
 /** Asks where `paths` should go (never into themselves) and calls `onPick(folder)`. */

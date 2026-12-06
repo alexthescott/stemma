@@ -1,3 +1,4 @@
+import { plural } from './dom.js';
 // Nothing here runs by itself: every node transfer starts from a button.
 import { get, post, del, ApiError } from './api.js';
 import { enc, poll } from './util.js';
@@ -62,7 +63,6 @@ export function ago(ts, now = Math.floor(Date.now() / 1000)) {
         return `${Math.round(s / 3600)} h ago`;
     return `${Math.round(s / 86400)} days ago`;
 }
-export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 // "about 1.2 GB": download sizes are estimates, so they are never shown as exact.
 export function approx(bytes, fmt) {
     return bytes === 0 ? '0 B' : `about ${fmt(bytes)}`;

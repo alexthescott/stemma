@@ -1,5 +1,5 @@
 // Which lines are drawn is decided in raillayout.ts. All text goes through textContent.
-import { h, fmtDate, shortId } from './dom.js';
+import { h, fmtDate, shortId, plural } from './dom.js';
 import { get, urls } from './api.js';
 import { layoutGraph, edgePath } from './graphlayout.js';
 import { lineOwners, shownLines, foldRail, divergedFrom } from './raillayout.js';
@@ -20,7 +20,6 @@ function svg(tag, attrs) {
         el.setAttribute(k, String(v));
     return el;
 }
-const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 export function historyRail(o) {
     const body = h('div', { class: 'rail-body' }, h('p', { class: 'muted rail-wait' }, '…'));
     const el = h('section', { class: 'win history-rail', 'aria-label': 'History' }, h('button', { type: 'button', class: 'button icon-only rail-open', 'aria-label': 'Open the full history, every line', title: 'full history', onclick: () => o.onOpen() }, icon('widen')), body);

@@ -1,10 +1,11 @@
+import { byName } from './dom.js';
 // Pure functions over editmodel.ts, tested with Node (tests/ui/deskplan.test.mjs); desktop.ts owns
 // the elements and the state and calls these.
 import {
   applyAll, listDir, uniqueName, parentOf, baseName, join, within,
 } from './editmodel.js';
 import type { EditOp, StagedFile, Tree } from './editmodel.js';
-import { byName, kindLabel } from './deskutil.js';
+import { kindLabel } from './deskutil.js';
 
 export type SortKey = 'name' | 'size' | 'kind';
 export type DeskView = 'icons' | 'list';

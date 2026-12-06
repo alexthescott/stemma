@@ -1,6 +1,5 @@
-import { h } from './dom.js';
+import { h, plural } from './dom.js';
 import { ApiError, post } from './api.js';
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export const radio = (name, value, label, hint, checked, onchange) => h('label', { class: 'radio' }, h('input', { type: 'radio', name, value, checked, onchange: () => onchange(value) }), h('span', null, h('strong', null, label), h('br'), h('span', { class: 'muted' }, hint)));
 export function nameChoiceView(plan, choice, onChange) {
     const n = plan.bad.length;

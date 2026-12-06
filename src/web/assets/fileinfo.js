@@ -1,7 +1,7 @@
-import { h, fmtBytes, whenClosed } from './dom.js';
+import { h, fmtBytes, whenClosed, plural } from './dom.js';
 import { fileMetaPanel } from './filemeta.js';
 import { parentOf, baseName, within } from './editmodel.js';
-import { kindLabel, plural } from './deskutil.js';
+import { kindLabel } from './deskutil.js';
 /** Files, folders and total size at `path` (a file, a folder, or '' for the top level). */
 export function summarize(staged, path) {
     const f = staged.files.get(path);

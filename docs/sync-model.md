@@ -89,7 +89,7 @@ A person with an account on node A signs in on node B without a second password.
 
 ## People, nodes and projects (built, owner decisions 2026-11-23)
 
-Status: built on branch `sync-model-nodes-build` (record: `docs/build-plan-nodes.md`). What the build settled:
+Status: built on branch `sync-model-nodes-build` (record: `docs/archive/build-plan-nodes.md`). What the build settled:
 
 - **Identity** across nodes is the pair (home node key, account id on that node), never a name. `via_peer` marks access
   carried from a peer; `project_member_claims` holds access for a person with no account here yet and is applied at
