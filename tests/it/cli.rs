@@ -38,22 +38,7 @@ fn full_workflow() {
     fs::write(src.join(".DS_Store"), b"junk").unwrap();
 
     // init (password via stdin)
-    let mut child = Command::new(env!("CARGO_BIN_EXE_stemma"))
-        .arg("--data-dir")
-        .arg(&data)
-        .args(["init", "--password-stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(b"correct horse battery\n")
-        .unwrap();
-    assert!(child.wait_with_output().unwrap().status.success());
+    init_store(&data);
     // a second init must refuse
     let again = Command::new(env!("CARGO_BIN_EXE_stemma"))
         .arg("--data-dir")
@@ -188,21 +173,7 @@ fn rejects_unusable_folder_with_clear_message_and_stores_nothing() {
     let src = tmp.path().join("bad");
     fs::create_dir(&src).unwrap();
     fs::write(src.join("CON.txt"), b"x").unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_stemma"))
-        .arg("--data-dir")
-        .arg(&data)
-        .args(["init", "--password-stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(b"longenoughpw\n")
-        .unwrap();
-    assert!(child.wait().unwrap().success());
+    init_store(&data);
     ok(&data, &["project", "create", "p"]);
     let out = stemma(
         &data,
@@ -218,21 +189,7 @@ fn rejects_unusable_folder_with_clear_message_and_stores_nothing() {
 fn user_management_commands() {
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("store");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_stemma"))
-        .arg("--data-dir")
-        .arg(&data)
-        .args(["init", "--password-stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(b"longenoughpw\n")
-        .unwrap();
-    assert!(child.wait().unwrap().success());
+    init_store(&data);
 
     // The account created by init is an admin.
     let list = ok(&data, &["user", "list"]);
@@ -511,21 +468,7 @@ fn snapshot_within_limit_refuses_before_storing_anything() {
             .collect()
     };
     fs::write(src.join("take1.wav"), noise(1, 600_000)).unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_stemma"))
-        .arg("--data-dir")
-        .arg(&data)
-        .args(["init", "--password-stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(b"longenoughpw\n")
-        .unwrap();
-    assert!(child.wait().unwrap().success());
+    init_store(&data);
     ok(&data, &["project", "create", "p"]);
     ok(&data, &["storage", "--limit", "1MB"]);
     let dir = src.to_str().unwrap();
@@ -580,20 +523,7 @@ fn plant_orphan(data: &Path, bytes: &[u8]) -> PathBuf {
 fn gc_deletes_nothing_unless_asked_and_never_what_is_under_an_hour_old() {
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("store");
-    let mut init = Command::new(env!("CARGO_BIN_EXE_stemma"))
-        .arg("--data-dir")
-        .arg(&data)
-        .args(["init", "--password-stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    init.stdin
-        .take()
-        .unwrap()
-        .write_all(b"correct horse battery\n")
-        .unwrap();
-    assert!(init.wait().unwrap().success());
+    init_store(&data);
     let src = tmp.path().join("session");
     fs::create_dir_all(&src).unwrap();
     fs::write(src.join("song.als"), b"v1").unwrap();
@@ -694,21 +624,7 @@ fn a_second_snapshot_skips_unchanged_files_unless_asked_to_rehash() {
             .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000))
             .unwrap();
     }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_stemma"))
-        .arg("--data-dir")
-        .arg(&data)
-        .args(["init", "--password-stdin"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(b"longenoughpw\n")
-        .unwrap();
-    assert!(child.wait().unwrap().success());
+    init_store(&data);
     ok(&data, &["project", "create", "p"]);
     let dir = src.to_str().unwrap();
     let first = ok(&data, &["snapshot", "p", "--dir", dir, "-m", "one"]);

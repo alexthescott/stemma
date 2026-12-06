@@ -107,6 +107,23 @@ impl World {
     fn node_url(&self) -> String {
         format!("http://127.0.0.1:{}", self.node.port)
     }
+    /// Signs this computer in to the node as its admin.
+    fn connect(&self) {
+        let r = self.ui.post(
+            "/api/local/connect",
+            json!({"url": self.node_url(), "user": "admin", "password": PASSWORD}),
+        );
+        assert_eq!(r.status, 200, "{}", r.body);
+    }
+    /// Follows `project` into `dir`; returns the folder as the page names it.
+    fn follow(&self, project: &str, dir: &Path) -> String {
+        let r = self.ui.post(
+            "/api/local/follow",
+            json!({"server": self.node_url(), "project": project, "dir": dir.to_str().unwrap()}),
+        );
+        assert_eq!(r.status, 200, "{}", r.body);
+        r.json()["dir"].as_str().unwrap().to_owned()
+    }
     fn store(&self, args: &[&str]) {
         let store = self.tmp.path().join("store");
         let mut full = vec!["--data-dir", store.to_str().unwrap()];
@@ -284,12 +301,7 @@ fn bring_in_a_folder_with_files_of_its_own(w: &World, laptop: &Path) -> String {
     // file (not on the node) stays where it is, ready to push.
     fs::create_dir_all(laptop).unwrap();
     fs::write(laptop.join("mine.txt"), b"already here").unwrap();
-    let r = ui.post(
-        "/api/local/follow",
-        json!({"server": w.node_url(), "project": "scotty", "dir": laptop.to_str().unwrap()}),
-    );
-    assert_eq!(r.status, 200, "{}", r.body);
-    let dir = r.json()["dir"].as_str().unwrap().to_owned();
+    let dir = w.follow("scotty", laptop);
     assert_eq!(fs::read(laptop.join("mine.txt")).unwrap(), b"already here");
     assert_eq!(fs::read(laptop.join("kick.wav")).unwrap(), b"kick-v1");
 
@@ -486,24 +498,9 @@ fn push_then_unfollow(w: &World, laptop: &Path, dir: &str) {
 fn stash_and_take_theirs_work_through_the_web_api() {
     let w = world();
     let ui = &w.ui;
-    assert_eq!(
-        ui.post(
-            "/api/local/connect",
-            json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
-        )
-        .status,
-        200
-    );
+    w.connect();
     let laptop = w.tmp.path().join("laptop");
-    let dir = ui
-        .post(
-            "/api/local/follow",
-            json!({"server": w.node_url(), "project": "scotty", "dir": laptop.to_str().unwrap()}),
-        )
-        .json()["dir"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let dir = w.follow("scotty", &laptop);
     w.node_save(
         &[
             ("song.als", b"v1"),
@@ -568,14 +565,7 @@ fn wait_for_job(ui: &ClientServer, id: u64) -> (Value, Vec<Value>) {
 fn bringing_a_project_in_runs_as_a_job_with_progress() {
     let w = world();
     let ui = &w.ui;
-    assert_eq!(
-        ui.post(
-            "/api/local/connect",
-            json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
-        )
-        .status,
-        200
-    );
+    w.connect();
     // A project with some bytes in it, so progress has something to count.
     w.node_save(
         &[
@@ -623,14 +613,7 @@ fn bringing_a_project_in_runs_as_a_job_with_progress() {
 fn a_project_with_no_versions_can_be_brought_in_and_pushed_to() {
     let w = world();
     let ui = &w.ui;
-    assert_eq!(
-        ui.post(
-            "/api/local/connect",
-            json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
-        )
-        .status,
-        200
-    );
+    w.connect();
     let server = w.node_url();
     let enc = |s: &str| s.replace('/', "%2F");
 
@@ -700,14 +683,7 @@ fn a_project_with_no_versions_can_be_brought_in_and_pushed_to() {
 fn a_bring_in_that_cannot_start_reports_why_and_an_unknown_job_is_not_found() {
     let w = world();
     let ui = &w.ui;
-    assert_eq!(
-        ui.post(
-            "/api/local/connect",
-            json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
-        )
-        .status,
-        200
-    );
+    w.connect();
     // A folder path that is a file cannot be read, so the bring-in cannot start.
     let taken = w.tmp.path().join("taken");
     fs::write(&taken, b"not a folder").unwrap();
@@ -732,24 +708,9 @@ fn a_bring_in_that_cannot_start_reports_why_and_an_unknown_job_is_not_found() {
 fn a_moved_folder_can_be_relinked_and_a_deleted_one_removed() {
     let w = world();
     let ui = &w.ui;
-    assert_eq!(
-        ui.post(
-            "/api/local/connect",
-            json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
-        )
-        .status,
-        200
-    );
+    w.connect();
     let first = w.tmp.path().join("SCOTTY_MUSIC");
-    let dir = ui
-        .post(
-            "/api/local/follow",
-            json!({"server": w.node_url(), "project": "scotty", "dir": first.to_str().unwrap()}),
-        )
-        .json()["dir"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let dir = w.follow("scotty", &first);
     let state = |ui: &ClientServer| {
         ui.post("/api/local/check", json!({})).json()["folders"][0]["state"].clone()
     };
@@ -813,11 +774,7 @@ fn a_moved_folder_can_be_relinked_and_a_deleted_one_removed() {
         .iter()
         .any(|p| p["project"] == "scotty"));
     let fresh = w.tmp.path().join("fresh");
-    let r = ui.post(
-        "/api/local/follow",
-        json!({"server": w.node_url(), "project": "scotty", "dir": fresh.to_str().unwrap()}),
-    );
-    assert_eq!(r.status, 200, "{}", r.body);
+    w.follow("scotty", &fresh);
     assert_eq!(fs::read(fresh.join("kick.wav")).unwrap(), b"kick-v1");
 }
 
@@ -827,14 +784,7 @@ fn a_moved_folder_can_be_relinked_and_a_deleted_one_removed() {
 fn pushing_a_reorganized_folder_works_and_a_mass_deletion_needs_force() {
     let w = world();
     let ui = &w.ui;
-    assert_eq!(
-        ui.post(
-            "/api/local/connect",
-            json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
-        )
-        .status,
-        200
-    );
+    w.connect();
     // A project with plenty of files, made on the node.
     w.store(&["project", "create", "library"]);
     let seed = w.tmp.path().join("seed-library");
@@ -851,15 +801,7 @@ fn pushing_a_reorganized_folder_works_and_a_mass_deletion_needs_force() {
         "first",
     ]);
     let folder = w.tmp.path().join("MP3_Library");
-    let dir = ui
-        .post(
-            "/api/local/follow",
-            json!({"server": w.node_url(), "project": "library", "dir": folder.to_str().unwrap()}),
-        )
-        .json()["dir"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let dir = w.follow("library", &folder);
 
     // Every file moves into new folders: pushes without force.
     for i in 0..40 {
@@ -934,14 +876,7 @@ fn a_configured_but_missing_store_still_refuses_to_serve() {
 fn a_folder_with_files_is_compared_then_reconciled_before_it_is_followed() {
     let w = world();
     let ui = &w.ui;
-    assert_eq!(
-        ui.post(
-            "/api/local/connect",
-            json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
-        )
-        .status,
-        200
-    );
+    w.connect();
     // This computer already has part of the project: one identical file, one that differs, one
     // only here.
     let dir = w.tmp.path().join("mac-copy");
@@ -1008,14 +943,7 @@ fn a_folder_with_files_is_compared_then_reconciled_before_it_is_followed() {
 fn bringing_in_a_folder_that_was_already_synced_is_refused_at_once() {
     let w = world();
     let ui = &w.ui;
-    assert_eq!(
-        ui.post(
-            "/api/local/connect",
-            json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
-        )
-        .status,
-        200
-    );
+    w.connect();
     let dir = w.tmp.path().join("synced-already");
     let id = ui
         .post(
@@ -1040,14 +968,7 @@ fn bringing_in_a_folder_that_was_already_synced_is_refused_at_once() {
 fn bringing_in_a_never_synced_folder_reports_progress() {
     let w = world();
     let ui = &w.ui;
-    assert_eq!(
-        ui.post(
-            "/api/local/connect",
-            json!({"url": w.node_url(), "user": "admin", "password": PASSWORD}),
-        )
-        .status,
-        200
-    );
+    w.connect();
     w.node_save(
         &[("song.als", &[7u8; 300_000]), ("notes.md", b"# notes\n")],
         "bigger",
@@ -1569,12 +1490,7 @@ fn safe_moves_are_planned_together_and_run_only_as_planned() {
     let laptop = w.tmp.path().join("SCOTTY_MUSIC");
     fs::create_dir_all(&laptop).unwrap();
     fs::write(laptop.join("mine.txt"), b"already here").unwrap();
-    let r = ui.post(
-        "/api/local/follow",
-        json!({"server": w.node_url(), "project": "scotty", "dir": laptop.to_str().unwrap()}),
-    );
-    assert_eq!(r.status, 200, "{}", r.body);
-    let dir = r.json()["dir"].as_str().unwrap().to_owned();
+    let dir = w.follow("scotty", &laptop);
 
     // The folder has a file of its own: pushing it is a safe move, and nothing is skipped.
     let plan = ui.post("/api/local/batch/plan", json!({})).json();
@@ -1655,15 +1571,7 @@ fn a_move_on_the_node_is_a_safe_move_and_the_plan_says_moved() {
     );
     assert_eq!(r.status, 200, "{}", r.body);
     let laptop = w.tmp.path().join("laptop");
-    let dir = ui
-        .post(
-            "/api/local/follow",
-            json!({"server": w.node_url(), "project": "scotty", "dir": laptop.to_str().unwrap()}),
-        )
-        .json()["dir"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let dir = w.follow("scotty", &laptop);
     w.node_save(
         &[
             ("song.als", b"v1"),

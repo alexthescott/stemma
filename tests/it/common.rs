@@ -43,6 +43,28 @@ pub fn run(args: &[&str], client_dir: &Path, stdin: Option<&str>) -> Output {
     child.wait_with_output().unwrap()
 }
 
+/// Runs a client command that must succeed; returns stdout + stderr.
+pub fn client_ok(client_dir: &Path, args: &[&str]) -> String {
+    let out = run(args, client_dir, None);
+    assert!(
+        out.status.success(),
+        "stemma {args:?} failed:\n{}",
+        text(&out)
+    );
+    text(&out)
+}
+
+/// Runs a client command that must fail; returns stdout + stderr.
+pub fn client_fails(client_dir: &Path, args: &[&str]) -> String {
+    let out = run(args, client_dir, None);
+    assert!(
+        !out.status.success(),
+        "stemma {args:?} should have failed:\n{}",
+        text(&out)
+    );
+    text(&out)
+}
+
 pub fn text(out: &Output) -> String {
     format!(
         "{}{}",

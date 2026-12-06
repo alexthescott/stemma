@@ -18,30 +18,12 @@ impl World {
         self.tmp.path().join("store")
     }
 
-    fn client(&self, args: &[&str]) -> std::process::Output {
-        run(args, &self.client_dir, None)
-    }
-
-    /// Runs a client command that must succeed; returns stdout + stderr.
     fn ok(&self, args: &[&str]) -> String {
-        let out = self.client(args);
-        assert!(
-            out.status.success(),
-            "stemma {args:?} failed:\n{}",
-            text(&out)
-        );
-        text(&out)
+        client_ok(&self.client_dir, args)
     }
 
-    /// Runs a client command that must fail; returns stdout + stderr.
     fn fails(&self, args: &[&str]) -> String {
-        let out = self.client(args);
-        assert!(
-            !out.status.success(),
-            "stemma {args:?} should have failed:\n{}",
-            text(&out)
-        );
-        text(&out)
+        client_fails(&self.client_dir, args)
     }
 
     /// Runs a server-side (local store) command.

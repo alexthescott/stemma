@@ -24,22 +24,10 @@ impl World {
         run(args, &self.client_dir, None)
     }
     fn ok(&self, args: &[&str]) -> String {
-        let out = self.client(args);
-        assert!(
-            out.status.success(),
-            "stemma {args:?} failed:\n{}",
-            text(&out)
-        );
-        text(&out)
+        client_ok(&self.client_dir, args)
     }
     fn fails(&self, args: &[&str]) -> String {
-        let out = self.client(args);
-        assert!(
-            !out.status.success(),
-            "stemma {args:?} should fail:\n{}",
-            text(&out)
-        );
-        text(&out)
+        client_fails(&self.client_dir, args)
     }
     fn json(&self, args: &[&str]) -> Value {
         let out = self.client(args);
