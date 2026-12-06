@@ -18,9 +18,7 @@ fn send(key: &NodeKey, peer_url: &str, peer_key: &str, body: &Value) -> Result<(
             crate::platform::now_secs(),
         )
         .map_err(|e| e.to_string())?;
-    if !reply.ok() {
-        return Err(reply.error_message());
-    }
+    reply.expect_ok()?;
     Ok(())
 }
 

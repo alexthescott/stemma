@@ -484,10 +484,7 @@ pub async fn remote(
                 now(),
             )
             .map_err(|e| e.to_string())?;
-        if !r.ok() {
-            return Err(r.error_message());
-        }
-        Ok(r.body)
+        r.into_body()
     })
     .await?;
     Ok(Json(match reply {

@@ -58,11 +58,7 @@ pub fn join(
             now(),
         )
         .map_err(|e| e.to_string())?;
-    if !reply.ok() {
-        return Err(reply.body["error"]
-            .as_str()
-            .map_or_else(|| format!("status {}", reply.status), str::to_owned));
-    }
+    reply.expect_ok()?;
     let pubkey = reply.body["pubkey"].as_str().unwrap_or("");
     let name = reply.body["name"].as_str().unwrap_or("");
     let mac = reply.body["mac"].as_str().unwrap_or("");

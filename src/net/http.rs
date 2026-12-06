@@ -46,6 +46,20 @@ impl Reply {
         }
     }
 
+    /// `Ok` for a 2xx reply, otherwise the server's own message, for callers that report text.
+    pub fn expect_ok(&self) -> Result<(), String> {
+        if self.ok() {
+            Ok(())
+        } else {
+            Err(self.error_message())
+        }
+    }
+
+    /// The body of a 2xx reply, otherwise the server's own message.
+    pub fn into_body(self) -> Result<Value, String> {
+        self.expect_ok().map(|()| self.body)
+    }
+
     pub fn error(&self) -> ClientError {
         let message = self.error_message();
         if self.status == 401 {
@@ -365,6 +379,25 @@ pub fn enc(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_failed_reply_hands_back_the_servers_own_words() {
+        let reply = |status, body| Reply {
+            status,
+            retry_after: None,
+            body,
+        };
+        let bad = reply(409, serde_json::json!({"error": "name taken"}));
+        assert_eq!(bad.expect_ok(), Err("name taken".to_owned()));
+        assert_eq!(bad.into_body(), Err("name taken".to_owned()));
+        assert_eq!(
+            reply(500, Value::Null).expect_ok(),
+            Err("the server answered with status 500".to_owned())
+        );
+        let good = reply(200, serde_json::json!({"a": 1}));
+        assert_eq!(good.expect_ok(), Ok(()));
+        assert_eq!(good.into_body(), Ok(serde_json::json!({"a": 1})));
+    }
+
     #[test]
     fn tls_offers_the_post_quantum_hybrid_key_exchange_first() {
         let provider = super::tls();

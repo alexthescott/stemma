@@ -752,22 +752,18 @@ pub struct HttpSource<'a> {
     pub signer: crate::identity::SignFor<'a>,
 }
 
+use crate::net::http::Reply;
 use crate::platform::now_secs as now;
-
-fn ok_json(r: crate::net::http::Reply) -> Result<serde_json::Value, String> {
-    if r.ok() {
-        Ok(r.body)
-    } else {
-        Err(r.error_message())
-    }
-}
 
 impl Source for HttpSource<'_> {
     fn projects(&self) -> Result<Vec<(String, String)>, String> {
-        let b = ok_json(
-            self.http
-                .signed("GET", "/api/peer/hello", None, &self.signer, now())?,
-        )?;
+        let b = Reply::into_body(self.http.signed(
+            "GET",
+            "/api/peer/hello",
+            None,
+            &self.signer,
+            now(),
+        )?)?;
         Ok(b["projects"]
             .as_array()
             .map(|a| {
@@ -784,7 +780,7 @@ impl Source for HttpSource<'_> {
     }
 
     fn refs(&self, uid: &str) -> Result<Vec<(String, Option<Hash>)>, String> {
-        let b = ok_json(self.http.signed(
+        let b = Reply::into_body(self.http.signed(
             "GET",
             &format!("/api/peer/projects/{uid}/refs"),
             None,
@@ -813,7 +809,7 @@ impl Source for HttpSource<'_> {
     fn since(&self, uid: &str, have: &[Hash]) -> Result<Vec<Hash>, String> {
         let body =
             serde_json::json!({ "have": have.iter().map(|h| h.to_hex()).collect::<Vec<_>>() });
-        let b = ok_json(self.http.signed(
+        let b = Reply::into_body(self.http.signed(
             "POST",
             &format!("/api/peer/projects/{uid}/since"),
             Some(&body),
@@ -838,7 +834,7 @@ impl Source for HttpSource<'_> {
             "snapshots": ids.iter().map(|h| h.to_hex()).collect::<Vec<_>>(),
             "algs": crate::identity::Alg::supported_names(),
         });
-        let b = ok_json(self.http.signed(
+        let b = Reply::into_body(self.http.signed(
             "POST",
             &format!("/api/peer/projects/{uid}/signatures"),
             Some(&body),
@@ -872,7 +868,7 @@ impl Source for HttpSource<'_> {
         if r.status == 404 {
             return Ok(None);
         }
-        serde_json::from_value(ok_json(r)?)
+        serde_json::from_value(Reply::into_body(r)?)
             .map(Some)
             .map_err(|_| "the peer's labels and notes were not understood".to_owned())
     }
@@ -889,7 +885,7 @@ impl Source for HttpSource<'_> {
             // An older node without the route (an unshared project fails on `refs` instead).
             return Ok(None);
         }
-        let body = ok_json(r)?;
+        let body = Reply::into_body(r)?;
         let list = body["members"]
             .as_array()
             .ok_or("the peer's member list was not understood")?;

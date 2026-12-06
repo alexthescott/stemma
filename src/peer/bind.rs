@@ -23,8 +23,6 @@ pub fn exchange(key: &NodeKey, peer_url: &str, to: &str) -> Result<Option<Bindin
     if reply.status == 404 || reply.status == 405 {
         return Ok(None);
     }
-    if !reply.ok() {
-        return Err(reply.error_message());
-    }
+    reply.expect_ok()?;
     Ok(serde_json::from_value(reply.body["binding"].clone()).ok())
 }

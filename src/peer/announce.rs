@@ -49,9 +49,7 @@ pub fn announce(
             crate::platform::now_secs(),
         )
         .map_err(|e| e.to_string())?;
-    if !reply.ok() {
-        return Err(reply.error_message());
-    }
+    reply.expect_ok()?;
     Ok(())
 }
 

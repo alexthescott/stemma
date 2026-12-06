@@ -261,9 +261,7 @@ pub fn whoami(url: Option<&str>, dir: &Path) -> CliResult {
         )
         .into());
     }
-    if !reply.ok() {
-        return Err(reply.error_message().into());
-    }
+    reply.expect_ok()?;
     let name = reply
         .body
         .get("user")
@@ -285,9 +283,7 @@ pub fn list_projects(url: Option<&str>, dir: &Path) -> CliResult {
     if reply.status == 401 {
         return Err(not_signed_in_hint(&server).into());
     }
-    if !reply.ok() {
-        return Err(reply.error_message().into());
-    }
+    reply.expect_ok()?;
     let projects = reply
         .body
         .get("projects")
@@ -361,15 +357,11 @@ pub fn link(req: LinkRequest, dir: &Path) -> CliResult {
             .into());
         }
         let made = http.post_json("/api/projects", &json!({ "name": req.project }))?;
-        if !made.ok() {
-            return Err(made.error_message().into());
-        }
+        made.expect_ok()?;
         println!("Created project {:?} on {}.", req.project, server.base);
         detail = http.get(&url)?;
     }
-    if !detail.ok() {
-        return Err(detail.error_message().into());
-    }
+    detail.expect_ok()?;
     let access = detail.body["access"].as_str().unwrap_or("");
     if access != "editor" && access != "owner" {
         return Err(format!(
@@ -634,9 +626,7 @@ fn run_purge(http: &Http, project: &str, paths: &[String], yes: bool) -> CliResu
     if reply.status == 401 {
         return Err("not signed in; run: stemma login <server>".into());
     }
-    if !reply.ok() {
-        return Err(reply.error_message().into());
-    }
+    reply.expect_ok()?;
     let plan = &reply.body["plan"];
     let n = |k: &str| plan[k].as_u64().unwrap_or(0);
     if n("files_matched") == 0 {
@@ -700,9 +690,7 @@ fn run_purge(http: &Http, project: &str, paths: &[String], yes: bool) -> CliResu
         &url,
         &json!({ "paths": paths, "dry_run": false, "confirm": project }),
     )?;
-    if !done.ok() {
-        return Err(done.error_message().into());
-    }
+    done.expect_ok()?;
     println!(
         "\nErased. Freed {} ({} object(s)).",
         crate::human::bytes(done.body["bytes_freed"].as_u64().unwrap_or(0)),
