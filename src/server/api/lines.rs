@@ -1,7 +1,6 @@
 use super::super::error::ApiResult;
 use super::super::session::Session;
 use super::super::AppState;
-use super::hex;
 use crate::repo::{Access, LineRemoval};
 use axum::extract::{Path, State};
 use axum::{Extension, Json};
@@ -84,7 +83,7 @@ pub async fn deleted_lines(
                 .into_iter()
                 .map(|d| {
                     json!({
-                        "name": d.name, "head": d.head.as_ref().map(hex),
+                        "name": d.name, "head": d.head.as_ref().map(|h| h.to_hex()),
                         "deleted_at": d.deleted_at, "deleted_by": d.deleted_by,
                         "seconds_left": d.seconds_left, "only_here": d.only_here,
                         "merged_into": d.merged_into,

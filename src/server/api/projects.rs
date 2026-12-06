@@ -2,7 +2,7 @@ use super::super::error::{ApiError, ApiResult};
 use super::super::files::{self};
 use super::super::session::Session;
 use super::super::AppState;
-use super::{hex, DEFAULT_REF};
+use super::DEFAULT_REF;
 use crate::model::Hash;
 use crate::repo::{Access, ProjectId, ProjectInfo, Repo, RepoError, SigStatus, SnapshotInfo};
 use crate::server::error::blocking;
@@ -43,7 +43,7 @@ fn list_entry(r: &Repo, p: &ProjectInfo, access: &Access) -> Result<Value, RepoE
         "owners": r.owners(p.id)?,
         "member_count": r.members(p.id)?.len(),
         "cover": r.cover_version(p.id)?,
-        "lines": lines.iter().map(|(n, h)| json!({"name": n, "head": h.as_ref().map(hex)})).collect::<Vec<_>>(),
+        "lines": lines.iter().map(|(n, h)| json!({"name": n, "head": h.as_ref().map(|h| h.to_hex())})).collect::<Vec<_>>(),
     }))
 }
 
@@ -138,7 +138,7 @@ pub async fn remove_paths(
             r.remove_paths(pid, &body.line, &body.paths, &sess.name, &message)
         })
         .await?;
-    Ok(Json(json!({ "snapshot": hex(&id) })))
+    Ok(Json(json!({ "snapshot": id.to_hex() })))
 }
 
 #[derive(Deserialize)]
@@ -233,7 +233,7 @@ pub async fn snapshot_alias(
             r.resolve_alias(id)
         })
         .await?;
-    Ok(Json(json!({ "id": hex(&now) })))
+    Ok(Json(json!({ "id": now.to_hex() })))
 }
 
 /// Archive: hide the project and make it read-only, keeping all of its history and files.
@@ -413,7 +413,7 @@ fn detail_json(r: &Repo, sess: &Session, pid: ProjectId, name: &str) -> Result<V
                 None
             };
             json!({
-                "name": n, "head": h.as_ref().map(hex), "remote": remote,
+                "name": n, "head": h.as_ref().map(|h| h.to_hex()), "remote": remote,
                 "merged_into": st.and_then(|l| l.merged_into.clone()),
                 "only_here": st.map_or(0, |l| l.only_here),
             })
@@ -473,8 +473,8 @@ fn snapshot_json(i: &SnapshotInfo, sig: Option<&SigStatus>) -> Value {
     };
     json!({
         "signature": signature,
-        "id": hex(&i.id),
-        "parents": i.snapshot.parents.iter().map(hex).collect::<Vec<_>>(),
+        "id": i.id.to_hex(),
+        "parents": i.snapshot.parents.iter().map(|h| h.to_hex()).collect::<Vec<_>>(),
         "author": i.snapshot.author,
         "timestamp": i.snapshot.timestamp,
         "message": i.snapshot.message,

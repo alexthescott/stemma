@@ -1,7 +1,6 @@
 use super::super::error::{ApiError, ApiResult};
 use super::super::session::Session;
 use super::super::AppState;
-use super::hex;
 use crate::repo::Access;
 use crate::repo::CommitInfo;
 use axum::extract::{Path, Query, State};
@@ -30,7 +29,9 @@ fn require_merge_into(
 
 fn side(e: &Option<crate::model::ManifestEntry>) -> Value {
     match e {
-        Some(e) => json!({ "size": e.size, "hash": hex(&e.file_hash), "executable": e.executable }),
+        Some(e) => {
+            json!({ "size": e.size, "hash": e.file_hash.to_hex(), "executable": e.executable })
+        }
         None => Value::Null,
     }
 }
@@ -60,9 +61,9 @@ pub async fn merge_preview(
             MergeState::FastForward => "fast_forward",
             MergeState::Diverged => "diverged",
         },
-        "ours": pv.ours.as_ref().map(hex),
-        "theirs": hex(&pv.theirs),
-        "base": pv.base.as_ref().map(hex),
+        "ours": pv.ours.as_ref().map(|h| h.to_hex()),
+        "theirs": pv.theirs.to_hex(),
+        "base": pv.base.as_ref().map(|h| h.to_hex()),
         "auto": pv.auto.iter().map(|c| json!({
             "path": c.path,
             "kind": match c.kind { AutoKind::Added => "added", AutoKind::Modified => "modified", AutoKind::Deleted => "deleted" },
@@ -131,10 +132,10 @@ pub async fn merge(
         })
         .await?;
     Ok(Json(json!({
-        "snapshot": hex(&outcome.snapshot),
+        "snapshot": outcome.snapshot.to_hex(),
         "fast_forward": outcome.fast_forward,
         // Where the line was before, so the merge can be undone.
-        "previous": previous.as_ref().map(hex),
+        "previous": previous.as_ref().map(|h| h.to_hex()),
     })))
 }
 

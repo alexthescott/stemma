@@ -28,6 +28,19 @@ pub fn to_hex(bytes: &[u8]) -> String {
     out
 }
 
+/// The bytes of a hex string (either case); `None` for an odd length or any other character.
+pub fn from_hex(s: &str) -> Option<Vec<u8>> {
+    let nibble = |c: u8| (c as char).to_digit(16).and_then(|d| u8::try_from(d).ok());
+    let (pairs, rest) = s.as_bytes().as_chunks::<2>();
+    if !rest.is_empty() {
+        return None;
+    }
+    pairs
+        .iter()
+        .map(|[hi, lo]| Some(nibble(*hi)? << 4 | nibble(*lo)?))
+        .collect()
+}
+
 impl Hash {
     pub fn of(bytes: &[u8]) -> Self {
         Self(*blake3::hash(bytes).as_bytes())
@@ -112,6 +125,15 @@ mod tests {
         let h = Hash::of(b"hello");
         assert_eq!(h.to_hex().parse::<Hash>().unwrap(), h);
         assert_eq!(h.to_hex().len(), 64);
+    }
+
+    #[test]
+    fn from_hex_reads_either_case_and_nothing_else() {
+        assert_eq!(from_hex("00ffAb"), Some(vec![0, 255, 171]));
+        assert_eq!(from_hex(""), Some(vec![]));
+        for bad in ["abc", "zz", "+f", "-1", "0x", "é1", " 1"] {
+            assert_eq!(from_hex(bad), None, "{bad:?}");
+        }
     }
 
     #[test]

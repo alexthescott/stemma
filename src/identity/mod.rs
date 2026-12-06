@@ -3,7 +3,7 @@
 pub mod pq;
 pub mod signin;
 
-use crate::model::to_hex as hex;
+use crate::model::{from_hex as unhex_vec, to_hex as hex};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use std::fmt;
 use std::fs;
@@ -78,14 +78,7 @@ pub fn random_hex(bytes: usize) -> String {
 }
 
 fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {
-    if s.len() != N * 2 || !s.is_ascii() {
-        return None;
-    }
-    let mut out = [0u8; N];
-    for (i, o) in out.iter_mut().enumerate() {
-        *o = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok()?;
-    }
-    Some(out)
+    unhex_vec(s)?.try_into().ok()
 }
 
 /// Both of a node's keys: Ed25519, and ML-DSA-87 beside it (`docs/crypto.md`, "Signatures").
@@ -432,16 +425,6 @@ pub fn verify(pubkey: &str, msg: &[u8], sig_hex: &str) -> Result<(), IdentityErr
             }
         }
     }
-}
-
-fn unhex_vec(s: &str) -> Option<Vec<u8>> {
-    if !s.len().is_multiple_of(2) || !s.is_ascii() {
-        return None;
-    }
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
-        .collect()
 }
 
 fn verify_ed25519(pubkey_hex: &str, msg: &[u8], sig_hex: &str) -> Result<(), IdentityError> {

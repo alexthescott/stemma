@@ -2,7 +2,7 @@ use super::super::error::{ApiError, ApiResult};
 use super::super::files::{self, FileMeta};
 use super::super::session::Session;
 use super::super::AppState;
-use super::{hex, DEFAULT_REF};
+use super::DEFAULT_REF;
 use crate::model::Manifest;
 use crate::server::error::blocking;
 use axum::body::{Body, Bytes};
@@ -59,7 +59,7 @@ pub async fn tree(
         .resolve_manifest(sess.who(), project, q.reference())
         .await?;
     // A version never changes and `resolve_manifest` checked access, so a 304 here reveals nothing.
-    let etag = format!("tree-{}", hex(&snap));
+    let etag = format!("tree-{}", snap.to_hex());
     if files::client_has(&headers, &format!("\"{etag}\"")) {
         let mut res = files::not_modified(&etag);
         res.headers_mut().insert(
@@ -73,7 +73,7 @@ pub async fn tree(
         .iter()
         .map(|e| TreeEntry {
             executable: e.executable,
-            file_hash: hex(&e.file_hash),
+            file_hash: e.file_hash.to_hex(),
             kind: files::classify(&e.path).1.as_str(),
             path: &e.path,
             size: e.size,
@@ -82,7 +82,7 @@ pub async fn tree(
     let mut res = Json(TreeReply {
         dirs: manifest.dirs(),
         entries,
-        snapshot: hex(&snap),
+        snapshot: snap.to_hex(),
     })
     .into_response();
     let h = res.headers_mut();
@@ -150,7 +150,7 @@ pub async fn file(
     } else {
         files::Disposition::Attachment
     };
-    let etag = hex(&entry.file_hash);
+    let etag = entry.file_hash.to_hex();
     // The ETag is the content hash: skip the per-chunk stat when the client already has it.
     if files::client_has(&headers, &format!("\"{etag}\"")) {
         return Ok(files::not_modified(&etag));
@@ -275,7 +275,7 @@ pub async fn zip(
     let name = format!(
         "{}-{}.zip",
         what.replace(['/', '"', '\\'], "_"),
-        &hex(&snap)[..8]
+        &snap.to_hex()[..8]
     );
     let mut res = Response::new(Body::from_stream(ReceiverStream::new(rx)));
     let h = res.headers_mut();
@@ -382,7 +382,7 @@ pub async fn preview(
     let content = entry.file_hash;
     // The validator is `<content hash>-<kind>`, so no DB lookup is needed; a forced retry must
     // still reach the lookup.
-    let preview_etag = format!("{}-{kind}", hex(&content));
+    let preview_etag = format!("{}-{kind}", content.to_hex());
     if !retry && files::client_has(&headers, &format!("\"{preview_etag}\"")) {
         return Ok(files::not_modified(&preview_etag));
     }

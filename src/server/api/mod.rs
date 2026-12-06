@@ -1,5 +1,3 @@
-use crate::model::Hash;
-
 mod content;
 mod held;
 mod lines;
@@ -14,7 +12,3 @@ pub use merge::*;
 pub use projects::*;
 
 const DEFAULT_REF: &str = "main";
-
-fn hex(h: &Hash) -> String {
-    h.to_hex()
-}

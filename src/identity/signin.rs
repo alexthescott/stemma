@@ -140,14 +140,10 @@ pub fn encode<T: Serialize>(m: &T) -> String {
 
 /// Says nothing about whether the message is genuine.
 pub fn decode<T: for<'de> Deserialize<'de>>(text: &str) -> Result<T, SigninError> {
-    if text.len() > MAX_TEXT || !text.len().is_multiple_of(2) || !text.is_ascii() {
+    if text.len() > MAX_TEXT {
         return Err(SigninError::Malformed);
     }
-    let bytes = (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&text[i..i + 2], 16))
-        .collect::<Result<Vec<u8>, _>>()
-        .map_err(|_| SigninError::Malformed)?;
+    let bytes = crate::model::from_hex(text).ok_or(SigninError::Malformed)?;
     serde_json::from_slice(&bytes).map_err(|_| SigninError::Malformed)
 }
 
