@@ -40,11 +40,10 @@ async function main() {
   mkdirSync(join(tmp, 'client'), { recursive: true });
   for (const s of [A, B]) cli(s, ['init', '--password-stdin'], `${PASSWORD}\n`);
 
-  // Mock library on the Mac Mini ("A"): an album, a fork of it, and a field-recording set.
+  // Mock library on the Mac Mini ("A"): an album and a field-recording set.
   const album = folder('album', { 'song.wav': noise(4_200_000, 1), 'stems/drums.wav': noise(2_600_000, 2), 'notes.txt': 'first mix\n', 'cover/art.png': noise(90_000, 3) });
   cli(A, ['project', 'create', 'Night Drive']);
   cli(A, ['snapshot', 'Night Drive', '--dir', album, '--author', 'admin', '-m', 'first mix']);
-  cli(A, ['fork-project', 'Night Drive', '--from', 'main', '--name', 'Night Drive (remix)']);
   const field = folder('field', { 'rain.flac': noise(3_100_000, 4), 'notes.md': '# field recordings\n' });
   cli(A, ['project', 'create', 'Field Recordings']);
   cli(A, ['snapshot', 'Field Recordings', '--dir', field, '-m', 'rain at the pier']);

@@ -220,8 +220,6 @@ label[hidden], fieldset[hidden] { display: none; }
 .card-title { font-size: 1.9rem; line-height: 1; overflow-wrap: anywhere; }
 .badge { display: inline-block; padding: 0 .4rem; border: 1px solid var(--ink); font-size: .75rem; line-height: 1.5; font-weight: 400;
   color: var(--ink); margin-left: .4rem; background: var(--paper); white-space: nowrap; }
-.badge.fork { background: var(--sig); color: var(--on-sig); border-color: var(--sig); margin: 0; }
-.badge.fork::before { content: "\2442\00a0"; content: "\2442\00a0" / ""; }
 .badge.line { background: var(--sig); color: var(--on-sig); border-color: var(--sig); margin: 0 .3rem 0 0; }
 .badge.note { margin: 0 0 .6rem; white-space: normal; }
 button.access-chip { font-family: inherit; cursor: pointer; min-height: 1.75rem; }

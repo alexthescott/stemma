@@ -16,7 +16,6 @@ pub struct DeletePlan {
     /// Snapshot rows kept because another project's history runs through them.
     pub snapshots_kept: usize,
     /// Projects forked from this one; they keep working, but lose the "forked from" link.
-    pub forks: Vec<String>,
     owned: Vec<String>,
     rehome: Vec<(String, ProjectId)>,
 }
@@ -61,21 +60,12 @@ impl Repo {
             }
         }
 
-        let forks: Vec<String> = {
-            let mut stmt = self.conn.prepare(
-                "SELECT name FROM projects WHERE forked_from_project = ?1 ORDER BY name",
-            )?;
-            let rows = stmt.query_map([project], |r| r.get(0))?;
-            rows.collect::<rusqlite::Result<_>>()?
-        };
-
         let mut rehome: Vec<(String, ProjectId)> = rehome.into_iter().collect();
         rehome.sort();
         Ok(DeletePlan {
             project: name,
             snapshots_removed: owned.len() - rehome.len(),
             snapshots_kept: rehome.len(),
-            forks,
             owned,
             rehome,
         })
@@ -103,10 +93,6 @@ impl Repo {
             tx.execute("DELETE FROM snapshot_sigs WHERE snapshot_id = ?1", [snap])?;
             tx.execute("DELETE FROM snapshots WHERE id = ?1", [snap])?;
         }
-        tx.execute(
-            "UPDATE projects SET forked_from_project = NULL WHERE forked_from_project = ?1",
-            [project],
-        )?;
         tx.execute(
             "DELETE FROM project_members WHERE project_id = ?1",
             [project],

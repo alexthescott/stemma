@@ -14,7 +14,7 @@ timer, on a file change, or as a side effect of a policy. The four operations ar
 | **merge** | local | resolve two heads into a 2-parent snapshot |
 | **delete** | local, or remote | remove a line, project, or copy (see Delete) |
 
-Forks (`local → local`) create new lines or projects and move no data.
+Forks (`local → local`) create new lines and move no data.
 
 ## Policies are labels
 

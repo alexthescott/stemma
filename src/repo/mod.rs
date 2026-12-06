@@ -133,7 +133,6 @@ type Result<T> = std::result::Result<T, RepoError>;
 pub struct ProjectInfo {
     pub id: ProjectId,
     pub name: String,
-    pub forked_from: Option<(ProjectId, Hash)>,
 }
 
 pub(crate) fn validate_user_name(name: &str) -> Result<()> {
@@ -264,17 +263,31 @@ impl Repo {
         Ok(id)
     }
 
-    /// Forks a project and makes `owner` both its owner and its pinned creator.
-    pub fn fork_project_owned(
+    /// Test fixture only: a second project whose `main` starts at an existing snapshot, so history
+    /// is shared between two projects. Projects are not forked in the product (lines are); the
+    /// code that copes with shared history (delete, purge, storage) still needs exercising.
+    #[cfg(test)]
+    pub fn fork_project(
         &mut self,
         project: ProjectId,
         from: &str,
         new_name: &str,
-        owner: i64,
     ) -> Result<ProjectId> {
-        let id = self.fork_project(project, from, new_name)?;
-        self.set_member_by_id(id, owner, Access::Owner)?;
-        self.set_creator(id, owner)?;
+        validate_name("project", new_name)?;
+        let snap = self.resolve_in(project, from)?;
+        let now = to_sql_int((self.clock)());
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT INTO projects (name, created_at, uid) VALUES (?1, ?2, ?3)",
+            params![new_name, now, crate::identity::random_hex(16)],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO lines (project_id, name, head_snapshot_id, created_at, forked_from_snapshot)
+             VALUES (?1, ?2, ?3, ?4, ?3)",
+            params![id, MAIN_LINE, snap.to_hex(), now],
+        )?;
+        tx.commit()?;
         Ok(id)
     }
 
@@ -460,55 +473,6 @@ impl Repo {
         Ok(())
     }
 
-    /// New project whose `main` starts at the chosen snapshot. Records lineage only; no objects are
-    /// copied.
-    pub fn fork_project(
-        &mut self,
-        project: ProjectId,
-        from: &str,
-        new_name: &str,
-    ) -> Result<ProjectId> {
-        validate_name("project", new_name)?;
-        let snap = self.resolve_in(project, from)?;
-        let now = to_sql_int((self.clock)());
-        let tx = self.conn.transaction()?;
-        let origin: ProjectId = tx.query_row(
-            "SELECT project_id FROM snapshots WHERE id = ?1",
-            [snap.to_hex()],
-            |r| r.get(0),
-        )?;
-        if tx
-            .query_row("SELECT 1 FROM projects WHERE name = ?1", [new_name], |_| {
-                Ok(())
-            })
-            .optional()?
-            .is_some()
-        {
-            return Err(RepoError::AlreadyExists(format!("project {new_name:?}")));
-        }
-        tx.execute(
-            "INSERT INTO projects (name, created_at, forked_from_project, forked_from_snapshot, uid)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
-                new_name,
-                now,
-                origin,
-                snap.to_hex(),
-                crate::identity::random_hex(16)
-            ],
-        )?;
-        let id = tx.last_insert_rowid();
-        tx.execute(
-            "INSERT INTO lines (project_id, name, head_snapshot_id, created_at, forked_from_snapshot)
-             VALUES (?1, ?2, ?3, ?4, ?3)",
-            params![id, MAIN_LINE, snap.to_hex(), now],
-        )?;
-        // Labels, notes and favorites come along once; after this the two are independent.
-        filemeta::copy_for_fork(&tx, project, id)?;
-        tx.commit()?;
-        Ok(id)
-    }
-
     pub fn snapshot(&self, id: &Hash) -> Result<SnapshotInfo> {
         // Prepared statements are cached: history walks call this once per version.
         let row = self
@@ -653,31 +617,16 @@ impl Repo {
     }
 
     pub fn projects(&self) -> Result<Vec<ProjectInfo>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT id, name, forked_from_project, forked_from_snapshot FROM projects WHERE archived_at IS NULL ORDER BY name",
-        )?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, name FROM projects WHERE archived_at IS NULL ORDER BY name")?;
         let rows = stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, Option<i64>>(2)?,
-                r.get::<_, Option<String>>(3)?,
-            ))
+            Ok(ProjectInfo {
+                id: r.get(0)?,
+                name: r.get(1)?,
+            })
         })?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (id, name, from_project, from_snapshot) = row?;
-            let forked_from = match (from_project, from_snapshot) {
-                (Some(p), Some(s)) => Some((p, hash_col(s)?)),
-                _ => None,
-            };
-            out.push(ProjectInfo {
-                id,
-                name,
-                forked_from,
-            });
-        }
-        Ok(out)
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// `(name, head)` for every line of the project; head is `None` while empty.
@@ -861,22 +810,6 @@ impl Repo {
             return Err(RepoError::NotFound(format!("project id {project}")));
         }
         Ok(())
-    }
-
-    pub fn project_lineage(&self, project: ProjectId) -> Result<Option<(ProjectId, Hash)>> {
-        let row: Option<(Option<ProjectId>, Option<String>)> = self
-            .conn
-            .query_row(
-                "SELECT forked_from_project, forked_from_snapshot FROM projects WHERE id = ?1",
-                [project],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        match row {
-            None => Err(RepoError::NotFound(format!("project id {project}"))),
-            Some((Some(p), Some(s))) => Ok(Some((p, hash_col(s)?))),
-            Some(_) => Ok(None),
-        }
     }
 }
 

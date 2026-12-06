@@ -152,7 +152,6 @@ export const urls = {
   detail: proj,
   log: (project: string, line: string, all = false, path = '') => `${proj(project)}/log?${q({ line, ...(all ? { all: '1' } : {}), ...(path ? { path } : {}) })}`,
   tree: (project: string, ref: string) => `${proj(project)}/tree?${q({ ref })}`,
-  forkProject: (project: string) => `${proj(project)}/fork-project`,
   forkLine: (project: string) => `${proj(project)}/fork-line`,
   remove: (project: string) => `${proj(project)}/remove`,
   edit: (project: string) => `${proj(project)}/edit`,

@@ -183,21 +183,17 @@ function nodeChips(nodes, project) {
 function projectTable(rows, info, nodes, role, refresh) {
     if (!rows.length)
         return h('p', { class: 'muted' }, 'no projects yet.');
-    const head = ['project', 'size', 'only here', 'shared', 'lines', 'origin', ...(nodes ? ['nodes'] : []), ''];
+    const head = ['project', 'size', 'only here', 'shared', 'lines', ...(nodes ? ['nodes'] : []), ''];
     const tr = (p) => {
         const i = info.get(p.name);
         const lines = i ? i.lines.length : '';
-        const origin = i?.forked_from ? `fork of ${i.forked_from.project || 'another project'}` : '';
         const act = lastActivity(nodes, p.name);
-        return h('tr', null, h('th', { scope: 'row' }, h('a', { href: hashFor(p.name) }, p.name), act && h('div', { class: 'muted' }, act)), h('td', { class: 'num', 'data-label': 'size' }, fmtBytes(p.total_bytes)), h('td', { class: 'num', 'data-label': 'only here', title: 'Freed if this project were deleted' }, fmtBytes(p.unique_bytes)), h('td', { class: 'num', 'data-label': 'shared', title: 'Also used by a fork, or a copy from another node' }, fmtBytes(p.shared_bytes)), h('td', { class: 'num', 'data-label': 'lines' }, lines), h('td', { 'data-label': 'origin' }, origin), nodes && h('td', { 'data-label': 'nodes' }, h('span', { class: 'badges' }, nodeChips(nodes, p.name))), h('td', { class: 'actions' }, actions(p, i, refresh)));
+        return h('tr', null, h('th', { scope: 'row' }, h('a', { href: hashFor(p.name) }, p.name), act && h('div', { class: 'muted' }, act)), h('td', { class: 'num', 'data-label': 'size' }, fmtBytes(p.total_bytes)), h('td', { class: 'num', 'data-label': 'only here', title: 'Freed if this project were deleted' }, fmtBytes(p.unique_bytes)), h('td', { class: 'num', 'data-label': 'shared', title: 'Also used by a copy from another node' }, fmtBytes(p.shared_bytes)), h('td', { class: 'num', 'data-label': 'lines' }, lines), nodes && h('td', { 'data-label': 'nodes' }, h('span', { class: 'badges' }, nodeChips(nodes, p.name))), h('td', { class: 'actions' }, actions(p, i, refresh)));
     };
-    return h('div', { class: 'table-wrap' }, h('table', { class: 'grid' }, h('thead', null, h('tr', null, head.map((c) => h('th', { scope: 'col' }, c)))), h('tbody', null, rows.map(tr))), h('p', { class: 'muted' }, 'size counts everything a project can reach, every version, once. “only here” is what deleting it would free; “shared” is data a fork or a copy from another node also uses.'), nodes && h('p', { class: 'muted' }, '↓ the node may fetch this project from you · ↑ the node may push into it (arrives as a copy; your own lines never move).'));
+    return h('div', { class: 'table-wrap' }, h('table', { class: 'grid' }, h('thead', null, h('tr', null, head.map((c) => h('th', { scope: 'col' }, c)))), h('tbody', null, rows.map(tr))), h('p', { class: 'muted' }, 'size counts everything a project can reach, every version, once. “only here” is what deleting it would free; “shared” is data a copy from another node also uses.'), nodes && h('p', { class: 'muted' }, '↓ the node may fetch this project from you · ↑ the node may push into it (arrives as a copy; your own lines never move).'));
 }
 function actions(p, i, refresh) {
     const out = [h('a', { class: 'button small', href: hashFor(p.name) }, 'open')];
-    if (i && (i.access === 'owner' || i.access === 'editor' || i.access === 'viewer')) {
-        out.push(h('button', { class: 'button small', type: 'button', onclick: () => forkProjectDialog(p.name, refresh) }, 'fork…'));
-    }
     if (i?.access === 'owner') {
         out.push(h('button', { class: 'button small', type: 'button', onclick: async (e) => {
                 if (!confirm(`archive “${p.name}”? it disappears from the list; its history and files are kept and it can be restored.`))
@@ -215,23 +211,4 @@ function actions(p, i, refresh) {
         out.push(h('button', { class: 'button small danger', type: 'button', onclick: () => deleteDialog(p.name, null, refresh) }, 'delete…'));
     }
     return h('span', { class: 'row wrap' }, out);
-}
-function forkProjectDialog(project, refresh) {
-    const name = h('input', { type: 'text', required: true, autocomplete: 'off', placeholder: `${project}-fork` });
-    const err = h('p', { class: 'error', role: 'alert' });
-    const dialog = h('dialog', null, h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
-            e.preventDefault();
-            try {
-                await post(urls.forkProject(project), { from: 'main', name: name.value.trim() });
-                dialog.close();
-                refresh();
-            }
-            catch (er) {
-                err.textContent = errorText(er);
-            }
-        } }, h('h2', null, `Fork “${project}”`), h('p', { class: 'muted' }, 'A new project that starts from the latest version of main. Nothing is copied: it shares all the data with the original, so it costs no space until you change something.'), h('label', null, 'New project name', name), err, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'fork'))));
-    whenClosed(dialog);
-    document.body.append(dialog);
-    dialog.showModal();
-    name.focus();
 }

@@ -187,7 +187,6 @@ function header(o) {
     else
         onDone(); };
     const deleteHere = () => standing && openDeleteLineDialog({ project: name, line: standing, onDone: goneTo });
-    const forkedFrom = detail.forked_from;
     const chips = [];
     const drawers = [];
     const toggle = (chip, drawer, open = drawer.hidden) => {
@@ -240,11 +239,11 @@ function header(o) {
         others > 0 && h('span', { class: 'muted' }, `+${others}`),
         standing?.merged_into && h('span', { class: 'muted' }, '\u00b7 merged'),
     ], [
-        h('div', { class: 'ph-which' }, h('label', { class: 'picker' }, 'line ', picker), standing?.merged_into && h('span', { class: 'badge line-note', title: 'Everything on this line is also in the other line' }, `merged into ${standing.merged_into}`), canEdit && standing?.merged_into && removal.ok && h('button', { class: 'button small', type: 'button', onclick: deleteHere }, 'delete line\u2026'), forkedFrom && h('span', { class: 'badge fork' }, 'forked from ', forkedFrom.project ? h('a', { href: hashFor(forkedFrom.project, { snap: forkedFrom.snapshot }) }, forkedFrom.project) : 'unknown', ` @ ${shortId(forkedFrom.snapshot)}`)),
+        h('div', { class: 'ph-which' }, h('label', { class: 'picker' }, 'line ', picker), standing?.merged_into && h('span', { class: 'badge line-note', title: 'Everything on this line is also in the other line' }, `merged into ${standing.merged_into}`), canEdit && standing?.merged_into && removal.ok && h('button', { class: 'button small', type: 'button', onclick: deleteHere }, 'delete line\u2026')),
         h('div', { class: 'row wrap ph-drawer-actions' }, canMerge && h('button', { class: 'button', type: 'button', onclick: () => openMergeDialog({
                 project: name, into: line, lines: o.lineNames, onDone,
                 deletable: (l) => { const x = detail.lines.find((y) => y.name === l); return !!x && canDeleteLine(detail.access, me, { ...x, merged_into: line }).ok; },
-            }) }, 'merge\u2026'), currentSnap && h('button', { class: 'button', type: 'button', onclick: () => forkDialog(name, currentSnap, line, canEdit) }, 'fork from this version')),
+            }) }, 'merge\u2026'), canEdit && currentSnap && h('button', { class: 'button', type: 'button', onclick: () => forkDialog(name, currentSnap) }, 'fork from this version')),
     ]);
     if (standing?.merged_into)
         lineChip.classList.add('attention');
@@ -515,7 +514,7 @@ function historyPanel(name, snapshots, onLine, headsAt, currentSnap, snapParam, 
     const item = (s) => {
         const lines = headsAt.get(s.id) || [];
         const isCurrent = s.id === currentSnap;
-        return h('li', { class: `snap${isCurrent ? ' current' : ''}`, 'data-snap': s.id }, h('span', { class: 'dot', 'aria-hidden': 'true' }), h('div', { class: 'snap-body' }, h('div', { class: 'snap-msg' }, s.message || '(no message)'), h('div', { class: 'muted snap-by' }, byline(s.author, 18), ` \u00b7 ${fmtDate(s.timestamp)} \u00b7 `, h('code', null, shortId(s.id))), h('div', { class: 'badges' }, lines.map((l) => h('span', { class: 'badge line' }, l)), sigBadge(s.signature, onMirror), s.parents.length > 1 && h('span', { class: 'badge' }, 'merge'), s.parents.length === 1 && !onLine.has(s.parents[0]) && h('span', { class: 'badge' }, 'forked here')), h('div', { class: 'snap-actions' }, h('button', { class: 'button small', onclick: () => go({ snap: s.id }) }, isCurrent && snapParam ? 'viewing' : 'browse'), h('button', { class: 'button small', onclick: () => forkDialog(name, s.id, null, canEdit) }, 'fork from this version'))));
+        return h('li', { class: `snap${isCurrent ? ' current' : ''}`, 'data-snap': s.id }, h('span', { class: 'dot', 'aria-hidden': 'true' }), h('div', { class: 'snap-body' }, h('div', { class: 'snap-msg' }, s.message || '(no message)'), h('div', { class: 'muted snap-by' }, byline(s.author, 18), ` \u00b7 ${fmtDate(s.timestamp)} \u00b7 `, h('code', null, shortId(s.id))), h('div', { class: 'badges' }, lines.map((l) => h('span', { class: 'badge line' }, l)), sigBadge(s.signature, onMirror), s.parents.length > 1 && h('span', { class: 'badge' }, 'merge'), s.parents.length === 1 && !onLine.has(s.parents[0]) && h('span', { class: 'badge' }, 'forked here')), h('div', { class: 'snap-actions' }, h('button', { class: 'button small', onclick: () => go({ snap: s.id }) }, isCurrent && snapParam ? 'viewing' : 'browse'), canEdit && h('button', { class: 'button small', onclick: () => forkDialog(name, s.id) }, 'fork from this version'))));
     };
     // Fold runs of `stemma watch` versions; a line's head always stays visible.
     const foldable = (s) => (s.message || '').startsWith(AUTO_PREFIX) && !(headsAt.get(s.id) || []).length;
@@ -579,39 +578,30 @@ export function deleteDialog(name, detail, onDone = () => { location.hash = '#/'
                 error.textContent = errorText(err);
                 confirmBtn.disabled = input.value !== name;
             }
-        } }, h('h2', null, `Delete \u201C${name}\u201D permanently?`), h('p', null, 'this removes the project and its whole version history from this node, for everyone, and frees the files only it used. it can\u2019t be undone.'), h('p', { class: 'muted' }, 'want to keep the history? use \u201CArchive\u201D instead. projects forked from this one keep working and keep their own copy of the history. folders on your computers that were synced to it are not touched.'), detail?.forked_from && h('p', { class: 'muted' }, 'the project it was forked from is not affected.'), h('label', null, `Type \u201C${name}\u201D to confirm`, input), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), confirmBtn)));
+        } }, h('h2', null, `Delete \u201C${name}\u201D permanently?`), h('p', null, 'this removes the project and its whole version history from this node, for everyone, and frees the files only it used. it can\u2019t be undone.'), h('p', { class: 'muted' }, 'want to keep the history? use \u201CArchive\u201D instead. folders on your computers that were synced to it are not touched.'), h('label', null, `Type \u201C${name}\u201D to confirm`, input), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), confirmBtn)));
     whenClosed(dialog);
     document.body.append(dialog);
     dialog.showModal();
     input.focus();
 }
-function forkDialog(project, snapshotId, currentLine, canEdit) {
-    const nameInput = h('input', { type: 'text', required: true, name: 'name', autocomplete: 'off', placeholder: `${project}-fork` });
+function forkDialog(project, snapshotId) {
+    const nameInput = h('input', { type: 'text', required: true, name: 'name', autocomplete: 'off', placeholder: 'new line name' });
     const error = h('p', { class: 'error', role: 'alert' });
-    const mode = (value, label, hint, checked) => h('label', { class: 'radio' }, h('input', { type: 'radio', name: 'mode', value, checked }), h('span', null, h('strong', null, label), h('br'), h('span', { class: 'muted' }, hint)));
     const dialog = h('dialog', null, h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
             e.preventDefault();
-            const mode = new FormData(e.target).get('mode');
             const name = nameInput.value.trim();
             error.textContent = '';
             try {
-                if (mode === 'project') {
-                    await post(urls.forkProject(project), { from: snapshotId, name });
-                    dialog.close();
-                    location.hash = hashFor(name);
-                }
-                else {
-                    await post(urls.forkLine(project), { from: snapshotId, line: name });
-                    dialog.close();
-                    location.hash = hashFor(project, { line: name });
-                    if (location.hash === hashFor(project, { line: name }))
-                        location.reload();
-                }
+                await post(urls.forkLine(project), { from: snapshotId, line: name });
+                dialog.close();
+                location.hash = hashFor(project, { line: name });
+                if (location.hash === hashFor(project, { line: name }))
+                    location.reload();
             }
             catch (err) {
                 error.textContent = errorText(err);
             }
-        } }, h('h2', null, `Fork from ${shortId(snapshotId)}`), h('p', { class: 'muted' }, 'nothing is copied: the fork shares all data with the original.'), mode('project', 'New project', 'Carry on in a new direction with its own history.', true), canEdit && mode('line', 'New line in this project', 'A named branch next to the others (advanced).', false), h('label', null, 'Name', nameInput), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'fork'))));
+        } }, h('h2', null, `New line from ${shortId(snapshotId)}`), h('p', { class: 'muted' }, 'a line is a named branch of this project. nothing is copied: it shares all data with the others.'), h('label', null, 'Name', nameInput), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'new line'))));
     whenClosed(dialog);
     document.body.append(dialog);
     dialog.showModal();

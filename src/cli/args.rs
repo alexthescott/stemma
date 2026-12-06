@@ -270,17 +270,6 @@ pub(super) enum Command {
     },
     /// Remove a deleted line now instead of in 14 days. No version or file is removed.
     PurgeLine { project: String, line: String },
-    /// Create a new project from a snapshot, sharing all data.
-    ForkProject {
-        project: String,
-        #[arg(long)]
-        from: String,
-        #[arg(long)]
-        name: String,
-        /// Who owns the new project (default: the only admin).
-        #[arg(long)]
-        owner: Option<String>,
-    },
     /// Bring one line's work into another, file by file. Shows what would happen unless
     /// --yes is given. Files only one side changed are taken automatically; files both sides
     /// changed are conflicts you choose between (nothing is ever overwritten silently).

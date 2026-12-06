@@ -128,8 +128,6 @@ fn fork_project_copies_nothing() {
     assert_eq!(r.blobs().list().unwrap(), before);
 
     assert_eq!(r.line_head(forked, MAIN_LINE).unwrap(), Some(s));
-    assert_eq!(r.project_lineage(forked).unwrap(), Some((p, s)));
-    assert_eq!(r.project_lineage(p).unwrap(), None);
     assert_eq!(r.manifest_of(&s).unwrap(), m);
 }
 
@@ -2092,7 +2090,6 @@ fn deleting_the_origin_keeps_every_fork_whole() {
     let c = r.fork_project(b, &sb.to_hex(), "fork-c").unwrap();
 
     let plan = r.delete_project(a).unwrap();
-    assert_eq!(plan.forks, vec!["fork-b".to_string()]);
     assert_eq!(plan.snapshots_kept, 2, "s1 and s2 are history of the forks");
     assert_eq!(plan.snapshots_removed, 1, "only the unforked 'three' goes");
 

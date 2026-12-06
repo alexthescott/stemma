@@ -1,5 +1,6 @@
 # Ideas
 
+* Shared history between projects: with no project fork, only a pull or a purge re-home can make two projects share snapshots. See whether delete re-homing, `held_by_projects` and the storage "shared" column can go (`decisions/2026-12-06-no-project-forks.md`).
 * Resumable uploads and skipping unchanged files client-side (needs a hash exchange before sending bytes).
 * Upload progress that survives a page reload; per-file retry in the upload dialog.
 * An option to *store with a mapped name* for Windows-invalid names instead of rejecting the folder (needs a format decision).
@@ -30,7 +31,7 @@ Windows toasts use PowerShell's app identity for now; a real AppUserModelID come
   timestamped comments on audio (Phase 3) can grow out of notes.
 * Previews: prioritize waveform + metadata ahead of the slower audio proxy.
 * Backups: a scheduled `stemma backup` (launchd `StartCalendarInterval`) and a backup of the `previews/` cache is deliberately not included.
-* Graph view: collapse long straight runs, and show forked-from history of a forked project.
+* Graph view: collapse long straight runs, and show where a line was forked from.
 * Interface preferences (highlight color, theme) are per node today (`user_prefs`). Carrying them to the
   user's other nodes would need per-user identity across nodes (Phase 2 signing keys) first.
 

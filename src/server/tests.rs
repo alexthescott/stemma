@@ -568,7 +568,6 @@ async fn project_endpoints_list_detail_log_tree() {
 
     let list = get(&e.app, "/api/projects", &tok).await.json();
     assert_eq!(list["projects"][0]["name"], "album");
-    assert!(list["projects"][0]["forked_from"].is_null());
 
     let detail = get(&e.app, "/api/projects/album", &tok).await.json();
     assert_eq!(detail["lines"][0]["name"], "main");
@@ -925,53 +924,19 @@ async fn write_endpoints_need_csrf_and_work_with_it() {
     let no_csrf = send(
         &e.app,
         Method::POST,
-        "/api/projects/album/fork-project",
+        "/api/projects/album/fork-line",
         Req {
             cookie: Some(&tok),
-            json: Some(json!({"from": "main", "name": "remix"})),
+            json: Some(json!({"from": "main", "line": "alt"})),
             ..Default::default()
         },
     )
     .await;
     assert_eq!(no_csrf.status, StatusCode::FORBIDDEN);
-    assert_eq!(
-        get(&e.app, "/api/projects/remix", &tok).await.status,
-        StatusCode::NOT_FOUND
-    );
+    let detail = get(&e.app, "/api/projects/album", &tok).await.json();
+    assert_eq!(detail["lines"].as_array().unwrap().len(), 1);
 
     let before = Repo::open(&e.dd).unwrap().blobs().list().unwrap().len();
-    let ok = post(
-        &e.app,
-        "/api/projects/album/fork-project",
-        &tok,
-        &csrf,
-        json!({"from": "main", "name": "remix"}),
-    )
-    .await;
-    assert_eq!(
-        ok.status,
-        StatusCode::OK,
-        "{:?}",
-        String::from_utf8_lossy(&ok.body)
-    );
-    assert_eq!(
-        Repo::open(&e.dd).unwrap().blobs().list().unwrap().len(),
-        before,
-        "fork copies nothing"
-    );
-
-    let detail = get(&e.app, "/api/projects/remix", &tok).await.json();
-    assert_eq!(detail["forked_from"]["project"], "album");
-    let dup = post(
-        &e.app,
-        "/api/projects/album/fork-project",
-        &tok,
-        &csrf,
-        json!({"from": "main", "name": "remix"}),
-    )
-    .await;
-    assert_eq!(dup.status, StatusCode::CONFLICT);
-
     let line = post(
         &e.app,
         "/api/projects/album/fork-line",
@@ -981,6 +946,20 @@ async fn write_endpoints_need_csrf_and_work_with_it() {
     )
     .await;
     assert_eq!(line.status, StatusCode::OK);
+    assert_eq!(
+        Repo::open(&e.dd).unwrap().blobs().list().unwrap().len(),
+        before,
+        "fork copies nothing"
+    );
+    let dup = post(
+        &e.app,
+        "/api/projects/album/fork-line",
+        &tok,
+        &csrf,
+        json!({"from": "main", "line": "alt"}),
+    )
+    .await;
+    assert_eq!(dup.status, StatusCode::CONFLICT);
     let detail = get(&e.app, "/api/projects/album", &tok).await.json();
     assert_eq!(detail["lines"].as_array().unwrap().len(), 2);
 

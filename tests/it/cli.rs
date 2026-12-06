@@ -100,27 +100,13 @@ fn full_workflow() {
     let log = ok(&data, &["log", "album"]);
     assert!(log.contains("first") && log.contains("second"));
 
-    // fork a line from v1 and a whole project from v1
+    // fork a line from v1 (there is no project fork)
     ok(
         &data,
         &["fork", "album", "--from", &id1[..12], "--line", "alt"],
     );
-    ok(
-        &data,
-        &[
-            "fork-project",
-            "album",
-            "--from",
-            "alt",
-            "--name",
-            "album-remix",
-        ],
-    );
     let projects = ok(&data, &["project", "list"]);
-    assert!(
-        projects.contains("album-remix") && projects.contains("forked from"),
-        "{projects}"
-    );
+    assert!(!projects.contains("forked"), "{projects}");
 
     // checkout v1 and the current main; compare against the sources
     let out1 = tmp.path().join("out1");

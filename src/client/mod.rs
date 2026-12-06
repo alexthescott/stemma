@@ -306,12 +306,7 @@ pub fn list_projects(url: Option<&str>, dir: &Path) -> CliResult {
             .and_then(|v| v.as_array())
             .map(|ls| ls.iter().filter_map(|l| l.get("name")?.as_str()).collect())
             .unwrap_or_default();
-        let forked = p
-            .get("forked_from")
-            .and_then(|f| f.get("project")?.as_str())
-            .map(|from| format!("  (forked from {from})"))
-            .unwrap_or_default();
-        println!("{name}  [{access}]  lines: {}{forked}", lines.join(", "));
+        println!("{name}  [{access}]  lines: {}", lines.join(", "));
     }
     Ok(())
 }

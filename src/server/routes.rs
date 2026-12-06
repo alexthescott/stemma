@@ -248,10 +248,6 @@ fn project_routes() -> Router<AppState> {
         .route("/api/projects/{project}/file", get(api::file))
         .route("/api/projects/{project}/zip", get(api::zip))
         .route("/api/projects/{project}/preview", get(api::preview))
-        .route(
-            "/api/projects/{project}/fork-project",
-            post(api::fork_project),
-        )
         .route("/api/projects/{project}/fork-line", post(api::fork_line))
         .route(
             "/api/projects/{project}/delete-line",

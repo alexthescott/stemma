@@ -935,14 +935,7 @@ async fn sync_overview_matches_the_per_project_calls() {
             .iter()
             .find(|p| p["name"] == name)
             .unwrap();
-        for key in [
-            "access",
-            "owners",
-            "member_count",
-            "forked_from",
-            "cover",
-            "lines",
-        ] {
+        for key in ["access", "owners", "member_count", "cover", "lines"] {
             assert_eq!(row[key], listed[key], "{key} of {name}");
         }
         for line in detail.json()["lines"].as_array().unwrap() {

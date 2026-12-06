@@ -26,39 +26,22 @@ pub async fn list_projects(
     let out = state
         .with_read(move |r| {
             let projects = r.projects_for(sess.who())?;
-            let names = project_names(&projects);
             projects
                 .iter()
-                .map(|(p, access)| list_entry(r, p, access, &names))
+                .map(|(p, access)| list_entry(r, p, access))
                 .collect::<Result<Vec<_>, _>>()
         })
         .await?;
     Ok(Json(json!({ "projects": out })))
 }
 
-/// Names of projects the caller can't see are never revealed, even as a fork origin.
-fn project_names(projects: &[(ProjectInfo, Access)]) -> HashMap<ProjectId, String> {
-    projects
-        .iter()
-        .map(|(p, _)| (p.id, p.name.clone()))
-        .collect()
-}
-
-fn list_entry(
-    r: &Repo,
-    p: &ProjectInfo,
-    access: &Access,
-    names: &HashMap<ProjectId, String>,
-) -> Result<Value, RepoError> {
+fn list_entry(r: &Repo, p: &ProjectInfo, access: &Access) -> Result<Value, RepoError> {
     let lines = r.lines(p.id)?;
     Ok(json!({
         "name": p.name,
         "access": access.as_str(),
         "owners": r.owners(p.id)?,
         "member_count": r.members(p.id)?.len(),
-        "forked_from": p.forked_from.as_ref().map(|(pid, snap)| json!({
-            "project": names.get(pid), "snapshot": hex(snap),
-        })),
         "cover": r.cover_version(p.id)?,
         "lines": lines.iter().map(|(n, h)| json!({"name": n, "head": h.as_ref().map(hex)})).collect::<Vec<_>>(),
     }))
@@ -110,7 +93,6 @@ pub async fn delete_project(
         "deleted": plan.project,
         "snapshots_removed": plan.snapshots_removed,
         "snapshots_kept": plan.snapshots_kept,
-        "forks": plan.forks,
         "objects_removed": freed.objects_removed,
         "bytes_freed": freed.bytes_freed,
         "files_left_for_gc": freed.too_young,
@@ -396,24 +378,14 @@ pub async fn project_detail(
     let detail = state
         .with_read(move |r| {
             let pid = r.require(&project, sess.who(), Access::Viewer)?;
-            let names = project_names(&r.projects_for(sess.who())?);
-            detail_json(r, &sess, pid, &project, &names)
+            detail_json(r, &sess, pid, &project)
         })
         .await?;
     Ok(Json(detail))
 }
 
-fn detail_json(
-    r: &Repo,
-    sess: &Session,
-    pid: ProjectId,
-    name: &str,
-    names: &HashMap<ProjectId, String>,
-) -> Result<Value, RepoError> {
+fn detail_json(r: &Repo, sess: &Session, pid: ProjectId, name: &str) -> Result<Value, RepoError> {
     let access = r.access(pid, sess.who())?;
-    let forked = r
-        .project_lineage(pid)?
-        .map(|(p, s)| json!({"project": names.get(&p), "snapshot": hex(&s)}));
     let mirrors: HashMap<String, crate::repo::MirrorStatus> = r
         .mirror_status(pid)?
         .into_iter()
@@ -452,7 +424,7 @@ fn detail_json(
     // treats a file the server deliberately skips as "extra".
     let ignore = r.ignore_rules(pid)?.patterns().to_vec();
     Ok(
-        json!({"name": name, "access": access.as_str(), "owners": r.owners(pid)?, "cover": r.cover_version(pid)?, "forked_from": forked, "lines": lines, "deleted_lines": deleted_lines, "ignore": ignore}),
+        json!({"name": name, "access": access.as_str(), "owners": r.owners(pid)?, "cover": r.cover_version(pid)?, "lines": lines, "deleted_lines": deleted_lines, "ignore": ignore}),
     )
 }
 
@@ -465,11 +437,10 @@ pub async fn sync_overview(
     let out = state
         .with_read(move |r| {
             let projects = r.projects_for(sess.who())?;
-            let names = project_names(&projects);
             let mut out = Vec::with_capacity(projects.len());
             for (p, access) in &projects {
-                let mut entry = list_entry(r, p, access, &names)?;
-                entry["detail"] = detail_json(r, &sess, p.id, &p.name, &names)?;
+                let mut entry = list_entry(r, p, access)?;
+                entry["detail"] = detail_json(r, &sess, p.id, &p.name)?;
                 let mut heads = serde_json::Map::new();
                 for (line, head) in r.lines(p.id)? {
                     let Some(head) = head else { continue };
@@ -551,28 +522,4 @@ pub async fn log(
         })
         .await?;
     Ok(Json(json!({ "snapshots": snapshots })))
-}
-
-#[derive(Deserialize)]
-pub struct ForkProjectBody {
-    from: String,
-    name: String,
-}
-
-pub async fn fork_project(
-    State(state): State<AppState>,
-    Extension(sess): Extension<Session>,
-    Path(project): Path<String>,
-    Json(body): Json<ForkProjectBody>,
-) -> ApiResult<Json<Value>> {
-    let new_name = body.name.clone();
-    state
-        .with_repo(move |r| {
-            // Viewing is enough to fork; the new project is yours.
-            let pid = r.require(&project, sess.who(), Access::Viewer)?;
-            r.fork_project_owned(pid, &body.from, &body.name, sess.user_id)
-                .map(|_| ())
-        })
-        .await?;
-    Ok(Json(json!({ "ok": true, "project": new_name })))
 }

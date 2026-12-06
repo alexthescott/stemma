@@ -428,6 +428,11 @@ INSERT INTO node_keys (node, pubkey, pinned_at, how) SELECT pubkey, pubkey, crea
 ALTER TABLE user_keys ADD COLUMN pq_pubkey TEXT;
 ALTER TABLE user_keys ADD COLUMN attest_sig_pq TEXT;
 ",
+    // Projects are no longer forked, only lines (docs/decisions/2026-12-06-no-project-forks.md).
+    r"
+ALTER TABLE projects DROP COLUMN forked_from_project;
+ALTER TABLE projects DROP COLUMN forked_from_snapshot;
+",
 ];
 
 #[derive(Debug)]

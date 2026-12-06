@@ -85,12 +85,6 @@ pub(super) fn store_command(command: Command, root: &Path) -> CliResult {
             as_name,
         } => restore_line_command(root, &project, &line, as_name.as_deref()),
         Command::PurgeLine { project, line } => purge_line_command(root, &project, &line),
-        Command::ForkProject {
-            project,
-            from,
-            name,
-            owner,
-        } => fork_project_command(root, &project, &from, &name, owner.as_deref()),
         Command::Merge(args) => merge_command(root, args),
         Command::Checkout {
             project,
@@ -181,22 +175,6 @@ fn purge_line_command(root: &Path, project: &str, line: &str) -> CliResult {
     Ok(())
 }
 
-/// No data is copied.
-fn fork_project_command(
-    root: &Path,
-    project: &str,
-    from: &str,
-    name: &str,
-    owner: Option<&str>,
-) -> CliResult {
-    let (_dd, mut repo) = open_repo(root)?;
-    let owner_id = repo.cli_owner(owner)?;
-    let pid = repo.project_id(project)?;
-    repo.fork_project_owned(pid, from, name, owner_id)?;
-    println!("created project {name:?} forked from {project:?} (no data copied)");
-    Ok(())
-}
-
 fn checkout_command(root: &Path, project: &str, reference: &str, to: &Path) -> CliResult {
     let (repo, pid) = open_project(root, project)?;
     let snap = repo.resolve(pid, reference)?;
@@ -274,10 +252,7 @@ fn project_command(repo: &mut Repo, command: ProjectCommand) -> CliResult {
         }
         ProjectCommand::List => {
             for p in repo.projects()? {
-                match p.forked_from {
-                    Some((_, snap)) => println!("{}  (forked from {})", p.name, short(&snap)),
-                    None => println!("{}", p.name),
-                }
+                println!("{}", p.name);
             }
             for a in repo.archived_projects_all()? {
                 println!("{}  (archived)", a.project.name);
@@ -300,9 +275,6 @@ fn delete_project(repo: &mut Repo, name: &str, yes: bool) -> CliResult {
         "{verb} project {name:?}: {} snapshot(s) removed, {} kept because other projects' history runs through them",
         plan.snapshots_removed, plan.snapshots_kept
     );
-    if !plan.forks.is_empty() {
-        println!("forks of it keep working: {}", plan.forks.join(", "));
-    }
     if yes {
         println!("files stay on disk until `stemma gc --delete`");
     } else {

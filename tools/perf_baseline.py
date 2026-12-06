@@ -69,7 +69,6 @@ def seed(work, stemma, versions, files):
         run(*base, "snapshot", "song", "--dir", folder, "-m", f"v{v}")
         if v % 25 == 24:
             run(*base, "fork", "song", "--from", "main", "--line", f"take{v}")
-            run(*base, "fork-project", "song", "--from", "main", "--name", f"song-fork-{v}")
     return base, store, round(time.perf_counter() - start, 3)
 
 

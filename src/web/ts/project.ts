@@ -242,7 +242,6 @@ function header(o: HeaderOptions) {
   const removal = standing ? canDeleteLine(detail.access, me, standing) : { ok: false, why: '' };
   const goneTo = (gone: string) => { if (gone === line) location.hash = hashFor(name, {}); else onDone(); };
   const deleteHere = () => standing && openDeleteLineDialog({ project: name, line: standing, onDone: goneTo });
-  const forkedFrom = detail.forked_from;
 
   const chips: HTMLButtonElement[] = [];
   const drawers: HTMLElement[] = [];
@@ -290,16 +289,13 @@ function header(o: HeaderOptions) {
       h('label', { class: 'picker' }, 'line ', picker),
       standing?.merged_into && h('span', { class: 'badge line-note', title: 'Everything on this line is also in the other line' }, `merged into ${standing.merged_into}`),
       canEdit && standing?.merged_into && removal.ok && h('button', { class: 'button small', type: 'button', onclick: deleteHere }, 'delete line\u2026'),
-      forkedFrom && h('span', { class: 'badge fork' },
-        'forked from ',
-        forkedFrom.project ? h('a', { href: hashFor(forkedFrom.project, { snap: forkedFrom.snapshot }) }, forkedFrom.project) : 'unknown',
-        ` @ ${shortId(forkedFrom.snapshot)}`)),
+    ),
     h('div', { class: 'row wrap ph-drawer-actions' },
       canMerge && h('button', { class: 'button', type: 'button', onclick: () => openMergeDialog({
         project: name, into: line, lines: o.lineNames, onDone,
         deletable: (l) => { const x = detail.lines.find((y) => y.name === l); return !!x && canDeleteLine(detail.access, me, { ...x, merged_into: line }).ok; },
       }) }, 'merge\u2026'),
-      currentSnap && h('button', { class: 'button', type: 'button', onclick: () => forkDialog(name, currentSnap, line, canEdit) }, 'fork from this version')),
+      canEdit && currentSnap && h('button', { class: 'button', type: 'button', onclick: () => forkDialog(name, currentSnap) }, 'fork from this version')),
   ]);
   if (standing?.merged_into) lineChip.classList.add('attention');
 
@@ -568,7 +564,7 @@ function historyPanel(name: string, snapshots: Snapshot[], onLine: Set<string>, 
           s.parents.length === 1 && !onLine.has(s.parents[0]) && h('span', { class: 'badge' }, 'forked here')),
         h('div', { class: 'snap-actions' },
           h('button', { class: 'button small', onclick: () => go({ snap: s.id }) }, isCurrent && snapParam ? 'viewing' : 'browse'),
-          h('button', { class: 'button small', onclick: () => forkDialog(name, s.id, null, canEdit) }, 'fork from this version'))));
+          canEdit && h('button', { class: 'button small', onclick: () => forkDialog(name, s.id) }, 'fork from this version'))));
   };
   // Fold runs of `stemma watch` versions; a line's head always stays visible.
   const foldable = (s: Snapshot) => (s.message || '').startsWith(AUTO_PREFIX) && !(headsAt.get(s.id) || []).length;
@@ -644,8 +640,7 @@ export function deleteDialog(name: string, detail: Project | null, onDone: () =>
     } },
       h('h2', null, `Delete \u201C${name}\u201D permanently?`),
       h('p', null, 'this removes the project and its whole version history from this node, for everyone, and frees the files only it used. it can\u2019t be undone.'),
-      h('p', { class: 'muted' }, 'want to keep the history? use \u201CArchive\u201D instead. projects forked from this one keep working and keep their own copy of the history. folders on your computers that were synced to it are not touched.'),
-      detail?.forked_from && h('p', { class: 'muted' }, 'the project it was forked from is not affected.'),
+      h('p', { class: 'muted' }, 'want to keep the history? use \u201CArchive\u201D instead. folders on your computers that were synced to it are not touched.'),
       h('label', null, `Type \u201C${name}\u201D to confirm`, input),
       error,
       h('div', { class: 'row end' },
@@ -657,41 +652,30 @@ export function deleteDialog(name: string, detail: Project | null, onDone: () =>
   input.focus();
 }
 
-function forkDialog(project: string, snapshotId: string, currentLine: string | null, canEdit: boolean) {
-  const nameInput = h('input', { type: 'text', required: true, name: 'name', autocomplete: 'off', placeholder: `${project}-fork` });
+function forkDialog(project: string, snapshotId: string) {
+  const nameInput = h('input', { type: 'text', required: true, name: 'name', autocomplete: 'off', placeholder: 'new line name' });
   const error = h('p', { class: 'error', role: 'alert' });
-  const mode = (value: string, label: string, hint: string, checked: boolean) => h('label', { class: 'radio' },
-    h('input', { type: 'radio', name: 'mode', value, checked }), h('span', null, h('strong', null, label), h('br'), h('span', { class: 'muted' }, hint)));
   const dialog: HTMLDialogElement = h('dialog', null,
     h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
       e.preventDefault();
-      const mode = new FormData(e.target).get('mode');
       const name = nameInput.value.trim();
       error.textContent = '';
       try {
-        if (mode === 'project') {
-          await post(urls.forkProject(project), { from: snapshotId, name });
-          dialog.close();
-          location.hash = hashFor(name);
-        } else {
-          await post(urls.forkLine(project), { from: snapshotId, line: name });
-          dialog.close();
-          location.hash = hashFor(project, { line: name });
-          if (location.hash === hashFor(project, { line: name })) location.reload();
-        }
+        await post(urls.forkLine(project), { from: snapshotId, line: name });
+        dialog.close();
+        location.hash = hashFor(project, { line: name });
+        if (location.hash === hashFor(project, { line: name })) location.reload();
       } catch (err) {
         error.textContent = errorText(err);
       }
     } },
-      h('h2', null, `Fork from ${shortId(snapshotId)}`),
-      h('p', { class: 'muted' }, 'nothing is copied: the fork shares all data with the original.'),
-      mode('project', 'New project', 'Carry on in a new direction with its own history.', true),
-      canEdit && mode('line', 'New line in this project', 'A named branch next to the others (advanced).', false),
+      h('h2', null, `New line from ${shortId(snapshotId)}`),
+      h('p', { class: 'muted' }, 'a line is a named branch of this project. nothing is copied: it shares all data with the others.'),
       h('label', null, 'Name', nameInput),
       error,
       h('div', { class: 'row end' },
         h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'),
-        h('button', { type: 'submit', class: 'button primary' }, 'fork'))));
+        h('button', { type: 'submit', class: 'button primary' }, 'new line'))));
   whenClosed(dialog);
   document.body.append(dialog);
   dialog.showModal();

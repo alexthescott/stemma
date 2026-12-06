@@ -262,51 +262,6 @@ fn malformed_records_from_a_peer_are_skipped() {
 }
 
 #[test]
-fn a_forked_project_starts_with_a_copy_and_then_goes_its_own_way() {
-    let (_d, mut r, _) = node(100);
-    let p = r.create_project("song").unwrap();
-    let alex = user(&mut r, "alex");
-    let m = manifest(&r, &[("kick.wav", b"kick")]);
-    let kick = m.entries()[0].file_hash;
-    r.commit(
-        p,
-        MAIN_LINE,
-        &m,
-        CommitInfo {
-            author: "alex",
-            message: "one",
-        },
-    )
-    .unwrap();
-    r.set_label(p, &kick, Some("green"), "alex").unwrap();
-    r.add_note(p, &kick, alex, "alex", "keep").unwrap();
-    let gone = r.add_note(p, &kick, alex, "alex", "deleted").unwrap();
-    r.delete_note(p, &gone.id).unwrap();
-    r.set_favorite(p, alex, &kick, true).unwrap();
-
-    let f = r.fork_project(p, MAIN_LINE, "song remix").unwrap();
-    assert_eq!(label_of(&r, f, &kick).as_deref(), Some("green"));
-    assert_eq!(note_texts(&r, f), ["keep"], "tombstones are not copied");
-    assert_eq!(r.file_meta_view(f, alex).unwrap().favorites, [kick]);
-    let ids_p: HashSet<_> = r
-        .file_meta_export(p)
-        .unwrap()
-        .notes
-        .into_iter()
-        .map(|n| n.id)
-        .collect();
-    assert!(r
-        .file_meta_export(f)
-        .unwrap()
-        .notes
-        .iter()
-        .all(|n| !ids_p.contains(&n.id)));
-
-    r.set_label(f, &kick, Some("purple"), "alex").unwrap();
-    assert_eq!(label_of(&r, p, &kick).as_deref(), Some("green"));
-}
-
-#[test]
 fn removing_a_user_or_a_project_keeps_the_database_consistent() {
     let (_d, mut r, _) = node(100);
     let p = r.create_project("a").unwrap();

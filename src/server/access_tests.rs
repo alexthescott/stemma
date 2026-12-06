@@ -171,8 +171,8 @@ async fn nobody_but_admins_sees_the_secret_project() {
             &w,
             who,
             Method::POST,
-            "/api/projects/secret/fork-project",
-            Some(json!({"from": "main", "name": format!("steal-{who}")})),
+            "/api/projects/secret/fork-line",
+            Some(json!({"from": "main", "line": format!("steal-{who}")})),
         )
         .await;
         assert_eq!(fork, NO, "{who} fork secret");
@@ -215,15 +215,15 @@ async fn project_list_only_shows_what_you_can_see() {
 #[tokio::test]
 async fn write_endpoints_match_the_role() {
     let w = world().await;
-    // (user, upload session, fork-line, fork-project)
+    // (user, upload session, fork-line)
     let cases = [
-        ("admin", OK, OK, OK),
-        ("olga", OK, OK, OK),
-        ("eddie", OK, OK, OK),
-        ("vera", DENIED, DENIED, OK),
-        ("sam", NO, NO, NO),
+        ("admin", OK, OK),
+        ("olga", OK, OK),
+        ("eddie", OK, OK),
+        ("vera", DENIED, DENIED),
+        ("sam", NO, NO),
     ];
-    for (who, upload, fork_line, fork_project) in cases {
+    for (who, upload, fork_line) in cases {
         assert_eq!(
             status(
                 &w,
@@ -245,15 +245,6 @@ async fn write_endpoints_match_the_role() {
         )
         .await;
         assert_eq!(line, fork_line, "{who} fork-line");
-        let proj = status(
-            &w,
-            who,
-            Method::POST,
-            "/api/projects/shared/fork-project",
-            Some(json!({"from": "main", "name": format!("fork-{who}")})),
-        )
-        .await;
-        assert_eq!(proj, fork_project, "{who} fork-project");
     }
 }
 
@@ -319,15 +310,6 @@ async fn a_snapshot_id_from_a_hidden_project_cannot_be_used_as_a_key() {
                 "{who} GET {uri}"
             );
         }
-        let fork = status(
-            &w,
-            who,
-            Method::POST,
-            "/api/projects/shared/fork-project",
-            Some(json!({"from": id, "name": format!("leak-{who}")})),
-        )
-        .await;
-        assert_eq!(fork, NO, "{who} fork by foreign id");
         let line = status(
             &w,
             who,
@@ -365,86 +347,6 @@ async fn a_snapshot_id_from_a_hidden_project_cannot_be_used_as_a_key() {
         .await,
         OK
     );
-}
-
-#[tokio::test]
-async fn forking_makes_the_forker_the_owner_and_hides_unseen_origins() {
-    let w = world().await;
-    assert_eq!(
-        status(
-            &w,
-            "vera",
-            Method::POST,
-            "/api/projects/shared/fork-project",
-            Some(json!({"from": "main", "name": "veras-remix"}))
-        )
-        .await,
-        OK
-    );
-    assert_eq!(
-        status(
-            &w,
-            "vera",
-            Method::GET,
-            "/api/projects/veras-remix/members",
-            None
-        )
-        .await,
-        OK
-    );
-    assert_eq!(
-        status(&w, "olga", Method::GET, "/api/projects/veras-remix", None).await,
-        NO,
-        "owners of the origin don't automatically see forks"
-    );
-    assert_eq!(
-        status(
-            &w,
-            "vera",
-            Method::POST,
-            "/api/projects/veras-remix/uploads",
-            Some(json!({}))
-        )
-        .await,
-        OK
-    );
-
-    // An admin forks the secret project and shares the fork with vera: she must not learn the origin's name.
-    assert_eq!(
-        status(
-            &w,
-            "admin",
-            Method::POST,
-            "/api/projects/secret/fork-project",
-            Some(json!({"from": "main", "name": "public-edition"}))
-        )
-        .await,
-        OK
-    );
-    assert_eq!(
-        status(
-            &w,
-            "admin",
-            Method::POST,
-            "/api/projects/public-edition/members",
-            Some(json!({"user": "vera", "access": "viewer"}))
-        )
-        .await,
-        OK
-    );
-    let detail = get(&w.e.app, "/api/projects/public-edition", &w.vera.0)
-        .await
-        .json();
-    assert!(detail["forked_from"]["project"].is_null(), "{detail}");
-    let list = get(&w.e.app, "/api/projects", &w.vera.0).await.json();
-    let fork = list["projects"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["name"] == "public-edition")
-        .unwrap();
-    assert!(fork["forked_from"]["project"].is_null());
-    assert!(!list.to_string().contains("secret"));
 }
 
 #[tokio::test]
@@ -1141,59 +1043,6 @@ async fn deleting_a_project_is_owner_only_and_must_be_confirmed() {
         .await,
         OK
     );
-}
-
-#[tokio::test]
-async fn admins_can_delete_any_project_and_forks_survive_their_origin() {
-    let w = world().await;
-    let snap = get(&w.e.app, "/api/projects/shared/log", &w.olga.0)
-        .await
-        .json()["snapshots"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert_eq!(
-        status(
-            &w,
-            "olga",
-            Method::POST,
-            "/api/projects/shared/fork-project",
-            Some(json!({"from": snap, "name": "olgas-copy"}))
-        )
-        .await,
-        OK
-    );
-    assert_eq!(
-        status(
-            &w,
-            "admin",
-            Method::DELETE,
-            "/api/projects/shared?confirm=shared",
-            None
-        )
-        .await,
-        OK
-    );
-    for uri in [
-        "/api/projects/olgas-copy/log",
-        "/api/projects/olgas-copy/tree",
-        "/api/projects/olgas-copy/file?path=notes.txt",
-        "/api/projects/olgas-copy/zip",
-    ] {
-        assert_eq!(
-            status(&w, "olga", Method::GET, uri, None).await,
-            OK,
-            "{uri}"
-        );
-    }
-    let listed = get(&w.e.app, "/api/projects", &w.olga.0).await.json();
-    let names: Vec<_> = listed["projects"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|p| p["name"].as_str().unwrap().to_owned())
-        .collect();
-    assert_eq!(names, vec!["olgas-copy".to_string()]);
 }
 
 #[tokio::test]

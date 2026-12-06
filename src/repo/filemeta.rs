@@ -428,46 +428,6 @@ impl Repo {
     }
 }
 
-/// Copies the origin's live metadata. Notes get new ids so the two projects' notes never collide.
-pub(super) fn copy_for_fork(tx: &Transaction, from: ProjectId, to: ProjectId) -> Result<()> {
-    tx.execute(
-        "INSERT INTO file_labels (project_id, content_hash, color, updated_at, updated_node, updated_by)
-         SELECT ?2, content_hash, color, updated_at, updated_node, updated_by
-           FROM file_labels WHERE project_id = ?1 AND color IS NOT NULL",
-        params![from, to],
-    )?;
-    let notes: Vec<(String, String, Option<i64>, String, i64, String)> = {
-        let mut stmt = tx.prepare(
-            "SELECT content_hash, author, user_id, node, created_at, text FROM file_notes
-             WHERE project_id = ?1 AND deleted_at IS NULL",
-        )?;
-        let rows = stmt.query_map([from], |r| {
-            Ok((
-                r.get(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-                r.get(4)?,
-                r.get(5)?,
-            ))
-        })?;
-        rows.collect::<rusqlite::Result<_>>()?
-    };
-    for (hash, author, user_id, node, at, text) in notes {
-        tx.execute(
-            "INSERT INTO file_notes (project_id, id, content_hash, author, user_id, node, created_at, text)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![to, crate::identity::random_hex(16), hash, author, user_id, node, at, text],
-        )?;
-    }
-    tx.execute(
-        "INSERT INTO file_favorites (project_id, user_id, content_hash, created_at)
-         SELECT ?2, user_id, content_hash, created_at FROM file_favorites WHERE project_id = ?1",
-        params![from, to],
-    )?;
-    Ok(())
-}
-
 #[cfg(test)]
 #[path = "filemeta_tests.rs"]
 mod tests;

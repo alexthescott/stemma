@@ -62,13 +62,11 @@ export interface DeletedLine {
   only_here: number;
   merged_into?: string | null;
 }
-export interface ForkOrigin { project?: string | null; snapshot: string }
 
 export interface Project {
   name: string;
   lines: ProjectLine[];
   access: Access;
-  forked_from?: ForkOrigin | null;
   cover?: string | null;
   owners?: string[];
   member_count?: number;

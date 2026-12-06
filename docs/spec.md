@@ -70,7 +70,7 @@ File mtime, permissions beyond the executable bit, and ownership are **not** par
  
 ### 4.2 Mutable metadata (SQLite)
  
-- `projects(id, name, created_at, forked_from_project NULL, forked_from_snapshot NULL)`
+- `projects(id, name, created_at, ...)`
 - `snapshots(id, project_id, manifest_id, author, timestamp, message)` and `snapshot_parents(snapshot_id, parent_id, ord)`
 - `lines(project_id, name, head_snapshot_id, created_at, forked_from_snapshot NULL)`. A **line** is a named head (like a git branch). Every project starts with a line called `main`.
 - `users(id, name, password_hash, created_at)`, `sessions(token_hash, user_id, expires_at)`
@@ -78,7 +78,7 @@ File mtime, permissions beyond the executable bit, and ownership are **not** par
 ### 4.3 Forking semantics (the shtick, get this right)
  
 - **Fork a line** (same project): create a new line pointing at any chosen snapshot. Costs one DB row.
-- **Fork a project**: create a new project whose first line `main` points at the chosen snapshot, recording `forked_from_project` and `forked_from_snapshot` so lineage is visible in the UI. All objects are shared. No chunk is copied.
+- There is no project fork: a fork is always a new line (`decisions/2026-12-06-no-project-forks.md`).
 - Taking a new snapshot on a line advances that line's head and sets the new snapshot's parent to the previous head.
 - Never silently overwrite or merge. If two histories diverge, they are simply two heads. (This matters most in Phase 2 sync: **conflicts become forks**, the user decides what to do. Do not build auto-merge.)
 
@@ -124,13 +124,13 @@ A **single-node** system. Done when all of the following work:
 - `stemma project create <name>`
 - `stemma snapshot <project> --dir <folder> [--line main] -m "message"`: ingest a folder as a new version (chunk, hash, dedup, write manifest and snapshot, advance line head). A file whose size and modified time match the last snapshot of that folder is not read again; `--rehash` reads everything (`decisions/2026-12-01-ingest-snapshot-stat-cache.md`).
 - `stemma log <project> [--line main]`
-- `stemma fork <project> --from <snapshot|line> --line <newname>` and `stemma fork-project <project> --from <snapshot|line> --name <newproject>`
+- `stemma fork <project> --from <snapshot|line> --line <newname>`
 - `stemma checkout <project> <snapshot|line> --to <empty dir>`: materialize a version as real files (DAWs need real files on disk).
 - `stemma verify [--project X] [--repair]`: rehash chunks, report corruption and missing objects. `--repair` moves objects whose bytes no longer match their hash into `quarantine/` (never deleted), since a store never rewrites an object it already holds; uploading the same content again, or copying it from a backup, then stores a good copy.
 - `stemma gc [--dry-run]`: **dry-run by default**. Remove chunks unreachable from any snapshot. Never delete anything reachable from any line head, any snapshot, or any fork. Err heavily on the side of keeping data.
 **Web UI** (login required):
 - Login page. Single admin user in Phase 1 (schema already supports many).
-- Project list, with a visible indicator for forked projects and their origin.
+- Project list.
 - Project page: file tree for the selected version, a version history list (and a simple DAG/line view if time allows), the line picker.
 - "Save version" box (message) when files change *(see stretch goal)* and a **"Fork from this version"** action on any snapshot.
 - File viewer: image viewer (with thumbnails in folder view), audio player with waveform + Range streaming, text/markdown preview, download button for anything. "Download version as zip."
@@ -208,9 +208,9 @@ tests/               # integration + property tests
 - **Phase 2: two-node sync.** Exchange snapshot graphs, fetch missing chunks by hash (resumable, verified), divergent heads surface as forks. Per-user ed25519 identity with signed snapshots. Connectivity via Tailscale first, later `iroh` for NAT traversal.
 - **Phase 3: collaboration.** Multiple users and permissions, per-file timestamped comments, public share links, partial clone / lazy fetch, packfiles, optional S3-compatible chunk backend for a cloud node, video proxies.
 
-## 15. Open questions to confirm with the owner before locking in
- 
-1. Rust is the default here. Is there any reason to prefer Go?
-2. Is "fork a project" (new project with lineage) the right default in the UI, with "fork a line" as the secondary advanced action, or the reverse?
-3. License (default suggestion: MIT or Apache-2.0 / AGPL-3.0 if the owner wants hosted forks to stay open).
-4. What should the default behavior be for non-UTF-8 filenames (reject vs store-as-bytes)?
+## 15. Decisions from the open questions
+
+1. Rust, not Go.
+2. A fork is a new line in the project. There is no project fork (`decisions/2026-12-06-no-project-forks.md`).
+3. No license for now.
+4. A non-UTF-8 file name is refused at ingest with a message to rename it (`src/ingest/path.rs`).

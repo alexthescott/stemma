@@ -31,10 +31,6 @@ export async function settings(ctx) {
   check(true, 'the old storage address opens the storage tab of settings');
 
   check(/drive & limit/i.test(t) && /500 GB/.test(t), 'the drive & limit window shows the default 500 GB limit');
-  check(/Night Drive \(remix\)/.test(t) && /fork of Night Drive/.test(t), 'the fork appears in the table with its origin');
-  const rows = await page.eval(`[...document.querySelectorAll('table.grid tbody tr')].map((r) => [...r.children].map((c) => c.innerText.split('\\n')[0]))`);
-  const night = rows.find((r) => r[0] === 'Night Drive'), remix = rows.find((r) => r[0] === 'Night Drive (remix)');
-  check(night && remix && night[1] === remix[1] && night[2] === '0 B', 'a fork shares everything: same size, nothing "only here"');
   check(await page.eval("document.documentElement.scrollWidth <= innerWidth"), 'no horizontal scroll at desktop width');
   // Set a tiny limit, see the over-limit warning, then put it back.
   await page.eval(`(async () => { const i = document.querySelector('.limit-form input[type=text]'); i.value = '1'; document.querySelector('.limit-form select').value = 'MB'; document.querySelector('.limit-form').requestSubmit(); })()`);

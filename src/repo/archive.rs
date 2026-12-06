@@ -65,21 +65,19 @@ impl Repo {
 
     fn archived_projects_impl(&self, who: Option<super::Who>) -> Result<Vec<ArchivedProject>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, name, forked_from_project, forked_from_snapshot, archived_at
+            "SELECT id, name, archived_at
                FROM projects WHERE archived_at IS NOT NULL ORDER BY archived_at DESC, name",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, String>(1)?,
-                r.get::<_, Option<i64>>(2)?,
-                r.get::<_, Option<String>>(3)?,
-                r.get::<_, i64>(4)?,
+                r.get::<_, i64>(2)?,
             ))
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let (id, name, from_project, from_snapshot, archived_at) = row?;
+            let (id, name, archived_at) = row?;
             let access = match who {
                 Some(who) => self.access(id, who)?,
                 None => Access::Owner,
@@ -87,16 +85,8 @@ impl Repo {
             if access == Access::None {
                 continue;
             }
-            let forked_from = match (from_project, from_snapshot) {
-                (Some(p), Some(s)) => Some((p, super::hash_col(s)?)),
-                _ => None,
-            };
             out.push(ArchivedProject {
-                project: ProjectInfo {
-                    id,
-                    name,
-                    forked_from,
-                },
+                project: ProjectInfo { id, name },
                 access,
                 archived_at,
             });

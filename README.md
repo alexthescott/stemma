@@ -5,7 +5,7 @@ content-addressed, versioned store; the web UI gives you waveform playback, imag
 thumbnails, version history and cheap forks. One binary, no cloud, no telemetry.
 
 * **Versions** are snapshots in a DAG (like git, but for big binaries and non-programmers).
-* **Forks** are nearly free: a new project or line pointing at an existing snapshot. No data is copied.
+* **Forks** are nearly free: a new line pointing at an existing snapshot. No data is copied.
 * **Dedup**: files are split into content-defined chunks; unchanged chunks are stored once across versions, forks and projects.
 
 Status: Phase 1 (single node) plus accounts, sharing, merging, folder sync from your computers to a
@@ -58,7 +58,7 @@ stemma init --data-dir /Volumes/MyDrive/stemma          # prompts for the admin 
 stemma project create album
 stemma snapshot album --dir ~/Music/album-session -m "first take"   # later snapshots skip files whose size and modified time are unchanged; --rehash reads all
 stemma log album
-stemma fork-project album --from main --name album-remix   # zero bytes copied
+stemma fork album --from main --line alt                    # a new line; zero bytes copied
 stemma checkout album main --to ~/Desktop/restore           # real files on disk (empty dir only)
 stemma verify                                               # rehash everything
 stemma merge album alt --into main                          # show what bringing line `alt` into `main` would do; add --yes (and --take/--theirs/--ours for conflicts)
@@ -158,10 +158,10 @@ the others too; `--base-url` picks one by hand. The invite link lets them choose
   with them; **admins** additionally manage people. A project has one or more **owners** (never zero), and clicking the
   lock chip next to a project's name shows who owns it and who else can see it.
 * Projects made on the command line need an owner: `stemma project create album --owner alex` (the only admin is assumed
-  if you leave `--owner` out; with several admins it is required). Same for `stemma fork-project ... --owner`.
+  if you leave `--owner` out; with several admins it is required).
   Projects pulled from a paired node are owned by the admins.
 * Upgrading: any existing project that has no owner is handed to all current admins, so nothing becomes unreachable.
-* **Viewer**: browse, download, preview, and fork into a project of their own. **Editor**: also upload new versions and create lines.
+* **Viewer**: browse, download and preview. **Editor**: also upload new versions and create lines.
   **Owner**: also share the project. A project someone can't see answers exactly like one that doesn't exist.
 * Members can create their own projects (they own them). Forking makes you the owner of the fork.
 * Every version records who made it, so the history shows `alex` and `sam` side by side.
@@ -480,11 +480,11 @@ Store: 126.4 GB of 500 GB limit (25% used)
 Drive: 612 GB free of 1.0 TB
 Project                               Total  Only here     Shared
 Night Drive                          41.2 GB    18.0 GB    23.2 GB
-Night Drive (remix)                  23.2 GB        0 B    23.2 GB
+Field Recordings                      9.8 GB     9.8 GB        0 B
 ```
 
-Chunks are shared between versions, forks and copies from other nodes, so a project's size is not a plain sum:
-**only here** is what deleting the project would free, **shared** is data a fork or a copy also uses. Sizes use
+Chunks are shared between versions, lines and copies from other nodes, so a project's size is not a plain sum:
+**only here** is what deleting the project would free, **shared** is data a copy from another node also uses. Sizes use
 drive units (1 GB = 1,000,000,000 bytes).
 
 A new store gets a **500 GB limit** (change it on the storage tab of settings, or `stemma storage --limit 750GB`, or

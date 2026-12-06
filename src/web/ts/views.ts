@@ -82,10 +82,8 @@ function card(p: Project, follows: ReturnType<typeof followsFrom>) {
     art,
     h('span', { class: 'card-body' },
       h('span', { class: 'card-top' },
-        h('span', { class: 'card-title' }, p.name),
-        p.forked_from && h('span', { class: 'badge fork' }, 'fork')),
+        h('span', { class: 'card-title' }, p.name)),
       h('span', { class: 'muted' }, main?.head || p.lines.some((l) => l.head) ? lines : `${lines} \u00b7 empty`),
-      p.forked_from && h('span', { class: 'muted' }, 'from ', p.forked_from.project || 'another project'),
       h('span', { class: 'muted' }, ownerLine(p)),
       follows.get(p.name) && followLine(follows.get(p.name)!),
       p.access !== 'owner' && h('span', { class: 'badges' }, h('span', { class: 'badge' }, p.access === 'viewer' ? 'view only' : p.access)))));
