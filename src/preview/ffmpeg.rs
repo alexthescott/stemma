@@ -112,8 +112,31 @@ impl MediaTools {
     }
 }
 
-/// The error carries ffmpeg's stderr.
-pub fn run(ffmpeg: &Path, args: &[&std::ffi::OsStr], timeout: Duration) -> Result<(), Failure> {
+/// Runs ffmpeg on a user's file `src`, always read behind [`SAFE_INPUT`]; `args` follow the
+/// input. The error carries ffmpeg's stderr.
+pub fn convert(
+    ffmpeg: &Path,
+    src: &Path,
+    args: &[&std::ffi::OsStr],
+    timeout: Duration,
+) -> Result<(), Failure> {
+    let mut all: Vec<&std::ffi::OsStr> = vec![
+        SAFE_INPUT[0].as_ref(),
+        SAFE_INPUT[1].as_ref(),
+        "-i".as_ref(),
+        src.as_os_str(),
+    ];
+    all.extend_from_slice(args);
+    run(ffmpeg, &all, timeout)
+}
+
+/// Only for inputs we make ourselves; a user's file goes through [`convert`]. The error carries
+/// ffmpeg's stderr.
+pub(crate) fn run(
+    ffmpeg: &Path,
+    args: &[&std::ffi::OsStr],
+    timeout: Duration,
+) -> Result<(), Failure> {
     let mut child = Command::new(ffmpeg)
         .args(["-nostdin", "-y", "-v", "error"])
         .args(args)

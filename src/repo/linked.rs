@@ -202,10 +202,9 @@ impl Repo {
             .filter(|p| p.signin_allowed))
     }
 
-    /// Whether this account may be a node admin here: one made here always may; one another node
-    /// vouches for only while that node is paired as the same person's own.
-    pub fn may_be_admin(&self, user_id: i64) -> Result<bool> {
-        let home: Option<String> = self
+    /// The key of the node that vouches for this account; `None` for one made here.
+    fn home_node(&self, user_id: i64) -> Result<Option<String>> {
+        Ok(self
             .conn
             .query_row(
                 "SELECT home_node FROM users WHERE id = ?1",
@@ -213,7 +212,13 @@ impl Repo {
                 |r| r.get(0),
             )
             .optional()?
-            .flatten();
+            .flatten())
+    }
+
+    /// Whether this account may be a node admin here: one made here always may; one another node
+    /// vouches for only while that node is paired as the same person's own.
+    pub fn may_be_admin(&self, user_id: i64) -> Result<bool> {
+        let home = self.home_node(user_id)?;
         let Some(key) = home else { return Ok(true) };
         Ok(self
             .peer_by_key(&key)?
@@ -222,15 +227,7 @@ impl Repo {
 
     /// For an account another node vouches for: that node's name here (or its key, if unpaired).
     pub fn home_of(&self, user_id: i64) -> Result<Option<String>> {
-        let home: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT home_node FROM users WHERE id = ?1",
-                [user_id],
-                |r| r.get(0),
-            )
-            .optional()?
-            .flatten();
+        let home = self.home_node(user_id)?;
         let Some(key) = home else { return Ok(None) };
         Ok(Some(self.peer_by_key(&key)?.map_or(key, |p| p.name)))
     }

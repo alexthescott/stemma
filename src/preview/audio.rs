@@ -263,13 +263,10 @@ pub fn probe_json(ffprobe_bin: &Path, src: &Path) -> Result<String, Failure> {
 
 /// AAC in an MP4 container with the index up front, so playback starts immediately and seeks work.
 pub fn make_proxy(ffmpeg_bin: &Path, src: &Path, dest: &Path) -> Result<(), Failure> {
-    ffmpeg::run(
+    ffmpeg::convert(
         ffmpeg_bin,
+        src,
         &[
-            OsStr::new(ffmpeg::SAFE_INPUT[0]),
-            OsStr::new(ffmpeg::SAFE_INPUT[1]),
-            OsStr::new("-i"),
-            src.as_os_str(),
             OsStr::new("-t"),
             OsStr::new(ffmpeg::MAX_MEDIA_SECS),
             OsStr::new("-vn"),

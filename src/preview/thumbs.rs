@@ -60,13 +60,10 @@ pub fn thumbnail_ffmpeg(
     let dest = dest_stem.with_extension("jpg");
     // Shrink the long side to `max`, keep aspect ratio, never enlarge.
     let filter = format!("scale='if(gt(a,1),min({max},iw),-2)':'if(gt(a,1),-2,min({max},ih))'");
-    ffmpeg::run(
+    ffmpeg::convert(
         ffmpeg_bin,
+        src,
         &[
-            OsStr::new(ffmpeg::SAFE_INPUT[0]),
-            OsStr::new(ffmpeg::SAFE_INPUT[1]),
-            OsStr::new("-i"),
-            src.as_os_str(),
             OsStr::new("-frames:v"),
             OsStr::new("1"),
             OsStr::new("-vf"),
