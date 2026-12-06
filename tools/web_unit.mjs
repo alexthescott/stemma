@@ -16,6 +16,15 @@ assert.match(mixed.text, /1 changed here, 1 behind the node, 1 diverged, 1 to lo
 assert.match(summarize([f('behind')], now, now).text, /^1 folder on this computer: 1 behind the node/);
 console.log('web unit checks ok');
 
+// One wording for "how long ago", everywhere (it matches the command line and the tray).
+const { ago } = await import('../src/web/assets/ago.js');
+assert.equal(ago(null, now), 'never');
+for (const [secs, want] of [[0, 'just now'], [59, 'just now'], [60, '1 min ago'], [3599, '59 min ago'], [3600, '1 h ago'], [86399, '23 h ago'], [86400, '1 d ago'], [3 * 86400, '3 d ago']]) {
+  assert.equal(ago(now - secs, now), want, `${secs}s`);
+}
+assert.equal(ago(now + 50, now), 'just now', 'a clock a little ahead is not negative');
+console.log('ago ok');
+
 // Remembered names: a tiny fake localStorage is enough.
 const store = new Map();
 globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };

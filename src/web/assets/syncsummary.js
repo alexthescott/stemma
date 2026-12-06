@@ -1,3 +1,4 @@
+import { ago } from './ago.js';
 const QUIET = new Set(['synced']);
 export function summarize(folders, checkedAt, now = Date.now() / 1000) {
     const total = folders.length;
@@ -6,8 +7,7 @@ export function summarize(folders, checkedAt, now = Date.now() / 1000) {
     if (!checkedAt)
         return { total, attention: 0, text: 'looking at your folders…' };
     const needs = folders.filter((f) => !QUIET.has(f.state));
-    const age = Math.max(0, Math.round(now - checkedAt));
-    const when = age < 60 ? 'just now' : `${Math.floor(age / 60)} min ago`;
+    const when = ago(checkedAt, now);
     const n = (k, w) => `${k} ${w}${k === 1 ? '' : 's'}`;
     if (!needs.length)
         return { total, attention: 0, text: `${n(total, 'folder')} on this computer, all matching their projects · checked ${when}` };

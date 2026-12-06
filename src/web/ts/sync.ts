@@ -1,7 +1,7 @@
 import { machineAdmin } from './instance.js';
 import { h, clear, windowBox, fmtDate, plural } from './dom.js';
 import { get, lastSeen } from './api.js';
-import { getNodes, nodeUrls, ago } from './jobs.js';
+import { getNodes, nodeUrls } from './jobs.js';
 import { fetchPanel } from './fetchpanel.js';
 import { openPushDialog } from './push.js';
 import { openMergeDialog } from './merge.js';

@@ -27,18 +27,6 @@ export function sameDir(a, b) {
 }
 export const AUDIO = /\.(wav|mp3|flac|m4a|aac|ogg|opus|aif|aiff)$/i;
 export const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
-export function ago(ts) {
-    if (!ts)
-        return 'never';
-    const s = Math.max(0, Math.round(Date.now() / 1000 - ts));
-    if (s < 60)
-        return 'just now';
-    if (s < 3600)
-        return `${Math.floor(s / 60)} min ago`;
-    if (s < 86400)
-        return `${Math.floor(s / 3600)} h ago`;
-    return `${Math.floor(s / 86400)} d ago`;
-}
 export const stateLabel = (state) => STATE[state] || state;
 export const tag = (state) => h('span', { class: `sync-state ls-${state}` }, STATE[state] || state);
 export async function act(btn, errBox, work) {

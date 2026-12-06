@@ -3,7 +3,8 @@ import { get, post } from './api.js';
 import { instance } from './instance.js';
 import { enc } from './util.js';
 import type { FolderSummary, LocalActivity, LocalOverview } from './model.js';
-import { act, ago, pushDir, render, sameDir, tag } from './folderkit.js';
+import { ago } from './ago.js';
+import { act, pushDir, render, sameDir, tag } from './folderkit.js';
 import type { Redraw } from './folderkit.js';
 import { activityBand, interruptedTag, interruptedText, resumeButton } from './foldertransfer.js';
 

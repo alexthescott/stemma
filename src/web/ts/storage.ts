@@ -5,7 +5,8 @@ import { h, clear, windowBox, whenClosed, fmtBytes, plural } from './dom.js';
 import { get, post, urls } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
 import { deviceCacheWindow } from './devicecache.js';
-import { asciiBar, ago, getNodes } from './jobs.js';
+import { ago } from './ago.js';
+import { asciiBar, getNodes } from './jobs.js';
 import type { NodesOverview, PreviewCache, Project, ProjectStorage, Role, StorageReport, StoreStatus } from './model.js';
 import { errorText } from './util.js';
 

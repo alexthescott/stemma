@@ -55,16 +55,6 @@ export function asciiBar(fraction: number, width = 28) {
   return '█'.repeat(filled) + '░'.repeat(width - filled);
 }
 
-export function ago(ts: number | null | undefined, now = Math.floor(Date.now() / 1000)) {
-  if (!ts) return 'never';
-  const s = Math.max(0, now - ts);
-  if (s < 90) return 'just now';
-  if (s < 5400) return `${Math.round(s / 60)} min ago`;
-  if (s < 129600) return `${Math.round(s / 3600)} h ago`;
-  return `${Math.round(s / 86400)} days ago`;
-}
-
-
 // "about 1.2 GB": download sizes are estimates, so they are never shown as exact.
 export function approx(bytes: number, fmt: (bytes: number) => string) {
   return bytes === 0 ? '0 B' : `about ${fmt(bytes)}`;

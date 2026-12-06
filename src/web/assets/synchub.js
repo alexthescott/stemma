@@ -6,7 +6,8 @@ import { legendPane, loadSyncData, peerState, projectWindow, STATES } from './sy
 import { folderAction, markLiveRows, stateNote, watchOverview } from './folderoverview.js';
 import { activityBand, interruptedTag, interruptedText } from './foldertransfer.js';
 import { instance, localFolders, machineAdmin } from './instance.js';
-import { act, ago, sameDir, tag } from './folderkit.js';
+import { ago } from './ago.js';
+import { act, sameDir, tag } from './folderkit.js';
 import { enc, errorText } from './util.js';
 /** More linked nodes than this fold into one column of the table. */
 const MAX_PEER_COLUMNS = 4;

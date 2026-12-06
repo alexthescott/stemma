@@ -1,7 +1,8 @@
 // Fetching only adds copies named line@node; your own lines never move.
 import { h, clear, windowBox, fmtDate } from './dom.js';
 import { get, post } from './api.js';
-import { getNodes, unpair, nodeUrls, ago } from './jobs.js';
+import { ago } from './ago.js';
+import { getNodes, unpair, nodeUrls } from './jobs.js';
 import { fetchPanel } from './fetchpanel.js';
 import { openPushDialog } from './push.js';
 import { hashFor } from './project.js';

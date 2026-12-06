@@ -8,7 +8,8 @@ import { folderAction, markLiveRows, stateNote, watchOverview } from './folderov
 import { activityBand, interruptedTag, interruptedText } from './foldertransfer.js';
 import { instance, localFolders, machineAdmin } from './instance.js';
 import type { BatchPlan, BatchRun, FolderSummary, LocalActivity, LocalOverview, ReachState, Role } from './model.js';
-import { act, ago, sameDir, tag } from './folderkit.js';
+import { ago } from './ago.js';
+import { act, sameDir, tag } from './folderkit.js';
 import { enc, errorText } from './util.js';
 
 export type HubTab = 'overview' | 'folders' | 'projects';
