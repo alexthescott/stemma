@@ -6,6 +6,7 @@ use super::PeerRef;
 use crate::failure::Failure;
 use crate::ingest::{normalize_relative, validate_paths};
 use crate::model::{Hash, Manifest, Snapshot};
+use crate::parallel::{retry, Attempt};
 use crate::repo::Who;
 use crate::repo::{Access, MetaMerge, MetaSet, PeerKind, RemovalEvent, RemovalKind, Repo};
 use crate::store::{BlobStore, MAX_CHUNK};
@@ -13,6 +14,7 @@ use std::collections::{HashMap, HashSet};
 
 const FETCH_THREADS: usize = 4;
 const ATTEMPTS: u32 = 3;
+const RETRY_STEP: std::time::Duration = std::time::Duration::from_millis(200);
 pub(crate) const MAX_SNAPSHOT_BYTES: u64 = 1024 * 1024;
 pub(crate) const MAX_MANIFEST_BYTES: u64 = 256 * 1024 * 1024;
 pub(crate) const MAX_CHUNK_BYTES: u64 = 2 * MAX_CHUNK as u64;
@@ -146,26 +148,16 @@ fn fetch_verified(
     snapshot: &Hash,
     max: u64,
 ) -> Result<Vec<u8>, Failure> {
-    let mut last = String::new();
-    for attempt in 0..ATTEMPTS {
-        match src.object(uid, id, snapshot, max) {
-            Ok(bytes) => {
-                if Hash::of(&bytes) != *id {
-                    return Err(format!(
-                        "the peer sent object {id} with the wrong contents; nothing from it was stored"
-                    ).into());
-                }
-                return Ok(bytes);
-            }
-            Err(e) => {
-                last = e;
-                std::thread::sleep(std::time::Duration::from_millis(
-                    200 * u64::from(attempt + 1),
-                ));
-            }
-        }
+    let bytes = retry(ATTEMPTS, RETRY_STEP, || {
+        src.object(uid, id, snapshot, max).map_err(Attempt::Retry)
+    })?;
+    if Hash::of(&bytes) != *id {
+        return Err(format!(
+            "the peer sent object {id} with the wrong contents; nothing from it was stored"
+        )
+        .into());
     }
-    Err(last.into())
+    Ok(bytes)
 }
 
 /// With `room`, refuses before downloading when the new data would need more bytes than that.
@@ -302,14 +294,8 @@ fn fetch_signatures(
             if !batch.contains(&id) {
                 continue;
             }
-            match crate::identity::verify_snapshot(&signer, &id.to_hex(), &sig) {
-                Ok(()) => sigs.push((id, signer, sig)),
-                // A newer algorithm than this build knows: not evidence here, but not forged.
-                // why: docs/encoding.md, "Key and signature algorithms"
-                Err(crate::identity::IdentityError::UnknownAlgorithm(_)) => {}
-                Err(_) => return Err(format!(
-                    "the peer sent a signature on version {id} that does not verify; nothing was recorded"
-                ).into()),
+            if super::keep_signature(&id, &signer, &sig)? {
+                sigs.push((id, signer, sig));
             }
         }
     }

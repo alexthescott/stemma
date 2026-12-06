@@ -5,8 +5,9 @@
 use super::pull::{check_peer_manifest, MAX_CHUNK_BYTES, MAX_MANIFEST_BYTES, MAX_SNAPSHOT_BYTES};
 use super::PeerRef;
 use crate::failure::Failure;
-use crate::identity::{Alg, IdentityError};
+use crate::identity::Alg;
 use crate::model::{Hash, Manifest, Snapshot};
+use crate::parallel::{retry, Attempt};
 use crate::repo::{ProjectId, RemovalEvent, Repo};
 use crate::store::BlobStore;
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,7 @@ pub const HAVE_BATCH: usize = 5000;
 const MAX_FINISH_SNAPSHOTS: usize = 200_000;
 const MAX_FINISH_LINES: usize = 1000;
 const ATTEMPTS: u32 = 3;
+const RETRY_STEP: std::time::Duration = std::time::Duration::from_millis(200);
 const PUSH_THREADS: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -339,16 +341,8 @@ fn verified_signatures(
         if !belongs(&id) {
             continue;
         }
-        match crate::identity::verify_snapshot(&s.signer, &id.to_hex(), &s.sig) {
-            Ok(()) => sigs.push((id, s.signer.clone(), s.sig.clone())),
-            // why: docs/encoding.md, "Key and signature algorithms"
-            Err(IdentityError::UnknownAlgorithm(_)) => {}
-            Err(_) => {
-                return Err(format!(
-                    "a signature on version {id} does not verify; nothing was recorded"
-                )
-                .into())
-            }
+        if super::keep_signature(&id, &s.signer, &s.sig)? {
+            sigs.push((id, s.signer.clone(), s.sig.clone()));
         }
     }
     Ok(sigs)
@@ -540,23 +534,17 @@ fn put_retrying(
     id: &Hash,
     bytes: &[u8],
 ) -> Result<(), Failure> {
-    let mut last = String::new();
-    for attempt in 0..ATTEMPTS {
-        match sink.put(uid, kind, id, bytes) {
-            Ok(()) => return Ok(()),
-            Err(e) => {
-                // A refusal (no room, not allowed) won't change by asking again.
-                if e.starts_with("refused: ") {
-                    return Err(e.into());
-                }
-                last = e;
-                std::thread::sleep(std::time::Duration::from_millis(
-                    200 * u64::from(attempt + 1),
-                ));
+    retry(ATTEMPTS, RETRY_STEP, || {
+        sink.put(uid, kind, id, bytes).map_err(|e| {
+            // A refusal (no room, not allowed) won't change by asking again.
+            if e.starts_with("refused: ") {
+                Attempt::Stop(e)
+            } else {
+                Attempt::Retry(e)
             }
-        }
-    }
-    Err(last.into())
+        })
+    })
+    .map_err(Into::into)
 }
 
 /// Stops at the first error (the earliest item's, when several fail together).

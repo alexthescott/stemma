@@ -52,6 +52,35 @@ fn claim_in_order<T: Sync, R: Send>(
         .collect()
 }
 
+/// How one attempt in [`retry`] failed.
+pub enum Attempt<E> {
+    /// The other side or the connection: worth another go.
+    Retry(E),
+    /// Asking again would fail the same way.
+    Stop(E),
+}
+
+/// Runs `f` up to `attempts` times, waiting `step` × n after the n-th failure; the last failure
+/// is what comes back.
+pub fn retry<T, E>(
+    attempts: u32,
+    step: std::time::Duration,
+    mut f: impl FnMut() -> Result<T, Attempt<E>>,
+) -> Result<T, E> {
+    let mut n = 1;
+    loop {
+        match f() {
+            Ok(v) => return Ok(v),
+            Err(Attempt::Stop(e)) => return Err(e),
+            Err(Attempt::Retry(e)) if n >= attempts => return Err(e),
+            Err(Attempt::Retry(_)) => {
+                std::thread::sleep(step * n);
+                n += 1;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,5 +125,34 @@ mod tests {
         let out = try_map(&[1, 2, 3], 3, |n| Ok::<_, ()>(n * 10));
         let got: Vec<_> = out.into_iter().map(|r| r.unwrap().unwrap()).collect();
         assert_eq!(got, [10, 20, 30]);
+    }
+
+    #[test]
+    fn retry_stops_at_success_a_stop_or_the_last_attempt() {
+        let step = std::time::Duration::ZERO;
+        let mut calls = 0;
+        let r: Result<u8, &str> = retry(3, step, || {
+            calls += 1;
+            if calls < 2 {
+                Err(Attempt::Retry("flaky"))
+            } else {
+                Ok(7)
+            }
+        });
+        assert_eq!((r, calls), (Ok(7), 2));
+
+        calls = 0;
+        let r: Result<u8, &str> = retry(3, step, || {
+            calls += 1;
+            Err(Attempt::Stop("refused"))
+        });
+        assert_eq!((r, calls), (Err("refused"), 1));
+
+        calls = 0;
+        let r: Result<u8, String> = retry(3, step, || {
+            calls += 1;
+            Err(Attempt::Retry(format!("try {calls}")))
+        });
+        assert_eq!((r, calls), (Err("try 3".to_owned()), 3));
     }
 }

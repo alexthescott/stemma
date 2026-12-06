@@ -1,34 +1,9 @@
 use super::super::reconcile::{self, Change, Conflict, PlanItem};
 use serde_json::Value;
 
-fn op_name(o: reconcile::Op) -> &'static str {
-    match o {
-        reconcile::Op::Add => "add",
-        reconcile::Op::Replace => "replace",
-        reconcile::Op::Delete => "delete",
-    }
-}
-
-fn change_name(k: reconcile::ChangeKind) -> &'static str {
-    match k {
-        reconcile::ChangeKind::Added => "added",
-        reconcile::ChangeKind::Modified => "modified",
-        reconcile::ChangeKind::Deleted => "deleted",
-    }
-}
-
-fn conflict_name(k: reconcile::ConflictKind) -> &'static str {
-    match k {
-        reconcile::ConflictKind::BothModified => "both_modified",
-        reconcile::ConflictKind::BothAdded => "both_added",
-        reconcile::ConflictKind::TheirsDeleted => "theirs_deleted",
-        reconcile::ConflictKind::MineDeleted => "mine_deleted",
-    }
-}
-
 pub(super) fn changes_json(c: &[Change]) -> Value {
     c.iter()
-        .map(|c| serde_json::json!({ "path": c.path, "kind": change_name(c.kind) }))
+        .map(|c| serde_json::json!({ "path": c.path, "kind": c.kind }))
         .collect()
 }
 
@@ -40,7 +15,7 @@ pub(super) fn items_json(items: &[PlanItem], here: Option<&reconcile::FromFolder
         .map(|i| {
             let mut v = serde_json::json!({
                 "path": i.path,
-                "op": op_name(i.op),
+                "op": i.op,
                 "size": i.source.as_ref().map(|s| s.size),
             });
             if let Some(f) = here {
@@ -67,7 +42,40 @@ pub(super) fn conflicts_json(c: &[Conflict], swapped: bool) -> Value {
                 (K::MineDeleted, true) => K::TheirsDeleted,
                 (k, _) => k,
             };
-            serde_json::json!({ "path": c.path, "kind": conflict_name(kind) })
+            serde_json::json!({ "path": c.path, "kind": kind })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reconcile::{ChangeKind, ConflictKind, Op};
+    use serde_json::json;
+
+    /// The page matches on these names.
+    #[test]
+    fn kinds_have_the_names_the_page_reads() {
+        assert_eq!(
+            json!([Op::Add, Op::Replace, Op::Delete]),
+            json!(["add", "replace", "delete"])
+        );
+        assert_eq!(
+            json!([ChangeKind::Added, ChangeKind::Modified, ChangeKind::Deleted]),
+            json!(["added", "modified", "deleted"])
+        );
+        assert_eq!(
+            json!([
+                ConflictKind::BothModified,
+                ConflictKind::BothAdded,
+                ConflictKind::TheirsDeleted,
+                ConflictKind::MineDeleted
+            ]),
+            json!([
+                "both_modified",
+                "both_added",
+                "theirs_deleted",
+                "mine_deleted"
+            ])
+        );
+    }
 }
