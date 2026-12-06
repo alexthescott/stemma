@@ -2,6 +2,7 @@
 //! of one.
 
 use super::{Repo, RepoError, Result};
+use crate::db::QueryAll;
 use crate::identity::verify_snapshot;
 use crate::model::Hash;
 use rusqlite::params;
@@ -76,14 +77,12 @@ impl Repo {
     /// rows only; returns how many. why: docs/crypto.md, "Signatures"
     pub fn sign_older_snapshots_with_pq(&mut self) -> Result<usize> {
         let (ed, pq) = (self.node.public_hex(), self.node.pq_public());
-        let ids: Vec<(String, String)> = {
-            let mut st = self.conn.prepare(
-                "SELECT snapshot_id, sig FROM snapshot_sigs WHERE signer = ?1
-                   AND snapshot_id NOT IN (SELECT snapshot_id FROM snapshot_sigs WHERE signer = ?2)",
-            )?;
-            let rows = st.query_map(params![ed, pq], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            rows.collect::<rusqlite::Result<_>>()?
-        };
+        let ids: Vec<(String, String)> = self.conn.query_all(
+            "SELECT snapshot_id, sig FROM snapshot_sigs WHERE signer = ?1
+               AND snapshot_id NOT IN (SELECT snapshot_id FROM snapshot_sigs WHERE signer = ?2)",
+            params![ed, pq],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
         let mut added = 0;
         for batch in ids.chunks(500) {
             let tx = self.conn.transaction()?;
@@ -124,11 +123,11 @@ impl Repo {
 
     /// Every `(signer, signature)` stored for a snapshot.
     pub fn signatures_of(&self, id: &Hash) -> Result<Vec<(String, String)>> {
-        let mut st = self.conn.prepare_cached(
+        Ok(self.conn.query_all_cached(
             "SELECT signer, sig FROM snapshot_sigs WHERE snapshot_id = ?1 ORDER BY signer",
-        )?;
-        let rows = st.query_map(params![id.to_hex()], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+            params![id.to_hex()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
     }
 
     /// Every `(snapshot, signer, signature)` stored for `ids`, in one query.
@@ -178,13 +177,11 @@ impl Repo {
     pub fn signature_status(&self, ids: &[Hash]) -> Result<HashMap<Hash, SigStatus>> {
         let mine = [self.node.public_hex(), self.node.pq_public()];
         // Every key a peer signs with, Ed25519 and (once bound) ML-DSA, to its name.
-        let peers: HashMap<String, String> = {
-            let mut st = self.conn.prepare_cached(
-                "SELECT k.pubkey, p.name FROM node_keys k JOIN peers p ON p.pubkey = k.node",
-            )?;
-            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            rows.collect::<rusqlite::Result<_>>()?
-        };
+        let peers: HashMap<String, String> = self.conn.query_all_cached(
+            "SELECT k.pubkey, p.name FROM node_keys k JOIN peers p ON p.pubkey = k.node",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
         let mut stored: HashMap<Hash, Vec<(String, String)>> = HashMap::new();
         for (id, signer, sig) in self.signatures_of_many(ids)? {
             stored.entry(id).or_default().push((signer, sig));

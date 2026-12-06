@@ -2,6 +2,7 @@
 //! shares (`shared`). Read-only; the limit never deletes anything, it only refuses new data.
 
 use super::{ProjectId, Repo, Result};
+use crate::db::QueryAll;
 use crate::model::{Hash, Manifest};
 use crate::store::{BlobStore, StoreError};
 use serde::Serialize;
@@ -47,14 +48,11 @@ impl Repo {
     /// Database only, so the repo lock is held briefly; [`compute`] does the slow drive reads
     /// after.
     pub fn storage_inputs(&self) -> Result<Vec<ProjectInputs>> {
-        let mut st = self
-            .conn
-            .prepare("SELECT id, name FROM projects ORDER BY name")?;
-        let rows = st
-            .query_map([], |r| {
-                Ok((r.get::<_, ProjectId>(0)?, r.get::<_, String>(1)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let rows: Vec<(ProjectId, String)> =
+            self.conn
+                .query_all("SELECT id, name FROM projects ORDER BY name", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?;
         let mut projects = Vec::with_capacity(rows.len());
         for (id, name) in rows {
             // Reachable from the project's lines, so a fork counts the history it started from

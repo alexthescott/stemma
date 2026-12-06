@@ -2,7 +2,7 @@
 //! lines.
 
 use super::{hash_col, Repo, RepoError, Result};
-use crate::db::to_sql_int;
+use crate::db::{to_sql_int, QueryAll};
 use crate::model::{Hash, Snapshot};
 use rusqlite::{params, OptionalExtension};
 use std::collections::HashSet;
@@ -107,19 +107,12 @@ impl Repo {
 
     /// This node's own lines (what it advertises to peers); mirrors are never passed on.
     pub fn local_refs(&self, project: super::ProjectId) -> Result<Vec<(String, Option<Hash>)>> {
-        let mut st = self.conn.prepare(
+        Ok(self.conn.query_all(
             "SELECT name, head_snapshot_id FROM lines
              WHERE project_id = ?1 AND remote_peer IS NULL ORDER BY name",
-        )?;
-        let rows = st.query_map([project], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
-        })?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (n, h) = row?;
-            out.push((n, h.map(hash_col).transpose()?));
-        }
-        Ok(out)
+            [project],
+            super::name_and_head,
+        )?)
     }
 
     pub fn has_snapshot(&self, id: &Hash) -> Result<bool> {
@@ -254,15 +247,15 @@ impl Repo {
     }
 
     pub fn mirror_status(&self, project: super::ProjectId) -> Result<Vec<MirrorStatus>> {
-        let mut st = self.conn.prepare(
+        let rows: Vec<_> = self.conn.query_all(
             "SELECT l.name, l.remote_name, l.remote_peer, l.head_snapshot_id,
                     (SELECT p.name FROM peers p WHERE p.pubkey = l.remote_peer)
-             FROM lines l
-             WHERE l.project_id = ?1 AND l.remote_peer IS NOT NULL AND l.head_snapshot_id IS NOT NULL
-             ORDER BY l.name",
-        )?;
-        let rows = st
-            .query_map([project], |r| {
+                 FROM lines l
+                 WHERE l.project_id = ?1 AND l.remote_peer IS NOT NULL
+                   AND l.head_snapshot_id IS NOT NULL
+                 ORDER BY l.name",
+            [project],
+            |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, Option<String>>(1)?,
@@ -270,8 +263,8 @@ impl Repo {
                     r.get::<_, String>(3)?,
                     r.get::<_, Option<String>>(4)?,
                 ))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+            },
+        )?;
         let mut out = Vec::new();
         for (mirror, remote_name, peer_pubkey, head, peer_name) in rows {
             let theirs = hash_col(head)?;
@@ -315,15 +308,13 @@ impl Repo {
         project: super::ProjectId,
         peer_pubkey: &str,
     ) -> Result<Vec<(String, Hash)>> {
-        let mut st = self.conn.prepare(
+        Ok(self.conn.query_all(
             "SELECT remote_name, head_snapshot_id FROM lines
              WHERE project_id = ?1 AND remote_peer = ?2
                AND remote_name IS NOT NULL AND head_snapshot_id IS NOT NULL",
-        )?;
-        let rows = st.query_map(params![project, peer_pubkey], |r| {
-            Ok((r.get::<_, String>(0)?, hash_col(r.get(1)?)?))
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+            params![project, peer_pubkey],
+            |r| Ok((r.get::<_, String>(0)?, hash_col(r.get(1)?)?)),
+        )?)
     }
 
     /// The projects here with a mirror line made from this peer: `(id, name, uid)`.
@@ -331,14 +322,12 @@ impl Repo {
         &self,
         peer_pubkey: &str,
     ) -> Result<Vec<(super::ProjectId, String, String)>> {
-        let mut st = self.conn.prepare(
+        Ok(self.conn.query_all(
             "SELECT DISTINCT p.id, p.name, p.uid FROM projects p JOIN lines l ON l.project_id = p.id
              WHERE l.remote_peer = ?1 ORDER BY p.name",
-        )?;
-        let rows = st.query_map(params![peer_pubkey], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+            params![peer_pubkey],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?)
     }
 
     /// Every project here that came from another node: `(id, name, uid, nodes it came from)`.
@@ -370,11 +359,11 @@ impl Repo {
     }
 
     pub fn mirror_heads(&self, project: super::ProjectId, peer_pubkey: &str) -> Result<Vec<Hash>> {
-        let mut st = self.conn.prepare(
+        Ok(self.conn.query_all(
             "SELECT head_snapshot_id FROM lines
              WHERE project_id = ?1 AND remote_peer = ?2 AND head_snapshot_id IS NOT NULL",
-        )?;
-        let rows = st.query_map(params![project, peer_pubkey], |r| hash_col(r.get(0)?))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+            params![project, peer_pubkey],
+            |r| hash_col(r.get(0)?),
+        )?)
     }
 }

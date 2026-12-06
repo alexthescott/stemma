@@ -2,7 +2,7 @@
 //! and every old version stay on this node.
 
 use super::{ProjectId, Repo, RepoError};
-use crate::db::{from_sql_int, to_sql_int};
+use crate::db::{from_sql_int, to_sql_int, QueryAll};
 use rusqlite::{params, OptionalExtension};
 
 type Result<T> = std::result::Result<T, RepoError>;
@@ -116,25 +116,25 @@ impl Repo {
     }
 
     fn query_removals(&self, project: ProjectId, include_dismissed: bool) -> Result<Vec<Removal>> {
-        let mut st = self.conn.prepare(
+        Ok(self.conn.query_all(
             "SELECT id, peer_key, project_id, kind, line, old_head, new_head, seen_at, dismissed_at
              FROM peer_removals WHERE project_id = ?1 AND (?2 OR dismissed_at IS NULL)
              ORDER BY seen_at DESC, id DESC",
-        )?;
-        let rows = st.query_map(params![project, include_dismissed], |r| {
-            Ok(Removal {
-                id: r.get(0)?,
-                peer_key: r.get(1)?,
-                project_id: r.get(2)?,
-                kind: RemovalKind::parse(&r.get::<_, String>(3)?),
-                line: r.get(4)?,
-                old_head: r.get(5)?,
-                new_head: r.get(6)?,
-                seen_at: from_sql_int(r.get(7)?),
-                dismissed_at: r.get::<_, Option<i64>>(8)?.map(from_sql_int),
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+            params![project, include_dismissed],
+            |r| {
+                Ok(Removal {
+                    id: r.get(0)?,
+                    peer_key: r.get(1)?,
+                    project_id: r.get(2)?,
+                    kind: RemovalKind::parse(&r.get::<_, String>(3)?),
+                    line: r.get(4)?,
+                    old_head: r.get(5)?,
+                    new_head: r.get(6)?,
+                    seen_at: from_sql_int(r.get(7)?),
+                    dismissed_at: r.get::<_, Option<i64>>(8)?.map(from_sql_int),
+                })
+            },
+        )?)
     }
 
     /// The project a removal belongs to, so a caller can check access before dismissing it.

@@ -19,6 +19,43 @@ pub(crate) fn from_sql_int(v: i64) -> u64 {
     v.cast_unsigned()
 }
 
+/// Every row of a query at once, read by `f` into any collection (`Vec`, set, map).
+pub(crate) trait QueryAll {
+    fn query_all<C, T, P, F>(&self, sql: &str, params: P, f: F) -> rusqlite::Result<C>
+    where
+        C: FromIterator<T>,
+        P: rusqlite::Params,
+        F: FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>;
+
+    /// [`query_all`](Self::query_all) through the connection's statement cache, for queries run
+    /// often.
+    fn query_all_cached<C, T, P, F>(&self, sql: &str, params: P, f: F) -> rusqlite::Result<C>
+    where
+        C: FromIterator<T>,
+        P: rusqlite::Params,
+        F: FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>;
+}
+
+impl QueryAll for Connection {
+    fn query_all<C, T, P, F>(&self, sql: &str, params: P, f: F) -> rusqlite::Result<C>
+    where
+        C: FromIterator<T>,
+        P: rusqlite::Params,
+        F: FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    {
+        self.prepare(sql)?.query_map(params, f)?.collect()
+    }
+
+    fn query_all_cached<C, T, P, F>(&self, sql: &str, params: P, f: F) -> rusqlite::Result<C>
+    where
+        C: FromIterator<T>,
+        P: rusqlite::Params,
+        F: FnMut(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    {
+        self.prepare_cached(sql)?.query_map(params, f)?.collect()
+    }
+}
+
 /// Append-only. Each entry migrates from version `index` to `index + 1`,
 /// tracked in `PRAGMA user_version`. Never edit an entry that has shipped.
 pub(crate) const MIGRATIONS: &[&str] = &[

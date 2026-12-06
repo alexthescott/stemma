@@ -1,5 +1,5 @@
 use super::{validate_user_name, Repo, RepoError};
-use crate::db::{from_sql_int, to_sql_int};
+use crate::db::{from_sql_int, to_sql_int, QueryAll};
 use rusqlite::{params, OptionalExtension};
 
 type Result<T> = std::result::Result<T, RepoError>;
@@ -104,11 +104,11 @@ impl Repo {
     }
 
     pub fn list_users(&self) -> Result<Vec<UserInfo>> {
-        let mut stmt = self.conn.prepare(
+        Ok(self.conn.query_all(
             "SELECT id, name, role, password_hash = '', created_at FROM users ORDER BY name",
-        )?;
-        let rows = stmt.query_map([], row_to_user)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+            [],
+            row_to_user,
+        )?)
     }
 
     fn require_user(&self, name: &str) -> Result<UserInfo> {

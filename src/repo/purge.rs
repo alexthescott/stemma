@@ -5,7 +5,7 @@
 //! Why: docs/decisions/2026-11-30-repo-history-purge.md.
 
 use super::{hash_col, insert_snapshot, ProjectId, Repo, RepoError, Result};
-use crate::db::to_sql_int;
+use crate::db::{to_sql_int, QueryAll};
 use crate::ingest::normalize_relative;
 use crate::model::{Hash, Manifest, ManifestEntry, Snapshot};
 use crate::repo::CommitInfo;
@@ -362,13 +362,11 @@ impl Repo {
         plan: &mut PurgePlan,
         candidates: &mut BTreeSet<Hash>,
     ) -> Result<()> {
-        let owned: HashSet<String> = {
-            let mut st = self
-                .conn
-                .prepare("SELECT id FROM snapshots WHERE project_id = ?1")?;
-            let rows = st.query_map([project], |r| r.get::<_, String>(0))?;
-            rows.collect::<rusqlite::Result<_>>()?
-        };
+        let owned: HashSet<String> = self.conn.query_all(
+            "SELECT id FROM snapshots WHERE project_id = ?1",
+            [project],
+            |r| r.get::<_, String>(0),
+        )?;
         let mut keep_heads: Vec<Hash> = mirror_heads.iter().map(|(_, h)| *h).collect();
         {
             let mut st = self.conn.prepare(
@@ -429,11 +427,11 @@ impl Repo {
     }
 
     fn other_projects(&self, project: ProjectId) -> Result<Vec<(ProjectId, String)>> {
-        let mut st = self
-            .conn
-            .prepare("SELECT id, name FROM projects WHERE id != ?1 ORDER BY id")?;
-        let rows = st.query_map([project], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        Ok(self.conn.query_all(
+            "SELECT id, name FROM projects WHERE id != ?1 ORDER BY id",
+            [project],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
     }
 
     /// One pass over the history that remains (every snapshot not being removed, plus the

@@ -2,6 +2,7 @@
 //! snapshotted (`VACUUM INTO`) before objects are listed and installed last; nothing is placed
 //! until fsynced. Why: docs/decisions/2026-11-30-repo-live-backup.md.
 
+use crate::db::QueryAll;
 use crate::model::{Hash, Hasher};
 use crate::repo::{DataDir, RepoError};
 use crate::store::{BlobStore, LooseFileStore};
@@ -194,10 +195,11 @@ fn missing_from_source(
     let have: HashSet<Hash> = listed.iter().copied().collect();
     let conn =
         rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let mut stmt = conn.prepare("SELECT id, manifest_id FROM snapshots ORDER BY id")?;
-    let rows: Vec<(String, String)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
+    let rows: Vec<(String, String)> = conn.query_all(
+        "SELECT id, manifest_id FROM snapshots ORDER BY id",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
     let parse = |s: &str| {
         s.parse::<Hash>()
             .map_err(|_| invalid(format!("the database names a bad object id {s}")))

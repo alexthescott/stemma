@@ -52,7 +52,7 @@ pub use users::Role;
 pub use verify::{quarantine, verify, QUARANTINE};
 
 use crate::db::{self, DbError};
-use crate::db::{from_sql_int, to_sql_int};
+use crate::db::{from_sql_int, to_sql_int, QueryAll};
 use crate::ingest::IgnoreRules;
 use crate::model::{Hash, Manifest, ModelError, Snapshot};
 use crate::store::{BlobStore, LooseFileStore, StoreError};
@@ -166,6 +166,14 @@ fn hash_col(s: String) -> rusqlite::Result<Hash> {
     s.parse().map_err(|_| {
         rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, "bad hash".into())
     })
+}
+
+/// A `lines` row selected as `name, head_snapshot_id`; the head is `None` while the line is empty.
+fn name_and_head(r: &rusqlite::Row<'_>) -> rusqlite::Result<(String, Option<Hash>)> {
+    Ok((
+        r.get(0)?,
+        r.get::<_, Option<String>>(1)?.map(hash_col).transpose()?,
+    ))
 }
 
 fn validate_name(kind: &str, name: &str) -> Result<()> {
@@ -408,13 +416,12 @@ impl Repo {
                 "no line or snapshot matches {reference:?}"
             )));
         }
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id FROM snapshots WHERE id >= ?1 AND id < ?2 LIMIT 2")?;
         let upper = format!("{reference}g"); // 'g' sorts after every hex digit
-        let found: Vec<String> = stmt
-            .query_map([reference, upper.as_str()], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
+        let found: Vec<String> = self.conn.query_all(
+            "SELECT id FROM snapshots WHERE id >= ?1 AND id < ?2 LIMIT 2",
+            [reference, upper.as_str()],
+            |r| r.get(0),
+        )?;
         match found.len() {
             0 => Err(RepoError::NotFound(format!(
                 "no line or snapshot matches {reference:?}"
@@ -490,12 +497,11 @@ impl Repo {
             })
             .optional()?
             .ok_or_else(|| RepoError::NotFound(format!("snapshot {id}")))?;
-        let mut stmt = self.conn.prepare_cached(
+        let parents = self.conn.query_all_cached(
             "SELECT parent_id FROM snapshot_parents WHERE snapshot_id = ?1 ORDER BY ord",
+            [id.to_hex()],
+            |r| hash_col(r.get(0)?),
         )?;
-        let parents = stmt
-            .query_map([id.to_hex()], |r| hash_col(r.get(0)?))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(SnapshotInfo {
             id: *id,
             snapshot: Snapshot {
@@ -617,38 +623,33 @@ impl Repo {
     }
 
     pub fn projects(&self) -> Result<Vec<ProjectInfo>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id, name FROM projects WHERE archived_at IS NULL ORDER BY name")?;
-        let rows = stmt.query_map([], |r| {
-            Ok(ProjectInfo {
-                id: r.get(0)?,
-                name: r.get(1)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        Ok(self.conn.query_all(
+            "SELECT id, name FROM projects WHERE archived_at IS NULL ORDER BY name",
+            [],
+            |r| {
+                Ok(ProjectInfo {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                })
+            },
+        )?)
     }
 
     /// `(name, head)` for every line of the project; head is `None` while empty.
     pub fn lines(&self, project: ProjectId) -> Result<Vec<(String, Option<Hash>)>> {
-        let mut stmt = self.conn.prepare(
+        Ok(self.conn.query_all(
             "SELECT name, head_snapshot_id FROM lines WHERE project_id = ?1 ORDER BY name",
-        )?;
-        let rows = stmt.query_map([project], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
-        })?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (name, head) = row?;
-            out.push((name, head.map(hash_col).transpose()?));
-        }
-        Ok(out)
+            [project],
+            name_and_head,
+        )?)
     }
 
     pub fn all_snapshot_ids(&self) -> Result<Vec<Hash>> {
-        let mut stmt = self.conn.prepare("SELECT id FROM snapshots ORDER BY id")?;
-        let rows = stmt.query_map([], |r| hash_col(r.get(0)?))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        Ok(self
+            .conn
+            .query_all("SELECT id FROM snapshots ORDER BY id", [], |r| {
+                hash_col(r.get(0)?)
+            })?)
     }
 
     /// Includes ancestors that came from a fork.

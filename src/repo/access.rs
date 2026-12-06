@@ -2,6 +2,7 @@
 //! not-found so a project's existence is not revealed.
 
 use super::{ProjectId, ProjectInfo, Repo, RepoError, Role};
+use crate::db::QueryAll;
 use crate::model::Hash;
 use rusqlite::{params, OptionalExtension};
 
@@ -200,30 +201,30 @@ impl Repo {
     }
 
     pub fn owners(&self, project: ProjectId) -> Result<Vec<String>> {
-        let mut stmt = self.conn.prepare(
+        Ok(self.conn.query_all(
             "SELECT u.name FROM project_members m JOIN users u ON u.id = m.user_id
              WHERE m.project_id = ?1 AND m.role = 'owner' ORDER BY u.name",
-        )?;
-        let rows = stmt.query_map([project], |r| r.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+            [project],
+            |r| r.get(0),
+        )?)
     }
 
     pub fn members(&self, project: ProjectId) -> Result<Vec<Member>> {
-        let mut stmt = self.conn.prepare(
+        Ok(self.conn.query_all(
             "SELECT u.name, m.role, u.password_hash = '', COALESCE(p.created_by = u.id, 0)
              FROM project_members m
              JOIN users u ON u.id = m.user_id
              JOIN projects p ON p.id = m.project_id WHERE m.project_id = ?1 ORDER BY u.name",
-        )?;
-        let rows = stmt.query_map([project], |r| {
-            Ok(Member {
-                user: r.get(0)?,
-                access: Access::parse_stored(&r.get::<_, String>(1)?),
-                pending: r.get(2)?,
-                creator: r.get(3)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+            [project],
+            |r| {
+                Ok(Member {
+                    user: r.get(0)?,
+                    access: Access::parse_stored(&r.get::<_, String>(1)?),
+                    pending: r.get(2)?,
+                    creator: r.get(3)?,
+                })
+            },
+        )?)
     }
 
     pub fn set_creator(&mut self, project: ProjectId, user_id: i64) -> Result<()> {
@@ -334,13 +335,12 @@ impl Repo {
         project: ProjectId,
         kind: super::PeerKind,
     ) -> Result<Vec<(String, i64, String, Access)>> {
-        let mut st = self.conn.prepare(
+        let rows: Vec<(i64, String, String)> = self.conn.query_all(
             "SELECT m.user_id, u.name, m.role FROM project_members m JOIN users u ON u.id = m.user_id
              WHERE m.project_id = ?1 ORDER BY u.id",
+            [project],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
-        let rows: Vec<(i64, String, String)> = st
-            .query_map([project], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<rusqlite::Result<_>>()?;
         let mut out = Vec::new();
         for (user_id, name, role) in rows {
             let access = Access::parse_stored(&role);
@@ -394,14 +394,12 @@ impl Repo {
     }
 
     pub fn members_via(&self, project: ProjectId, via_peer: &str) -> Result<Vec<(i64, Access)>> {
-        let mut st = self.conn.prepare(
+        Ok(self.conn.query_all(
             "SELECT user_id, role FROM project_members WHERE project_id = ?1 AND via_peer = ?2
              ORDER BY user_id",
-        )?;
-        let rows = st.query_map(params![project, via_peer], |r| {
-            Ok((r.get(0)?, Access::parse_stored(&r.get::<_, String>(1)?)))
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+            params![project, via_peer],
+            |r| Ok((r.get(0)?, Access::parse_stored(&r.get::<_, String>(1)?))),
+        )?)
     }
 
     /// Takes away a grant that came from `via_peer`. Grants made here are left alone, and so are
@@ -467,12 +465,12 @@ impl Repo {
 
     /// `(home node, home user)` of the claims on a project that came from `via_peer`.
     pub fn claims_via(&self, project: ProjectId, via_peer: &str) -> Result<Vec<(String, i64)>> {
-        let mut st = self.conn.prepare(
+        Ok(self.conn.query_all(
             "SELECT home_node, home_user FROM project_member_claims
              WHERE project_id = ?1 AND via_peer = ?2 ORDER BY home_node, home_user",
-        )?;
-        let rows = st.query_map(params![project, via_peer], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+            params![project, via_peer],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
     }
 
     pub fn remove_claim(
@@ -492,16 +490,12 @@ impl Repo {
     /// Turns this person's waiting claims into memberships and forgets them.
     pub fn apply_claims_for(&mut self, user_id: i64) -> Result<usize> {
         let (node, user) = self.identity_of(user_id)?;
-        let claims: Vec<(ProjectId, String, String)> = {
-            let mut st = self.conn.prepare(
-                "SELECT project_id, access, via_peer FROM project_member_claims
-                 WHERE home_node = ?1 AND home_user = ?2",
-            )?;
-            let rows = st.query_map(params![node, user], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-            })?;
-            rows.collect::<rusqlite::Result<_>>()?
-        };
+        let claims: Vec<(ProjectId, String, String)> = self.conn.query_all(
+            "SELECT project_id, access, via_peer FROM project_member_claims
+             WHERE home_node = ?1 AND home_user = ?2",
+            params![node, user],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
         let mut applied = 0;
         for (project, access, via) in claims {
             let access = Access::parse_stored(&access);

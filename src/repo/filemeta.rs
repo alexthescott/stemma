@@ -3,7 +3,7 @@
 //! notes".
 
 use super::{hash_col, ProjectId, Repo, RepoError};
-use crate::db::to_sql_int;
+use crate::db::{to_sql_int, QueryAll};
 use crate::model::Hash;
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
@@ -290,13 +290,12 @@ impl Repo {
     }
 
     pub fn file_meta_view(&self, project: ProjectId, user_id: i64) -> Result<MetaView> {
-        let mut stmt = self.conn.prepare(
+        let labels = self.conn.query_all(
             "SELECT content_hash, color, updated_at, updated_node, updated_by FROM file_labels
              WHERE project_id = ?1 AND color IS NOT NULL ORDER BY content_hash",
+            [project],
+            label_row,
         )?;
-        let labels = stmt
-            .query_map([project], label_row)?
-            .collect::<rusqlite::Result<_>>()?;
         let mut stmt = self.conn.prepare(&format!(
             "SELECT {NOTE_COLS} FROM file_notes
              WHERE project_id = ?1 AND deleted_at IS NULL ORDER BY created_at, id"
@@ -305,13 +304,12 @@ impl Repo {
             .query_map([project], note_row)?
             .map(|r| r.map(|(n, uid)| (n, uid == Some(user_id))))
             .collect::<rusqlite::Result<_>>()?;
-        let mut stmt = self.conn.prepare(
+        let favorites = self.conn.query_all(
             "SELECT content_hash FROM file_favorites WHERE project_id = ?1 AND user_id = ?2
              ORDER BY content_hash",
+            params![project, user_id],
+            |r| hash_col(r.get(0)?),
         )?;
-        let favorites = stmt
-            .query_map(params![project, user_id], |r| hash_col(r.get(0)?))?
-            .collect::<rusqlite::Result<_>>()?;
         Ok(MetaView {
             labels,
             notes,
@@ -321,19 +319,19 @@ impl Repo {
 
     /// Tombstones included, favorites not.
     pub fn file_meta_export(&self, project: ProjectId) -> Result<MetaSet> {
-        let mut stmt = self.conn.prepare(
+        let labels = self.conn.query_all(
             "SELECT content_hash, color, updated_at, updated_node, updated_by FROM file_labels
              WHERE project_id = ?1 ORDER BY content_hash",
+            [project],
+            label_row,
         )?;
-        let labels = stmt
-            .query_map([project], label_row)?
-            .collect::<rusqlite::Result<_>>()?;
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {NOTE_COLS} FROM file_notes WHERE project_id = ?1 ORDER BY created_at, id"
-        ))?;
-        let notes = stmt
-            .query_map([project], |r| note_row(r).map(|(n, _)| n))?
-            .collect::<rusqlite::Result<_>>()?;
+        let notes = self.conn.query_all(
+            &format!(
+                "SELECT {NOTE_COLS} FROM file_notes WHERE project_id = ?1 ORDER BY created_at, id"
+            ),
+            [project],
+            |r| note_row(r).map(|(n, _)| n),
+        )?;
         Ok(MetaSet { labels, notes })
     }
 

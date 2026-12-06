@@ -2,7 +2,7 @@
 //! `deleted_lines`; no snapshot or object is touched (docs/sync-model.md).
 
 use super::{Access, Repo, RepoError, Result, MAIN_LINE};
-use crate::db::to_sql_int;
+use crate::db::{to_sql_int, QueryAll};
 use crate::model::Hash;
 use rusqlite::{params, OptionalExtension};
 use std::collections::{HashMap, HashSet};
@@ -67,17 +67,15 @@ impl Repo {
     }
 
     pub fn line_standings(&self, project: super::ProjectId) -> Result<Vec<LineStanding>> {
-        let mut stmt = self.conn.prepare_cached(
+        let parsed: Vec<(String, Option<Hash>, bool)> = self.conn.query_all_cached(
             "SELECT name, head_snapshot_id, remote_peer IS NOT NULL FROM lines
              WHERE project_id = ?1 ORDER BY name",
+            [project],
+            |r| {
+                let (name, head) = super::name_and_head(r)?;
+                Ok((name, head, r.get(2)?))
+            },
         )?;
-        let rows: Vec<(String, Option<String>, bool)> = stmt
-            .query_map([project], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<rusqlite::Result<_>>()?;
-        let mut parsed = Vec::with_capacity(rows.len());
-        for (name, head, mirror) in rows {
-            parsed.push((name, head.map(super::hash_col).transpose()?, mirror));
-        }
         let heads: Vec<Hash> = parsed.iter().filter_map(|(_, h, _)| *h).collect();
         let ancestry = self.ancestry(&heads)?;
         let lines: Vec<(String, Option<Hash>, bool, HashSet<Hash>)> = parsed
@@ -261,15 +259,12 @@ impl Repo {
     /// Still restorable, newest first.
     pub fn deleted_lines(&self, project: super::ProjectId) -> Result<Vec<DeletedLine>> {
         let now = (self.clock)();
-        let mut stmt = self.conn.prepare(
+        let rows: Vec<(String, Option<String>, i64, String)> = self.conn.query_all(
             "SELECT name, head_snapshot_id, deleted_at, deleted_by FROM deleted_lines
              WHERE project_id = ?1 ORDER BY deleted_at DESC, name",
+            [project],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )?;
-        let rows: Vec<(String, Option<String>, i64, String)> = stmt
-            .query_map([project], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
-            })?
-            .collect::<rusqlite::Result<_>>()?;
         let mut restorable = Vec::with_capacity(rows.len());
         for (name, head, at, by) in rows {
             let at = u64::try_from(at).unwrap_or(0);

@@ -1,5 +1,5 @@
 use super::{Repo, RepoError, Result};
-use crate::db::{from_sql_int, to_sql_int};
+use crate::db::{from_sql_int, to_sql_int, QueryAll};
 use crate::identity::{random_hex, MAX_SKEW_SECS};
 use rusqlite::{params, OptionalExtension};
 
@@ -212,9 +212,11 @@ impl Repo {
         let now = to_sql_int(self.now());
         let tx = self.conn.transaction()?;
         let secrets: Vec<String> = {
-            let mut st = tx.prepare("SELECT code_hash FROM peer_invites WHERE expires_at > ?1")?;
-            let rows = st.query_map(params![now], |r| r.get(0))?;
-            rows.collect::<rusqlite::Result<_>>()?
+            tx.query_all(
+                "SELECT code_hash FROM peer_invites WHERE expires_at > ?1",
+                params![now],
+                |r| r.get(0),
+            )?
         };
         let Some(secret) = secrets.into_iter().find(|sec| {
             // Hash equality in blake3 is constant time.
@@ -261,11 +263,11 @@ impl Repo {
     }
 
     pub fn list_peers(&self) -> Result<Vec<Peer>> {
-        let mut st = self
-            .conn
-            .prepare(&format!("SELECT {PEER_COLS} FROM peers ORDER BY name"))?;
-        let rows = st.query_map([], peer_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        Ok(self.conn.query_all(
+            &format!("SELECT {PEER_COLS} FROM peers ORDER BY name"),
+            [],
+            peer_row,
+        )?)
     }
 
     /// Unpairs a peer. Its grants and nonces go with it; nothing it already pulled is touched.
@@ -304,12 +306,12 @@ impl Repo {
 
     /// `(name, uid)` of each project the peer may read, by name.
     pub fn peer_projects(&self, peer_id: i64) -> Result<Vec<(String, String)>> {
-        let mut st = self.conn.prepare(
+        Ok(self.conn.query_all(
             "SELECT p.name, p.uid FROM peer_projects g JOIN projects p ON p.id = g.project_id
              WHERE g.peer_id = ?1 ORDER BY p.name",
-        )?;
-        let rows = st.query_map(params![peer_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+            params![peer_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
     }
 
     /// The project with this `uid`, if (and only if) the peer has been allowed to read it.
@@ -401,12 +403,12 @@ impl Repo {
 
     /// `(name, uid)` of each project the peer may push into.
     pub fn peer_push_projects(&self, peer_id: i64) -> Result<Vec<(String, String)>> {
-        let mut st = self.conn.prepare(
+        Ok(self.conn.query_all(
             "SELECT p.name, p.uid FROM peer_push_grants g JOIN projects p ON p.id = g.project_id
              WHERE g.peer_id = ?1 ORDER BY p.name",
-        )?;
-        let rows = st.query_map(params![peer_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+            params![peer_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
     }
 
     /// The project with this `uid`, if (and only if) the peer may push into it.
@@ -441,14 +443,12 @@ impl Repo {
 
     /// `(project name, kind, when)` for everything this node has done with a peer.
     pub fn peer_activity(&self, peer_id: i64) -> Result<Vec<(String, String, u64)>> {
-        let mut st = self.conn.prepare(
+        Ok(self.conn.query_all(
             "SELECT p.name, a.kind, a.at FROM peer_activity a JOIN projects p ON p.id = a.project_id
              WHERE a.peer_id = ?1 ORDER BY p.name, a.kind",
-        )?;
-        let rows = st.query_map(params![peer_id], |r| {
-            Ok((r.get(0)?, r.get(1)?, from_sql_int(r.get(2)?)))
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+            params![peer_id],
+            |r| Ok((r.get(0)?, r.get(1)?, from_sql_int(r.get(2)?))),
+        )?)
     }
 
     /// Records a signed request as seen. False when this peer already used this nonce (a

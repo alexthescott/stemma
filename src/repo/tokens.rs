@@ -2,7 +2,7 @@
 //! its user until it expires, is revoked, or its user is removed or changes their password.
 
 use super::{Repo, RepoError, Result, Role};
-use crate::db::{from_sql_int, to_sql_int};
+use crate::db::{from_sql_int, to_sql_int, QueryAll};
 use rusqlite::{params, OptionalExtension};
 
 /// Most tokens one account may hold; stops a script from filling the table.
@@ -126,20 +126,20 @@ impl Repo {
 
     /// A user's tokens, newest first. Never includes the secret (it is not stored).
     pub fn list_api_tokens(&self, user_id: i64) -> Result<Vec<TokenInfo>> {
-        let mut stmt = self.conn.prepare(
+        Ok(self.conn.query_all(
             "SELECT id, name, created_at, last_used, expires_at FROM api_tokens
              WHERE user_id = ?1 ORDER BY created_at DESC, id DESC",
-        )?;
-        let rows = stmt.query_map([user_id], |r| {
-            Ok(TokenInfo {
-                id: r.get(0)?,
-                name: r.get(1)?,
-                created_at: from_sql_int(r.get(2)?),
-                last_used: r.get::<_, Option<i64>>(3)?.map(from_sql_int),
-                expires_at: from_sql_int(r.get(4)?),
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+            [user_id],
+            |r| {
+                Ok(TokenInfo {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    created_at: from_sql_int(r.get(2)?),
+                    last_used: r.get::<_, Option<i64>>(3)?.map(from_sql_int),
+                    expires_at: from_sql_int(r.get(4)?),
+                })
+            },
+        )?)
     }
 
     /// Revokes one of `user_id`'s own tokens. False if there was no such token (or it isn't

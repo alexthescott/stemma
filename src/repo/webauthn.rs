@@ -2,7 +2,7 @@
 //! `Passkey` JSON. The server owns the ceremony and the webauthn-rs types.
 
 use super::{Repo, RepoError};
-use crate::db::{from_sql_int, to_sql_int};
+use crate::db::{from_sql_int, to_sql_int, QueryAll};
 use rusqlite::{params, OptionalExtension};
 
 type Result<T> = std::result::Result<T, RepoError>;
@@ -97,42 +97,42 @@ impl Repo {
 
     /// No key material.
     pub fn credentials_for_user(&self, user_id: i64) -> Result<Vec<CredentialInfo>> {
-        let mut stmt = self.conn.prepare(
+        Ok(self.conn.query_all(
             "SELECT id, name, created_at, last_used FROM webauthn_credentials
              WHERE user_id = ?1 ORDER BY created_at",
-        )?;
-        let rows = stmt.query_map([user_id], |r| {
-            Ok(CredentialInfo {
-                id: r.get(0)?,
-                name: r.get(1)?,
-                created_at: from_sql_int(r.get(2)?),
-                last_used: r.get::<_, Option<i64>>(3)?.map(from_sql_int),
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+            [user_id],
+            |r| {
+                Ok(CredentialInfo {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    created_at: from_sql_int(r.get(2)?),
+                    last_used: r.get::<_, Option<i64>>(3)?.map(from_sql_int),
+                })
+            },
+        )?)
     }
 
     pub fn stored_passkeys_for_user(&self, user_id: i64) -> Result<Vec<StoredCred>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT cred_id, passkey FROM webauthn_credentials WHERE user_id = ?1")?;
-        let rows = stmt.query_map([user_id], |r| {
-            Ok(StoredCred {
-                cred_id: r.get(0)?,
-                passkey_json: r.get(1)?,
-            })
-        })?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        Ok(self.conn.query_all(
+            "SELECT cred_id, passkey FROM webauthn_credentials WHERE user_id = ?1",
+            [user_id],
+            |r| {
+                Ok(StoredCred {
+                    cred_id: r.get(0)?,
+                    passkey_json: r.get(1)?,
+                })
+            },
+        )?)
     }
 
     /// `(row id, passkey JSON)` per credential, for the server to read each one's algorithm.
     /// The JSON holds the public key: it never goes into an answer or a log.
     pub fn passkeys_by_id(&self, user_id: i64) -> Result<Vec<(i64, String)>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT id, passkey FROM webauthn_credentials WHERE user_id = ?1")?;
-        let rows = stmt.query_map([user_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        Ok(self.conn.query_all(
+            "SELECT id, passkey FROM webauthn_credentials WHERE user_id = ?1",
+            [user_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?)
     }
 
     /// Persists a credential's updated state (the signature counter) after a login.

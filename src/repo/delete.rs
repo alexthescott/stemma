@@ -3,6 +3,7 @@
 //! docs/decisions/2026-11-30-repo-project-deletion.md.
 
 use super::{ProjectId, Repo, Result};
+use crate::db::QueryAll;
 use crate::model::Hash;
 use rusqlite::params;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -30,23 +31,19 @@ impl Repo {
             })
             .map_err(|_| super::RepoError::NotFound(format!("project id {project}")))?;
 
-        let owned: Vec<String> = {
-            let mut stmt = self
-                .conn
-                .prepare("SELECT id FROM snapshots WHERE project_id = ?1 ORDER BY id")?;
-            let rows = stmt.query_map([project], |r| r.get(0))?;
-            rows.collect::<rusqlite::Result<_>>()?
-        };
+        let owned: Vec<String> = self.conn.query_all(
+            "SELECT id FROM snapshots WHERE project_id = ?1 ORDER BY id",
+            [project],
+            |r| r.get(0),
+        )?;
 
         // Everything other projects' lines reach: a snapshot of ours there is still needed and
         // moves there.
-        let others: Vec<ProjectId> = {
-            let mut stmt = self
-                .conn
-                .prepare("SELECT id FROM projects WHERE id != ?1 ORDER BY id")?;
-            let rows = stmt.query_map([project], |r| r.get(0))?;
-            rows.collect::<rusqlite::Result<_>>()?
-        };
+        let others: Vec<ProjectId> = self.conn.query_all(
+            "SELECT id FROM projects WHERE id != ?1 ORDER BY id",
+            [project],
+            |r| r.get(0),
+        )?;
         let mut rehome: HashMap<String, ProjectId> = HashMap::new();
         let owned_set: BTreeSet<&String> = owned.iter().collect();
         if !owned.is_empty() {
