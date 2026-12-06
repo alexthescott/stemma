@@ -52,15 +52,7 @@ pub(super) async fn start(
     if id != s.user_id {
         return Err(ApiError::forbidden("that is not this account's password"));
     }
-    let home = body.home;
-    let (peer, home_key) = state
-        .with_read(move |r| {
-            let Some(p) = r.signin_peer(&home)? else {
-                return Ok(None);
-            };
-            let key = r.wire_key(&p)?;
-            Ok(Some((p, key)))
-        })
+    let (peer, home_key) = handshake::signin_home(&state, body.home)
         .await?
         .ok_or_else(|| {
             ApiError::forbidden(
@@ -86,11 +78,7 @@ pub(super) async fn start(
         s.name,
         peer.name
     );
-    Ok((
-        [(header::SET_COOKIE, started.cookie.unwrap_or_default())],
-        Json(json!({ "go": started.go, "node": peer.name })),
-    )
-        .into_response())
+    Ok(started.reply(&peer.name))
 }
 
 #[derive(Deserialize)]

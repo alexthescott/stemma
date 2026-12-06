@@ -1,11 +1,24 @@
 use super::super::error::ApiResult;
 use super::super::session::Session;
 use super::super::AppState;
-use crate::repo::{Access, LineRemoval};
+use crate::repo::{Access, LineRemoval, ProjectId, Repo, RepoError};
 use axum::extract::{Path, State};
 use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
+
+/// The project, once the session may remove `line` from it (or restore or purge it).
+fn removable(
+    r: &Repo,
+    project: &str,
+    sess: &Session,
+    line: &str,
+    what: LineRemoval,
+) -> Result<ProjectId, RepoError> {
+    let pid = r.require(project, sess.who(), Access::Editor)?;
+    r.require_line_removal(pid, sess.who(), &sess.name, line, what)?;
+    Ok(pid)
+}
 
 #[derive(Deserialize)]
 pub struct ForkLineBody {
@@ -48,8 +61,7 @@ pub async fn delete_line(
 ) -> ApiResult<Json<Value>> {
     state
         .with_repo(move |r| {
-            let pid = r.require(&project, sess.who(), Access::Editor)?;
-            r.require_line_removal(pid, sess.who(), &sess.name, &body.line, LineRemoval::Delete)?;
+            let pid = removable(r, &project, &sess, &body.line, LineRemoval::Delete)?;
             let only_here = r
                 .line_standings(pid)?
                 .into_iter()
@@ -104,14 +116,7 @@ pub async fn restore_line(
 ) -> ApiResult<Json<Value>> {
     state
         .with_repo(move |r| {
-            let pid = r.require(&project, sess.who(), Access::Editor)?;
-            r.require_line_removal(
-                pid,
-                sess.who(),
-                &sess.name,
-                &body.line,
-                LineRemoval::RestoreOrPurge,
-            )?;
+            let pid = removable(r, &project, &sess, &body.line, LineRemoval::RestoreOrPurge)?;
             let name = r.restore_line(pid, &body.line, body.as_name.as_deref())?;
             Ok(json!({ "ok": true, "line": name }))
         })
@@ -128,14 +133,7 @@ pub async fn purge_line(
 ) -> ApiResult<Json<Value>> {
     state
         .with_repo(move |r| {
-            let pid = r.require(&project, sess.who(), Access::Editor)?;
-            r.require_line_removal(
-                pid,
-                sess.who(),
-                &sess.name,
-                &body.line,
-                LineRemoval::RestoreOrPurge,
-            )?;
+            let pid = removable(r, &project, &sess, &body.line, LineRemoval::RestoreOrPurge)?;
             r.purge_deleted_line(pid, &body.line)?;
             Ok(json!({ "ok": true }))
         })

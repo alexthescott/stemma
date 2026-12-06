@@ -13,6 +13,9 @@ use crate::identity::signin::{self, Assertion, SIGNIN_TTL_SECS};
 use crate::locks::LockOrRecover;
 use crate::repo::{Peer, Repo};
 use axum::http::{header, HeaderMap};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde_json::json;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Purpose {
@@ -87,6 +90,33 @@ pub(super) struct Started {
     pub go: String,
     /// `None` for a pairing, which sets no cookie.
     pub cookie: Option<String>,
+}
+
+impl Started {
+    /// The answer to a sign-in or move start: where to send the browser, and its cookie.
+    pub(super) fn reply(self, node: &str) -> Response {
+        (
+            [(header::SET_COOKIE, self.cookie.unwrap_or_default())],
+            Json(json!({ "go": self.go, "node": node })),
+        )
+            .into_response()
+    }
+}
+
+/// The pairing `home` names and its key, if it may sign people in here.
+pub(super) async fn signin_home(
+    state: &AppState,
+    home: String,
+) -> ApiResult<Option<(Peer, String)>> {
+    state
+        .with_read(move |r| {
+            let Some(p) = r.signin_peer(&home)? else {
+                return Ok(None);
+            };
+            let key = r.wire_key(&p)?;
+            Ok(Some((p, key)))
+        })
+        .await
 }
 
 pub(super) fn begin(

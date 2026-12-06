@@ -10,7 +10,7 @@ use crate::client::now_secs as now;
 use crate::identity::signin::{self, Assertion, Request};
 use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue};
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -53,15 +53,7 @@ pub(super) async fn start(
             "start signing in from this node's own page",
         ));
     };
-    let home = body.home;
-    let (peer, home_key) = state
-        .with_read(move |r| {
-            let Some(p) = r.signin_peer(&home)? else {
-                return Ok(None);
-            };
-            let key = r.wire_key(&p)?;
-            Ok(Some((p, key)))
-        })
+    let (peer, home_key) = handshake::signin_home(&state, body.home)
         .await?
         .ok_or_else(|| ApiError::forbidden("that node may not sign people in here"))?;
     let Some(url) = peer.url.clone() else {
@@ -78,11 +70,7 @@ pub(super) async fn start(
         None,
     )?;
     log_info!("signin", "sign-in with {} started", peer.name);
-    Ok((
-        [(header::SET_COOKIE, started.cookie.unwrap_or_default())],
-        Json(json!({ "go": started.go, "node": peer.name })),
-    )
-        .into_response())
+    Ok(started.reply(&peer.name))
 }
 
 #[derive(Deserialize)]
