@@ -63,21 +63,32 @@ export function setAutoNext(on: boolean) {
 }
 /** `info` is the file's tags when known. */
 export const getQueue = () => queue.map((q) => ({ key: q.key, title: q.title, href: q.href, info: knownInfo.get(q.key) || null }));
+/** Whether a player on the page is showing `key`. */
+function pageShows(key: string | undefined) {
+  return [...document.querySelectorAll<HTMLElement>('.player[data-key]')].some((p) => p.dataset.key === key);
+}
+
+/** Starts `to`. If the page showed the track it replaces, the page moves along too (without a
+  *  history entry per song). */
+function play(to: QueueItem, loaded: LoadedTrack, pageFollows: boolean) {
+  loadTrack({ key: to.key, title: to.title, src: loaded.src, href: to.href, peaks: loaded.peaks, duration: loaded.duration }, { play: true });
+  if (pageFollows && to.href && location.hash !== to.href) {
+    history.replaceState(null, '', to.href);
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  }
+  return true;
+}
+
 /** False if the item can't be played. */
 export async function playKey(key: string) {
   const to = queue.find((q) => q.key === key);
   if (!to || (track && track.key === key)) return !!to;
   const from = track?.key;
-  const onPage = [...document.querySelectorAll<HTMLElement>('.player[data-key]')].some((p) => p.dataset.key === from);
+  const onPage = pageShows(from);
   let loaded: LoadedTrack | null = null;
   try { loaded = await to.load(); } catch { loaded = null; }
   if (!loaded) return false;
-  loadTrack({ key: to.key, title: to.title, src: loaded.src, href: to.href, peaks: loaded.peaks, duration: loaded.duration }, { play: true });
-  if (onPage && to.href && location.hash !== to.href) {
-    history.replaceState(null, '', to.href);
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
-  }
-  return true;
+  return play(to, loaded, onPage);
 }
 export const hasNext = () => !!(track && neighbour(queue, track.key, 1));
 export const hasPrevious = () => !!track; // on the first track, "previous" restarts it
@@ -113,7 +124,7 @@ export async function step(delta: number) {
   const from = track.key;
   let to = neighbour(queue, from, delta);
   if (!to) return false;
-  const onPage = [...document.querySelectorAll<HTMLElement>('.player[data-key]')].some((p) => p.dataset.key === from);
+  const onPage = pageShows(from);
   let loaded: LoadedTrack | null = null;
   // A track that can't be prepared is skipped, so one bad file doesn't end the album.
   while (to) {
@@ -122,13 +133,7 @@ export async function step(delta: number) {
     to = neighbour(queue, to.key, delta);
   }
   if (!to || !loaded || !track || track.key !== from) return false; // failed, or you moved on while it loaded
-  loadTrack({ key: to.key, title: to.title, src: loaded.src, href: to.href, peaks: loaded.peaks, duration: loaded.duration }, { play: true });
-  // If the page was showing the track that just changed, move it along (without a history entry per song).
-  if (onPage && to.href && location.hash !== to.href) {
-    history.replaceState(null, '', to.href);
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
-  }
-  return true;
+  return play(to, loaded, onPage);
 }
 
 audio.addEventListener('ended', () => { if (getAutoNext()) step(1); });

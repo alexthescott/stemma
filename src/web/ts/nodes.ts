@@ -153,53 +153,53 @@ export function kindRow(p: Peer, refresh: Refresh) {
       location.assign(r.go);
     } catch (er) { err.textContent = errorText(er); btn.disabled = false; }
   } }, same ? 'set back to another person\u2019s' : 'this is my node too');
-  return h('section', { class: 'node-kind' },
-    h('h2', null, 'whose node is it'),
-    h('div', { class: 'row wrap center' },
-      h('span', null, same
-        ? `${p.name} is your own node: your projects and your access to them are kept in step when you sync.`
-        : `${p.name} is someone else\u2019s node, or one you have not said is yours. only the owners of a project you clone come with it.`),
-      btn),
+  return settingSection('node-kind', 'whose node is it', same
+    ? `${p.name} is your own node: your projects and your access to them are kept in step when you sync.`
+    : `${p.name} is someone else\u2019s node, or one you have not said is yours. only the owners of a project you clone come with it.`,
+  btn, err);
+}
+
+/** One of a pairing's settings: what it means now, and the button that changes it. */
+function settingSection(cls: string, title: string, said: string, btn: HTMLElement, err: HTMLElement) {
+  return h('section', { class: cls },
+    h('h2', null, title),
+    h('div', { class: 'row wrap center' }, h('span', null, said), btn),
     err);
+}
+
+/** A setting that is on or off; `ask` is confirmed before turning it off. */
+function switchRow(o: { cls: string; title: string; on: boolean; said: string; url: string; ask?: string; refresh: Refresh }) {
+  const err = h('p', { class: 'error', role: 'alert' });
+  const btn: HTMLButtonElement = h('button', { class: `button small${o.on ? '' : ' primary'}`, type: 'button', onclick: async () => {
+    if (o.on && o.ask && !confirm(o.ask)) return;
+    btn.disabled = true;
+    err.textContent = '';
+    try { await post(o.url, { allowed: !o.on }); o.refresh(); } catch (er) { err.textContent = errorText(er); btn.disabled = false; }
+  } }, o.on ? 'stop' : 'allow');
+  return settingSection(o.cls, o.title, o.said, btn, err);
 }
 
 // On between your own nodes, off between two people's until an admin turns it on; off keeps what was allowed.
 export function cloningRow(p: Peer, refresh: Refresh) {
-  const err = h('p', { class: 'error', role: 'alert' });
   const on = !!p.cloning_allowed;
-  const btn: HTMLButtonElement = h('button', { class: `button small${on ? '' : ' primary'}`, type: 'button', onclick: async () => {
-    btn.disabled = true;
-    err.textContent = '';
-    try { await post(nodeUrls.cloning(p.name), { allowed: !on }); refresh(); } catch (er) { err.textContent = errorText(er); btn.disabled = false; }
-  } }, on ? 'stop' : 'allow');
-  return h('section', { class: 'node-cloning' },
-    h('h2', null, 'cloning to this node'),
-    h('div', { class: 'row wrap center' },
-      h('span', null, on
-        ? `a project\u2019s admins can let ${p.name} clone it. stopping keeps what was allowed but hides it from ${p.name}.`
-        : `projects can\u2019t be cloned to ${p.name} until you allow it here.`),
-      btn),
-    err);
+  return switchRow({
+    cls: 'node-cloning', title: 'cloning to this node', on, url: nodeUrls.cloning(p.name), refresh,
+    said: on
+      ? `a project\u2019s admins can let ${p.name} clone it. stopping keeps what was allowed but hides it from ${p.name}.`
+      : `projects can\u2019t be cloned to ${p.name} until you allow it here.`,
+  });
 }
 
 // Off until chosen; turning it off signs out everyone it signed in.
 export function signinRow(p: Peer, refresh: Refresh) {
-  const err = h('p', { class: 'error', role: 'alert' });
   const on = !!p.signin_allowed;
-  const btn: HTMLButtonElement = h('button', { class: `button small${on ? '' : ' primary'}`, type: 'button', onclick: async () => {
-    if (on && !confirm(`stop ${p.name} signing people in here? everyone it signed in is signed out now.`)) return;
-    btn.disabled = true;
-    err.textContent = '';
-    try { await post(nodeUrls.signin(p.name), { allowed: !on }); refresh(); } catch (er) { err.textContent = errorText(er); btn.disabled = false; }
-  } }, on ? 'stop' : 'allow');
-  return h('section', { class: 'signin-allow' },
-    h('h2', null, 'sign in with this node'),
-    h('div', { class: 'row wrap center' },
-      h('span', null, on
-        ? `people with an account on ${p.name} can sign in here with it. they see only the projects you share with them.`
-        : `people with an account on ${p.name} can’t sign in here with it.`),
-      btn),
-    err);
+  return switchRow({
+    cls: 'signin-allow', title: 'sign in with this node', on, url: nodeUrls.signin(p.name), refresh,
+    ask: `stop ${p.name} signing people in here? everyone it signed in is signed out now.`,
+    said: on
+      ? `people with an account on ${p.name} can sign in here with it. they see only the projects you share with them.`
+      : `people with an account on ${p.name} can’t sign in here with it.`,
+  });
 }
 
 function addressForm(p: Peer, refresh: Refresh) {
