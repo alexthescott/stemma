@@ -233,6 +233,29 @@ pub async fn send_bytes(
     .await
 }
 
+/// Sends one file into upload session `id`.
+pub async fn put_upload_file(
+    app: &Router,
+    id: &str,
+    path: &str,
+    data: &[u8],
+    cookie: &str,
+    csrf: &str,
+) -> Reply {
+    send_bytes(
+        app,
+        Method::PUT,
+        &format!(
+            "/api/uploads/{id}/file?path={}",
+            crate::net::http::enc(path)
+        ),
+        cookie,
+        csrf,
+        data.to_vec(),
+    )
+    .await
+}
+
 /// The session cookie a reply set.
 pub fn cookie_of(r: &Reply) -> String {
     r.headers

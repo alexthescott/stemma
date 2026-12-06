@@ -31,15 +31,7 @@ async fn upload(
     }
     let id = created.json()["id"].as_str().unwrap().to_owned();
     for (path, data) in files {
-        let r = send_bytes(
-            &w.e.app,
-            Method::PUT,
-            &format!("/api/uploads/{id}/file?path={}", enc(path)),
-            tok,
-            csrf,
-            data.to_vec(),
-        )
-        .await;
+        let r = put_upload_file(&w.e.app, &id, path, data, tok, csrf).await;
         assert_eq!(r.status, OK, "{path}");
     }
     post(

@@ -39,15 +39,7 @@ impl Ctx {
     }
 
     async fn put(&self, id: &str, path: &str, data: Vec<u8>) -> Reply {
-        send_bytes(
-            &self.e.app,
-            Method::PUT,
-            &format!("/api/uploads/{id}/file?path={}", enc(path)),
-            &self.tok,
-            &self.csrf,
-            data,
-        )
-        .await
+        put_upload_file(&self.e.app, id, path, &data, &self.tok, &self.csrf).await
     }
 
     async fn zip(&self, id: &str, data: Vec<u8>) -> Reply {

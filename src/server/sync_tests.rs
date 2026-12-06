@@ -60,15 +60,7 @@ impl As {
             .await
     }
     async fn put(&self, app: &Router, id: &str, path: &str, data: &[u8]) -> Reply {
-        send_bytes(
-            app,
-            Method::PUT,
-            &format!("/api/uploads/{id}/file?path={}", enc(path)),
-            &self.tok,
-            &self.csrf,
-            data.to_vec(),
-        )
-        .await
+        put_upload_file(app, id, path, data, &self.tok, &self.csrf).await
     }
     async fn commit(&self, app: &Router, id: &str, body: Value) -> Reply {
         self.post(app, &format!("/api/uploads/{id}/commit"), body)
