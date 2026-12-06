@@ -33,6 +33,49 @@ pub(super) fn end_sessions_from(tx: &Transaction<'_>, home_node: &str) -> Result
     )?)
 }
 
+/// The higher role per project wins; tokens, notes and favorites follow `into`.
+fn merge_into(tx: &Transaction<'_>, from: i64, into: i64) -> Result<()> {
+    tx.execute(
+        "UPDATE project_members SET role = (SELECT f.role FROM project_members f
+             WHERE f.project_id = project_members.project_id AND f.user_id = ?1)
+         WHERE user_id = ?2 AND EXISTS (SELECT 1 FROM project_members f
+             WHERE f.project_id = project_members.project_id AND f.user_id = ?1
+               AND (CASE f.role WHEN 'owner' THEN 3 WHEN 'editor' THEN 2 ELSE 1 END)
+                 > (CASE project_members.role WHEN 'owner' THEN 3 WHEN 'editor' THEN 2 ELSE 1 END))",
+        params![from, into],
+    )?;
+    tx.execute(
+        "INSERT OR IGNORE INTO project_members (project_id, user_id, role, via_peer)
+         SELECT project_id, ?2, role, via_peer FROM project_members WHERE user_id = ?1",
+        params![from, into],
+    )?;
+    tx.execute("DELETE FROM project_members WHERE user_id = ?1", [from])?;
+    tx.execute(
+        "UPDATE api_tokens SET user_id = ?2 WHERE user_id = ?1",
+        params![from, into],
+    )?;
+    tx.execute(
+        "UPDATE file_notes SET user_id = ?2 WHERE user_id = ?1",
+        params![from, into],
+    )?;
+    tx.execute(
+        "UPDATE OR IGNORE file_favorites SET user_id = ?2 WHERE user_id = ?1",
+        params![from, into],
+    )?;
+    tx.execute("DELETE FROM sessions WHERE user_id = ?1", [from])?;
+    tx.execute("DELETE FROM file_favorites WHERE user_id = ?1", [from])?;
+    tx.execute("DELETE FROM user_prefs WHERE user_id = ?1", [from])?;
+    tx.execute("DELETE FROM user_avatars WHERE user_id = ?1", [from])?;
+    tx.execute("DELETE FROM invites WHERE user_id = ?1", [from])?;
+    tx.execute("DELETE FROM device_codes WHERE user_id = ?1", [from])?;
+    tx.execute(
+        "DELETE FROM webauthn_credentials WHERE user_id = ?1",
+        [from],
+    )?;
+    tx.execute("DELETE FROM users WHERE id = ?1", [from])?;
+    Ok(())
+}
+
 impl Repo {
     /// Lets (or stops) `peer` vouching for people signing in here. Stopping signs out everyone it
     /// vouched for.
@@ -104,6 +147,52 @@ impl Repo {
                (SELECT id FROM users WHERE home_node = ?1 AND home_user = ?2)",
             params![home_node, home_user],
         )?)
+    }
+
+    /// Makes `user` one that `home_node` vouches for as `home_user`, keeping its id. Passkeys,
+    /// invites and sessions go; tokens stay (docs/decisions/2026-12-06-account-home-move.md). A
+    /// vouched account already made here for the same person is merged in first.
+    pub fn convert_to_linked(&mut self, user: i64, home_node: &str, home_user: i64) -> Result<()> {
+        let home_node = self.node_name(home_node)?;
+        let me = self
+            .user_by_id(user)?
+            .ok_or_else(|| RepoError::NotFound("user".into()))?;
+        if self.home_of(user)?.is_some() {
+            return Err(RepoError::Invalid(
+                "this account is already signed in through another node".into(),
+            ));
+        }
+        if me.role == Role::Admin {
+            return Err(RepoError::Invalid(
+                "a node admin's account cannot move: make someone else an admin and make this \
+                 account a member first"
+                    .into(),
+            ));
+        }
+        let tx = self.conn.transaction()?;
+        let dup: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM users WHERE home_node = ?1 AND home_user = ?2",
+                params![home_node, home_user],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(d) = dup {
+            merge_into(&tx, d, user)?;
+        }
+        tx.execute("DELETE FROM sessions WHERE user_id = ?1", [user])?;
+        tx.execute("DELETE FROM invites WHERE user_id = ?1", [user])?;
+        tx.execute("DELETE FROM device_codes WHERE user_id = ?1", [user])?;
+        tx.execute(
+            "DELETE FROM webauthn_credentials WHERE user_id = ?1",
+            [user],
+        )?;
+        tx.execute(
+            "UPDATE users SET home_node = ?1, home_user = ?2, password_hash = ?3 WHERE id = ?4",
+            params![home_node, home_user, LINKED_MARKER, user],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// The paired node whose key is `pubkey`, if it may vouch for people signing in here.
@@ -241,6 +330,98 @@ mod tests {
         assert!(
             r.user_by_id(id).unwrap().is_some(),
             "the account and its access stay"
+        );
+    }
+
+    #[test]
+    fn converting_an_account_keeps_its_id_access_and_tokens_and_drops_the_rest() {
+        use crate::repo::{Access, Who};
+        let (_t, mut r) = repo();
+        r.create_user_with_role("root", "$argon2id$x", Role::Admin)
+            .unwrap();
+        let henry = r
+            .create_user_with_role("henry", "$argon2id$x", Role::Member)
+            .unwrap();
+        let p = r.create_project("songs").unwrap();
+        r.set_member(p, "henry", Access::Owner).unwrap();
+        r.create_session(henry, "tok", r.now() + 100).unwrap();
+        r.create_api_token(henry, "hash", "laptop", r.now() + 100)
+            .unwrap();
+        r.convert_to_linked(henry, HOME, 3).unwrap();
+        let u = r.user_by_id(henry).unwrap().unwrap();
+        assert_eq!(u.name, "henry");
+        assert_eq!(r.home_of(henry).unwrap().as_deref(), Some(HOME));
+        let (id, hash) = r.user_for_login("henry").unwrap().unwrap();
+        assert_eq!((id, hash.as_str()), (henry, super::LINKED_MARKER));
+        assert!(r.session_user("tok").unwrap().is_none(), "sessions end");
+        assert_eq!(r.list_api_tokens(henry).unwrap().len(), 1, "tokens stay");
+        assert_eq!(
+            r.access(
+                p,
+                Who {
+                    user_id: henry,
+                    role: Role::Member
+                }
+            )
+            .unwrap(),
+            Access::Owner
+        );
+        assert_eq!(r.linked_user(HOME, 3, "henry", "win").unwrap().0, henry);
+    }
+
+    #[test]
+    fn converting_refuses_admins_and_already_vouched_accounts() {
+        let (_t, mut r) = repo();
+        let root = r
+            .create_user_with_role("root", "$argon2id$x", Role::Admin)
+            .unwrap();
+        let err = r.convert_to_linked(root, HOME, 3).unwrap_err().to_string();
+        assert!(err.contains("admin"), "{err}");
+        let (guest, _) = r.linked_user(HOME, 7, "guest", "macmini").unwrap();
+        let err = r.convert_to_linked(guest, HOME, 9).unwrap_err().to_string();
+        assert!(err.contains("another node"), "{err}");
+    }
+
+    #[test]
+    fn converting_merges_a_vouched_account_made_earlier_for_the_same_person() {
+        use crate::repo::{Access, Who};
+        let (_t, mut r) = repo();
+        r.create_user_with_role("root", "$argon2id$x", Role::Admin)
+            .unwrap();
+        let henry = r
+            .create_user_with_role("henry", "$argon2id$x", Role::Member)
+            .unwrap();
+        let (old, old_name) = r.linked_user(HOME, 3, "henry", "win").unwrap();
+        let (a, b) = (
+            r.create_project("a").unwrap(),
+            r.create_project("b").unwrap(),
+        );
+        r.set_member(a, "henry", Access::Viewer).unwrap();
+        r.set_member(a, &old_name, Access::Editor).unwrap();
+        r.set_member(b, &old_name, Access::Viewer).unwrap();
+        r.convert_to_linked(henry, HOME, 3).unwrap();
+        assert!(r.user_by_id(old).unwrap().is_none());
+        assert_eq!(
+            r.access(
+                a,
+                Who {
+                    user_id: henry,
+                    role: Role::Member
+                }
+            )
+            .unwrap(),
+            Access::Editor
+        );
+        assert_eq!(
+            r.access(
+                b,
+                Who {
+                    user_id: henry,
+                    role: Role::Member
+                }
+            )
+            .unwrap(),
+            Access::Viewer
         );
     }
 }

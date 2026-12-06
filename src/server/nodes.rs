@@ -4,6 +4,7 @@
 
 use super::accounts::require_admin;
 use super::error::{ApiError, ApiResult};
+use super::handshake::{self, Purpose};
 use super::session::Session;
 use super::AppState;
 use crate::client::now_secs as now;
@@ -297,13 +298,7 @@ pub async fn same_account_start(
     headers: axum::http::HeaderMap,
     Path(peer): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    use crate::identity::signin;
-    let back = headers
-        .get(axum::http::header::ORIGIN)
-        .and_then(|v| v.to_str().ok())
-        .filter(|o| super::vouch::web_origin(o))
-        .map(str::to_owned);
-    let Some(back) = back.filter(|_| super::session::origin_matches_host(&headers)) else {
+    let Some(back) = handshake::back_address(&headers) else {
         return Err(ApiError::forbidden("start from this node's own page"));
     };
     let (p, home_key) = state
@@ -318,42 +313,23 @@ pub async fn same_account_start(
             "this node has no address on record for that node, so your browser can't be sent there to sign in; set its address first",
         ));
     };
-    let nonce = crate::identity::random_hex(16);
-    let t = now();
-    {
-        let mut pending = state.0.same_account_pending.lock_or_recover();
-        pending.retain(|_, (_, _, until)| *until > t);
-        if pending.len() >= 50 {
-            return Err(ApiError::too_many(
-                "too many pairings at once; try again soon",
-                30,
-            ));
-        }
-        pending.insert(
-            nonce.clone(),
-            (home_key.clone(), s.user_id, t + signin::SIGNIN_TTL_SECS),
-        );
-    }
-    let req = signin::request_for(
-        state.node(),
-        &home_key,
+    let started = handshake::begin(
+        &state,
+        &headers,
         &back,
-        &nonce,
-        t,
-        Some(signin::SAME_ACCOUNT),
-    );
-    let go = format!(
-        "{}/#/vouch/{}",
-        url.trim_end_matches('/'),
-        signin::encode(&req)
-    );
+        (&home_key, &url),
+        Purpose::SameAccount,
+        Some(s.user_id),
+    )?;
     log_info!(
         "signin",
         "{} started pairing {} as their own node",
         s.name,
         p.name
     );
-    Ok(Json(json!({ "go": go, "node": p.name, "url": url })))
+    Ok(Json(
+        json!({ "go": started.go, "node": p.name, "url": url }),
+    ))
 }
 
 /// Checks the signed agreement and has the home node confirm it before marking the pairing as one
@@ -365,38 +341,24 @@ pub async fn same_account_finish(
     Path(peer): Path<String>,
     Json(body): Json<SameAccountFinishBody>,
 ) -> ApiResult<Json<Value>> {
-    use crate::identity::signin;
-    let bad = |e: signin::SigninError| ApiError::bad_request(e.to_string());
-    let a: signin::Assertion = signin::decode(&body.assertion).map_err(bad)?;
-    let t = now();
-    signin::check_assertion(&a, &state.node().public_hex(), t).map_err(bad)?;
-    signin::expect_purpose(&a, Some(signin::SAME_ACCOUNT)).map_err(bad)?;
-    let (p, home_key, home_pq) = state
+    let a = handshake::open(&state, &body.assertion, Purpose::SameAccount)?;
+    let (p, home_key, ok) = state
         .with_read({
-            let peer = peer.clone();
+            let (peer, a) = (peer.clone(), a.clone());
             move |r| {
                 let p = r.peer_by_name(&peer)?;
                 let key = r.wire_key(&p)?;
-                let pq = r.peer_key(&p.pubkey, crate::identity::Alg::MlDsa87)?;
-                Ok((p, key, pq))
+                let ok = handshake::pq_ok(r, &p, &a)?;
+                Ok((p, key, ok))
             }
         })
         .await?;
-    signin::check_assertion_pq(&a, home_pq.as_deref()).map_err(bad)?;
-    let waiting = state
-        .0
-        .same_account_pending
-        .lock_or_recover()
-        .remove(&a.nonce);
-    match waiting {
-        Some((home, who, until))
-            if home == home_key && a.home == home_key && who == s.user_id && until > t => {}
-        _ => {
-            return Err(ApiError::forbidden(
-                "that pairing was not started here, was already used, or has expired; start again",
-            ))
-        }
+    if !ok || a.home != home_key {
+        return Err(ApiError::bad_request(
+            "that answer was not signed by the node it names",
+        ));
     }
+    handshake::claim(&state, &a, Purpose::SameAccount, Some(s.user_id))?;
     let Some(url) = p.url.clone() else {
         return Err(ApiError::bad_request(
             "this node has no address on record for that node",

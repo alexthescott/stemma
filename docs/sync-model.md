@@ -87,6 +87,16 @@ A person with an account on node A signs in on node B without a second password.
 - The message formats are in `src/identity/signin.rs`; the HTTP is `src/server/vouch.rs`.
 2. **Watch mode.** Resolved: `stemma watch` only looks (read-only; the server's own fetch runs every five minutes) and never sends or changes anything.
 
+## Moving an account's home (built)
+
+A person with an account on A who sets up a node of their own (W) can make W the home of that account. The row on A is converted in place, so its id, memberships, project-admin roles and tokens stay; only who proves the person is who changes. No password or hash is copied either way.
+
+- **Before.** A and W are paired and A's admin has turned on "sign in with this node" for W (the same right a vouched sign-in needs). The person is signed in on A in a browser, is not themselves vouched there, and is not a node admin (an admin is demoted first; a vouched account cannot be admin except on a `same` pairing).
+- **The flow** is the sign-in handshake with the roles reversed and `purpose = move-home` signed into both messages, so it passes as neither a sign-in nor a same-account pairing. A, after a fresh password or passkey check, signs a request for W. The person signs in on W and confirms; W signs an assertion naming their account there (never one W itself got through vouching). Back on A, in one transaction: `home_node` / `home_user` become W and its id, the password is replaced by the vouched marker, passkeys and sessions are removed. API tokens are kept. A vouched row for the same (W, id) that already exists is merged into this one first.
+- **After.** The account signs in on A only through W, for a day at a time, as a member. Tokens made before keep working until they expire or are revoked (`docs/decisions/2026-12-06-account-home-move.md`); none can be made, since there is no password.
+- **Projects.** Moving the account moves no data. Afterwards A offers the projects the person administers to W (the project-admin "allow clone" act, unless a node admin has switched cloning off for the pairing); W then brings them in with its normal pull.
+- The messages are in `src/identity/signin.rs`; the HTTP is `src/server/account_move.rs`, on the handshake it shares with sign-in and pairing (`src/server/handshake.rs`); the conversion is `Repo::convert_to_linked`.
+
 ## People, nodes and projects (built, owner decisions 2026-11-23)
 
 Status: built on branch `sync-model-nodes-build` (record: `docs/archive/build-plan-nodes.md`). What the build settled:
@@ -102,7 +112,7 @@ Status: built on branch `sync-model-nodes-build` (record: `docs/archive/build-pl
   work from any device. Everything that turns something on needs the at-computer passkey.
 - **A vouched account may be node admin here only on a `same` pairing** (stage 10): granted by the local admin at the
   computer, taken away at once by marking the pairing `other` or unpairing, and confirmed at the computer by signing in
-  through its home node there (it has no passkey made here). Making your own node the home of your account is not built.
+  through its home node there (it has no passkey made here). Making your own node the home of your account is in "Moving an account's home".
 
 The picture it serves: one person makes music on a Mac mini (node), a laptop (client) and a Windows PC (node), and friends
 join either by syncing folders or by pairing a node of their own (a Raspberry Pi, say) that their own computers sync with.

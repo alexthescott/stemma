@@ -687,3 +687,172 @@ async fn an_admin_who_signs_in_through_their_own_node_at_this_computer_may_chang
         ask.json()
     );
 }
+
+const HENRY_PW: &str = "henry-password-1";
+
+/// A is the host where Henry (a member who owns "songs") has an account; B is his own node, whose
+/// admin stands for his account there. A lets B vouch for people.
+async fn henry_moves() -> (Env, Env, (String, String)) {
+    let (a, b) = pair(false).await;
+    a.state
+        .with_repo(|r| {
+            let id = r.create_user_with_role(
+                "henry",
+                &crate::server::auth::hash_password(HENRY_PW).unwrap(),
+                crate::repo::Role::Member,
+            )?;
+            let p = r.create_project("songs")?;
+            r.set_member(p, "henry", crate::repo::Access::Owner)?;
+            r.create_api_token(id, "tokhash", "laptop", r.now() + 1000)?;
+            r.set_peer_signin("pc", true)?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let henry = login_as(&a.app, "henry", HENRY_PW).await;
+    (a, b, henry)
+}
+
+async fn move_start(a: &Env, who: &(String, String), password: &str) -> Reply {
+    let home = a
+        .state
+        .with_read(|r| Ok(r.peer_by_name("pc")?.pubkey))
+        .await
+        .unwrap();
+    post_from(
+        a,
+        who,
+        "/api/account/move/start",
+        json!({ "home": home, "password": password }),
+        Method::POST,
+    )
+    .await
+}
+
+async fn move_answer(b: &Env, go: &str) -> String {
+    let v = vouch(b, after(go, "/#/vouch/")).await;
+    assert_eq!(v.status, StatusCode::OK, "{:?}", v.json());
+    let back = v.json()["go"].as_str().unwrap().to_owned();
+    assert!(back.starts_with("http://localhost/#/move-home/"), "{back}");
+    after(&back, "/#/move-home/").to_owned()
+}
+
+async fn move_finish(a: &Env, who: &(String, String), assertion: &str, nonce: &str) -> Reply {
+    send(
+        &a.app,
+        Method::POST,
+        "/api/account/move/finish",
+        Req {
+            csrf: Some(&who.1),
+            json: Some(json!({ "assertion": assertion })),
+            extra: vec![
+                ("origin", "http://localhost".into()),
+                (
+                    "cookie",
+                    format!("stemma_session={}; stemma_move={nonce}", who.0),
+                ),
+            ],
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+fn move_nonce(r: &Reply) -> String {
+    r.header("set-cookie")
+        .strip_prefix("stemma_move=")
+        .and_then(|s| s.split(';').next())
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn a_member_moves_their_account_home_to_their_own_node() {
+    let (a, b, henry) = henry_moves().await;
+    a.state
+        .with_repo(|r| r.set_peer_cloning("pc", Some(true)))
+        .await
+        .unwrap();
+    let s = move_start(&a, &henry, HENRY_PW).await;
+    assert_eq!(s.status, StatusCode::OK, "{:?}", s.json());
+    let go = s.json()["go"].as_str().unwrap().to_owned();
+    assert!(go.starts_with("http://b.test/#/vouch/"), "{go}");
+    let assertion = move_answer(&b, &go).await;
+    let done = move_finish(&a, &henry, &assertion, &move_nonce(&s)).await;
+    assert_eq!(done.status, StatusCode::OK, "{:?}", done.json());
+    assert_eq!(done.json()["offered"], json!(["songs"]));
+
+    assert_eq!(
+        get(&a.app, "/api/me", &henry.0).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        try_login(&a.app, "henry", HENRY_PW).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    let kb = b.state.node().public_hex();
+    let (id, name, tokens, offered) = a
+        .state
+        .with_repo(move |r| {
+            let (id, name) = r.linked_user(&kb, 1, "alex", "pc")?;
+            let allowed = r.peer_by_name("pc")?;
+            let offered: Vec<String> = r
+                .peer_projects(allowed.id)?
+                .into_iter()
+                .map(|p| p.0)
+                .collect();
+            Ok((id, name, r.list_api_tokens(id)?.len(), offered))
+        })
+        .await
+        .unwrap();
+    assert_eq!(name, "henry");
+    assert_eq!(tokens, 1);
+    assert_eq!(offered, vec!["songs".to_owned()]);
+    assert!(id > 0);
+}
+
+#[tokio::test]
+async fn a_move_needs_the_password_the_right_browser_and_a_member_account() {
+    let (a, b, henry) = henry_moves().await;
+    let wrong = move_start(&a, &henry, "not-the-password").await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+    let s = move_start(&a, &henry, HENRY_PW).await;
+    let go = s.json()["go"].as_str().unwrap().to_owned();
+    let assertion = move_answer(&b, &go).await;
+    let other_browser =
+        move_finish(&a, &henry, &assertion, "0123456789abcdef0123456789abcdef").await;
+    assert_eq!(other_browser.status, StatusCode::FORBIDDEN);
+    let as_signin = finish(&b, &assertion, Some(&move_nonce(&s))).await;
+    assert_eq!(as_signin.status, StatusCode::BAD_REQUEST);
+    // The wrong tries spent nothing: the right browser still finishes it, once.
+    let ok = move_finish(&a, &henry, &assertion, &move_nonce(&s)).await;
+    assert_eq!(ok.status, StatusCode::OK, "{:?}", ok.json());
+    let again = move_finish(&a, &henry, &assertion, &move_nonce(&s)).await;
+    assert_ne!(again.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_admin_or_a_node_not_allowed_to_vouch_cannot_take_an_account() {
+    let (a, _b, henry) = henry_moves().await;
+    let admin = a.admin().await;
+    let r = move_start(&a, &admin, PASSWORD).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+    a.state
+        .with_repo(|r| r.set_peer_signin("pc", false))
+        .await
+        .unwrap();
+    let r = move_start(&a, &henry, HENRY_PW).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_node_admins_cloning_switch_outranks_the_offer_of_projects_after_a_move() {
+    let (a, b, henry) = henry_moves().await;
+    let s = move_start(&a, &henry, HENRY_PW).await;
+    let go = s.json()["go"].as_str().unwrap().to_owned();
+    let assertion = move_answer(&b, &go).await;
+    let done = move_finish(&a, &henry, &assertion, &move_nonce(&s)).await;
+    assert_eq!(done.status, StatusCode::OK, "{:?}", done.json());
+    assert_eq!(done.json()["offered"], json!([]));
+    assert_eq!(done.json()["skipped"], json!(["songs"]));
+}

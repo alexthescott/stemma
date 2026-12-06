@@ -13,7 +13,7 @@ import { syncHubView } from './synchub.js';
 import { isSetupAddress, syncSetupView } from './syncsetup.js';
 import { foldersView } from './folders.js';
 import { welcomeView } from './setup.js';
-import { rememberAfterSignin, sameAccountView, signinFromView, takeAfterSignin, vouchView } from './vouch.js';
+import { rememberAfterSignin, moveHomeView, sameAccountView, signinFromView, takeAfterSignin, vouchView } from './vouch.js';
 import { loadPrefs, toggleTheme, isDark, resetPrefs, refreshPrefsOnReturn } from './prefs.js';
 import { loadInstance, localFolders, machineAdmin } from './instance.js';
 import { avatar } from './avatar.js';
@@ -64,6 +64,9 @@ function parseHash() {
     const same = /^\/same-account\/([0-9a-f]+)$/.exec(path);
     if (same)
         return { view: 'same-account', token: same[1] };
+    const move = /^\/move-home\/([0-9a-f]+)$/.exec(path);
+    if (move)
+        return { view: 'move-home', token: move[1] };
     return { view: 'projects' };
 }
 // One banner for the page's life: its listener is added once, not on every render.
@@ -352,6 +355,8 @@ async function renderPage() {
             await vouchView(main, route.token, user);
         else if (route.view === 'same-account')
             await sameAccountView(main, route.token);
+        else if (route.view === 'move-home')
+            await moveHomeView(main, route.token);
         else if (route.view === 'project')
             await projectView(main, route.name, route.params, user);
         else

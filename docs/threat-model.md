@@ -43,6 +43,11 @@ reached) and `docs/sync-model.md` (accounts, signing in with another node).
   minutes; from anywhere else it is an admin who can change nothing on the machine. That check is weaker than
   a `localhost` passkey (it trusts the locality headers and the home node), which is the cost of the choice.
   For anyone else on a paired node, make a separate account here.
+- **Moving an account's home** (`docs/sync-model.md`) needs both the person's fresh credential on this node and their
+  confirmation on the new home, in a message signed with its own purpose (`move-home`), so neither a sign-in nor a
+  same-account pairing can be replayed as one. After it the account is vouched: a member, never an admin. API tokens
+  made before the move outlive the vouched day-long session; that is the cost of not breaking the person's clients,
+  and unpairing the new home or turning its sign-in off ends them.
 - **Node admin acts only on the node.** The exceptions only reduce harm: unpairing, turning sign-in or cloning off, and
   marking a pairing `other` work from any device without a passkey (`session::harm_reducing`, with a small body limit).
   Anything that turns something on needs the at-computer passkey.

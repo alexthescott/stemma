@@ -115,7 +115,7 @@ replaced without a copy in `.stemma-trash/`.
 
 Gaps:
 
-- **gap**: making your own node the home of your account is not built, so identity does not carry over.
+- Making your own node the home of your account is built (`docs/sync-model.md`, "Moving an account's home"): the member account on the host is converted in place and then answers to the new node.
 - **gap**: no guided "promote this client to a node".
 - A member who is not a project admin cannot take a project with them; the host's project admin must allow the clone.
 

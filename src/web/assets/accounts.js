@@ -137,58 +137,95 @@ function addDialog(rerender) {
     dialog.showModal();
     name.focus();
 }
-export function passwordDialog() {
-    const current = h('input', { type: 'password', autocomplete: 'current-password', required: true });
-    const next = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
-    const again = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
+/** A modal form with an error line and cancel / submit buttons. `submit` may throw: the message is
+ *  shown and the dialog stays; call `close` when done. */
+function formDialog(o) {
     const error = h('p', { class: 'error', role: 'alert' });
     const dialog = h('dialog', null, h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
             e.preventDefault();
             error.textContent = '';
-            if (next.value !== again.value) {
-                error.textContent = 'the new passwords do not match.';
-                return;
-            }
             try {
-                await post(accountUrls.password, { current: current.value, new: next.value });
-                dialog.close();
+                await o.submit(() => dialog.close());
             }
             catch (err) {
                 error.textContent = errorText(err);
             }
-        } }, h('h2', null, 'change password'), h('p', { class: 'muted' }, 'your other sessions are signed out.'), h('label', null, 'Current password', current), h('label', null, 'New password (at least 8 characters)', next), h('label', null, 'Repeat new password', again), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'change password'))));
+        } }, h('h2', null, o.title), ...o.fields, error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), o.ok ? h('button', { type: 'submit', class: 'button primary' }, o.ok) : '')));
     whenClosed(dialog);
     document.body.append(dialog);
     dialog.showModal();
-    current.focus();
+    o.focus?.focus();
+    if (o.focus?.type === 'text')
+        o.focus.select();
+}
+export function passwordDialog() {
+    const current = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+    const next = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
+    const again = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
+    formDialog({
+        title: 'change password', ok: 'change password', focus: current,
+        fields: [
+            h('p', { class: 'muted' }, 'your other sessions are signed out.'),
+            h('label', null, 'Current password', current),
+            h('label', null, 'New password (at least 8 characters)', next),
+            h('label', null, 'Repeat new password', again)
+        ],
+        submit: async (close) => {
+            if (next.value !== again.value)
+                throw new Error('the new passwords do not match.');
+            await post(accountUrls.password, { current: current.value, new: next.value });
+            close();
+        },
+    });
+}
+/** Sends the browser to a paired node to confirm it as this account's home (docs/sync-model.md, "Moving an account's home"). */
+export async function moveHomeDialog() {
+    const { homes } = await get('/api/signin/homes');
+    if (!homes.length) {
+        formDialog({ title: 'move this account to my own node', fields: [
+                h('p', { class: 'muted' }, 'no paired node may sign people in here yet. pair your node, then ask this node\u2019s admin to turn on "sign in with this node" for it.')
+            ],
+            submit: async () => { } });
+        return;
+    }
+    const pick = h('select', { required: true }, homes.map((n) => h('option', { value: n.node }, n.name)));
+    const current = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+    formDialog({
+        title: 'move this account to my own node', ok: 'continue',
+        fields: [
+            h('p', { class: 'muted' }, 'the node you pick becomes where you sign in here. your projects, access and devices stay; this password and your passkeys stop working, and you sign in here through that node from then on. you are sent there to confirm.'),
+            h('label', null, 'Your node', pick),
+            h('label', null, 'Current password', current)
+        ],
+        submit: async () => {
+            const r = await post('/api/account/move/start', { home: pick.value, password: current.value });
+            location.assign(r.go);
+        },
+    });
 }
 /** Renames the signed-in account. Sessions, passkeys and devices stay signed in; the page reloads
  *  so every place that shows the name picks up the new one. */
 export function nameDialog(user) {
     const name = h('input', { type: 'text', value: user, autocomplete: 'username', required: true, maxlength: 64, pattern: '\\S+', spellcheck: 'false', autocapitalize: 'off' });
     const current = h('input', { type: 'password', autocomplete: 'current-password', required: true });
-    const error = h('p', { class: 'error', role: 'alert' });
-    const dialog = h('dialog', null, h('form', { method: 'dialog', class: 'stack', onsubmit: async (e) => {
-            e.preventDefault();
-            error.textContent = '';
+    formDialog({
+        title: 'change name', ok: 'change name', focus: name,
+        fields: [
+            h('p', { class: 'muted' }, 'you sign in with the new name from now on. you stay signed in everywhere, and earlier versions still show the old name as their author.'),
+            h('label', null, 'New name (no spaces)', name),
+            h('label', null, 'Current password', current)
+        ],
+        submit: async (close) => {
             const next = name.value.trim();
             if (next === user) {
-                dialog.close();
+                close();
                 return;
             }
-            try {
-                await post(accountUrls.name, { name: next, current: current.value });
-                dialog.close();
-                location.reload();
-            }
-            catch (err) {
-                error.textContent = errorText(err);
-            }
-        } }, h('h2', null, 'change name'), h('p', { class: 'muted' }, 'you sign in with the new name from now on. you stay signed in everywhere, and earlier versions still show the old name as their author.'), h('label', null, 'New name (no spaces)', name), h('label', null, 'Current password', current), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), h('button', { type: 'submit', class: 'button primary' }, 'change name'))));
-    whenClosed(dialog);
-    document.body.append(dialog);
-    dialog.showModal();
-    name.select();
+            await post(accountUrls.name, { name: next, current: current.value });
+            close();
+            location.reload();
+        },
+    });
 }
 function deviceGuess() {
     const p = (navigator.userAgentData?.platform || navigator.platform || '').toLowerCase();

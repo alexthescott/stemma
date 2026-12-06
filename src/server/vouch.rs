@@ -3,12 +3,11 @@
 //! node or turning its right off ends those sessions at once.
 
 use super::error::{ApiError, ApiResult};
+use super::handshake::{self, Purpose};
 use super::session::{self, Session};
 use super::state::AppState;
 use crate::client::now_secs as now;
-use crate::identity::random_hex;
-use crate::identity::signin::{self, Assertion, Request, SIGNIN_TTL_SECS};
-use crate::locks::LockOrRecover;
+use crate::identity::signin::{self, Assertion, Request};
 use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
@@ -17,13 +16,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 pub const VOUCHED_SESSION_SECS: u64 = 24 * 3600;
-/// The cookie tying a sign-in to the browser that started it, so nobody can hand someone else a
-/// link that signs them in as the sender.
-const STATE_COOKIE: &str = "stemma_signin";
-/// Most sign-ins waiting at once (each ends within `SIGNIN_TTL_SECS`).
-const MAX_PENDING: usize = 1000;
 
-const HTTPS: &str = "https://";
+pub(super) const HTTPS: &str = "https://";
 
 /// A page address the browser can be sent back to: plain http(s), nothing else.
 pub(super) fn web_origin(s: &str) -> bool {
@@ -53,14 +47,8 @@ pub(super) async fn start(
     headers: HeaderMap,
     Json(body): Json<StartBody>,
 ) -> ApiResult<Response> {
-    // The page's own address is where the browser comes back to. The exposure guard has already
-    // refused a Host this node does not answer at, and the origin must match it.
-    let back = headers
-        .get(header::ORIGIN)
-        .and_then(|v| v.to_str().ok())
-        .filter(|o| web_origin(o))
-        .map(str::to_owned);
-    let Some(back) = back.filter(|_| session::origin_matches_host(&headers)) else {
+    // The exposure guard has already refused a Host this node does not answer at.
+    let Some(back) = handshake::back_address(&headers) else {
         return Err(ApiError::forbidden(
             "start signing in from this node's own page",
         ));
@@ -81,35 +69,18 @@ pub(super) async fn start(
             "this node does not know where that node is",
         ));
     };
-    let nonce = random_hex(16);
-    let t = now();
-    {
-        let mut pending = state.0.signins_pending.lock_or_recover();
-        pending.retain(|_, (_, until)| *until > t);
-        if pending.len() >= MAX_PENDING {
-            return Err(ApiError::too_many(
-                "too many sign-ins at once; try again soon",
-                30,
-            ));
-        }
-        pending.insert(nonce.clone(), (home_key.clone(), t + SIGNIN_TTL_SECS));
-    }
-    let req = signin::request(state.node(), &home_key, &back, &nonce, t);
-    let go = format!(
-        "{}/#/vouch/{}",
-        url.trim_end_matches('/'),
-        signin::encode(&req)
-    );
-    let mut cookie = format!(
-        "{STATE_COOKIE}={nonce}; HttpOnly; SameSite=Lax; Path=/api/signin; Max-Age={SIGNIN_TTL_SECS}"
-    );
-    if session::is_https(&headers, state.0.opts.secure_cookies) || back.starts_with(HTTPS) {
-        cookie.push_str("; Secure");
-    }
+    let started = handshake::begin(
+        &state,
+        &headers,
+        &back,
+        (&home_key, &url),
+        Purpose::SignIn,
+        None,
+    )?;
     log_info!("signin", "sign-in with {} started", peer.name);
     Ok((
-        [(header::SET_COOKIE, cookie)],
-        Json(json!({ "go": go, "node": peer.name })),
+        [(header::SET_COOKIE, started.cookie.unwrap_or_default())],
+        Json(json!({ "go": started.go, "node": peer.name })),
     )
         .into_response())
 }
@@ -139,14 +110,10 @@ pub(super) async fn vouch(
     if !web_origin(&req.back) || req.back.contains(['#', '?', ' ']) {
         return Err(ApiError::bad_request("that sign-in link is not valid"));
     }
-    let same_account = match req.purpose.as_deref() {
-        None => false,
-        Some(signin::SAME_ACCOUNT) => true,
-        Some(_) => {
-            return Err(ApiError::bad_request(
-                "that link was made for something else",
-            ))
-        }
+    let Some(purpose) = Purpose::from_wire(req.purpose.as_deref()) else {
+        return Err(ApiError::bad_request(
+            "that link was made for something else",
+        ));
     };
     let visitor = req.visitor.clone();
     let (peer, visitor_pq) = state
@@ -170,7 +137,7 @@ pub(super) async fn vouch(
     }
     // Pairing nodes as one's own hands that node a copy of the person's projects and access, so
     // only a node admin here may agree to it.
-    if same_account && s.role != crate::repo::Role::Admin {
+    if purpose == Purpose::SameAccount && s.role != crate::repo::Role::Admin {
         return Err(ApiError::forbidden(
             "only a node admin can pair a node as their own; sign in as an admin",
         ));
@@ -178,28 +145,28 @@ pub(super) async fn vouch(
     if body.peek {
         return Ok(Json(json!({
             "node": peer.name, "back": req.back,
-            "purpose": if same_account { Some(signin::SAME_ACCOUNT) } else { None },
+            "purpose": req.purpose,
         })));
     }
     let a = signin::vouch(state.node(), &req, s.user_id, &s.name).map_err(bad)?;
-    let page = if same_account {
-        "same-account"
-    } else {
-        "signin-from"
-    };
-    if same_account {
-        log_info!(
+    match purpose {
+        Purpose::SignIn => log_info!("signin", "vouched for {} at {}", s.name, peer.name),
+        Purpose::SameAccount => log_info!(
             "signin",
             "{} agreed that {} is their own node",
             s.name,
             peer.name
-        );
-    } else {
-        log_info!("signin", "vouched for {} at {}", s.name, peer.name);
+        ),
+        Purpose::MoveHome => log_info!(
+            "signin",
+            "{} agreed that {} becomes the home of their account there",
+            s.name,
+            peer.name
+        ),
     }
     Ok(Json(json!({
         "node": peer.name,
-        "go": format!("{}/#/{page}/{}", req.back.trim_end_matches('/'), signin::encode(&a)),
+        "go": format!("{}/#/{}/{}", req.back.trim_end_matches('/'), purpose.page(), signin::encode(&a)),
     })))
 }
 
@@ -217,43 +184,15 @@ pub(super) async fn finish(
     if !session::origin_matches_host(&headers) {
         return Err(ApiError::forbidden("cross-site login refused"));
     }
-    let bad = |e: signin::SigninError| ApiError::bad_request(e.to_string());
-    let a: Assertion = signin::decode(&body.assertion).map_err(bad)?;
-    let t = now();
-    signin::check_assertion(&a, &state.node().public_hex(), t).map_err(bad)?;
-    // An answer to "pair my nodes" is never a sign-in.
-    signin::expect_purpose(&a, None).map_err(bad)?;
-    let mine = session::cookie_value(&headers, STATE_COOKIE).unwrap_or("");
-    if !session::secrets_equal(mine, &a.nonce) {
-        log_warn!(
-            "signin",
-            "an assertion arrived in a browser that did not start it"
-        );
-        return Err(ApiError::forbidden(
-            "start signing in from this browser again",
-        ));
-    }
-    let waiting = state.0.signins_pending.lock_or_recover().remove(&a.nonce);
-    match waiting {
-        Some((home, until)) if home == a.home && until > t => {}
-        _ => {
-            return Err(ApiError::forbidden(
-                "that sign-in was already used or has expired; start again",
-            ))
-        }
-    }
+    let a = handshake::open(&state, &body.assertion, Purpose::SignIn)?;
+    handshake::check_browser(&headers, Purpose::SignIn, &a)?;
+    handshake::claim(&state, &a, Purpose::SignIn, None)?;
     let linked = state
         .with_repo(move |r| {
             let Some(peer) = r.signin_peer(&a.home)? else {
                 return Ok(None);
             };
-            let pq = r.peer_key(&peer.pubkey, crate::identity::Alg::MlDsa87)?;
-            if signin::check_assertion_pq(&a, pq.as_deref()).is_err() {
-                log_warn!(
-                    "signin",
-                    "{} sent an assertion without a good ML-DSA signature",
-                    peer.name
-                );
+            if !handshake::pq_ok(r, &peer, &a)? {
                 return Ok(None);
             }
             let Assertion {
@@ -270,9 +209,9 @@ pub(super) async fn finish(
     let mut resp =
         super::signin::issue_session_for(&state, id, &local, &headers, VOUCHED_SESSION_SECS, here)
             .await?;
-    if let Ok(v) = HeaderValue::from_str(&format!(
-        "{STATE_COOKIE}=; HttpOnly; SameSite=Lax; Path=/api/signin; Max-Age=0"
-    )) {
+    if let Some(v) =
+        handshake::clear_cookie(Purpose::SignIn).and_then(|c| HeaderValue::from_str(&c).ok())
+    {
         resp.headers_mut().append(header::SET_COOKIE, v);
     }
     Ok(resp)

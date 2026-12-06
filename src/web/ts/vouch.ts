@@ -42,17 +42,43 @@ export function homeButtons(error: HTMLElement): HTMLElement {
   return row;
 }
 
-/** At the home node: another node asks to sign the person in there. Shown once signed in here. */
+type Asked = { node: string; back: string; purpose?: string | null };
+
+const ASKS: Record<string, (a: Asked, user: string) => { head: string; box: string; yes: string; no: string; text: (Node | string)[] }> = {
+  '': (a, user) => ({
+    head: 'sign in elsewhere', box: `${a.node} asks who you are`, yes: `sign in at ${a.node}`, no: 'cancel',
+    text: [
+      h('p', null, `${a.node} wants to sign you in as `, h('strong', null, user), ' from this node.'),
+      h('p', { class: 'muted' }, `you go back to ${a.back} afterwards. ${a.node} decides what you can see there; this node shares nothing by it.`)],
+  }),
+  'same-account': (a, user) => ({
+    head: 'pair your own node', box: `is ${a.node} your node?`, yes: `yes, ${a.node} is my node`, no: 'no',
+    text: [
+      h('p', null, `${a.node} says it is another node of yours, and asks you to confirm as `, h('strong', null, user), ' from this node.'),
+      h('p', null, `if you agree, your projects and your access to them are copied to ${a.node} when it pulls. you stay an admin only on this node.`),
+      h('p', { class: 'muted' }, `you go back to ${a.back} afterwards to finish. say no if ${a.node} belongs to someone else.`)],
+  }),
+  'move-home': (a, user) => ({
+    head: 'move your account here', box: `move your account on ${a.node} here?`, yes: 'yes, move my account to this node', no: 'no',
+    text: [
+      h('p', null, `${a.node} asks to make this node the place its account for you signs in, confirmed as `, h('strong', null, user), '.'),
+      h('p', null, `if you agree, you sign in on ${a.node} through this node from then on, for a day at a time. nothing is copied from either node.`),
+      h('p', { class: 'muted' }, `you go back to ${a.back} afterwards to finish. say no if that account is not yours.`)],
+  }),
+};
+
+/** At the home node: another node asks to sign the person in, pair as theirs, or take over their account. */
 export async function vouchView(root: HTMLElement, request: string, user: string) {
   const error = h('p', { class: 'error', role: 'alert' });
-  let asking: { node: string; back: string; purpose?: string | null };
+  let asking: Asked;
   try {
-    asking = await post<{ node: string; back: string; purpose?: string | null }>('/api/signin/vouch', { request, peek: true });
+    asking = await post<Asked>('/api/signin/vouch', { request, peek: true });
   } catch (err) {
     clear(root);
     root.append(windowBox('sign in elsewhere', [h('p', { class: 'error' }, errorText(err)), h('a', { class: 'button', href: '#/' }, 'back to projects')]));
     return;
   }
+  const ask = (ASKS[asking.purpose || ''] || ASKS[''])(asking, user);
   const go: HTMLButtonElement = h('button', { type: 'button', class: 'button primary', onclick: async () => {
     go.disabled = true;
     error.textContent = '';
@@ -60,48 +86,38 @@ export async function vouchView(root: HTMLElement, request: string, user: string
       const r = await post<{ go: string }>('/api/signin/vouch', { request });
       location.assign(r.go);
     } catch (err) { error.textContent = errorText(err); go.disabled = false; }
-  } }, asking.purpose === 'same-account' ? `yes, ${asking.node} is my node` : `sign in at ${asking.node}`);
+  } }, ask.yes);
   clear(root);
-  if (asking.purpose === 'same-account') {
-    root.append(
-      h('div', { class: 'page-head' }, h('h1', null, 'pair your own node')),
-      windowBox(`is ${asking.node} your node?`, [
-        h('p', null, `${asking.node} says it is another node of yours, and asks you to confirm as `, h('strong', null, user), ' from this node.'),
-        h('p', null, `if you agree, your projects and your access to them are copied to ${asking.node} when it pulls. you stay an admin only on this node.`),
-        h('p', { class: 'muted' }, `you go back to ${asking.back} afterwards to finish. say no if ${asking.node} belongs to someone else.`),
-        error,
-        h('div', { class: 'row' }, go, h('a', { class: 'button', href: '#/' }, 'no'))]));
-    return;
-  }
   root.append(
-    h('div', { class: 'page-head' }, h('h1', null, 'sign in elsewhere')),
-    windowBox(`${asking.node} asks who you are`, [
-      h('p', null, `${asking.node} wants to sign you in as `, h('strong', null, user), ' from this node.'),
-      h('p', { class: 'muted' }, `you go back to ${asking.back} afterwards. ${asking.node} decides what you can see there; this node shares nothing by it.`),
-      error,
-      h('div', { class: 'row' }, go, h('a', { class: 'button', href: '#/' }, 'cancel'))]));
+    h('div', { class: 'page-head' }, h('h1', null, ask.head)),
+    windowBox(ask.box, [...ask.text, error, h('div', { class: 'row' }, go, h('a', { class: 'button', href: '#/' }, ask.no))]));
+}
+
+/** The page for an answer to a request this node made: runs `finish`, then `done` fills in the result or the error shows. */
+async function answerPage<T>(root: HTMLElement, heading: string, working: string, finish: () => Promise<T>, done: (result: T, status: HTMLElement) => void, back = { href: '#/', text: 'back to projects' }) {
+  clear(root);
+  const status = h('p', { class: 'muted', role: 'status' }, working);
+  root.append(h('div', { class: 'page-head' }, h('h1', null, heading)), windowBox(heading, [status]));
+  try {
+    done(await finish(), status);
+  } catch (err) {
+    status.className = 'error';
+    status.textContent = errorText(err);
+    status.after(h('a', { class: 'button', href: back.href }, back.text));
+  }
 }
 
 /** Back at the node that asked, with the home node's agreement that it is the person's own: finish pairing. */
 export async function sameAccountView(root: HTMLElement, assertion: string) {
-  clear(root);
-  const status = h('p', { class: 'muted', role: 'status' }, 'pairing…');
-  root.append(
-    h('div', { class: 'page-head' }, h('h1', null, 'pair your own node')),
-    windowBox('pairing', [status]));
   let peer = '';
   try { peer = sessionStorage.getItem('stemma:same-account-peer') || ''; sessionStorage.removeItem('stemma:same-account-peer'); } catch { /* none */ }
-  const fail = (text: string) => {
-    status.className = 'error';
-    status.textContent = text;
-    status.after(h('a', { class: 'button', href: '#/sync/nodes' }, 'back to nodes'));
-  };
-  if (!peer) { fail('this page does not know which node was being paired. start again from the node\u2019s page.'); return; }
-  try {
-    const r = await post<{ person: string }>(`/api/nodes/${encodeURIComponent(peer)}/same-account/finish`, { assertion });
+  await answerPage(root, 'pair your own node', 'pairing…', async () => {
+    if (!peer) throw new Error('this page does not know which node was being paired. start again from the node\u2019s page.');
+    return post<{ person: string }>(`/api/nodes/${encodeURIComponent(peer)}/same-account/finish`, { assertion });
+  }, (r, status) => {
     status.textContent = `${peer} is now your own node. you appear here as ${r.person}; sync to bring your projects and access over.`;
     status.after(h('a', { class: 'button primary', href: '#/sync/nodes' }, 'back to nodes'));
-  } catch (err) { fail(errorText(err)); }
+  }, { href: '#/sync/nodes', text: 'back to nodes' });
 }
 
 /** Back at the visited node with the home node's answer: finish signing in. */
@@ -118,4 +134,21 @@ export async function signinFromView(root: HTMLElement, assertion: string, onSig
     status.textContent = errorText(err);
     status.after(h('a', { class: 'button', href: '#/login' }, 'back to sign in'));
   }
+}
+
+type Moved = { node: string; offered: string[]; skipped: string[] };
+const moved = new Map<string, Promise<Moved>>();
+
+/** Finishes the move once per answer, so a redraw of the page does not ask again. */
+export async function moveHomeView(root: HTMLElement, assertion: string) {
+  await answerPage(root, 'move your account', 'moving…', () => {
+    if (!moved.has(assertion)) moved.set(assertion, post<Moved>('/api/account/move/finish', { assertion }));
+    return moved.get(assertion)!;
+  }, (r, status) => {
+    status.textContent = `done. this account now signs in through ${r.node}.`;
+    const list = (names: string[]) => h('ul', null, names.map((n) => h('li', null, n)));
+    if (r.offered.length) status.after(h('p', null, `${r.node} can now bring in the projects you administer here:`), list(r.offered));
+    if (r.skipped.length) status.after(h('p', { class: 'muted' }, `this node\u2019s admin has cloning off for ${r.node}, so these were not offered:`), list(r.skipped));
+    status.after(h('a', { class: 'button primary', href: '#/login' }, `sign in through ${r.node}`));
+  });
 }

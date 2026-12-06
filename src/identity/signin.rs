@@ -13,6 +13,9 @@ const REQUEST_PREFIX_PQ: &str = "stemma-signin-request-v2";
 const ASSERTION_PREFIX_PQ: &str = "stemma-signin-v2";
 /// Purpose of a request pairing two nodes as one person's own; signing in has no purpose.
 pub const SAME_ACCOUNT: &str = "same-account";
+/// Purpose of a request asking a person's own node to become the home of their account
+/// (docs/sync-model.md, "Moving an account's home").
+pub const MOVE_HOME: &str = "move-home";
 /// From pressing "sign in with another node" to arriving back.
 pub const SIGNIN_TTL_SECS: u64 = 600;
 /// A real message is under 2 KB of hex.
@@ -148,6 +151,7 @@ pub fn decode<T: for<'de> Deserialize<'de>>(text: &str) -> Result<T, SigninError
     serde_json::from_slice(&bytes).map_err(|_| SigninError::Malformed)
 }
 
+#[cfg(test)]
 pub fn request(key: &NodeKey, home: &str, back: &str, nonce: &str, now: u64) -> Request {
     request_for(key, home, back, nonce, now, None)
 }

@@ -3,7 +3,7 @@ import { machineAdmin } from './instance.js';
 import { h, clear, windowBox, ditherBand, tabStrip } from './dom.js';
 import { storageView } from './storage.js';
 import { get, post } from './api.js';
-import { passwordDialog, nameDialog, passkeysDialog, devicesDialog } from './accounts.js';
+import { moveHomeDialog, passwordDialog, nameDialog, passkeysDialog, devicesDialog } from './accounts.js';
 import { loadPrefs, savePrefs, currentPrefs } from './prefs.js';
 import { avatarEditor } from './avatar.js';
 import { errorText } from './util.js';
@@ -73,7 +73,7 @@ export async function settingsView(root, user, role = 'member', section = '') {
     const account = windowBox('account', [
         avatarEditor(user),
         h('p', { class: 'tagline' }, `Signed in as ${user}.`),
-        h('div', { class: 'theme-picks' }, h('button', { type: 'button', class: 'button', onclick: () => nameDialog(user) }, 'change name'), h('button', { type: 'button', class: 'button', onclick: () => passwordDialog() }, 'change password'), h('button', { type: 'button', class: 'button', title: 'Sign in with Touch ID, Face ID or your phone', onclick: () => passkeysDialog() }, 'passkeys'), h('button', { type: 'button', class: 'button', title: 'Computers signed in with the stemma command', onclick: () => devicesDialog() }, 'devices')),
+        h('div', { class: 'theme-picks' }, h('button', { type: 'button', class: 'button', onclick: () => nameDialog(user) }, 'change name'), h('button', { type: 'button', class: 'button', onclick: () => passwordDialog() }, 'change password'), h('button', { type: 'button', class: 'button', title: 'Sign in with Touch ID, Face ID or your phone', onclick: () => passkeysDialog() }, 'passkeys'), h('button', { type: 'button', class: 'button', title: 'Computers signed in with the stemma command', onclick: () => devicesDialog() }, 'devices'), role === 'admin' ? '' : h('button', { type: 'button', class: 'button', title: 'Make a node of your own the place you sign in', onclick: () => moveHomeDialog() }, 'move to my node')),
     ]);
     const about = await aboutBox(role);
     root.append(h('div', { class: 'page-head' }, h('h1', null, 'settings'), h('span', { class: 'muted' }, `${user} · saved on this node · applies to every page`)), sections('look'), h('div', { class: 'settings-layout' }, h('div', null, highlight, msg, theme, account, about), h('div', { 'aria-label': 'Preview', role: 'region' }, previewPane('light'), previewPane('dark'))));

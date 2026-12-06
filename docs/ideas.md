@@ -237,6 +237,6 @@ Left out on purpose:
 - [ ] UI performance budget (time to interactive, long-page memory) beside `tools/perf_budget.json`.
 - [ ] Linux tray (it errors today).
 - [ ] Signing and notarization of releases, a nightly prerelease channel (owner: not ready to talk about signing).
-- Make a person's own node the home of their account (the vouching direction reverses: the old node vouches for them there). A larger identity change than stage 10 of `docs/archive/build-plan-nodes.md`.
 
-- **Account home move and node retirement.** Let a graduate make their own node the home of their account; a `stemma node retire` that unpairs every peer, reports where the data went and hands over project admin; clients that follow a project to another node. See `docs/people-and-nodes.md`.
+- **Node retirement.** (The account home move is built.) A `stemma node retire` that unpairs every peer, reports where the data went and hands over project admin; clients that follow a project to another node. See `docs/people-and-nodes.md`.
+- Moving an account's home back (W's account to A again), and a vouched account minting new client tokens.

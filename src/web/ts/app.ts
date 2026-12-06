@@ -14,7 +14,7 @@ import { isSetupAddress, syncSetupView } from './syncsetup.js';
 import type { HubTab } from './synchub.js';
 import { foldersView } from './folders.js';
 import { welcomeView } from './setup.js';
-import { rememberAfterSignin, sameAccountView, signinFromView, takeAfterSignin, vouchView } from './vouch.js';
+import { rememberAfterSignin, moveHomeView, sameAccountView, signinFromView, takeAfterSignin, vouchView } from './vouch.js';
 import { loadPrefs, toggleTheme, isDark, resetPrefs, refreshPrefsOnReturn } from './prefs.js';
 import { loadInstance, localFolders, machineAdmin } from './instance.js';
 import type { LocalNode, Role, ServerStatus, SignedIn } from './model.js';
@@ -59,6 +59,8 @@ function parseHash(): { view: string; name?: string; token?: string; sub?: strin
   if (from) return { view: 'signin-from', token: from[1] };
   const same = /^\/same-account\/([0-9a-f]+)$/.exec(path);
   if (same) return { view: 'same-account', token: same[1] };
+  const move = /^\/move-home\/([0-9a-f]+)$/.exec(path);
+  if (move) return { view: 'move-home', token: move[1] };
   return { view: 'projects' };
 }
 
@@ -286,6 +288,7 @@ async function renderPage() {
     else if (route.view === 'welcome') await welcomeView(main, route.sub!);
     else if (route.view === 'vouch') await vouchView(main, route.token!, user!);
     else if (route.view === 'same-account') await sameAccountView(main, route.token!);
+    else if (route.view === 'move-home') await moveHomeView(main, route.token!);
     else if (route.view === 'project') await projectView(main, route.name!, route.params!, user!);
     else await projectsView(main);
   } catch (err) {

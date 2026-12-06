@@ -1,8 +1,9 @@
 use super::signin::{login, logout, me, status};
 use super::state::AppState;
 use super::{
-    accounts, api, assets, avatar, edit, events, filemeta, local, locality, node_info, node_proxy,
-    nodes, peer, prefs, reach, session, storage, tokens, upload, vouch, webauthn,
+    account_move, accounts, api, assets, avatar, edit, events, filemeta, local, locality,
+    node_info, node_proxy, nodes, peer, prefs, reach, session, storage, tokens, upload, vouch,
+    webauthn,
 };
 use axum::extract::DefaultBodyLimit;
 use axum::extract::State;
@@ -204,6 +205,8 @@ fn me_routes() -> Router<AppState> {
         .route("/api/tokens/{id}", axum::routing::delete(tokens::revoke))
         .route("/api/logout", post(logout))
         .route("/api/signin/vouch", post(vouch::vouch))
+        .route("/api/account/move/start", post(account_move::start))
+        .route("/api/account/move/finish", post(account_move::finish))
         .route("/api/me/password", post(accounts::change_password))
         .route("/api/me/name", post(accounts::change_name))
 }
