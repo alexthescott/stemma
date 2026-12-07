@@ -327,7 +327,8 @@ computer. Viewing it works from anywhere.
   your iPhone (scan the QR code) or a security key. This passkey is separate from any you use at
   `node.sndbyte.link`, because each passkey belongs to one address.
 * Each change then asks for that passkey. A confirmation lasts 10 minutes for that browser.
-* Lost the passkey? Sign in at `http://localhost:9000` with the password and add a new one. The
+* Lost the passkey? Run `stemma user reset <name>` on this computer: it sets a new password and
+  removes the account's passkeys, so you can sign in at `http://localhost:9000` and add a new one. The
   command line (`stemma storage`, `stemma user`, `stemma peer`) also works without one, since it
   needs the data folder itself.
 

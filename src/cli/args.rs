@@ -528,8 +528,16 @@ pub(super) enum UserCommand {
         base_url: Option<String>,
     },
     List,
-    /// Set a password directly.
+    /// Set a password directly. Passkeys are kept; if one was lost, use `reset`.
     Passwd {
+        name: String,
+        /// Read the password from the first line of stdin instead of prompting.
+        #[arg(long)]
+        password_stdin: bool,
+    },
+    /// Locked out (lost passkey or forgotten password)? Sets a new password and removes the
+    /// account's passkeys, API tokens and sessions, signing it out everywhere.
+    Reset {
         name: String,
         /// Read the password from the first line of stdin instead of prompting.
         #[arg(long)]

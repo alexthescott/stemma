@@ -212,6 +212,27 @@ impl Repo {
         Ok(())
     }
 
+    /// For a person locked out (lost passkey, forgotten password), run at the node itself: a new
+    /// password, and nothing the old holder could sign in with survives (sessions, API tokens,
+    /// passkeys, open invites).
+    pub fn reset_sign_in(&mut self, name: &str, password_hash: &str) -> Result<()> {
+        let user = self.require_user(name)?;
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "UPDATE users SET password_hash = ?1 WHERE id = ?2",
+            params![password_hash, user.id],
+        )?;
+        tx.execute("DELETE FROM sessions WHERE user_id = ?1", [user.id])?;
+        tx.execute("DELETE FROM api_tokens WHERE user_id = ?1", [user.id])?;
+        tx.execute(
+            "DELETE FROM webauthn_credentials WHERE user_id = ?1",
+            [user.id],
+        )?;
+        tx.execute("DELETE FROM invites WHERE user_id = ?1", [user.id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn set_role(&mut self, name: &str, role: Role) -> Result<()> {
         let user = self.require_user(name)?;
         // Admin is a power over this computer: an account another node vouches for may hold it only

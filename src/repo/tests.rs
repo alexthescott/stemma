@@ -750,6 +750,32 @@ fn pending_users_cannot_hold_sessions_and_password_changes_end_sessions() {
 }
 
 #[test]
+fn reset_sign_in_forgets_passkeys_tokens_and_sessions() {
+    let (_d, mut r) = repo();
+    r.create_user_with_role("alex", "$argon2id$a", Role::Admin)
+        .unwrap();
+    let uid = r.user_for_login("alex").unwrap().unwrap().0;
+    r.create_session(uid, "s1", 1_700_000_100).unwrap();
+    r.add_credential(uid, "aa", "{}", "lost phone", "localhost")
+        .unwrap();
+    r.create_invite("alex", "inv", 1_700_000_100).unwrap();
+
+    // Changing the password alone leaves the passkey, which is what kept a locked-out admin out.
+    r.set_password("alex", "$argon2id$b", None).unwrap();
+    assert!(r.has_passkey_for(uid, "localhost").unwrap());
+
+    r.reset_sign_in("alex", "$argon2id$c").unwrap();
+    assert_empty!(r.credentials_for_user(uid).unwrap());
+    assert!(r.session_user("s1").unwrap().is_none());
+    assert_eq!(r.invite_user("inv").unwrap(), None);
+    assert_eq!(r.user_for_login("alex").unwrap().unwrap().1, "$argon2id$c");
+    assert!(matches!(
+        r.reset_sign_in("nobody", "$argon2id$d"),
+        Err(RepoError::NotFound(_))
+    ));
+}
+
+#[test]
 fn removing_users_and_protecting_the_last_admin() {
     let (_d, mut r) = repo();
     r.create_user("alex", "$argon2id$a").unwrap();

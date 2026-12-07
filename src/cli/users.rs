@@ -107,6 +107,19 @@ pub(super) fn user_command(dd: &DataDir, repo: &mut Repo, command: UserCommand) 
             println!("password updated; {name} was signed out everywhere");
             sign_out_elsewhere(dd, repo, id);
         }
+        UserCommand::Reset {
+            name,
+            password_stdin,
+        } => {
+            let password = read_new_password(password_stdin, &name)?;
+            let id = repo.user_by_name(&name)?.map(|u| u.id);
+            repo.reset_sign_in(&name, &hash_password(&password)?)?;
+            println!(
+                "{name} can sign in with the new password; their passkeys were removed and they \
+                 were signed out everywhere (add a passkey again from settings)"
+            );
+            sign_out_elsewhere(dd, repo, id);
+        }
         UserCommand::Remove { name } => {
             let id = repo.user_by_name(&name)?.map(|u| u.id);
             repo.remove_user(&name)?;

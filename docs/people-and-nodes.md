@@ -76,8 +76,10 @@ separate identity on each node unless a `same` pairing joins them.
 1. Created by invite only (`stemma user add`, or the page): a single-use link, seven days. No open registration.
 2. A person with no account yet can be given access through `project_member_claims`; it applies at their first
    vouched sign-in.
-3. Password is the baseline; a passkey is additive. An admin with a passkey must use it; if lost, `stemma user passwd`
-   on the node's computer.
+3. Password is the baseline; a passkey is additive. An admin with a passkey for the address they sign in at must use
+   it; a passkey for another address (the `localhost` one, from a phone) doesn't count. If lost, `stemma user reset`
+   on the node's computer (a new password, and the account's passkeys, tokens and sessions removed). `user passwd`
+   alone keeps the passkeys.
 4. Sessions: admin twelve hours, member thirty days, vouched one day.
 5. Removal refuses the last admin and the only owner of any project. It ends sessions, tokens, passkeys and
    memberships, and signs the person out on nodes that vouched for them.

@@ -8,7 +8,7 @@ reached) and `docs/sync-model.md` (accounts, signing in with another node).
 | Secret | Where | Protected by |
 |---|---|---|
 | Every file and version | `<data_dir>/objects` (the USB drive on the live node) | nothing but the disk itself |
-| Accounts, password hashes, passkey public keys, session hashes | `<data_dir>/stemma.db` | argon2id hashes; owner-only file |
+| Accounts, password hashes, passkey public keys, session hashes | `<data_dir>/meta.db` | argon2id hashes; owner-only file |
 | **Node key** (signs versions, proves this node to its peers) | `<data_dir>/node.key` | owner-only mode / ACL, which only the OS that mounted the drive honours |
 | This computer's sign-ins to nodes (tokens) | the client config directory | owner-only file; **not** on the USB |
 | Browser session | cookie; only its hash is stored | HttpOnly, SameSite=Lax, CSRF token |
@@ -29,7 +29,7 @@ reached) and `docs/sync-model.md` (accounts, signing in with another node).
 
    What they can do with an unencrypted drive that Stemma could make harder:
    - read every file (not preventable without encryption);
-   - add themselves as an admin by editing `stemma.db` (not preventable on the same disk);
+   - add themselves as an admin by editing `meta.db` (not preventable on the same disk);
    - **copy `node.key` and speak as this node to its peers**. This is the one worth fixing: the
      key does not need to live on the data drive. See the to-dos below.
 
@@ -53,9 +53,14 @@ reached) and `docs/sync-model.md` (accounts, signing in with another node).
   Anything that turns something on needs the at-computer passkey.
 - **Access travels only from a same-account pairing**, or as owners at the first clone, and is dropped when the pairing
   is removed or marked `other`. A removal another node makes shows as a record on the project page; nothing is deleted.
-- **An admin with a passkey signs in with it.** A password is refused for that account (after the
-  right password, so it names no one). If the passkey is lost, `stemma user passwd` on the
-  computer with the data folder is the way back in.
+- **An admin with a passkey signs in with it.** A password is refused for that account at any address
+  where it holds a passkey (each passkey records its `rp_id`; one for `localhost` doesn't block a phone
+  on the LAN). The refusal comes after the right password, so it names no one. If the passkey is lost,
+  `stemma user reset` on the computer with the data folder is the way back in; it also removes the
+  account's passkeys, tokens and sessions.
+- **A password still gets an API token** (`/api/token-login`) for an admin with a passkey: the command
+  line and folder sync have no passkey. A token can't change accounts or this computer
+  (`require_admin_browser`), so it reaches only that person's projects.
 - **An admin session lasts twelve hours**, anyone else's thirty days.
 - **Changing the machine needs a fresh passkey.** Storage, nodes, accounts and linked folders need an
   admin at a browser on this computer who confirmed with a `localhost` passkey in the last ten

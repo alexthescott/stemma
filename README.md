@@ -196,8 +196,10 @@ passkey_origins = ["https://macmini.your-tailnet.ts.net"]
 ```
 
 Open that `https://…ts.net` address on the phone, sign in with your password once, add a passkey,
-and from then on Touch ID / Face ID / the Android prompt signs you in with no username. Passwords
-keep working as a fallback. (`passkey_rp_id` can't change later without invalidating passkeys
+and from then on Touch ID / Face ID / the Android prompt signs you in with no username. Members can
+still use their password anywhere; an admin's password stops working at any address where they
+have a passkey. Lost it? `stemma user reset <name>` on the node's computer sets a new password and
+removes that account's passkeys. (`passkey_rp_id` can't change later without invalidating passkeys
 already registered, so pick the hostname you'll keep.)
 
 ## Signing in from another computer
