@@ -506,6 +506,7 @@ impl From<rusqlite::Error> for DbError {
 /// Opens (creating if absent) and migrates the database.
 pub fn open(path: &Path) -> Result<Connection, DbError> {
     let mut conn = Connection::open(path)?;
+    owner_only(path);
     // WAL + NORMAL (owner-approved): a yanked drive loses at most the last few commits, never
     // corrupts. Object files are fsynced separately.
     conn.execute_batch(
@@ -519,6 +520,23 @@ pub fn open(path: &Path) -> Result<Connection, DbError> {
     )?;
     migrate(&mut conn)?;
     Ok(conn)
+}
+
+/// It holds password and token hashes. The folder is owner-only already; this also covers a
+/// database copied in from elsewhere. SQLite gives `-wal`/`-shm` the database's mode when it makes
+/// them; ones already there are set too. Best effort: some volumes ignore modes.
+fn owner_only(db: &Path) {
+    let paths = ["", "-wal", "-shm"].map(|suffix| {
+        let mut name = db.as_os_str().to_owned();
+        name.push(suffix);
+        std::path::PathBuf::from(name)
+    });
+    for p in paths.iter().filter(|p| p.exists()) {
+        #[cfg(unix)]
+        let _ = crate::platform::set_mode(p, 0o600);
+        #[cfg(not(unix))]
+        let _ = crate::platform::restrict_to_owner(p);
+    }
 }
 
 /// Read-only; the database must already be set up by [`open`].
@@ -556,6 +574,23 @@ fn migrate(conn: &mut Connection) -> Result<(), DbError> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn the_database_is_readable_by_its_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = dir.path().join("meta.db");
+        std::fs::write(&db, b"").unwrap();
+        crate::platform::set_mode(&db, 0o644).unwrap();
+        let conn = super::open(&db).unwrap();
+        conn.execute_batch("CREATE TABLE t (x); INSERT INTO t VALUES (1);")
+            .unwrap();
+        for p in [db.clone(), dir.path().join("meta.db-wal")] {
+            let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{}", p.display());
+        }
+    }
+
     use super::*;
 
     /// RUSTSEC-2026-0459 (uninitialized memory with a WAL of another page size). Fails offline
