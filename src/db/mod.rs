@@ -470,6 +470,11 @@ ALTER TABLE user_keys ADD COLUMN attest_sig_pq TEXT;
 ALTER TABLE projects DROP COLUMN forked_from_project;
 ALTER TABLE projects DROP COLUMN forked_from_snapshot;
 ",
+    // The relying party each passkey was made for: 'localhost' or the configured passkey_rp_id.
+    // NULL rows predate it and count as 'localhost', the only kind most admins made.
+    r"
+ALTER TABLE webauthn_credentials ADD COLUMN rp_id TEXT;
+",
 ];
 
 #[derive(Debug)]

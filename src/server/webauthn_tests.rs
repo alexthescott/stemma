@@ -238,3 +238,28 @@ async fn an_admin_with_a_passkey_can_no_longer_sign_in_with_a_password() {
     assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
     assert!(!wrong.json()["error"].as_str().unwrap().contains("passkey"));
 }
+
+#[tokio::test]
+async fn a_localhost_passkey_does_not_lock_an_admin_out_elsewhere() {
+    use super::tests::{Req, USER};
+    let e = env();
+    let (cookie, csrf) = login(&e.app).await;
+    let mut auth = SoftPasskey::new(true);
+    let r = register(&e.app, &cookie, &csrf, &mut auth, "My Mac").await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+
+    // A phone on the LAN can't use the localhost passkey, so its password must still work.
+    let from_phone = send(
+        &e.app,
+        Method::POST,
+        "/api/login",
+        Req {
+            json: Some(json!({"name": USER, "password": PASSWORD})),
+            host: Some("192.168.1.20:8080"),
+            from: Some(std::net::SocketAddr::from(([192, 168, 1, 30], 50000))),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(from_phone.status, StatusCode::OK, "{:?}", from_phone.json());
+}

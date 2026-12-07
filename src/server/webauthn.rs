@@ -17,6 +17,9 @@ use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 use webauthn_rs::prelude::*;
 
+/// The relying party of a browser on this computer.
+pub(crate) const LOCAL_RP_ID: &str = "localhost";
+
 /// How long a started ceremony stays valid before it is pruned.
 const CEREMONY_TTL: Duration = Duration::from_secs(300);
 /// Keeps a floods-worth of abandoned challenges from growing without bound.
@@ -35,7 +38,7 @@ pub(super) fn build_webauthn(
         )
     } else {
         (
-            "localhost".to_owned(),
+            LOCAL_RP_ID.to_owned(),
             vec![format!("http://localhost:{localhost_port}")],
         )
     };
@@ -45,7 +48,7 @@ pub(super) fn build_webauthn(
 /// The relying party for a browser on this computer, at `http://localhost:<port>`. Passkeys made
 /// for it work nowhere else, which is what lets them confirm changes to this computer.
 pub(super) fn build_local_webauthn(localhost_port: u16) -> Result<Webauthn, String> {
-    relying_party("localhost", &[format!("http://localhost:{localhost_port}")])
+    relying_party(LOCAL_RP_ID, &[format!("http://localhost:{localhost_port}")])
 }
 
 fn relying_party(rp_id: &str, origins: &[String]) -> Result<Webauthn, String> {
@@ -374,8 +377,9 @@ pub(super) async fn register_finish(
     let passkey_json = serde_json::to_string(&passkey).map_err(ApiError::internal)?;
     let label = clean_label(body.label);
     let name = label.clone();
+    let rp_id = state.rp_id_for(here).to_owned();
     state
-        .with_repo(move |r| r.add_credential(user_id, &cred_hex, &passkey_json, &label))
+        .with_repo(move |r| r.add_credential(user_id, &cred_hex, &passkey_json, &label, &rp_id))
         .await?;
     Ok(Json(json!({ "ok": true, "name": name })))
 }

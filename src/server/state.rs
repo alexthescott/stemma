@@ -76,6 +76,8 @@ pub(super) struct Inner {
     /// The relying party for `http://localhost:<port>`, always present. Changes to this computer
     /// are confirmed with a passkey made for it, which only a browser on this computer can use.
     pub(super) local_webauthn: Arc<::webauthn_rs::Webauthn>,
+    /// The rp_id of `webauthn`: the configured `passkey_rp_id`, or `localhost`.
+    pub(super) rp_id: String,
     /// Browser sessions (by their CSRF value) that confirmed with a localhost passkey, and when.
     pub(super) confirmed: Mutex<std::collections::HashMap<String, std::time::Instant>>,
     /// Sign-ins, pairings and account moves started here and waiting for the home node's answer.
@@ -241,6 +243,11 @@ impl AppState {
             webauthn: Arc::new(webauthn),
             ceremonies: Mutex::new(webauthn::Ceremonies::default()),
             local_webauthn: Arc::new(local_webauthn),
+            rp_id: if dd.config.passkeys_configured() {
+                dd.config.passkey_rp_id.clone().unwrap_or_default()
+            } else {
+                webauthn::LOCAL_RP_ID.to_owned()
+            },
             confirmed: Mutex::default(),
             handshakes: Mutex::default(),
             exposure: std::sync::RwLock::new(Arc::new(exposure)),
@@ -405,6 +412,15 @@ impl AppState {
             &self.0.local_webauthn
         } else {
             &self.0.webauthn
+        }
+    }
+
+    /// The rp_id a passkey made or used through `webauthn_for(here)` belongs to.
+    pub(crate) fn rp_id_for(&self, here: bool) -> &str {
+        if here {
+            webauthn::LOCAL_RP_ID
+        } else {
+            &self.0.rp_id
         }
     }
 

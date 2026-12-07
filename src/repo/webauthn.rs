@@ -82,17 +82,30 @@ impl Repo {
         cred_id: &str,
         passkey_json: &str,
         name: &str,
+        rp_id: &str,
     ) -> Result<i64> {
         let now = to_sql_int(self.now());
         let n = self.conn.execute(
-            "INSERT OR IGNORE INTO webauthn_credentials (user_id, cred_id, passkey, name, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![user_id, cred_id, passkey_json, name, now],
+            "INSERT OR IGNORE INTO webauthn_credentials
+               (user_id, cred_id, passkey, name, created_at, rp_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![user_id, cred_id, passkey_json, name, now, rp_id],
         )?;
         if n == 0 {
             return Err(RepoError::AlreadyExists("this passkey".into()));
         }
         Ok(self.conn.last_insert_rowid())
+    }
+
+    /// Whether the user has a passkey made for `rp_id`. Rows from before rp_id was recorded
+    /// count as `localhost`.
+    pub fn has_passkey_for(&self, user_id: i64, rp_id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM webauthn_credentials
+               WHERE user_id = ?1 AND COALESCE(rp_id, 'localhost') = ?2)",
+            params![user_id, rp_id],
+            |r| r.get(0),
+        )?)
     }
 
     /// No key material.

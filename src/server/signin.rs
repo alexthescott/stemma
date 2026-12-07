@@ -1,4 +1,5 @@
 use super::error::{ApiError, ApiResult};
+use super::locality::Here;
 use super::session::{ClientIp, Session};
 use super::state::AppState;
 use super::{auth, session};
@@ -73,6 +74,7 @@ pub(crate) async fn check_credentials(
 pub(super) async fn login(
     State(state): State<AppState>,
     Extension(ip): Extension<ClientIp>,
+    Here(here): Here,
     headers: HeaderMap,
     Json(body): Json<LoginRequest>,
 ) -> ApiResult<Response> {
@@ -80,14 +82,20 @@ pub(super) async fn login(
         return Err(ApiError::forbidden("cross-site login refused"));
     }
     let user_id = check_credentials(&state, &ip, &body.name, body.password).await?;
-    // An admin who has a passkey signs in with it: a password is one more thing that can be
-    // read off a disk or guessed. (Told only after the right password, so it names no one.)
+    // An admin who has a passkey that works at this address signs in with it: a password is one
+    // more thing that can be read off a disk or guessed. A passkey for another address (the
+    // localhost one, from a phone) can't be used here, so it must not lock the admin out.
+    // (Told only after the right password, so it names no one.)
+    let rp_id = state
+        .passkey_host_allowed(&headers, here)
+        .then(|| state.rp_id_for(here).to_owned());
     let passkey_only = state
         .with_read(move |r| {
+            let Some(rp_id) = rp_id else { return Ok(false) };
             let admin = r
                 .user_by_id(user_id)?
                 .is_some_and(|u| u.role == Role::Admin);
-            Ok(admin && !r.credentials_for_user(user_id)?.is_empty())
+            Ok(admin && r.has_passkey_for(user_id, &rp_id)?)
         })
         .await?;
     if passkey_only {
