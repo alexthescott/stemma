@@ -375,8 +375,8 @@ Fetch sequence for the tray (implemented in `src/tray/shell.rs`; the Mac mini ch
    finished job triggers step 4 once.
 4. On start, on "Check now", and after a job finishes: `POST /api/local/check`, then the tray reads the look from the response.
    Every 15 minutes the tray also looks on its own (hourly until 2026-11-24).
-5. The tray's dot and menu come from the activity and the look together, through the existing `model` functions, so the dot is
-   amber while a transfer runs, whatever the look said.
+5. The tray's icon and menu come from the activity and the look together, through the existing `model` functions, so the icon
+   shows syncing while a transfer runs, whatever the look said.
 
 Before this, the tray polled `stemma status --json --remote` on its own (and on Check now), and still does when there is no `local-url`. That process reads the folders itself and does not see
 transfers running inside `stemma serve`, so a download started in the page is invisible to the tray until the look catches up.

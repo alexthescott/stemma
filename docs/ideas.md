@@ -16,7 +16,7 @@
 * Video poster frames and proxies.
 
 ## Tray on Linux
-`stemma tray` runs on macOS and Windows (`src/tray/shell.rs`). `src/tray/model.rs` (dot, menu text, notifications) is platform
+`stemma tray` runs on macOS and Windows (`src/tray/shell.rs`). `src/tray/model.rs` (state, menu text, notifications) and `src/tray/mark.rs` (the icon's pixels) is platform
 neutral and already tested everywhere; a Linux shell only needs its icon/menu/event
 loop and a notification call (Linux tray support varies by desktop, so check AppIndicator first).
 Windows toasts use PowerShell's app identity for now; a real AppUserModelID comes with the installer (BUILD_PLAN I5).

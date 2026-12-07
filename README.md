@@ -441,7 +441,7 @@ Windows specifics:
 stemma status             # this computer's server and each linked folder; offline, read-only
 stemma status --remote    # also asks the server and scans folders: pending / behind / diverged / offline
 stemma status --json      # the same, for scripts
-stemma tray               # status icon (macOS menu bar, Windows notification area): green / amber / red / grey dot, a menu of folders, "Open sync"
+stemma tray               # status icon (macOS menu bar, Windows notification area): the stemma mark, with a corner glyph when something needs a sync, needs you, is syncing or is unknown; a menu of folders, "Open sync"
 stemma service install tray   # open the tray at login
 ```
 

@@ -1,5 +1,6 @@
 //! What the tray reads, and when: docs/sync-model.md, "Live status".
 
+use super::mark;
 use super::model::{self, Dot};
 use crate::client::status::Status;
 use crate::service::AtLogin;
@@ -109,26 +110,30 @@ fn check_for_updates() {
     });
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "the edge alpha is clamped to 0..=1 before it is scaled to a byte"
-)]
-fn icon(dot: Dot) -> Icon {
-    const N: u32 = 36;
-    let (r, g, b) = dot.rgb();
-    let c = (N as f32 - 1.0) / 2.0;
-    let radius = N as f32 / 2.0 - 4.0;
-    let mut px = Vec::with_capacity((N * N * 4) as usize);
-    for y in 0..N {
-        for x in 0..N {
-            let d = ((x as f32 - c).powi(2) + (y as f32 - c).powi(2)).sqrt();
-            // One pixel of soft edge.
-            let a = (radius + 0.5 - d).clamp(0.0, 1.0);
-            px.extend_from_slice(&[r, g, b, (a * 255.0) as u8]);
-        }
-    }
-    Icon::from_rgba(px, N, N).expect("a generated icon is always valid")
+/// Two pixels a cell. macOS shows the 44 px icon at the 22 pt menu-bar height, so a cell is one
+/// point; Windows shows the 32 px icon at 16 px or 32 px, whole pixels either way.
+#[cfg(target_os = "macos")]
+const PAD: usize = 6;
+#[cfg(windows)]
+const PAD: usize = 0;
+
+fn icon(dot: Dot, frame: usize) -> Icon {
+    let frames = mark::frames(dot);
+    let (px, side) = mark::rgba(&frames[frame % frames.len()], mark::colour(dot), 2, PAD);
+    Icon::from_rgba(px, side, side).expect("a generated icon is always valid")
+}
+
+/// Ink-only states are templates on macOS, so the menu bar picks black or white.
+fn set_icon(tray: &TrayIcon, dot: Dot, frame: usize) {
+    let icon = Some(icon(dot, frame));
+    #[cfg(target_os = "macos")]
+    let _ = if mark::colour(dot) == mark::INK {
+        tray.set_icon_templated(icon)
+    } else {
+        tray.set_icon(icon)
+    };
+    #[cfg(windows)]
+    let _ = tray.set_icon(icon);
 }
 
 fn stemma(args: &[&str]) -> std::io::Result<Command> {
@@ -307,16 +312,17 @@ fn menu_for(result: &Result<Status, String>) -> Result<Menu, tray_icon::menu::Er
     Ok(menu)
 }
 
-fn show(tray: &TrayIcon, result: &Result<Status, String>) {
+/// Sets the tooltip and menu; the caller draws the icon for the state returned.
+fn show(tray: &TrayIcon, result: &Result<Status, String>) -> Dot {
     let (dot, tip) = match result {
         Ok(s) => (model::overall(s), model::tooltip(s)),
         Err(_) => (Dot::Grey, "Stemma: status unavailable".to_owned()),
     };
-    let _ = tray.set_icon(Some(icon(dot)));
     let _ = tray.set_tooltip(Some(tip));
     if let Ok(menu) = menu_for(result) {
         tray.set_menu(Some(Box::new(menu)));
     }
+    dot
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -353,13 +359,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut shell = Shell {
         tray: None,
         last: None,
+        dot: Dot::Grey,
+        frame: 0,
+        frame_due: None,
         proxy,
         nudge,
     };
     event_loop.run(move |event, _, flow| {
-        *flow = ControlFlow::Wait;
         match event {
             Event::NewEvents(StartCause::Init) => shell.start(),
+            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => shell.next_frame(),
             Event::UserEvent(Msg::Status(r)) => shell.on_status(*r),
             Event::UserEvent(Msg::Notice(text)) => {
                 if notifications_on() {
@@ -370,31 +379,41 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             Event::UserEvent(Msg::Quit) => {
                 shell.tray = None;
                 *flow = ControlFlow::Exit;
+                return;
             }
             Event::UserEvent(Msg::Restarted) => {
                 shell.tray = None;
                 *flow = ControlFlow::ExitWithCode(super::RESTART_EXIT_CODE);
+                return;
             }
             Event::UserEvent(Msg::Menu(id)) => shell.on_menu(id.as_ref()),
             _ => {}
         }
+        *flow = shell
+            .frame_due
+            .map_or(ControlFlow::Wait, ControlFlow::WaitUntil);
     })
 }
 
 struct Shell {
     tray: Option<TrayIcon>,
     last: Option<Result<Status, String>>,
+    dot: Dot,
+    frame: usize,
+    /// When an animated state shows its next frame; `None` while the icon stands still.
+    frame_due: Option<Instant>,
     proxy: EventLoopProxy<Msg>,
     nudge: std::sync::mpsc::Sender<Wake>,
 }
 
 impl Shell {
     fn start(&mut self) {
-        self.tray = match TrayIconBuilder::new()
-            .with_icon(icon(Dot::Grey))
-            .with_tooltip("Stemma: checking...")
-            .build()
-        {
+        let builder = TrayIconBuilder::new().with_tooltip("Stemma: checking...");
+        #[cfg(target_os = "macos")]
+        let builder = builder.with_icon_templated(icon(Dot::Grey, 0));
+        #[cfg(windows)]
+        let builder = builder.with_icon(icon(Dot::Grey, 0));
+        self.tray = match builder.build() {
             Ok(t) => Some(t),
             Err(e) => {
                 log_error!("tray", "could not create the tray icon: {e}");
@@ -406,7 +425,8 @@ impl Shell {
 
     fn on_status(&mut self, r: Result<Status, String>) {
         if let Some(t) = &self.tray {
-            show(t, &r);
+            let dot = show(t, &r);
+            self.draw(dot);
         }
         if let Ok(now) = &r {
             let before = self.last.as_ref().and_then(|l| l.as_ref().ok());
@@ -419,9 +439,29 @@ impl Shell {
         self.last = Some(r);
     }
 
-    fn redraw(&self) {
+    fn redraw(&mut self) {
         if let (Some(t), Some(r)) = (&self.tray, &self.last) {
-            show(t, r);
+            let dot = show(t, r);
+            self.draw(dot);
+        }
+    }
+
+    /// A new state starts at its first frame; the same state keeps its place in the animation.
+    fn draw(&mut self, dot: Dot) {
+        if dot != self.dot {
+            self.dot = dot;
+            self.frame = 0;
+        }
+        let Some(t) = &self.tray else { return };
+        set_icon(t, dot, self.frame);
+        let animated = mark::frames(dot).len() > 1;
+        self.frame_due = animated.then(|| Instant::now() + mark::FRAME_TIME);
+    }
+
+    fn next_frame(&mut self) {
+        if self.frame_due.is_some_and(|due| Instant::now() >= due) {
+            self.frame += 1;
+            self.draw(self.dot);
         }
     }
 

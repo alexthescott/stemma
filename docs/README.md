@@ -40,6 +40,7 @@ lines (`/comment-audit` does this); name it `YYYY-MM-DD-<area>-<topic>.md`.
 | [cli-windows-running-binary](decisions/2026-11-30-cli-windows-running-binary.md) | replacing a running program on Windows |
 | [no-project-forks](decisions/2026-12-06-no-project-forks.md) | forking is a new line; there is no project fork |
 | [account-home-move](decisions/2026-12-06-account-home-move.md) | converting an account in place when its person's own node becomes its home |
+| [tray-icon-mark](decisions/2026-12-07-tray-icon-mark.md) | the tray icon: the stemma mark, a corner glyph per state, template images on macOS |
 | [client-case-only-renames](decisions/2026-11-30-client-case-only-renames.md) | case-only renames on drives that ignore case |
 | [client-down-sync-safety](decisions/2026-11-30-client-down-sync-safety.md) | the rules for bringing a folder down |
 | [crypto-post-quantum](decisions/2026-12-04-crypto-post-quantum.md) | moving to lattice (post-quantum) cryptography: TLS, then hybrid ML-DSA signatures |

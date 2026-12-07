@@ -13,16 +13,6 @@ pub enum Dot {
 }
 
 impl Dot {
-    pub fn rgb(self) -> (u8, u8, u8) {
-        match self {
-            Dot::Green => (52, 199, 89),
-            Dot::Amber => (255, 159, 10),
-            Dot::Red => (255, 69, 58),
-            Dot::Syncing => (10, 132, 255),
-            Dot::Grey => (142, 142, 147),
-        }
-    }
-
     pub fn word(self) -> &'static str {
         match self {
             Dot::Green => "all synced",

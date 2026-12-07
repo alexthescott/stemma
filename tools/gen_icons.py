@@ -3,7 +3,8 @@
 Usage: python3 tools/gen_icons.py src/web/assets
 
 The mark is a stemma: an archetype version at the top that forks into two descendants, the new
-fork in the highlight color. It is pixel art, so every size is an exact integer upscale of the
+fork in the highlight color. The tray icon draws the same grid (src/tray/mark.rs; a test there
+fails if the two differ). It is pixel art, so every size is an exact integer upscale of the
 grid (no resampling, no blur). No dependencies beyond the standard library.
 
 Writes:
