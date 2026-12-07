@@ -649,3 +649,21 @@ async fn behind_a_trusted_proxy_each_client_is_limited_on_its_own() {
     );
     assert!(bad_login(&e.app, 53, "garbage").await.is_client_error());
 }
+
+#[tokio::test]
+async fn an_admin_cookie_lasts_as_long_as_the_admin_session() {
+    let e = env();
+    let r = post_anon(
+        &e.app,
+        "/api/login",
+        json!({"name": USER, "password": PASSWORD}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let want = format!("Max-Age={}", session::ADMIN_SESSION_SECS);
+    assert!(
+        r.header("set-cookie").contains(&want),
+        "{}",
+        r.header("set-cookie")
+    );
+}

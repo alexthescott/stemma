@@ -147,13 +147,13 @@ pub(crate) async fn issue_session_for(
     let token = session::generate_token();
     let hash = session::token_hash(&token);
     let who = name.to_owned();
-    let role = state
+    let (role, ttl) = state
         .with_repo(move |r| {
             let role = r.user_by_name(&who)?.map_or(Role::Member, |u| u.role);
-            let expires = r.now() + session::ttl_for(role, ttl_secs);
+            let ttl = session::ttl_for(role, ttl_secs);
             r.purge_expired_sessions()?;
-            r.create_session(user_id, &hash, expires)?;
-            Ok(role)
+            r.create_session(user_id, &hash, r.now() + ttl)?;
+            Ok((role, ttl))
         })
         .await?;
 
@@ -162,7 +162,10 @@ pub(crate) async fn issue_session_for(
     }
     let secure = session::is_https(headers, state.0.opts.secure_cookies);
     Ok((
-        [(header::SET_COOKIE, session::session_cookie(&token, secure))],
+        [(
+            header::SET_COOKIE,
+            session::session_cookie(&token, secure, ttl),
+        )],
         Json(json!({ "user": name, "role": role.as_str(), "csrf": session::csrf_for(&token) })),
     )
         .into_response())

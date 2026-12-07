@@ -94,10 +94,9 @@ pub(super) fn secrets_equal(a: &str, b: &str) -> bool {
     blake3::hash(a.as_bytes()) == blake3::hash(b.as_bytes())
 }
 
-pub fn session_cookie(token: &str, secure: bool) -> String {
-    let mut c = format!(
-        "{COOKIE_NAME}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SESSION_TTL_SECS}"
-    );
+/// `max_age` is the session's own lifetime, so a browser drops it when the server would.
+pub fn session_cookie(token: &str, secure: bool, max_age: u64) -> String {
+    let mut c = format!("{COOKIE_NAME}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}");
     if secure {
         c.push_str("; Secure");
     }
@@ -577,9 +576,10 @@ mod tests {
 
     #[test]
     fn cookie_flags() {
-        let c = session_cookie("abc", false);
+        let c = session_cookie("abc", false, 60);
         assert!(c.contains("HttpOnly") && c.contains("SameSite=Lax") && !c.contains("Secure"));
-        assert!(session_cookie("abc", true).contains("; Secure"));
+        assert!(c.contains("Max-Age=60;") || c.ends_with("Max-Age=60"));
+        assert!(session_cookie("abc", true, 60).contains("; Secure"));
     }
 
     #[test]
