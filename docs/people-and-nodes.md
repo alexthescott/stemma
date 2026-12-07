@@ -141,6 +141,8 @@ Gaps:
 - **gap**: no single "retire this node" command (unpair everyone, tell clients where the data went, hand over project admin).
 - **gap**: nothing tells linked clients to follow a project to another node; they need a new login and new links.
 - Open decision (threat model): a node restored on a new computer without `node.key` is a new node to its peers.
+  A store that already has history refuses to start without its key files rather than make new ones
+  (`repo::refuse_lost_identity`); `stemma backup` keeps them.
 
 ## Scenarios to check
 

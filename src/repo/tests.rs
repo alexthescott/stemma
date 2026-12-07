@@ -2921,3 +2921,54 @@ fn a_purge_refuses_while_another_projects_history_is_unreadable() {
         assert!(r.blobs().has(id).unwrap(), "{id} was removed");
     }
 }
+
+#[test]
+fn a_store_with_history_refuses_to_make_a_new_identity() {
+    use crate::identity::{KEY_FILE, PQ_KEY_FILE};
+    let (d, r, ..) = committed();
+    let root = d.path().join("store");
+    let id = r.node.id();
+    drop(r);
+
+    for file in [KEY_FILE, PQ_KEY_FILE] {
+        let saved = fs::read(root.join(file)).unwrap();
+        fs::remove_file(root.join(file)).unwrap();
+        let dd = DataDir::open(&root).unwrap();
+        let err = Repo::open(&dd).err().expect("refused").to_string();
+        assert!(err.contains(file) && err.contains("backup"), "{err}");
+        assert!(!root.join(file).exists(), "no new key was made");
+        fs::write(root.join(file), saved).unwrap();
+    }
+    let dd = DataDir::open(&root).unwrap();
+    assert_eq!(
+        Repo::open(&dd).unwrap().node.id(),
+        id,
+        "the same node again"
+    );
+}
+
+#[test]
+fn a_new_store_and_a_pre_mldsa_store_still_get_their_keys() {
+    use crate::identity::{KEY_FILE, PQ_KEY_FILE};
+    // Unsigned history (from before ML-DSA): the missing ML-DSA key is made, as on upgrade.
+    let (d, r, ..) = committed();
+    let root = d.path().join("store");
+    r.conn
+        .execute(
+            "DELETE FROM snapshot_sigs WHERE signer LIKE 'mldsa87:%'",
+            [],
+        )
+        .unwrap();
+    drop(r);
+    fs::remove_file(root.join(PQ_KEY_FILE)).unwrap();
+    Repo::open(&DataDir::open(&root).unwrap()).unwrap();
+    assert!(root.join(PQ_KEY_FILE).exists());
+
+    // An empty store simply gets a key.
+    let (d, r) = repo();
+    drop(r);
+    let root = d.path().join("store");
+    fs::remove_file(root.join(KEY_FILE)).unwrap();
+    Repo::open(&DataDir::open(&root).unwrap()).unwrap();
+    assert!(root.join(KEY_FILE).exists());
+}

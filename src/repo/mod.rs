@@ -153,6 +153,34 @@ pub struct SnapshotInfo {
     pub snapshot: Snapshot,
 }
 
+/// A store that already has history and has lost a key file would otherwise make a new key at
+/// open: a new node to every peer, with every pairing silently broken. Refuse instead.
+/// A missing `node.pq.key` on a store whose snapshots were never ML-DSA signed is the upgrade
+/// from a build before ML-DSA, and is made as before.
+fn refuse_lost_identity(root: &std::path::Path, conn: &Connection) -> Result<()> {
+    use crate::identity::{KEY_FILE, PQ_KEY_FILE};
+    let missing = |f: &str| !root.join(f).exists();
+    let any = |sql: &str| -> Result<bool> { Ok(conn.query_row(sql, [], |r| r.get(0))?) };
+    let lost = if missing(KEY_FILE) {
+        any("SELECT EXISTS (SELECT 1 FROM snapshots) OR EXISTS (SELECT 1 FROM peers)")?
+            .then_some(KEY_FILE)
+    } else if missing(PQ_KEY_FILE) {
+        any("SELECT EXISTS (SELECT 1 FROM snapshot_sigs WHERE signer LIKE 'mldsa87:%')")?
+            .then_some(PQ_KEY_FILE)
+    } else {
+        None
+    };
+    match lost {
+        Some(file) => Err(RepoError::Invalid(format!(
+            "this store's identity key ({file}) is missing from {}. Its history was signed with \
+             it and paired nodes know it, so a new one would make this a different node. \
+             Copy {file} back from a backup (`stemma backup` keeps it) and start again.",
+            root.display()
+        ))),
+        None => Ok(()),
+    }
+}
+
 pub struct Repo {
     conn: Connection,
     blobs: Arc<dyn BlobStore>,
@@ -213,6 +241,7 @@ impl Repo {
     }
 
     fn with_connection(dd: &DataDir, conn: Connection) -> Result<Self> {
+        refuse_lost_identity(dd.root(), &conn)?;
         let blobs: Arc<dyn BlobStore> = Arc::new(
             LooseFileStore::new(dd.objects_dir(), dd.tmp_dir())
                 .map_err(StoreError::from)?
