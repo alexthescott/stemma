@@ -41,6 +41,20 @@ ingest (walk, NFC,        db (SQLite,         |  (ffmpeg, image)    |
 
 Objects are immutable and idempotent to write, which is what makes forks free and what Phase 2 sync will rely on.
 
+### Reserved columns and tables
+
+Migrations are append-only, so what a parked feature added stays in every database. These are
+written by nothing and read by nothing; a later feature may use them, with the meaning given, or
+leave them:
+
+| where | added for | state |
+|---|---|---|
+| `users.user_pubkey`, `users.key_sealed` | per-user signing keys (sync-model.md, parked) | always NULL |
+| `user_keys` (and its `pq_pubkey`, `attest_sig_pq`) | the public keys an account was known by | always empty |
+
+Nothing may give them another meaning: an older database may hold rows written by a development
+build.
+
 ## Safety properties
 
 * **Atomic writes**: temp file in `tmp/`, `fsync`, `rename`. A pulled cable cannot leave a torn object at its final path.
