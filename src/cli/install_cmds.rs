@@ -182,6 +182,32 @@ fn copy_program_from(me: &Path, dest: &Path) -> CliResult {
     Ok(())
 }
 
+/// The release's own ffmpeg and ffprobe go beside the installed `stemma`, where previews look
+/// first. A build without them changes nothing; a failure only costs previews, so it is told,
+/// not fatal.
+fn copy_media_tools(dest_dir: &Path) {
+    for name in ["ffmpeg", "ffprobe"] {
+        let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+        let Some(src) = crate::preview::ffmpeg::bundled_dirs()
+            .into_iter()
+            .map(|d| d.join(&file))
+            .find(|p| p.is_file())
+        else {
+            continue;
+        };
+        let dest = dest_dir.join(&file);
+        if matches!((src.canonicalize(), dest.canonicalize()), (Ok(a), Ok(b)) if a == b) {
+            continue;
+        }
+        let staged = dest_dir.join(format!("{file}.new"));
+        let done = std::fs::copy(&src, &staged).and_then(|_| std::fs::rename(&staged, &dest));
+        if let Err(e) = done {
+            let _ = std::fs::remove_file(&staged);
+            println!("note: could not copy {name} ({e}); previews use one installed on this computer instead");
+        }
+    }
+}
+
 #[cfg(windows)]
 fn set_aside_names(parent: &Path) -> impl Iterator<Item = PathBuf> + '_ {
     std::iter::once(parent.join("stemma.old.exe"))
@@ -235,6 +261,9 @@ pub(super) fn install(no_load: bool, choice: &Choice) -> CliResult {
         hosting::save(&config, hosting.role, &hosting.reach)?;
     }
     copy_program(&dest)?;
+    if let Some(dir) = dest.parent() {
+        copy_media_tools(dir);
+    }
     println!("installed {}", dest.display());
     let reached_at = apply_reach(&hosting)?;
     for kind in kinds() {

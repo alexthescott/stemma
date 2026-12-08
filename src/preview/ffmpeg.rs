@@ -83,12 +83,34 @@ fn windows_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+/// Where a release puts its own ffmpeg: beside `stemma` (the archives, the .app, `stemma
+/// install`), or in `../lib/stemma` (the .deb's `/usr/bin` and `/usr/lib/stemma`).
+pub fn bundled_dirs() -> Vec<PathBuf> {
+    let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+    else {
+        return Vec::new();
+    };
+    let lib = dir.parent().map(|p| p.join("lib").join("stemma"));
+    std::iter::once(dir).chain(lib).collect()
+}
+
+/// The release's own copy first (the version it was tested with), then PATH, then the folders
+/// package managers use.
 fn find(name: &str) -> Option<PathBuf> {
+    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    if let Some(own) = bundled_dirs()
+        .into_iter()
+        .map(|d| d.join(&file))
+        .find(|p| p.is_file() && works(p))
+    {
+        return Some(own);
+    }
     let plain = PathBuf::from(name);
     if works(&plain) {
         return Some(plain);
     }
-    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     let dirs: Vec<PathBuf> = if cfg!(windows) {
         windows_dirs()
     } else {
