@@ -2,7 +2,7 @@
 //! index that can be rebuilt from snapshot objects.
 
 use rusqlite::Connection;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Reinterprets the bits, so every u64 round-trips through [`from_sql_int`] (a snapshot's
 /// timestamp is part of its hash) and values below 2^63 keep their order in SQL.
@@ -553,6 +553,52 @@ pub fn open_reader(path: &Path) -> Result<Connection, DbError> {
     Ok(conn)
 }
 
+/// How many pre-migration copies are kept beside `meta.db`.
+const KEEP_PRE_MIGRATION: usize = 2;
+
+/// Before a new build changes an existing database, a copy of it as it was:
+/// `meta.db.pre-v<version>`, a whole database (`VACUUM INTO`). The oldest go past
+/// [`KEEP_PRE_MIGRATION`]. A database with no file (in memory) is not copied.
+fn keep_copy_before_migrating(conn: &Connection, version: usize) -> Result<(), DbError> {
+    let Some(path) = conn.path().filter(|p| !p.is_empty()).map(PathBuf::from) else {
+        return Ok(());
+    };
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let copy = path.with_file_name(format!("{name}.pre-v{version}"));
+    if !copy.exists() {
+        conn.execute("VACUUM INTO ?1", [copy.to_string_lossy()])?;
+        owner_only(&copy);
+    }
+    let Some(dir) = path.parent() else {
+        return Ok(());
+    };
+    let prefix = format!("{name}.pre-v");
+    let mut copies: Vec<(usize, PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let v = e
+                .file_name()
+                .to_str()?
+                .strip_prefix(&prefix)?
+                .parse()
+                .ok()?;
+            Some((v, e.path()))
+        })
+        .collect();
+    copies.sort();
+    let surplus = copies.len().saturating_sub(KEEP_PRE_MIGRATION);
+    for (_, old) in copies.into_iter().take(surplus) {
+        // Only our own copies, named as above, ever go.
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(())
+}
+
 fn migrate(conn: &mut Connection) -> Result<(), DbError> {
     // SQLite keeps the version as a 32-bit integer; rusqlite no longer converts to `usize`.
     let current: u32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
@@ -562,6 +608,9 @@ fn migrate(conn: &mut Connection) -> Result<(), DbError> {
             found: current,
             supported: MIGRATIONS.len(),
         });
+    }
+    if current > 0 && current < MIGRATIONS.len() {
+        keep_copy_before_migrating(conn, current)?;
     }
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(current) {
         let tx = conn.transaction()?;
@@ -574,6 +623,34 @@ fn migrate(conn: &mut Connection) -> Result<(), DbError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_copy_is_kept_before_migrating_and_only_the_last_two_stay() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = dir.path().join("meta.db");
+        let conn = super::open(&db).unwrap();
+        // Something that is not ours, with a similar name, is never touched.
+        std::fs::write(dir.path().join("meta.db.pre-vX"), b"mine").unwrap();
+        for v in [3, 4, 5] {
+            super::keep_copy_before_migrating(&conn, v).unwrap();
+        }
+        let mut names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.contains(".pre-v"))
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            ["meta.db.pre-v4", "meta.db.pre-v5", "meta.db.pre-vX"]
+        );
+        // The copy is a whole database at the version it was.
+        let copy = rusqlite::Connection::open(dir.path().join("meta.db.pre-v5")).unwrap();
+        let v: u32 = copy
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(v as usize, super::MIGRATIONS.len());
+    }
+
     #[cfg(unix)]
     #[test]
     fn the_database_is_readable_by_its_owner_only() {

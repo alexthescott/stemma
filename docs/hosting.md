@@ -409,7 +409,9 @@ their own that the owner reviews and merges.
 * To copy it offsite instead (rsync, Backblaze B2, ...), copy the backup folder, not the live store.
 * Upgrading: replace the binary or `docker compose build && docker compose up -d`. Database migrations run
   forward only on startup; a database from a *newer* build is refused with a clear message rather than
-  damaged. `previews/` is a cache and safe to delete.
+  damaged. Before migrating, the database is copied as it was to `meta.db.pre-v<version>` beside it (the
+  last two are kept), so going back to the older build is: stop it, put that copy back as `meta.db`.
+  `stemma verify` also runs SQLite's integrity check on `meta.db`. `previews/` is a cache and safe to delete.
 
 ## Security checklist
 

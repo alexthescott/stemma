@@ -2972,3 +2972,14 @@ fn a_new_store_and_a_pre_mldsa_store_still_get_their_keys() {
     Repo::open(&DataDir::open(&root).unwrap()).unwrap();
     assert!(root.join(KEY_FILE).exists());
 }
+
+#[test]
+fn verify_reads_the_database_itself_too() {
+    let (_d, r, ..) = committed();
+    assert_eq!(r.database_damage().unwrap(), None);
+    assert!(!verify(&r, None)
+        .unwrap()
+        .issues
+        .iter()
+        .any(|i| matches!(i, Issue::Database(_))));
+}

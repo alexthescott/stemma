@@ -258,6 +258,16 @@ impl Repo {
         })
     }
 
+    /// SQLite's `integrity_check`: `None` when the database is whole, else its first findings.
+    pub fn database_damage(&self) -> Result<Option<String>> {
+        let found: Vec<String> = self
+            .conn
+            .prepare("PRAGMA integrity_check(5)")?
+            .query_map([], |r| r.get(0))?
+            .collect::<std::result::Result<_, _>>()?;
+        Ok((found != ["ok"]).then(|| found.join("; ")))
+    }
+
     #[cfg(test)]
     pub fn with_clock(mut self, clock: impl Fn() -> u64 + Send + 'static) -> Self {
         self.clock = Box::new(clock);

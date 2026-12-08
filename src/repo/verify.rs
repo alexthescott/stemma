@@ -41,11 +41,17 @@ pub enum Issue {
         snapshot: Hash,
         path: String,
     },
+    /// SQLite's own integrity check found damage in `meta.db` (its first lines).
+    Database(String),
 }
 
 impl fmt::Display for Issue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Database(what) => write!(
+                f,
+                "meta.db is damaged: {what} (restore it from a backup: `stemma restore-store`)"
+            ),
             Self::MissingSnapshotObject(s) => write!(f, "snapshot {s}: object file is missing"),
             Self::CorruptSnapshotObject(s) => write!(f, "snapshot {s}: object file is corrupt"),
             Self::IndexMismatch(s) => {
@@ -169,6 +175,11 @@ pub fn verify(repo: &Repo, project: Option<ProjectId>) -> Result<VerifyReport, R
         files_done: HashSet::new(),
         bad_chunks: HashSet::new(),
     };
+    if project.is_none() {
+        if let Some(damage) = repo.database_damage()? {
+            v.report.issues.push(Issue::Database(damage));
+        }
+    }
     for (snapshot, signer) in repo.bad_signatures(&ids)? {
         v.report
             .issues
