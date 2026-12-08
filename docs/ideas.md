@@ -11,6 +11,10 @@
   moving it to `%LOCALAPPDATA%` only matters for roaming profiles.
 * Windows: the service runs only while the user is logged on (no stored password). A Task Scheduler
   "at startup" variant for a headless host is BUILD_PLAN I6.
+* Windows, still open as of 2026-12-08: tray hand-checks ("Open logs", "Start at login", notification toggle,
+  "Check for updates"); Windows CI green on Actions; Part G labels checked by eye (needs an owner or editor
+  account); `docs/windows.md` release checklist on a real box; tray extras (I3); ARM64 build and winget (I5);
+  Smart App Control note; volume GUID path advice in hosting.md.
 * Per-DAW "collect all and save" helpers and path-rewrite adapters (docs/spec.md §9).
 * Debounced file-watcher auto-snapshots.
 * Video poster frames and proxies.
