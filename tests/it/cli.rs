@@ -710,3 +710,105 @@ fn a_server_whose_drive_goes_away_waits_for_it_and_serves_again() {
     let _ = child.kill();
     let _ = child.wait();
 }
+
+#[test]
+fn a_store_moves_to_another_drive_and_a_backup_restores_as_the_same_node() {
+    use crate::common::{run, start, text};
+    let (tmp, client, server) = start();
+    let store = tmp.path().join("store");
+    let on = |data: &Path, args: &[&str]| {
+        let mut full = vec!["--data-dir", data.to_str().unwrap()];
+        full.extend_from_slice(args);
+        run(&full, &client, None)
+    };
+    let id = |data: &Path| {
+        let out = text(&on(data, &["node", "show"]));
+        out.lines()
+            .find(|l| l.starts_with("Node id:"))
+            .unwrap()
+            .to_owned()
+    };
+    assert!(on(&store, &["project", "create", "album"]).status.success());
+    let before = id(&store);
+
+    // Without --yes nothing is copied.
+    let moved = tmp.path().join("new-drive/stemma");
+    fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    let dry = on(&store, &["move-store", "--to", moved.to_str().unwrap()]);
+    assert!(
+        text(&dry).contains("Would copy") && !moved.exists(),
+        "{}",
+        text(&dry)
+    );
+
+    // While serving, it copies and waits for the switch.
+    let first = on(
+        &store,
+        &["move-store", "--to", moved.to_str().unwrap(), "--yes"],
+    );
+    assert!(text(&first).contains("Nearly there"), "{}", text(&first));
+    drop(server);
+    let second = on(
+        &store,
+        &["move-store", "--to", moved.to_str().unwrap(), "--yes"],
+    );
+    assert!(text(&second).contains("Moved."), "{}", text(&second));
+    assert!(
+        !moved.join("BACKUP").exists(),
+        "it is a store now, not a backup"
+    );
+    assert_eq!(id(&moved), before, "the same node");
+    let listed = text(&on(&moved, &["project", "list"]));
+    assert!(listed.contains("album"), "{listed}");
+    assert!(
+        store.join("meta.db").is_file(),
+        "the old copy is left as it was"
+    );
+    let config = fs::read_to_string(client.join("config.toml")).unwrap();
+    assert!(config.contains("new-drive"), "{config}");
+
+    // A backup belongs to one store.
+    let backup = tmp.path().join("backup");
+    assert!(on(&moved, &["backup", "--to", backup.to_str().unwrap()])
+        .status
+        .success());
+    let other = tmp.path().join("other");
+    let init = run(
+        &[
+            "--data-dir",
+            other.to_str().unwrap(),
+            "init",
+            "--password-stdin",
+        ],
+        &client,
+        Some("correct horse battery\n"),
+    );
+    assert!(init.status.success(), "{}", text(&init));
+    on(&other, &["node", "show"]);
+    let refused = on(&other, &["backup", "--to", backup.to_str().unwrap()]);
+    assert!(
+        !refused.status.success() && text(&refused).contains("another store"),
+        "{}",
+        text(&refused)
+    );
+
+    // And restores as the same node.
+    let restored = tmp.path().join("restored");
+    let out = on(
+        &moved,
+        &[
+            "restore-store",
+            "--from",
+            backup.to_str().unwrap(),
+            "--to",
+            restored.to_str().unwrap(),
+            "--yes",
+        ],
+    );
+    assert!(text(&out).contains("Restored"), "{}", text(&out));
+    assert_eq!(id(&restored), before);
+    assert!(
+        backup.join("BACKUP").is_file(),
+        "the backup is left as it was"
+    );
+}

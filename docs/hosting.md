@@ -392,14 +392,20 @@ their own that the owner reviews and merges.
   It is incremental (the second run copies only what is new), safe while the server is running, and checks
   every object's hash as it copies. A damaged object in the live store stops the backup and leaves the
   previous one untouched (run `stemma verify` to see what is wrong). The backup folder is itself a store:
-  `stemma verify --data-dir /Volumes/<Backup>/stemma-backup` checks it any time, and to restore you point
-  `--data-dir` at it or copy it back. Options: `--verify` rehashes the whole backup afterwards, `--deep`
+  `stemma verify --data-dir /Volumes/<Backup>/stemma-backup` checks it any time. To restore,
+  `stemma restore-store --from <backup> --to <new folder> --yes` copies it into a new store and uses that
+  from now on; it holds the node key, so it is the same node to its peers. Options: `--verify` rehashes the whole backup afterwards, `--deep`
   rereads what is already in it, `--mirror` also removes objects the live store has since dropped (after
   `gc`, `purge` or a permanent delete); without it a backup only grows, which is the safer default.
   `--mirror` removes nothing if the live store is missing anything its history needs (a lost file, or
   the wrong store), so damage on the live drive is never copied over the backup's good copies.
-  `backup` will not write into a folder that is not empty and not already a backup, and will not create
-  a folder whose parent is missing (an unplugged drive).
+  `backup` will not write into a folder that is not empty and not already a backup, will not create
+  a folder whose parent is missing (an unplugged drive), and will not write into a backup of another store
+  (the `BACKUP` file names the node; `--other-store` replaces it).
+* **Moving the store to another drive**: `stemma move-store --to /Volumes/<New>/stemma --yes`. It copies
+  while the server runs; if the server holds the store it then asks you to quit Stemma and run the same
+  command again, which copies the last changes and switches (the user config is pointed at the new folder).
+  The old folder is left as it was until you delete it.
 * To copy it offsite instead (rsync, Backblaze B2, ...), copy the backup folder, not the live store.
 * Upgrading: replace the binary or `docker compose build && docker compose up -d`. Database migrations run
   forward only on startup; a database from a *newer* build is refused with a clear message rather than

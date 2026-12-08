@@ -287,6 +287,28 @@ pub(super) enum Command {
     /// Copy the whole store to another folder or drive. Incremental, checked as it copies, and
     /// safe while the server is running. The copy is itself a store (`stemma verify --data-dir`).
     Backup(BackupArgs),
+    /// Move the store to another folder or drive. Copies while the server runs; the last
+    /// changes are copied and the switch made once it is stopped. The old copy is left as it was.
+    /// Without --yes, only says what it would do.
+    MoveStore {
+        /// The new folder (empty or missing; its parent must exist).
+        #[arg(long)]
+        to: PathBuf,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Make a new store from a backup and use it from now on. The backup is left as it was.
+    /// Without --yes, only says what it would do.
+    RestoreStore {
+        /// A folder made by `stemma backup`.
+        #[arg(long)]
+        from: PathBuf,
+        /// The new store's folder (empty or missing; its parent must exist).
+        #[arg(long)]
+        to: PathBuf,
+        #[arg(long)]
+        yes: bool,
+    },
     /// Rehash stored objects and report corruption or missing data.
     Verify {
         #[arg(long)]
@@ -436,6 +458,9 @@ pub(super) struct BackupArgs {
     /// Afterwards, rehash everything in the backup (slow on a big store).
     #[arg(long)]
     pub(super) verify: bool,
+    /// The folder is a backup of a different store: replace it with this one.
+    #[arg(long)]
+    pub(super) other_store: bool,
 }
 
 #[derive(Subcommand)]

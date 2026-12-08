@@ -94,6 +94,8 @@ pub(super) fn store_command(command: Command, root: &Path) -> CliResult {
         Command::Verify { project, repair } => verify_command(root, project.as_deref(), repair),
         Command::Storage { limit, json } => storage_command(root, limit.as_deref(), json),
         Command::Backup(args) => backup_command(root, &args),
+        Command::MoveStore { to, yes } => move_store(root, &to, yes),
+        Command::RestoreStore { from, to, yes } => restore_store(&from, &to, yes),
         Command::Serve(args) => serve_command(root, &args),
         Command::Gc { delete, grace_secs } => gc_command(root, delete, grace_secs),
         Command::Previews {
@@ -628,6 +630,7 @@ fn backup_command(root: &Path, args: &BackupArgs) -> CliResult {
     let options = crate::repo::BackupOptions {
         mirror: args.mirror,
         deep: args.deep,
+        other_store: args.other_store,
     };
     let report = crate::repo::backup(&dd, &args.to, &options, &mut |p| {
         eprintln!(
@@ -685,6 +688,119 @@ fn backup_command(root: &Path, args: &BackupArgs) -> CliResult {
         );
         Ok(())
     }
+}
+
+/// One copying pass of `from` into `to`, as `backup` does it; an error unless it is whole.
+fn copy_store(from: &DataDir, to: &Path) -> CliResult {
+    let report = crate::repo::backup(from, to, &crate::repo::BackupOptions::default(), &mut |p| {
+        eprintln!(
+            "  {}/{} objects checked, {} copied so far",
+            p.done,
+            p.total,
+            crate::human::bytes(p.copied_bytes)
+        );
+    })?;
+    if !report.is_ok() {
+        return Err(format!(
+            "{} has {} damaged object(s), so nothing was switched. Run `stemma verify --data-dir {}`",
+            from.root().display(),
+            report.corrupt.len(),
+            from.root().display()
+        )
+        .into());
+    }
+    println!(
+        "copied {} objects ({}), {} already there",
+        report.copied,
+        crate::human::bytes(report.copied_bytes),
+        report.already_there
+    );
+    Ok(())
+}
+
+/// Makes `to` the store the user config names, keeping its node id.
+fn use_store_from_now_on(to: &Path) -> CliResult {
+    let to = crate::platform::canonicalize(to)?;
+    let Some(config) = super::user_config_path() else {
+        println!("Use it with --data-dir {}", to.display());
+        return Ok(());
+    };
+    crate::repo::set_data_dir(&config, &to)?;
+    if let Some(id) = crate::identity::stored_node_id(&to) {
+        crate::repo::remember_node_id(&config, &to, &id)?;
+    }
+    println!(
+        "{} is now this computer's store ({}).",
+        to.display(),
+        config.display()
+    );
+    Ok(())
+}
+
+fn move_store(root: &Path, to: &Path, yes: bool) -> CliResult {
+    let dd = DataDir::open(root)?;
+    if !yes {
+        println!(
+            "Would copy the store at {} to {}, check it, and use it from now on.",
+            root.display(),
+            to.display()
+        );
+        println!("The old folder is left as it was. Run again with --yes to do it.");
+        return Ok(());
+    }
+    println!(
+        "Copying {} to {} (the server can keep running for this part)…",
+        root.display(),
+        to.display()
+    );
+    copy_store(&dd, to)?;
+    let lock = match dd.lock_exclusive() {
+        Ok(l) => l,
+        Err(crate::repo::DataDirError::Locked(_)) => {
+            println!(
+                "Nearly there. The server is still using the store, so the switch waits: quit \
+                 Stemma (tray ▸ Quit Stemma, or stop `stemma serve`) and run this same command \
+                 again. It copies only what changed since, then switches."
+            );
+            return Ok(());
+        }
+        Err(e) => return Err(e.into()),
+    };
+    println!("Copying the last changes…");
+    copy_store(&dd, to)?;
+    crate::repo::promote_copy(to)?;
+    drop(lock);
+    use_store_from_now_on(to)?;
+    println!(
+        "Moved. The old copy at {} is untouched: delete it yourself once you are happy. Start \
+         Stemma again (it starts at next login, or run `stemma install`).",
+        root.display()
+    );
+    Ok(())
+}
+
+fn restore_store(from: &Path, to: &Path, yes: bool) -> CliResult {
+    let backup = DataDir::open(from)?;
+    if !from.join(crate::repo::BACKUP_MARKER).is_file() {
+        return Err(format!("{} is not a folder made by `stemma backup`", from.display()).into());
+    }
+    if !yes {
+        println!(
+            "Would copy the backup at {} into a new store at {} and use it from now on.",
+            from.display(),
+            to.display()
+        );
+        println!("The backup is left as it was. Run again with --yes to do it.");
+        return Ok(());
+    }
+    copy_store(&backup, to)?;
+    crate::repo::promote_copy(to)?;
+    use_store_from_now_on(to)?;
+    println!(
+        "Restored. It is the same node as before (same key), so paired nodes know it. Start \
+         Stemma again (it starts at next login, or run `stemma install`)."
+    );
+    Ok(())
 }
 
 fn verify_backup(to: &Path) -> CliResult {

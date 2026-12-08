@@ -21,6 +21,8 @@ pub struct BackupOptions {
     pub mirror: bool,
     /// Re-read objects already in the backup and recopy any that fail their hash.
     pub deep: bool,
+    /// Write into a backup of a different store (its node id differs), replacing it.
+    pub other_store: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -151,7 +153,7 @@ pub fn backup(
     opts: &BackupOptions,
     progress: &mut dyn FnMut(Progress),
 ) -> Result<BackupReport, RepoError> {
-    let dest_real = prepare_destination(src, dest)?;
+    let dest_real = prepare_destination(src, dest, opts.other_store)?;
     let tmp = dest_real.join("tmp");
 
     // The database snapshot is taken before the objects are listed (see the module docs).
@@ -223,7 +225,36 @@ fn missing_from_source(
 }
 
 /// Checks `dest` is safe to back up to, lays out its folders and returns its real path.
-fn prepare_destination(src: &DataDir, dest: &Path) -> Result<PathBuf, RepoError> {
+/// The node id a backup's marker names, if it names one (older backups don't).
+fn marker_node(dest_real: &Path) -> Option<String> {
+    fs::read_to_string(dest_real.join(MARKER))
+        .ok()?
+        .lines()
+        .find_map(|l| l.strip_prefix("node ").map(str::to_owned))
+}
+
+/// Turns a finished copy into a store of its own (it stops being a backup). For `move-store`
+/// and `restore-store`; refuses anything that is not a whole store.
+pub fn promote(dir: &Path) -> Result<(), RepoError> {
+    DataDir::open(dir).map_err(|e| invalid(e.to_string()))?;
+    if crate::identity::stored_node_id(dir).is_none() {
+        return Err(invalid(format!(
+            "{} has no node key files, so it would be a new node; not using it",
+            dir.display()
+        )));
+    }
+    match fs::remove_file(dir.join(MARKER)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(io_err(e)),
+    }
+}
+
+fn prepare_destination(
+    src: &DataDir,
+    dest: &Path,
+    other_store: bool,
+) -> Result<PathBuf, RepoError> {
     let src_real = crate::platform::canonicalize(src.root()).map_err(io_err)?;
     let dest_real = resolve(dest).map_err(io_err)?;
     if crate::platform::path_within(&dest_real, &src_real)
@@ -236,15 +267,28 @@ fn prepare_destination(src: &DataDir, dest: &Path) -> Result<PathBuf, RepoError>
         )));
     }
     require_empty_or_backup(dest, &dest_real)?;
+    let id = crate::identity::stored_node_id(src.root());
+    if let (Some(theirs), Some(mine)) = (marker_node(&dest_real), id.as_deref()) {
+        if theirs != mine && !other_store {
+            return Err(invalid(format!(
+                "{} is a backup of another store (node {}), not of this one; choose another \
+                 folder, or pass --other-store to replace it with this store",
+                dest.display(),
+                crate::platform::short12(&theirs)
+            )));
+        }
+    }
     for sub in ["objects", "tmp"] {
         fs::create_dir_all(dest_real.join(sub)).map_err(io_err)?;
     }
     crate::platform::set_mode(&dest_real, 0o700).map_err(io_err)?;
-    fs::write(
-        dest_real.join(MARKER),
-        "This folder is a Stemma backup. `stemma verify --data-dir <this folder>` checks it.\n",
-    )
-    .map_err(io_err)?;
+    let mut marker =
+        "This folder is a Stemma backup. `stemma verify --data-dir <this folder>` checks it.\n"
+            .to_owned();
+    if let Some(id) = id {
+        marker.push_str(&format!("node {id}\n"));
+    }
+    fs::write(dest_real.join(MARKER), marker).map_err(io_err)?;
     Ok(dest_real)
 }
 

@@ -512,6 +512,22 @@ pub fn remember_node_id(config: &Path, data_dir: &Path, id: &str) -> Result<(), 
     })
 }
 
+/// Points the user config at `to`, whatever it named before (a move or restore the person asked
+/// for); the old `node_id` goes with the old path.
+pub fn set_data_dir(config: &Path, to: &Path) -> Result<(), DataDirError> {
+    if !config.is_file() {
+        return remember_data_dir(config, to);
+    }
+    edit_user_config(config, |t| {
+        t.insert(
+            "data_dir".into(),
+            toml::Value::String(to.to_string_lossy().into_owned()),
+        );
+        t.remove("node_id");
+        true
+    })
+}
+
 /// Points the user config at `to`, only if it still names `from`.
 pub fn repoint_data_dir(config: &Path, from: &Path, to: &Path) -> Result<(), DataDirError> {
     edit_user_config(config, |t| {
