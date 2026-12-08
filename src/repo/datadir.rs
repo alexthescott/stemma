@@ -61,6 +61,40 @@ impl From<io::Error> for DataDirError {
     }
 }
 
+/// What follows `https://`, with the port if any.
+fn https_host(url: &str) -> Option<&str> {
+    url.strip_prefix("https://")
+}
+
+/// What [`DataDir::adopt_passkey_address`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PasskeyAddress {
+    /// The address is now where passkeys are made (first remote address).
+    Chosen,
+    /// Added as one more origin under the passkey host already chosen.
+    Added,
+    Already,
+    /// Passkeys stay bound to this other host; the address works with a password only.
+    KeptOther(String),
+    NotHttps,
+}
+
+impl PasskeyAddress {
+    /// One line for a person, or none when nothing is worth saying.
+    pub fn describe(&self, url: &str) -> Option<String> {
+        match self {
+            Self::Chosen | Self::Added => Some(format!(
+                "passkeys now work at {url} (after the server restarts)"
+            )),
+            Self::KeptOther(host) => Some(format!(
+                "passkeys stay bound to {host}; at {url} sign in with a password. (Changing the \
+                 passkey host in config.toml makes passkeys made for {host} stop working.)"
+            )),
+            Self::Already | Self::NotHttps => None,
+        }
+    }
+}
+
 /// `<data_dir>/config.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoreConfig {
@@ -241,7 +275,7 @@ impl DataDir {
     /// `url` is `https://host`, no path. Takes effect at the next start of `stemma serve`.
     pub fn add_public_url(&mut self, url: &str) -> Result<bool, DataDirError> {
         let url = url.trim().trim_end_matches('/').to_owned();
-        let host = url.strip_prefix("https://").unwrap_or("");
+        let host = https_host(&url).unwrap_or("");
         if host.is_empty()
             || !host
                 .bytes()
@@ -261,6 +295,40 @@ impl DataDir {
         }
         self.update_config(|c| c.public_urls.push(url))?;
         Ok(true)
+    }
+
+    /// Lets passkeys work at `url` (an `https://` address this node is reached at). With no
+    /// passkey host yet, `url`'s host becomes it. A host already chosen is never changed: that
+    /// would make every passkey made for it stop working.
+    pub fn adopt_passkey_address(&mut self, url: &str) -> Result<PasskeyAddress, DataDirError> {
+        let url = url.trim().trim_end_matches('/').to_owned();
+        let Some(host) = https_host(&url)
+            .map(|h| h.split(':').next().unwrap_or(h).to_ascii_lowercase())
+            .filter(|h| !h.is_empty() && !h.contains('/'))
+        else {
+            return Ok(PasskeyAddress::NotHttps);
+        };
+        let Some(rp_id) = self.config.passkey_rp_id.clone().filter(|r| !r.is_empty()) else {
+            self.update_config(|c| {
+                c.passkey_rp_id = Some(host);
+                c.passkey_origins = vec![url];
+            })?;
+            return Ok(PasskeyAddress::Chosen);
+        };
+        let under = host == rp_id || host.ends_with(&format!(".{rp_id}"));
+        if !under {
+            return Ok(PasskeyAddress::KeptOther(rp_id));
+        }
+        if self
+            .config
+            .passkey_origins
+            .iter()
+            .any(|o| o.trim_end_matches('/').eq_ignore_ascii_case(&url))
+        {
+            return Ok(PasskeyAddress::Already);
+        }
+        self.update_config(|c| c.passkey_origins.push(url))?;
+        Ok(PasskeyAddress::Added)
     }
 
     pub fn remove_public_url(&mut self, url: &str) -> Result<bool, DataDirError> {
@@ -454,6 +522,37 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn the_first_remote_address_becomes_the_passkey_host_and_never_moves() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut dd = DataDir::init(&dir.path().join("s")).unwrap();
+        let ts = "https://mini.tail1234.ts.net";
+        assert_eq!(
+            dd.adopt_passkey_address(ts).unwrap(),
+            PasskeyAddress::Chosen
+        );
+        assert_eq!(
+            dd.config.passkey_rp_id.as_deref(),
+            Some("mini.tail1234.ts.net")
+        );
+        assert_eq!(
+            dd.adopt_passkey_address(ts).unwrap(),
+            PasskeyAddress::Already
+        );
+        assert!(matches!(
+            dd.adopt_passkey_address("https://node.example.com").unwrap(),
+            PasskeyAddress::KeptOther(h) if h == "mini.tail1234.ts.net"
+        ));
+        assert_eq!(
+            dd.adopt_passkey_address("http://10.0.0.2:9000").unwrap(),
+            PasskeyAddress::NotHttps
+        );
+        // Kept on disk, and readable by the passkey setup.
+        let again = DataDir::open(dd.root()).unwrap();
+        assert!(again.config.passkeys_configured());
+        assert_eq!(again.config.passkey_origins, vec![ts.to_owned()]);
+    }
 
     #[test]
     fn remembering_the_data_dir_keeps_other_keys_and_never_swaps_stores() {

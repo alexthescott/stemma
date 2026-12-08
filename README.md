@@ -182,7 +182,9 @@ right away at `http://localhost:8080` — open the account menu (your name's nei
 **Add a passkey**, then log out and use **Sign in with a passkey**.
 
 To use passkeys from your phone or another device, the browser needs HTTPS on one stable hostname,
-which a passkey is then tied to. With Tailscale:
+which a passkey is then tied to. Choosing how the node is reached (`stemma install --reach tailnet`,
+`--reach public --public-url https://…`, or settings ▸ reach) sets this up: the first HTTPS
+address becomes the passkey host and stays it. Doing it by hand, with Tailscale:
 
 ```sh
 tailscale serve --bg 8080            # serves https://<machine>.<tailnet>.ts.net -> 127.0.0.1:8080

@@ -187,6 +187,10 @@ fn switch_reach(
     }
     if let Some(u) = &url {
         dd.add_public_url(u).map_err(|e| e.to_string())?;
+        let passkeys = dd.adopt_passkey_address(u).map_err(|e| e.to_string())?;
+        if let Some(line) = passkeys.describe(u) {
+            log_info!("reach", "{line}");
+        }
     }
     h.role = Some(Role::Host);
     h.reach = hosting::Reach {

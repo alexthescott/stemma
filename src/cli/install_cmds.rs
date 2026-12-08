@@ -109,6 +109,9 @@ fn apply_reach(hosting: &Hosting) -> Result<Option<String>, Box<dyn std::error::
         if dd.add_public_url(&url)? {
             println!("added {url} to the store's public addresses");
         }
+        if let Some(line) = dd.adopt_passkey_address(&url)?.describe(&url) {
+            println!("{line}");
+        }
     }
     Ok(Some(url))
 }
