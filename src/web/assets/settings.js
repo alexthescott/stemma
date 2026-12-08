@@ -101,6 +101,22 @@ function previewPane(theme) {
 }
 // Nothing is checked until the button is pressed, and nothing is downloaded or installed: the
 // answer links to the release page.
+/** What a newer release brings and which file fits this computer. Stemma downloads nothing: the
+ *  links are github.com addresses the browser opens. The notes are shown as plain text. */
+function newerRelease(r) {
+    const link = (href, text) => /^https:\/\/github\.com\//.test(href)
+        ? h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, text) : null;
+    const kids = [h('span', null, `stemma ${r.latest} is out (this is ${r.current}). `)];
+    const page = link(r.page, 'release page');
+    if (page)
+        kids.push(page);
+    if (r.notes)
+        kids.push(h('pre', { class: 'release-notes' }, r.notes));
+    const file = r.download && link(r.download.url, `download ${r.download.name}`);
+    if (file)
+        kids.push(h('p', null, 'for this computer: ', file, '. install it, then open stemma again.'));
+    return kids;
+}
 async function aboutBox(role) {
     const status = await get('/api/status').catch(() => null);
     const result = h('p', { class: 'muted', role: 'status', 'aria-live': 'polite' });
@@ -119,9 +135,7 @@ async function aboutBox(role) {
             result.textContent = 'asking github…';
             try {
                 const r = await post('/api/update-check');
-                result.replaceChildren(r.newer
-                    ? h('span', null, `${r.latest} is out. `, r.page ? h('a', { href: r.page, target: '_blank', rel: 'noopener noreferrer' }, 'release notes') : '')
-                    : `you have the newest release (${r.current}).`);
+                result.replaceChildren(...(r.newer ? newerRelease(r) : [`you have the newest release (${r.current}).`]));
             }
             catch (err) {
                 result.textContent = errorText(err, 'could not reach the release list.');

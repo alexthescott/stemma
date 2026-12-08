@@ -58,4 +58,33 @@ export async function settings(ctx) {
   await page.eval("[...document.querySelectorAll('section.win')].find((w) => w.querySelector('.title')?.textContent.includes('about'))?.scrollIntoView({ block: 'center' })");
   await page.shot('settings-about.png', { full: false });
 
+  // A newer release: its notes as plain text, and the package for this computer, both from
+  // github.com only. The reply is stood in for here, so the check never asks GitHub.
+  console.log('Update check');
+  await page.eval(`(() => {
+    const real = window.fetch;
+    window.fetch = (url, opts) => String(url).endsWith('/api/update-check')
+      ? Promise.resolve(new Response(JSON.stringify({ current: '0.0.1', latest: '0.0.2', newer: true,
+          page: 'https://github.com/alexthescott/stemma/releases/tag/v0.0.2',
+          notes: 'fixes the drive\\n<img src=x id=planted>',
+          download: { name: 'stemma-0.0.2-macos-universal.dmg', url: 'https://github.com/a/b/stemma-0.0.2-macos-universal.dmg' } }),
+          { status: 200, headers: { 'content-type': 'application/json' } }))
+      : real(url, opts);
+  })()`);
+  await page.click('button', 'check for updates');
+  await page.waitFor("document.querySelector('pre.release-notes')", 'the release notes');
+  check(await page.eval("document.querySelector('pre.release-notes').textContent.includes('<img src=x id=planted>') && !document.querySelector('#planted')"), 'release notes are shown as text, never as markup');
+  check(await page.eval("[...document.querySelectorAll('a')].some((a) => a.href.endsWith('stemma-0.0.2-macos-universal.dmg') && a.textContent.includes('download'))"), 'the update check links the package for this computer');
+  await page.eval(`(() => {
+    const real = window.fetch;
+    window.fetch = (url, opts) => String(url).endsWith('/api/update-check')
+      ? Promise.resolve(new Response(JSON.stringify({ current: '0.0.1', latest: '0.0.2', newer: true, page: 'https://evil.example/', notes: '',
+          download: { name: 'x.dmg', url: 'https://evil.example/x.dmg' } }), { status: 200, headers: { 'content-type': 'application/json' } }))
+      : real(url, opts);
+  })()`);
+  await page.click('button', 'check for updates');
+  await page.waitFor("!document.querySelector('pre.release-notes') && document.body.innerText.includes('0.0.2 is out')", 'the second answer');
+  check(await page.eval("![...document.querySelectorAll('a')].some((a) => a.href.startsWith('https://evil.example'))"), 'an address off github.com is never linked');
+  await page.send('Page.reload', { ignoreCache: false });
+
 }

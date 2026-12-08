@@ -301,6 +301,7 @@ pub const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
 /// Past [`MAX_LOG_BYTES`], copies the log to `.log.1` and truncates it (not replaced: launchd
 /// holds it open in append mode). Also makes it owner-only.
 pub fn start_service_log(name: &str) {
+    log_panics();
     let Some(dir) = crate::platform::log_dir() else {
         return;
     };
@@ -308,6 +309,30 @@ pub fn start_service_log(name: &str) {
     if let Err(e) = rotate_if_big(&path, MAX_LOG_BYTES) {
         log_warn!("log", "could not set aside the old log: {e}");
     }
+}
+
+/// A panic in a service becomes one dated line like any other error (so `/check-logs` and the
+/// tray's "Open logs" show when and where), then Rust's own report follows as before.
+fn log_panics() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let what = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_owned())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "a panic".into());
+        let at = info
+            .location()
+            .map_or_else(String::new, |l| format!(" at {}:{}", l.file(), l.line()));
+        let thread = std::thread::current();
+        log_error!(
+            "panic",
+            "thread {} stopped{at}: {what}",
+            thread.name().unwrap_or("unnamed")
+        );
+        default(info);
+    }));
 }
 
 /// Lines name folders and projects, so only their owner should read them.

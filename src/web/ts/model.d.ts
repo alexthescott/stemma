@@ -28,7 +28,8 @@ export interface ReachState {
   reaches?: boolean | null;
 }
 /** `POST /api/update-check`. */
-export interface UpdateCheck { current: string; latest: string; newer: boolean; page: string }
+/** `download`: the package for this computer, a github.com address the person opens themselves. */
+export interface UpdateCheck { current: string; latest: string; newer: boolean; page: string; notes?: string; download?: { name: string; url: string } | null }
 /** `GET /api/status`. */
 /** `source`: the repository this build comes from; `license`: its SPDX id. */
 export interface ServerStatus { version: string; source?: string; license?: string; ffmpeg: boolean; ffprobe: boolean }

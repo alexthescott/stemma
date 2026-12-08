@@ -45,11 +45,9 @@ Windows toasts use PowerShell's app identity for now; a real AppUserModelID come
 
 ## Left over from the security and performance review (November 2026)
 Found by reading the code; the speed-ups below were not measured, so measure before and after.
-* Bind each signed peer request to its recipient (their public key in the signing string). Needs the
-  answerer's key at call time, so the pairing handshake (where the joiner does not know it yet) is the awkward part.
 * Editors can still save, upload and remove straight into `main` through the API; "work on a line of your own" is
   only what the web UI does (merging into `main` is already owner-only). Decide whether the server should enforce it.
-* A per-user disk quota and a free-space floor for uploads (today only zip expansion and file counts are capped).
+* A per-user disk quota (the node's storage limit and the drive's free room are already checked before an upload).
 * A body (idle) timeout on the HTTP client; ureq only has total timeouts, so a stalled peer can still hang a pull.
 * Peer pull: one signed request per chunk, so a batched object endpoint would cut round trips and per-request auth work.
   A peer pulling thousands of chunks also pays `snapshot_in_project` for each.
@@ -150,7 +148,7 @@ Carried over from `docs/archive/BUILD_PLAN.md`, which has the context for each.
       validation, regional eligibility to check), or an OV certificate (hundreds of dollars a year, the key must
       live on a hardware token or cloud HSM). EV no longer skips SmartScreen warnings, so it is not worth it.
       Verify prices and eligibility when we get there.
-* No auto-update phoning home (CLAUDE.md 2). `stemma update --check` and the winget route are
+* No auto-update phoning home (CLAUDE.md 2). "Check for updates" (tray, settings ▸ about) and the winget route are
       user-initiated.
 * ffmpeg is only needed on the server; the client does not require it.
 

@@ -96,5 +96,7 @@ pub(super) async fn update_check(
         "latest": latest.version,
         "newer": latest.newer,
         "page": latest.page,
+        "notes": latest.notes,
+        "download": latest.download.map(|(name, url)| json!({"name": name, "url": url})),
     })))
 }

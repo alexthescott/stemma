@@ -308,7 +308,7 @@ fn menu_for(result: &Result<Status, String>) -> Result<Menu, tray_icon::menu::Er
     menu.append(&MenuItem::with_id(RESTART, "Restart Stemma", true, None))?;
     menu.append(&MenuItem::with_id(LOGS, "Open logs", true, None))?;
     menu.append(&PredefinedMenuItem::separator())?;
-    menu.append(&MenuItem::with_id(QUIT, "Quit Stemma Tray", true, None))?;
+    menu.append(&MenuItem::with_id(QUIT, "Quit Stemma", true, None))?;
     Ok(menu)
 }
 
