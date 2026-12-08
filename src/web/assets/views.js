@@ -9,6 +9,7 @@ import { passkeysSupported, loginWithPasskey, PasskeyCancelled } from './webauth
 import { homeButtons } from './vouch.js';
 import { errorText } from './util.js';
 import { formDialog } from './formdialog.js';
+import { sentInTheClear } from './transport.js';
 export function loginView(root, signedIn) {
     const onLoggedIn = (r) => { rememberName(r.user); signedIn(r); };
     const error = h('p', { class: 'error', role: 'alert' });
@@ -42,6 +43,8 @@ export function loginView(root, signedIn) {
     root.append(h('main', { class: 'login' }, windowBox('log in', [
         h('h1', null, logoMark('logo-lg'), 'stemma'),
         h('p', { class: 'tagline' }, 'every version of your work, kept. fork any of them and carry on.'),
+        sentInTheClear(location.protocol, location.hostname) && h('p', { class: 'warn-text plain-http', role: 'note' }, 'this connection is not encrypted: anyone on this network could read your password. '
+            + 'use the node\u2019s https address (tailscale or your own domain) instead.'),
         knownNames().length > 0 && h('p', { class: 'known-names muted' }, 'switch to ', knownNames().map((n) => h('button', { type: 'button', class: 'button small', onclick: () => { name.value = n; password.focus(); } }, n))),
         h('form', { class: 'stack', onsubmit: async (e) => {
                 e.preventDefault();

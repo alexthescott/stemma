@@ -56,3 +56,13 @@ assert.deepEqual(Object.fromEntries(whereAll(tree, '', kept)), {
 }, 'pending, edited and not-yet-known files have no mark');
 assert.deepEqual(Object.fromEntries(whereAll(tree, 'stems', kept)), { 'stems/kick.wav': 'here', 'stems/snare.wav': 'node' });
 console.log('where marks ok');
+
+// The sign-in page warns when a password would cross the network in plain http.
+const { sentInTheClear } = await import('../src/web/assets/transport.js');
+for (const [proto, host, want] of [
+  ['http:', '192.168.1.20', true], ['http:', 'mini.local', true], ['http:', 'node.example.com', true],
+  ['https:', 'node.example.com', false], ['http:', 'localhost', false], ['http:', '127.0.0.1', false],
+  ['http:', '[::1]', false], ['http:', 'mini.tail1234.ts.net', false], ['http:', '100.101.2.3', false],
+  ['http:', '100.20.2.3', true],
+]) assert.equal(sentInTheClear(proto, host), want, `${proto}//${host}`);
+console.log('plain http ok');
