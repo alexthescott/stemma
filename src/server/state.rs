@@ -1,5 +1,6 @@
 use super::cache::BoundedCache;
 use super::error::{ApiError, ApiResult};
+use super::locality::Browser;
 use super::session::RateLimiter;
 use super::{auth, nodes, peer, session, storage, upload, webauthn};
 use crate::locks::{LockOrRecover, RwLockOrRecover};
@@ -407,20 +408,18 @@ impl AppState {
 
     /// The relying party for a browser here or elsewhere: a browser on this computer always uses
     /// the `localhost` one, so the passkeys it makes are the ones that can confirm changes here.
-    pub(crate) fn webauthn_for(&self, here: bool) -> &Arc<::webauthn_rs::Webauthn> {
-        if here {
-            &self.0.local_webauthn
-        } else {
-            &self.0.webauthn
+    pub(crate) fn webauthn_for(&self, browser: Browser) -> &Arc<::webauthn_rs::Webauthn> {
+        match browser {
+            Browser::OnThisComputer => &self.0.local_webauthn,
+            Browser::Elsewhere => &self.0.webauthn,
         }
     }
 
-    /// The rp_id a passkey made or used through `webauthn_for(here)` belongs to.
-    pub(crate) fn rp_id_for(&self, here: bool) -> &str {
-        if here {
-            webauthn::LOCAL_RP_ID
-        } else {
-            &self.0.rp_id
+    /// The rp_id a passkey made or used through `webauthn_for(browser)` belongs to.
+    pub(crate) fn rp_id_for(&self, browser: Browser) -> &str {
+        match browser {
+            Browser::OnThisComputer => webauthn::LOCAL_RP_ID,
+            Browser::Elsewhere => &self.0.rp_id,
         }
     }
 
@@ -434,7 +433,7 @@ impl AppState {
 
     /// Whether a browser on this request's host can use passkeys (its host is one the relying
     /// party was built for). Used only to decide whether to show the passkey button.
-    pub(crate) fn passkey_host_allowed(&self, headers: &HeaderMap, here: bool) -> bool {
+    pub(crate) fn passkey_host_allowed(&self, headers: &HeaderMap, browser: Browser) -> bool {
         let Some(host) = headers
             .get(header::HOST)
             .and_then(|v| v.to_str().ok())
@@ -442,7 +441,7 @@ impl AppState {
         else {
             return false;
         };
-        self.webauthn_for(here)
+        self.webauthn_for(browser)
             .get_allowed_origins()
             .iter()
             .any(|o| o.host_str().is_some_and(|h| h.eq_ignore_ascii_case(&host)))

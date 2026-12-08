@@ -165,7 +165,7 @@ pub(super) struct FinishBody {
 
 pub(super) async fn finish(
     State(state): State<AppState>,
-    super::locality::Here(here): super::locality::Here,
+    browser: super::locality::Browser,
     headers: HeaderMap,
     Json(body): Json<FinishBody>,
 ) -> ApiResult<Response> {
@@ -194,9 +194,15 @@ pub(super) async fn finish(
         return Err(ApiError::forbidden("that node may not sign people in here"));
     };
     log_info!("signin", "{local} signed in through {from}");
-    let mut resp =
-        super::signin::issue_session_for(&state, id, &local, &headers, VOUCHED_SESSION_SECS, here)
-            .await?;
+    let mut resp = super::signin::issue_session_for(
+        &state,
+        id,
+        &local,
+        &headers,
+        VOUCHED_SESSION_SECS,
+        browser == super::locality::Browser::OnThisComputer,
+    )
+    .await?;
     if let Some(v) =
         handshake::clear_cookie(Purpose::SignIn).and_then(|c| HeaderValue::from_str(&c).ok())
     {

@@ -2,7 +2,7 @@
 //! In-flight ceremonies live in memory, keyed by an opaque single-use state id.
 
 use super::error::{ApiError, ApiResult};
-use super::locality::Here;
+use super::locality::Browser;
 use super::session::{self, ClientIp, Session};
 use super::{issue_session, AppState};
 use crate::model::to_hex as hex;
@@ -153,22 +153,22 @@ fn log_webauthn(context: &str, e: &WebauthnError) {
 
 pub(super) async fn available(
     State(state): State<AppState>,
-    Here(here): Here,
+    browser: Browser,
     headers: HeaderMap,
 ) -> Json<Value> {
-    Json(json!({ "enabled": state.passkey_host_allowed(&headers, here) }))
+    Json(json!({ "enabled": state.passkey_host_allowed(&headers, browser) }))
 }
 
 pub(super) async fn login_start(
     State(state): State<AppState>,
-    Here(here): Here,
+    browser: Browser,
     headers: HeaderMap,
 ) -> ApiResult<Json<Value>> {
     if !session::origin_matches_host(&headers) {
         return Err(ApiError::forbidden("cross-site login refused"));
     }
     let (rcr, ceremony) = state
-        .webauthn_for(here)
+        .webauthn_for(browser)
         .start_discoverable_authentication()
         .map_err(|e| {
             log_webauthn("login/start", &e);
@@ -189,7 +189,7 @@ pub(super) struct LoginFinish {
 pub(super) async fn login_finish(
     State(state): State<AppState>,
     Extension(ip): Extension<ClientIp>,
-    Here(here): Here,
+    browser: Browser,
     headers: HeaderMap,
     Json(body): Json<LoginFinish>,
 ) -> ApiResult<Response> {
@@ -215,7 +215,7 @@ pub(super) async fn login_finish(
         ));
     };
 
-    let wa = state.webauthn_for(here).clone();
+    let wa = state.webauthn_for(browser).clone();
     let cred = body.credential;
     let (handle, cred_id) = wa
         .identify_discoverable_authentication(&cred)
@@ -275,7 +275,7 @@ pub(super) struct RegisterStart {
 pub(super) async fn register_start(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
-    Here(here): Here,
+    browser: Browser,
     Json(body): Json<RegisterStart>,
 ) -> ApiResult<Json<Value>> {
     if s.token_id.is_some() {
@@ -321,7 +321,7 @@ pub(super) async fn register_start(
         .collect();
 
     let (ccr, ceremony) = state
-        .webauthn_for(here)
+        .webauthn_for(browser)
         .start_passkey_registration(handle, &s.name, &s.name, Some(exclude))
         .map_err(|e| {
             log_webauthn("register/start", &e);
@@ -344,7 +344,7 @@ pub(super) struct RegisterFinish {
 pub(super) async fn register_finish(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
-    Here(here): Here,
+    browser: Browser,
     Json(body): Json<RegisterFinish>,
 ) -> ApiResult<Json<Value>> {
     if s.token_id.is_some() {
@@ -367,7 +367,7 @@ pub(super) async fn register_finish(
     }
 
     let passkey = state
-        .webauthn_for(here)
+        .webauthn_for(browser)
         .finish_passkey_registration(&body.credential, &ceremony)
         .map_err(|e| {
             log_webauthn("register/finish", &e);
@@ -377,7 +377,7 @@ pub(super) async fn register_finish(
     let passkey_json = serde_json::to_string(&passkey).map_err(ApiError::internal)?;
     let label = clean_label(body.label);
     let name = label.clone();
-    let rp_id = state.rp_id_for(here).to_owned();
+    let rp_id = state.rp_id_for(browser).to_owned();
     state
         .with_repo(move |r| r.add_credential(user_id, &cred_hex, &passkey_json, &label, &rp_id))
         .await?;
@@ -439,9 +439,9 @@ pub(super) async fn delete_credential(
 }
 
 /// Only an admin, signed in at a browser on this computer, confirms changes to it.
-fn confirm_allowed(s: &Session, here: bool) -> ApiResult<()> {
+fn confirm_allowed(s: &Session, browser: Browser) -> ApiResult<()> {
     super::accounts::require_admin_browser(s)?;
-    if !here {
+    if browser != Browser::OnThisComputer {
         return Err(ApiError::forbidden(
             "this computer's settings can only be changed from a browser on it",
         ));
@@ -454,9 +454,9 @@ fn confirm_allowed(s: &Session, here: bool) -> ApiResult<()> {
 pub(super) async fn confirm_start(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
-    Here(here): Here,
+    browser: Browser,
 ) -> ApiResult<Json<Value>> {
-    confirm_allowed(&s, here)?;
+    confirm_allowed(&s, browser)?;
     let user_id = s.user_id;
     let stored = state
         .with_repo(move |r| r.stored_passkeys_for_user(user_id))
@@ -510,10 +510,10 @@ pub(super) async fn confirm_leave(
 pub(super) async fn confirm_finish(
     State(state): State<AppState>,
     Extension(s): Extension<Session>,
-    Here(here): Here,
+    browser: Browser,
     Json(body): Json<ConfirmFinish>,
 ) -> ApiResult<Json<Value>> {
-    confirm_allowed(&s, here)?;
+    confirm_allowed(&s, browser)?;
     let key = format!("confirm:{}", s.user_id);
     if let Err(wait) = state.limiter().check(&key, Instant::now()) {
         return Err(ApiError::too_many(

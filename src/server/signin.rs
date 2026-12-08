@@ -1,5 +1,5 @@
 use super::error::{ApiError, ApiResult};
-use super::locality::Here;
+use super::locality::Browser;
 use super::session::{ClientIp, Session};
 use super::state::AppState;
 use super::{auth, session};
@@ -74,7 +74,7 @@ pub(crate) async fn check_credentials(
 pub(super) async fn login(
     State(state): State<AppState>,
     Extension(ip): Extension<ClientIp>,
-    Here(here): Here,
+    browser: Browser,
     headers: HeaderMap,
     Json(body): Json<LoginRequest>,
 ) -> ApiResult<Response> {
@@ -87,8 +87,8 @@ pub(super) async fn login(
     // localhost one, from a phone) can't be used here, so it must not lock the admin out.
     // (Told only after the right password, so it names no one.)
     let rp_id = state
-        .passkey_host_allowed(&headers, here)
-        .then(|| state.rp_id_for(here).to_owned());
+        .passkey_host_allowed(&headers, browser)
+        .then(|| state.rp_id_for(browser).to_owned());
     let passkey_only = state
         .with_read(move |r| {
             let Some(rp_id) = rp_id else { return Ok(false) };

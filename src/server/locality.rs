@@ -84,16 +84,25 @@ pub fn is_local(peer: Option<&ConnectInfo<SocketAddr>>, headers: &HeaderMap) -> 
         && origin_is_loopback(headers)
 }
 
-pub struct Here(pub bool);
+/// Where the browser making a request is (see [`is_local`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Browser {
+    OnThisComputer,
+    Elsewhere,
+}
 
-impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Here {
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Browser {
     type Rejection = std::convert::Infallible;
 
     async fn from_request_parts(
         parts: &mut axum::http::request::Parts,
         _state: &S,
     ) -> Result<Self, Self::Rejection> {
-        Ok(Here(is_local(parts.extensions.get(), &parts.headers)))
+        Ok(if is_local(parts.extensions.get(), &parts.headers) {
+            Browser::OnThisComputer
+        } else {
+            Browser::Elsewhere
+        })
     }
 }
 
