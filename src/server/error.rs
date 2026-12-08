@@ -108,7 +108,50 @@ impl From<RepoError> for ApiError {
                 StatusCode::SERVICE_UNAVAILABLE,
                 "file data is not available on this node",
             ),
-            other => Self::internal(other),
+            other => match plain_failure(&other) {
+                Some(plain) => {
+                    log_warn!("api", "{}: {other}", plain.message);
+                    plain
+                }
+                None => Self::internal(other),
+            },
+        }
+    }
+}
+
+/// The failures a person can act on, said plainly instead of "internal error": the store's
+/// drive is full, or the database is busy for longer than its wait.
+fn plain_failure(e: &RepoError) -> Option<ApiError> {
+    use rusqlite::ErrorCode;
+    let full = || {
+        ApiError::new(
+            StatusCode::INSUFFICIENT_STORAGE,
+            "the store's drive is full; free some room on it and try again",
+        )
+    };
+    match e {
+        RepoError::Store(StoreError::Io(io)) if io.kind() == std::io::ErrorKind::StorageFull => {
+            Some(full())
+        }
+        RepoError::Db(crate::db::DbError::Sqlite(rusqlite::Error::SqliteFailure(f, _))) => {
+            match f.code {
+                ErrorCode::DiskFull => Some(full()),
+                ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked => Some(ApiError::busy_db()),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+impl ApiError {
+    fn busy_db() -> Self {
+        Self {
+            retry_after: Some(2),
+            ..Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the server is busy with another change; try again in a moment",
+            )
         }
     }
 }
@@ -142,4 +185,32 @@ pub type ApiResult<T> = Result<T, ApiError>;
 /// The reply of a write that has nothing to report: `{"ok": true}`.
 pub fn ok_reply() -> ApiResult<Json<serde_json::Value>> {
     Ok(Json(json!({ "ok": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_drive_and_a_busy_database_are_said_plainly() {
+        let io = std::io::Error::new(std::io::ErrorKind::StorageFull, "no space");
+        let full = ApiError::from(RepoError::Store(StoreError::Io(io)));
+        assert_eq!(full.status, StatusCode::INSUFFICIENT_STORAGE);
+        assert!(full.message.contains("drive is full"));
+
+        let sqlite = |code| {
+            RepoError::Db(crate::db::DbError::Sqlite(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(code),
+                None,
+            )))
+        };
+        let full = ApiError::from(sqlite(rusqlite::ffi::SQLITE_FULL));
+        assert_eq!(full.status, StatusCode::INSUFFICIENT_STORAGE);
+        let busy = ApiError::from(sqlite(rusqlite::ffi::SQLITE_BUSY));
+        assert_eq!(busy.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(busy.retry_after, Some(2));
+
+        let other = ApiError::from(sqlite(rusqlite::ffi::SQLITE_CORRUPT));
+        assert_eq!(other.message, "internal error");
+    }
 }
