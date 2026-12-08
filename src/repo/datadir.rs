@@ -15,6 +15,8 @@ pub enum DataDirError {
     /// The store is there but a file it cannot do without is gone (`meta.db`).
     Damaged(PathBuf, &'static str),
     Locked(PathBuf),
+    /// The drive's file system cannot hold a store safely (exFAT, FAT); the reason, for a person.
+    Unsuitable(String),
     NoDataDir,
     BadConfig(String),
     Io(io::Error),
@@ -45,6 +47,7 @@ impl std::fmt::Display for DataDirError {
                 "another Stemma process is using {} (LOCK is held)",
                 p.display()
             ),
+            Self::Unsuitable(why) => f.write_str(why),
             Self::NoDataDir => write!(
                 f,
                 "no data directory: pass --data-dir, set {DATA_DIR_ENV}, or set data_dir in the user config file"
@@ -199,6 +202,9 @@ impl DataDir {
     pub fn init(root: &Path) -> Result<Self, DataDirError> {
         if Self::config_path(root).exists() || root.join("meta.db").exists() {
             return Err(DataDirError::AlreadyInitialized(root.to_owned()));
+        }
+        if let Some(why) = unsuitable_place(root) {
+            return Err(DataDirError::Unsuitable(why.to_owned()));
         }
         let config = StoreConfig {
             storage_limit_bytes: Some(DEFAULT_STORAGE_LIMIT_BYTES),
@@ -596,9 +602,26 @@ fn owners_ignored_warning(root: &Path, ignored: Option<bool>) -> Option<String> 
 }
 
 /// Once per process; the mount table is read only the first time.
+/// Why the drive under `root` (or the nearest folder of it that exists) must not hold a store.
+fn unsuitable_place(root: &Path) -> Option<&'static str> {
+    let existing = root.ancestors().find(|p| p.exists())?;
+    let real = crate::platform::canonicalize(existing).unwrap_or_else(|_| existing.to_path_buf());
+    crate::platform::volumes::filesystem_of(&real)
+        .as_deref()
+        .and_then(crate::platform::volumes::unsuitable)
+}
+
 fn warn_if_owners_ignored(root: &Path) {
     static CHECKED: std::sync::Once = std::sync::Once::new();
     CHECKED.call_once(|| {
+        // A store made before this was refused, or copied there: say so, but keep serving it.
+        if let Some(why) = unsuitable_place(root) {
+            log_warn_once!(
+                "store",
+                "{} is on a drive that is not safe for it: {why}",
+                root.display()
+            );
+        }
         // The mount table names real paths: `/tmp/x` is on the mount of `/private/tmp`.
         let real = crate::platform::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
         let ignored = crate::platform::volumes::ignores_ownership(&real);

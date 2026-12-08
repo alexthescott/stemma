@@ -91,7 +91,47 @@ fn mount_table() -> Option<String> {
 }
 
 pub fn filesystem_of(path: &Path) -> Option<String> {
-    fs_from_mounts(&mount_table()?, path)
+    #[cfg(windows)]
+    {
+        windows_fs(path)
+    }
+    #[cfg(not(windows))]
+    {
+        fs_from_mounts(&mount_table()?, path)
+    }
+}
+
+/// The file system name Windows gives the volume holding `path` ("NTFS", "exFAT", "FAT32").
+#[cfg(windows)]
+fn windows_fs(path: &Path) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{GetVolumeInformationW, GetVolumePathNameW};
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut volume = [0u16; 261];
+    // SAFETY: `wide` is NUL-terminated; `volume` is a writable buffer of the length passed.
+    if unsafe { GetVolumePathNameW(wide.as_ptr(), volume.as_mut_ptr(), volume.len() as u32) } == 0 {
+        return None;
+    }
+    let mut name = [0u16; 64];
+    // SAFETY: `volume` is NUL-terminated by the call above; the optional outputs are null, and
+    // `name` is a writable buffer of the length passed.
+    let ok = unsafe {
+        GetVolumeInformationW(
+            volume.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            name.as_mut_ptr(),
+            name.len() as u32,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let len = name.iter().position(|c| *c == 0).unwrap_or(name.len());
+    Some(String::from_utf16_lossy(&name[..len]))
 }
 
 pub fn ignores_ownership(path: &Path) -> Option<bool> {

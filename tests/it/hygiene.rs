@@ -17,7 +17,7 @@ const UNSAFE: &[(&str, usize)] = &[
     ("client/creds.rs", 3),
     ("logging.rs", 3),
     ("platform.rs", 2),
-    ("platform/volumes.rs", 1),
+    ("platform/volumes.rs", 3),
     ("service/schtasks.rs", 8),
 ];
 
