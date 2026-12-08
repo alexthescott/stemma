@@ -2,13 +2,6 @@
 
 Open problems we know about but haven't fixed yet. Add an entry when a bug can't be fixed right away. Remove it when the fix ships with its regression test (CLAUDE.md §13b).
 
-## A first push of more than ~8,800 versions is too large
-
-- **Seen:** 2026-12-04, by arithmetic, with ML-DSA signatures (`docs/crypto.md`).
-- **Symptom:** a push sends every signature on the versions the other node lacks in one finish request, capped at 128 MB. With ML-DSA each version carries ~15 KB of signature, so a first push of more than about 8,800 versions to an upgraded node is refused as too large. Pulls fetch signatures in batches and are not affected; nor are pushes to a node older than ML-DSA, which is sent Ed25519 signatures only.
-- **Where:** `src/peer/push.rs` (`push_with_plan`), `PUSH_FINISH_BODY` in `src/server/peer/mod.rs`.
-- **Fix:** send signatures in batches before `finish`, as a pull fetches them.
-
 ## iOS lock screen: you can't drag the scrub bar
 
 - **Seen:** 2026-11-12, iOS PWA, MP3 and M4A files.

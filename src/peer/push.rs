@@ -93,7 +93,15 @@ pub struct FinishBody {
     pub lines: Vec<FinishLine>,
     #[serde(default)]
     pub signatures: Vec<FinishSig>,
+    /// More finishes of this push follow (a long history is recorded in batches, parents first,
+    /// so its signatures fit a request); the receiver keeps what was uploaded until the last.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
 }
+
+/// Versions recorded per finish: with ML-DSA a version carries ~15 KB of signatures, so 2,000
+/// stay near 30 MB, well under the receiver's 128 MB finish body.
+const FINISH_BATCH: usize = 2000;
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FinishReply {
@@ -527,6 +535,87 @@ pub fn plan_push(
     })
 }
 
+/// Records the pushed versions `batch` at a time, parents first, each with its own signatures;
+/// the lines move with the last. One batch is exactly the single finish of before.
+fn finish_in_batches(
+    repo: &Repo,
+    sink: &dyn Sink,
+    uid: &str,
+    plan: &PushPlan,
+    batch: usize,
+) -> Result<FinishReply, Failure> {
+    let order = parents_first(repo, &plan.missing_snapshots)?;
+    let batches: Vec<&[Hash]> = if order.is_empty() {
+        vec![&[]]
+    } else {
+        order.chunks(batch.max(1)).collect()
+    };
+    let last = batches.len() - 1;
+    let mut reply = FinishReply::default();
+    for (i, ids) in batches.into_iter().enumerate() {
+        let mut signatures = Vec::new();
+        for id in ids {
+            for (signer, sig) in repo.signatures_of(id)? {
+                if crate::identity::sendable(&signer, &plan.sig_algs) {
+                    signatures.push(FinishSig {
+                        snapshot: id.to_hex(),
+                        signer,
+                        sig,
+                    });
+                }
+            }
+        }
+        let lines = if i == last {
+            plan.lines
+                .iter()
+                .map(|(n, h)| FinishLine {
+                    name: n.clone(),
+                    head: h.clone(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        reply = sink.finish(
+            uid,
+            &FinishBody {
+                snapshots: ids.iter().map(|h| h.to_hex()).collect(),
+                lines,
+                signatures,
+                more: i != last,
+            },
+        )?;
+    }
+    Ok(reply)
+}
+
+/// `ids` ordered so every version comes after those of its parents that are among them.
+fn parents_first(repo: &Repo, ids: &[Hash]) -> Result<Vec<Hash>, Failure> {
+    let wanted: HashSet<Hash> = ids.iter().copied().collect();
+    let mut done: HashSet<Hash> = HashSet::with_capacity(ids.len());
+    let mut out = Vec::with_capacity(ids.len());
+    for &start in ids {
+        let mut stack = vec![(start, false)];
+        while let Some((id, expanded)) = stack.pop() {
+            if done.contains(&id) {
+                continue;
+            }
+            if expanded {
+                done.insert(id);
+                out.push(id);
+                continue;
+            }
+            stack.push((id, true));
+            for p in repo.snapshot(&id)?.snapshot.parents {
+                if wanted.contains(&p) && !done.contains(&p) {
+                    stack.push((p, false));
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn put_retrying(
     sink: &dyn Sink,
     uid: &str,
@@ -592,34 +681,7 @@ pub fn push_with_plan(
         put_retrying(sink, uid, ObjectKind::Chunk, c, &data)?;
         Ok(data.len() as u64)
     })?;
-    let mut signatures = Vec::new();
-    for id in &plan.missing_snapshots {
-        for (signer, sig) in repo.signatures_of(id)? {
-            if !crate::identity::sendable(&signer, &plan.sig_algs) {
-                continue;
-            }
-            signatures.push(FinishSig {
-                snapshot: id.to_hex(),
-                signer,
-                sig,
-            });
-        }
-    }
-    let reply = sink.finish(
-        uid,
-        &FinishBody {
-            snapshots: plan.snapshots.clone(),
-            lines: plan
-                .lines
-                .iter()
-                .map(|(n, h)| FinishLine {
-                    name: n.clone(),
-                    head: h.clone(),
-                })
-                .collect(),
-            signatures,
-        },
-    )?;
+    let reply = finish_in_batches(repo, sink, uid, plan, FINISH_BATCH)?;
     Ok(PushReport {
         snapshots: plan.missing_snapshots.len(),
         chunks: plan.missing_chunks.len(),
@@ -719,6 +781,7 @@ mod tests {
         puts: AtomicUsize,
         fail_puts_after: AtomicUsize,
         received: Mutex<HashSet<Hash>>,
+        finishes: AtomicUsize,
     }
 
     impl Receiver {
@@ -731,6 +794,7 @@ mod tests {
                 puts: AtomicUsize::new(0),
                 fail_puts_after: AtomicUsize::new(usize::MAX),
                 received: Mutex::new(HashSet::new()),
+                finishes: AtomicUsize::new(0),
             }
         }
     }
@@ -782,7 +846,8 @@ mod tests {
             };
             let new = snapshots_to_record(&known, body)?;
             let uploaded = load_uploaded(r.blobs(), &holdings, &new)?;
-            record_finish(
+            self.finishes.fetch_add(1, Ordering::SeqCst);
+            let done = record_finish(
                 &mut r,
                 self.pid,
                 PeerRef {
@@ -794,7 +859,12 @@ mod tests {
                 &known,
                 uploaded,
             )
-            .map_err(String::from)
+            .map_err(String::from);
+            drop(received);
+            if !body.more {
+                self.received.lock().unwrap().clear();
+            }
+            done
         }
     }
 
@@ -895,6 +965,7 @@ mod tests {
                     head: head.to_hex(),
                 }],
                 signatures: Vec::new(),
+                more: false,
             },
         );
         (finished, chunks)
@@ -962,6 +1033,7 @@ mod tests {
                         head: foreign.to_hex(),
                     }],
                     signatures: Vec::new(),
+                    more: false,
                 },
             )
             .unwrap_err();
@@ -1073,6 +1145,67 @@ mod tests {
         let r = w.bob.repo.lock().unwrap();
         // Mirrors are read-only to local work, so Bob can't commit onto what Alex pushed.
         assert!(r.is_remote_line(w.bob.pid, "main@alex").unwrap());
+    }
+
+    #[test]
+    fn a_long_history_is_finished_in_batches_parents_first_with_its_signatures() {
+        let (_da, mut alex) = node("alex");
+        let pid = alex.create_project("album").unwrap();
+        for i in 0..7u8 {
+            let m = manifest(&alex, &[("take.txt", vec![i; 10])]);
+            alex.commit(pid, "main", &m, by("alex", "take")).unwrap();
+        }
+        let uid = alex.project_uid("album").unwrap();
+        let (_db, mut bob) = node("bob");
+        let bpid = bob.create_project_with_uid("album", &uid).unwrap();
+        let bob = Receiver::new(bob, bpid);
+        let plan = plan_push(&alex, &bob, &uid, pid, &["main".into()]).unwrap();
+        // Two at a time: four finishes, each needing only parents sent before it.
+        let reply = finish_in_batches_after_objects(&alex, &bob, &uid, &plan, 2);
+        assert_eq!(bob.finishes.load(Ordering::SeqCst), 4);
+        assert_eq!(reply.lines, ["main@alex"]);
+        let head = alex.line_head(pid, "main").unwrap().unwrap();
+        let r = bob.repo.lock().unwrap();
+        assert_eq!(r.line_head(bpid, "main@alex").unwrap(), Some(head));
+        for id in alex.all_snapshot_ids().unwrap() {
+            assert_eq!(
+                r.signatures_of(&id).unwrap().len(),
+                alex.node_signers().len(),
+                "{id}"
+            );
+        }
+    }
+
+    /// Sends the plan's objects as `push_with_plan` does, then finishes `batch` versions at a time.
+    fn finish_in_batches_after_objects(
+        repo: &Repo,
+        sink: &Receiver,
+        uid: &str,
+        plan: &PushPlan,
+        batch: usize,
+    ) -> FinishReply {
+        for id in &plan.missing_snapshots {
+            sink.put(
+                uid,
+                ObjectKind::Snapshot,
+                id,
+                &repo.blobs().get(id).unwrap(),
+            )
+            .unwrap();
+            let m = repo.snapshot(id).unwrap().snapshot.manifest_id;
+            sink.put(
+                uid,
+                ObjectKind::Manifest,
+                &m,
+                &repo.blobs().get(&m).unwrap(),
+            )
+            .unwrap();
+        }
+        for c in &plan.missing_chunks {
+            sink.put(uid, ObjectKind::Chunk, c, &repo.blobs().get(c).unwrap())
+                .unwrap();
+        }
+        finish_in_batches(repo, sink, uid, plan, batch).unwrap()
     }
 
     #[test]
@@ -1209,6 +1342,7 @@ mod tests {
                 })
                 .collect(),
             signatures: vec![],
+            more: false,
         };
         assert!(w.bob.finish(&w.uid, &body).is_err());
         assert!(!bob_lines(&w).contains(&"feature@alex".to_owned()));
@@ -1224,6 +1358,7 @@ mod tests {
                 signer: "ab".repeat(32),
                 sig: "00".repeat(64),
             }],
+            more: false,
         };
         assert!(w.bob.finish(&w.uid, &forged).is_err());
         assert!(!bob_lines(&w).contains(&"other@alex".to_owned()));
@@ -1241,6 +1376,7 @@ mod tests {
                 head: plan.lines[0].1.clone(),
             }],
             signatures: vec![],
+            more: false,
         };
         assert!(w.bob.finish(&w.uid, &body).is_err());
     }

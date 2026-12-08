@@ -98,7 +98,11 @@ earlier fetch); an ungranted project looks like one that doesn't exist.
    before storing it. A refusal (no room, not allowed) is not retried.
 3. **Finish** (`push/finish`): the receiver verifies that every version's parents are known, its file
    list and every chunk are stored, and every signature holds, then, and only then, records the
-   versions and files each pushed line as a **mirror named `<line>@<sender>`**.
+   versions and files each pushed line as a **mirror named `<line>@<sender>`**. A long history is
+   finished in batches of 2,000 versions, parents first, each with its own signatures (with ML-DSA
+   a version carries ~15 KB of them); every batch but the last says `"more": true`, so the receiver
+   keeps what was uploaded, and the lines move with the last. Each batch is checked and recorded
+   like a whole push, so an interruption leaves only complete versions behind.
 
 So a push that fails or is interrupted changes no rows, and a rerun skips what is stored. The
 receiver never moves, merges or fast-forwards a line of its own: the people there merge the copy

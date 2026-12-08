@@ -183,6 +183,7 @@ pub(super) async fn push_finish(
     .await?
     .map_err(|e| ApiError::from(RepoError::Invalid(e)))?;
     let peer_id = peer.id;
+    let more = body.more;
     let reply = state
         .with_repo(move |r| {
             let reply = push::record_finish(r, pid, PeerRef::of(&peer), &body, &known, uploaded)
@@ -191,6 +192,9 @@ pub(super) async fn push_finish(
             Ok(reply)
         })
         .await?;
-    state.forget_received(peer_id, pid);
+    // A long push finishes in batches; what it uploaded is needed until the last.
+    if !more {
+        state.forget_received(peer_id, pid);
+    }
     Ok(Json(json!(reply)))
 }
