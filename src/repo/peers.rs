@@ -271,8 +271,10 @@ impl Repo {
     }
 
     /// Unpairs a peer. Its grants and nonces go with it; nothing it already pulled is touched.
-    pub fn remove_peer(&mut self, name: &str) -> Result<()> {
-        let key = self.peer_by_name(name)?.pubkey;
+    /// Returns the pairing as it was, so the other node can be told.
+    pub fn remove_peer(&mut self, name: &str) -> Result<Peer> {
+        let peer = self.peer_by_name(name)?;
+        let key = peer.pubkey.clone();
         let tx = self.conn.transaction()?;
         tx.execute("DELETE FROM peers WHERE name = ?1", params![name])?;
         super::node_keys::forget_keys(&tx, &key)?;
@@ -281,7 +283,7 @@ impl Repo {
         super::linked::end_sessions_from(&tx, &key)?;
         super::linked::demote_admins_from(&tx, &key)?;
         tx.commit()?;
-        Ok(())
+        Ok(peer)
     }
 
     pub fn allow_peer(&mut self, peer: &str, project: &str) -> Result<()> {

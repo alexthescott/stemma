@@ -262,8 +262,16 @@ pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliR
         }
         PeerCommand::Sync { peer, ff } => sync_with(dd, repo, &peer, ff),
         PeerCommand::Remove { peer } => {
-            repo.remove_peer(&peer)?;
+            let gone = repo.remove_peer(&peer)?;
             println!("Unpaired {peer:?}.");
+            match crate::peer::unpair::tell(&node_key(dd)?, &gone) {
+                Ok(true) => println!("{peer} was told and removed its side too."),
+                Ok(false) => {}
+                Err(e) => println!(
+                    "Could not tell {peer} ({e}); it keeps its side until its admin unpairs, \
+                     but nothing it asks for is answered here."
+                ),
+            }
             Ok(())
         }
     }

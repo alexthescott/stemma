@@ -193,7 +193,13 @@ pub async fn remove(
     State(state): State<AppState>,
     Path(peer): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    state.with_repo(move |r| r.remove_peer(&peer)).await?;
+    let gone = state.with_repo(move |r| r.remove_peer(&peer)).await?;
+    let st = state.clone();
+    tokio::task::spawn_blocking(move || match crate::peer::unpair::tell(st.node(), &gone) {
+        Ok(true) => log_info!("peer", "told {} it was unpaired", gone.name),
+        Ok(false) => {}
+        Err(e) => log_warn!("peer", "could not tell {} it was unpaired: {e}", gone.name),
+    });
     ok_reply()
 }
 

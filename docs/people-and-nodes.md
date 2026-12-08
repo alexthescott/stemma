@@ -85,7 +85,8 @@ separate identity on each node unless a `same` pairing joins them.
    memberships, and signs the person out on nodes that vouched for them.
 6. A password change on the home node signs the person out on every node that vouched for them.
 7. Unpairing a node signs out everyone it vouched for and demotes any admin it vouched for. Their accounts and
-   access stay in case the pairing returns.
+   access stay in case the pairing returns. The other node is told (`POST /api/peer/unpaired`, signed) and removes
+   its side the same way; one that is off keeps a pairing whose every request is refused, until its admin unpairs.
 
 ## From consumer to hoster and back
 
@@ -126,7 +127,8 @@ Gaps:
 Possible now:
 
 - Push or back up first (`peer push`, `stemma backup`) so a surviving node holds the history.
-- Unpair from each side, so vouched sessions end and vouched admins are demoted now instead of within a day.
+- Unpair (either side; the other is told when it is reachable), so vouched sessions end and vouched admins are
+  demoted now instead of within a day.
 - `stemma service uninstall serve` (and `watch`, `tray`). The data dir is never removed by any command.
 - `stemma install --role client` to keep syncing folders against a node that still exists.
 

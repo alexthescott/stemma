@@ -11,6 +11,7 @@ pub mod same_account;
 pub mod signout;
 #[cfg(test)]
 mod testkit;
+pub mod unpair;
 
 /// Names from another node reach the database and terminals: no empty, long or control text.
 pub(crate) fn usable_line_name(name: &str) -> bool {

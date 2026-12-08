@@ -61,6 +61,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/api/peer/addresses", post(addresses))
         .route("/api/peer/bind", post(bind))
         .route("/api/peer/signout", post(signout))
+        .route("/api/peer/unpaired", post(unpaired))
         .route("/api/peer/same-account", post(same_account))
         .route("/api/peer/projects/{uid}/refs", get(refs))
         .route("/api/peer/projects/{uid}/since", post(since))
@@ -453,6 +454,22 @@ async fn signout(
         );
     }
     Ok(Json(json!({ "ended": ended })))
+}
+
+/// The caller unpaired this node, so its side goes too: every request to it is refused now, and a
+/// pairing kept here would only fail. Copies already received stay, as with any unpairing.
+async fn unpaired(
+    State(state): State<AppState>,
+    Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
+) -> ApiResult<Json<Value>> {
+    let name = peer.name.clone();
+    state.with_repo(move |r| r.remove_peer(&name)).await?;
+    log_info!(
+        "peer",
+        "{} unpaired this node; removed its pairing here too",
+        peer.name
+    );
+    super::error::ok_reply()
 }
 
 /// A paired node's key binding: pins its ML-DSA key and renames it to its id here. Answers with

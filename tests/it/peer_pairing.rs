@@ -190,6 +190,23 @@ fn removing_a_peer_unpairs_it() {
 }
 
 #[test]
+fn unpairing_tells_the_other_node_which_removes_its_side_too() {
+    let n = nodes();
+    let b = n.node("b");
+    let code = n.invite();
+    n.ok(
+        &b,
+        &[
+            "peer", "add", &n.url, "--code", &code, "--as", "bob", "--name", "alice",
+        ],
+    );
+    assert!(n.ok(&n.a, &["peer", "list"]).contains("bob"));
+    let out = n.ok(&b, &["peer", "remove", "alice"]);
+    assert!(out.contains("removed its side too"), "{out}");
+    assert!(n.ok(&n.a, &["peer", "list"]).contains("No peers"));
+}
+
+#[test]
 fn the_node_key_is_stable_and_private() {
     let n = nodes();
     let first = n.ok(&n.a, &["node", "show"]);
