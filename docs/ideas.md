@@ -170,8 +170,8 @@ Carried over from `docs/archive/BUILD_PLAN.md`, which has the context for each.
       and local only; without it the tray says plainly "cannot reach <host>".
 * Node-to-node peer sync over the tailnet uses the same URLs; no NAT traversal code of our own
       (docs/sync.md). Firewall: nothing to open on the tailnet interface when bound to loopback + serve.
-* Docs: `docs/hosting.md` gets a Windows section (Tailscale install, `tailscale serve`, power plan,
-      "Private" network profile, sleep, drive letters changing for USB drives, use a volume GUID path).
+* Docs: done 2026-12-08, `docs/hosting.md` sections 1b ("Reaching it from other devices"): Tailscale install, `tailscale serve`, power plan,
+      "Private" network profile, sleep, drive letters. Not written: a volume GUID path for the drive.
 
 ## Reaching nodes from the internet (noted 2026-11-12, not built)
 

@@ -142,6 +142,26 @@ To serve after a restart, have Windows sign in automatically (or stay signed in 
 `service install watch` does the same for folder sync. Run `service install` from the binary you mean to
 keep (for example `%LOCALAPPDATA%\Programs\stemma\stemma.exe`), not from `target\`.
 
+### Reaching it from other devices (Tailscale on Windows)
+
+Keep Stemma on `127.0.0.1` and let Tailscale carry the traffic (section 2 has the reasoning):
+
+```powershell
+winget install Tailscale.Tailscale                       # then sign in from the tray icon
+stemma --data-dir E:\stemma service install serve        # binds 127.0.0.1:9000
+tailscale serve --bg 9000
+tailscale serve status                                   # prints https://<pc>.<tailnet>.ts.net
+```
+
+* Never use `tailscale funnel` unless you mean to publish the node to the whole internet (section 2).
+* Tailscale starts before anyone logs on, but the Stemma task does not (see above), so after a restart the
+  address answers only once you are logged on. A client that starts before Tailscale is connected simply
+  retries.
+* Keep the PC awake while it serves: the supervisor stops sleep for as long as it runs. If the PC still
+  sleeps (a laptop lid, or a policy), check `powercfg /requests` while the server runs, and set the plan's
+  sleep to "never" on mains power: `powercfg /change standby-timeout-ac 0`.
+* No `0.0.0.0` bind is needed, so Defender Firewall has nothing to ask about and nothing is opened on the LAN.
+
 ## 2. Friends without opening ports: Tailscale
 
 Tailscale puts your devices on a private network (a "tailnet"). Your phone can then reach the Mac Mini
