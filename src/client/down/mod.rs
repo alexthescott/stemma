@@ -285,6 +285,14 @@ mod tests {
         }
     }
 
+    fn fetcher<'a>(src: &'a dyn Source, progress: Option<&'a Progress>) -> Fetcher<'a> {
+        Fetcher {
+            src,
+            snapshot: "s",
+            progress,
+        }
+    }
+
     fn temp_of(root: &Path, e: &Entry) -> PathBuf {
         temp_path(&root.join(&e.path), e)
     }
@@ -326,7 +334,7 @@ mod tests {
         let tmp = temp_of(d.path(), &e);
         fs::hard_link(d.path().join("mine.wav"), &tmp).unwrap();
         let src = Flaky::new(&[&data], 0, true);
-        fetch_one(&src, "s", &e, &tmp, None, None).unwrap();
+        fetcher(&src, None).fetch_one(&e, &tmp, None).unwrap();
         assert_eq!(fs::read(&tmp).unwrap(), data);
         assert_eq!(
             fs::read(d.path().join("mine.wav")).unwrap(),
@@ -347,13 +355,15 @@ mod tests {
         let src = Flaky::new(&[&data], 300, true);
         src.broken.lock().unwrap().push("big.wav".into());
         let tmp = temp_of(d.path(), &e);
-        assert!(fetch_one(&src, "s", &e, &tmp, None, None).is_err());
+        assert!(fetcher(&src, None).fetch_one(&e, &tmp, None).is_err());
         let kept = fs::metadata(&tmp).expect("what arrived is kept").len();
         assert!(kept > 0 && kept < 1000, "{kept}");
 
         src.broken.lock().unwrap().clear();
         let progress = Progress::default();
-        fetch_one(&src, "s", &e, &tmp, Some(&progress), None).unwrap();
+        fetcher(&src, Some(&progress))
+            .fetch_one(&e, &tmp, None)
+            .unwrap();
         assert_eq!(fs::read(&tmp).unwrap(), data);
         assert_eq!(
             src.opened().last().unwrap().1,
@@ -373,7 +383,9 @@ mod tests {
         fs::write(&tmp, &data[..200]).unwrap();
         let src = Flaky::new(&[&data], 0, false);
         let progress = Progress::default();
-        fetch_one(&src, "s", &e, &tmp, Some(&progress), None).unwrap();
+        fetcher(&src, Some(&progress))
+            .fetch_one(&e, &tmp, None)
+            .unwrap();
         assert_eq!(fs::read(&tmp).unwrap(), data);
         assert_eq!(progress.view().bytes_done, 500);
     }
@@ -386,7 +398,7 @@ mod tests {
         let tmp = temp_of(d.path(), &e);
         fs::write(&tmp, vec![1u8; 300]).unwrap();
         let src = Flaky::new(&[&data], 0, true);
-        fetch_one(&src, "s", &e, &tmp, None, None).unwrap();
+        fetcher(&src, None).fetch_one(&e, &tmp, None).unwrap();
         assert_eq!(fs::read(&tmp).unwrap(), data);
         assert_eq!(
             src.opened(),

@@ -139,25 +139,143 @@ fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> 
     crate::parallel::map(items, FETCH_THREADS, f)
 }
 
-/// Fetches one object and proves it is the one asked for. Retries transient failures; an
-/// object whose bytes don't hash to its id is never retried or stored.
-fn fetch_verified(
-    src: &dyn Source,
-    uid: &str,
-    id: &Hash,
-    snapshot: &Hash,
-    max: u64,
-) -> Result<Vec<u8>, Failure> {
-    let bytes = retry(ATTEMPTS, RETRY_STEP, || {
-        src.object(uid, id, snapshot, max).map_err(Attempt::Retry)
-    })?;
-    if Hash::of(&bytes) != *id {
-        return Err(format!(
-            "the peer sent object {id} with the wrong contents; nothing from it was stored"
-        )
-        .into());
+/// One project on the peer, read through `src`.
+#[derive(Clone, Copy)]
+struct Remote<'a> {
+    src: &'a dyn Source,
+    uid: &'a str,
+}
+
+impl Remote<'_> {
+    /// Fetches one object and proves it is the one asked for. Retries transient failures; an
+    /// object whose bytes don't hash to its id is never retried or stored.
+    fn object(&self, id: &Hash, snapshot: &Hash, max: u64) -> Result<Vec<u8>, Failure> {
+        let bytes = retry(ATTEMPTS, RETRY_STEP, || {
+            self.src
+                .object(self.uid, id, snapshot, max)
+                .map_err(Attempt::Retry)
+        })?;
+        if Hash::of(&bytes) != *id {
+            return Err(format!(
+                "the peer sent object {id} with the wrong contents; nothing from it was stored"
+            )
+            .into());
+        }
+        Ok(bytes)
     }
-    Ok(bytes)
+
+    /// The peer's signatures on `ids`. A missing one is only noted later; one that doesn't verify
+    /// means the peer is sending something forged or damaged, so the whole pull stops here.
+    fn signatures(&self, ids: &[Hash]) -> Result<Vec<(Hash, String, String)>, Failure> {
+        let mut sigs = Vec::new();
+        // ~15 KB of ML-DSA signature per version: 100 keeps a reply well under the client's limit.
+        for batch in ids.chunks(100) {
+            for (id, signer, sig) in self.src.signatures(self.uid, batch)? {
+                if !batch.contains(&id) {
+                    continue;
+                }
+                if super::keep_signature(&id, &signer, &sig)? {
+                    sigs.push((id, signer, sig));
+                }
+            }
+        }
+        Ok(sigs)
+    }
+
+    /// `todo` is `(chunk, snapshot that makes it readable)`; returns the bytes downloaded.
+    fn chunks(
+        &self,
+        blobs: &dyn BlobStore,
+        todo: &[(Hash, Hash)],
+        on_done: &(dyn Fn(u64) + Sync),
+    ) -> Result<u64, Failure> {
+        let total = std::sync::atomic::AtomicU64::new(0);
+        let results = par_map(todo, |(chunk, via)| {
+            let bytes = self.object(chunk, via, MAX_CHUNK_BYTES)?;
+            blobs.put(&bytes)?;
+            let n = bytes.len() as u64;
+            on_done(total.fetch_add(n, std::sync::atomic::Ordering::Relaxed) + n);
+            Ok::<u64, Failure>(n)
+        });
+        results.into_iter().sum()
+    }
+
+    /// Also fetches every ancestor not in `here`.
+    fn snapshots(
+        &self,
+        repo: &Repo,
+        wanted: Vec<Hash>,
+        here: &HashSet<Hash>,
+        fetch: Fetch,
+    ) -> Result<Vec<(Hash, Snapshot)>, Failure> {
+        let mut fetched: HashMap<Hash, Snapshot> = HashMap::new();
+        let mut queue: Vec<Hash> = wanted;
+        while !queue.is_empty() {
+            let mut todo = Vec::new();
+            let mut queued: HashSet<Hash> = HashSet::new();
+            for id in queue.drain(..) {
+                if !fetched.contains_key(&id) && queued.insert(id) && !here.contains(&id) {
+                    todo.push(id);
+                }
+            }
+            let results = par_map(&todo, |id| {
+                self.object(id, id, MAX_SNAPSHOT_BYTES)
+                    .and_then(|b| Snapshot::decode(&b).map(|s| (b, s)).map_err(Failure::from))
+            });
+            if fetched.len() + todo.len() > MAX_PULL_SNAPSHOTS {
+                return Err(format!(
+                    "the peer's history is longer than {MAX_PULL_SNAPSHOTS} versions; nothing was recorded"
+                ).into());
+            }
+            for (id, r) in todo.iter().zip(results) {
+                let (bytes, snap) = r?;
+                if fetch == Fetch::Store {
+                    repo.blobs().put(&bytes)?;
+                }
+                queue.extend(snap.parents.iter().copied());
+                fetched.insert(*id, snap);
+            }
+        }
+        Ok(fetched.into_iter().collect())
+    }
+
+    /// Returns the chunks we lack, each with a snapshot that makes it readable, and a size estimate
+    /// per chunk (file size / chunk count: exact only for single-chunk files).
+    #[allow(clippy::type_complexity)]
+    fn missing_chunks(
+        &self,
+        blobs: &dyn BlobStore,
+        snaps: &[(Hash, Snapshot)],
+        fetch: Fetch,
+    ) -> Result<(HashMap<Hash, Hash>, HashMap<Hash, u64>), Failure> {
+        let manifests = par_map(snaps, |(id, s)| {
+            self.object(&s.manifest_id, id, MAX_MANIFEST_BYTES)
+                .and_then(|b| {
+                    let m = Manifest::decode(&b)?;
+                    check_peer_manifest(&m)?;
+                    if fetch == Fetch::Store {
+                        blobs.put(&b)?;
+                    }
+                    Ok::<Manifest, Failure>(m)
+                })
+        });
+        let mut chunk_via: HashMap<Hash, Hash> = HashMap::new();
+        let mut estimate: HashMap<Hash, u64> = HashMap::new();
+        // Versions share most of their chunks; look each one up once, not once per version.
+        let mut checked: HashSet<Hash> = HashSet::new();
+        for ((id, _), m) in snaps.iter().zip(manifests) {
+            for entry in m?.entries() {
+                let per_chunk = entry.size / (entry.chunks.len().max(1) as u64);
+                for c in &entry.chunks {
+                    if checked.insert(*c) && !blobs.has(c)? {
+                        chunk_via.entry(*c).or_insert(*id);
+                        estimate.insert(*c, per_chunk);
+                    }
+                }
+            }
+        }
+        Ok((chunk_via, estimate))
+    }
 }
 
 /// With `room`, refuses before downloading when the new data would need more bytes than that.
@@ -201,11 +319,12 @@ pub fn pull_project_reporting(
     }
 
     let here = history_here(repo, existing)?;
-    let snaps = fetch_snapshots(repo, src, uid, wanted, &here, Fetch::Store)?;
+    let remote = Remote { src, uid };
+    let snaps = remote.snapshots(repo, wanted, &here, Fetch::Store)?;
     let ids: Vec<Hash> = snaps.iter().map(|(h, _)| *h).collect();
     check_heads(&refs, &ids, &here)?;
-    let sigs = fetch_signatures(src, uid, &ids)?;
-    let (chunk_via, estimate) = missing_chunks(repo.blobs(), src, uid, &snaps, Fetch::Store)?;
+    let sigs = remote.signatures(&ids)?;
+    let (chunk_via, estimate) = remote.missing_chunks(repo.blobs(), &snaps, Fetch::Store)?;
     if let Some(room) = room {
         check_room(&chunk_via, &estimate, room)?;
     }
@@ -215,7 +334,7 @@ pub fn pull_project_reporting(
         .sum();
     let todo: Vec<(Hash, Hash)> = chunk_via.into_iter().collect();
     on_progress(0, expected);
-    let bytes = fetch_chunks(repo.blobs(), src, uid, &todo, &|done| {
+    let bytes = remote.chunks(repo.blobs(), &todo, &|done| {
         on_progress(done, expected);
     })?;
 
@@ -280,28 +399,6 @@ enum Fetch {
     ReadOnly,
 }
 
-/// The peer's signatures on `ids`. A missing one is only noted later; one that doesn't verify
-/// means the peer is sending something forged or damaged, so the whole pull stops here.
-fn fetch_signatures(
-    src: &dyn Source,
-    uid: &str,
-    ids: &[Hash],
-) -> Result<Vec<(Hash, String, String)>, Failure> {
-    let mut sigs = Vec::new();
-    // ~15 KB of ML-DSA signature per version: 100 keeps a reply well under the client's limit.
-    for batch in ids.chunks(100) {
-        for (id, signer, sig) in src.signatures(uid, batch)? {
-            if !batch.contains(&id) {
-                continue;
-            }
-            if super::keep_signature(&id, &signer, &sig)? {
-                sigs.push((id, signer, sig));
-            }
-        }
-    }
-    Ok(sigs)
-}
-
 /// Refuses before downloading a byte when the new data can't fit (the storage limit or the
 /// drive). The estimate uses file sizes, so it can overstate but never understate by much.
 fn check_room(
@@ -322,25 +419,6 @@ fn check_room(
         .into());
     }
     Ok(())
-}
-
-/// `todo` is `(chunk, snapshot that makes it readable)`; returns the bytes downloaded.
-fn fetch_chunks(
-    blobs: &dyn BlobStore,
-    src: &dyn Source,
-    uid: &str,
-    todo: &[(Hash, Hash)],
-    on_done: &(dyn Fn(u64) + Sync),
-) -> Result<u64, Failure> {
-    let total = std::sync::atomic::AtomicU64::new(0);
-    let results = par_map(todo, |(chunk, via)| {
-        let bytes = fetch_verified(src, uid, chunk, via, MAX_CHUNK_BYTES)?;
-        blobs.put(&bytes)?;
-        let n = bytes.len() as u64;
-        on_done(total.fetch_add(n, std::sync::atomic::Ordering::Relaxed) + n);
-        Ok::<u64, Failure>(n)
-    });
-    results.into_iter().sum()
 }
 
 /// A new project for a pulled one, named as the peer names it unless that name is taken here.
@@ -592,84 +670,6 @@ fn record_mirror_lines(
     Ok(lines)
 }
 
-/// Also fetches every ancestor not in `here`.
-fn fetch_snapshots(
-    repo: &Repo,
-    src: &dyn Source,
-    uid: &str,
-    wanted: Vec<Hash>,
-    here: &HashSet<Hash>,
-    fetch: Fetch,
-) -> Result<Vec<(Hash, Snapshot)>, Failure> {
-    let mut fetched: HashMap<Hash, Snapshot> = HashMap::new();
-    let mut queue: Vec<Hash> = wanted;
-    while !queue.is_empty() {
-        let mut todo = Vec::new();
-        let mut queued: HashSet<Hash> = HashSet::new();
-        for id in queue.drain(..) {
-            if !fetched.contains_key(&id) && queued.insert(id) && !here.contains(&id) {
-                todo.push(id);
-            }
-        }
-        let results = par_map(&todo, |id| {
-            fetch_verified(src, uid, id, id, MAX_SNAPSHOT_BYTES)
-                .and_then(|b| Snapshot::decode(&b).map(|s| (b, s)).map_err(Failure::from))
-        });
-        if fetched.len() + todo.len() > MAX_PULL_SNAPSHOTS {
-            return Err(format!(
-                "the peer's history is longer than {MAX_PULL_SNAPSHOTS} versions; nothing was recorded"
-            ).into());
-        }
-        for (id, r) in todo.iter().zip(results) {
-            let (bytes, snap) = r?;
-            if fetch == Fetch::Store {
-                repo.blobs().put(&bytes)?;
-            }
-            queue.extend(snap.parents.iter().copied());
-            fetched.insert(*id, snap);
-        }
-    }
-    Ok(fetched.into_iter().collect())
-}
-
-/// Returns the chunks we lack, each with a snapshot that makes it readable, and a size estimate
-/// per chunk (file size / chunk count: exact only for single-chunk files).
-#[allow(clippy::type_complexity)]
-fn missing_chunks(
-    blobs: &dyn BlobStore,
-    src: &dyn Source,
-    uid: &str,
-    snaps: &[(Hash, Snapshot)],
-    fetch: Fetch,
-) -> Result<(HashMap<Hash, Hash>, HashMap<Hash, u64>), Failure> {
-    let manifests = par_map(snaps, |(id, s)| {
-        fetch_verified(src, uid, &s.manifest_id, id, MAX_MANIFEST_BYTES).and_then(|b| {
-            let m = Manifest::decode(&b)?;
-            check_peer_manifest(&m)?;
-            if fetch == Fetch::Store {
-                blobs.put(&b)?;
-            }
-            Ok::<Manifest, Failure>(m)
-        })
-    });
-    let mut chunk_via: HashMap<Hash, Hash> = HashMap::new();
-    let mut estimate: HashMap<Hash, u64> = HashMap::new();
-    // Versions share most of their chunks; look each one up once, not once per version.
-    let mut checked: HashSet<Hash> = HashSet::new();
-    for ((id, _), m) in snaps.iter().zip(manifests) {
-        for entry in m?.entries() {
-            let per_chunk = entry.size / (entry.chunks.len().max(1) as u64);
-            for c in &entry.chunks {
-                if checked.insert(*c) && !blobs.has(c)? {
-                    chunk_via.entry(*c).or_insert(*id);
-                    estimate.insert(*c, per_chunk);
-                }
-            }
-        }
-    }
-    Ok((chunk_via, estimate))
-}
-
 /// What a fetch would bring, worked out without storing or changing anything.
 #[derive(Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct PullPreview {
@@ -677,7 +677,7 @@ pub struct PullPreview {
     pub new_project: bool,
     pub snapshots: usize,
     pub chunks: usize,
-    /// About how many bytes would be downloaded (see [`missing_chunks`]).
+    /// About how many bytes would be downloaded (see [`Remote::missing_chunks`]).
     pub est_bytes: u64,
     pub lines: Vec<PreviewLine>,
 }
@@ -716,8 +716,9 @@ pub fn preview_pull(
     };
     let wanted = src.since(uid, &have)?;
     let here = history_here(repo, existing.as_ref().map(|(pid, _)| *pid))?;
-    let snaps = fetch_snapshots(repo, src, uid, wanted, &here, Fetch::ReadOnly)?;
-    let (chunk_via, estimate) = missing_chunks(repo.blobs(), src, uid, &snaps, Fetch::ReadOnly)?;
+    let remote = Remote { src, uid };
+    let snaps = remote.snapshots(repo, wanted, &here, Fetch::ReadOnly)?;
+    let (chunk_via, estimate) = remote.missing_chunks(repo.blobs(), &snaps, Fetch::ReadOnly)?;
     let lines = refs
         .into_iter()
         .filter_map(|(line, head)| {

@@ -4,7 +4,9 @@ use super::super::session::Session;
 use super::super::AppState;
 use super::DEFAULT_REF;
 use crate::model::Hash;
-use crate::repo::{Access, ProjectId, ProjectInfo, Repo, RepoError, SigStatus, SnapshotInfo};
+use crate::repo::{
+    Access, CommitInfo, ProjectId, ProjectInfo, Repo, RepoError, SigStatus, SnapshotInfo,
+};
 use crate::server::error::blocking;
 use crate::server::error::ok_reply;
 use axum::body::Body;
@@ -136,7 +138,11 @@ pub async fn remove_paths(
     let id = state
         .with_repo(move |r| {
             let pid = r.require(&project, sess.who(), Access::Editor)?;
-            r.remove_paths(pid, &body.line, &body.paths, &sess.name, &message)
+            let info = CommitInfo {
+                author: &sess.name,
+                message: &message,
+            };
+            r.remove_paths(pid, &body.line, &body.paths, info)
         })
         .await?;
     Ok(Json(json!({ "snapshot": id.to_hex() })))

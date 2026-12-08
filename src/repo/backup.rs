@@ -163,7 +163,13 @@ pub fn backup(
     let from = LooseFileStore::new(src.objects_dir(), src.tmp_dir()).map_err(io_err)?;
     let to = LooseFileStore::new(dest_real.join("objects"), &tmp).map_err(io_err)?;
     let ids = from.list()?;
-    let mut report = copy_objects(&from, &to, &ids, &tmp, opts, progress)?;
+    let copier = ObjectCopy {
+        from: &from,
+        to: &to,
+        tmp: &tmp,
+        deep: opts.deep,
+    };
+    let mut report = copier.copy_all(&ids, progress)?;
 
     // A damaged source would make an unfaithful copy: keep the previous database.
     if !report.is_ok() {
@@ -354,66 +360,67 @@ fn copy_top_level_files(src: &DataDir, dest_real: &Path, tmp: &Path) -> Result<(
     Ok(())
 }
 
-fn copy_objects(
-    from: &LooseFileStore,
-    to: &LooseFileStore,
-    ids: &[Hash],
-    tmp: &Path,
-    opts: &BackupOptions,
-    progress: &mut dyn FnMut(Progress),
-) -> Result<BackupReport, RepoError> {
-    let mut report = BackupReport::default();
-    let mut last = Instant::now();
-    for (i, id) in ids.iter().enumerate() {
-        copy_one_object(from, to, id, tmp, opts.deep, &mut report)?;
-        if last.elapsed() >= Duration::from_secs(1) {
-            last = Instant::now();
-            progress(Progress {
-                done: i + 1,
-                total: ids.len(),
-                copied_bytes: report.copied_bytes,
-            });
-        }
-    }
-    progress(Progress {
-        done: ids.len(),
-        total: ids.len(),
-        copied_bytes: report.copied_bytes,
-    });
-    Ok(report)
+/// Copies objects from one store to another, staging each through `tmp`. `deep` re-hashes a
+/// copy already there instead of trusting its size.
+struct ObjectCopy<'a> {
+    from: &'a LooseFileStore,
+    to: &'a LooseFileStore,
+    tmp: &'a Path,
+    deep: bool,
 }
 
-fn copy_one_object(
-    from: &LooseFileStore,
-    to: &LooseFileStore,
-    id: &Hash,
-    tmp: &Path,
-    deep: bool,
-    report: &mut BackupReport,
-) -> Result<(), RepoError> {
-    let from_path = from.path_for(id);
-    let to_path = to.path_for(id);
-    let want = match fs::metadata(&from_path) {
-        Ok(m) => m.len(),
-        // Removed since we listed (a permanent delete): nothing to back up.
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(io_err(e)),
-    };
-    let have = fs::metadata(&to_path).map(|m| m.len()).ok();
-    if have == Some(want) && (!deep || file_matches(&to_path, id)) {
-        report.already_there += 1;
-        return Ok(());
-    }
-    match copy_atomic(&from_path, &to_path, tmp, Some(id)) {
-        Ok(Some(n)) => {
-            report.copied += 1;
-            report.copied_bytes += n;
+impl ObjectCopy<'_> {
+    fn copy_all(
+        &self,
+        ids: &[Hash],
+        progress: &mut dyn FnMut(Progress),
+    ) -> Result<BackupReport, RepoError> {
+        let mut report = BackupReport::default();
+        let mut last = Instant::now();
+        for (i, id) in ids.iter().enumerate() {
+            self.copy_one(id, &mut report)?;
+            if last.elapsed() >= Duration::from_secs(1) {
+                last = Instant::now();
+                progress(Progress {
+                    done: i + 1,
+                    total: ids.len(),
+                    copied_bytes: report.copied_bytes,
+                });
+            }
         }
-        Ok(None) => report.corrupt.push(*id),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(io_err(e)),
+        progress(Progress {
+            done: ids.len(),
+            total: ids.len(),
+            copied_bytes: report.copied_bytes,
+        });
+        Ok(report)
     }
-    Ok(())
+
+    fn copy_one(&self, id: &Hash, report: &mut BackupReport) -> Result<(), RepoError> {
+        let from_path = self.from.path_for(id);
+        let to_path = self.to.path_for(id);
+        let want = match fs::metadata(&from_path) {
+            Ok(m) => m.len(),
+            // Removed since we listed (a permanent delete): nothing to back up.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(io_err(e)),
+        };
+        let have = fs::metadata(&to_path).map(|m| m.len()).ok();
+        if have == Some(want) && (!self.deep || file_matches(&to_path, id)) {
+            report.already_there += 1;
+            return Ok(());
+        }
+        match copy_atomic(&from_path, &to_path, self.tmp, Some(id)) {
+            Ok(Some(n)) => {
+                report.copied += 1;
+                report.copied_bytes += n;
+            }
+            Ok(None) => report.corrupt.push(*id),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(io_err(e)),
+        }
+        Ok(())
+    }
 }
 
 /// The database goes in last, so an interrupted backup leaves the previous one intact.

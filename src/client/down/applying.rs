@@ -3,7 +3,7 @@ use super::localfiles::{
     changed_meanwhile, current_hash, pair_case_renames, prune_empty_parents, rename_case,
     safe_join, sync_dir, unseen_in_the_way, write_path,
 };
-use super::transfer::{stage_all, Got};
+use super::transfer::{Fetcher, Got};
 use super::{failed, Applied, ApplyOptions, Changes, DownError, Entry, Source};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -164,15 +164,12 @@ pub fn apply(
         .map(|e| e.path.as_str())
         .filter(|p| local.contains_key(*p));
     let mut near = InFolder::new(root, local, leaving);
-    let progress = opts.progress.as_deref();
-    let temps = stage_all(
-        root,
-        &writes,
+    let fetcher = Fetcher {
         src,
-        step.target_snapshot,
-        progress,
-        &mut near,
-    )?;
+        snapshot: step.target_snapshot,
+        progress: opts.progress.as_deref(),
+    };
+    let temps = fetcher.stage_all(root, &writes, &mut near)?;
 
     before_commit().map_err(DownError::Failed)?;
 

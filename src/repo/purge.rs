@@ -175,8 +175,7 @@ impl Repo {
         project: ProjectId,
         line: &str,
         raw_patterns: &[String],
-        author: &str,
-        message: &str,
+        info: CommitInfo,
     ) -> Result<Hash> {
         let patterns = normalize_patterns(raw_patterns)?;
         let head = self
@@ -197,7 +196,7 @@ impl Repo {
             kept.into_iter().cloned().collect(),
             surviving_dirs(&manifest, &patterns),
         )?;
-        self.commit(project, line, &new, CommitInfo { author, message })
+        self.commit(project, line, &new, info)
     }
 
     /// Changes nothing. `protect`: objects that must not be freed (e.g. chunks of uploads in
@@ -215,16 +214,14 @@ impl Repo {
             ..Default::default()
         };
         let heads = self.purge_heads(project)?;
-        let HistoryRewrite {
-            map,
-            mut candidates,
-        } = self.rewrite_history(&heads.local, &patterns, &mut plan)?;
+        let mut rewrite = self.rewrite_history(&heads.local, &patterns, &mut plan)?;
         plan.live_in_lines = self.lines_holding(&heads.local, &patterns)?;
         if plan.files_matched == 0 {
             return Ok(plan);
         }
-        settle_rewrites(&map, &heads.local, &mut plan);
-        self.retire_replaced_versions(project, &map, &heads.mirror, &mut plan, &mut candidates)?;
+        settle_rewrites(&rewrite.map, &heads.local, &mut plan);
+        self.retire_replaced_versions(project, &mut rewrite, &heads.mirror, &mut plan)?;
+        let HistoryRewrite { mut candidates, .. } = rewrite;
         let holders = self.sweep_remaining_history(&plan, &patterns, &mut candidates)?;
         candidates.retain(|c| !protect.contains(c));
         self.price_garbage(candidates, &mut plan);
@@ -357,10 +354,9 @@ impl Repo {
     fn retire_replaced_versions(
         &self,
         project: ProjectId,
-        map: &HashMap<Hash, Hash>,
+        rewrite: &mut HistoryRewrite,
         mirror_heads: &[(String, Hash)],
         plan: &mut PurgePlan,
-        candidates: &mut BTreeSet<Hash>,
     ) -> Result<()> {
         let owned: HashSet<String> = self.conn.query_all(
             "SELECT id FROM snapshots WHERE project_id = ?1",
@@ -378,14 +374,14 @@ impl Repo {
             }
         }
         let kept_alive = self.reachable_from(&keep_heads)?;
-        for (old, new) in map {
+        for (old, new) in &rewrite.map {
             if old == new || !owned.contains(&old.to_hex()) {
                 continue;
             }
             plan.remap.push((*old, *new));
             if !kept_alive.contains(old) {
                 plan.removable.push(*old);
-                candidates.insert(*old);
+                rewrite.candidates.insert(*old);
             }
         }
         plan.remap.sort();

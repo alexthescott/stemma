@@ -4,9 +4,9 @@
 //! right before it changes; safe to re-plan and run again after an interruption.
 
 use super::down::{
-    announce, changed_meanwhile, current_hash, failed, fetch_one, in_use_or_failed, install_new,
+    announce, changed_meanwhile, current_hash, failed, in_use_or_failed, install_new, make_parent,
     pair_case_renames, prune_empty_parents, rename_case, sync_dir, temp_path, trash_slot,
-    unseen_in_the_way, write_path, ApplyOptions, Changes, DownError, Entry, Got, Source,
+    unseen_in_the_way, write_path, ApplyOptions, Changes, DownError, Entry, Fetcher, Got, Source,
 };
 use super::localcopy::InFolder;
 use super::reconcile::{Op, PlanItem};
@@ -117,14 +117,18 @@ fn fetch_all<'a>(target: &Target, items: &'a [PlanItem]) -> Result<Vec<Staged<'a
         opts,
         ..
     } = *target;
-    let progress = opts.progress.as_deref();
+    let fetcher = Fetcher {
+        src,
+        snapshot,
+        progress: opts.progress.as_deref(),
+    };
     let to_write = || {
         items
             .iter()
             .filter(|i| i.op != Op::Delete)
             .filter_map(|i| i.source.as_ref())
     };
-    announce(progress, to_write());
+    announce(fetcher.progress, to_write());
     super::down::clear_stale_parts(root, &super::down::parts_for(root, to_write()));
     let leaving = items
         .iter()
@@ -136,11 +140,8 @@ fn fetch_all<'a>(target: &Target, items: &'a [PlanItem]) -> Result<Vec<Staged<'a
         let Some(entry) = &it.source else { continue };
         let dest = write_path(root, &it.path)?;
         let tmp = temp_path(&dest, entry);
-        if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|x| failed(&format!("cannot create {}", parent.display()), x))?;
-        }
-        let got = fetch_one(src, snapshot, entry, &tmp, progress, Some(&mut near))?;
+        make_parent(&dest)?;
+        let got = fetcher.fetch_one(entry, &tmp, Some(&mut near))?;
         staged.push(Staged {
             item: it,
             dest,

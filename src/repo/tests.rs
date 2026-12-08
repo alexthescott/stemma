@@ -2398,18 +2398,18 @@ fn remove_paths_makes_a_new_version_and_keeps_the_old_ones() {
     let (p, _, [_, v2, _]) = purge_fixture(&mut r);
     // The latest version has no `dir`, so there is nothing to remove there.
     assert!(matches!(
-        r.remove_paths(p, MAIN_LINE, &["dir".into()], "Alex", "x"),
+        r.remove_paths(p, MAIN_LINE, &["dir".into()], by("Alex", "x")),
         Err(RepoError::NotFound(_))
     ));
     let v4 = r
-        .remove_paths(p, MAIN_LINE, &["e.txt".into()], "Alex", "Removed e.txt")
+        .remove_paths(p, MAIN_LINE, &["e.txt".into()], by("Alex", "Removed e.txt"))
         .unwrap();
     assert_eq!(r.line_head(p, MAIN_LINE).unwrap(), Some(v4));
     assert_eq!(paths_of(&r, &v4), ["a.txt", "c.txt"]);
     assert_eq!(r.log(p, MAIN_LINE).unwrap().len(), 4);
     assert!(paths_of(&r, &v2).contains(&"dir/b.wav".to_string()));
     assert!(r
-        .remove_paths(p, "nope", &["a.txt".into()], "Alex", "x")
+        .remove_paths(p, "nope", &["a.txt".into()], by("Alex", "x"))
         .is_err());
 }
 
@@ -2582,11 +2582,11 @@ fn removing_and_purging_paths_keeps_other_empty_folders() {
     );
     r.commit(p, MAIN_LINE, &m, by("Alex", "v1")).unwrap();
     let v2 = r
-        .remove_paths(p, MAIN_LINE, &["b.txt".into()], "Alex", "rm b")
+        .remove_paths(p, MAIN_LINE, &["b.txt".into()], by("Alex", "rm b"))
         .unwrap();
     assert_eq!(r.manifest_of(&v2).unwrap().dirs(), ["Bounces", "Gone/Sub"]);
     let v3 = r
-        .remove_paths(p, MAIN_LINE, &["Gone".into()], "Alex", "rm Gone")
+        .remove_paths(p, MAIN_LINE, &["Gone".into()], by("Alex", "rm Gone"))
         .unwrap();
     assert_eq!(r.manifest_of(&v3).unwrap().dirs(), ["Bounces"]);
 }

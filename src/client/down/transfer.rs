@@ -54,27 +54,12 @@ fn open_part(tmp: &Path, start: u64) -> std::io::Result<(File, blake3::Hasher)> 
     Ok((fs::OpenOptions::new().append(true).open(tmp)?, hasher))
 }
 
-pub(super) fn download(
-    src: &dyn Source,
-    snapshot: &str,
-    e: &Entry,
-    tmp: &Path,
-    progress: Option<&Progress>,
-) -> Result<(), DownError> {
-    let mut last = String::new();
-    let mut reported = 0u64; // how much of this file `progress` has been told about
-    for attempt in 0..DOWNLOAD_ATTEMPTS {
-        if attempt > 0 {
-            std::thread::sleep(Duration::from_millis(300 * u64::from(attempt)));
-        }
-        match download_once(src, snapshot, e, tmp, progress, &mut reported) {
-            Ok(()) => return Ok(()),
-            Err(Attempt::Retry(why)) => last = why,
-            Err(Attempt::Stop(err)) => return Err(err),
-        }
-    }
-    // Whatever arrived stays in the temporary file for the next run.
-    Err(DownError::Failed(format!("{}: {last}", e.path)))
+/// Where a version's files come from, and what to tell about their progress.
+#[derive(Clone, Copy)]
+pub(in crate::client) struct Fetcher<'a> {
+    pub(in crate::client) src: &'a dyn Source,
+    pub(in crate::client) snapshot: &'a str,
+    pub(in crate::client) progress: Option<&'a Progress>,
 }
 
 enum Attempt {
@@ -84,56 +69,127 @@ enum Attempt {
     Stop(DownError),
 }
 
-fn download_once(
-    src: &dyn Source,
-    snapshot: &str,
-    e: &Entry,
-    tmp: &Path,
-    progress: Option<&Progress>,
-    reported: &mut u64,
-) -> Result<(), Attempt> {
-    let (mut reader, start) =
-        open_source(src, snapshot, e, partial_len(tmp, e.size)).map_err(Attempt::Retry)?;
-    // Told first: re-reading a big partial file takes a while, and the bar should not sit at zero.
-    if let Some(p) = progress {
-        if start > *reported {
-            p.add_resumed(start - *reported);
-        } else {
-            p.rewind(*reported - start);
+impl Fetcher<'_> {
+    pub(super) fn download(&self, e: &Entry, tmp: &Path) -> Result<(), DownError> {
+        let mut last = String::new();
+        let mut reported = 0u64; // how much of this file `progress` has been told about
+        for attempt in 0..DOWNLOAD_ATTEMPTS {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_millis(300 * u64::from(attempt)));
+            }
+            match self.download_once(e, tmp, &mut reported) {
+                Ok(()) => return Ok(()),
+                Err(Attempt::Retry(why)) => last = why,
+                Err(Attempt::Stop(err)) => return Err(err),
+            }
         }
+        // Whatever arrived stays in the temporary file for the next run.
+        Err(DownError::Failed(format!("{}: {last}", e.path)))
     }
-    *reported = start;
-    let (mut file, mut hasher) = open_part(tmp, start)
-        .map_err(|x| Attempt::Stop(failed("cannot write a temporary file", x)))?;
-    // A server that sends more than it listed would otherwise fill the disk before the size
-    // check below runs.
-    let mut reader = (&mut reader).take((e.size - start).saturating_add(1));
-    let total = start + copy_in(&mut reader, &mut file, &mut hasher, progress, reported)?;
-    if total != e.size || hasher.finalize().to_hex().as_str() != e.hash {
-        // Bad bytes must not be carried on from.
-        drop(file);
-        let _ = fs::remove_file(tmp);
-        return Err(Attempt::Retry(format!(
-            "the bytes received did not match the expected hash ({total} of {} bytes)",
-            e.size
-        )));
+
+    fn download_once(&self, e: &Entry, tmp: &Path, reported: &mut u64) -> Result<(), Attempt> {
+        let (mut reader, start) = self
+            .open_source(e, partial_len(tmp, e.size))
+            .map_err(Attempt::Retry)?;
+        // Told first: re-reading a big partial file takes a while, and the bar should not sit at
+        // zero.
+        if let Some(p) = self.progress {
+            if start > *reported {
+                p.add_resumed(start - *reported);
+            } else {
+                p.rewind(*reported - start);
+            }
+        }
+        *reported = start;
+        let (mut file, mut hasher) = open_part(tmp, start)
+            .map_err(|x| Attempt::Stop(failed("cannot write a temporary file", x)))?;
+        // A server that sends more than it listed would otherwise fill the disk before the size
+        // check below runs.
+        let mut reader = (&mut reader).take((e.size - start).saturating_add(1));
+        let total = start + copy_in(&mut reader, &mut file, &mut hasher, self.progress, reported)?;
+        if total != e.size || hasher.finalize().to_hex().as_str() != e.hash {
+            // Bad bytes must not be carried on from.
+            drop(file);
+            let _ = fs::remove_file(tmp);
+            return Err(Attempt::Retry(format!(
+                "the bytes received did not match the expected hash ({total} of {} bytes)",
+                e.size
+            )));
+        }
+        seal(&file, tmp, e).map_err(Attempt::Stop)
     }
-    seal(&file, tmp, e).map_err(Attempt::Stop)
+
+    /// From byte `have` when the source supports it, else from the start; returns where it
+    /// starts.
+    fn open_source(&self, e: &Entry, have: u64) -> Result<(Box<dyn Read + Send>, u64), String> {
+        if have > 0 {
+            if let Some(r) = self.src.open_from(self.snapshot, e, have)? {
+                return Ok((r, have));
+            }
+        }
+        Ok((self.src.open(self.snapshot, e)?, 0))
+    }
+
+    /// Reuses a verified temporary file left by an interrupted run, or copies the bytes from
+    /// `near` under another name, else downloads. Only a download counts as bytes moved now.
+    pub(in crate::client) fn fetch_one(
+        &self,
+        e: &Entry,
+        tmp: &Path,
+        near: Option<&mut InFolder>,
+    ) -> Result<Got, DownError> {
+        if let Some(p) = self.progress {
+            p.start_file(&e.path);
+        }
+        let reusable = fs::metadata(tmp).is_ok_and(|m| m.len() == e.size)
+            && current_hash(tmp).ok().flatten().as_deref() == Some(e.hash.as_str());
+        let got = if reusable {
+            Got::Reused
+        } else if near.is_some_and(|n| n.copy_into(e, tmp)) {
+            Got::Local
+        } else {
+            self.download(e, tmp)?;
+            Got::Downloaded
+        };
+        if let Some(p) = self.progress {
+            if got != Got::Downloaded {
+                p.add_resumed(e.size);
+            }
+            p.finish_file(&e.path);
+        }
+        Ok(got)
+    }
+
+    /// Fetches and verifies every entry into a temporary file beside where it goes in `root`,
+    /// copying what `near` already holds under another name. Nothing real is touched; whatever
+    /// was fetched before a failure stays for the next run.
+    pub(in crate::client) fn stage_all<'e>(
+        &self,
+        root: &Path,
+        entries: &[&'e Entry],
+        near: &mut InFolder,
+    ) -> Result<Vec<Staged<'e>>, DownError> {
+        announce(self.progress, entries.iter().copied());
+        clear_stale_parts(root, &parts_for(root, entries.iter().copied()));
+        let mut staged = Vec::with_capacity(entries.len());
+        for &e in entries {
+            let dest = write_path(root, &e.path)?;
+            let tmp = temp_path(&dest, e);
+            make_parent(&dest)?;
+            let got = self.fetch_one(e, &tmp, Some(&mut *near))?;
+            staged.push((e, dest, tmp, got));
+        }
+        Ok(staged)
+    }
 }
 
-/// From byte `have` when the source supports it, else from the start; returns where it starts.
-fn open_source(
-    src: &dyn Source,
-    snapshot: &str,
-    e: &Entry,
-    have: u64,
-) -> Result<(Box<dyn Read + Send>, u64), String> {
-    if have > 0 {
-        if let Some(r) = src.open_from(snapshot, e, have)? {
-            return Ok((r, have));
-        }
+/// Creates the folder `dest` goes in.
+pub(in crate::client) fn make_parent(dest: &Path) -> Result<(), DownError> {
+    match dest.parent() {
+        Some(parent) => fs::create_dir_all(parent)
+            .map_err(|x| failed(&format!("cannot create {}", parent.display()), x)),
+        None => Ok(()),
     }
-    Ok((src.open(snapshot, e)?, 0))
 }
 
 fn copy_in(
@@ -186,68 +242,9 @@ pub(in crate::client) enum Got {
     Local,
 }
 
-/// Reuses a verified temporary file left by an interrupted run, or copies the bytes from `near`
-/// under another name, else downloads. Only a download counts as bytes moved now.
-pub(in crate::client) fn fetch_one(
-    src: &dyn Source,
-    snapshot: &str,
-    e: &Entry,
-    tmp: &Path,
-    progress: Option<&Progress>,
-    near: Option<&mut InFolder>,
-) -> Result<Got, DownError> {
-    if let Some(p) = progress {
-        p.start_file(&e.path);
-    }
-    let reusable = fs::metadata(tmp).is_ok_and(|m| m.len() == e.size)
-        && current_hash(tmp).ok().flatten().as_deref() == Some(e.hash.as_str());
-    let got = if reusable {
-        Got::Reused
-    } else if near.is_some_and(|n| n.copy_into(e, tmp)) {
-        Got::Local
-    } else {
-        download(src, snapshot, e, tmp, progress)?;
-        Got::Downloaded
-    };
-    if let Some(p) = progress {
-        if got != Got::Downloaded {
-            p.add_resumed(e.size);
-        }
-        p.finish_file(&e.path);
-    }
-    Ok(got)
-}
-
 /// A fetched and verified file, waiting in `tmp` beside `dest` (the real file, under the folder),
 /// and how it got there.
 pub(in crate::client) type Staged<'a> = (&'a Entry, PathBuf, PathBuf, Got);
-
-/// Fetches and verifies every entry of `snapshot` into a temporary file beside where it goes in
-/// `root`, copying what `near` already holds under another name. Nothing real is touched;
-/// whatever was fetched before a failure stays for the next run.
-pub(in crate::client) fn stage_all<'a>(
-    root: &Path,
-    entries: &[&'a Entry],
-    src: &dyn Source,
-    snapshot: &str,
-    progress: Option<&Progress>,
-    near: &mut InFolder,
-) -> Result<Vec<Staged<'a>>, DownError> {
-    announce(progress, entries.iter().copied());
-    clear_stale_parts(root, &parts_for(root, entries.iter().copied()));
-    let mut staged = Vec::with_capacity(entries.len());
-    for &e in entries {
-        let dest = write_path(root, &e.path)?;
-        let tmp = temp_path(&dest, e);
-        if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|x| failed(&format!("cannot create {}", parent.display()), x))?;
-        }
-        let got = fetch_one(src, snapshot, e, &tmp, progress, Some(&mut *near))?;
-        staged.push((e, dest, tmp, got));
-    }
-    Ok(staged)
-}
 
 pub(in crate::client) fn announce<'a>(
     progress: Option<&Progress>,

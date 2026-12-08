@@ -11,7 +11,7 @@ use super::localfiles::{
     trash_slot, write_path,
 };
 use super::match_folders;
-use super::transfer::{fetch_manifest, fetch_tree, line_head, stage_all, Got, HttpSource};
+use super::transfer::{fetch_manifest, fetch_tree, line_head, Fetcher, Got, HttpSource};
 use super::{ApplyOptions, Changes, DownError, Entry, Source};
 use std::collections::BTreeMap;
 use std::fs::{self};
@@ -120,7 +120,6 @@ pub fn mirror_apply(
     opts: &ApplyOptions,
 ) -> Result<Mirrored, DownError> {
     // Nothing real is touched until every needed file is fetched and verified.
-    let progress = opts.progress.as_deref();
     let wanted: Vec<&Entry> = plan.new_files.iter().chain(&plan.overwrites).collect();
     // What is replaced or extra leaves the folder (for the trash), so its bytes may be shared.
     let leaving = plan
@@ -129,7 +128,12 @@ pub fn mirror_apply(
         .map(|e| e.path.as_str())
         .chain(plan.extras.iter().map(String::as_str));
     let mut near = InFolder::new(root, local, leaving);
-    let temps = stage_all(root, &wanted, src, target_snapshot, progress, &mut near)?;
+    let fetcher = Fetcher {
+        src,
+        snapshot: target_snapshot,
+        progress: opts.progress.as_deref(),
+    };
+    let temps = fetcher.stage_all(root, &wanted, &mut near)?;
 
     let mut done = Mirrored::default();
     let case_renamed = rename_cases_in_place(root, local, plan)?;
