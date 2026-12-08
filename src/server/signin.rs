@@ -203,6 +203,9 @@ pub(super) async fn status(State(state): State<AppState>) -> Json<serde_json::Va
     let tools = state.previews().tools();
     Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
+        // AGPL-3.0 §13: where this program's source is (Cargo.toml's `repository`).
+        "source": env!("CARGO_PKG_REPOSITORY"),
+        "license": env!("CARGO_PKG_LICENSE"),
         "ffmpeg": tools.ffmpeg.is_some(),
         "ffprobe": tools.ffprobe.is_some(),
     }))

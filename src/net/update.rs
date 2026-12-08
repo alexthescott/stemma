@@ -93,6 +93,9 @@ mod tests {
     #[test]
     fn numbers_compare_as_numbers() {
         assert!(is_newer("0.10.0", "0.9.0"));
+        assert!(is_newer("0.0.2", "0.0.1"));
+        assert!(is_newer("0.1.0", "0.0.9"));
+        assert!(!is_newer("0.0.1-rc1", "0.0.1"));
         assert!(is_newer("v1.0.0", "0.9.9"));
         assert!(!is_newer("0.1.0", "0.1.0"));
         assert!(!is_newer("0.1.0", "0.2.0"));

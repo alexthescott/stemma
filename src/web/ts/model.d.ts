@@ -30,7 +30,8 @@ export interface ReachState {
 /** `POST /api/update-check`. */
 export interface UpdateCheck { current: string; latest: string; newer: boolean; page: string }
 /** `GET /api/status`. */
-export interface ServerStatus { version: string; ffmpeg: boolean; ffprobe: boolean }
+/** `source`: the repository this build comes from; `license`: its SPDX id. */
+export interface ServerStatus { version: string; source?: string; license?: string; ffmpeg: boolean; ffprobe: boolean }
 /** `admin_mode_secs`: how long this browser may still change the machine without another passkey check. */
 export interface SignedIn { user: string; role: Role; csrf?: string; id?: number | string | null; admin_mode_secs?: number }
 /** `GET /api/signin/homes`. */

@@ -141,7 +141,17 @@ function previewPane(theme: string) {
 async function aboutBox(role: Role) {
   const status = await get<ServerStatus>('/api/status').catch(() => null);
   const result = h('p', { class: 'muted', role: 'status', 'aria-live': 'polite' });
-  const kids: Array<HTMLElement> = [h('p', null, `stemma ${status?.version ?? ''}`.trim())];
+  const version = status?.version ?? '';
+  const kids: Array<HTMLElement> = [h('p', null, `stemma ${version}`.trim())];
+  // AGPL-3.0 §13: a network service offers its users the source of the version they are using.
+  const source = status?.source ?? '';
+  if (/^https:\/\/github\.com\//.test(source)) {
+    const tag = version ? `v${version}` : 'main';
+    kids.push(h('p', { class: 'muted' }, 'free software under the ',
+      h('a', { href: `${source}/blob/${tag}/LICENSE`, target: '_blank', rel: 'noopener noreferrer' }, 'GNU AGPL 3.0'),
+      '. ', h('a', { href: `${source}/tree/${tag}`, target: '_blank', rel: 'noopener noreferrer' }, 'the source code'),
+      ' of this exact version is yours to read, change and share.'));
+  }
   if (role === 'admin') {
     const btn = h('button', { type: 'button', class: 'button' }, 'check for updates');
     btn.addEventListener('click', async () => {

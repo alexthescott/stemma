@@ -1,7 +1,9 @@
 [package]
 name = "stemma"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2021"
+license = "AGPL-3.0-only"
+repository = "https://github.com/alexthescott/stemma"
 description = "Self-hostable collaborative file hub for creatives, with versioning and cheap forks"
 publish = false
 
