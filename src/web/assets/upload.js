@@ -167,6 +167,32 @@ function zipChoices(onChange) {
         radio('zip', 'unpack', 'Unpack it', 'Use the files inside the zip.', true, onChange),
         radio('zip', 'keep', 'Keep it as a file', 'Store the .zip itself in the project.', false, onChange)];
 }
+/** The dialog's status and choice elements, empty and (where they wait for a step) hidden. */
+function dialogParts() {
+    return {
+        note: h('p', { class: 'muted' }),
+        progress: h('progress', { max: 1, value: 0, hidden: true }),
+        progressText: h('p', { class: 'muted', hidden: true }),
+        summary: h('div', { class: 'upload-summary', 'aria-live': 'polite' }),
+        failBox: h('div', { class: 'upload-failed', 'aria-live': 'polite', hidden: true }),
+        error: h('p', { class: 'error', role: 'alert' }),
+        message: h('textarea', { rows: 2, placeholder: 'What changed? (optional)', 'aria-label': 'Version message' }),
+        modeBox: h('fieldset', { class: 'modes', hidden: true }),
+        zipBox: h('fieldset', { class: 'modes', hidden: true }),
+        namesBox: h('fieldset', { class: 'modes', hidden: true }),
+    };
+}
+/** One .zip dropped on its own (not inside a folder): offered to unpack. */
+function isLoneZip(items) {
+    return items.length === 1 && /\.zip$/i.test(items[0].file.name) && !items[0].path.includes('/');
+}
+function queueNote(files, bytes, root, into) {
+    return `${files} file${files === 1 ? '' : 's'} · ${fmtBytes(bytes)}` +
+        (root ? ` · using the contents of “${root}”` : '') + (into ? ` · into “${into}”` : '');
+}
+function doneNote(failed) {
+    return failed ? `${failed} file${failed === 1 ? '' : 's'} didn\u2019t upload` : 'upload complete';
+}
 export function openUploadDialog({ project = null, line = 'main', createFrom = null, onDone, items = [], newProject = false, into = '' }) {
     // With no project yet, the dialog creates one (named after the folder) when the upload starts.
     const creating = !project;
@@ -179,16 +205,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
     let nameChoice = 'rename'; // what to do with names Windows can't have: keep every file, or leave them out
     const totalBytes = () => state.queue.reduce((n, q) => n + q.file.size, 0);
     const state = { queue: [], rootNote: null, done: 0, doneBytes: 0, failures: [], lost: false };
-    const note = h('p', { class: 'muted' });
-    const progress = h('progress', { max: 1, value: 0, hidden: true });
-    const progressText = h('p', { class: 'muted', hidden: true });
-    const summary = h('div', { class: 'upload-summary', 'aria-live': 'polite' });
-    const failBox = h('div', { class: 'upload-failed', 'aria-live': 'polite', hidden: true });
-    const error = h('p', { class: 'error', role: 'alert' });
-    const message = h('textarea', { rows: 2, placeholder: 'What changed? (optional)', 'aria-label': 'Version message' });
-    const modeBox = h('fieldset', { class: 'modes', hidden: true });
-    const zipBox = h('fieldset', { class: 'modes', hidden: true });
-    const namesBox = h('fieldset', { class: 'modes', hidden: true });
+    const { note, progress, progressText, summary, failBox, error, message, modeBox, zipBox, namesBox } = dialogParts();
     // 'upload': waiting for the go-ahead (a lone .zip, a new project's name, or names to settle).
     let phase = 'save';
     const saveBtn = h('button', { type: 'button', class: 'button primary', disabled: true, onclick: () => (phase === 'upload' ? startUpload() : save()) }, 'save version');
@@ -239,8 +256,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
         error.textContent = '';
         if (creating && !nameTouched)
             nameInput.value = suggestProjectName(newItems);
-        const single = newItems.length === 1 && /\.zip$/i.test(newItems[0].file.name) && !newItems[0].path.includes('/');
-        if (single) {
+        if (isLoneZip(newItems)) {
             zipBox.hidden = false;
             state.queue = newItems.map((i) => ({ ...i, zip: true }));
             note.textContent = `${newItems[0].file.name} · ${fmtBytes(newItems[0].file.size)}` + (into ? ` · a .zip is unpacked at the top level, not inside “${into}”` : '');
@@ -251,8 +267,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
         const stripped = into ? unplaced.map((i) => ({ ...i, path: `${into}/${i.path}` })) : unplaced;
         state.queue = stripped;
         state.rootNote = root;
-        note.textContent = `${stripped.length} file${stripped.length === 1 ? '' : 's'} · ${fmtBytes(totalBytes())}` +
-            (root ? ` · using the contents of “${root}”` : '') + (into ? ` · into “${into}”` : '');
+        note.textContent = queueNote(stripped.length, totalBytes(), root, into);
         state.namePlan = planNames(stripped);
         if (state.namePlan.bad.length)
             showNameChoice(state.namePlan);
@@ -337,7 +352,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
         }
         if (aborted)
             return;
-        progressText.textContent = state.failures.length ? `${state.failures.length} file${state.failures.length === 1 ? '' : 's'} didn\u2019t upload` : 'upload complete';
+        progressText.textContent = doneNote(state.failures.length);
         modeBox.hidden = false;
         await refresh();
     }

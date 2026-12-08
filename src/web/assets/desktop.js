@@ -64,7 +64,6 @@ export function fileDesktop(ctx) {
     const stage = (...ops) => canEdit && ops.length > 0 && commit(pending.withAdded(...ops));
     const refuse = () => { flash(ctx.readOnlyWhy || 'you can’t change this version.', true); };
     const listing = () => buildListing(desk.staged, ctx.dir, baseDirs, desk.sort);
-    const STATE_MARK = { new: ['+', 'New, not saved yet'], edited: ['~', 'Edited, not saved yet'], moved: ['→', 'Moved or renamed, not saved yet'] };
     let kept = null;
     const whereHere = () => whereAll(desk.staged.files.values(), ctx.dir, kept);
     let whereNow = new Map();
@@ -80,21 +79,12 @@ export function fileDesktop(ctx) {
     const lastState = new Map();
     let painted = false;
     function itemEl(it) {
-        const thumb = h('span', { class: 'thumb', 'aria-hidden': 'true' }, icon(it.isDir ? 'dir' : it.kind));
-        if (!it.isDir && it.kind === 'image' && it.origin && !it.content)
-            lazyThumbnail(thumb, urls.preview(project, ctx.ref, it.origin, 'thumb256'));
-        if (!it.isDir && it.kind === 'audio' && it.origin && !it.content)
-            lazyThumbnail(thumb, urls.preview(project, ctx.ref, it.origin, 'cover'), { quiet: true });
-        const mark = STATE_MARK[it.state];
-        const text = h('span', { class: 'fname-text' }, it.name);
-        const name = h('span', { class: 'fname' }, text, whereMark(whereNow.get(it.path)), mark && h('span', { class: `pmark ${it.state}`, title: mark[1] }, mark[0], h('span', { class: 'sr-only' }, ` (${mark[1].toLowerCase()})`)), !it.isDir && it.hash ? fileMarks(ctx.meta, it.hash) : null);
-        const more = h('button', { type: 'button', class: 'more', tabindex: '-1', 'aria-label': `Actions for ${it.name}`, title: 'Actions' }, '⋯');
-        const sizeText = it.isDir ? (desk.view === 'list' ? `${plural(it.count, 'file')} · ${fmtBytes(it.size)}` : plural(it.count, 'file')) : fmtBytes(it.size);
-        const node = h('div', {
-            class: `item ${it.isDir ? 'dir' : 'file'}${it.state ? ` is-${it.state}` : ''}${ctx.viewed === it.path ? ' viewing' : ''}${painted && it.state && lastState.get(it.path) !== it.state ? ' changed' : ''}`,
-            role: 'option', 'aria-selected': 'false', tabindex: '-1', 'data-path': it.path,
-            draggable: canEdit ? 'true' : 'false',
-        }, thumb, name, h('span', { class: 'kind muted' }, kindLabel(it)), h('span', { class: 'size muted' }, sizeText), more);
+        const { node, text, more } = itemNode(it, {
+            project, ref: ctx.ref, view: desk.view, meta: ctx.meta, where: whereNow.get(it.path),
+            viewing: ctx.viewed === it.path,
+            changed: painted && !!it.state && lastState.get(it.path) !== it.state,
+            draggable: canEdit,
+        });
         it.el = node;
         it.textEl = text;
         if (it.isDir)
@@ -188,7 +178,7 @@ export function fileDesktop(ctx) {
     });
     // After the first paint only items whose state changed are touched: O(changed), not O(folder).
     function paintSelection() {
-        const cutNow = clipboard.value && clipboard.value.mode === 'cut' && clipboard.value.project === project && clipboard.value.line === line ? new Set(clipboard.value.paths) : new Set();
+        const cutNow = cutPaths(project, line);
         const tabStop = desk.current || desk.items[0]?.path;
         const apply = (it) => {
             markCurrent(it);
@@ -233,21 +223,11 @@ export function fileDesktop(ctx) {
         const paths = [...selected];
         return paths.filter((p) => !paths.some((q) => q !== p && within(p, q)));
     };
-    function drawCrumbs() {
-        clear(crumbs);
-        const parts = ctx.dir ? ctx.dir.split('/') : [];
-        const mk = (label, path) => {
-            const a = h('a', { href: ctx.hrefFor(path), 'data-drop': path }, label);
-            armDropTarget(a, path);
-            return a;
-        };
-        crumbs.append(mk('root', ''));
-        let acc = '';
-        for (const part of parts) {
-            acc = join(acc, part);
-            crumbs.append(' / ', mk(part, acc));
-        }
-    }
+    const drawCrumbs = () => drawCrumbTrail(crumbs, ctx.dir, (label, path) => {
+        const a = h('a', { href: ctx.hrefFor(path), 'data-drop': path }, label);
+        armDropTarget(a, path);
+        return a;
+    });
     const drawBar = () => drawPendingBar(barBox, { pending, project, edit: ctx.edit });
     function setView(v) { desk.view = v; saveUiPref('fileView', v); render(); toolbar(); }
     function setSort(s) { desk.sort = s; saveUiPref('fileSort', s); render(); toolbar(); }
@@ -287,6 +267,46 @@ export function fileDesktop(ctx) {
     el.append(h('div', { class: 'desk-path' }, crumbs, count), toolbarEl, flashEl, barBox, surface);
     if (!canEdit && ctx.readOnlyWhy)
         el.append(h('p', { class: 'muted ro-note' }, ctx.readOnlyWhy));
+    warnBeforeLeaving(el, pending);
+    return { el, staged: () => desk.staged, currentDir: () => ctx.dir, editText, canEditText };
+}
+const STATE_MARK = { new: ['+', 'New, not saved yet'], edited: ['~', 'Edited, not saved yet'], moved: ['→', 'Moved or renamed, not saved yet'] };
+/** One file or folder as drawn, before any handler is attached. */
+function itemNode(it, look) {
+    const thumb = h('span', { class: 'thumb', 'aria-hidden': 'true' }, icon(it.isDir ? 'dir' : it.kind));
+    if (!it.isDir && it.kind === 'image' && it.origin && !it.content)
+        lazyThumbnail(thumb, urls.preview(look.project, look.ref, it.origin, 'thumb256'));
+    if (!it.isDir && it.kind === 'audio' && it.origin && !it.content)
+        lazyThumbnail(thumb, urls.preview(look.project, look.ref, it.origin, 'cover'), { quiet: true });
+    const mark = STATE_MARK[it.state];
+    const text = h('span', { class: 'fname-text' }, it.name);
+    const name = h('span', { class: 'fname' }, text, whereMark(look.where), mark && h('span', { class: `pmark ${it.state}`, title: mark[1] }, mark[0], h('span', { class: 'sr-only' }, ` (${mark[1].toLowerCase()})`)), !it.isDir && it.hash ? fileMarks(look.meta, it.hash) : null);
+    const more = h('button', { type: 'button', class: 'more', tabindex: '-1', 'aria-label': `Actions for ${it.name}`, title: 'Actions' }, '⋯');
+    const sizeText = it.isDir ? (look.view === 'list' ? `${plural(it.count, 'file')} · ${fmtBytes(it.size)}` : plural(it.count, 'file')) : fmtBytes(it.size);
+    const node = h('div', {
+        class: `item ${it.isDir ? 'dir' : 'file'}${it.state ? ` is-${it.state}` : ''}${look.viewing ? ' viewing' : ''}${look.changed ? ' changed' : ''}`,
+        role: 'option', 'aria-selected': 'false', tabindex: '-1', 'data-path': it.path,
+        draggable: look.draggable ? 'true' : 'false',
+    }, thumb, name, h('span', { class: 'kind muted' }, kindLabel(it)), h('span', { class: 'size muted' }, sizeText), more);
+    return { node, text, more };
+}
+/** The paths cut to the clipboard from this project and line. */
+function cutPaths(project, line) {
+    const c = clipboard.value;
+    return c && c.mode === 'cut' && c.project === project && c.line === line ? new Set(c.paths) : new Set();
+}
+/** `root / a / b` for `dir`, one link per folder. */
+function drawCrumbTrail(box, dir, link) {
+    clear(box);
+    box.append(link('root', ''));
+    let acc = '';
+    for (const part of dir ? dir.split('/') : []) {
+        acc = join(acc, part);
+        box.append(' / ', link(part, acc));
+    }
+}
+/** Asks before the page is left with unsaved changes, until `el` is gone. */
+function warnBeforeLeaving(el, pending) {
     const guard = (e) => {
         if (!el.isConnected) {
             window.removeEventListener('beforeunload', guard);
@@ -298,7 +318,6 @@ export function fileDesktop(ctx) {
         }
     };
     window.addEventListener('beforeunload', guard);
-    return { el, staged: () => desk.staged, currentDir: () => ctx.dir, editText, canEditText };
 }
 function drawToolbar(box, { view, sort, setView, setSort, edit }) {
     const layout = (key) => h('button', {
