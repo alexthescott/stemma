@@ -5,7 +5,8 @@
 ; <Payload> holds stemma.exe, ffmpeg.exe, ffprobe.exe and the license files. It installs for the
 ; person running it only (no administrator), into the folder `stemma install` uses, so opening
 ; Stemma afterwards finds itself already in place. Unsigned: SmartScreen asks once (the README's
-; "Installing an unsigned app" says what to press).
+; "Installing an unsigned app" says what to press). To build it on this computer, run
+; packaging\windows\make-installer.ps1 (docs/windows.md).
 
 #ifndef AppVersion
   #error Pass /DAppVersion=<version>
@@ -14,14 +15,23 @@
   #define Arch "x86_64"
 #endif
 
+; 0.2.0-rc1 -> 0.2.0.0, for the setup program's own Details tab.
+#define Numeric Copy(AppVersion, 1, Pos("-", AppVersion + "-") - 1) + ".0"
+
 [Setup]
 AppId={{6F0E7C1A-3B2D-4E8F-9A51-7C2B5D0E4A93}
 AppName=Stemma
 AppVersion={#AppVersion}
 AppVerName=Stemma {#AppVersion}
 AppPublisher=Stemma
+AppCopyright=AGPL-3.0-only
 AppPublisherURL=https://github.com/alexthescott/stemma
 AppSupportURL=https://github.com/alexthescott/stemma/issues
+VersionInfoVersion={#Numeric}
+VersionInfoProductName=Stemma
+VersionInfoDescription=Stemma setup
+LicenseFile={#Payload}\LICENSE.txt
+MinVersion=10.0
 DefaultDirName={localappdata}\Programs\stemma
 DisableDirPage=yes
 DisableProgramGroupPage=yes

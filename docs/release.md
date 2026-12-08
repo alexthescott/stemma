@@ -36,7 +36,7 @@ and do is in [install.md](install.md).
      Plug it back in under another name (rename it in Finder first): the store is found again. Quit
      from the menu bar icon, open Stemma again: it comes back. `~/.local/bin/stemma uninstall --all`
      lists what it would remove and keeps the store.
-   - **Windows 11:** the setup `.exe` through SmartScreen; Stemma opens from the Start menu; the
+   - **Windows 11:** (the full checklist is in [windows.md](windows.md)) the setup `.exe` through SmartScreen; Stemma opens from the Start menu; the
      tray's notifications say "Stemma", not "Windows PowerShell"; the same drive steps with a drive
      letter change; uninstall from Settings ▸ Apps keeps the store.
    - **Ubuntu 24.04:** `sudo apt install ./stemma-*.deb`, open Stemma from the menu; the page

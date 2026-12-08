@@ -25,6 +25,7 @@ pub fn unsuitable(fs: &str) -> Option<&'static str> {
 }
 
 /// `mounts` is `mount` output (macOS) or `/proc/mounts` (Linux); the deepest match wins.
+#[cfg_attr(windows, allow(dead_code))] // Windows asks the volume (`windows_fs`); tests still read tables
 pub fn fs_from_mounts(mounts: &str, path: &Path) -> Option<String> {
     mount_holding(mounts, path).map(|m| m.fs)
 }
@@ -37,6 +38,7 @@ pub fn ignores_ownership_from_mounts(mounts: &str, path: &Path) -> Option<bool> 
 
 struct Mount {
     point: PathBuf,
+    #[cfg_attr(windows, allow(dead_code))]
     fs: String,
     options: Vec<String>,
 }
@@ -107,12 +109,14 @@ fn windows_fs(path: &Path) -> Option<String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::{GetVolumeInformationW, GetVolumePathNameW};
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    let mut volume = [0u16; 261];
+    const VOLUME_LEN: u32 = 261;
+    const NAME_LEN: u32 = 64;
+    let mut volume = [0u16; VOLUME_LEN as usize];
     // SAFETY: `wide` is NUL-terminated; `volume` is a writable buffer of the length passed.
-    if unsafe { GetVolumePathNameW(wide.as_ptr(), volume.as_mut_ptr(), volume.len() as u32) } == 0 {
+    if unsafe { GetVolumePathNameW(wide.as_ptr(), volume.as_mut_ptr(), VOLUME_LEN) } == 0 {
         return None;
     }
-    let mut name = [0u16; 64];
+    let mut name = [0u16; NAME_LEN as usize];
     // SAFETY: `volume` is NUL-terminated by the call above; the optional outputs are null, and
     // `name` is a writable buffer of the length passed.
     let ok = unsafe {
@@ -124,7 +128,7 @@ fn windows_fs(path: &Path) -> Option<String> {
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             name.as_mut_ptr(),
-            name.len() as u32,
+            NAME_LEN,
         )
     };
     if ok == 0 {

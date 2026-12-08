@@ -25,6 +25,7 @@ means updating its pointers. When a rule changes, change the doc first; the comm
 | [people-and-nodes.md](people-and-nodes.md) | how people, nodes and accounts relate and move between each other |
 | [hosting.md](hosting.md) | the ways to run a node, reach, start at login, public addresses |
 | [install.md](install.md) | the release packages, what opening Stemma does, uninstalling |
+| [windows.md](windows.md) | the Windows installer: what is in stemma.exe, building it here, the hand-off check |
 | [release.md](release.md) | making a release: the checks, building, trying the packages, the upgrade test |
 | [crypto.md](crypto.md) | every cryptographic algorithm in use, and its post-quantum status |
 | [threat-model.md](threat-model.md) | who can reach what, and what Stemma does not protect |

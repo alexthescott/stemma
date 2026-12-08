@@ -19,7 +19,7 @@
 `stemma tray` runs on macOS and Windows (`src/tray/shell.rs`). `src/tray/model.rs` (state, menu text, notifications) and `src/tray/mark.rs` (the icon's pixels) is platform
 neutral and already tested everywhere; a Linux shell only needs its icon/menu/event
 loop and a notification call (Linux tray support varies by desktop, so check AppIndicator first).
-Windows toasts use PowerShell's app identity for now; a real AppUserModelID comes with the installer (BUILD_PLAN I5).
+Windows toasts take the identity `app.stemma` once the installer's Start menu entry exists (`src/tray/shell.rs`); before it they show PowerShell's.
 
 ## Left over from sync (see docs/sync.md "Not done")
 * Prune mirrors of lines the peer deleted; offer it in `peer status`.

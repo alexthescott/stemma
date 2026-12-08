@@ -77,6 +77,10 @@ windows-sys = { version = "0.61", features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 
+# Puts the icon and the file's properties (name, version, publisher) into stemma.exe. See build.rs.
+[target.'cfg(windows)'.build-dependencies]
+winresource = { version = "0.1", default-features = false }
+
 [dev-dependencies]
 http-body-util = "0.1.5"
 tempfile = "3"

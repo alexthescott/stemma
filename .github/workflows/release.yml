@@ -210,12 +210,12 @@ jobs:
         if: matrix.kind == 'windows'
         shell: pwsh
         run: |
-          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
-            $env:Path += ";${env:ProgramFiles(x86)}\Inno Setup 6"
-            if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress; $env:Path += ";${env:ProgramFiles(x86)}\Inno Setup 6" }
+          # The runner image has Inno Setup; install it if a future image does not.
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
           }
           $arch = "${{ matrix.name }}".Replace("windows-", "")
-          iscc /Q "/DAppVersion=$env:VERSION" "/DArch=$arch" "/DPayload=$PWD\dist\stemma" "/DOutDir=$PWD" packaging\windows\stemma.iss
+          packaging\windows\make-installer.ps1 -Version $env:VERSION -Arch $arch -Payload "$PWD\dist\stemma" -OutDir $PWD
 
       - name: Package (Linux .deb and AppImage)
         if: matrix.kind == 'linux'

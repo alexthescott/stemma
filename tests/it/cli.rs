@@ -674,6 +674,9 @@ fn until(what: &str, mut ok: impl FnMut() -> bool) {
 }
 
 #[test]
+// Windows will not rename a folder a running server holds open, so a drive going away cannot be
+// imitated this way there; the check is by hand (docs/windows.md, hand-off check).
+#[cfg_attr(windows, ignore = "Windows cannot rename a folder the server has open")]
 fn a_server_whose_drive_goes_away_waits_for_it_and_serves_again() {
     let (tmp, _client, server) = crate::common::start();
     drop(server);
