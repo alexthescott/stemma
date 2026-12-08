@@ -1,6 +1,6 @@
 """Regenerates the Stemma logo and every browser / home-screen icon from one 16x16 pixel grid.
 
-Usage: python3 tools/gen_icons.py src/web/assets
+Usage: python3 tools/gen_icons.py src/web/assets [packaging]
 
 The mark is a stemma: an archetype version at the top that forks into two descendants, the new
 fork in the highlight color. The tray icon draws the same grid (src/tray/mark.rs; a test there
@@ -16,10 +16,15 @@ Writes:
   logo-ink.svg, logo-sig.svg   the mark without a tile, split by color; the UI uses them as
                                CSS masks so the header logo follows the theme and the user's
                                highlight color
+
+With a second folder (the release packages' icons):
+  macos/Stemma.icns      the app's icon, 16 to 1024 px
+  windows/stemma.ico     the installer's and shortcuts' icon, 16 to 256 px
 """
 import os, struct, sys, zlib
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "src/web/assets"
+PACKAGING = sys.argv[2] if len(sys.argv) > 2 else None
 
 # '#' = ink/paper stroke, 'o' = highlight, '.' = tile
 GRID = """
@@ -62,17 +67,22 @@ def cell(gx, gy):
     return "."
 
 
-def png_bytes(units, unit_px):
-    """A square opaque PNG: the grid centered on a `units`-cell canvas, each cell unit_px wide."""
+def png_bytes(units, unit_px, size=None):
+    """A square opaque PNG: the grid centered on a `units`-cell canvas, each cell unit_px wide.
+    With `size`, the canvas is that many pixels and the few left over are tile around it."""
     off = (units - N) // 2
     colors = {".": rgb(TILE), "#": rgb(STROKE), "o": rgb(SIG)}
-    rows = []
+    size = size or units * unit_px
+    pad = (size - units * unit_px) // 2
+    tile_row = b"\x00" + rgb(TILE) * size
+    rows = [tile_row] * pad
     for gy in range(units):
-        row = bytearray([0])
+        row = bytearray([0]) + rgb(TILE) * pad
         for gx in range(units):
             row += colors[cell(gx - off, gy - off)] * unit_px
+        row += rgb(TILE) * (size - pad - units * unit_px)
         rows.extend([bytes(row)] * unit_px)
-    size = units * unit_px
+    rows += [tile_row] * (size - len(rows))
 
     def chunk(t, d):
         c = t + d
@@ -82,6 +92,19 @@ def png_bytes(units, unit_px):
             + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
             + chunk(b"IDAT", zlib.compress(b"".join(rows), 9))
             + chunk(b"IEND", b""))
+
+
+def app_png(size):
+    """An app icon: two cells of tile around the mark, as large as fits `size` exactly. Below
+    40 px a cell would be under 2 px, so the mark fills the tile instead."""
+    units = 20 if size >= 40 else N
+    return png_bytes(units, size // units, size)
+
+
+def icns_bytes(images):
+    """macOS icon container holding PNG payloads, by OSType."""
+    body = b"".join(t + struct.pack(">I", 8 + len(d)) + d for t, d in images)
+    return b"icns" + struct.pack(">I", 8 + len(body)) + body
 
 
 def ico_bytes(images):
@@ -140,4 +163,15 @@ write("apple-touch-icon.png", png_bytes(20, 9))
 # Maskable: launchers may crop to a circle covering the middle 80%; at 32 cells the mark
 # (12x14 cells) sits well inside it.
 write("icon-maskable-512.png", png_bytes(32, 16))
+if PACKAGING:
+    for sub in ("macos", "windows"):
+        os.makedirs(os.path.join(PACKAGING, sub), exist_ok=True)
+    # Each OSType names a pixel size; the @2x ones share a size with a plain one. No icp4-icp6:
+    # macOS misreads PNG in those, and draws 16-64 px from the @2x ones.
+    icns = [(b"ic07", 128), (b"ic08", 256), (b"ic09", 512), (b"ic10", 1024), (b"ic11", 32),
+            (b"ic12", 64), (b"ic13", 256), (b"ic14", 512)]
+    write(os.path.join(os.path.abspath(PACKAGING), "macos", "Stemma.icns"),
+          icns_bytes([(t, app_png(s)) for t, s in icns]))
+    write(os.path.join(os.path.abspath(PACKAGING), "windows", "stemma.ico"),
+          ico_bytes([(s, app_png(s)) for s in (16, 24, 32, 48, 64, 128, 256)]))
 print("ok")
