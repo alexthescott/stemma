@@ -160,7 +160,16 @@ fn refuses_to_run_against_missing_store() {
     let missing = tmp.path().join("unplugged-drive/stemma");
     let out = stemma(&missing, &["project", "list"]);
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("not an initialized"));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("is not a Stemma store") && err.contains("plugged in"),
+        "{err}"
+    );
+    // Following the hint must not make an empty store where the drive used to be.
+    assert!(
+        !err.contains(&format!("init --data-dir {}", missing.display())),
+        "{err}"
+    );
     assert!(!missing.exists(), "must not create a fresh store");
 }
 

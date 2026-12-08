@@ -37,7 +37,52 @@ fn user_config_path() -> Option<PathBuf> {
 
 fn data_root(flag: Option<PathBuf>) -> Result<PathBuf, Box<dyn Error>> {
     let env = std::env::var(DATA_DIR_ENV).ok();
-    Ok(resolve_data_dir(flag, env, user_config_path().as_deref())?)
+    let from_config = flag.is_none() && env.as_deref().is_none_or(str::is_empty);
+    let config = user_config_path();
+    let root = resolve_data_dir(flag, env, config.as_deref())?;
+    match config.filter(|_| from_config) {
+        Some(config) => Ok(follow_store(&config, root)),
+        None => Ok(root),
+    }
+}
+
+/// The store the user config names, followed to its drive's new mount point if it moved; and
+/// which node it holds, recorded for next time. why: docs/hosting.md, "When the drive's name changes"
+fn follow_store(config: &Path, root: PathBuf) -> PathBuf {
+    use crate::repo::{find_moved_store, remember_node_id, remembered_store, repoint_data_dir};
+    if DataDir::open(&root).is_ok() {
+        if let Some(id) = crate::identity::stored_node_id(&root) {
+            if let Err(e) = remember_node_id(config, &root, &id) {
+                log_debug!("store", "could not record the store's node id: {e}");
+            }
+        }
+        return root;
+    }
+    let Some((_, Some(id))) = remembered_store(config) else {
+        return root;
+    };
+    let mounts: Vec<PathBuf> = crate::platform::volumes::mounted()
+        .into_iter()
+        .map(|(_, p)| p)
+        .collect();
+    let Some(found) = find_moved_store(&id, &root, &mounts) else {
+        return root;
+    };
+    match repoint_data_dir(config, &root, &found) {
+        Ok(()) => log_warn!(
+            "store",
+            "the store is no longer at {} but its drive is mounted at {}; using it there",
+            root.display(),
+            found.display()
+        ),
+        Err(e) => log_warn!(
+            "store",
+            "found the store at {} but could not update {}: {e}",
+            found.display(),
+            config.display()
+        ),
+    }
+    found
 }
 
 fn open_repo(root: &Path) -> Result<(DataDir, Repo), Box<dyn Error>> {

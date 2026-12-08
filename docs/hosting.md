@@ -111,7 +111,9 @@ stemma --data-dir E:\stemma serve
   `sync --down` uses to never overwrite a file that appears mid-download).
 * USB drive letters can change between plug-ins. Give the drive a fixed letter in *Disk Management*
   (*Change Drive Letter and Paths*), or mount it as a folder (for example `C:\Drives\Music`), and point
-  `--data-dir` there. If the letter is missing the server refuses to start rather than create an empty store.
+  `--data-dir` there. If the letter is missing the server refuses to start rather than create an empty store;
+  with the store set in the user config (as `stemma install` does) a new letter is found by itself
+  ("When the drive's name changes").
 * Bind `0.0.0.0` on Windows only if you mean it: Defender Firewall then asks which networks to allow.
   Allow *Private* only, and check your home Wi-Fi is marked Private; allowing *Public* would expose the
   server on any café network the PC joins. Prefer Tailscale (section 2).
@@ -446,6 +448,16 @@ is written; it never deletes. Stemma also keeps 1 GiB of the drive free regardle
 never starved: on a 1 TB USB drive, 500 GB leaves room for a backup copy of the previews, the database and growth you
 haven't planned. `stemma storage` prints the store, the drive's free space and every project's size
 (*only here* is what deleting that project would free; *shared* is data a fork or copy also uses).
+
+### When the drive's name changes
+
+A drive can come back somewhere else: `/Volumes/Stemma 1` when macOS still holds the old name, another
+drive letter on Windows, another `/media/<you>/…` folder on Linux. Stemma never makes an empty store in
+its place. The user config remembers which node the store is (`node_id`, beside `data_dir`, recorded the
+first time the store opens); when `data_dir` is not a store, Stemma looks at the top of each mounted drive
+for a folder of the same name (or `stemma`) whose key files give that id, uses it, and updates `data_dir`
+(the service log says so). A store with another id is never taken. A store passed with `--data-dir` or
+`STEMMA_DATA_DIR` is used exactly as given.
 
 ## Phones and installed apps: offline use
 

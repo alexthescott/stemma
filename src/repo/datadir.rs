@@ -25,8 +25,10 @@ impl std::fmt::Display for DataDirError {
         match self {
             Self::NotInitialized(p) => write!(
                 f,
-                "{} is not an initialized Stemma store. If it lives on an external drive, check that the drive is mounted. To create a new store run: stemma init --data-dir {}",
-                p.display(),
+                "{} is not a Stemma store. If the store is on an external drive, check that the \
+                 drive is plugged in (a drive that comes back under another name is found by \
+                 itself once this store has been used). Only to start a new, empty store: \
+                 stemma init --data-dir <an empty folder>",
                 p.display()
             ),
             Self::AlreadyInitialized(p) => {
@@ -459,6 +461,79 @@ pub fn resolve_data_dir(
     Err(DataDirError::NoDataDir)
 }
 
+/// The store with node id `id` on a mounted drive, when `was` (where the user config says it is)
+/// no longer holds it: the drive came back as `/Volumes/Stemma 1`, under another Windows letter,
+/// or at another `/media` path. Looks for a folder of the same name, or `stemma`, at the top of
+/// each drive in `mounts`. Only a store whose key files give exactly `id` is taken.
+pub fn find_moved_store(id: &str, was: &Path, mounts: &[PathBuf]) -> Option<PathBuf> {
+    let mut names = vec![std::ffi::OsString::from("stemma")];
+    if let Some(n) = was.file_name() {
+        names.insert(0, n.to_owned());
+    }
+    mounts
+        .iter()
+        .flat_map(|m| names.iter().map(move |n| m.join(n)))
+        .filter(|p| p != was)
+        .find(|p| {
+            DataDir::open(p).is_ok() && crate::identity::stored_node_id(p).as_deref() == Some(id)
+        })
+}
+
+/// The user config's record of which node its `data_dir` holds: `(data_dir, node_id)`.
+pub fn remembered_store(config: &Path) -> Option<(PathBuf, Option<String>)> {
+    let table: toml::Table = fs::read_to_string(config).ok()?.parse().ok()?;
+    let dir = table.get("data_dir")?.as_str()?;
+    let id = table
+        .get("node_id")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned);
+    Some((PathBuf::from(dir), id))
+}
+
+/// Records which node `data_dir` holds, so the store can be found if its drive moves. Changes
+/// nothing unless the config names `data_dir`.
+pub fn remember_node_id(config: &Path, data_dir: &Path, id: &str) -> Result<(), DataDirError> {
+    edit_user_config(config, |t| {
+        if t.get("data_dir").and_then(|v| v.as_str()) != Some(&*data_dir.to_string_lossy()) {
+            return false;
+        }
+        if t.get("node_id").and_then(|v| v.as_str()) == Some(id) {
+            return false;
+        }
+        t.insert("node_id".into(), toml::Value::String(id.into()));
+        true
+    })
+}
+
+/// Points the user config at `to`, only if it still names `from`.
+pub fn repoint_data_dir(config: &Path, from: &Path, to: &Path) -> Result<(), DataDirError> {
+    edit_user_config(config, |t| {
+        if t.get("data_dir").and_then(|v| v.as_str()) != Some(&*from.to_string_lossy()) {
+            return false;
+        }
+        t.insert(
+            "data_dir".into(),
+            toml::Value::String(to.to_string_lossy().into_owned()),
+        );
+        true
+    })
+}
+
+/// `change` says whether it changed anything; only then is the file rewritten.
+fn edit_user_config(
+    config: &Path,
+    change: impl FnOnce(&mut toml::Table) -> bool,
+) -> Result<(), DataDirError> {
+    let mut table: toml::Table = fs::read_to_string(config)?
+        .parse()
+        .map_err(|e| DataDirError::BadConfig(format!("{}: {e}", config.display())))?;
+    if change(&mut table) {
+        let text = toml::to_string_pretty(&table).unwrap_or_default();
+        crate::platform::replace_file(config, text.as_bytes())?;
+    }
+    Ok(())
+}
+
 /// Records `data_dir` in the user config, keeping other keys. Never replaces a `data_dir` naming a
 /// different store (two stores is the person's call). Written beside and renamed.
 pub fn remember_data_dir(config: &Path, data_dir: &Path) -> Result<(), DataDirError> {
@@ -522,6 +597,52 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_store_whose_drive_came_back_under_another_name_is_found_by_its_node_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let (gone, renamed, other) = (
+            dir.path().join("Stemma"),
+            dir.path().join("Stemma 1"),
+            dir.path().join("Spare"),
+        );
+        let store = renamed.join("stemma");
+        fs::create_dir_all(&renamed).unwrap();
+        let dd = DataDir::init(&store).unwrap();
+        let id = crate::identity::NodeKey::load_or_create(&store, &dd.tmp_dir())
+            .unwrap()
+            .id();
+        // A different store of the same name on another drive is not it.
+        let decoy = other.join("stemma");
+        fs::create_dir_all(&other).unwrap();
+        let dd2 = DataDir::init(&decoy).unwrap();
+        crate::identity::NodeKey::load_or_create(&decoy, &dd2.tmp_dir()).unwrap();
+
+        let was = gone.join("stemma");
+        let mounts = vec![other.clone(), renamed.clone()];
+        assert_eq!(find_moved_store(&id, &was, &mounts), Some(store.clone()));
+        assert_eq!(find_moved_store("not-this-node", &was, &mounts), None);
+        assert_eq!(find_moved_store(&id, &was, &[other]), None);
+
+        // The user config records the id, and is repointed only from the path it still names.
+        let config = dir.path().join("cfg/config.toml");
+        remember_data_dir(&config, &was).unwrap();
+        remember_node_id(&config, &store, &id).unwrap();
+        assert_eq!(
+            remembered_store(&config),
+            Some((was.clone(), None)),
+            "not its data_dir"
+        );
+        remember_node_id(&config, &was, &id).unwrap();
+        assert_eq!(
+            remembered_store(&config),
+            Some((was.clone(), Some(id.clone())))
+        );
+        repoint_data_dir(&config, &dir.path().join("elsewhere"), &store).unwrap();
+        assert_eq!(remembered_store(&config).unwrap().0, was);
+        repoint_data_dir(&config, &was, &store).unwrap();
+        assert_eq!(remembered_store(&config), Some((store, Some(id))));
+    }
 
     #[test]
     fn the_first_remote_address_becomes_the_passkey_host_and_never_moves() {

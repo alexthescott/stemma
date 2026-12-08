@@ -175,7 +175,9 @@ fn subfolders(dir: &Path) -> Vec<(String, PathBuf)> {
     found
 }
 
-pub fn candidates() -> Vec<Volume> {
+/// Where removable and other drives are mounted, by name: `/Volumes/*` on macOS, drive letters on
+/// Windows, `/media/$USER/*`, `/run/media/$USER/*` and `/mnt/*` on Linux.
+pub fn mounted() -> Vec<(String, PathBuf)> {
     let mut places: Vec<(String, PathBuf)> = Vec::new();
     if cfg!(target_os = "macos") {
         places.extend(subfolders(Path::new("/Volumes")));
@@ -196,7 +198,11 @@ pub fn candidates() -> Vec<Volume> {
             places.extend(subfolders(Path::new(&base)));
         }
     }
-    let mut volumes: Vec<Volume> = places
+    places
+}
+
+pub fn candidates() -> Vec<Volume> {
+    let mut volumes: Vec<Volume> = mounted()
         .into_iter()
         .filter_map(|(name, path)| volume(name, path))
         // Windows lists the system drive; that is the home disk, offered once below.

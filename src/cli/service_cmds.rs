@@ -192,6 +192,6 @@ mod tests {
         )
         .unwrap_err()
         .to_string();
-        assert!(err.contains("not an initialized Stemma store"), "{err}");
+        assert!(err.contains("is not a Stemma store"), "{err}");
     }
 }

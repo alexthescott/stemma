@@ -124,6 +124,20 @@ fn load_or_create_seed(root: &Path, tmp: &Path, file: &str) -> Result<[u8; 32], 
     parse(&fs::read_to_string(&path).map_err(io)?)
 }
 
+/// The id of the node whose key files are in `root`, without creating any; `None` when either is
+/// missing or unreadable.
+pub fn stored_node_id(root: &Path) -> Option<String> {
+    let seed = |file: &str| unhex::<32>(fs::read_to_string(root.join(file)).ok()?.trim());
+    let (ed, pq) = (seed(KEY_FILE)?, seed(PQ_KEY_FILE)?);
+    Some(
+        NodeKey {
+            key: SigningKey::from_bytes(&ed),
+            pq: pq::PqKey::from_seed(pq),
+        }
+        .id(),
+    )
+}
+
 impl NodeKey {
     #[cfg(test)]
     pub fn generate() -> Self {
