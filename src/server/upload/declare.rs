@@ -126,22 +126,16 @@ fn sort_declared(
     Ok(d)
 }
 
-/// Files this project already has (head of the upload's line or `main`) are adopted by content,
-/// renames included. Only this project's own versions are consulted, so a hash can't pull in a file
-/// the caller can't see.
-pub async fn declare(
-    State(state): State<AppState>,
-    Extension(sess): Extension<Session>,
-    Path(id): Path<String>,
-    Json(body): Json<DeclareBody>,
-) -> ApiResult<Json<Value>> {
+fn check_declare_size(body: &DeclareBody) -> ApiResult<()> {
     if body.files.is_none() && body.dirs.is_none() {
         return Err(ApiError::bad_request(
             "declare needs `files`, `dirs` or both",
         ));
     }
-    let files = body.files.unwrap_or_default();
-    if files.len() > MAX_DECLARED_PER_CALL
+    if body
+        .files
+        .as_ref()
+        .is_some_and(|f| f.len() > MAX_DECLARED_PER_CALL)
         || body
             .dirs
             .as_ref()
@@ -151,6 +145,35 @@ pub async fn declare(
             "declare at most {MAX_DECLARED_PER_CALL} files per request"
         )));
     }
+    Ok(())
+}
+
+/// Declared empty folders that are kept, and why each refused one was refused; ignored ones are
+/// dropped.
+fn sort_dirs(rules: &IgnoreRules, list: Vec<String>) -> (Vec<String>, Vec<String>) {
+    let mut kept = Vec::new();
+    let mut bad = Vec::new();
+    for raw in list {
+        match classify(rules, &raw) {
+            Verdict::Ignored => {}
+            Verdict::Bad(msg) => bad.push(msg),
+            Verdict::Keep(norm) => kept.push(norm),
+        }
+    }
+    (kept, bad)
+}
+
+/// Files this project already has (head of the upload's line or `main`) are adopted by content,
+/// renames included. Only this project's own versions are consulted, so a hash can't pull in a file
+/// the caller can't see.
+pub async fn declare(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(id): Path<String>,
+    Json(body): Json<DeclareBody>,
+) -> ApiResult<Json<Value>> {
+    check_declare_size(&body)?;
+    let files = body.files.unwrap_or_default();
     let up = snapshot_of(&state, &id, sess.user_id)?;
     let (uid, role) = (sess.user_id, sess.role);
     let rules = up.rules.clone();
@@ -171,19 +194,13 @@ pub async fn declare(
     .await?
     .map_err(ApiError::from)?;
 
-    let mut dirs: Option<Vec<String>> = None;
-    let mut bad_dirs: Vec<String> = Vec::new();
-    if let Some(list) = declared_dirs {
-        let mut kept = Vec::new();
-        for raw in list {
-            match classify(&up.rules, &raw) {
-                Verdict::Ignored => {}
-                Verdict::Bad(msg) => bad_dirs.push(msg),
-                Verdict::Keep(norm) => kept.push(norm),
-            }
+    let (dirs, bad_dirs) = match declared_dirs {
+        Some(list) => {
+            let (kept, bad) = sort_dirs(&up.rules, list);
+            (Some(kept), bad)
         }
-        dirs = Some(kept);
-    }
+        None => (None, Vec::new()),
+    };
 
     let (have, have_bytes) = (
         d.adopted.len(),

@@ -6,10 +6,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> CliResult {
-    use crate::client;
     // These never read the sign-in folder.
     match command {
-        Command::Service { command } => return service_command(command, data_dir),
+        Command::Service { command } => service_command(command, data_dir),
         Command::Install {
             no_load,
             print,
@@ -24,18 +23,18 @@ pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> Cli
                 port,
                 public_url,
             };
-            return if print {
+            if print {
                 super::install_cmds::print_install(&choice)
             } else {
                 super::install_cmds::install(no_load, &choice)
-            };
+            }
         }
-        Command::Uninstall { all, yes } => return super::install_cmds::uninstall(all, yes),
-        Command::Open => return super::install_cmds::open(),
-        Command::Launch => return super::launch::launch(),
+        Command::Uninstall { all, yes } => super::install_cmds::uninstall(all, yes),
+        Command::Open => super::install_cmds::open(),
+        Command::Launch => super::launch::launch(),
         Command::Tray {
             print_launchd: false,
-        } => return crate::tray::run(),
+        } => crate::tray::run(),
         Command::Watch {
             print_launchd: true,
             ..
@@ -43,7 +42,7 @@ pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> Cli
         | Command::Tray {
             print_launchd: true,
         } if !cfg!(target_os = "macos") => {
-            return Err(
+            Err(
                 "--print-launchd writes a macOS launchd agent; on this system use `stemma service install` \
                  (add --print to see what it would set up)"
                     .into(),
@@ -53,12 +52,17 @@ pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> Cli
             target,
             print_launchd: true,
             ..
-        } => return print_watch_launchd(target.as_deref()),
+        } => print_watch_launchd(target.as_deref()),
         Command::Tray {
             print_launchd: true,
-        } => return print_tray_launchd(),
-        _ => {}
+        } => print_tray_launchd(),
+        other => signed_in_command(other, data_dir),
     }
+}
+
+/// The client commands that read the sign-in folder.
+fn signed_in_command(command: Command, data_dir: Option<PathBuf>) -> CliResult {
+    use crate::client;
     let cfg = client::creds::config_dir()?;
     match command {
         Command::Login {

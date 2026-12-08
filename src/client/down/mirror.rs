@@ -373,6 +373,12 @@ pub fn print_mirror_report(link: &Link, r: &MirrorReport) {
         r.line,
         crate::platform::short12(&r.snapshot)
     );
+    print_plan_lists(p);
+    print_outcome(r);
+}
+
+/// What a hard pull moves, a few paths of each kind.
+fn print_plan_lists(p: &MirrorPlan) {
     let list = |title: String, paths: Vec<&str>| {
         println!("  {title}");
         for p in paths.iter().take(6) {
@@ -416,6 +422,9 @@ pub fn print_mirror_report(link: &Link, r: &MirrorReport) {
             p.unsynced.len()
         );
     }
+}
+
+fn print_outcome(r: &MirrorReport) {
     match (&r.applied, &r.trash) {
         (None, _) => println!(
             "\ndry run: nothing changed. Files are moved to {}/<time>/, never deleted; add --yes to do it.",

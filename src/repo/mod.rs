@@ -559,22 +559,22 @@ impl Repo {
         let Some(head) = self.line_head(project, line)? else {
             return Ok(vec![]);
         };
-        self.history_from(vec![head])
+        self.history_from(&[head])
     }
 
     /// Every version reachable from any line of the project, newest first, children before parents.
     pub fn project_log(&self, project: ProjectId) -> Result<Vec<SnapshotInfo>> {
-        let heads = self
+        let heads: Vec<Hash> = self
             .lines(project)?
             .into_iter()
             .filter_map(|(_, h)| h)
             .collect();
-        self.history_from(heads)
+        self.history_from(&heads)
     }
 
-    fn history_from(&self, heads: Vec<Hash>) -> Result<Vec<SnapshotInfo>> {
+    fn history_from(&self, heads: &[Hash]) -> Result<Vec<SnapshotInfo>> {
         // Two queries for the whole history, not two per version.
-        let mut parents = self.edges_from(&heads)?;
+        let mut parents = self.edges_from(heads)?;
         let wanted = serde_json::to_string(&parents.keys().map(|h| h.to_hex()).collect::<Vec<_>>())
             .map_err(|_| RepoError::Invalid("bad id list".into()))?;
         let mut stmt = self.conn.prepare_cached(
