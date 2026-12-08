@@ -649,3 +649,64 @@ fn a_second_snapshot_skips_unchanged_files_unless_asked_to_rehash() {
     assert_eq!(walk(&data.with_extension("cache")).len(), 1);
     ok(&data, &["verify"]);
 }
+
+/// One `GET /healthz`, as raw response text ("" when nothing answers).
+fn healthz(port: u16) -> String {
+    use std::io::{Read, Write};
+    let Ok(mut s) = std::net::TcpStream::connect(("127.0.0.1", port)) else {
+        return String::new();
+    };
+    let _ = s.write_all(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    let mut b = String::new();
+    let _ = s.read_to_string(&mut b);
+    b
+}
+
+fn until(what: &str, mut ok: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !ok() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn a_server_whose_drive_goes_away_waits_for_it_and_serves_again() {
+    let (tmp, _client, server) = crate::common::start();
+    drop(server);
+    let store = tmp.path().join("store");
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut child = std::process::Command::new(crate::common::BIN)
+        .args(["--data-dir", store.to_str().unwrap(), "serve", "--bind"])
+        .arg(format!("127.0.0.1:{port}"))
+        .env_remove("STEMMA_DATA_DIR")
+        .env("STEMMA_WATCH_MS", "100")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    until("the server", || healthz(port).contains("200 OK"));
+
+    // The drive goes: the same address says so, and nothing is made at the old path.
+    let away = tmp.path().join("unplugged");
+    std::fs::rename(&store, &away).unwrap();
+    until("the waiting page", || {
+        healthz(port)
+            .to_ascii_lowercase()
+            .contains("x-stemma-drive-missing")
+    });
+    assert!(!store.exists(), "no empty store was made in its place");
+
+    // It comes back: the server serves it again, by itself.
+    std::fs::rename(&away, &store).unwrap();
+    until("serving again", || healthz(port).contains("200 OK"));
+    let _ = child.kill();
+    let _ = child.wait();
+}

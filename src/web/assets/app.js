@@ -75,11 +75,15 @@ function nodeBannerElement() {
     if (!nodeBannerEl) {
         const when = h('span', { class: 'node-banner-when' });
         const retry = h('button', { type: 'button', class: 'linklike node-banner-retry', onclick: retryNow }, 'retry now');
-        nodeBannerEl = h('div', { class: 'node-banner', role: 'status', hidden: true }, 'the node is unreachable. showing the projects and previews already seen here; changes wait until it answers. ', when, ' ', retry);
+        const what = h('span', { class: 'node-banner-what' });
+        nodeBannerEl = h('div', { class: 'node-banner', role: 'status', hidden: true }, what, when, ' ', retry);
         let tick;
         const draw = (s) => {
             window.clearInterval(tick);
             nodeBannerEl.hidden = !s.offline;
+            what.textContent = s.drive
+                ? 'the node\u2019s drive is not connected. plug it back in; nothing was changed, and this page carries on when it is back. '
+                : 'the node is unreachable. showing the projects and previews already seen here; changes wait until it answers. ';
             retry.hidden = !s.offline || s.probing;
             if (!s.offline) {
                 when.textContent = '';

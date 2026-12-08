@@ -99,6 +99,9 @@ pub fn start(svc: PreviewService, repo: Arc<Mutex<Repo>>, blobs: Arc<dyn BlobSto
             let mut todo: VecDeque<Job> = VecDeque::new();
             let mut epoch = svc.epoch();
             loop {
+                if svc.stopped() {
+                    return;
+                }
                 if svc.epoch() != epoch {
                     epoch = svc.epoch();
                     seen = Seen::default();
@@ -112,7 +115,7 @@ pub fn start(svc: PreviewService, repo: Arc<Mutex<Repo>>, blobs: Arc<dyn BlobSto
                 }
                 todo.extend(discover(&repo, &*blobs, &svc, &mut seen));
                 while let Some(job) = todo.pop_front() {
-                    while svc.inflight_len() >= MAX_INFLIGHT {
+                    while svc.inflight_len() >= MAX_INFLIGHT && !svc.stopped() {
                         std::thread::sleep(FEED_POLL);
                     }
                     if !svc.enqueue(job.clone()) {

@@ -223,6 +223,13 @@ impl DataDir {
         })
     }
 
+    /// Whether the store's files are still there: a cheap look, for a server watching its drive.
+    pub fn is_present(root: &Path) -> bool {
+        Self::config_path(root).is_file()
+            && root.join("objects").is_dir()
+            && root.join("meta.db").is_file()
+    }
+
     /// Never creates anything.
     pub fn open(root: &Path) -> Result<Self, DataDirError> {
         let cfg_path = Self::config_path(root);

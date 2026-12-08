@@ -2,7 +2,7 @@ import { pageId } from './api.js';
 const MIN_MS = 1000;
 const MAX_MS = 30000;
 const PROBE_TIMEOUT_MS = 5000;
-let state = { offline: false, nextAt: 0, attempt: 0, probing: false };
+let state = { offline: false, nextAt: 0, attempt: 0, probing: false, drive: false };
 let timer;
 const listeners = new Set();
 const emit = () => listeners.forEach((fn) => fn({ ...state }));
@@ -24,6 +24,11 @@ async function reachable() {
     const t = window.setTimeout(() => ctl.abort(), PROBE_TIMEOUT_MS);
     try {
         const res = await fetch('/api/me', { credentials: 'same-origin', cache: 'no-store', signal: ctl.signal });
+        const drive = !!res.headers.get('x-stemma-drive-missing');
+        if (drive !== state.drive) {
+            state = { ...state, drive };
+            emit();
+        }
         return !(res.status === 503 || res.headers.get('x-stemma-offline'));
     }
     catch {
@@ -55,11 +60,16 @@ async function probe() {
     if (state.offline)
         schedule();
 }
-function setOffline(offline) {
-    if (offline === state.offline)
+function setOffline(offline, drive = false) {
+    if (offline === state.offline) {
+        if (offline && drive !== state.drive) {
+            state = { ...state, drive };
+            emit();
+        }
         return;
+    }
     window.clearTimeout(timer);
-    state = { offline, nextAt: 0, attempt: 0, probing: false };
+    state = { offline, nextAt: 0, attempt: 0, probing: false, drive: offline && drive };
     emit();
     if (offline)
         schedule();
@@ -74,7 +84,10 @@ export function startConn() {
     if (started)
         return;
     started = true;
-    window.addEventListener('stemma:node', (e) => setOffline(!!e.detail.offline));
+    window.addEventListener('stemma:node', (e) => {
+        const d = e.detail;
+        setOffline(!!d.offline, !!d.drive);
+    });
     // The browser knows the network is gone before any request fails; and when it returns, look at once.
     window.addEventListener('offline', () => setOffline(true));
     window.addEventListener('online', () => { if (state.offline)

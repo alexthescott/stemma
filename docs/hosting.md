@@ -449,6 +449,16 @@ never starved: on a 1 TB USB drive, 500 GB leaves room for a backup copy of the 
 haven't planned. `stemma storage` prints the store, the drive's free space and every project's size
 (*only here* is what deleting that project would free; *shared* is data a fork or copy also uses).
 
+### When the drive is unplugged
+
+A serving node looks at its store every 10 seconds. Missing twice in a row (the drive was pulled or
+went to sleep for good), it stops serving the store and its address shows one page instead, *the
+store's drive is not connected*; the API answers `503` with `x-stemma-drive-missing`, so an open
+page says the same in its banner. It looks again every few seconds, and when the store is back
+(where it was, or found under a new name as below) it serves it again by itself, with no restart.
+At startup a node waits the same way, but only for a store the user config has seen at that path;
+a path that never held a store is an error, as before.
+
 ### When the drive's name changes
 
 A drive can come back somewhere else: `/Volumes/Stemma 1` when macOS still holds the old name, another

@@ -27,6 +27,7 @@ mod storage;
 mod tokens;
 mod upload;
 mod vouch;
+pub mod waiting;
 mod webauthn;
 
 use crate::repo::{DataDir, Repo};
@@ -47,11 +48,35 @@ pub const HEADER_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Binds and serves until Ctrl-C. The caller holds the data-dir lock.
+/// Why [`serve`] returned.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Ended {
+    /// Asked to stop (Ctrl-C, logout, service stop).
+    Stopped,
+    /// The store's files went away (drive unplugged); the caller waits for them.
+    StoreLost,
+}
+
+/// Resolves once the store has been missing at two looks in a row (a moment's hiccup is not a
+/// lost drive).
+async fn store_gone(root: std::path::PathBuf) {
+    let mut tick = tokio::time::interval(waiting::watch_every());
+    let mut misses = 0;
+    loop {
+        tick.tick().await;
+        let present = DataDir::is_present(&root);
+        misses = if present { 0 } else { misses + 1 };
+        if misses >= 2 {
+            return;
+        }
+    }
+}
+
 pub async fn serve(
     dd: &DataDir,
     bind: SocketAddr,
     mut opts: ServeOptions,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<Ended, Box<dyn std::error::Error>> {
     // The localhost dev passkey origin uses whatever port we actually bind.
     opts.passkey_localhost_port.get_or_insert(bind.port());
     let state = AppState::new(dd, opts)?;
@@ -68,12 +93,25 @@ pub async fn serve(
     node_info::announce_to_peers(&state);
     sign_older_snapshots(&state);
     bind_with_peers(&state);
-    serve_on(listener, router(state), HEADER_READ_TIMEOUT, async {
-        crate::platform::shutdown_signal().await;
-        log_info!("serve", "shutting down");
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let root = dd.root().to_owned();
+    let previews = state.0.previews.clone();
+    serve_on(listener, router(state), HEADER_READ_TIMEOUT, async move {
+        let ended = tokio::select! {
+            () = crate::platform::shutdown_signal() => {
+                log_info!("serve", "shutting down");
+                Ended::Stopped
+            }
+            () = store_gone(root.clone()) => {
+                log_error!("serve", "the store at {} went away (drive unplugged?)", root.display());
+                Ended::StoreLost
+            }
+        };
+        let _ = tx.send(ended);
     })
     .await;
-    Ok(())
+    previews.stop();
+    Ok(rx.await.unwrap_or(Ended::Stopped))
 }
 
 /// Exchanges key bindings with every paired node that has an address, in the background. One

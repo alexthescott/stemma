@@ -125,6 +125,8 @@ struct Shared {
     /// Bumped when the cache is cleared, so the pre-builder starts over.
     epoch: AtomicU64,
     policy: RwLock<Policy>,
+    /// Set when the server stops serving this store; the pre-builder then ends.
+    stopped: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Clone)]
@@ -159,6 +161,7 @@ impl PreviewService {
                 enabled: true,
                 off: HashSet::new(),
             }),
+            stopped: std::sync::atomic::AtomicBool::new(false),
         });
         let (tx, rx) = sync_channel::<Job>(QUEUE_DEPTH);
         let rx = Arc::new(Mutex::new(rx));
@@ -188,6 +191,15 @@ impl PreviewService {
     /// Policy only; whether the server *can* make it is [`Self::supports`].
     pub fn allows(&self, kind: Kind) -> bool {
         self.shared.allows(kind)
+    }
+
+    /// Ends the pre-builder; the workers end once the last handle to this service is dropped.
+    pub fn stop(&self) {
+        self.shared.stopped.store(true, Ordering::Relaxed);
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.shared.stopped.load(Ordering::Relaxed)
     }
 
     pub fn epoch(&self) -> u64 {

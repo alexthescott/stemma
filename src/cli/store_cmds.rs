@@ -721,24 +721,75 @@ fn serve_command(root: &Path, args: &ServeArgs) -> CliResult {
             );
         }
     }
-    let dd = DataDir::open(root)?;
-    let _lock = dd.lock_exclusive()?;
-    DataDir::record_serving(dd.root(), &_lock, bind)?;
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
-    rt.block_on(crate::server::serve(
-        &dd,
-        bind,
-        crate::server::ServeOptions {
-            secure_cookies: args.secure_cookies,
-            trust_proxy: args.trust_proxy,
-            passkey_localhost_port: None,
-            prebuild_previews: !args.no_prebuild,
-            local_sync_config: crate::client::creds::config_dir().ok(),
-            user_config: super::user_config_path(),
-        },
-    ))
+    // Each spell of serving or waiting gets its own runtime: dropping it ends every task the
+    // last one started, so nothing keeps a vanished store open.
+    let runtime = || {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+    };
+    // A store the user config names is looked for again each time (its drive may come back
+    // under another name); one given by flag or environment is used exactly as given.
+    let via_config = super::data_root(None).ok().as_deref() == Some(root);
+    let find = {
+        let root = root.to_owned();
+        move || {
+            let r = if via_config {
+                super::data_root(None).ok()?
+            } else {
+                root.clone()
+            };
+            DataDir::is_present(&r).then_some(r)
+        }
+    };
+    let mut root = root.to_owned();
+    let mut served = false;
+    loop {
+        let dd = match DataDir::open(&root) {
+            Ok(dd) => dd,
+            // Wait only for a store known to have been there, so a mistyped path still fails.
+            Err(crate::repo::DataDirError::NotInitialized(_)) if served || known_store(&root) => {
+                match runtime()?.block_on(crate::server::waiting::wait_for_store(
+                    bind,
+                    root.clone(),
+                    &find,
+                ))? {
+                    Some(found) => {
+                        root = found;
+                        continue;
+                    }
+                    None => return Ok(()),
+                }
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let lock = dd.lock_exclusive()?;
+        DataDir::record_serving(dd.root(), &lock, bind)?;
+        served = true;
+        let ended = runtime()?.block_on(crate::server::serve(
+            &dd,
+            bind,
+            crate::server::ServeOptions {
+                secure_cookies: args.secure_cookies,
+                trust_proxy: args.trust_proxy,
+                passkey_localhost_port: None,
+                prebuild_previews: !args.no_prebuild,
+                local_sync_config: crate::client::creds::config_dir().ok(),
+                user_config: super::user_config_path(),
+            },
+        ))?;
+        drop(lock);
+        if ended == crate::server::Ended::Stopped {
+            return Ok(());
+        }
+    }
+}
+
+/// The user config names `root` and has seen the store there (it recorded its node id).
+fn known_store(root: &Path) -> bool {
+    super::user_config_path()
+        .and_then(|c| crate::repo::remembered_store(&c))
+        .is_some_and(|(dir, id)| dir == root && id.is_some())
 }
 
 fn gc_command(root: &Path, delete: bool, grace_secs: u64) -> CliResult {

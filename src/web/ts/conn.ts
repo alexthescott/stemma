@@ -2,13 +2,14 @@ import { pageId } from './api.js';
 // While api.ts reports the node down (`stemma:node`), ask again at 1 s, 2 s, 4 s ... 30 s so the
 // page recovers without a reload.
 
-export type ConnState = { offline: boolean; nextAt: number; attempt: number; probing: boolean };
+/** `drive`: the node answers, but says its store's drive is not connected. */
+export type ConnState = { offline: boolean; nextAt: number; attempt: number; probing: boolean; drive: boolean };
 
 const MIN_MS = 1000;
 const MAX_MS = 30000;
 const PROBE_TIMEOUT_MS = 5000;
 
-let state: ConnState = { offline: false, nextAt: 0, attempt: 0, probing: false };
+let state: ConnState = { offline: false, nextAt: 0, attempt: 0, probing: false, drive: false };
 let timer: number | undefined;
 const listeners = new Set<(s: ConnState) => void>();
 
@@ -35,6 +36,8 @@ async function reachable(): Promise<boolean> {
   const t = window.setTimeout(() => ctl.abort(), PROBE_TIMEOUT_MS);
   try {
     const res = await fetch('/api/me', { credentials: 'same-origin', cache: 'no-store', signal: ctl.signal });
+    const drive = !!res.headers.get('x-stemma-drive-missing');
+    if (drive !== state.drive) { state = { ...state, drive }; emit(); }
     return !(res.status === 503 || res.headers.get('x-stemma-offline'));
   } catch {
     return false;
@@ -65,10 +68,13 @@ async function probe() {
   if (state.offline) schedule();
 }
 
-function setOffline(offline: boolean) {
-  if (offline === state.offline) return;
+function setOffline(offline: boolean, drive = false) {
+  if (offline === state.offline) {
+    if (offline && drive !== state.drive) { state = { ...state, drive }; emit(); }
+    return;
+  }
   window.clearTimeout(timer);
-  state = { offline, nextAt: 0, attempt: 0, probing: false };
+  state = { offline, nextAt: 0, attempt: 0, probing: false, drive: offline && drive };
   emit();
   if (offline) schedule();
 }
@@ -82,7 +88,10 @@ let started = false;
 export function startConn() {
   if (started) return;
   started = true;
-  window.addEventListener('stemma:node', (e) => setOffline(!!(e as CustomEvent<{ offline: boolean }>).detail.offline));
+  window.addEventListener('stemma:node', (e) => {
+    const d = (e as CustomEvent<{ offline: boolean; drive?: boolean }>).detail;
+    setOffline(!!d.offline, !!d.drive);
+  });
   // The browser knows the network is gone before any request fails; and when it returns, look at once.
   window.addEventListener('offline', () => setOffline(true));
   window.addEventListener('online', () => { if (state.offline) retryNow(); });

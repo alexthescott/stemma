@@ -74,7 +74,8 @@ async function request<T = unknown>(method: string, url: string, body?: unknown,
   const res = await send(method, url, opts);
   // This computer's own server says when the node it uses cannot be reached (see app.js's banner).
   if (res.status === 503 || res.headers.get('x-stemma-offline')) {
-    window.dispatchEvent(new CustomEvent('stemma:node', { detail: { offline: true } }));
+    const drive = !!res.headers.get('x-stemma-drive-missing');
+    window.dispatchEvent(new CustomEvent('stemma:node', { detail: { offline: true, drive } }));
   } else if (res.ok && url.startsWith('/api/')) {
     window.dispatchEvent(new CustomEvent('stemma:node', { detail: { offline: false } }));
   }
