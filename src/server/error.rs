@@ -120,7 +120,8 @@ impl From<RepoError> for ApiError {
 }
 
 /// The failures a person can act on, said plainly instead of "internal error": the store's
-/// drive is full, or the database is busy for longer than its wait.
+/// drive is full, the database is busy for longer than its wait, or the system will not let
+/// Stemma at the store.
 fn plain_failure(e: &RepoError) -> Option<ApiError> {
     use rusqlite::ErrorCode;
     let full = || {
@@ -129,14 +130,29 @@ fn plain_failure(e: &RepoError) -> Option<ApiError> {
             "the store's drive is full; free some room on it and try again",
         )
     };
+    // On a Mac this is also a "removable volume" question not yet answered with Allow (unsigned
+    // builds are asked after each update: docs/install.md).
+    let refused = || {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "stemma is not allowed to read or write its store. on a mac: system settings ▸ \
+             privacy & security ▸ files and folders, allow stemma to use removable volumes; \
+             otherwise check that your account may change the store's folder",
+        )
+    };
     match e {
-        RepoError::Store(StoreError::Io(io)) if io.kind() == std::io::ErrorKind::StorageFull => {
-            Some(full())
-        }
+        RepoError::Store(StoreError::Io(io)) => match io.kind() {
+            std::io::ErrorKind::StorageFull => Some(full()),
+            std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem => {
+                Some(refused())
+            }
+            _ => None,
+        },
         RepoError::Db(crate::db::DbError::Sqlite(rusqlite::Error::SqliteFailure(f, _))) => {
             match f.code {
                 ErrorCode::DiskFull => Some(full()),
                 ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked => Some(ApiError::busy_db()),
+                ErrorCode::PermissionDenied | ErrorCode::ReadOnly => Some(refused()),
                 _ => None,
             }
         }
@@ -212,5 +228,15 @@ mod tests {
 
         let other = ApiError::from(sqlite(rusqlite::ffi::SQLITE_CORRUPT));
         assert_eq!(other.message, "internal error");
+
+        let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "EPERM");
+        let refused = ApiError::from(RepoError::Store(StoreError::Io(denied)));
+        assert!(
+            refused.message.contains("not allowed to read or write"),
+            "{}",
+            refused.message
+        );
+        let read_only = ApiError::from(sqlite(rusqlite::ffi::SQLITE_READONLY));
+        assert!(read_only.message.contains("not allowed to read or write"));
     }
 }
