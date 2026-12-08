@@ -10,10 +10,23 @@ use crate::repo::{DataDir, LineSync, ProjectId, Repo, INVITE_TTL_SECS};
 use clap::{Args, Subcommand};
 use serde_json::json;
 
-#[derive(Subcommand, Clone, Copy)]
+#[derive(Subcommand, Clone)]
 pub enum NodeCommand {
     /// Show this node's name, public key and fingerprint (creating the key the first time).
     Show,
+    /// Write this node's identity key to a file, locked with a passphrase. Keep it somewhere other
+    /// than this drive: without it, a store restored elsewhere is a new node to every peer.
+    ExportKey {
+        /// The file to write (refused if it exists).
+        #[arg(long)]
+        to: std::path::PathBuf,
+    },
+    /// Put back an identity key from `export-key` into this store (only where it has none, or
+    /// already the same one).
+    ImportKey {
+        #[arg(long)]
+        from: std::path::PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -126,6 +139,8 @@ pub fn node_key(dd: &DataDir) -> Result<NodeKey, Box<dyn std::error::Error>> {
 pub fn node_command(dd: &DataDir, command: NodeCommand) -> CliResult {
     match command {
         NodeCommand::Show => {
+            // Opening the store first refuses a lost key rather than making a new one.
+            Repo::open_reader(dd)?;
             let key = node_key(dd)?;
             let pk = key.public_hex();
             println!("Name:        {}", crate::client::default_device_name());
@@ -137,6 +152,44 @@ pub fn node_command(dd: &DataDir, command: NodeCommand) -> CliResult {
                 dd.root().join(crate::identity::KEY_FILE).display(),
                 dd.root().join(crate::identity::PQ_KEY_FILE).display()
             );
+            Ok(())
+        }
+        NodeCommand::ExportKey { to } => {
+            use crate::identity::export;
+            if to.exists() {
+                return Err(format!("{} already exists", to.display()).into());
+            }
+            let first = rpassword::prompt_password(format!(
+                "Passphrase for the export (at least {} characters): ",
+                export::MIN_PASSPHRASE
+            ))?;
+            if first != rpassword::prompt_password("Repeat passphrase: ")? {
+                return Err("passphrases do not match".into());
+            }
+            let text = export::export(dd.root(), &first)?;
+            let mut f = crate::platform::private_file(&to, true)?;
+            std::io::Write::write_all(&mut f, text.as_bytes())?;
+            f.sync_all()?;
+            println!(
+                "Wrote {}. Keep it and its passphrase somewhere other than this drive.",
+                to.display()
+            );
+            println!("To restore: stemma node import-key --from {}", to.display());
+            Ok(())
+        }
+        NodeCommand::ImportKey { from } => {
+            use crate::identity::export;
+            let text = std::fs::read_to_string(&from)
+                .map_err(|e| format!("cannot read {}: {e}", from.display()))?;
+            let passphrase = rpassword::prompt_password("Passphrase: ")?;
+            let seeds = export::open(&text, &passphrase)?;
+            match export::import(dd.root(), &dd.tmp_dir(), &seeds)? {
+                export::Imported::AlreadyThese => println!("This store already has that key."),
+                export::Imported::Written => {
+                    let id = node_key(dd)?.id();
+                    println!("Restored the identity key; this store is node {id} again.");
+                }
+            }
             Ok(())
         }
     }

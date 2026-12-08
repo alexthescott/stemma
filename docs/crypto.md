@@ -17,6 +17,7 @@ only lose margin and stay.
 | session and API tokens, stored hashed | BLAKE3 over 256-bit random | `src/server/session.rs`, `src/repo/tokens.rs` | stays |
 | pairing proof | BLAKE3 keyed MAC from the one-time code | `src/peer/pairing.rs` | stays: symmetric, so quantum-safe |
 | passwords | Argon2id | `src/server/auth.rs` | stays |
+| exported node key | Argon2id from a passphrase, then AES-256-GCM | `src/identity/export.rs` | stays: symmetric, so quantum-safe at 256 bits (see "Exporting the node key") |
 | snapshot signatures | Ed25519 + ML-DSA-87, one row each | `src/identity/`, `src/identity/pq.rs` | hybrid: the ML-DSA row holds if Ed25519 falls |
 | node identity | id = blake3 of both public keys | `src/identity/mod.rs`, `src/repo/node_keys.rs` | names no algorithm (see "Node identity and binding") |
 | peer requests, cross-node sign-in | Ed25519 + ML-DSA-87 | `src/identity/`, `src/server/peer/mod.rs` | hybrid: the ML-DSA signature is required once the other node's key is pinned |
@@ -81,7 +82,26 @@ independent implementation, because a change there would silently replace every 
 A node has two keys, `node.key` (Ed25519) and `node.pq.key` (ML-DSA-87), and an **id**: blake3 of
 `"stemma-node-id-v1\n<ed25519 hex>\n<mldsa87:hex>"`. `stemma node show` prints all three. Losing
 `node.pq.key` gives the node a new ML-DSA key and a new id, which its peers will not accept;
-backups copy both files.
+backups copy both files. A store that has history refuses to start with either file missing rather
+than make a new one (`repo::refuse_lost_identity`).
+
+### Exporting the node key
+
+`stemma node export-key --to FILE` writes both key files, locked with a passphrase, so they can be
+kept off the drive; `stemma node import-key --from FILE` puts them back into a store that has none
+(or already the same ones) and never replaces a different key. The file is text:
+
+```
+stemma node key export v1
+argon2id m=65536 t=3 p=1
+salt <16 bytes hex>
+nonce <12 bytes hex>
+<AES-256-GCM ciphertext and tag, hex>
+```
+
+The key is argon2id (64 MiB, 3 passes, 1 lane) of the passphrase (12 characters at least) and
+salt; the first four lines, with their newlines, are the associated data, so changing a parameter
+fails to open. Inside is `node.key <hex>\nnode.pq.key <hex>\n`: exactly what the two files hold.
 
 **Binding.** A node's binding states its Ed25519 key, ML-DSA key and id, signed by both keys
 (`"stemma-key-bind-v1\n<ed25519>\n<mldsa87>\n<id>"`). Nodes exchange bindings when they pair and

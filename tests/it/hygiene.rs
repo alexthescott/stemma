@@ -90,6 +90,7 @@ const URLS: &[(&str, usize)] = &[
 /// signature, cipher, key derivation or TLS setting is a decision; see that doc for which
 /// algorithms are quantum-vulnerable. Hashing with blake3 is content addressing and not counted.
 const CRYPTO: &[(&str, usize)] = &[
+    ("identity/export.rs", 3),
     ("identity/mod.rs", 1),
     ("identity/pq.rs", 1),
     ("net/http.rs", 3),

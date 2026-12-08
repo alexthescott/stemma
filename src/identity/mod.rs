@@ -1,5 +1,6 @@
 //! The node key and the request-signing scheme (pure: no clock, no network, no database).
 
+pub mod export;
 pub mod pq;
 pub mod signin;
 
