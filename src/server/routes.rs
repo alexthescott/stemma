@@ -63,6 +63,7 @@ fn machine_routes(state: &AppState) -> Router<AppState> {
         .route("/api/users/{name}/role", post(accounts::set_role))
         .route("/api/nodes", get(nodes::list))
         .route("/api/nodes/invite", post(nodes::invite))
+        .route("/api/nodes/key-export", post(nodes::export_key))
         .route("/api/nodes/join", post(nodes::join))
         .route("/api/nodes/jobs/{id}", get(nodes::job))
         .route("/api/nodes/{peer}", axum::routing::delete(nodes::remove))

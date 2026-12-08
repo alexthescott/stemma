@@ -643,6 +643,31 @@ fn run_job_process(
     }
 }
 
+#[derive(serde::Deserialize)]
+pub(super) struct KeyExportBody {
+    passphrase: String,
+}
+
+/// `POST /api/nodes/key-export`: this node's identity key locked with the person's passphrase
+/// (docs/crypto.md, "Exporting the node key"), for the page to save as a file kept away from the
+/// store's drive. A machine route: an admin at this computer who confirmed with a passkey.
+pub(super) async fn export_key(
+    State(state): State<AppState>,
+    Extension(s): Extension<Session>,
+    Json(body): Json<KeyExportBody>,
+) -> ApiResult<Json<Value>> {
+    let root = state.data_root().to_path_buf();
+    let text = blocking(move || crate::identity::export::export(&root, &body.passphrase))
+        .await?
+        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    log_info!(
+        "security",
+        "{} exported the node key from the web page",
+        s.name
+    );
+    Ok(Json(json!({ "name": "stemma-node-key.txt", "file": text })))
+}
+
 #[cfg(test)]
 pub(super) fn register_test_job(state: &AppState, peer: &str, action: &str) -> String {
     register_job(state, peer, action).unwrap_or_default()

@@ -34,11 +34,14 @@ The first public release.
 - An admin's passkey made at `localhost` no longer locks them out from a phone or another computer.
 - `stemma user reset <name>`: a new password, and the account's passkeys, tokens and sessions removed,
   for someone locked out.
-- `stemma node export-key` / `import-key`: the node's identity key, locked with a passphrase, kept off
-  the drive. A store whose key file went missing refuses to start instead of becoming a new node.
+- Back up the node's identity key, locked with a passphrase, to keep off the drive: the nodes page,
+  or `stemma node export-key` (and `import-key`). A store whose key file went missing refuses to
+  start instead of becoming a new node.
 - Choosing how the node is reached (Tailscale or a public address) sets up passkeys for that address.
 - Unpairing tells the other node, which removes its side too.
 - The sign-in page warns when a password would cross the network unencrypted.
+- Setting up a node says how to lock the drive with a password, and whether previews will work.
+- Check for updates shows what the new release brings and links the download for this computer.
 - The database file and the admin's session cookie are kept as tight as their contents need.
 
 **Known issues**

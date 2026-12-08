@@ -40,6 +40,8 @@ export interface SigninHome { name: string; node: string }
 
 /** A passkey ceremony the server has started: echo `state_id` back with the browser's answer. */
 export interface PasskeyStart { state_id: string; options: { publicKey: any } }
+/** `POST /api/nodes/key-export`: the locked key file's text, and the name to save it under. */
+export interface KeyExport { name: string; file: string }
 export interface NodeInviteCode { code: string; expires_in_secs: number; fingerprint: string }
 export interface UploadPart { skipped?: boolean; part: number; offset: number }
 export interface UploadOffset { offset: number }

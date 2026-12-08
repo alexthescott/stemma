@@ -6,7 +6,7 @@ import { activityWords, getNodes, unpair, nodeUrls } from './jobs.js';
 import { fetchPanel } from './fetchpanel.js';
 import { openPushDialog } from './push.js';
 import { hashFor } from './project.js';
-import type { NodeInviteCode, NodesOverview, Peer, PeerRemote, ThisNode } from './model.js';
+import type { KeyExport, NodeInviteCode, NodesOverview, Peer, PeerRemote, ThisNode } from './model.js';
 import { errorText } from './util.js';
 
 type Refresh = () => void;
@@ -68,7 +68,38 @@ function thisNode(node: ThisNode, refresh: Refresh) {
     h('p', { class: 'muted' }, 'the fingerprint is this node’s identity. compare it with what the other node shows for you before trusting a link.'),
     h('div', { class: 'two-col' },
       h('section', null, h('h2', null, 'let another node link to this one'), inviteBtn, invite),
-      h('section', null, h('h2', null, 'link to a node'), join))], 'node-win');
+      h('section', null, h('h2', null, 'link to a node'), join)),
+    keyBackup()], 'node-win');
+}
+
+/** The node's identity key, locked with a passphrase, saved as a file (docs/crypto.md). */
+function keyBackup() {
+  const pass = h('input', { type: 'password', autocomplete: 'new-password', minlength: '12', id: 'key-pass' });
+  const again = h('input', { type: 'password', autocomplete: 'new-password', id: 'key-again' });
+  const err = h('p', { class: 'error', role: 'alert' });
+  const done = h('p', { class: 'muted', role: 'status' });
+  const btn = h('button', { class: 'button', type: 'submit' }, 'save the key file');
+  const form = h('form', { class: 'key-backup', onsubmit: async (e: Event) => {
+    e.preventDefault();
+    err.textContent = ''; done.textContent = '';
+    if (pass.value.length < 12) { err.textContent = 'use at least 12 characters: the file is only as safe as this passphrase.'; return; }
+    if (pass.value !== again.value) { err.textContent = 'the two passphrases are not the same.'; return; }
+    btn.disabled = true;
+    try {
+      const r = await post<KeyExport>('/api/nodes/key-export', { passphrase: pass.value });
+      const url = URL.createObjectURL(new Blob([r.file], { type: 'text/plain' }));
+      const a = h('a', { href: url, download: r.name });
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      pass.value = ''; again.value = '';
+      done.textContent = `saved ${r.name}. keep it off this drive, with the passphrase somewhere else. to use it: stemma node import-key --from ${r.name}`;
+    } catch (er) { err.textContent = errorText(er); } finally { btn.disabled = false; }
+  } },
+  h('label', { for: 'key-pass' }, '> passphrase (12 characters or more)'), pass,
+  h('label', { for: 'key-again' }, '> again'), again, btn, err, done);
+  return h('section', null, h('h2', null, 'back up this node’s key'),
+    h('p', { class: 'muted' }, 'the key is what makes this node itself to the nodes linked with it. if the drive is lost with the key on it, a backup of the store comes back as a new node and every link has to be made again. save the key somewhere other than this drive: another disk, or a password manager.'),
+    form);
 }
 
 function bigFetch(data: NodesOverview) {

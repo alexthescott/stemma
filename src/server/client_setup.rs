@@ -66,11 +66,20 @@ fn place_json(v: &Volume) -> serde_json::Value {
     })
 }
 
+/// The drives to offer, and whether previews will work (ffmpeg found, usually the one that came
+/// with Stemma).
 async fn places() -> Result<Json<serde_json::Value>, ApiError> {
-    let found = blocking(volumes::candidates).await?;
-    Ok(Json(
-        json!({ "places": found.iter().map(place_json).collect::<Vec<_>>() }),
-    ))
+    let (found, previews) = blocking(|| {
+        (
+            volumes::candidates(),
+            crate::preview::ffmpeg::MediaTools::detect().has_ffmpeg(),
+        )
+    })
+    .await?;
+    Ok(Json(json!({
+        "places": found.iter().map(place_json).collect::<Vec<_>>(),
+        "previews": previews,
+    })))
 }
 
 #[derive(Deserialize)]

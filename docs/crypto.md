@@ -89,7 +89,10 @@ than make a new one (`repo::refuse_lost_identity`).
 
 `stemma node export-key --to FILE` writes both key files, locked with a passphrase, so they can be
 kept off the drive; `stemma node import-key --from FILE` puts them back into a store that has none
-(or already the same ones) and never replaces a different key. The file is text:
+(or already the same ones) and never replaces a different key. The nodes page's "back up this node's
+key" makes the same file (`POST /api/nodes/key-export`), for an admin at a browser on the node's own
+computer who confirmed with a passkey; the key leaves only locked, and the server logs who took it.
+The file is text:
 
 ```
 stemma node key export v1

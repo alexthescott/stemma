@@ -19,6 +19,15 @@ export async function welcomeView(root: HTMLElement, sub: string) {
       h('a', { class: 'button', href: '#/folders/setup' }, 'connect to a node')]));
 }
 
+/** Stemma does not encrypt the store: whoever holds the drive can read it. The OS can lock it. */
+function encryptHint() {
+  const ua = navigator.userAgent;
+  const how = /Mac/.test(ua) ? 'in finder, right-click the drive ▸ encrypt'
+    : /Windows/.test(ua) ? 'in file explorer, right-click the drive ▸ turn on bitlocker (windows pro)'
+    : 'format it as an encrypted (luks) drive in the disks app before you start';
+  return `anyone holding the drive can read what is on it. to lock it with a password: ${how}.`;
+}
+
 function placeLabel(p: SetupPlace) {
   const notes = [`${fmtBytes(p.free_bytes)} free`, p.fs, p.internal ? 'this computer’s own disk' : null].filter(Boolean).join(' · ');
   return [h('strong', null, p.name), h('br'), h('span', { class: 'muted' }, notes),
@@ -26,7 +35,7 @@ function placeLabel(p: SetupPlace) {
 }
 
 async function hostView(root: HTMLElement) {
-  const { places } = await get<{ places: SetupPlace[] }>('/api/local/setup/places');
+  const { places, previews } = await get<{ places: SetupPlace[]; previews?: boolean }>('/api/local/setup/places');
   const err = h('p', { class: 'error', role: 'alert' });
   const status = h('p', { class: 'muted', role: 'status' });
   const internalNote = h('p', { class: 'error', hidden: true });
@@ -111,7 +120,11 @@ async function hostView(root: HTMLElement) {
       h('a', { class: 'muted', href: '#/welcome' }, '← back')),
     windowBox('1 · where will the music live?', [
       h('p', { class: 'muted' }, 'a drive that stays plugged in is best. stemma puts a folder called “stemma” there.'),
-      h('div', { class: 'ls-cards' }, cards), typed]),
+      h('div', { class: 'ls-cards' }, cards), typed,
+      h('p', { class: 'muted setup-lock' }, encryptHint()),
+      previews === false
+        ? h('p', { class: 'warn-text setup-previews' }, 'previews (waveforms, thumbnails) need ffmpeg, which was not found. everything else works; install ffmpeg and open stemma again to add them.')
+        : null]),
     windowBox('2 · who are you?', [
       h('p', { class: 'muted' }, 'this makes the first account, the admin. you can add friends later.'), form]),
     internalNote, internalRow, err, status);

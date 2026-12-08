@@ -1283,6 +1283,58 @@ async fn the_hosts_admin_can_choose_which_projects_its_folders_list() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_node_key_is_exported_only_to_a_confirmed_admin_and_only_locked() {
+    let e = env();
+    let state = AppState::new(&e.dd, ServeOptions::default()).unwrap();
+    let app = router(state.clone());
+    let (cookie, csrf) = login(&app).await;
+    let ask = |pass: &str| json!({ "passphrase": pass });
+    let before = post(
+        &app,
+        "/api/nodes/key-export",
+        &cookie,
+        &csrf,
+        ask("a long passphrase"),
+    )
+    .await;
+    assert_eq!(
+        before.status,
+        StatusCode::FORBIDDEN,
+        "not without the passkey check"
+    );
+    state.mark_confirmed(&csrf);
+    let short = post(&app, "/api/nodes/key-export", &cookie, &csrf, ask("short")).await;
+    assert_eq!(short.status, StatusCode::BAD_REQUEST);
+    let r = post(
+        &app,
+        "/api/nodes/key-export",
+        &cookie,
+        &csrf,
+        ask("a long passphrase"),
+    )
+    .await;
+    assert_eq!(
+        r.status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+    let reply: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    let text = reply["file"].as_str().unwrap().to_owned();
+    let seed = std::fs::read_to_string(e.dd.root().join("node.key")).unwrap();
+    assert!(
+        !text.contains(seed.trim()),
+        "the key never leaves in the clear"
+    );
+    let (ed, _) = crate::identity::export::open(&text, "a long passphrase").unwrap();
+    assert_eq!(
+        ed.trim(),
+        seed.trim(),
+        "the file opens to this node's own key"
+    );
+}
+
 /// The handlers of these routes rely on `session::require_machine_admin` alone to keep members out.
 #[tokio::test]
 async fn every_change_to_this_computer_is_refused_to_a_member() {
@@ -1295,6 +1347,7 @@ async fn every_change_to_this_computer_is_refused_to_a_member() {
         (Method::POST, "/api/users/sam/invite"),
         (Method::POST, "/api/users/sam/role"),
         (Method::POST, "/api/nodes/invite"),
+        (Method::POST, "/api/nodes/key-export"),
         (Method::POST, "/api/nodes/join"),
         (Method::DELETE, "/api/nodes/other"),
         (Method::POST, "/api/nodes/other/grants"),

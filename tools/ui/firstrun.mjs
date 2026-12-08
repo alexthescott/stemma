@@ -22,6 +22,8 @@ export async function firstrun(ctx) {
     await page.click('a', 'set up a node here');
     await page.waitFor("document.querySelector('#s-path') && document.querySelector('#s-pass')", 'the node setup form');
     check(/where will the music live/.test(await page.text()) && /who are you/.test(await page.text()), 'setting up a node asks where the music lives and who the admin is');
+    check(/anyone holding the drive can read/.test(await page.text('.setup-lock')), 'setting up a node says how to lock the drive with a password');
+    check(await page.eval("!document.querySelector('.setup-previews')"), 'with ffmpeg found, setting up a node does not warn about previews');
     const fill = (id, v) => `(() => { const i = document.getElementById(${JSON.stringify(id)}); i.value = ${JSON.stringify(v)}; })()`;
     await page.eval(fill('s-path', drive)); await page.eval(fill('s-name', 'sam'));
     await page.eval(fill('s-pass', 'a long enough passphrase')); await page.eval(fill('s-again', 'something else entirely'));

@@ -8,6 +8,7 @@ export async function nodes(ctx) {
   console.log('Nodes');
   await page.go('#/sync/nodes');
   await page.waitFor("document.querySelector('.node-win')", 'nodes page');
+  check(await page.eval("!!document.querySelector('.node-win form.key-backup input[type=password]') && /back up this node/.test(document.querySelector('.node-win').innerText)"), 'the nodes page offers to back up this node\'s key');
   check(await page.eval("[...document.querySelectorAll('.setup-rail a')].map((a) => a.querySelector('strong').textContent).join(',')") === 'this computer,reach,nodes,accounts', 'the old nodes address opens the setup screen, with a rail to this computer, reach, nodes and accounts');
   check(await page.eval("['hub-computer', 'hub-reach', 'hub-nodes', 'hub-accounts'].every((id) => !!document.getElementById(id))") && !(await page.eval("!!document.getElementById('hub-projects')")), 'the setup screen holds the settings sections and none of the day-to-day table');
   check(/no node is linked yet/.test(await page.text()), 'before linking, the page says so');
