@@ -10,8 +10,9 @@ pub(super) struct Cli {
     /// Data directory (or set STEMMA_DATA_DIR, or `data_dir` in the user config file).
     #[arg(long, global = true, value_name = "PATH")]
     pub(super) data_dir: Option<PathBuf>,
+    /// None only when nothing typed a command: the app, a shortcut (see `launch`).
     #[command(subcommand)]
-    pub(super) command: Command,
+    pub(super) command: Option<Command>,
 }
 
 #[derive(Subcommand)]
@@ -57,9 +58,22 @@ pub(super) enum Command {
         public_url: Option<String>,
     },
     /// Stop and remove what `install` set up. A store and every folder stay as they are.
-    Uninstall,
+    Uninstall {
+        /// Also remove the program, its settings (this computer's sign-ins and linked-folder
+        /// records), cache and logs. Lists them first; nothing goes without --yes. A store is
+        /// never removed, wherever it is.
+        #[arg(long)]
+        all: bool,
+        /// With --all: remove them.
+        #[arg(long, requires = "all")]
+        yes: bool,
+    },
     /// Open Stemma's page for this computer in the browser.
     Open,
+    /// What opening the app or its shortcut does: install or upgrade this copy where needed,
+    /// start Stemma, and open its page.
+    #[command(hide = true)]
+    Launch,
     /// Sign in to a Stemma server from this computer (stores a per-device token).
     Login {
         /// The server, e.g. https://files.example.com or http://stemma.local:8090

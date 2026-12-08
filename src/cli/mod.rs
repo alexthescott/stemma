@@ -11,6 +11,7 @@ mod peer;
 mod args;
 mod client_cmds;
 mod install_cmds;
+mod launch;
 mod service_cmds;
 mod store_cmds;
 mod users;
@@ -134,6 +135,26 @@ fn serve_client_mode(args: ServeArgs) -> CliResult {
 }
 
 fn run_with(cli: Cli) -> CliResult {
+    let Some(command) = cli.command else {
+        if launch::started_as_app() {
+            return launch::launch();
+        }
+        <Cli as clap::CommandFactory>::command().print_help()?;
+        return Err("give a command, e.g. `stemma open`".into());
+    };
+    run_command(Given {
+        command,
+        data_dir: cli.data_dir,
+    })
+}
+
+/// [`Cli`] with its command given.
+struct Given {
+    command: Command,
+    data_dir: Option<PathBuf>,
+}
+
+fn run_command(cli: Given) -> CliResult {
     match &cli.command {
         Command::Serve(_) => crate::logging::start_service_log("serve"),
         Command::Watch { .. } => crate::logging::start_service_log("watch"),
@@ -161,8 +182,9 @@ fn run_with(cli: Cli) -> CliResult {
         | Command::Status { .. }
         | Command::Service { .. }
         | Command::Install { .. }
-        | Command::Uninstall
+        | Command::Uninstall { .. }
         | Command::Open
+        | Command::Launch
         | Command::Tray { .. }) => client_command(command, cli.data_dir),
         command => store_command(command, &data_root(cli.data_dir)?),
     }

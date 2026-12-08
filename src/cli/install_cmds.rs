@@ -15,7 +15,7 @@ fn exe_name() -> &'static str {
     }
 }
 
-fn kinds() -> Vec<Kind> {
+pub(super) fn kinds() -> Vec<Kind> {
     let mut kinds = vec![Kind::Serve];
     if cfg!(any(target_os = "macos", windows)) {
         kinds.push(Kind::Tray);
@@ -201,6 +201,9 @@ fn copy_media_tools(dest_dir: &Path) {
         }
         let staged = dest_dir.join(format!("{file}.new"));
         let done = std::fs::copy(&src, &staged).and_then(|_| std::fs::rename(&staged, &dest));
+        if done.is_ok() {
+            crate::platform::unquarantine(&dest);
+        }
         if let Err(e) = done {
             let _ = std::fs::remove_file(&staged);
             println!("note: could not copy {name} ({e}); previews use one installed on this computer instead");
@@ -227,7 +230,7 @@ fn free_aside_name(parent: &Path) -> Option<PathBuf> {
     set_aside_names(parent).find(|p| !p.exists())
 }
 
-fn destination() -> Result<PathBuf, Box<dyn std::error::Error>> {
+pub(super) fn destination() -> Result<PathBuf, Box<dyn std::error::Error>> {
     let dir = crate::platform::install_dir().ok_or("cannot find a folder to install into")?;
     Ok(dir.join(exe_name()))
 }
@@ -261,6 +264,8 @@ pub(super) fn install(no_load: bool, choice: &Choice) -> CliResult {
         hosting::save(&config, hosting.role, &hosting.reach)?;
     }
     copy_program(&dest)?;
+    crate::platform::unquarantine(&dest);
+    crate::platform::sign_copy_from_app(&dest, super::launch::started_from_bundle());
     if let Some(dir) = dest.parent() {
         copy_media_tools(dir);
     }
@@ -311,8 +316,18 @@ pub(super) fn install(no_load: bool, choice: &Choice) -> CliResult {
     Ok(())
 }
 
-pub(super) fn uninstall() -> CliResult {
+pub(super) fn uninstall(all: bool, yes: bool) -> CliResult {
     let home = service::home_dir()?;
+    if all && !yes {
+        println!("This would stop Stemma and remove:");
+        for p in leftovers(&home)? {
+            println!("  {}", p.display());
+        }
+        println!(
+            "Your stores and synced folders stay, wherever they are. Run again with --yes to remove these."
+        );
+        return Ok(());
+    }
     for kind in Kind::ALL {
         let outcome = if uninstall_kind(kind, &home)? {
             "stopped and removed"
@@ -321,21 +336,100 @@ pub(super) fn uninstall() -> CliResult {
         };
         println!("{} {outcome}", kind.shown());
     }
-    println!(
-        "The program file {} and your stores and folders were left alone; delete the file if you like.",
-        destination()?.display()
-    );
+    if !all {
+        println!(
+            "The program file {} and your stores and folders were left alone; delete the file if you like \
+             (or run `stemma uninstall --all`).",
+            destination()?.display()
+        );
+        return Ok(());
+    }
+    let mut kept = Vec::new();
+    for p in leftovers(&home)? {
+        kept.extend(remove_keeping_stores(&p));
+    }
+    for store in &kept {
+        println!("kept the store at {}", store.display());
+    }
+    println!("Stemma is removed. Your stores and synced folders were left as they are.");
+    if cfg!(target_os = "macos") {
+        println!("If Stemma.app is in Applications, move it to the Trash.");
+    }
     Ok(())
 }
 
+/// What `uninstall --all` removes: the installed program and its ffmpeg, the settings folder,
+/// the cache and the logs. Only ones that exist.
+fn leftovers(home: &Path) -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
+    let mut found = Vec::new();
+    let dest = destination()?;
+    if let Some(dir) = dest.parent() {
+        for name in [exe_name(), "ffmpeg", "ffprobe", "ffmpeg.exe", "ffprobe.exe"] {
+            found.push(dir.join(name));
+        }
+        if cfg!(windows) {
+            // The folder `install` made for Stemma alone (`%LOCALAPPDATA%\Programs\stemma`).
+            found.push(dir.to_path_buf());
+        }
+    }
+    found.extend(crate::client::creds::config_dir().ok());
+    found.extend(crate::client::creds::cache_dir());
+    for kind in Kind::ALL {
+        found.push(service::log_path(home, kind));
+    }
+    if let Some(dir) = crate::platform::log_dir().filter(|d| d.ends_with("logs")) {
+        found.push(dir);
+    }
+    found.retain(|p| p.exists());
+    found.dedup();
+    Ok(found)
+}
+
+/// A store: `config.toml` beside `objects/` (repo::DataDir).
+fn is_store(dir: &Path) -> bool {
+    dir.join("config.toml").is_file() && dir.join("objects").is_dir()
+}
+
+/// Removes `path`, except any store inside it (and the folders leading to one). Returns the
+/// stores kept. Links are removed, never followed.
+fn remove_keeping_stores(path: &Path) -> Vec<PathBuf> {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return Vec::new();
+    };
+    if !meta.is_dir() {
+        if let Err(e) = std::fs::remove_file(path) {
+            println!("could not remove {} ({e})", path.display());
+        }
+        return Vec::new();
+    }
+    if is_store(path) {
+        return vec![path.to_path_buf()];
+    }
+    let mut kept = Vec::new();
+    for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
+        kept.extend(remove_keeping_stores(&entry.path()));
+    }
+    if kept.is_empty() {
+        if let Err(e) = std::fs::remove_dir(path) {
+            println!("could not remove {} ({e})", path.display());
+        }
+    }
+    kept
+}
+
 /// The sync screens need the access token `serve` leaves in the `local-url` file while it runs.
-pub(super) fn open() -> CliResult {
-    let from_file = crate::client::creds::config_dir()
+/// The address of this computer's page, as the running server recorded it.
+pub(super) fn page_url() -> String {
+    crate::client::creds::config_dir()
         .ok()
         .and_then(|dir| std::fs::read_to_string(dir.join(crate::client::URL_FILE)).ok())
         .map(|u| u.trim().to_owned())
-        .filter(|u| !u.is_empty());
-    let url = from_file.unwrap_or_else(|| crate::DEFAULT_WEB_URL.to_owned());
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| crate::DEFAULT_WEB_URL.to_owned())
+}
+
+pub(super) fn open() -> CliResult {
+    let url = page_url();
     println!("opening {}", url.split("/?").next().unwrap_or(&url));
     crate::platform::open_url(&url)?;
     Ok(())
@@ -352,6 +446,37 @@ mod tests {
             port: None,
             public_url: url.map(str::to_owned),
         }
+    }
+
+    #[test]
+    fn removing_the_leftovers_never_takes_a_store_inside_them() {
+        let d = tempfile::tempdir().unwrap();
+        let settings = d.path().join("stemma");
+        std::fs::create_dir_all(settings.join("cache/thumbs")).unwrap();
+        std::fs::write(settings.join("config.toml"), "data_dir = 'x'").unwrap();
+        std::fs::write(settings.join("cache/thumbs/a.jpg"), b"x").unwrap();
+        // Someone kept a store in the settings folder.
+        let store = settings.join("library/store");
+        std::fs::create_dir_all(store.join("objects/ab")).unwrap();
+        std::fs::write(store.join("config.toml"), "").unwrap();
+        std::fs::write(store.join("objects/ab/cd"), b"data").unwrap();
+        assert_eq!(remove_keeping_stores(&settings), vec![store.clone()]);
+        assert!(store.join("objects/ab/cd").is_file());
+        assert!(!settings.join("config.toml").exists());
+        assert!(!settings.join("cache").exists());
+        // A folder with only the store's path left is kept; the rest went.
+        let left: Vec<_> = std::fs::read_dir(&settings)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(left, ["library"]);
+        // Without a store, everything goes.
+        let plain = d.path().join("cache");
+        std::fs::create_dir_all(plain.join("a/b")).unwrap();
+        std::fs::write(plain.join("a/b/c"), b"x").unwrap();
+        assert_empty!(remove_keeping_stores(&plain));
+        assert!(!plain.exists());
     }
 
     #[test]

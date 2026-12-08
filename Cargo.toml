@@ -59,7 +59,8 @@ tao = "0.37"
 tray-icon = "0.26"
 
 # Windows edges: the `stemma service` supervisor (job object, keep-awake, process liveness),
-# Credential Manager for sign-in tokens, and owner-only ACLs on secret files. Already in the
+# Credential Manager for sign-in tokens, owner-only ACLs on secret files, and the message box
+# that tells someone who opened Stemma from the Start menu why it could not start. Already in the
 # dependency tree through tokio/mio; Windows-only.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
@@ -73,6 +74,7 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_Power",
   "Win32_System_Threading",
   "Win32_System_Time",
+  "Win32_UI_WindowsAndMessaging",
 ] }
 
 [dev-dependencies]

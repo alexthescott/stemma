@@ -30,8 +30,9 @@ pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> Cli
                 super::install_cmds::install(no_load, &choice)
             };
         }
-        Command::Uninstall => return super::install_cmds::uninstall(),
+        Command::Uninstall { all, yes } => return super::install_cmds::uninstall(all, yes),
         Command::Open => return super::install_cmds::open(),
+        Command::Launch => return super::launch::launch(),
         Command::Tray {
             print_launchd: false,
         } => return crate::tray::run(),

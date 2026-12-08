@@ -692,6 +692,8 @@ $t = [System.Security.SecurityElement]::Escape($env:STEMMA_TOAST)
 $x = New-Object Windows.Data.Xml.Dom.XmlDocument
 $x.LoadXml("<toast><visual><binding template='ToastGeneric'><text>Stemma</text><text>$t</text></binding></visual></toast>")
 $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+# The installer's Start menu shortcut registers Stemma's own name and icon for notifications.
+if (Test-Path (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Stemma.lnk')) { $app = 'app.stemma' }
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($x))
 "#;
         // `-EncodedCommand` (base64 of UTF-16LE): passing the script as `-Command` loses its

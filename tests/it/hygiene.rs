@@ -16,7 +16,7 @@ type Counts = BTreeMap<String, usize>;
 const UNSAFE: &[(&str, usize)] = &[
     ("client/creds.rs", 3),
     ("logging.rs", 3),
-    ("platform.rs", 2),
+    ("platform.rs", 3),
     ("platform/volumes.rs", 3),
     ("service/schtasks.rs", 8),
 ];
@@ -24,7 +24,7 @@ const UNSAFE: &[(&str, usize)] = &[
 /// Programs we start. Every one is given arguments, never a shell line.
 const COMMANDS: &[(&str, usize)] = &[
     ("client/mod.rs", 1),
-    ("platform.rs", 4),
+    ("platform.rs", 8),
     ("platform/volumes.rs", 1),
     ("preview/audio.rs", 2),
     ("net/tailscale.rs", 1),

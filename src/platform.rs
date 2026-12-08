@@ -186,6 +186,88 @@ pub fn open_url(url: &str) -> io::Result<()> {
     cmd.spawn().map(drop)
 }
 
+/// Tells the person something in a window, for a program started without a terminal (the app,
+/// a shortcut). Best effort: where there is no way to show one, it only prints.
+pub fn alert(title: &str, text: &str) {
+    eprintln!("{title}: {text}");
+    // Passed as arguments, never inside the script text, so nothing in them is ever run.
+    let shown = if cfg!(target_os = "macos") {
+        std::process::Command::new("/usr/bin/osascript")
+            .args([
+                "-e",
+                "on run argv",
+                "-e",
+                "display dialog (item 2 of argv) with title (item 1 of argv) buttons {\"OK\"} default button 1",
+                "-e",
+                "end run",
+                title,
+                text,
+            ])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+    } else if cfg!(windows) {
+        #[cfg(windows)]
+        message_box(title, text);
+        return;
+    } else {
+        std::process::Command::new("zenity")
+            .args(["--info", "--title", title, "--text", text, "--no-markup"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+    };
+    drop(shown);
+}
+
+#[cfg(windows)]
+fn message_box(title: &str, text: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONWARNING, MB_OK};
+    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+    let (title, text) = (wide(title), wide(text));
+    // SAFETY: both are NUL-terminated UTF-16 buffers that outlive the call; no owner window.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_OK | MB_ICONWARNING,
+        );
+    }
+}
+
+/// Takes the "downloaded from the internet" mark off a copy of Stemma it has just installed, so
+/// the background services can start it: the person already chose to open the download. A file
+/// without the mark is left as it is. macOS only; a no-op elsewhere.
+pub fn unquarantine(path: &Path) {
+    if cfg!(target_os = "macos") {
+        drop(
+            std::process::Command::new("/usr/bin/xattr")
+                .args(["-d", "com.apple.quarantine"])
+                .arg(path)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status(),
+        );
+    }
+}
+
+/// Gives a copy of Stemma taken out of `Stemma.app` a signature of its own (ad hoc, as the app's
+/// is): the app's seals it to the bundle, and outside it a strict check would call it modified.
+/// macOS only; a no-op elsewhere, and for a copy that was never in a bundle.
+pub fn sign_copy_from_app(path: &Path, from_bundle: bool) {
+    if cfg!(target_os = "macos") && from_bundle {
+        drop(
+            std::process::Command::new("/usr/bin/codesign")
+                .args(["--force", "--sign", "-", "--identifier", "app.stemma"])
+                .arg(path)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status(),
+        );
+    }
+}
+
 /// A file's modification time in nanoseconds since the epoch (0 when the OS has none).
 pub fn mtime_ns(meta: &std::fs::Metadata) -> u64 {
     meta.modified()
