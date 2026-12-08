@@ -1,0 +1,33 @@
+# `cargo about generate -c packaging/licenses/about.toml packaging/licenses/about.hbs`: the
+# license of every Rust library compiled into Stemma, for THIRD_PARTY_LICENSES.txt in each
+# package. A library under a license not listed here fails the build until someone checks it is
+# compatible with the AGPL-3.0 and adds it (deny.toml lists the same).
+accepted = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "MIT",
+  "MIT-0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "Unicode-3.0",
+  "CC0-1.0",
+  "MPL-2.0",
+  "Unlicense",
+  "BSL-1.0",
+  "0BSD",
+  "CDLA-Permissive-2.0",
+]
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# Stemma itself (`publish = false`): its own license is LICENSE, not a third party's.
+private = { ignore = true }

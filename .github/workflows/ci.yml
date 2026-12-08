@@ -39,3 +39,12 @@ jobs:
           python-version: "3.12"
       - run: cargo build
       - run: python tools/exposure_check.py
+
+  # Every library compiled in must be under a license compatible with the AGPL-3.0 (deny.toml).
+  licenses:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses

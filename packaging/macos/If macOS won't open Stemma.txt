@@ -1,0 +1,26 @@
+Opening Stemma for the first time
+
+1. Drag Stemma into the Applications folder beside it.
+2. Open Stemma from Applications.
+
+Stemma is free software from a small project that does not pay Apple to sign it, so the first time
+macOS says it "could not verify" Stemma (or that it is from an unidentified developer) and offers
+only Done or Move to Trash. Choose Done, then:
+
+3. Open System Settings > Privacy & Security.
+4. Scroll down to the message about Stemma and click Open Anyway.
+5. Confirm with your password or Touch ID, then choose Open.
+
+macOS asks this once. Stemma then sets itself up, adds a small icon to the menu bar, and opens its
+page in your browser. Your Mac may also say "Background items added" for Stemma: that is the part
+that keeps your files available while you are signed in.
+
+If you keep your store on an external drive, macOS will ask whether Stemma may use files on a
+removable volume. Choose Allow. Because Stemma is not signed, macOS asks this again after each
+update; until it is answered, Stemma waits.
+
+To check that this copy is the real one, compare the disk image with SHA256SUMS on the release
+page: in Terminal, run  shasum -a 256 ~/Downloads/Stemma-*.dmg
+
+To remove Stemma: in Terminal, run  ~/.local/bin/stemma uninstall --all
+(your stores and folders are never removed).

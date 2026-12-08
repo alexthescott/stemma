@@ -24,6 +24,8 @@ means updating its pointers. When a rule changes, change the doc first; the comm
 | [sync-model.md](sync-model.md) | accounts across nodes, signing, files-only folder sync, the local web UI |
 | [people-and-nodes.md](people-and-nodes.md) | how people, nodes and accounts relate and move between each other |
 | [hosting.md](hosting.md) | the ways to run a node, reach, start at login, public addresses |
+| [install.md](install.md) | the release packages, what opening Stemma does, uninstalling |
+| [release.md](release.md) | making a release: the checks, building, trying the packages, the upgrade test |
 | [crypto.md](crypto.md) | every cryptographic algorithm in use, and its post-quantum status |
 | [threat-model.md](threat-model.md) | who can reach what, and what Stemma does not protect |
 | [acceptance.md](acceptance.md) | the spec's acceptance tests and the tests that cover them |

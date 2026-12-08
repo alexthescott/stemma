@@ -50,7 +50,8 @@ src/cli/           the command line
 src/web/           frontend: edit ts/, assets/*.js are generated
 tests/it/          end-to-end tests, one target
 tools/             regress.sh, comment_check.py, ui_check.mjs (runner) + ui/ (harness, one file per scenario), perf_baseline.py
-docs/              spec.md, encoding.md, architecture.md, sync.md, sync-model.md, hosting.md, ideas.md, known-bugs.md, decisions/ (ADRs); README.md indexes them all
+packaging/         release packages: ffmpeg/ (LGPL build), macos/ (.app, .dmg), windows/ (installer), linux/ (.deb, AppImage), licenses/
+docs/              spec.md, encoding.md, architecture.md, sync.md, sync-model.md, hosting.md, install.md, release.md, ideas.md, known-bugs.md, decisions/ (ADRs); README.md indexes them all
 ```
 
 Layers run in that order, lowest first (`tests/it/layers.rs`).

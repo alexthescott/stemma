@@ -20,6 +20,7 @@ Writes:
 With a second folder (the release packages' icons):
   macos/Stemma.icns      the app's icon, 16 to 1024 px
   windows/stemma.ico     the installer's and shortcuts' icon, 16 to 256 px
+  linux/stemma.png       the desktop entry's icon, 512 px
 """
 import os, struct, sys, zlib
 
@@ -164,7 +165,7 @@ write("apple-touch-icon.png", png_bytes(20, 9))
 # (12x14 cells) sits well inside it.
 write("icon-maskable-512.png", png_bytes(32, 16))
 if PACKAGING:
-    for sub in ("macos", "windows"):
+    for sub in ("macos", "windows", "linux"):
         os.makedirs(os.path.join(PACKAGING, sub), exist_ok=True)
     # Each OSType names a pixel size; the @2x ones share a size with a plain one. No icp4-icp6:
     # macOS misreads PNG in those, and draws 16-64 px from the @2x ones.
@@ -172,6 +173,7 @@ if PACKAGING:
             (b"ic12", 64), (b"ic13", 256), (b"ic14", 512)]
     write(os.path.join(os.path.abspath(PACKAGING), "macos", "Stemma.icns"),
           icns_bytes([(t, app_png(s)) for t, s in icns]))
+    write(os.path.join(os.path.abspath(PACKAGING), "linux", "stemma.png"), app_png(512))
     write(os.path.join(os.path.abspath(PACKAGING), "windows", "stemma.ico"),
           ico_bytes([(s, app_png(s)) for s in (16, 24, 32, 48, 64, 128, 256)]))
 print("ok")

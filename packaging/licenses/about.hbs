@@ -1,0 +1,19 @@
+Stemma is free software under the GNU Affero General Public License 3.0 (LICENSE).
+
+It is built with the libraries below, each under its own license, reproduced here as their
+licenses ask. The ffmpeg and ffprobe that come with Stemma have their own notice,
+LICENSE.ffmpeg.txt.
+
+{{#each overview}}
+- {{{name}}} ({{count}} {{#if (eq count 1)}}library{{else}}libraries{{/if}})
+{{/each}}
+
+{{#each licenses}}
+================================================================================
+{{{name}}}
+
+Used by: {{#each used_by}}{{{crate.name}}} {{crate.version}}{{#unless @last}}, {{/unless}}{{/each}}
+--------------------------------------------------------------------------------
+{{{text}}}
+
+{{/each}}

@@ -39,18 +39,91 @@ jobs:
     needs: check-version
     uses: ./.github/workflows/ci.yml
 
-  build:
-    needs: [check-version, tests]
+  # The ffmpeg and ffprobe each package carries: LGPL builds from FFmpeg's pinned source
+  # (packaging/ffmpeg/build.sh), kept in the cache until that script changes.
+  ffmpeg:
+    needs: check-version
     strategy:
       fail-fast: true
       matrix:
         include:
-          - { name: macos-universal, os: macos-latest, kind: macos }
-          - { name: windows-x86_64, os: windows-latest, kind: windows, target: x86_64-pc-windows-msvc }
-          - { name: windows-aarch64, os: windows-latest, kind: windows, target: aarch64-pc-windows-msvc }
+          - { name: macos-universal, os: macos-latest }
+          - { name: linux-x86_64, os: ubuntu-latest }
+          - { name: linux-aarch64, os: ubuntu-24.04-arm }
+          # Windows on Arm runs the x86_64 build emulated.
+          - { name: windows-x86_64, os: ubuntu-latest }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: ffmpeg-out
+          key: ffmpeg-${{ matrix.name }}-${{ hashFiles('packaging/ffmpeg/build.sh') }}
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          case "$NAME" in
+            macos-universal)
+              brew install nasm
+              packaging/ffmpeg/build.sh macos-arm64 arm64
+              packaging/ffmpeg/build.sh macos-x86_64 x86_64
+              mkdir -p ffmpeg-out
+              for p in ffmpeg ffprobe; do lipo -create -output "ffmpeg-out/$p" "arm64/$p" "x86_64/$p"; done
+              cp arm64/LICENSE.ffmpeg.txt ffmpeg-out/ ;;
+            linux-*)
+              sudo apt-get update -q && sudo apt-get install -yq nasm pkg-config zlib1g-dev
+              packaging/ffmpeg/build.sh linux ffmpeg-out ;;
+            windows-x86_64)
+              sudo apt-get update -q && sudo apt-get install -yq nasm pkg-config mingw-w64 libz-mingw-w64-dev
+              packaging/ffmpeg/build.sh windows-x86_64 ffmpeg-out ;;
+          esac
+      - name: Check it is an LGPL build
+        if: matrix.name != 'windows-x86_64'
+        shell: bash
+        run: |
+          conf="$(ffmpeg-out/ffmpeg -hide_banner -buildconf)"; echo "$conf"
+          ! grep -Eq -- '--enable-(gpl|nonfree)' <<<"$conf"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-${{ matrix.name }}
+          path: ffmpeg-out/*
+          if-no-files-found: error
+
+  # The license of every Rust library inside Stemma, for each package.
+  licenses:
+    needs: check-version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install --locked cargo-about
+      - run: |
+          mkdir -p notices
+          cargo about generate -c packaging/licenses/about.toml packaging/licenses/about.hbs \
+            -o notices/THIRD_PARTY_LICENSES.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notices
+          path: notices/*
+          if-no-files-found: error
+
+  build:
+    needs: [check-version, tests, ffmpeg, licenses]
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { name: macos-universal, os: macos-latest, kind: macos, ffmpeg: macos-universal }
+          - { name: windows-x86_64, os: windows-latest, kind: windows, target: x86_64-pc-windows-msvc, ffmpeg: windows-x86_64 }
+          - { name: windows-aarch64, os: windows-latest, kind: windows, target: aarch64-pc-windows-msvc, ffmpeg: windows-x86_64 }
           # glibc 2.17 builds run on every Raspberry Pi OS and on current desktops.
-          - { name: linux-x86_64, os: ubuntu-latest, kind: linux, target: x86_64-unknown-linux-gnu.2.17 }
-          - { name: linux-aarch64, os: ubuntu-latest, kind: linux, target: aarch64-unknown-linux-gnu.2.17 }
+          - { name: linux-x86_64, os: ubuntu-latest, kind: linux, target: x86_64-unknown-linux-gnu.2.17, ffmpeg: linux-x86_64 }
+          - { name: linux-aarch64, os: ubuntu-latest, kind: linux, target: aarch64-unknown-linux-gnu.2.17, ffmpeg: linux-aarch64 }
     runs-on: ${{ matrix.os }}
     env:
       VERSION: ${{ needs.check-version.outputs.version }}
@@ -102,16 +175,54 @@ jobs:
           bin=dist/stemma/stemma; [[ -f "$bin.exe" ]] && bin="$bin.exe"
           out="$("$bin" --version)"; echo "$out"; [[ "$out" == *"$VERSION"* ]]
 
-      - name: Package
+      - uses: actions/download-artifact@v4
+        with:
+          name: ffmpeg-${{ matrix.ffmpeg }}
+          path: ffmpeg
+      - uses: actions/download-artifact@v4
+        with:
+          name: notices
+          path: dist
+
+      # The archive: the program, its ffmpeg beside it (where it looks first), the licenses.
+      - name: Package (archive)
         shell: bash
         run: |
-          cp README.md LICENSE* dist/stemma/ 2>/dev/null || cp README.md dist/stemma/
+          set -euo pipefail
+          chmod +x ffmpeg/ffmpeg* ffmpeg/ffprobe* 2>/dev/null || true
+          cp ffmpeg/ffmpeg* ffmpeg/ffprobe* ffmpeg/LICENSE.ffmpeg.txt dist/stemma/
+          cp README.md dist/stemma/
+          cp LICENSE dist/stemma/LICENSE.txt
+          cp dist/THIRD_PARTY_LICENSES.txt dist/stemma/
           cd dist
           if [[ "${{ matrix.kind }}" == "windows" ]]; then
             7z a "../stemma-$VERSION-${{ matrix.name }}.zip" stemma
           else
             tar -czf "../stemma-$VERSION-${{ matrix.name }}.tar.gz" stemma
           fi
+
+      - name: Package (macOS disk image)
+        if: matrix.kind == 'macos'
+        shell: bash
+        run: packaging/macos/make-dmg.sh "$VERSION" dist/stemma/stemma ffmpeg .
+
+      - name: Package (Windows installer)
+        if: matrix.kind == 'windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            $env:Path += ";${env:ProgramFiles(x86)}\Inno Setup 6"
+            if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress; $env:Path += ";${env:ProgramFiles(x86)}\Inno Setup 6" }
+          }
+          $arch = "${{ matrix.name }}".Replace("windows-", "")
+          iscc /Q "/DAppVersion=$env:VERSION" "/DArch=$arch" "/DPayload=$PWD\dist\stemma" "/DOutDir=$PWD" packaging\windows\stemma.iss
+
+      - name: Package (Linux .deb and AppImage)
+        if: matrix.kind == 'linux'
+        shell: bash
+        run: |
+          arch="${{ matrix.name }}"; arch="${arch#linux-}"
+          packaging/linux/make-packages.sh "$VERSION" "$arch" dist/stemma/stemma ffmpeg .
 
       - uses: actions/upload-artifact@v4
         with:
@@ -140,5 +251,22 @@ jobs:
           cp ../install.sh ../install.ps1 .
       - name: Draft release
         run: |
+          cat > notes.md <<NOTES
+          **Which download?**
+
+          - **Mac** (Apple Silicon or Intel): \`stemma-$VERSION-macos-universal.dmg\`
+          - **Windows**: \`stemma-$VERSION-windows-x86_64-setup.exe\` (\`aarch64\` for Windows on Arm)
+          - **Ubuntu, Debian, Raspberry Pi OS**: the \`.deb\` for your processor; other Linux: the \`.AppImage\`
+          - The \`.tar.gz\` and \`.zip\` archives hold the same program, for scripts and \`install.sh\`.
+
+          These builds are not signed, so macOS and Windows ask you to confirm the first time:
+          [Installing an unsigned app](https://github.com/$GITHUB_REPOSITORY#installing-an-unsigned-app).
+          Check a download against \`SHA256SUMS\` if you like.
+
+          On a Mac, after each update macOS asks again whether Stemma may use your external drive;
+          until you answer, Stemma waits.
+
+          $(sed -n "/^## $VERSION/,/^## /{/^## /d;p}" CHANGELOG.md)
+          NOTES
           gh release create "v$VERSION" out/* --draft --title "Stemma $VERSION" \
-            --target "$GITHUB_SHA" --notes "Unsigned builds. See the README for the 'open anyway' step on macOS and Windows. Check each download against SHA256SUMS."
+            --target "$GITHUB_SHA" --notes-file notes.md

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Stemma
+GenericName=File hub
+Comment=Versions of your sessions and audio, kept on your own drive
+Exec=stemma launch
+Icon=stemma
+Terminal=false
+Categories=AudioVideo;Audio;Utility;
+Keywords=music;audio;versions;sync;backup;
+StartupNotify=false

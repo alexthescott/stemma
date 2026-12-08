@@ -40,6 +40,53 @@ On a phone (every page is checked at phone, tablet and desktop sizes, with 44-po
 |---|---|---|
 | ![Project list on a phone](docs/screenshots/projects-phone.png) | ![Project page on a phone](docs/screenshots/project-phone.png) | ![Audio viewer on a phone](docs/screenshots/audio-phone.png) |
 
+## Install
+
+Download the package for your computer from the [latest release](https://github.com/alexthescott/stemma/releases/latest):
+
+| your computer | download |
+|---|---|
+| Mac (Apple Silicon or Intel), macOS 11 or later | `stemma-<version>-macos-universal.dmg`: open it, drag **Stemma** into **Applications**, open it from there |
+| Windows 10 or 11 | `stemma-<version>-windows-x86_64-setup.exe` (`aarch64` for Windows on Arm) |
+| Ubuntu, Debian, Raspberry Pi OS | `stemma-<version>-linux-<x86_64 or aarch64>.deb`: `sudo apt install ./stemma-*.deb` |
+| other Linux | `stemma-<version>-linux-<x86_64 or aarch64>.AppImage`: make it executable and open it |
+
+Then open **Stemma**. It sets itself up to start at login (a small icon appears in the menu bar or
+notification area on macOS and Windows) and opens its page in your browser, which walks you through
+the rest: keeping a store on this computer's drive, or syncing folders with another node. Each package
+includes ffmpeg, so waveforms and previews work straight away. To update, install the new package
+and open Stemma again. `docs/install.md` has the details.
+
+### Installing an unsigned app
+
+Stemma is free software from a small project that doesn't pay Apple or Microsoft to sign its builds, so
+the first time you open it your computer warns you. To check that a download is the real one, compare
+it with `SHA256SUMS` on the release page (`shasum -a 256 <file>` on a Mac or Linux,
+`Get-FileHash <file>` in PowerShell).
+
+**macOS.** Opening Stemma the first time says Apple "could not verify" it, with only **Done** and **Move
+to Trash**. Choose **Done**, open **System Settings ▸ Privacy & Security**, scroll down to the message about
+Stemma, click **Open Anyway** and confirm. (Right-click ▸ Open no longer works since macOS 15.) macOS
+asks once per update. You may also see "Background items added" naming Stemma (or an unidentified
+developer): that is the part that keeps your files available while you're signed in. If your store is
+on an external drive, macOS asks whether Stemma may use files on a removable volume: choose **Allow**.
+Because the build is unsigned, it asks again after each update, and Stemma waits until you answer.
+
+**Windows.** SmartScreen says "Windows protected your PC". Click **More info**, then **Run anyway**. If
+**Smart App Control** is on (Windows 11), it may block the installer outright with no way past it; use
+the portable `stemma-<version>-windows-<arch>.zip` instead (unzip it and run `stemma.exe launch`), or
+see "Setup on Windows" below. If you let other computers reach this one, Windows Firewall asks whether
+Stemma may accept connections: allow **Private networks** only.
+
+**Linux.** Nothing to confirm. The `.deb` is checked by `apt` like any local package.
+
+### Uninstalling
+
+`stemma uninstall` stops Stemma and takes it out of your login items. `stemma uninstall --all` lists
+what else it would remove (the program, its settings, cache and logs) and removes them with `--yes`.
+Your stores and synced folders are never removed. On Windows, use **Settings ▸ Apps**, which does the same;
+on a Mac, then move Stemma to the Trash; with the `.deb`, `sudo apt remove stemma`.
+
 ## Build
 
 ```sh
@@ -49,7 +96,8 @@ cargo test --release -- --ignored   # also streams a 5 GiB file through the stor
 ```
 
 Optional, for previews: `brew install ffmpeg` (waveforms, audio proxies, TIFF/HEIC thumbnails).
-Without ffmpeg everything else works and the UI shows a banner.
+The release packages carry their own (`packaging/ffmpeg/build.sh`). Without ffmpeg everything else
+works and the UI shows a banner.
 
 ## Quick start
 
@@ -400,7 +448,17 @@ On the server Mac, start with `--allow-remote` and a non-loopback `--bind` (for 
 
 ### Setup on Linux
 
-TODO.
+Install the `.deb` (Ubuntu, Debian, Raspberry Pi OS) or the AppImage from the release, then open
+**Stemma** from your applications menu (or run `stemma launch`). That sets up a systemd user service
+for you (no root), which starts at login, and opens the page. There is no status icon on Linux:
+`stemma status` says the same things.
+
+To keep a node running when nobody is signed in (a Raspberry Pi in a cupboard), your user's services
+must run without a login ("linger"). Stemma turns that on when it can; when it can't, it says to run
+`sudo loginctl enable-linger $USER` once. `docs/hosting.md` covers reaching it from other computers.
+
+From source: `cargo build --release`, then `target/release/stemma install`. For previews,
+`sudo apt install ffmpeg` (or your distribution's equivalent).
 
 ### Setup on Windows
 
