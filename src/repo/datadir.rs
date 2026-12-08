@@ -432,18 +432,29 @@ impl DataDir {
     }
 
     /// Exclusive advisory lock; keep the returned file alive while serving.
+    ///
+    /// A lock just released can stay held for a moment by a child process this one was starting
+    /// (it shares the handle until it runs its program), so a busy lock is tried again for half a
+    /// second before the store is called in use.
     pub fn lock_exclusive(&self) -> Result<File, DataDirError> {
+        const TRIES: u32 = 10;
         let f = File::options()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(self.lock_path())?;
-        match f.try_lock() {
-            Ok(()) => Ok(f),
-            Err(fs::TryLockError::WouldBlock) => Err(DataDirError::Locked(self.root.clone())),
-            Err(fs::TryLockError::Error(e)) => Err(e.into()),
+        for attempt in 1..=TRIES {
+            match f.try_lock() {
+                Ok(()) => return Ok(f),
+                Err(fs::TryLockError::WouldBlock) if attempt < TRIES => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Err(fs::TryLockError::WouldBlock) => break,
+                Err(fs::TryLockError::Error(e)) => return Err(e.into()),
+            }
         }
+        Err(DataDirError::Locked(self.root.clone()))
     }
 }
 
@@ -861,6 +872,19 @@ mod tests {
         assert!(matches!(dd.lock_exclusive(), Err(DataDirError::Locked(_))));
         drop(first);
         dd.lock_exclusive().unwrap();
+    }
+
+    #[test]
+    fn a_lock_released_a_moment_later_is_still_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let dd = DataDir::init(&dir.path().join("s")).unwrap();
+        let first = dd.lock_exclusive().unwrap();
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            drop(first);
+        });
+        dd.lock_exclusive().unwrap();
+        holder.join().unwrap();
     }
 
     /// On Windows the locked `LOCK` file can't be read while the server holds it.
