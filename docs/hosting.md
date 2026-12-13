@@ -224,10 +224,8 @@ tailscale funnel --bg 8080           # replaces `tailscale serve`; `tailscale fu
 
 ## 2b. A public address from home: Cloudflare Tunnel, or Caddy and a forwarded port
 
-For a domain of your own (say `sndbyte.link`) pointing at the machine at home. One layout that works
-well: the bare domain is a small static page on GitHub Pages (`site/` in this repo, see
-[`site/README.md`](../site/README.md)) that links to the node and says when it is down, and the node
-itself is a subdomain such as `node.sndbyte.link`.
+For a domain of your own (say `sndbyte.link`) pointing at the machine at home, with the node on a
+subdomain such as `node.sndbyte.link`.
 
 Whatever carries the traffic, tell Stemma its public address in `<data_dir>/config.toml`:
 

@@ -181,7 +181,7 @@ Carried over from `docs/archive/BUILD_PLAN.md`, which has the context for each.
 
 * **Several nodes behind one public address.** Cloudflare Tunnel can run replicas of one tunnel, but
   two nodes with their own stores behind one name would answer differently from request to request.
-  The workable shape is a directory: the static page at the bare domain (`site/`) lists the nodes
+  The workable shape is a directory: a static page at the bare domain lists the nodes
   (`mini.sndbyte.link`, `pi.sndbyte.link`, ...), checks which are up, and sends people to one. Needs no
   server-side code.
 * **A slow backup node on a Raspberry Pi over the tailnet.** Already possible with peer push and a
