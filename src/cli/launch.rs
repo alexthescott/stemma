@@ -32,24 +32,43 @@ fn launch_steps() -> CliResult {
     let all_running = kinds()
         .into_iter()
         .all(|k| matches!(services.state(k, &home), State::Running(_)));
-    if !all_running || !same_program(&me, &dest) {
+    if !all_running || !installed_from(&me, &dest) {
         install(false, &Choice::default())?;
     }
     wait_for_page();
     open()
 }
 
-/// Byte for byte: a newer download replaces the installed copy, the same one is left running.
-fn same_program(a: &Path, b: &Path) -> bool {
-    let digest = |p: &Path| -> Option<blake3::Hash> {
-        let mut h = blake3::Hasher::new();
-        h.update_reader(std::fs::File::open(p).ok()?).ok()?;
-        Some(h.finalize())
-    };
-    match (digest(a), digest(b)) {
-        (Some(x), Some(y)) => x == y,
-        _ => false,
+/// Beside the installed program: which program it was copied from, and what it became.
+pub(super) const SOURCE_RECORD: &str = "stemma.source";
+
+/// Notes that `dest` was installed from `source`. The two differ on macOS, where the copy is
+/// signed again. A record that cannot be written only costs a reinstall at the next opening.
+pub(super) fn record_source(source: &Path, dest: &Path) {
+    if let Some(record) = source_record(source, dest) {
+        let _ = std::fs::write(dest.with_file_name(SOURCE_RECORD), record);
     }
+}
+
+/// `dest` is `me`, or is still what installing `me` made of it. A newer download, or anything
+/// else that replaced the installed copy, is not.
+fn installed_from(me: &Path, dest: &Path) -> bool {
+    let Some(now) = source_record(me, dest) else {
+        return false;
+    };
+    let same_bytes = digest(me) == digest(dest);
+    same_bytes
+        || std::fs::read_to_string(dest.with_file_name(SOURCE_RECORD)).is_ok_and(|r| r == now)
+}
+
+fn source_record(source: &Path, dest: &Path) -> Option<String> {
+    Some(format!("{}\n{}\n", digest(source)?, digest(dest)?))
+}
+
+fn digest(path: &Path) -> Option<blake3::Hash> {
+    let mut h = blake3::Hasher::new();
+    h.update_reader(std::fs::File::open(path).ok()?).ok()?;
+    Some(h.finalize())
 }
 
 /// Opening the page before the server answers shows the browser's own error; past the wait it
@@ -114,14 +133,31 @@ mod tests {
     }
 
     #[test]
-    fn the_same_bytes_are_the_same_program_and_a_missing_one_is_not() {
+    fn a_copy_signed_again_at_install_is_not_reinstalled() {
         let d = tempfile::tempdir().unwrap();
-        let (a, b, c) = (d.path().join("a"), d.path().join("b"), d.path().join("c"));
+        let (app, dest) = (d.path().join("app"), d.path().join("stemma"));
+        std::fs::write(&app, b"one build, signed in the bundle").unwrap();
+        std::fs::write(&dest, b"one build, signed on its own").unwrap();
+        assert!(!installed_from(&app, &dest), "no record yet");
+        record_source(&app, &dest);
+        assert!(installed_from(&app, &dest));
+        // A newer download.
+        std::fs::write(&app, b"newer build").unwrap();
+        assert!(!installed_from(&app, &dest));
+        // The installed copy replaced by something else, the old app opened again.
+        std::fs::write(&app, b"one build, signed in the bundle").unwrap();
+        std::fs::write(&dest, b"a build from source").unwrap();
+        assert!(!installed_from(&app, &dest));
+    }
+
+    #[test]
+    fn the_same_bytes_need_no_record_and_a_missing_program_is_not_installed() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b) = (d.path().join("a"), d.path().join("b"));
         std::fs::write(&a, b"one build").unwrap();
         std::fs::write(&b, b"one build").unwrap();
-        std::fs::write(&c, b"newer build").unwrap();
-        assert!(same_program(&a, &b));
-        assert!(!same_program(&a, &c));
-        assert!(!same_program(&a, &d.path().join("missing")));
+        assert!(installed_from(&a, &b));
+        assert!(!installed_from(&a, &d.path().join("missing")));
+        assert!(!installed_from(&d.path().join("missing"), &b));
     }
 }

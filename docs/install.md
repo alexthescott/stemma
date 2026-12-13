@@ -32,10 +32,13 @@ Opening the app, the Start menu entry, the Linux menu entry or the AppImage runs
 (the `.app` runs it when started with no command; typed in a terminal, `stemma` with no command only
 prints help):
 
-1. If this copy is not byte for byte the installed one (`~/.local/bin/stemma`, or
-   `%LOCALAPPDATA%\Programs\stemma\stemma.exe`), or a background part is missing or stopped, it does
+1. If the installed copy (`~/.local/bin/stemma`, or `%LOCALAPPDATA%\Programs\stemma\stemma.exe`)
+   did not come from this one, or a background part is missing or stopped, it does
    what `stemma install` does: copies itself and its ffmpeg there and starts the background parts
    at login. Settings chosen earlier (host or client, reach, port) are kept.
+   Installing notes, in `stemma.source` beside the copy, the hash of the program it came from and
+   of what it became: comparing the two programs is not enough, because macOS signs the copy again
+   (below).
 2. It waits up to 20 seconds for the page to answer, then opens it in the browser. On a new
    computer that page is the setup.
 

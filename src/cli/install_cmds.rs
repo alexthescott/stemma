@@ -263,9 +263,15 @@ pub(super) fn install(no_load: bool, choice: &Choice) -> CliResult {
     if !choice.is_empty() {
         hosting::save(&config, hosting.role, &hosting.reach)?;
     }
+    let me = std::env::current_exe()?;
+    // Run from the installed copy, there is no source to note; the record stays as it was.
+    let from_elsewhere = me.canonicalize().ok() != dest.canonicalize().ok();
     copy_program(&dest)?;
     crate::platform::unquarantine(&dest);
     crate::platform::sign_copy_from_app(&dest, super::launch::started_from_bundle());
+    if from_elsewhere {
+        super::launch::record_source(&me, &dest);
+    }
     if let Some(dir) = dest.parent() {
         copy_media_tools(dir);
     }
@@ -367,6 +373,7 @@ fn leftovers(home: &Path) -> Result<Vec<PathBuf>, Box<dyn std::error::Error>> {
         for name in [exe_name(), "ffmpeg", "ffprobe", "ffmpeg.exe", "ffprobe.exe"] {
             found.push(dir.join(name));
         }
+        found.push(dir.join(super::launch::SOURCE_RECORD));
         if cfg!(windows) {
             // The folder `install` made for Stemma alone (`%LOCALAPPDATA%\Programs\stemma`).
             found.push(dir.to_path_buf());
