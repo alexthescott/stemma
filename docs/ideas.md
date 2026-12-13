@@ -14,7 +14,8 @@
 * Windows, still open as of 2026-12-08: tray hand-checks ("Open logs", "Start at login", notification toggle,
   "Check for updates"); Windows CI green on Actions; Part G labels checked by eye (needs an owner or editor
   account); `docs/windows.md` release checklist on a real box; tray extras (I3); ARM64 build and winget (I5);
-  Smart App Control note; volume GUID path advice in hosting.md.
+  (Smart App Control note: in README and windows.md. Volume GUID path advice: in hosting.md, 2026-12-13.)
+  (A load-dependent failure in `listings_and_previews_are_kept_…` was fixed 2026-12-13: a body is in place before its address entry, so the test now waits for the entries.)
 * Per-DAW "collect all and save" helpers and path-rewrite adapters (docs/spec.md §9).
 * Debounced file-watcher auto-snapshots.
 * Video poster frames and proxies.
@@ -93,6 +94,7 @@ Carried over from `docs/archive/BUILD_PLAN.md`, which has the context for each.
 ### Part G: File labels, notes and favorites (owner-decided 2026-11-04, see docs/ideas.md)
 * Still to check by eye in a browser (API and assets smoke-tested on a real server only)
       2026-11-30: not done; the account signed in on the Windows node is a viewer, so it can't add labels. Needs an owner or editor.
+      2026-12-13, Windows node, signed in as the owner: labels, notes and favorites persist across a reload.
 
 ### I2: Agent that starts at login
 * `stemma agent`: one long-running per-user process that runs the existing watch loop for every link

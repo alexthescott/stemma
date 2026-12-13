@@ -114,6 +114,10 @@ stemma --data-dir E:\stemma serve
   `--data-dir` there. If the letter is missing the server refuses to start rather than create an empty store;
   with the store set in the user config (as `stemma install` does) a new letter is found by itself
   ("When the drive's name changes").
+  A third way is the drive's volume path, which stays the same whatever letter it gets: list it with
+  `Get-Volume | Select DriveLetter,FileSystemLabel,Path`, then use `\\?\Volume{<guid>}\stemma` as the
+  data directory (checked 2026-12-13: `init`, `verify` and `serve` all work on such a path). Quote it, and
+  type it in PowerShell: Git Bash rewrites the leading `\\?\`.
 * Bind `0.0.0.0` on Windows only if you mean it: Defender Firewall then asks which networks to allow.
   Allow *Private* only, and check your home Wi-Fi is marked Private; allowing *Public* would expose the
   server on any café network the PC joins. Prefer Tailscale (section 2).

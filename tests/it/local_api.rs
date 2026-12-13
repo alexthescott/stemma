@@ -1024,6 +1024,29 @@ fn kept_bodies(client_dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Waits for `n` kept bodies: a copy is published just after the browser has the last byte.
+/// How many addresses have a kept entry. An entry is saved after its body is in place, so a body
+/// showing up does not yet mean the address will be answered from it.
+fn kept_entries(client_dir: &Path) -> usize {
+    let web = client_dir.join("cache/web");
+    let count = |p: &Path| fs::read_dir(p).into_iter().flatten().flatten().count();
+    fs::read_dir(&web)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|account| count(&account.path().join("urls")))
+        .sum()
+}
+
+/// Waits until `n` addresses can be answered from disk. A replaced answer leaves its old body behind,
+/// so this is not `wait_kept`'s count.
+fn wait_entries(client_dir: &Path, n: usize) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while kept_entries(client_dir) < n {
+        assert!(Instant::now() < deadline, "fewer than {n} addresses kept");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn wait_kept(client_dir: &Path, n: usize) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while kept_bodies(client_dir).len() < n {
@@ -1081,6 +1104,7 @@ fn listings_and_previews_are_kept_and_still_shown_when_no_node_answers() {
     }
     assert_eq!(wait_for_thumb(ui).status, 200);
     wait_kept(&w.client_dir, 5);
+    wait_entries(&w.client_dir, 5);
     // The old file in the config folder is gone for good.
     assert!(!w.client_dir.join("projects-cache.json").exists());
 

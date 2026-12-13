@@ -51,11 +51,14 @@ is the way round.
 
 - [ ] SmartScreen path matches the README; the licence page shows; no administrator prompt.
 - [ ] Start menu: **Stemma** with the icon; opening it brings up the page (setup on a new computer).
-- [ ] Right-click `stemma.exe` ▸ Properties ▸ Details: Stemma, the version, AGPL-3.0-only.
+- [x] Right-click `stemma.exe` ▸ Properties ▸ Details: Stemma, the version, AGPL-3.0-only (read back from
+      the release build 2026-12-13; icon present; the setup builds with `make-installer.ps1`, unsigned).
 - [ ] Task Manager and the tray show the Stemma icon; a tray notification says "Stemma", not
       "Windows PowerShell".
 - [ ] A song uploaded to a store on a USB stick draws its waveform (the bundled ffmpeg).
-- [ ] Setup run again over it (same version, then a newer one): no "file in use" error, settings kept.
+- [~] Setup run again over it (same version, then a newer one): no "file in use" error, settings kept.
+      Same version, over a running install, silent: done 2026-12-13 (exit 0, services back, settings and store
+      untouched, `verify` OK). A newer version, and the interactive run, are still open.
 - [ ] Settings ▸ Apps ▸ Uninstall: the Start entry and background parts go, the store stays.
 - [ ] Unplug the store's USB stick while Stemma runs: the page says the drive is not connected, and
       serving resumes when it is back (the automated test for this cannot run on Windows).
