@@ -243,3 +243,4 @@ Left out on purpose:
 
 - **Node retirement.** (The account home move is built.) A `stemma node retire` that unpairs every peer, reports where the data went and hands over project admin; clients that follow a project to another node. See `docs/people-and-nodes.md`.
 - Moving an account's home back (W's account to A again), and a vouched account minting new client tokens.
+- **A tab left over from before a restart.** The sync screens' access token changes each time `stemma serve` starts, so after an update or reinstall an already open tab stops working. The page could say so and point at the menu bar icon's "Open web UI".
