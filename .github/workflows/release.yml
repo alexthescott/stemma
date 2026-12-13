@@ -34,7 +34,7 @@ jobs:
           [[ "$wanted" == "$have" ]] || { echo "Cargo.toml says $have, not $wanted: bump it first"; exit 1; }
           echo "version=$wanted" >> "$GITHUB_OUTPUT"
 
-  # The same workflow that runs on every push, as a gate.
+  # The CI battery (ci.yml, otherwise run on demand), as a gate.
   tests:
     needs: check-version
     uses: ./.github/workflows/ci.yml

@@ -1,9 +1,9 @@
 name: CI
 
+# On demand only (Actions > CI > Run workflow, or `gh workflow run ci.yml --ref <branch>`), to save
+# runner minutes. The release workflow runs this whole battery first and builds nothing if it fails.
 on:
-  push:
-  pull_request:
-  # The release workflow runs this whole battery first and builds nothing if it fails.
+  workflow_dispatch:
   workflow_call:
 
 jobs:
