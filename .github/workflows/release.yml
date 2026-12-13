@@ -101,7 +101,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo install --locked cargo-about
+      # The command is behind the `cli` feature since 0.9.
+      - run: cargo install --locked cargo-about@0.9.3 --features cli
       - run: |
           mkdir -p notices
           cargo about generate -c packaging/licenses/about.toml packaging/licenses/about.hbs \
