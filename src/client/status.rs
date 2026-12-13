@@ -113,6 +113,9 @@ pub struct FolderStatus {
     /// (`--remote`) Another line whose history includes this folder's line: it was merged there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_into: Option<String>,
+    /// (`--remote`) The head of the folder's line on its node when it was checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_head: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -151,6 +154,7 @@ pub fn build(host: Host, links: &Links, now: u64, folder_exists: impl Fn(&Path) 
                 syncing: false,
                 transfer: None,
                 merged_into: None,
+                node_head: None,
             }
         })
         .collect();
@@ -269,9 +273,11 @@ pub fn apply_remote(status: &mut Status, links: &Links, checks: &[Option<RemoteC
             f.state = state;
             f.changes = changes;
             f.detail = detail;
-            f.merged_into = match c {
-                RemoteCheck::Checked { merged_into, .. } => merged_into.clone(),
-                _ => None,
+            (f.merged_into, f.node_head) = match c {
+                RemoteCheck::Checked {
+                    merged_into, head, ..
+                } => (merged_into.clone(), head.clone()),
+                _ => (None, None),
             };
         }
     }
@@ -287,7 +293,18 @@ pub fn check_folder(link: &Link, last: &str, cfg: &Path) -> RemoteCheck {
     }
 }
 
-fn compare_with_server(link: &Link, last: &str, cfg: &Path) -> ClientResult<RemoteCheck> {
+/// The head of the folder's line on its node (`None`: the line is gone). One request; the folder
+/// is not read.
+pub fn line_head(link: &Link, cfg: &Path) -> ClientResult<Option<String>> {
+    let (_, entry) = line_on_server(link, cfg)?;
+    Ok(entry.and_then(|l| l["head"].as_str().map(str::to_owned)))
+}
+
+/// The folder's line as the node's project detail lists it.
+fn line_on_server(
+    link: &Link,
+    cfg: &Path,
+) -> ClientResult<(super::http::Http, Option<serde_json::Value>)> {
     let creds = creds::load(cfg)?;
     let entry = creds.servers.get(&link.server).ok_or_else(|| {
         ClientError::SignIn(format!("not signed in; run: stemma login {}", link.server))
@@ -313,7 +330,14 @@ fn compare_with_server(link: &Link, last: &str, cfg: &Path) -> ClientResult<Remo
     let entry = detail.body["lines"].as_array().and_then(|a| {
         a.iter()
             .find(|l| l["name"].as_str() == Some(link.line.as_str()))
+            .cloned()
     });
+    Ok((http, entry))
+}
+
+fn compare_with_server(link: &Link, last: &str, cfg: &Path) -> ClientResult<RemoteCheck> {
+    let (http, entry) = line_on_server(link, cfg)?;
+    let entry = entry.as_ref();
     let head = entry.and_then(|l| l["head"].as_str().map(str::to_owned));
     let merged_into = entry.and_then(|l| l["merged_into"].as_str().map(str::to_owned));
     let line_gone = entry.is_none();
@@ -683,6 +707,8 @@ mod tests {
         assert_eq!(s.folders[0].state, FolderState::NeverSynced);
         assert_eq!(s.folders[1].state, FolderState::Behind);
         assert_eq!(s.folders[1].merged_into.as_deref(), Some("main"));
+        assert_eq!(s.folders[1].node_head.as_deref(), Some("other"));
+        assert_eq!(s.folders[0].node_head, None);
         assert!(render_text(&s).contains("sync --down"));
     }
 

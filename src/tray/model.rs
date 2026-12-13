@@ -139,6 +139,22 @@ pub fn notifications(prev: Option<&Status>, now: &Status) -> Vec<String> {
             out.push(folder_line(f));
         }
     }
+    // why: docs/sync-model.md, "Live status" (step 8)
+    if let Some(prev) = prev {
+        for f in now
+            .folders
+            .iter()
+            .filter(|f| f.state == FolderState::Behind)
+        {
+            let was = prev
+                .folders
+                .iter()
+                .find(|o| o.dir == f.dir && o.server == f.server);
+            if !was.is_some_and(|o| o.state == f.state && o.node_head == f.node_head) {
+                out.push(format!("{}: the node has a newer version", folder_name(f)));
+            }
+        }
+    }
     let missing = |s: &Status| s.host.state == HostState::DriveMissing;
     if missing(now) && !prev.is_some_and(missing) {
         out.push("The server's drive is missing. Is it plugged in?".to_owned());
@@ -324,6 +340,7 @@ pub fn with_activity(
                 syncing: true,
                 transfer: Some(snap),
                 merged_into: None,
+                node_head: None,
             });
         }
     }
@@ -443,6 +460,37 @@ impl EventLines {
         }
         None
     }
+}
+
+/// `looked_at` is the config stamp read before the last look (`None`: no look yet, which the first
+/// look takes care of).
+pub fn config_changed(
+    looked_at: Option<Option<std::time::SystemTime>>,
+    now: Option<std::time::SystemTime>,
+) -> bool {
+    looked_at.is_some_and(|seen| seen != now)
+}
+
+/// The folders a head check asks about: those the last look saw a head for, and those whose node
+/// it could not reach.
+pub fn worth_a_head_check(f: &FolderStatus) -> bool {
+    f.node_head.is_some() || f.state == FolderState::Offline
+}
+
+/// Whether a head check found a line that moved since the last look, or a node that answers again.
+/// `heads` pairs a folder with its line's head now (`None`: the line is gone).
+pub fn a_head_moved(last_look: &Status, heads: &[(String, Option<String>)]) -> bool {
+    heads.iter().any(|(dir, now)| {
+        last_look
+            .folders
+            .iter()
+            .find(|f| &f.dir == dir)
+            .is_some_and(|f| match &f.node_head {
+                _ if f.state == FolderState::Offline => true,
+                Some(seen) => now.as_ref() != Some(seen),
+                None => false,
+            })
+    })
 }
 
 /// Idle with the event stream open, wait for the next look: the stream says when to read sooner.
@@ -592,6 +640,7 @@ mod tests {
             syncing: false,
             transfer: None,
             merged_into: None,
+            node_head: None,
         }
     }
 
@@ -685,6 +734,64 @@ mod tests {
         let mut one = folder("/m/Album", FolderState::Pending);
         one.changes = Some(1);
         assert_eq!(folder_line(&one), "Album: 1 unsynced change");
+    }
+
+    #[test]
+    fn a_line_that_moved_on_the_node_is_noticed_by_the_head_check() {
+        let mut look = status(HostState::Serving, &[FolderState::Synced]);
+        look.folders[0].node_head = Some("v1".into());
+        let heads = |h: Option<&str>| vec![("/m/Album".to_owned(), h.map(str::to_owned))];
+        assert!(!a_head_moved(&look, &heads(Some("v1"))));
+        assert!(a_head_moved(&look, &heads(Some("v2"))));
+        assert!(a_head_moved(&look, &heads(None)), "the line was deleted");
+        // A folder the look never saw a head for, or one not in the look, is left to the look.
+        look.folders[0].node_head = None;
+        assert!(!a_head_moved(&look, &heads(Some("v2"))));
+        assert!(!a_head_moved(
+            &look,
+            &[("/elsewhere".into(), Some("v9".into()))]
+        ));
+        // The tray started before its node: the look said offline, and now the node answers.
+        let offline = status(HostState::Serving, &[FolderState::Offline]);
+        assert!(worth_a_head_check(&offline.folders[0]));
+        assert!(a_head_moved(&offline, &heads(Some("v1"))));
+        assert!(
+            !worth_a_head_check(&look.folders[0]),
+            "no head, not offline"
+        );
+    }
+
+    #[test]
+    fn a_sync_from_the_page_makes_the_tray_look_again() {
+        // Bringing the node's version in changes no head on the node, only links.toml here.
+        let cfg = tempfile::tempdir().unwrap();
+        let before = crate::client::config_stamp(cfg.path());
+        assert!(!config_changed(None, before), "before the first look");
+        assert!(!config_changed(Some(before), before));
+        std::fs::write(cfg.path().join("links.toml"), "").unwrap();
+        let after = crate::client::config_stamp(cfg.path());
+        assert!(config_changed(Some(before), after));
+        assert!(!config_changed(Some(after), after));
+    }
+
+    #[test]
+    fn falling_behind_is_announced_once_per_new_version() {
+        let at = |state, head: &str| {
+            let mut s = status(HostState::Serving, &[state]);
+            s.folders[0].node_head = Some(head.into());
+            s
+        };
+        let n = |p: &Status, s: &Status| notifications(Some(p), s);
+        let synced = at(FolderState::Synced, "v1");
+        let behind = at(FolderState::Behind, "v2");
+        assert_eq!(
+            n(&synced, &behind),
+            vec!["Album: the node has a newer version".to_owned()]
+        );
+        assert_empty!(n(&behind, &behind));
+        assert_eq!(n(&behind, &at(FolderState::Behind, "v3")).len(), 1);
+        // Already behind when the tray starts: not news.
+        assert_empty!(notifications(None, &behind));
     }
 
     #[test]

@@ -14,6 +14,7 @@ use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 const POLL: Duration = Duration::from_secs(15 * 60);
+const HEAD_CHECK: Duration = Duration::from_secs(60);
 /// Three missed keep-alives (the server sends one every 15 s).
 const EVENTS_SILENCE: Duration = Duration::from_secs(45);
 const REFRESH: &str = "refresh";
@@ -271,6 +272,30 @@ fn fetch_status() -> Result<Status, String> {
     serde_json::from_slice(&out.stdout).map_err(|e| format!("status was not understood: {e}"))
 }
 
+fn config_stamp() -> Option<std::time::SystemTime> {
+    crate::client::config_stamp(&crate::client::creds::config_dir().ok()?)
+}
+
+/// One request per folder worth it (`model::worth_a_head_check`); a folder whose node can't be asked
+/// is left out (the next look says why). Why: docs/sync-model.md, "Live status" (step 6).
+fn line_heads(look: &Status) -> Vec<(String, Option<String>)> {
+    let Ok(cfg) = crate::client::creds::config_dir() else {
+        return Vec::new();
+    };
+    let Ok(links) = crate::client::links::load(&cfg) else {
+        return Vec::new();
+    };
+    look.folders
+        .iter()
+        .filter(|f| model::worth_a_head_check(f))
+        .filter_map(|f| links.links.iter().find(|l| l.dir == f.dir))
+        .filter_map(|l| {
+            let head = crate::client::status::line_head(l, &cfg).ok()?;
+            Some((l.dir.clone(), head))
+        })
+        .collect()
+}
+
 fn menu_for(result: &Result<Status, String>) -> Result<Menu, tray_icon::menu::Error> {
     let menu = Menu::new();
     let disabled = |text: &str| MenuItem::new(text, false, None);
@@ -508,14 +533,26 @@ fn poll_status(
     let mut was_moving = false;
     let mut prev: (Vec<(String, u64)>, Instant) = (Vec::new(), Instant::now());
     let mut liveness = model::Liveness::default();
+    let mut next_heads = Instant::now() + HEAD_CHECK;
+    let mut looked_at_config = None;
     loop {
         let local = local_endpoint();
+        let config_now = config_stamp();
+        // A sync, link or sign-in since the last look, from the page, the CLI or `watch`.
+        forced |= model::config_changed(looked_at_config, config_now);
+        if Instant::now() >= next_heads {
+            next_heads = Instant::now() + HEAD_CHECK;
+            if let Ok(look) = &base {
+                forced |= model::a_head_moved(look, &line_heads(look));
+            }
+        }
         if forced || Instant::now() >= next_look {
             if forced {
                 if let Some(l) = &local {
                     l.check(); // so the page's look is as fresh as the tray's
                 }
             }
+            looked_at_config = Some(config_now); // read before looking, as the server does
             base = fetch_status();
             next_look = Instant::now() + POLL;
             forced = false;
@@ -557,7 +594,9 @@ fn poll_status(
         let wait = liveness.wait(model::idle_wait(
             moving,
             local.is_some() && listening.load(Ordering::SeqCst),
-            next_look.saturating_duration_since(Instant::now()),
+            next_look
+                .min(next_heads)
+                .saturating_duration_since(Instant::now()),
         ));
         match wake.recv_timeout(wait) {
             Ok(Wake::CheckNow) => forced = true,

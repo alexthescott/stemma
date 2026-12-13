@@ -31,6 +31,25 @@ pub(crate) use host::parse_server_url;
 
 /// Where the running server leaves its address (with the token) for the tray to open.
 pub const URL_FILE: &str = "local-url";
+
+/// When the files that say what is followed, and where, were last changed. Syncing, linking or
+/// signing in changes them, so a look taken before that can't be trusted. Shared by the server's
+/// local look and the tray (docs/sync-model.md, "Live status").
+pub fn config_stamp(cfg: &Path) -> Option<std::time::SystemTime> {
+    [
+        "links.toml",
+        "credentials.toml",
+        "scope.toml",
+        "device.toml",
+    ]
+    .iter()
+    .filter_map(|n| {
+        std::fs::metadata(cfg.join(n))
+            .and_then(|m| m.modified())
+            .ok()
+    })
+    .max()
+}
 use host::{check_transport, ServerUrl};
 use http::{enc, Http};
 use serde_json::json;

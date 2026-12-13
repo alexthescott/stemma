@@ -358,7 +358,7 @@ the page's "syncing now" band and speed meters. It is read from the running serv
 every window on that server, and by the tray once the tray reads it.
 
 **The look** is never sent continuously. It runs on a visit (when the last look is over 60 s old), on the refresh button, on
-"Check now", and in the background (`stemma watch` hourly, the tray every 15 minutes, and the server's own fetch every five minutes; hashes are cached by size and time, so a quiet folder costs one request). It is read-only: it never
+"Check now", and in the background (`stemma watch` hourly, the tray every 15 minutes plus a once-a-minute head check (step 6 below), and the server's own fetch every five minutes; hashes are cached by size and time, so a quiet folder costs one request). It is read-only: it never
 moves a file.
 
 Fetch sequence for the tray (implemented in `src/tray/shell.rs`; the Mac mini check is still open, see `docs/archive/BUILD_PLAN.md` Part L):
@@ -375,6 +375,20 @@ Fetch sequence for the tray (implemented in `src/tray/shell.rs`; the Mac mini ch
    finished job triggers step 4 once.
 4. On start, on "Check now", and after a job finishes: `POST /api/local/check`, then the tray reads the look from the response.
    Every 15 minutes the tray also looks on its own (hourly until 2026-11-24).
+6. **Head check.** Every minute the tray asks each folder's node for the head of the folder's line (`GET /api/projects/<name>`,
+   one small request per folder; no folder is walked or hashed) and compares it with the head its last look saw. A head that
+   moved starts a look at once, and so does a node that answers again after the last look found it offline (a tray that
+   started before its server). This is what tells the tray about work another computer pushed: the node's events reach a
+   tray only in files-only mode (step 2), and a node host's tray has no `local-url` at all. A failed head check changes
+   nothing; the next look reports offline or errors as usual.
+7. **Config check.** Each time it wakes (every 4 s without an event stream, at least once a minute with one, for the head check) the tray reads the
+   modified times of `links.toml`, `credentials.toml`, `scope.toml` and `device.toml`, the same stamp the server uses to
+   tell whether its last look still holds (`client::config_stamp`). A change since the last look starts a look at once:
+   bringing the node's version in moves no head on the node, only this computer's record of the folder, so the head check
+   alone would leave the tray saying "behind" until the next look. Local reads only.
+8. A folder that falls behind (the node has a newer version and nothing changed here) is announced once per new version,
+   while notifications are on. Diverged and error stay announced as before; a state already there when the tray starts is
+   not announced as news.
 5. The tray's icon and menu come from the activity and the look together, through the existing `model` functions, so the icon
    shows syncing while a transfer runs, whatever the look said.
 

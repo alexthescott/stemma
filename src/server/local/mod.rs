@@ -171,22 +171,8 @@ impl LocalState {
         v
     }
 
-    /// When the files that say what is followed, and where, were last changed. Linking a folder or
-    /// signing in from the command line changes them, so the last look can't be trusted after that.
     fn config_stamp(&self) -> Option<std::time::SystemTime> {
-        [
-            "links.toml",
-            "credentials.toml",
-            "scope.toml",
-            "device.toml",
-        ]
-        .iter()
-        .filter_map(|n| {
-            std::fs::metadata(self.cfg.join(n))
-                .and_then(|m| m.modified())
-                .ok()
-        })
-        .max()
+        crate::client::config_stamp(&self.cfg)
     }
 
     fn look_is_current(&self) -> bool {
