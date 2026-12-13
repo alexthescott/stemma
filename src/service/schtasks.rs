@@ -438,6 +438,7 @@ pub fn restart(kind: Kind) -> Res<()> {
     check(&schtasks(&["/Run", "/TN", &name])?, "starting the task")
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn no_window(cmd: &mut Command) {
     imp::no_window(cmd);
 }

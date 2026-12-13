@@ -72,6 +72,7 @@ pub trait ServiceManager {
     fn set_starts_at_login(&self, kind: Kind, home: &Path, on: bool) -> Res<()>;
 }
 
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))] // only the tray asks
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AtLogin {
     NotSetUp,
@@ -80,6 +81,7 @@ pub enum AtLogin {
     Partly,
 }
 
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))] // only the tray asks
 impl AtLogin {
     pub fn from_answers(answers: &[bool]) -> Self {
         match (answers.iter().any(|a| *a), answers.iter().all(|a| *a)) {
@@ -91,6 +93,7 @@ impl AtLogin {
     }
 }
 
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))] // only the tray asks
 pub fn at_login(home: &Path) -> AtLogin {
     let m = Manager::current().implementation();
     let answers: Vec<bool> = Kind::ALL
@@ -101,6 +104,7 @@ pub fn at_login(home: &Path) -> AtLogin {
     AtLogin::from_answers(&answers)
 }
 
+#[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))] // only the tray asks
 pub fn set_at_login(home: &Path, on: bool) -> Res<Vec<Kind>> {
     let m = Manager::current().implementation();
     let mut done = Vec::new();
