@@ -129,20 +129,27 @@ pub(crate) async fn issue_session(
         name,
         headers,
         session::SESSION_TTL_SECS,
-        false,
+        AdminMode::NotYet,
     )
     .await
 }
 
-/// `at_this_computer`: for an admin signed in through another node, that stands in for the local
-/// passkey check, so the session may change this computer's settings for `CONFIRMATION_TTL`.
+/// Whether a new admin session may change this computer's settings straight away (for
+/// `CONFIRMATION_TTL`). For an admin signed in through another node from a browser on this
+/// computer, that stands in for the local passkey check.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AdminMode {
+    Granted,
+    NotYet,
+}
+
 pub(crate) async fn issue_session_for(
     state: &AppState,
     user_id: i64,
     name: &str,
     headers: &HeaderMap,
     ttl_secs: u64,
-    at_this_computer: bool,
+    admin_mode: AdminMode,
 ) -> ApiResult<Response> {
     let token = session::generate_token();
     let hash = session::token_hash(&token);
@@ -157,7 +164,7 @@ pub(crate) async fn issue_session_for(
         })
         .await?;
 
-    if at_this_computer && role == Role::Admin {
+    if admin_mode == AdminMode::Granted && role == Role::Admin {
         state.mark_confirmed(&session::csrf_for(&token));
     }
     let secure = session::is_https(headers, state.0.opts.secure_cookies);

@@ -695,6 +695,10 @@ fn elsewhere() -> Vec<(&'static str, String)> {
     vec![("x-forwarded-for", "198.51.100.4".to_owned())]
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one request with every part varied by the tests"
+)]
 async fn change(
     e: &Env,
     cookie: &str,

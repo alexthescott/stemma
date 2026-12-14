@@ -11,6 +11,7 @@ use super::super::session::Session;
 use super::super::AppState;
 use super::{classify, refuse_bad_name, skip_ignored, with_upload, Staged, Verdict};
 use crate::model::Hash;
+use crate::store::FileRecord;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::{Extension, Json};
@@ -117,48 +118,8 @@ pub async fn drop_finish(
             .remove(&slot)
             .ok_or_else(|| ApiError::not_found("no such slot"))
     })?;
-    // Only what is at the slot's own path, and only a regular file (a symlink would be followed
-    // to wherever the client pointed it).
-    let meta = std::fs::symlink_metadata(&held.file)
-        .map_err(|_| ApiError::bad_request("nothing was put in the slot"))?;
-    if !meta.file_type().is_file() || meta.len() != body.size {
-        return Err(ApiError::bad_request(
-            "the slot does not hold a file of the size given",
-        ));
-    }
-    state.reserve_room(body.size).await?;
-    let permit = match state.try_stream_slot() {
-        Some(p) => p,
-        None => {
-            state.release_room(body.size);
-            return Err(ApiError::busy());
-        }
-    };
-    let st = state.clone();
-    let source = held.file.clone();
-    let stored = blocking(move || {
-        let _permit = permit;
-        let blobs = st.blobs();
-        // A clone of the client's clone: a new, independent file, even if the client put a hard
-        // link in the slot instead.
-        let (rec, cloned) = match blobs.ingest_clone(&source)? {
-            Some(rec) => (rec, true),
-            None => (
-                crate::store::ingest_reader_unsynced(blobs, std::fs::File::open(&source)?)?,
-                false,
-            ),
-        };
-        blobs.sync_barrier()?;
-        Ok::<_, crate::store::StoreError>((rec, cloned))
-    })
-    .await?;
-    let (rec, cloned) = match stored {
-        Ok(r) => r,
-        Err(e) => {
-            state.release_room(body.size);
-            return Err(e.into());
-        }
-    };
+    check_slot_holds(&held.file, body.size)?;
+    let (rec, cloned) = store_from_slot(&state, held.file.clone(), body.size).await?;
     let path = held.path.clone();
     drop(held);
     if rec.file_hash != want {
@@ -187,6 +148,54 @@ pub async fn drop_finish(
         "file_hash": file_hash,
         "shared": cloned,
     })))
+}
+
+/// Only what is at the slot's own path, and only a regular file (a symlink would be followed to
+/// wherever the client pointed it).
+fn check_slot_holds(file: &std::path::Path, size: u64) -> ApiResult<()> {
+    let meta = std::fs::symlink_metadata(file)
+        .map_err(|_| ApiError::bad_request("nothing was put in the slot"))?;
+    if !meta.file_type().is_file() || meta.len() != size {
+        return Err(ApiError::bad_request(
+            "the slot does not hold a file of the size given",
+        ));
+    }
+    Ok(())
+}
+
+/// Stores the slot's file as a clone when the store can, else as chunks; true when it was a
+/// clone. The room it takes stays reserved only when this succeeds.
+async fn store_from_slot(
+    state: &AppState,
+    source: std::path::PathBuf,
+    size: u64,
+) -> ApiResult<(FileRecord, bool)> {
+    state.reserve_room(size).await?;
+    let Some(permit) = state.try_stream_slot() else {
+        state.release_room(size);
+        return Err(ApiError::busy());
+    };
+    let st = state.clone();
+    let stored = blocking(move || {
+        let _permit = permit;
+        let blobs = st.blobs();
+        // A clone of the client's clone: a new, independent file, even if the client put a hard
+        // link in the slot instead.
+        let (rec, cloned) = match blobs.ingest_clone(&source)? {
+            Some(rec) => (rec, true),
+            None => (
+                crate::store::ingest_reader_unsynced(blobs, std::fs::File::open(&source)?)?,
+                false,
+            ),
+        };
+        blobs.sync_barrier()?;
+        Ok::<_, crate::store::StoreError>((rec, cloned))
+    })
+    .await?;
+    stored.map_err(|e| {
+        state.release_room(size);
+        e.into()
+    })
 }
 
 /// Clones lent to a client on this computer for a download, removed when it says it is done, after

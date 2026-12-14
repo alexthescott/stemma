@@ -20,64 +20,77 @@ fn describe(paths: &[String]) -> String {
     }
 }
 
-fn check_state(
+/// Finishing an interrupted move: each file may be old, new, or (if it is being added or removed)
+/// absent, but nothing else.
+fn refuse_changed_mid_way(
+    local: &BTreeMap<String, String>,
+    base: &BTreeMap<&str, &Entry>,
+    target: &BTreeMap<&str, &Entry>,
+) -> Result<(), DownError> {
+    let mut odd = Vec::new();
+    for p in base.keys().chain(target.keys()) {
+        let l = local.get(*p);
+        let ok = [base.get(p), target.get(p)]
+            .into_iter()
+            .flatten()
+            .any(|e| l == Some(&e.hash))
+            || (l.is_none() && (!base.contains_key(p) || !target.contains_key(p)));
+        if !ok {
+            odd.push((*p).to_owned());
+        }
+    }
+    odd.sort();
+    odd.dedup();
+    if odd.is_empty() {
+        return Ok(());
+    }
+    Err(DownError::Refused(format!(
+        "an earlier download was interrupted, and these files have since been changed here, so \
+         they are neither the old nor the new version: {}. Nothing was touched. Put them back \
+         (or move them aside), then run again; or run `stemma sync` to save this folder as it is.",
+        describe(&odd)
+    )))
+}
+
+/// A fresh move needs the folder exactly at `base`.
+fn refuse_unsynced_changes(
+    local: &BTreeMap<String, String>,
+    base: &BTreeMap<&str, &Entry>,
+) -> Result<(), DownError> {
+    let mut diffs = Vec::new();
+    for (p, h) in local {
+        match base.get(p.as_str()) {
+            None => diffs.push(format!("{p} (new)")),
+            Some(e) if &e.hash != h => diffs.push(format!("{p} (edited)")),
+            _ => {}
+        }
+    }
+    for p in base.keys() {
+        if !local.contains_key(*p) {
+            diffs.push(format!("{p} (missing)"));
+        }
+    }
+    if diffs.is_empty() {
+        return Ok(());
+    }
+    Err(DownError::Refused(format!(
+        "this folder has changes that are not synced yet: {}. Nothing was changed. \
+         Run `stemma sync` first to save them as a version (if the server's line has also \
+         moved, they go on their own line and the new work stays where it is; merge them \
+         in the web UI), then try again.",
+        describe(&diffs)
+    )))
+}
+
+/// A brand-new file must not land on something we don't know about (an ignored junk file, say):
+/// the scan can't see those, so look at the disk.
+fn refuse_unseen_in_the_way(
     root: &Path,
     local: &BTreeMap<String, String>,
     base: &BTreeMap<&str, &Entry>,
     target: &BTreeMap<&str, &Entry>,
-    resuming: bool,
     case_renamed: &BTreeMap<&str, &Entry>,
 ) -> Result<(), DownError> {
-    if resuming {
-        // Mid-way is fine: each file may be old, new, or (if it is being added/removed) absent.
-        let mut odd = Vec::new();
-        for p in base.keys().chain(target.keys()) {
-            let l = local.get(*p);
-            let ok = [base.get(p), target.get(p)]
-                .into_iter()
-                .flatten()
-                .any(|e| l == Some(&e.hash))
-                || (l.is_none() && (!base.contains_key(p) || !target.contains_key(p)));
-            if !ok {
-                odd.push((*p).to_owned());
-            }
-        }
-        odd.sort();
-        odd.dedup();
-        if !odd.is_empty() {
-            return Err(DownError::Refused(format!(
-                "an earlier download was interrupted, and these files have since been changed here, so \
-                 they are neither the old nor the new version: {}. Nothing was touched. Put them back \
-                 (or move them aside), then run again; or run `stemma sync` to save this folder as it is.",
-                describe(&odd)
-            )));
-        }
-    } else {
-        let mut diffs = Vec::new();
-        for (p, h) in local {
-            match base.get(p.as_str()) {
-                None => diffs.push(format!("{p} (new)")),
-                Some(e) if &e.hash != h => diffs.push(format!("{p} (edited)")),
-                _ => {}
-            }
-        }
-        for p in base.keys() {
-            if !local.contains_key(*p) {
-                diffs.push(format!("{p} (missing)"));
-            }
-        }
-        if !diffs.is_empty() {
-            return Err(DownError::Refused(format!(
-                "this folder has changes that are not synced yet: {}. Nothing was changed. \
-                 Run `stemma sync` first to save them as a version (if the server's line has also \
-                 moved, they go on their own line and the new work stays where it is; merge them \
-                 in the web UI), then try again.",
-                describe(&diffs)
-            )));
-        }
-    }
-    // A brand-new file must not land on something we don't know about (an ignored junk file,
-    // say): the scan can't see those, so look at the disk.
     for (p, e) in target {
         if !base.contains_key(p) && !case_renamed.contains_key(p) && local.get(*p) != Some(&e.hash)
         {
@@ -152,7 +165,12 @@ pub fn apply(
     let base = by_path(step.base);
     let target = by_path(step.target);
     let case_renamed = case_renames(root, local, &base, &target);
-    check_state(root, local, &base, &target, step.resuming, &case_renamed)?;
+    if step.resuming {
+        refuse_changed_mid_way(local, &base, &target)?;
+    } else {
+        refuse_unsynced_changes(local, &base)?;
+    }
+    refuse_unseen_in_the_way(root, local, &base, &target, &case_renamed)?;
     let writes = files_to_write(local, &target);
     let deletes = files_to_remove(local, &base, &target, &case_renamed);
 

@@ -194,13 +194,17 @@ pub(super) async fn finish(
         return Err(ApiError::forbidden("that node may not sign people in here"));
     };
     log_info!("signin", "{local} signed in through {from}");
+    let admin_mode = match browser {
+        super::locality::Browser::OnThisComputer => super::signin::AdminMode::Granted,
+        super::locality::Browser::Elsewhere => super::signin::AdminMode::NotYet,
+    };
     let mut resp = super::signin::issue_session_for(
         &state,
         id,
         &local,
         &headers,
         VOUCHED_SESSION_SECS,
-        browser == super::locality::Browser::OnThisComputer,
+        admin_mode,
     )
     .await?;
     if let Some(v) =

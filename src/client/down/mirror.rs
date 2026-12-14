@@ -110,6 +110,10 @@ pub(in crate::client) fn move_to_trash(
 /// touched) moves what is replaced or extra into `trash` and puts the version's files in place.
 /// Nothing is deleted, and a file changed since the scan stops the run. Safe to run again: it
 /// re-plans from the folder as it is.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is distinct; a struct would copy mergeapply::Target, which sits a layer up"
+)]
 pub fn mirror_apply(
     root: &Path,
     local: &BTreeMap<String, String>,

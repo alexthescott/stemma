@@ -55,6 +55,16 @@ pub struct Member {
     pub creator: bool,
 }
 
+/// Access for a person known only by their account on their home node.
+#[derive(Clone, Copy)]
+pub struct Claim<'a> {
+    pub home_node: &'a str,
+    pub home_user: i64,
+    /// Only a suggestion for their name here.
+    pub name: &'a str,
+    pub access: Access,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Who {
     pub user_id: i64,
@@ -443,12 +453,15 @@ impl Repo {
     pub fn add_claim(
         &mut self,
         project: ProjectId,
-        home_node: &str,
-        home_user: i64,
-        name: &str,
-        access: Access,
+        claim: &Claim<'_>,
         via_peer: &str,
     ) -> Result<()> {
+        let Claim {
+            home_node,
+            home_user,
+            name,
+            access,
+        } = *claim;
         if access == Access::None {
             return Err(RepoError::Invalid("a claim needs an access level".into()));
         }

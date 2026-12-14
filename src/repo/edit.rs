@@ -125,7 +125,7 @@ impl Tree {
         self.check_parents_free(to)
     }
 
-    fn remove_subtree(&mut self, path: &str) -> (Vec<ManifestEntry>, Vec<String>) {
+    fn remove_subtree(&mut self, path: &str) -> Subtree {
         let mut files = Vec::new();
         if let Some(e) = self.files.remove(path) {
             files.push(e);
@@ -189,51 +189,68 @@ impl Tree {
                 self.remove_subtree(&path);
                 self.keep_parent(&path);
             }
-            Op::Move { from, to } | Op::Copy { from, to } => {
-                let (from, to) = (norm(from)?, norm(to)?);
-                self.require(&from)?;
-                if from == to {
-                    return Err(bad(format!("{from:?} is already there")));
-                }
-                if within(&to, &from) {
-                    return Err(bad(format!("can't put {from:?} inside itself")));
-                }
-                self.free_target(&to)?;
-                let moving = matches!(op, Op::Move { .. });
-                let rebase = |p: &str| format!("{to}{}", &p[from.len()..]);
-                let (files, dirs) = if moving {
-                    self.remove_subtree(&from)
-                } else {
-                    let prefix = format!("{from}/");
-                    let files = self
-                        .files
-                        .iter()
-                        .filter(|(k, _)| **k == from || k.starts_with(&prefix))
-                        .map(|(_, e)| e.clone())
-                        .collect();
-                    let dirs = self
-                        .dirs
-                        .iter()
-                        .filter(|k| **k == from || k.starts_with(&prefix))
-                        .cloned()
-                        .collect();
-                    (files, dirs)
-                };
-                if moving {
-                    self.keep_parent(&from);
-                }
-                for mut e in files {
-                    e.path = rebase(&e.path);
-                    self.files.insert(e.path.clone(), e);
-                }
-                for d in dirs {
-                    self.dirs.insert(rebase(&d));
-                }
+            Op::Move { from, to } => {
+                let (from, to) = self.check_relocation(from, to)?;
+                let moved = self.remove_subtree(&from);
+                self.keep_parent(&from);
+                self.put_at(&from, &to, moved);
+            }
+            Op::Copy { from, to } => {
+                let (from, to) = self.check_relocation(from, to)?;
+                let copied = self.subtree(&from);
+                self.put_at(&from, &to, copied);
             }
         }
         Ok(())
     }
+
+    /// Normalizes a move or copy and refuses one onto itself, into itself, or onto something.
+    fn check_relocation(&self, from: &str, to: &str) -> Result<(String, String)> {
+        let (from, to) = (norm(from)?, norm(to)?);
+        self.require(&from)?;
+        if from == to {
+            return Err(bad(format!("{from:?} is already there")));
+        }
+        if within(&to, &from) {
+            return Err(bad(format!("can't put {from:?} inside itself")));
+        }
+        self.free_target(&to)?;
+        Ok((from, to))
+    }
+
+    /// Copies of the files and folders at and under `from`.
+    fn subtree(&self, from: &str) -> Subtree {
+        let prefix = format!("{from}/");
+        let files = self
+            .files
+            .iter()
+            .filter(|(k, _)| *k == from || k.starts_with(&prefix))
+            .map(|(_, e)| e.clone())
+            .collect();
+        let dirs = self
+            .dirs
+            .iter()
+            .filter(|k| *k == from || k.starts_with(&prefix))
+            .cloned()
+            .collect();
+        (files, dirs)
+    }
+
+    /// Puts a subtree taken from `from` at `to`.
+    fn put_at(&mut self, from: &str, to: &str, (files, dirs): Subtree) {
+        let rebase = |p: &str| format!("{to}{}", &p[from.len()..]);
+        for mut e in files {
+            e.path = rebase(&e.path);
+            self.files.insert(e.path.clone(), e);
+        }
+        for d in dirs {
+            self.dirs.insert(rebase(&d));
+        }
+    }
 }
+
+/// The files and folders at and under one path.
+type Subtree = (Vec<ManifestEntry>, Vec<String>);
 
 /// `base` `None`: a line with no versions yet. Any failing operation fails the whole list.
 pub fn apply(base: Option<&Manifest>, ops: &[Op]) -> Result<Manifest> {

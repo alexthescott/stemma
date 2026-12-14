@@ -120,6 +120,7 @@ opt-level = 3
 
 # Stricter than clippy's defaults, one lint at a time as the code is brought in line.
 [lints.clippy]
+too_many_lines = "warn"
 assert_is_empty = "warn"
 cast_possible_wrap = "warn"
 cast_possible_truncation = "warn"

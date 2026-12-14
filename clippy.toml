@@ -1,0 +1,3 @@
+# Clean-code limits (clippy's own defaults are 7 arguments and 100 lines; `too_many_lines` is
+# switched on in Cargo.toml). A function past one carries an #[expect] that says why.
+too-many-arguments-threshold = 6

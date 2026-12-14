@@ -1377,6 +1377,10 @@ async fn a_paired_node_signs_out_only_the_people_it_vouched_for() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario over a costly paired-node setup"
+)]
 async fn only_a_project_admin_chooses_which_nodes_may_clone_and_push() {
     let w = super::access_tests::world().await;
     {
@@ -1643,6 +1647,10 @@ async fn a_peer_is_told_who_may_use_a_project_as_much_as_its_pairing_allows() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario over a costly paired-node setup"
+)]
 async fn a_home_node_believes_only_its_own_fresh_agreement_for_the_node_showing_it() {
     use crate::identity::signin;
     let w = world();

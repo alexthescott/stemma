@@ -153,7 +153,7 @@ fn signed_in_command(command: Command, data_dir: Option<PathBuf>) -> CliResult {
 }
 
 impl super::args::ReconcileFlags {
-    /// The first flag set wins, in the order a person would reach for them.
+    /// Clap lets at most one of the flags through.
     fn action(&self) -> crate::client::flow::Action {
         use crate::client::flow::Action;
         if self.stash {
