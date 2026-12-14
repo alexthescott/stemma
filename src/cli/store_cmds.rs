@@ -352,39 +352,47 @@ fn snapshot_command(root: &Path, args: SnapshotArgs) -> CliResult {
     );
     if out.cloned > 0 {
         repo.note_store_feature(crate::repo::FILE_OBJECTS)?;
-        let (noun, verb) = if out.cloned == 1 {
+    }
+    print_sharing(out.cloned, out.clonable > 0 && dd.config.clone_files);
+    if let Some(p) = &cache_path {
+        // Only a cache: a snapshot that can't save it is still complete.
+        let _ = out.cache.save(p);
+    }
+    // Over the limit is refused only with `--within-limit`; otherwise just reported.
+    warn_if_over_limit(repo.blobs(), dd.config.storage_limit_bytes);
+    Ok(())
+}
+
+/// Says how many big files share disk space with the folder, or why none could.
+fn print_sharing(cloned: usize, could_have: bool) {
+    if cloned > 0 {
+        let (noun, verb) = if cloned == 1 {
             ("file", "shares")
         } else {
             ("files", "share")
         };
-        println!(
-            "  {} big {noun} {verb} disk space with the folder (copy-on-write clones)",
-            out.cloned
-        );
-    } else if out.clonable > 0 && dd.config.clone_files {
+        println!("  {cloned} big {noun} {verb} disk space with the folder (copy-on-write clones)");
+    } else if could_have {
         println!(
             "  big files were stored as separate copies: the folder and the store are on different \
              drives, or this drive cannot share space (APFS, btrfs, XFS and Windows Dev Drive can; \
              see docs/install.md, \"Sharing disk space\")"
         );
     }
-    if let Some(p) = &cache_path {
-        // Only a cache: a snapshot that can't save it is still complete.
-        let _ = out.cache.save(p);
+}
+
+fn warn_if_over_limit(blobs: &dyn crate::store::BlobStore, limit: Option<u64>) {
+    let Some(limit) = limit else { return };
+    let Ok(used) = crate::repo::storage::used_bytes(blobs) else {
+        return;
+    };
+    if used > limit {
+        eprintln!(
+            "warning: the store now holds {} and its limit is {}. Raise it with `stemma storage --limit`, or free space.",
+            crate::human::bytes(used),
+            crate::human::bytes(limit)
+        );
     }
-    // Over the limit is refused only with `--within-limit`; otherwise just reported.
-    if let Some(limit) = dd.config.storage_limit_bytes {
-        if let Ok(used) = crate::repo::storage::used_bytes(repo.blobs()) {
-            if used > limit {
-                eprintln!(
-                    "warning: the store now holds {} and its limit is {}. Raise it with `stemma storage --limit`, or free space.",
-                    crate::human::bytes(used),
-                    crate::human::bytes(limit)
-                );
-            }
-        }
-    }
-    Ok(())
 }
 
 fn storage_command(root: &Path, limit: Option<&str>, json: bool) -> CliResult {
@@ -843,26 +851,34 @@ fn verify_backup(to: &Path) -> CliResult {
     Ok(())
 }
 
+/// Refuses a non-loopback address without `--allow-remote`, and warns about one with it.
+fn check_exposure(args: &ServeArgs) -> CliResult {
+    let bind = args.bind;
+    if bind.ip().is_loopback() {
+        return Ok(());
+    }
+    if !args.allow_remote {
+        return Err(format!(
+            "{bind} is not a loopback address; pass --allow-remote to expose Stemma beyond this machine"
+        )
+        .into());
+    }
+    eprintln!(
+        "WARNING: serving plain HTTP on {bind}. Anyone who can reach this address can attempt to log in. \
+         Prefer Tailscale or a TLS-terminating reverse proxy."
+    );
+    if !args.trust_proxy {
+        eprintln!(
+            "note: without --trust-proxy every client is counted by the address it connects from. \
+             Behind a reverse proxy that is the proxy itself, so failed logins by anyone lock out everyone."
+        );
+    }
+    Ok(())
+}
+
 fn serve_command(root: &Path, args: &ServeArgs) -> CliResult {
     let bind = args.bind;
-    if !bind.ip().is_loopback() {
-        if !args.allow_remote {
-            return Err(format!(
-                "{bind} is not a loopback address; pass --allow-remote to expose Stemma beyond this machine"
-            )
-            .into());
-        }
-        eprintln!(
-            "WARNING: serving plain HTTP on {bind}. Anyone who can reach this address can attempt to log in. \
-             Prefer Tailscale or a TLS-terminating reverse proxy."
-        );
-        if !args.trust_proxy {
-            eprintln!(
-                "note: without --trust-proxy every client is counted by the address it connects from. \
-                 Behind a reverse proxy that is the proxy itself, so failed logins by anyone lock out everyone."
-            );
-        }
-    }
+    check_exposure(args)?;
     // Each spell of serving or waiting gets its own runtime: dropping it ends every task the
     // last one started, so nothing keeps a vanished store open.
     let runtime = || {

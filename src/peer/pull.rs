@@ -239,6 +239,29 @@ impl Remote<'_> {
         Ok(fetched.into_iter().collect())
     }
 
+    /// Downloads and stores every chunk `snaps` need that the store lacks, after checking they
+    /// fit in `room`. Returns how many chunks and bytes came in.
+    fn store_missing(
+        &self,
+        blobs: &dyn BlobStore,
+        snaps: &[(Hash, Snapshot)],
+        room: Option<u64>,
+        on_progress: &(dyn Fn(u64, u64) + Sync),
+    ) -> Result<(usize, u64), Failure> {
+        let (chunk_via, estimate) = self.missing_chunks(blobs, snaps, Fetch::Store)?;
+        if let Some(room) = room {
+            check_room(&chunk_via, &estimate, room)?;
+        }
+        let expected: u64 = chunk_via
+            .keys()
+            .map(|c| estimate.get(c).copied().unwrap_or(0))
+            .sum();
+        let todo: Vec<(Hash, Hash)> = chunk_via.into_iter().collect();
+        on_progress(0, expected);
+        let bytes = self.chunks(blobs, &todo, &|done| on_progress(done, expected))?;
+        Ok((todo.len(), bytes))
+    }
+
     /// Returns the chunks we lack, each with a snapshot that makes it readable, and a size estimate
     /// per chunk (file size / chunk count: exact only for single-chunk files).
     #[allow(clippy::type_complexity)]
@@ -324,19 +347,7 @@ pub fn pull_project_reporting(
     let ids: Vec<Hash> = snaps.iter().map(|(h, _)| *h).collect();
     check_heads(&refs, &ids, &here)?;
     let sigs = remote.signatures(&ids)?;
-    let (chunk_via, estimate) = remote.missing_chunks(repo.blobs(), &snaps, Fetch::Store)?;
-    if let Some(room) = room {
-        check_room(&chunk_via, &estimate, room)?;
-    }
-    let expected: u64 = chunk_via
-        .keys()
-        .map(|c| estimate.get(c).copied().unwrap_or(0))
-        .sum();
-    let todo: Vec<(Hash, Hash)> = chunk_via.into_iter().collect();
-    on_progress(0, expected);
-    let bytes = remote.chunks(repo.blobs(), &todo, &|done| {
-        on_progress(done, expected);
-    })?;
+    let (chunks, bytes) = remote.store_missing(repo.blobs(), &snaps, room, on_progress)?;
 
     // Everything is stored and verified: now, and only now, the database learns about it.
     let (pid, name, first_access) = match existing {
@@ -363,7 +374,7 @@ pub fn pull_project_reporting(
         name,
         created: existing.is_none(),
         snapshots: snaps.len(),
-        chunks: todo.len(),
+        chunks,
         bytes,
         unsigned,
         unknown_signer,

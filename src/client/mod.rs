@@ -644,6 +644,27 @@ fn run_purge(http: &Http, project: &str, paths: &[String], yes: bool) -> CliResu
         println!("Nothing in {project:?}'s history matches those paths. Nothing to erase.");
         return Ok(());
     }
+    print_purge_plan(project, plan);
+    if !yes {
+        println!("\ndry run: nothing erased. This can't be undone; add --yes to do it.");
+        return Ok(());
+    }
+    let done = http.post_json(
+        &url,
+        &json!({ "paths": paths, "dry_run": false, "confirm": project }),
+    )?;
+    done.expect_ok()?;
+    println!(
+        "\nErased. Freed {} ({} object(s)).",
+        crate::human::bytes(done.body["bytes_freed"].as_u64().unwrap_or(0)),
+        done.body["objects_removed"].as_u64().unwrap_or(0)
+    );
+    Ok(())
+}
+
+/// What a purge would erase, what it frees, and what stays because something else holds it.
+fn print_purge_plan(project: &str, plan: &serde_json::Value) {
+    let n = |k: &str| plan[k].as_u64().unwrap_or(0);
     println!("Erasing from the history of {project:?}:");
     println!(
         "  {} file(s), {} in {} version(s); {} version(s) get new ids; {} line(s) move",
@@ -693,21 +714,6 @@ fn run_purge(http: &Http, project: &str, paths: &[String], yes: bool) -> CliResu
         );
     }
     println!("  Other computers or nodes that already copied these files keep their copies.");
-    if !yes {
-        println!("\ndry run: nothing erased. This can't be undone; add --yes to do it.");
-        return Ok(());
-    }
-    let done = http.post_json(
-        &url,
-        &json!({ "paths": paths, "dry_run": false, "confirm": project }),
-    )?;
-    done.expect_ok()?;
-    println!(
-        "\nErased. Freed {} ({} object(s)).",
-        crate::human::bytes(done.body["bytes_freed"].as_u64().unwrap_or(0)),
-        done.body["objects_removed"].as_u64().unwrap_or(0)
-    );
-    Ok(())
 }
 
 #[cfg(test)]

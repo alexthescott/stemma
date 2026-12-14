@@ -452,20 +452,20 @@ fn ancestry(repo: &Repo, heads: &[Hash]) -> Result<Vec<Hash>, Failure> {
     Ok(out)
 }
 
-/// Asks the receiver what it lacks. Sends no object.
-pub fn plan_push(
-    repo: &Repo,
-    sink: &dyn Sink,
-    uid: &str,
-    pid: ProjectId,
-    wanted_lines: &[String],
-) -> Result<PushPlan, Failure> {
-    let picked = pick_lines(repo, pid, wanted_lines)?;
-    let heads: Vec<Hash> = picked.iter().map(|(_, h)| *h).collect();
-    let all = ancestry(repo, &heads)?;
-    let mut missing: Vec<Hash> = Vec::new();
-    let mut room = None;
-    let mut sig_algs = Vec::new();
+struct Lacking {
+    snapshots: Vec<Hash>,
+    /// The receiver's room as of its last answer.
+    room: Option<u64>,
+    sig_algs: Vec<Alg>,
+}
+
+/// Which of `all` the receiver lacks, sorted, asked a batch at a time.
+fn snapshots_lacking(sink: &dyn Sink, uid: &str, all: &[Hash]) -> Result<Lacking, Failure> {
+    let mut out = Lacking {
+        snapshots: Vec::new(),
+        room: None,
+        sig_algs: Vec::new(),
+    };
     for batch in all.chunks(HAVE_BATCH) {
         let r = sink.have(
             uid,
@@ -474,16 +474,22 @@ pub fn plan_push(
                 chunks: Vec::new(),
             },
         )?;
-        room = r.room;
-        sig_algs = Alg::accepted_by(&r.sig_algs);
+        out.room = r.room;
+        out.sig_algs = Alg::accepted_by(&r.sig_algs);
         for s in r.snapshots {
-            missing.push(parse_hash(&s)?);
+            out.snapshots.push(parse_hash(&s)?);
         }
     }
-    missing.sort();
+    out.snapshots.sort();
+    Ok(out)
+}
+
+/// The distinct manifests of `snapshots`, counted, and the size of each of their chunks
+/// (estimated from file sizes).
+fn chunk_estimate(repo: &Repo, snapshots: &[Hash]) -> Result<(usize, HashMap<Hash, u64>), Failure> {
     let mut manifests: HashSet<Hash> = HashSet::new();
     let mut estimate: HashMap<Hash, u64> = HashMap::new();
-    for id in &missing {
+    for id in snapshots {
         let info = repo.snapshot(id)?;
         if !manifests.insert(info.snapshot.manifest_id) {
             continue;
@@ -496,12 +502,19 @@ pub fn plan_push(
             }
         }
     }
-    let candidates: Vec<Hash> = {
-        let mut v: Vec<Hash> = estimate.keys().copied().collect();
-        v.sort();
-        v
-    };
-    let mut missing_chunks: Vec<Hash> = Vec::new();
+    Ok((manifests.len(), estimate))
+}
+
+/// Which of the estimated chunks the receiver lacks, and the last room it reported, if any.
+fn chunks_lacking(
+    sink: &dyn Sink,
+    uid: &str,
+    estimate: &HashMap<Hash, u64>,
+) -> Result<(Vec<Hash>, Option<u64>), Failure> {
+    let mut candidates: Vec<Hash> = estimate.keys().copied().collect();
+    candidates.sort();
+    let mut lacking = Vec::new();
+    let mut room = None;
     for batch in candidates.chunks(HAVE_BATCH) {
         let r = sink.have(
             uid,
@@ -512,9 +525,29 @@ pub fn plan_push(
         )?;
         room = r.room.or(room);
         for c in r.chunks {
-            missing_chunks.push(parse_hash(&c)?);
+            lacking.push(parse_hash(&c)?);
         }
     }
+    Ok((lacking, room))
+}
+
+/// Asks the receiver what it lacks. Sends no object.
+pub fn plan_push(
+    repo: &Repo,
+    sink: &dyn Sink,
+    uid: &str,
+    pid: ProjectId,
+    wanted_lines: &[String],
+) -> Result<PushPlan, Failure> {
+    let picked = pick_lines(repo, pid, wanted_lines)?;
+    let heads: Vec<Hash> = picked.iter().map(|(_, h)| *h).collect();
+    let all = ancestry(repo, &heads)?;
+    let lacking = snapshots_lacking(sink, uid, &all)?;
+    let missing = lacking.snapshots;
+    let (manifests, estimate) = chunk_estimate(repo, &missing)?;
+    let (missing_chunks, chunk_room) = chunks_lacking(sink, uid, &estimate)?;
+    let room = chunk_room.or(lacking.room);
+    let sig_algs = lacking.sig_algs;
     let est_bytes = missing_chunks
         .iter()
         .map(|c| estimate.get(c).copied().unwrap_or(0))
@@ -525,7 +558,7 @@ pub fn plan_push(
             .map(|(n, h)| (n.clone(), h.to_hex()))
             .collect(),
         snapshots: missing.iter().map(|h| h.to_hex()).collect(),
-        manifests: manifests.len(),
+        manifests,
         chunks: missing_chunks.len(),
         est_bytes,
         room,
