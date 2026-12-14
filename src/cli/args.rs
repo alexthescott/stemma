@@ -423,24 +423,23 @@ pub(super) struct MergeArgs {
     pub(super) author: Option<String>,
 }
 
-/// The `reconcile` action flags. When several are set, they win in this order: `stash`,
-/// `reapply`, `discard_stash`, `take_theirs`, `apply`.
+/// The `reconcile` action flags: at most one (none inspects).
 #[derive(Args)]
 pub(super) struct ReconcileFlags {
     /// Bring the node's newer version in without losing local changes (preview without --yes).
-    #[arg(long)]
+    #[arg(long, group = "reconcile_action")]
     pub(super) apply: bool,
     /// Set this folder's changes aside and bring it to the node's newest version.
-    #[arg(long, conflicts_with_all = ["apply", "reapply"])]
+    #[arg(long, group = "reconcile_action")]
     pub(super) stash: bool,
     /// Put a stash back on top of the folder (preview without --yes).
-    #[arg(long)]
+    #[arg(long, group = "reconcile_action")]
     pub(super) reapply: bool,
     /// Forget the waiting stash (the copies stay in `.stemma-trash/`).
-    #[arg(long)]
+    #[arg(long, group = "reconcile_action")]
     pub(super) discard_stash: bool,
     /// Make the folder match the node's newest version. Pushes local changes first.
-    #[arg(long)]
+    #[arg(long, group = "reconcile_action")]
     pub(super) take_theirs: bool,
     /// With --take-theirs: do not push local changes first (they stay in `.stemma-trash/`).
     #[arg(long, requires = "take_theirs")]

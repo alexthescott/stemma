@@ -243,9 +243,16 @@ pub fn peer_command(dd: &DataDir, repo: &mut Repo, command: PeerCommand) -> CliR
             peer,
             project,
             lines,
-            dry_run,
+            dry_run: true,
             json,
-        } => push_to(dd, repo, &peer, &project, &lines, dry_run, json),
+        } => preview_push(dd, repo, &peer, &project, &lines, json),
+        PeerCommand::Push {
+            peer,
+            project,
+            lines,
+            dry_run: false,
+            json,
+        } => push_to(dd, repo, &peer, &project, &lines, json),
         PeerCommand::Check {
             peer,
             project,
@@ -432,6 +439,13 @@ impl Reached {
         SignFor {
             key: &self.key,
             to: &self.peer.pubkey,
+        }
+    }
+
+    fn sink(&self) -> HttpSink<'_> {
+        HttpSink {
+            http: &self.http,
+            signer: self.signer(),
         }
     }
 }
@@ -661,30 +675,54 @@ fn check_peer(
     Ok(())
 }
 
+/// A push worked out against the peer: what it lacks of the project's lines.
+struct PlannedPush {
+    to: Reached,
+    pid: ProjectId,
+    uid: String,
+    plan: PushPlan,
+}
+
+fn plan_push_to(
+    dd: &DataDir,
+    repo: &Repo,
+    peer: &str,
+    project: &str,
+    lines: &[String],
+) -> Result<PlannedPush, Box<dyn std::error::Error>> {
+    let to = connect(dd, repo, peer)?;
+    let pid = repo.project_id(project)?;
+    let uid = repo.project_uid(project)?;
+    let plan = plan_push(repo, &to.sink(), &uid, pid, lines)?;
+    Ok(PlannedPush { to, pid, uid, plan })
+}
+
+/// `peer push --dry-run`: shows what would be sent and sends nothing.
+fn preview_push(
+    dd: &DataDir,
+    repo: &Repo,
+    peer: &str,
+    project: &str,
+    lines: &[String],
+    json: bool,
+) -> CliResult {
+    let p = plan_push_to(dd, repo, peer, project, lines)?;
+    print_push_plan(&p.plan, json)
+}
+
 fn push_to(
     dd: &DataDir,
     repo: &mut Repo,
     peer: &str,
     project: &str,
     lines: &[String],
-    dry_run: bool,
     json: bool,
 ) -> CliResult {
-    let c = connect(dd, repo, peer)?;
-    let pid = repo.project_id(project)?;
-    let uid = repo.project_uid(project)?;
-    let sink = HttpSink {
-        http: &c.http,
-        signer: c.signer(),
-    };
-    let plan = plan_push(repo, &sink, &uid, pid, lines)?;
-    if dry_run {
-        return print_push_plan(&plan, json);
-    }
-    let report = push_with_plan(repo, &sink, &uid, &plan)?;
-    repo.note_peer_activity(c.peer.id, pid, "push")?;
+    let p = plan_push_to(dd, repo, peer, project, lines)?;
+    let report = push_with_plan(repo, &p.to.sink(), &p.uid, &p.plan)?;
+    repo.note_peer_activity(p.to.peer.id, p.pid, "push")?;
     if json {
-        println!("{}", json!({ "report": report, "peer": c.peer.name }));
+        println!("{}", json!({ "report": report, "peer": p.to.peer.name }));
     } else {
         println!(
             "Pushed {} version(s), {} piece(s), {}. On {peer} the lines are: {}",

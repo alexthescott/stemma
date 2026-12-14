@@ -200,6 +200,35 @@ mod tests {
     use super::users::*;
 
     #[test]
+    fn reconcile_takes_one_action_at_a_time() {
+        use clap::Parser;
+        let parse = |flags: &[&str]| {
+            let mut argv = vec!["stemma", "reconcile", "folder"];
+            argv.extend_from_slice(flags);
+            super::args::Cli::try_parse_from(argv)
+        };
+        for one in [
+            "--apply",
+            "--stash",
+            "--reapply",
+            "--discard-stash",
+            "--take-theirs",
+        ] {
+            assert!(parse(&[one]).is_ok(), "{one} alone");
+        }
+        assert!(parse(&[]).is_ok(), "no action inspects");
+        assert!(parse(&["--take-theirs", "--no-push"]).is_ok());
+        for two in [
+            ["--apply", "--reapply"],
+            ["--reapply", "--discard-stash"],
+            ["--discard-stash", "--take-theirs"],
+            ["--take-theirs", "--apply"],
+        ] {
+            assert!(parse(&two).is_err(), "{two:?} together is refused");
+        }
+    }
+
+    #[test]
     fn admin_password_file_is_first_line_and_policy_checked() {
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("pw");
