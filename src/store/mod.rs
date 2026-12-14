@@ -4,7 +4,7 @@ mod loose;
 mod measure;
 
 pub use chunk::{ingest_reader, ingest_reader_unsynced, write_file, FileRecord, MAX_CHUNK};
-pub use loose::{Located, LooseFileStore};
+pub use loose::{Located, LooseFileStore, Sharing};
 pub use measure::Measure;
 
 use crate::model::Hash;

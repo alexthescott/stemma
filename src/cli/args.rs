@@ -343,6 +343,17 @@ pub(super) enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Make a folder's big files that the store already keeps share disk space with it
+    /// (copy-on-write clones), freeing the store's separate copies. Same drive only. Without
+    /// --yes it only reports what it would free.
+    ShareSpace {
+        /// The folder whose files to share (often one you snapshot or sync).
+        #[arg(long)]
+        dir: PathBuf,
+        /// Actually replace the copies (the default is a dry run).
+        #[arg(long)]
+        yes: bool,
+    },
     /// Find (and with --delete, remove) objects no snapshot can reach.
     Gc {
         /// Actually delete. Without this flag gc only reports (dry run).

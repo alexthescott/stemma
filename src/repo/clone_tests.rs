@@ -210,3 +210,67 @@ fn a_checkout_of_a_cloned_version_is_cloned_back_and_editing_it_changes_nothing_
         noise(6 << 20, 1)
     );
 }
+
+#[test]
+fn share_space_turns_separate_copies_into_clones_only_after_a_dry_run_and_only_for_stored_content()
+{
+    let d = tempfile::TempDir::new().unwrap();
+    let root = d.path().join("store");
+    let mut copies = super::DataDir::init(&root).unwrap();
+    copies.config.clone_files = false;
+    let mut r = Repo::open(&copies).unwrap();
+    let folder = d.path().join("session");
+    session(&folder);
+    let pid = r.create_project("song").unwrap();
+    let (snap, none) = snapshot(&mut r, pid, &folder);
+    assert_eq!(none, 0);
+    // A take changed since that snapshot: not what the store keeps.
+    fs::write(folder.join("Samples/take 2.wav"), noise(5 << 20, 99)).unwrap();
+    let loose_before = r.blobs().list().unwrap();
+
+    let dd = super::DataDir::open(&root).unwrap();
+    let dry = super::share_space(&dd, &r, &folder, false).unwrap();
+    assert_eq!((dry.matched, dry.not_stored), (1, 1));
+    assert!(dry.chunks > 0 && dry.bytes >= 6 << 20);
+    assert_eq!(
+        r.blobs().list().unwrap(),
+        loose_before,
+        "a dry run changes nothing"
+    );
+    assert_eq!(file_objects(&root), 0);
+
+    let done = super::share_space(&dd, &r, &folder, true).unwrap();
+    if done.cannot_clone > 0 {
+        return; // this temp folder cannot clone: nothing was changed
+    }
+    assert_eq!((done.chunks, done.bytes), (dry.chunks, dry.bytes));
+    assert_eq!(file_objects(&root), 1);
+    assert_eq!(
+        r.blobs().list().unwrap(),
+        loose_before,
+        "every chunk is still held, now partly as pointers"
+    );
+    let loose_now = fs::read_dir(root.join("objects"))
+        .unwrap()
+        .flat_map(|s| fs::read_dir(s.unwrap().path()).unwrap())
+        .count();
+    assert_eq!(loose_now, loose_before.len() - done.chunks);
+    assert!(verify(&r, None).unwrap().is_ok());
+
+    // The folder's file is edited in place; the version stays as it was.
+    fs::write(folder.join("Samples/take 1.wav"), b"new take").unwrap();
+    let out = d.path().join("restored");
+    super::checkout(&r, &snap, &out).unwrap();
+    assert_eq!(
+        fs::read(out.join("Samples/take 1.wav")).unwrap(),
+        noise(6 << 20, 1)
+    );
+    let plan = gc_plan(&r, Duration::ZERO).unwrap();
+    assert_empty!(plan.garbage);
+    gc_execute(&r, &plan).unwrap();
+    assert!(verify(&r, None).unwrap().is_ok());
+
+    // Nothing left to do the second time.
+    let again = super::share_space(&dd, &r, &folder, true).unwrap();
+    assert_eq!(again.chunks, 0);
+}

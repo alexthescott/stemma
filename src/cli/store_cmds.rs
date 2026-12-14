@@ -99,6 +99,7 @@ pub(super) fn store_command(command: Command, root: &Path) -> CliResult {
         Command::RestoreStore { from, to, yes } => restore_store(&from, &to, yes),
         Command::Serve(args) => serve_command(root, &args),
         Command::Gc { delete, grace_secs } => gc_command(root, delete, grace_secs),
+        Command::ShareSpace { dir, yes } => share_space_command(root, &dir, yes),
         Command::Previews {
             command: PreviewsCommand::Prune { max_mb, delete },
         } => prune_previews_command(root, max_mb, delete),
@@ -931,6 +932,42 @@ fn known_store(root: &Path) -> bool {
     super::user_config_path()
         .and_then(|c| crate::repo::remembered_store(&c))
         .is_some_and(|(dir, id)| dir == root && id.is_some())
+}
+
+fn share_space_command(root: &Path, dir: &Path, yes: bool) -> CliResult {
+    let dd = DataDir::open(root)?;
+    // Exclusive: loose copies are removed, so no server may be reading them.
+    let _lock = dd.lock_exclusive()?;
+    let repo = Repo::open(&dd)?;
+    let r = crate::repo::share_space(&dd, &repo, dir, yes)?;
+    let hb = crate::human::bytes;
+    println!(
+        "{} big file{} match stored content; {} do not (new or changed, left alone)",
+        r.matched,
+        if r.matched == 1 { "" } else { "s" },
+        r.not_stored
+    );
+    if yes {
+        println!(
+            "freed {} ({} separate copies now share space with the folder)",
+            hb(r.bytes),
+            r.chunks
+        );
+    } else {
+        println!(
+            "would free up to {} ({} separate copies); run again with --yes to do it",
+            hb(r.bytes),
+            r.chunks
+        );
+    }
+    if r.cannot_clone > 0 {
+        println!(
+            "{} could not share space: the folder and the store are on different drives, or this \
+             drive cannot clone (see docs/install.md, \"Sharing disk space\")",
+            r.cannot_clone
+        );
+    }
+    Ok(())
 }
 
 fn gc_command(root: &Path, delete: bool, grace_secs: u64) -> CliResult {

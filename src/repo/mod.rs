@@ -22,6 +22,7 @@ pub use purge::PurgePlan;
 mod nodes_tests;
 mod remote;
 mod removals;
+mod share;
 mod sigs;
 pub(crate) mod storage;
 mod tokens;
@@ -42,6 +43,7 @@ pub use edit::{
 };
 pub use filemeta::{MetaMerge, MetaSet, Note, LABEL_COLORS, MAX_NOTE_CHARS};
 pub use gc::{gc_execute, gc_plan};
+pub use share::share_space;
 
 /// The `store_features` name for file objects and extent pointers (docs/spec.md §5).
 pub const FILE_OBJECTS: &str = "file_objects";

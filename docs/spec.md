@@ -130,6 +130,7 @@ A **single-node** system. Done when all of the following work:
 - `stemma fork <project> --from <snapshot|line> --line <newname>`
 - `stemma checkout <project> <snapshot|line> --to <empty dir>`: materialize a version as real files (DAWs need real files on disk).
 - `stemma verify [--project X] [--repair]`: rehash chunks, report corruption and missing objects. `--repair` moves objects whose bytes no longer match their hash into `quarantine/` (never deleted), since a store never rewrites an object it already holds; uploading the same content again, or copying it from a backup, then stores a good copy.
+- `stemma share-space --dir <folder> [--yes]`: **dry run by default**. Turns the store's separate copies of a folder's big files that still match stored content into clones (§5, "File objects"), deleting a loose chunk only after a pointer serving its exact bytes is durable.
 - `stemma gc [--dry-run]`: **dry-run by default**. Remove chunks unreachable from any snapshot. Never delete anything reachable from any line head, any snapshot, or any fork. Err heavily on the side of keeping data.
 **Web UI** (login required):
 - Login page. Single admin user in Phase 1 (schema already supports many).

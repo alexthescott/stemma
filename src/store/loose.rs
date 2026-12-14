@@ -196,6 +196,35 @@ impl LooseFileStore {
     }
 
     fn adopt_clone(&self, staged: &Path) -> Result<super::FileRecord, StoreError> {
+        let (file_hash, parts, size) = self.prepare_clone(staged)?;
+        self.place_file_object(staged, &file_hash)?;
+        // The file object is durable before any pointer names it.
+        for &(id, offset, len) in &parts {
+            if self.path_for(&id).is_file() {
+                let _ = touch(&self.path_for(&id));
+                continue;
+            }
+            let pointer = self.extent_path(&id);
+            if pointer.is_file() && touch(&pointer).is_ok() {
+                continue;
+            }
+            let x = Extent {
+                file: file_hash,
+                offset,
+                len,
+            };
+            self.queue(id, &x.encode(), pointer)?;
+        }
+        Ok(super::FileRecord {
+            size,
+            file_hash,
+            chunks: parts.into_iter().map(|p| p.0).collect(),
+        })
+    }
+
+    /// Starts gc's grace period on a fresh clone and chunks it: (file hash, (chunk, offset, len)
+    /// in order, size).
+    fn prepare_clone(&self, staged: &Path) -> Result<Chunked, StoreError> {
         let meta = fs::symlink_metadata(staged)?;
         if !meta.file_type().is_file() {
             return Err(StoreError::Io(io::Error::new(
@@ -207,32 +236,18 @@ impl LooseFileStore {
         // read-only); ours starts gc's grace period now.
         touch_any(staged)?;
         File::open(staged)?.sync_all()?;
-        let mut file_hasher = crate::model::Hasher::new();
-        let mut parts: Vec<(Hash, u64, u64)> = Vec::new();
-        let mut size = 0u64;
-        let reader = File::open(staged)?;
-        for chunk in fastcdc::v2020::StreamCDC::new(
-            reader,
-            super::chunk::MIN_CHUNK,
-            super::chunk::AVG_CHUNK,
-            super::chunk::MAX_CHUNK,
-        ) {
-            let chunk = match chunk {
-                Ok(c) => c,
-                Err(fastcdc::v2020::Error::Empty) => break,
-                Err(e) => return Err(io::Error::from(e).into()),
-            };
-            file_hasher.update(&chunk.data);
-            parts.push((Hash::of(&chunk.data), chunk.offset, chunk.length as u64));
-            size += chunk.length as u64;
-        }
+        let (file_hash, parts, size) = chunk_ranges(File::open(staged)?)?;
         if size != meta.len() {
             return Err(StoreError::Io(io::Error::other(
                 "the clone changed while it was being read",
             )));
         }
-        let file_hash = file_hasher.finalize();
-        let dest = self.file_path(&file_hash);
+        Ok((file_hash, parts, size))
+    }
+
+    /// Moves a prepared clone to `files/` (or drops it when that file object exists already).
+    fn place_file_object(&self, staged: &Path, file_hash: &Hash) -> Result<(), StoreError> {
+        let dest = self.file_path(file_hash);
         let Some(shard) = dest.parent() else {
             return Err(StoreError::Io(io::Error::other(
                 "file object path has no shard",
@@ -256,14 +271,55 @@ impl LooseFileStore {
                 Err(e) => return Err(e.into()),
             }
         }
-        // The file object is durable before any pointer names it.
-        for &(id, offset, len) in &parts {
-            if self.path_for(&id).is_file() {
-                let _ = touch(&self.path_for(&id));
-                continue;
+        Ok(())
+    }
+
+    /// Reclaim: when the file at `src` holds content `wanted` says the store keeps, makes it a
+    /// clone and replaces each loose chunk of it by a pointer into that clone, freeing the loose
+    /// copies. With `apply` false, only reads `src` and reports what would be freed. A pointer is
+    /// durable and read back before its loose chunk goes, so a crash leaves both, never neither.
+    /// Why: docs/decisions/2026-12-13-store-clone-file-objects.md, "Reclaiming space".
+    pub fn share_space_with(
+        &self,
+        src: &Path,
+        wanted: &dyn Fn(&Hash) -> bool,
+        apply: bool,
+    ) -> Result<Sharing, StoreError> {
+        if !apply {
+            let (file_hash, parts, _) = chunk_ranges(File::open(src)?)?;
+            if !wanted(&file_hash) {
+                return Ok(Sharing::NotStored);
             }
-            let pointer = self.extent_path(&id);
-            if pointer.is_file() && touch(&pointer).is_ok() {
+            let (n, bytes) = self.loose_among(&parts);
+            return Ok(Sharing::Would { chunks: n, bytes });
+        }
+        if !self.clones {
+            return Ok(Sharing::CannotClone);
+        }
+        let (staged, _) = self.new_tmp_name("clone")?;
+        if crate::platform::clone::clone_file(src, &staged)?
+            == crate::platform::clone::Cloned::Unsupported
+        {
+            return Ok(Sharing::CannotClone);
+        }
+        let prepared = self.prepare_clone(&staged);
+        let (file_hash, parts, _) = match prepared {
+            Ok(p) => p,
+            Err(e) => {
+                let _ = make_writable(&staged);
+                let _ = fs::remove_file(&staged);
+                return Err(e);
+            }
+        };
+        if !wanted(&file_hash) {
+            let _ = make_writable(&staged);
+            let _ = fs::remove_file(&staged);
+            return Ok(Sharing::NotStored);
+        }
+        self.place_file_object(&staged, &file_hash)?;
+        let mut swapped: Vec<(Hash, Extent)> = Vec::new();
+        for &(id, offset, len) in &parts {
+            if !self.path_for(&id).is_file() || swapped.iter().any(|(s, _)| *s == id) {
                 continue;
             }
             let x = Extent {
@@ -271,13 +327,49 @@ impl LooseFileStore {
                 offset,
                 len,
             };
-            self.queue(id, &x.encode(), pointer)?;
+            let pointer = self.extent_path(&id);
+            if !pointer.is_file() {
+                self.queue(id, &x.encode(), pointer)?;
+            }
+            swapped.push((id, x));
         }
-        Ok(super::FileRecord {
-            size,
-            file_hash,
-            chunks: parts.into_iter().map(|p| p.0).collect(),
-        })
+        self.flush()?;
+        let (mut chunks, mut bytes) = (0, 0);
+        for (id, _) in swapped {
+            // Whatever pointer is there now (ours, or one from an earlier run) must serve the
+            // exact bytes before the loose copy goes.
+            let Some(x) = self.extent_of(&id)? else {
+                continue;
+            };
+            let good = self
+                .read_extent(&id, &x, 0, u64::MAX)
+                .is_ok_and(|b| Hash::of(&b) == id);
+            if !good {
+                continue;
+            }
+            match fs::remove_file(self.path_for(&id)) {
+                Ok(()) => {
+                    chunks += 1;
+                    bytes += x.len;
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(Sharing::Done { chunks, bytes })
+    }
+
+    /// Distinct chunks among `parts` held loose, and their bytes.
+    fn loose_among(&self, parts: &[(Hash, u64, u64)]) -> (usize, u64) {
+        let mut seen = HashSet::new();
+        let (mut n, mut bytes) = (0, 0);
+        for &(id, _, len) in parts {
+            if seen.insert(id) && self.path_for(&id).is_file() {
+                n += 1;
+                bytes += len;
+            }
+        }
+        (n, bytes)
     }
 
     /// Removes file objects no extent pointer names and older than `grace`. Returns how many and
@@ -633,6 +725,45 @@ impl LooseFileStore {
         let pointer = self.extent_path(id);
         pointer.is_file() && (touch(&pointer).is_ok() || pointer.is_file())
     }
+}
+
+/// What [`LooseFileStore::share_space_with`] did, or would do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sharing {
+    /// The file's content is not something the store keeps: left alone.
+    NotStored,
+    /// This drive, or this pair of places, cannot clone.
+    CannotClone,
+    /// Dry run: loose chunks that would be replaced, and their bytes.
+    Would { chunks: usize, bytes: u64 },
+    /// Loose chunks replaced by pointers into the clone, and the bytes freed.
+    Done { chunks: usize, bytes: u64 },
+}
+
+/// A file's hash, its chunks as (id, offset, len) in order, and its size.
+type Chunked = (Hash, Vec<(Hash, u64, u64)>, u64);
+
+/// Chunks a reader as ingest does.
+fn chunk_ranges(reader: impl Read) -> Result<Chunked, StoreError> {
+    let mut file_hasher = crate::model::Hasher::new();
+    let mut parts = Vec::new();
+    let mut size = 0u64;
+    for chunk in fastcdc::v2020::StreamCDC::new(
+        reader,
+        super::chunk::MIN_CHUNK,
+        super::chunk::AVG_CHUNK,
+        super::chunk::MAX_CHUNK,
+    ) {
+        let chunk = match chunk {
+            Ok(c) => c,
+            Err(fastcdc::v2020::Error::Empty) => break,
+            Err(e) => return Err(io::Error::from(e).into()),
+        };
+        file_hasher.update(&chunk.data);
+        parts.push((Hash::of(&chunk.data), chunk.offset, chunk.length as u64));
+        size += chunk.length as u64;
+    }
+    Ok((file_hasher.finalize(), parts, size))
 }
 
 /// Where a held object lives.

@@ -133,6 +133,27 @@ still hashes every restored file.
   shared is not portable. `stemma status --json` reports `shares_space` when any file object
   exists.
 
+### Reclaiming space
+
+A store made before this change, or with `clone_files = false`, keeps separate copies. The
+command `stemma share-space --dir <folder>` turns those copies into clones of a folder that still
+holds the same content:
+
+- It looks only at big files (4 MiB and up) whose whole-file hash some stored version holds. A
+  file changed since then is left alone. It never follows symlinks and never enters the data
+  directory.
+- **It is a dry run unless given `--yes`.** The dry run only reads, and reports how many loose
+  copies and bytes it would free.
+- With `--yes`, for each matching file:
+  1. The file is cloned and the clone hashed, as for a snapshot.
+  2. A pointer is written for each of its chunks that is held loose, and all pointers are made
+     durable.
+  3. Each pointer is read back, and the loose chunk is deleted only if the bytes hash to its id.
+     A crash leaves both copies, never neither, and the next run finishes the job.
+- It takes the store's exclusive lock (no server running), as `gc` does.
+- The chunk ids do not change, so every version, peer and backup is untouched. A loose chunk
+  that other files also used is served from the pointer from then on.
+
 ### Database
 
 One append-only migration adds `store_features(name, since)`. A snapshot or handoff that stores
@@ -150,7 +171,6 @@ conversion: they simply have no `files/` or `extents/` yet.
 - The live Mac Mini store is on a separate USB volume, so it never clones; this helps stores on
   the same volume as the work.
 - Not built yet (`docs/ideas.md`):
-  - turning existing loose chunks into clones of a folder that still matches ("reclaim");
   - NTFS protected hard links;
   - "online-only" archived projects through the Cloud Files API.
 - The Windows path was compiled and reviewed, but not yet run on a real ReFS or Dev Drive volume
@@ -167,4 +187,5 @@ conversion: they simply have no `files/` or `extents/` yet.
   (`targets_this_computer`), `src/repo/checkout.rs`, `BlobStore::clone_out`
 - `src/repo/gc.rs`, `purge.rs`, `delete.rs`, `verify.rs` (`quarantine`), `backup.rs`
   (`copy_extent`), `datadir.rs` (`clone_files`), `src/db/mod.rs` (migration)
-- `src/client/status.rs` (`shares_space`), `src/cli/store_cmds.rs` (snapshot report)
+- `src/client/status.rs` (`shares_space`), `src/cli/store_cmds.rs` (snapshot report,
+  `share_space_command`), `src/repo/share.rs`, `LooseFileStore::share_space_with`

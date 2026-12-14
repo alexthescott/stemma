@@ -94,6 +94,10 @@ Limits worth knowing:
 - Windows turns on Defender's "performance mode" for it, which scans less.
 - Microsoft describes it as meant for developer work. It works for any files.
 
+A store made before this, or set to keep separate copies, can be switched over for a folder that
+still holds what was stored: `stemma share-space --dir <folder>` says how much it would free, and
+`--yes` does it (with no server running, like `stemma gc`).
+
 A clone shares blocks with your file, so one bad block on the drive damages both. Keep a backup on
 another drive (`stemma backup`) or a second node either way. To keep a separate copy even on a drive
 that could share, set `clone_files = false` in the store's `config.toml`.
