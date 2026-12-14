@@ -856,9 +856,33 @@ fn member(r: &mut Repo, name: &str) -> i64 {
         .unwrap()
 }
 
-#[test]
-fn access_levels_and_require() {
-    let (_d, mut r) = repo();
+fn as_member(user_id: i64) -> Who {
+    Who {
+        user_id,
+        role: Role::Member,
+    }
+}
+
+fn as_admin(user_id: i64) -> Who {
+    Who {
+        user_id,
+        role: Role::Admin,
+    }
+}
+
+/// "album", owned by olga and shown to vera; sam is a member with no share, boss an admin.
+struct Album {
+    _dir: tempfile::TempDir,
+    r: Repo,
+    p: ProjectId,
+    admin: i64,
+    olga: i64,
+    vera: i64,
+    sam: i64,
+}
+
+fn album_shown_to_vera() -> Album {
+    let (dir, mut r) = repo();
     let admin = r
         .create_user_with_role("boss", "$argon2id$x", Role::Admin)
         .unwrap();
@@ -869,158 +893,83 @@ fn access_levels_and_require() {
     );
     let p = r.create_project_owned("album", olga).unwrap();
     r.set_member(p, "vera", Access::Viewer).unwrap();
+    Album {
+        _dir: dir,
+        r,
+        p,
+        admin,
+        olga,
+        vera,
+        sam,
+    }
+}
 
+#[test]
+fn access_comes_only_from_a_membership() {
+    let Album {
+        r,
+        p,
+        admin,
+        olga,
+        vera,
+        sam,
+        ..
+    } = album_shown_to_vera();
     assert_eq!(
-        r.access(
-            p,
-            Who {
-                user_id: admin,
-                role: Role::Admin
-            }
-        )
-        .unwrap(),
+        r.access(p, as_admin(admin)).unwrap(),
         Access::None,
         "being an admin grants no access to other people's projects"
     );
-    assert!(matches!(
-        r.require(
-            "album",
-            Who {
-                user_id: admin,
-                role: Role::Admin
-            },
-            Access::Viewer
-        ),
-        Err(RepoError::NotFound(_))
-    ));
-    assert_eq!(
-        r.access(
-            p,
-            Who {
-                user_id: olga,
-                role: Role::Member
-            }
-        )
-        .unwrap(),
-        Access::Owner
-    );
-    assert_eq!(
-        r.access(
-            p,
-            Who {
-                user_id: vera,
-                role: Role::Member
-            }
-        )
-        .unwrap(),
-        Access::Viewer
-    );
-    assert_eq!(
-        r.access(
-            p,
-            Who {
-                user_id: sam,
-                role: Role::Member
-            }
-        )
-        .unwrap(),
-        Access::None
-    );
+    assert_eq!(r.access(p, as_member(olga)).unwrap(), Access::Owner);
+    assert_eq!(r.access(p, as_member(vera)).unwrap(), Access::Viewer);
+    assert_eq!(r.access(p, as_member(sam)).unwrap(), Access::None);
     assert!(Access::Viewer < Access::Editor && Access::Editor < Access::Owner);
+}
 
-    assert!(r
-        .require(
-            "album",
-            Who {
-                user_id: vera,
-                role: Role::Member
-            },
-            Access::Viewer
-        )
-        .is_ok());
+#[test]
+fn require_refuses_too_little_and_hides_what_you_cannot_see() {
+    let Album {
+        r,
+        admin,
+        olga,
+        vera,
+        sam,
+        ..
+    } = album_shown_to_vera();
+    assert!(r.require("album", as_member(vera), Access::Viewer).is_ok());
     assert!(matches!(
-        r.require(
-            "album",
-            Who {
-                user_id: vera,
-                role: Role::Member
-            },
-            Access::Editor
-        ),
+        r.require("album", as_member(vera), Access::Editor),
         Err(RepoError::Forbidden(_))
     ));
+    for who in [as_member(sam), as_admin(admin)] {
+        assert!(matches!(
+            r.require("album", who, Access::Viewer),
+            Err(RepoError::NotFound(_))
+        ));
+    }
     assert!(matches!(
-        r.require(
-            "album",
-            Who {
-                user_id: sam,
-                role: Role::Member
-            },
-            Access::Viewer
-        ),
-        Err(RepoError::NotFound(_))
-    ));
-    assert!(matches!(
-        r.require(
-            "nope",
-            Who {
-                user_id: olga,
-                role: Role::Member
-            },
-            Access::Viewer
-        ),
+        r.require("nope", as_member(olga), Access::Viewer),
         Err(RepoError::NotFound(_))
     ));
     // A project you can't see looks exactly like one that doesn't exist.
     let hidden = r
-        .require(
-            "album",
-            Who {
-                user_id: sam,
-                role: Role::Member,
-            },
-            Access::Viewer,
-        )
+        .require("album", as_member(sam), Access::Viewer)
         .unwrap_err()
         .to_string();
     let missing = r
-        .require(
-            "nope",
-            Who {
-                user_id: sam,
-                role: Role::Member,
-            },
-            Access::Viewer,
-        )
+        .require("nope", as_member(sam), Access::Viewer)
         .unwrap_err()
         .to_string();
     assert_eq!(hidden.replace("album", "X"), missing.replace("nope", "X"));
+}
 
+#[test]
+fn sharing_again_changes_the_level_and_removing_ends_it() {
+    let Album { mut r, p, vera, .. } = album_shown_to_vera();
     r.set_member(p, "vera", Access::Editor).unwrap();
-    assert_eq!(
-        r.access(
-            p,
-            Who {
-                user_id: vera,
-                role: Role::Member
-            }
-        )
-        .unwrap(),
-        Access::Editor,
-        "re-sharing changes the level"
-    );
+    assert_eq!(r.access(p, as_member(vera)).unwrap(), Access::Editor);
     r.remove_member(p, "vera").unwrap();
-    assert_eq!(
-        r.access(
-            p,
-            Who {
-                user_id: vera,
-                role: Role::Member
-            }
-        )
-        .unwrap(),
-        Access::None
-    );
+    assert_eq!(r.access(p, as_member(vera)).unwrap(), Access::None);
     assert!(matches!(
         r.remove_member(p, "vera"),
         Err(RepoError::NotFound(_))
@@ -1120,44 +1069,16 @@ fn projects_for_filters_by_access() {
     r.create_project("nobodys").unwrap();
     let names =
         |v: Vec<(ProjectInfo, Access)>| v.into_iter().map(|(p, _)| p.name).collect::<Vec<_>>();
-    assert_eq!(
-        names(
-            r.projects_for(Who {
-                user_id: olga,
-                role: Role::Member
-            })
-            .unwrap()
-        ),
-        ["olgas"]
-    );
-    assert_empty!(r
-        .projects_for(Who {
-            user_id: sam,
-            role: Role::Member
-        })
-        .unwrap());
+    assert_eq!(names(r.projects_for(as_member(olga)).unwrap()), ["olgas"]);
+    assert_empty!(r.projects_for(as_member(sam)).unwrap());
     // An admin is just another person here: nothing is theirs until it is shared with them.
     let boss = r
         .create_user_with_role("boss", "$argon2id$x", Role::Admin)
         .unwrap();
-    assert_empty!(r
-        .projects_for(Who {
-            user_id: boss,
-            role: Role::Admin
-        })
-        .unwrap());
+    assert_empty!(r.projects_for(as_admin(boss)).unwrap());
     r.set_member(r.project_id("olgas").unwrap(), "boss", Access::Viewer)
         .unwrap();
-    assert_eq!(
-        names(
-            r.projects_for(Who {
-                user_id: boss,
-                role: Role::Admin
-            })
-            .unwrap()
-        ),
-        ["olgas"]
-    );
+    assert_eq!(names(r.projects_for(as_admin(boss)).unwrap()), ["olgas"]);
 }
 
 #[test]
@@ -1219,17 +1140,7 @@ fn removing_a_user_drops_their_memberships() {
     r.set_member(p, "vera", Access::Viewer).unwrap();
     r.remove_user("vera").unwrap();
     assert_empty!(r.members(p).unwrap());
-    assert_eq!(
-        r.access(
-            p,
-            Who {
-                user_id: vera,
-                role: Role::Member
-            }
-        )
-        .unwrap(),
-        Access::None
-    );
+    assert_eq!(r.access(p, as_member(vera)).unwrap(), Access::None);
 }
 
 #[test]
@@ -1244,17 +1155,7 @@ fn a_sole_owner_cannot_be_removed_until_someone_else_owns_the_project() {
     let kim = member(&mut r, "kim");
     r.set_member(p, "kim", Access::Editor).unwrap();
     r.remove_user("kim").unwrap();
-    assert_eq!(
-        r.access(
-            p,
-            Who {
-                user_id: kim,
-                role: Role::Member
-            }
-        )
-        .unwrap(),
-        Access::None
-    );
+    assert_eq!(r.access(p, as_member(kim)).unwrap(), Access::None);
     let err = r.remove_user("vera").unwrap_err().to_string();
     assert!(err.contains("album"), "names the project: {err}");
     assert!(
@@ -1954,25 +1855,13 @@ fn archiving_hides_a_project_but_keeps_everything() {
     assert!(r.projects().unwrap().is_empty(), "hidden from the list");
     assert!(r.is_archived(p).unwrap());
     assert!(matches!(
-        r.require("album", Who { user_id: olga, role: Role::Member }, Access::Viewer),
+        r.require("album", as_member(olga), Access::Viewer),
         Err(RepoError::Forbidden(m)) if m.contains("archived")
     ));
     assert!(r
-        .require_incl_archived(
-            "album",
-            Who {
-                user_id: olga,
-                role: Role::Member
-            },
-            Access::Owner
-        )
+        .require_incl_archived("album", as_member(olga), Access::Owner)
         .is_ok());
-    let listed = r
-        .archived_projects_for(Who {
-            user_id: olga,
-            role: Role::Member,
-        })
-        .unwrap();
+    let listed = r.archived_projects_for(as_member(olga)).unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].project.name, "album");
     assert_eq!(r.archived_projects_all().unwrap().len(), 1);
@@ -1987,16 +1876,7 @@ fn archiving_hides_a_project_but_keeps_everything() {
 
     r.restore_project(p).unwrap();
     assert_eq!(r.projects().unwrap().len(), 1);
-    assert!(r
-        .require(
-            "album",
-            Who {
-                user_id: olga,
-                role: Role::Member
-            },
-            Access::Owner
-        )
-        .is_ok());
+    assert!(r.require("album", as_member(olga), Access::Owner).is_ok());
     assert!(r.restore_project(p).is_err());
     assert_eq!(r.log(p, MAIN_LINE).unwrap().len(), 1, "history intact");
 }

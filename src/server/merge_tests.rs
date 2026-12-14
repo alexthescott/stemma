@@ -238,8 +238,9 @@ async fn owner_fast_forwards_main_to_an_editors_line() {
     );
 }
 
-#[tokio::test]
-async fn diverged_lines_need_decisions_and_produce_a_two_parent_merge() {
+/// eddie's line and main both change notes.txt (differently); eddie also adds a file, olga
+/// changes another.
+async fn diverged() -> World {
     let w = world().await;
     // Both change notes.txt (differently); eddie also adds a file, olga changes another.
     upload(
@@ -264,7 +265,12 @@ async fn diverged_lines_need_decisions_and_produce_a_two_parent_merge() {
     )
     .await;
     assert_eq!(o.status, OK);
+    w
+}
 
+#[tokio::test]
+async fn a_diverged_preview_lists_the_conflict_and_what_merges_by_itself() {
+    let w = diverged().await;
     let pv = preview(&w, "olga", "eddie", "main").await.json();
     assert_eq!(pv["state"], "diverged");
     assert_eq!(pv["conflicts"].as_array().unwrap().len(), 1);
@@ -282,7 +288,11 @@ async fn diverged_lines_need_decisions_and_produce_a_two_parent_merge() {
             .collect::<Vec<_>>(),
         ["eddie-only.txt"]
     );
+}
 
+#[tokio::test]
+async fn a_merge_without_every_decision_is_refused_and_changes_nothing() {
+    let w = diverged().await;
     let heads_before = heads(&w).await;
     let none = merge(&w, "olga", json!({"from": "eddie", "into": "main"})).await;
     assert_eq!(none.status, StatusCode::BAD_REQUEST);
@@ -295,7 +305,12 @@ async fn diverged_lines_need_decisions_and_produce_a_two_parent_merge() {
     )
     .await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+}
 
+#[tokio::test]
+async fn a_decided_merge_makes_a_two_parent_version_and_leaves_their_line() {
+    let w = diverged().await;
+    let heads_before = heads(&w).await;
     let done = merge(&w, "olga", json!({"from": "eddie", "into": "main", "message": "bring in eddie", "resolutions": {"notes.txt": "both"}})).await;
     assert_eq!(done.status, OK, "{}", String::from_utf8_lossy(&done.body));
     assert_eq!(done.json()["fast_forward"], false);
@@ -452,8 +467,27 @@ async fn line_op(w: &World, name: &str, op: &str, body: Value) -> Reply {
     .await
 }
 
-#[tokio::test]
-async fn deleting_lines_follows_the_merge_rules_and_is_restorable() {
+/// The status of `op` on the line `line`, done by `name`.
+async fn on_line(w: &World, name: &str, op: &str, line: &str) -> StatusCode {
+    line_op(w, name, op, json!({ "line": line })).await.status
+}
+
+/// The project page's summary of one line.
+async fn line_summary(w: &World, line: &str) -> Value {
+    let d = get(&w.e.app, "/api/projects/shared", &w.admin.0)
+        .await
+        .json();
+    d["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["name"] == line)
+        .unwrap()
+        .clone()
+}
+
+/// The shared project with an `eddie` line holding one version main lacks.
+async fn with_eddies_line() -> World {
     let w = world().await;
     upload(
         &w,
@@ -464,64 +498,45 @@ async fn deleting_lines_follows_the_merge_rules_and_is_restorable() {
         "idea",
     )
     .await;
+    w
+}
 
+#[tokio::test]
+async fn a_line_with_work_only_it_has_is_deleted_only_once_merged() {
+    let w = with_eddies_line().await;
+    assert_eq!(on_line(&w, "eddie", "delete-line", "eddie").await, DENIED);
     assert_eq!(
-        line_op(&w, "eddie", "delete-line", json!({"line": "eddie"}))
-            .await
-            .status,
-        DENIED
-    );
-    assert_eq!(
-        line_op(&w, "olga", "delete-line", json!({"line": "main"}))
-            .await
-            .status,
+        on_line(&w, "olga", "delete-line", "main").await,
         StatusCode::BAD_REQUEST
     );
-    assert_eq!(
-        line_op(&w, "vera", "delete-line", json!({"line": "eddie"}))
-            .await
-            .status,
-        DENIED
-    );
+    assert_eq!(on_line(&w, "vera", "delete-line", "eddie").await, DENIED);
 
-    let d = get(&w.e.app, "/api/projects/shared", &w.admin.0)
-        .await
-        .json();
-    let eddie = d["lines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|l| l["name"] == "eddie")
-        .unwrap()
-        .clone();
+    let eddie = line_summary(&w, "eddie").await;
     assert_eq!(
         (eddie["merged_into"].clone(), eddie["only_here"].clone()),
         (Value::Null, json!(1))
     );
-
-    let unconfirmed = line_op(&w, "olga", "delete-line", json!({"line": "eddie"})).await;
-    assert_eq!(unconfirmed.status, StatusCode::BAD_REQUEST);
+    let unconfirmed = on_line(&w, "olga", "delete-line", "eddie").await;
+    assert_eq!(unconfirmed, StatusCode::BAD_REQUEST);
     assert!(heads(&w).await.contains_key("eddie"), "nothing happened");
 
     let m = merge(&w, "olga", json!({"from": "eddie", "into": "main"})).await;
     assert_eq!(m.status, OK);
-    let d = get(&w.e.app, "/api/projects/shared", &w.admin.0)
-        .await
-        .json();
-    let eddie = d["lines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|l| l["name"] == "eddie")
-        .unwrap()
-        .clone();
+    let eddie = line_summary(&w, "eddie").await;
     assert_eq!(
         (eddie["merged_into"].clone(), eddie["only_here"].clone()),
         (json!("main"), json!(0))
     );
-    let del = line_op(&w, "eddie", "delete-line", json!({"line": "eddie"})).await;
-    assert_eq!(del.status, OK, "{}", String::from_utf8_lossy(&del.body));
+    assert_eq!(on_line(&w, "eddie", "delete-line", "eddie").await, OK);
     assert!(!heads(&w).await.contains_key("eddie"));
+}
+
+#[tokio::test]
+async fn a_deleted_line_is_restorable_until_its_name_is_taken_then_purged() {
+    let w = with_eddies_line().await;
+    let m = merge(&w, "olga", json!({"from": "eddie", "into": "main"})).await;
+    assert_eq!(m.status, OK);
+    assert_eq!(on_line(&w, "eddie", "delete-line", "eddie").await, OK);
 
     let l = get(&w.e.app, "/api/projects/shared/deleted-lines", &w.admin.0)
         .await
@@ -533,48 +548,23 @@ async fn deleting_lines_follows_the_merge_rules_and_is_restorable() {
     let full = 14 * 24 * 3600;
     assert!((full - 60..=full).contains(&left), "seconds_left: {left}");
 
-    assert_eq!(
-        line_op(&w, "vera", "restore-line", json!({"line": "eddie"}))
-            .await
-            .status,
-        DENIED
-    );
-    assert_eq!(
-        line_op(&w, "eddie", "restore-line", json!({"line": "eddie"}))
-            .await
-            .status,
-        OK
-    );
+    assert_eq!(on_line(&w, "vera", "restore-line", "eddie").await, DENIED);
+    assert_eq!(on_line(&w, "eddie", "restore-line", "eddie").await, OK);
     assert!(heads(&w).await.contains_key("eddie"));
+    assert_eq!(on_line(&w, "eddie", "delete-line", "eddie").await, OK);
+    let fork = line_op(
+        &w,
+        "olga",
+        "fork-line",
+        json!({"from": "main", "line": "eddie"}),
+    )
+    .await;
+    assert_eq!(fork.status, OK);
     assert_eq!(
-        line_op(&w, "eddie", "delete-line", json!({"line": "eddie"}))
-            .await
-            .status,
-        OK
-    );
-    assert_eq!(
-        line_op(
-            &w,
-            "olga",
-            "fork-line",
-            json!({"from": "main", "line": "eddie"})
-        )
-        .await
-        .status,
-        OK
-    );
-    assert_eq!(
-        line_op(&w, "eddie", "restore-line", json!({"line": "eddie"}))
-            .await
-            .status,
+        on_line(&w, "eddie", "restore-line", "eddie").await,
         StatusCode::CONFLICT
     );
-    assert_eq!(
-        line_op(&w, "eddie", "purge-line", json!({"line": "eddie"}))
-            .await
-            .status,
-        OK
-    );
+    assert_eq!(on_line(&w, "eddie", "purge-line", "eddie").await, OK);
     let l = get(&w.e.app, "/api/projects/shared/deleted-lines", &w.admin.0)
         .await
         .json();
