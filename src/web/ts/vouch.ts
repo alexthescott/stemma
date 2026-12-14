@@ -90,7 +90,7 @@ export async function vouchView(root: HTMLElement, request: string, user: string
   clear(root);
   root.append(
     h('div', { class: 'page-head' }, h('h1', null, ask.head)),
-    windowBox(ask.box, [...ask.text, error, h('div', { class: 'row' }, go, h('a', { class: 'button', href: '#/' }, ask.no))]));
+    windowBox(ask.box, [...ask.text, error, h('div', { class: 'row wrap vouch-actions' }, go, h('a', { class: 'button', href: '#/' }, ask.no))]));
 }
 
 /** The page for an answer to a request this node made: runs `finish`, then `done` fills in the result or the error shows. */

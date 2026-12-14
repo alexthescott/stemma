@@ -2,6 +2,10 @@
 // signs in at the laptop, confirms, and lands back on the mini as an account of their own.
 import { check, PASSWORD } from './harness.mjs';
 
+// True when every button in the page's panel ends inside that panel (a long label or a second
+// button must wrap at phone width, not stick out of the box).
+export const INSIDE = "(() => { const w = document.querySelector('main .win'); const r = w.getBoundingClientRect(); return [...w.querySelectorAll('.button')].every((b) => b.getBoundingClientRect().right <= r.right + 0.5); })()";
+
 export async function signin(ctx) {
   const { page, aUrl, bUrl } = ctx;
   console.log('Sign in with another node');
@@ -31,6 +35,7 @@ export async function signin(ctx) {
   await page.eval(`(() => { document.querySelector('input[name=name]').value = 'admin'; document.querySelector('input[name=password]').value = ${JSON.stringify(PASSWORD)}; document.querySelector('form').requestSubmit(); })()`);
   await page.waitFor("location.hash.startsWith('#/vouch/') && /asks who you are/.test(document.body.innerText)", 'the laptop’s question', 15000);
   check(/wants to sign you in as admin/.test(await page.text('main')), 'the laptop says which node asks and as whom');
+  check(await page.eval(INSIDE), 'the sign-in buttons stay inside their panel');
   await page.shot('signin-vouch.png');
   await page.eval("[...document.querySelectorAll('main button')].find((b) => /^sign in at /.test(b.textContent)).click()");
   await page.waitFor(`location.origin === ${JSON.stringify(aUrl)} && !!document.querySelector('.topbar')`, 'back on the mini, signed in', 15000);

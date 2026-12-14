@@ -2,6 +2,7 @@
 // and comes back to an account that now signs in through the laptop. It follows `signin`, which
 // leaves the laptop allowed to vouch for people here and the admin signed in with a passkey.
 import { check, PASSWORD, cli } from './harness.mjs';
+import { INSIDE } from './signin.mjs';
 
 export async function move(ctx) {
   const { page, A, aUrl } = ctx;
@@ -24,6 +25,7 @@ export async function move(ctx) {
   // The laptop still has its admin signed in from the sign-in scenario.
   await page.waitFor("location.hash.startsWith('#/vouch/') && /move your account on/.test(document.body.innerText)", 'the laptop’s question', 15000);
   check(/this node the place its account for you signs in/.test(await page.text('main')), 'the laptop says what moving the account means');
+  check(await page.eval(INSIDE), 'the move buttons stay inside their panel');
   await page.shot('move-vouch.png');
   await page.eval("[...document.querySelectorAll('main button')].find((b) => /move my account to this node/.test(b.textContent)).click()");
   await page.waitFor(`location.origin === ${JSON.stringify(aUrl)} && /now signs in through/.test(document.body.innerText)`, 'back on the mini, moved', 15000);
