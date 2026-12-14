@@ -14,21 +14,21 @@ anything already failing. Then start at stage 1 and go straight through, committ
 
 ## Ground rules for this build
 
-- **Machine.** This session runs on the owner's Windows PC. Its live node is the `\Stemma\serve` task on
+- Machine. This session runs on the owner's Windows PC. Its live node is the `\Stemma\serve` task on
   `127.0.0.1:8080` with the store at `C:\stemma`. Never run a second server against `C:\stemma`, never use port 8080,
   and never `/redeploy` without being told. Test servers use scratch data in the session scratchpad on ports 18480 and up.
-- **The Mac mini** (`node.sndbyte.link`, peer name `MacMini`) is the owner's home node. Only the owner redeploys it, at
+- The Mac mini (`node.sndbyte.link`, peer name `MacMini`) is the owner's home node. Only the owner redeploys it, at
   the **STOP** points below.
-- **Before each commit:** run `/regress`, or `/regress --full` when `src/server/` or `src/web/` changed. Every behaviour
+- Before each commit: run `/regress`, or `/regress --full` when `src/server/` or `src/web/` changed. Every behaviour
   change lands with a test that fails without it. Commits are small, one per stage at least, and end with the
   Co-Authored-By line.
-- **Programmatic checks:** `tests/it/hygiene.rs` pins `format!` SQL, `unwrap`/`expect` in request handling and URL
+- Programmatic checks: `tests/it/hygiene.rs` pins `format!` SQL, `unwrap`/`expect` in request handling and URL
   literals per file. If a stage adds one, update the table and say why in the commit. Respect `tests/it/layers.rs`.
-- **Frontend:** edit `src/web/ts/*.ts`, run `npm run build`, and commit the generated `src/web/assets/*.js` too. Add
+- Frontend: edit `src/web/ts/*.ts`, run `npm run build`, and commit the generated `src/web/assets/*.js` too. Add
   every new JSON shape to `src/web/ts/model.d.ts`. Keep it lowercase and 1-bit like the rest.
-- **Logging:** refusals and background work go through `log_info!` / `log_warn!` (`src/logging.rs`). Never log tokens,
+- Logging: refusals and background work go through `log_info!` / `log_warn!` (`src/logging.rs`). Never log tokens,
   cookies or assertion texts.
-- **Peers may run older builds.** Every new field in the peer protocol is additive. An old node that ignores it must
+- Peers may run older builds. Every new field in the peer protocol is additive. An old node that ignores it must
   still pull and push as today, with a test proving it.
 - If something here turns out to be wrong against the code, fix the smallest thing that honours the decision, note it
   in the commit and add a line to "Deviations" at the end of this file. If a decision itself can't be honoured, STOP
@@ -141,7 +141,7 @@ Today `machine_routes` in `src/server/routes.rs` already needs an admin at this 
    what you decided in the commit message.
 2. Harm-reducing changes stay allowed from another device for an admin with a fresh session, without the locality or
    passkey check: turning sign-in off for a peer, turning cloning off for a pairing, setting a pairing back to
-   `other`, unpairing, and revoking any token. Do it with one helper, e.g. `fn harm_reducing(req) -> bool` beside
+   `other`, unpairing, and revoking any token. Do it with one helper, for example `fn harm_reducing(req) -> bool` beside
    `require_machine_admin`, which looks at the route and the body flag ("allowed": false). Turning anything **on**
    still needs the full check. Log each remote harm-reducing change with `log_info!`.
 3. New `POST /api/nodes/{peer}/cloning {allowed: bool|null}` and the matching CLI `stemma peer cloning <peer>
@@ -190,12 +190,12 @@ Pulling side (`src/peer/pull.rs`: the `Source` trait, its `HttpSource` at about 
 `fn members(&self, uid) -> Result<Option<Vec<RemoteMember>>, String>`, defaulting to `Ok(None)` for old nodes, like
 `file_meta`. Then:
 
-- **First clone** (`create_mirrored_project`): stop calling `grant_admins_owner` when the source answered `members`. For
+- First clone (`create_mirrored_project`): stop calling `grant_admins_owner` when the source answered `members`. For
   each listed owner (and for `same`, every member), map the identity to an account here (`user_for_identity`). If
   there is one, `set_member_via`. If not, `add_claim`. Then make the admin who started the pull a viewer if they got
   nothing higher (choice 4). An old source that answers `None` keeps today's behaviour (`grant_admins_owner`), with a
   test.
-- **Every later pull from a `same` pairing:** bring the `via_peer` rows and claims in step with the list: add, change
+- Every later pull from a `same` pairing: bring the `via_peer` rows and claims in step with the list: add, change
   level, remove what the source no longer lists. Never touch rows with `via_peer` NULL. Different-account pairings only
   apply owners at the first clone and never again (decision 3: after cloning each node's list is its own).
 - The person's identity must come out the same on both sides. Add a test with three in-process nodes: A (home), B (same
@@ -287,7 +287,7 @@ Commit: "Project page: where it is held, and what the other nodes removed".
   `docs/architecture.md`: the new peer routes. Add "Status: built" at the top of this file and keep it as the record.
 - Run `/screenshots` (throwaway nodes, dark only) and add a shot of the project page with its "held on" row.
 - `/regress --full` once more.
-- **Stop before pushing.** Tell the owner the branch is ready, list the commits, and ask whether to push and open the
+- Stop before pushing. Tell the owner the branch is ready, list the commits, and ask whether to push and open the
   PR. After the merge, the owner redeploys the Mac mini from `main` (the same build as STOP A, so no migration).
 
 ## Stage 10 (built): a vouched account can be admin of its own node

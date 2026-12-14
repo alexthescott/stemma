@@ -1,4 +1,4 @@
-# Stemma — Phase 1 Build Plan
+# Stemma: Phase 1 build plan
 
 ## Context
 Greenfield repo (only `CLAUDE.md` exists, no git, no `cargo` installed; `ffmpeg`/`ffprobe` present at /opt/homebrew/bin). Goal: build Phase 1 (single-node, versioned, content-addressed file hub with web UI) bottom-up per CLAUDE.md §12. On approval this file is copied to `docs/BUILD_PLAN.md` in the repo and checkboxes are ticked as each step lands (`[x]`).
@@ -21,22 +21,22 @@ Greenfield repo (only `CLAUDE.md` exists, no git, no `cargo` installed; `ffmpeg`
 
 ## Milestones (check off as built)
 
-### M0 — Toolchain & scaffold
+### M0: Toolchain & scaffold
 - [x] Install stable Rust via rustup (with approval); verify `cargo --version`
 - [x] `git init`, `.gitignore`, `Cargo.toml` (name `stemma`, edition 2021), `APP_NAME` const
 - [x] Directory skeleton + empty modules compile
 - [x] `README.md` stub, `docs/ideas.md`, copy this plan to `docs/BUILD_PLAN.md`
 - [x] GitHub Actions CI: fmt + clippy + test on macOS/Linux/Windows
 
-### M1 — Hashing & canonical encoding (§4.1)
-- [x] `model::hash` — `Hash([u8;32])`, hex encode/parse, BLAKE3 helpers (streaming)
+### M1: Hashing & canonical encoding (§4.1)
+- [x] `model::hash`: `Hash([u8;32])`, hex encode/parse, BLAKE3 helpers (streaming)
 - [x] `model::{Manifest, ManifestEntry, Snapshot}` types incl. `format_version`, reserved `signature`/`author_pubkey` (absent in v1 encoding)
 - [x] Canonical sorted-key JSON encoder + decoder
 - [x] `docs/encoding.md` spec
 - [x] **Test 7:** golden tests with hard-coded hashes (manifest, snapshot, empty manifest, unicode paths)
 - [x] Determinism tests (field/entry order independent)
 
-### M2 — Chunking & blob store (§4.1, §5)
+### M2: Chunking & blob store (§4.1, §5)
 - [x] `BlobStore` trait: `has/get/put/delete/list`, with a "missing, fetchable later" outcome
 - [x] `LooseFileStore`: `objects/ab/cdef…`, tmp-write → fsync → rename, idempotent put
 - [x] Optional verify-on-read
@@ -46,7 +46,7 @@ Greenfield repo (only `CLAUDE.md` exists, no git, no `cargo` installed; `ffmpeg`
 - [x] **Test 3:** small edit in large file → few new chunks
 - [x] Crash-safety test: torn tmp file never visible at final path
 
-### M3 — Data dir, SQLite & core ops (§4.2, §4.3, §5)
+### M3: Data dir, SQLite & core ops (§4.2, §4.3, §5)
 - [x] Data-dir layout, `config.toml`, `LOCK` file, refuse-to-start if uninitialized/missing
 - [x] Config resolution: `--data-dir` > `STEMMA_DATA_DIR` > `config.toml`
 - [x] Schema + migrations (WAL mode)
@@ -55,7 +55,7 @@ Greenfield repo (only `CLAUDE.md` exists, no git, no `cargo` installed; `ffmpeg`
 - [x] **Test 4:** fork project adds zero chunk files
 - [x] **Test 2:** same folder twice → identical manifest/snapshot IDs (injectable clock)
 
-### M4 — Ingest (§8)
+### M4: Ingest (§8)
 - [x] Folder walker (no symlink following, skip + record warnings)
 - [x] Path normalization: relative, `/`, NFC; reject non-UTF-8
 - [x] Case-insensitive collision detection with clear message
@@ -64,37 +64,37 @@ Greenfield repo (only `CLAUDE.md` exists, no git, no `cargo` installed; `ffmpeg`
 - [x] Executable bit capture; streaming ingest of large files
 - [x] **Test 8:** normalization & collision tests (NFC/NFD, case clash, reserved names, symlinks)
 
-### M5 — CLI (§7)
+### M5: CLI (§7)
 - [x] `clap` skeleton; `init` (interactive admin password via argon2id)
 - [x] `project create`, `snapshot`, `log`
 - [x] `fork`, `fork-project`
 - [x] `checkout` (empty target dir only, restores exec bit, streaming)
-- [x] `verify [--project]` — **Test 5:** detects corrupted + deleted chunk
-- [x] `gc [--dry-run default]` with explicit `--delete`-style confirm flag; reachability from all snapshots/heads/forks across projects — **Test 6:** property-style random fork/snapshot graphs
+- [x] `verify [--project]`; **Test 5:** detects corrupted + deleted chunk
+- [x] `gc [--dry-run default]` with explicit `--delete`-style confirm flag; reachability from all snapshots/heads/forks across projects; **Test 6:** property-style random fork/snapshot graphs
 - [x] End-to-end CLI integration test (init → snapshot → fork → checkout → byte-compare)
 
 **Checkpoint:** core is solid; review with owner before touching the server.
 
-### M6 — Server foundation & auth (§10)
+### M6: Server foundation & auth (§10)
 - [x] `axum` app, embedded assets via `rust-embed`, `serve --bind` (loopback default; non-loopback needs explicit flag + warning)
-- [x] Login/logout, argon2id verify, 256-bit session tokens stored hashed, cookie `HttpOnly; SameSite=Lax` (+`Secure` when HTTPS)
+- [x] Sign-in and sign-out, argon2id verify, 256-bit session tokens stored hashed, cookie `HttpOnly; SameSite=Lax` (+`Secure` when HTTPS)
 - [x] CSRF protection on state-changing routes
-- [x] Login rate limiting
+- [x] Sign-in rate limiting
 - [x] Auth middleware; tests for unauthenticated access, CSRF, rate limit
 
-### M7 — Read-only web UI & file serving (§7)
+### M7: Read-only web UI & file serving (§7)
 - [x] JSON API: projects, lines, snapshots, tree for a snapshot
 - [x] File streaming endpoint through manifest paths + `BlobStore` (never joins user paths), correct `Content-Type`/`Content-Disposition`, **HTTP Range** support, SVG served as image/sandboxed only
 - [x] Zip-version download (streamed)
-- [x] Frontend (vanilla ES modules, dark-mode friendly): login, project list with fork-origin badge, project page (file tree, history, line picker), text/markdown viewer (sanitized), download button
+- [x] Frontend (vanilla ES modules, dark-mode friendly): sign-in, project list with fork-origin badge, project page (file tree, history, line picker), text/markdown viewer (sanitized), download button
 - [x] Range-request tests
 
-### M8 — Write actions in UI
-- [x] "Fork from this version" (project fork default; line fork secondary — confirm default w/ owner, §15 Q3)
+### M8: Write actions in UI
+- [x] "Fork from this version" (project fork default; line fork secondary; confirm default w/ owner, §15 Q3)
 - [x] Simple line/history view
 - [x] Create project from UI
 
-### M9 — Previews (§6)
+### M9: Previews (§6)
 - [x] `ffmpeg`/`ffprobe` detection at startup + UI banner when missing
 - [x] `previews` table + content-hash-keyed cache under `previews/`
 - [x] Bounded background worker pool; failed → `status=failed`, no hot-loop retry
@@ -102,7 +102,7 @@ Greenfield repo (only `CLAUDE.md` exists, no git, no `cargo` installed; `ffmpeg`
 - [x] Audio: ~2000-peak waveform JSON via ffmpeg mono PCM; streaming proxy (Opus/AAC) for WAV/AIFF/FLAC
 - [x] UI: thumbnail grid, image viewer, waveform audio player, pending/failed states, generic icon by extension
 
-### M10 — Hardening & docs
+### M10: Hardening & docs
 - [x] `docs/architecture.md`, README (Tailscale/reverse-proxy note, Mac Mini ops from §13)
 - [ ] Windows/Linux CI green (repo is private; not verifiable from the build machine, check the Actions tab).
       The full suite passes locally on Windows 11 (2026-11-06).
@@ -110,7 +110,7 @@ Greenfield repo (only `CLAUDE.md` exists, no git, no `cargo` installed; `ffmpeg`
 - [x] Full acceptance-test checklist (tests 1–8) confirmed passing
 - [x] Manual run-through on a real library (SCOTTY_MUSIC, 1,125 files / 10.4 GB): snapshot, dedup, forks, verify, checkout diff, Range, thumbnails, 30-min waveform, streamed zip
 
-### M11 — Stretch (only after M10)
+### M11: Stretch (only after M10)
 - [x] Browser drag-and-drop folder/zip upload → snapshot (staging session, summary/diff, merge or replace, zip unpack with zip-slip protection; 15-check headless-browser test + 1 GiB streaming test)
 
 ---
@@ -128,8 +128,8 @@ objects and `name@peer` lines locally; it never moves your own lines. Divergence
 - [x] Migration v3: `users.role` (admin/member), `users.disabled`, `invites` table (hashed one-time token, 7-day expiry)
 - [x] Repo: create pending user, invites (create/consume/regenerate), list/remove users, set password (revokes sessions), last-admin protection
 - [x] CLI: `stemma user add|invite|list|passwd|remove|role`
-- [x] API + UI: accept-invite page (choose own password, auto login), admin Users page, change-password dialog
-- [x] Tests: invite expiry and single use, pending users can't log in, removed user's sessions die, non-admins get 403
+- [x] API + UI: accept-invite page (choose own password, signed in automatically), admin Users page, change-password dialog
+- [x] Tests: invite expiry and single use, pending users can't sign in, removed user's sessions die, non-admins get 403
 
 ### M13: Per-project access (viewer / editor)
 - [x] Migration v4: `project_members(project_id, user_id, role)`, project owner
@@ -157,7 +157,7 @@ objects and `name@peer` lines locally; it never moves your own lines. Divergence
 - [x] `GET /healthz`; non-interactive `init` for containers (`STEMMA_ADMIN_PASSWORD_FILE`)
 - [x] `docs/hosting.md`: Mac Mini, Tailscale, VPS + Caddy, backups, upgrades
 - [x] Tests: healthz is public and leaks nothing; env-driven init
-- [x] `--trust-proxy` so login rate limits are per client behind Caddy (header never trusted by default)
+- [x] `--trust-proxy` so sign-in rate limits are per client behind Caddy (header never trusted by default)
 - [ ] Compose stack not yet run (no Docker on the dev machine): verify with `docker compose up` before relying on it
 
 ### M17: API tokens
@@ -182,16 +182,16 @@ objects and `name@peer` lines locally; it never moves your own lines. Divergence
 - [x] Safety: nothing local is ever changed; a file changing mid-sync aborts the round; a folder that loses most of its files is refused without `--force`; a line that moved on the server is branched, never overwritten (the link then follows its own line)
 - [x] Server additions: upload replies carry `file_hash`; `create_empty` for a first line in an empty project
 - [x] Tests: unit (scan, cache, links, names/URL rules) and end-to-end against the real server binary (first sync, no-op, edit/rename/delete, 40 MB piece upload, deletion guard, branching, free start from a populated `main`, viewer refused, revoked token); verified on a real 4.2 GB / 914-file folder: 30 s first sync, 0.06 s re-sync, byte-identical checkout
-- Known gap: empty folders are not recorded (docs/ideas.md), so a checkout lacks e.g. Logic's empty `Media` folders
+- Known gap: empty folders are not recorded (docs/ideas.md), so a checkout lacks, for example, Logic's empty `Media` folders
 
 ### M20: Watch mode
 - [x] `stemma watch [target] [--quiet 30] [--interval 5]`: opt-in (nothing runs unless started). A stat-only scan every few seconds, no extra crate and identical on every OS, instead of OS file events; the hash cache makes a re-sync of an unchanged folder ~0.06 s, so polling is cheap. A change syncs only after the folder has been quiet for `--quiet` seconds (debounce + still-changing guard); an edit made during a sync is caught by the next scan; a sync at least every 15 min regardless; per-link exponential backoff (cap 10 min) so an unplugged drive or offline server never hot-loops. Uses the same sync round as `stemma sync`, so the deletion guard, mid-sync abort and branch-never-overwrite rules all apply (there is deliberately no `--force` in watch)
 - [x] Versions are marked with an `auto: ` message prefix; the history UI folds runs of two or more into "N automatic versions" (a line head is never folded; the run containing the viewed version opens)
-- [x] `stemma watch --print-launchd` prints a launchd agent (RunAtLoad, KeepAlive, log in `~/Library/Logs`)
+- [x] `stemma watch --print-launchd` prints a launchd agent (RunAtLoad, KeepAlive, log file in `~/Library/Logs`)
 - [x] Tests: tracker state machine (quiet period, restarts, recheck, edit during sync, backoff and reset), fingerprint, plist escaping, and a real `stemma watch` process against the real server (syncs after quiet, versions marked auto, idle makes nothing)
 
 ### M21: Safe download
-- [x] `stemma sync --down [target]` (opt-in; `--force` is rejected with it). Brings a folder up to the head of its own line, e.g. a second computer sharing the line (`link --line <name>`). Applies only onto a **clean** folder: every file must match the version last synced (a never-synced link needs an empty folder). Any edit, new file or missing file leaves everything untouched and says what and why
+- [x] `stemma sync --down [target]` (opt-in; `--force` is rejected with it). Brings a folder up to the head of its own line, for example on a second computer sharing the line (`link --line <name>`). Applies only onto a **clean** folder: every file must match the version last synced (a never-synced link needs an empty folder). Any edit, new file or missing file leaves everything untouched and says what and why
 - [x] Divergence (unsynced local work and the server moved on) changes nothing: `stemma sync` then saves the local work on `<line>-diverged-<id>` and the incoming work stays on the original line, to be merged in the UI. No new server code
 - [x] Order of operations: verify the folder, fetch every changed file into a temp file beside its destination (blake3 + size checked, 3 attempts, `*.stemma-part.tmp` so scans ignore it), write the journal, then commit file by file. Replacements re-hash the destination first and then rename; new files use a hard link (refuses to replace anything) with a check-and-rename fallback; deletions are only of files re-verified as the synced version, never recursive, and only empty parent folders are pruned. Server-supplied names are validated (`..`, absolute, `\`, `:` rejected)
 - [x] Crash safety by idempotence: the journal (config dir, never in the folder) records base -> target; every file is always old or new, so the same command finishes the job. A file that is neither (edited meanwhile) stops the run and is never overwritten. A journal made stale by a later up-sync is discarded
@@ -259,7 +259,7 @@ Goal: a small, unobtrusive app that shows what is backed up, out of date, or nee
 ### E3: macOS tray (`stemma tray`)
 - [x] Same binary; `tray-icon` (re-exports `muda`, so no direct dep) + `tao` for the event loop, macOS-only dependencies; overall dot (green / amber / red / grey, drawn in code, no asset files) and a menu of folders with state, "Sync now" (runs `stemma sync` then `sync --down`), "Open web UI", "Refresh", "Quit"
 - [x] Runs `stemma status --json --remote` every minute; no sync logic in the tray
-- [x] `stemma tray --print-launchd` (login item), same pattern as `watch`
+- [x] `stemma tray --print-launchd` (starts at sign-in), same pattern as `watch`
 - [x] Dot/menu/tooltip/plist are pure functions in `src/tray/model.rs`, tested on every platform. Smoke-tested only: the process starts and stays up; the icon itself still needs a look in the menu bar
 
 ### E4: Notifications and polish
@@ -270,8 +270,8 @@ Goal: a small, unobtrusive app that shows what is backed up, out of date, or nee
 
 ## Part F: Mac Mini operations (owner-approved follow-up)
 
-### F1: Run at login (`stemma service`)
-- [x] `stemma service install|uninstall|status` for `serve`, `watch` and `tray`: a launchd login agent in `~/Library/LaunchAgents`, logs in `~/Library/Logs`
+### F1: Run at sign-in (`stemma service`)
+- [x] `stemma service install|uninstall|status` for `serve`, `watch` and `tray`: a per-user launchd agent in `~/Library/LaunchAgents`, logs in `~/Library/Logs`
 - [x] serve runs under `caffeinate -s`, with Homebrew on `PATH` (ffmpeg), `KeepAlive` and a 30 s throttle so a late-mounted drive is retried; install refuses an unmounted or uninitialized store
 - [x] Plist text is a pure function with tests; `--print` and `--no-load` for inspection
 
@@ -320,17 +320,17 @@ the engine. Every GUI piece is a thin view over it, exactly as the macOS tray is
 `stemma status --json` (CLAUDE.md 13a). No sync logic in the GUI.
 
 ### Principles
-- **One binary, three roles.** `stemma.exe` is the CLI, the background agent and the tray. Anything the app
+- One binary, three roles. `stemma.exe` is the CLI, the background agent and the tray. Anything the app
   can do, the CLI can do and script. Nothing is GUI-only.
-- **Versions, not live documents.** Drive overwrites; Stemma saves versions. Background sync keeps making
+- Versions, not live documents. Drive overwrites; Stemma saves versions. Background sync keeps making
   `auto: ` versions on the device's own line, a divergence becomes a branch, and nothing is merged or
   overwritten silently (CLAUDE.md 4.3). The tray says "saved a version", never "synced over".
-- **Real files by default.** DAWs need real files on disk, so a project folder is "always on this device".
+- Real files by default. DAWs need real files on disk, so a project folder is "always on this device".
   On-demand is an opt-in per link, for archives and old projects (see I4).
-- **Per-user, no admin.** Installs under `%LOCALAPPDATA%`, runs as the user, never as a service account,
+- Per-user, no admin. Installs under `%LOCALAPPDATA%`, runs as the user, never as a service account,
   so it sees the user's drives and credentials.
 
-### I1: CLI parity on Windows (do first, no GUI) — done 2026-11-06, built and tested on Windows 11 x64 (MSVC)
+### I1: CLI parity on Windows (do first, no GUI), done 2026-11-06, built and tested on Windows 11 x64 (MSVC)
 - [x] Config and state in `%APPDATA%\stemma` (credentials, links, hash cache, journal); `src/platform.rs` holds the
       OS edges (config/log dirs, user name, path simplify/compare, in-use retry, owner-only ACLs, BOM strip).
       The hash cache stays beside the credentials (not `%LOCALAPPDATA%`; see ideas.md); the "racily clean" guard
@@ -354,7 +354,7 @@ the engine. Every GUI piece is a thin view over it, exactly as the macOS tray is
       rollback), a BOM from PowerShell pipes becoming part of the password, the exec bit flipping to false on
       re-snapshot.
 
-### I2: Agent that starts at login
+### I2: Agent that starts when you sign in
 - [ ] `stemma agent`: one long-running per-user process that runs the existing watch loop for every link
       and writes status for the tray. Replaces running `watch` and `tray` as separate things on Windows;
       same code path as `stemma watch`, so the deletion guard, mid-sync abort and branch-never-overwrite apply.
@@ -438,7 +438,7 @@ mechanism as OneDrive)**.
 - [ ] ffmpeg is only needed on the server; the client does not require it.
 
 ### Build order
-I1 (CLI works and is tested on Windows) -> I2 (agent, login task) -> I3 (tray and toasts) -> I4 tier 1
+I1 (CLI works and is tested on Windows) -> I2 (agent, sign-in task) -> I3 (tray and toasts) -> I4 tier 1
 (Explorer entry, context menu, status) -> I5 (installer) -> I4 tier 2 (Files On-Demand), which is the
 biggest piece and should only start once everyone trusts tier 1.
 
@@ -453,7 +453,7 @@ The client already accepts plain `http://` to `100.64.0.0/10` and `*.ts.net` (Wi
 - [ ] **Host without a logged-in user:** a headless Windows PC should serve after reboot. For the host role
       only, install a Task Scheduler task "At startup" that runs as the user (password stored by Windows),
       or a real Windows Service when the data dir is on a fixed disk. Tailscale itself already starts
-      before login as a service. The client agent stays a per-user at-logon task (I2).
+      before anyone signs in, as a service. The client agent stays a per-user at-logon task (I2).
 - [ ] **Client:** `stemma login https://<pc>.<tailnet>.ts.net`; sharing a node to a friend's tailnet is done
       in Tailscale, not in Stemma. Agent retries with the existing backoff, so starting before Tailscale is
       connected or MagicDNS is up is harmless.
@@ -481,10 +481,10 @@ that moves snapshots.** Nothing seeds versions around in the background; `watch`
 `auto: ` versions on a device's own line) and node-to-node sync has no background mode.
 
 Decisions (owner):
-- **Push uploads to a mirror line.** The sender uploads snapshots, manifests and chunks; the receiver records them as
+- Push uploads to a mirror line. The sender uploads snapshots, manifests and chunks; the receiver records them as
   `line@sender`, never touching its own lines. The receiver merges on its side with the existing merge dialog. Works
   when the pusher is behind NAT. Needs a per-project **push grant** on the receiver.
-- **Capacity is a configured limit, default 500 GB on this install**, shown next to the drive's real free space.
+- Capacity is a configured limit, default 500 GB on this install, shown next to the drive's real free space.
   (Assumed decimal GB; say so if 500 GiB was meant.)
 - Node management is admin only. Members see their own projects' sizes and sync state.
 - No new crates. Existing rules hold: hash every object before storing it, conflicts become forks, no auto-merge.
@@ -534,9 +534,9 @@ Goal: clicking the tray opens a live page on this machine (`127.0.0.1`, random p
 tray process) that shows and drives sync for this device, Google Drive style. Each device declares
 its mode once, in the page:
 
-* **Folder mode:** the device syncs linked folders to one server with its own token (`link`,
+* Folder mode: the device syncs linked folders to one server with its own token (`link`,
   `sync`, `watch`). It stores no history and has no node identity.
-* **Node mode:** the device runs its own store and `node.key`, pairs with peers, and pulls or
+* Node mode: the device runs its own store and `node.key`, pairs with peers, and pulls or
   pushes whole projects (`peer add/allow/pull/push`). It can also run folder links to its own store.
 
 A device may hold both: node mode with folder links to itself.
@@ -614,7 +614,7 @@ reconciled in the web UI. See `docs/sync-model.md` (Files-only mode) for the mod
       recently used first, cleared on sign-out); `server::node_proxy` revalidates with the node and answers from disk, and serves what was kept when no
       node answers. An allowlist decides what is kept. Replaces `projects-cache.json`
 - [x] Service worker (`sw.ts`) for browsers and home-screen apps on a node: the same allowlist in Cache Storage, plus the app itself; never touches Range
-      requests or original files; refused by client mode (404) so nothing is kept twice; cleared on log out
+      requests or original files; refused by client mode (404) so nothing is kept twice; cleared on sign-out
 - [x] Transfers that are cut off keep what moved and can be resumed: fetched files and partials stay as temporary files (Range to carry on, hash over the
       whole file), `client::resume` notes the operation and how far it got per folder, the node's upload session is kept and re-declaring a received file
       does not ask for it again, a big file carries on with its part when the content matches, `POST /api/local/resume` runs it as a job with a button
@@ -626,7 +626,7 @@ reconciled in the web UI. See `docs/sync-model.md` (Files-only mode) for the mod
 > - [x] **Tray "Check now" also refreshes the server's look.** `POST /api/local/check` with the token, then the tray runs its own look
 >       (`stemma status --remote`; same folders, same node), so the tray and the page agree at once. The token removes the auth problem that blocked this before. Background
 >       look stays hourly (owner-approved design, §13a2); only the on-demand path changes.
-> - [ ] **Verify on the Mac mini** (needs a `stemma serve` that writes `local-url`, i.e. the sync-only server; a node server with a store has
+> - [ ] **Verify on the Mac mini** (needs a `stemma serve` that writes `local-url`, that is, the sync-only server; a node server with a store has
 >       no token, so the tray falls back to the hourly look there): copy a file into a followed folder, check the tray and page within a minute; start a download in
 >       the page and check the tray shows it (dot amber, row with progress); then check the page and tray match. Check the logs
 >       (`/check-logs`) for errors.
