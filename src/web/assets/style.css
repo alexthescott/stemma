@@ -329,7 +329,7 @@ iframe.media.pdf { display: block; width: 100%; height: 75vh; border: 1px solid 
 
 /* ---- history: each version a row, the current one marked in the highlight ---- */
 .history-list { list-style: none; margin: 0; padding: 0; }
-.snap { padding: 12px 14px; margin-top: 2px; border-left: 3px solid var(--rule); }
+.snap { padding: 12px 14px; margin-top: 2px; border-left: 3px solid transparent; }
 .snap:first-child { margin-top: 0; }
 .snap.current { border-left-color: var(--sig); background: var(--soft); }
 .snap-fold { padding: 0 14px; }
