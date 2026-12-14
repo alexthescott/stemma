@@ -127,6 +127,23 @@ impl Http {
         format!("{}{path}", self.base)
     }
 
+    /// The server is addressed on this computer's loopback (`127.0.0.1`, `localhost`, `[::1]`).
+    pub fn targets_this_computer(&self) -> bool {
+        let rest = self
+            .base
+            .split_once("://")
+            .map_or(self.base.as_str(), |(_, r)| r);
+        let authority = rest.split('/').next().unwrap_or_default();
+        let host = match authority.strip_prefix('[') {
+            Some(v6) => v6.split(']').next().unwrap_or_default(),
+            None => authority.split(':').next().unwrap_or_default(),
+        };
+        matches!(
+            host.to_ascii_lowercase().as_str(),
+            "127.0.0.1" | "localhost" | "::1"
+        )
+    }
+
     fn auth(&self) -> Option<String> {
         self.token.as_ref().map(|t| format!("Bearer {t}"))
     }
@@ -379,6 +396,27 @@ pub fn enc(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_loopback_addresses_are_this_computer() {
+        let at = |base: &str| {
+            super::Http {
+                agent: super::build_agent(None),
+                stream: super::build_agent(None),
+                base: base.to_owned(),
+                token: None,
+            }
+            .targets_this_computer()
+        };
+        assert!(at("http://127.0.0.1:9000"));
+        assert!(at("http://localhost:9000"));
+        assert!(at("http://LOCALHOST"));
+        assert!(at("http://[::1]:9000"));
+        assert!(!at("http://127.0.0.1.example.com:9000"));
+        assert!(!at("https://stemma.example.com"));
+        assert!(!at("http://192.168.1.5:9000"));
+        assert!(!at("http://localhost.evil:9000"));
+    }
+
     #[test]
     fn a_failed_reply_hands_back_the_servers_own_words() {
         let reply = |status, body| Reply {

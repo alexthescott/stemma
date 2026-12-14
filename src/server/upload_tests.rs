@@ -1354,3 +1354,165 @@ async fn room_held_for_a_part_comes_back_when_the_part_is_given_up() {
     );
     new_part(&c, &id, "c.wav", big).await;
 }
+
+/// Hands a file over through a drop slot, as a sync client on this computer does: the "client"
+/// clones (or, where the temp folder cannot clone, copies) the file into the slot it was given.
+async fn hand_over(c: &Ctx, id: &str, path: &str, data: &[u8], claim: Option<&str>) -> Reply {
+    let r = post(
+        &c.e.app,
+        &format!("/api/uploads/{id}/drop"),
+        &c.tok,
+        &c.csrf,
+        json!({"path": path, "size": data.len()}),
+    )
+    .await;
+    assert_eq!(
+        r.status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+    let (slot, at) = (
+        r.json()["slot"].as_str().unwrap().to_owned(),
+        r.json()["at"].as_str().unwrap().to_owned(),
+    );
+    let src = c.e._dir.path().join("working.wav");
+    std::fs::write(&src, data).unwrap();
+    let at = std::path::Path::new(&at);
+    assert!(
+        at.starts_with(c.e.dd.tmp_dir()),
+        "the server names the slot, in its own tmp/"
+    );
+    if crate::platform::clone::clone_file(&src, at).unwrap()
+        == crate::platform::clone::Cloned::Unsupported
+    {
+        std::fs::copy(&src, at).unwrap();
+    }
+    let hash = crate::model::Hash::of(data).to_hex();
+    post(
+        &c.e.app,
+        &format!("/api/uploads/{id}/drop/{slot}"),
+        &c.tok,
+        &c.csrf,
+        json!({"file_hash": claim.unwrap_or(&hash), "size": data.len()}),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_client_on_this_computer_hands_a_big_file_over_as_a_clone() {
+    let c = ctx(album).await;
+    let id = c.create("album").await;
+    let take = pseudo_random(6 * 1024 * 1024 + 3, 7);
+    let r = hand_over(&c, &id, "takes/take 1.wav", &take, None).await;
+    assert_eq!(
+        r.status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+    assert_eq!(
+        r.json()["file_hash"],
+        crate::model::Hash::of(&take).to_hex()
+    );
+    if cfg!(target_os = "macos") {
+        assert_eq!(r.json()["shared"], true, "APFS shares space");
+    }
+    assert_eq!(
+        c.commit(&id, "handed over", "merge").await.status,
+        StatusCode::OK
+    );
+    assert!(c
+        .tree_paths("album")
+        .await
+        .contains(&"takes/take 1.wav".to_owned()));
+    assert_eq!(c.download("album", "takes/take 1.wav").await, take);
+    let leftovers: Vec<_> = std::fs::read_dir(c.e.dd.tmp_dir())
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with("drop-"))
+        .collect();
+    assert!(leftovers.is_empty(), "a used slot is removed");
+}
+
+#[tokio::test]
+async fn a_handover_whose_file_changed_is_refused_and_nothing_is_staged() {
+    let c = ctx(album).await;
+    let id = c.create("album").await;
+    let take = pseudo_random(5 * 1024 * 1024, 8);
+    let other = crate::model::Hash::of(b"what the client hashed before the edit").to_hex();
+    let r = hand_over(&c, &id, "take.wav", &take, Some(&other)).await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    assert_eq!(c.summary(&id, "merge").await["added"].as_u64(), Some(0));
+}
+
+#[tokio::test]
+async fn only_a_request_from_this_computer_gets_a_slot_and_only_for_big_files() {
+    let c = ctx(album).await;
+    let id = c.create("album").await;
+    let url = format!("/api/uploads/{id}/drop");
+    let ask = |from: Option<std::net::SocketAddr>, size: usize| {
+        send(
+            &c.e.app,
+            Method::POST,
+            &url,
+            Req {
+                cookie: Some(&c.tok),
+                csrf: Some(&c.csrf),
+                json: Some(json!({"path": "take.wav", "size": size})),
+                from,
+                ..Default::default()
+            },
+        )
+    };
+    let lan = Some(std::net::SocketAddr::from(([192, 168, 1, 5], 50000)));
+    assert_eq!(ask(lan, 8 << 20).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(ask(None, 1000).await.status, StatusCode::BAD_REQUEST);
+    // Behind a proxy on this computer (a tunnel): not this computer's own request.
+    let proxied = send(
+        &c.e.app,
+        Method::POST,
+        &format!("/api/uploads/{id}/drop"),
+        Req {
+            cookie: Some(&c.tok),
+            csrf: Some(&c.csrf),
+            json: Some(json!({"path": "take.wav", "size": 8 << 20})),
+            extra: vec![("x-forwarded-for", "203.0.113.9".to_owned())],
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(proxied.status, StatusCode::FORBIDDEN);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_symlink_in_the_slot_is_never_followed() {
+    let c = ctx(album).await;
+    let id = c.create("album").await;
+    let r = post(
+        &c.e.app,
+        &format!("/api/uploads/{id}/drop"),
+        &c.tok,
+        &c.csrf,
+        json!({"path": "take.wav", "size": 8 << 20}),
+    )
+    .await;
+    let (slot, at) = (
+        r.json()["slot"].as_str().unwrap().to_owned(),
+        r.json()["at"].as_str().unwrap().to_owned(),
+    );
+    let secret = c.e._dir.path().join("secret");
+    std::fs::write(&secret, vec![1u8; 8 << 20]).unwrap();
+    std::os::unix::fs::symlink(&secret, &at).unwrap();
+    let r = post(
+        &c.e.app,
+        &format!("/api/uploads/{id}/drop/{slot}"),
+        &c.tok,
+        &c.csrf,
+        json!({"file_hash": crate::model::Hash::of(&vec![1u8; 8 << 20]).to_hex(), "size": 8 << 20}),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(secret.exists());
+}

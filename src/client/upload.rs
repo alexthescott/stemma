@@ -8,7 +8,7 @@ use super::scan::{self, Hashed};
 use serde_json::json;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 /// Files at least this big go up in pieces so a dropped connection resumes instead of restarting.
@@ -40,9 +40,12 @@ pub(super) fn upload_all(
     );
     let done = AtomicUsize::new(0);
     let sent = AtomicU64::new(0);
+    // Handing files over as clones is tried only with a node on this computer, and stops at the
+    // first sign it cannot work here (another volume, a file system that cannot clone).
+    let handover = AtomicBool::new(http.targets_this_computer());
     let results = crate::parallel::try_map(files, UPLOAD_THREADS, |&f| {
         progress.start_file(&f.rel);
-        upload_one(http, sid, f)?;
+        upload_one(http, sid, f, &handover)?;
         progress.add_bytes(f.size);
         progress.finish_file(&f.rel);
         let sent_so_far = sent.fetch_add(f.size, Ordering::Relaxed) + f.size;
@@ -103,12 +106,21 @@ fn unchanged_since_hashing(f: &Hashed) -> ClientResult<()> {
     Ok(())
 }
 
-fn upload_one(http: &Http, sid: &str, f: &Hashed) -> ClientResult<()> {
+fn upload_one(http: &Http, sid: &str, f: &Hashed, handover: &AtomicBool) -> ClientResult<()> {
     unchanged_since_hashing(f)?;
-    let sent = if f.size >= PIECE_THRESHOLD {
-        upload_in_pieces(http, sid, f)?
+    let handed = if f.size >= HANDOVER_MIN && handover.load(Ordering::Relaxed) {
+        let h = hand_over(http, sid, f)?;
+        if h.is_none() {
+            handover.store(false, Ordering::Relaxed);
+        }
+        h
     } else {
-        upload_whole(http, sid, f)?
+        None
+    };
+    let sent = match handed {
+        Some(s) => s,
+        None if f.size >= PIECE_THRESHOLD => upload_in_pieces(http, sid, f)?,
+        None => upload_whole(http, sid, f)?,
     };
     // Neither the bytes the server counted nor the file on disk may differ from what we hashed.
     match sent {
@@ -117,6 +129,48 @@ fn upload_one(http: &Http, sid: &str, f: &Hashed) -> ClientResult<()> {
         Sent::Hash(_) => {}
     }
     unchanged_since_hashing(f)
+}
+
+/// The node offers a slot only for files this big (`server::upload::DROP_MIN_BYTES`).
+const HANDOVER_MIN: u64 = crate::store::MAX_CHUNK as u64;
+
+/// Gives the node on this computer a copy-on-write clone of the file instead of its bytes, so the
+/// store shares disk space with the folder. `None` when that cannot work here; the caller then
+/// sends the bytes. Why: docs/decisions/2026-12-13-store-clone-file-objects.md, "Linked folders".
+fn hand_over(http: &Http, sid: &str, f: &Hashed) -> ClientResult<Option<Sent>> {
+    let r = http.post_json(
+        &format!("/api/uploads/{sid}/drop"),
+        &json!({ "path": f.rel, "size": f.size }),
+    )?;
+    if !r.ok() {
+        // An older node (404), or one that does not see this request as local (403).
+        return Ok(None);
+    }
+    if r.body["skipped"] == json!(true) {
+        return Ok(Some(Sent::Skipped));
+    }
+    let (Some(slot), Some(at)) = (r.body["slot"].as_str(), r.body["at"].as_str()) else {
+        return Ok(None);
+    };
+    match crate::platform::clone::clone_file(&f.abs, std::path::Path::new(at)) {
+        Ok(crate::platform::clone::Cloned::Yes) => {}
+        // Another volume, a file system that cannot clone, or a store this account cannot write
+        // to: the node removes the unused slot when the upload ends.
+        Ok(crate::platform::clone::Cloned::Unsupported) | Err(_) => return Ok(None),
+    }
+    let r = http.post_json(
+        &format!("/api/uploads/{sid}/drop/{slot}"),
+        &json!({ "file_hash": f.hash, "size": f.size }),
+    )?;
+    if r.status == 409 {
+        return Err(changed(&f.rel));
+    }
+    if !r.ok() {
+        return Err(r.error().about(&f.rel));
+    }
+    Ok(Some(Sent::Hash(
+        r.body["file_hash"].as_str().map(str::to_owned),
+    )))
 }
 
 fn retryable(status: u16) -> bool {

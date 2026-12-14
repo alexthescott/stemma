@@ -25,12 +25,14 @@ use std::time::{Duration, Instant};
 mod committing;
 mod declare;
 mod diffing;
+mod drop;
 mod parts;
 mod transfer;
 mod zipfile;
 pub use committing::*;
 pub use declare::*;
 pub use diffing::*;
+pub use drop::{drop_create, drop_finish};
 pub use parts::*;
 pub use transfer::*;
 pub use zipfile::*;
@@ -123,6 +125,8 @@ pub struct Upload {
     skipped: usize,
     stripped_root: Option<String>,
     parts: HashMap<String, Arc<PartFile>>,
+    /// Slots for clones from a sync client on this computer (`drop.rs`).
+    drops: HashMap<String, Arc<drop::DropSlot>>,
     created: Instant,
 }
 
@@ -288,6 +292,7 @@ pub async fn create(
             stripped_root: None,
             dirs: Vec::new(),
             parts: HashMap::new(),
+            drops: HashMap::new(),
             created: Instant::now(),
         },
     );
@@ -331,7 +336,11 @@ pub fn clean_stale_temp_files(tmp: &FsPath) {
     for e in entries.flatten() {
         let name = e.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with("up-") || name.starts_with("upload-") || name.starts_with("pv-") {
+        if name.starts_with("up-")
+            || name.starts_with("upload-")
+            || name.starts_with("pv-")
+            || name.starts_with("drop-")
+        {
             let _ = std::fs::remove_file(e.path());
         }
     }

@@ -239,13 +239,51 @@ fn big_files_go_up_in_pieces_byte_for_byte() {
     w.put("mix/final.wav", &big);
     w.put("tiny.txt", b"t");
     w.link("big");
-    let out = w.ok(&["sync"]);
+    // Bytes over HTTP, not a clone handed over: this is about the pieces.
+    let out = run_with(&["sync"], &w.client_dir, None, &[("STEMMA_NO_CLONES", "1")]);
+    assert!(out.status.success(), "{}", text(&out));
+    let out = text(&out);
     assert!(out.contains("Synced") && out.contains("2 new"), "{out}");
+    assert!(!w.store().join("files").exists(), "nothing was handed over");
     let t = w.server_tree("big", LINE);
     assert!(t["mix/final.wav"] == big, "40 MB file differs");
     assert_eq!(t["tiny.txt"], b"t");
     // And a second round costs nothing.
     assert!(w.ok(&["sync"]).contains("Up to date"));
+}
+
+/// A folder on the node's own computer and volume: big files are handed over as clones and share
+/// disk space with the folder; small ones are sent. Where the temp folder cannot clone, the bytes
+/// are sent and the result is the same.
+#[test]
+fn big_files_on_this_computer_are_handed_over_as_clones() {
+    let w = signed_in_world();
+    let take = pattern(9 * 1024 * 1024 + 5, 3);
+    w.put("Samples/take.wav", &take);
+    w.put("song.als", b"project");
+    w.link("handed");
+    let out = w.ok(&["sync"]);
+    assert!(out.contains("Synced") && out.contains("2 new"), "{out}");
+    let t = w.server_tree("handed", LINE);
+    assert!(t["Samples/take.wav"] == take, "the take differs");
+    assert_eq!(t["song.als"], b"project");
+    if cfg!(target_os = "macos") {
+        assert!(
+            w.store().join("files").is_dir(),
+            "APFS: the take is a clone"
+        );
+    }
+    // Editing the take in place never changes the version already synced.
+    fs::write(
+        w.folder.join("Samples/take.wav"),
+        pattern(9 * 1024 * 1024 + 5, 4),
+    )
+    .unwrap();
+    let t = w.server_tree("handed", LINE);
+    assert!(t["Samples/take.wav"] == take);
+    let out = w.ok(&["sync"]);
+    assert!(out.contains("Synced"), "{out}");
+    assert!(w.server_tree("handed", LINE)["Samples/take.wav"] != take);
 }
 
 #[test]

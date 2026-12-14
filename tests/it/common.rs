@@ -25,7 +25,18 @@ impl Drop for Server {
 }
 
 pub fn run(args: &[&str], client_dir: &Path, stdin: Option<&str>) -> Output {
+    run_with(args, client_dir, stdin, &[])
+}
+
+/// [`run`] with extra environment variables.
+pub fn run_with(
+    args: &[&str],
+    client_dir: &Path,
+    stdin: Option<&str>,
+    env: &[(&str, &str)],
+) -> Output {
     let mut cmd = Command::new(BIN);
+    cmd.envs(env.iter().copied());
     cmd.args(args)
         .env("STEMMA_CLIENT_DIR", client_dir)
         .env("STEMMA_CACHE_DIR", client_dir.join("cache"))
