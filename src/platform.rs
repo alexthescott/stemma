@@ -1,3 +1,4 @@
+pub mod clone;
 pub mod volumes;
 
 use std::io;

@@ -58,7 +58,7 @@ libc = "0.2"
 tao = "0.37"
 tray-icon = "0.26"
 
-# Windows edges: the `stemma service` supervisor (job object, keep-awake, process liveness),
+# Windows edges: block cloning on ReFS/Dev Drive (DeviceIoControl), the `stemma service` supervisor (job object, keep-awake, process liveness),
 # Credential Manager for sign-in tokens, owner-only ACLs on secret files, and the message box
 # that tells someone who opened Stemma from the Start menu why it could not start. Already in the
 # dependency tree through tokio/mio; Windows-only.
@@ -70,8 +70,11 @@ windows-sys = { version = "0.61", features = [
   "Win32_Security_Credentials",
   "Win32_Storage_FileSystem",
   "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_IO",
+  "Win32_System_Ioctl",
   "Win32_System_JobObjects",
   "Win32_System_Power",
+  "Win32_System_SystemServices",
   "Win32_System_Threading",
   "Win32_System_Time",
   "Win32_UI_WindowsAndMessaging",

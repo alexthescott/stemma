@@ -1,0 +1,185 @@
+//! Stores whose big files are copy-on-write clones (docs/spec.md §5, "File objects"). Where the
+//! test machine's temp folder cannot clone, each test checks only that nothing changes.
+
+use super::testkit::{by, repo};
+use super::{gc_execute, gc_plan, verify, Repo, MAIN_LINE};
+use crate::ingest::{ingest_dir_reusing, IgnoreRules, Reuse};
+use crate::model::Hash;
+use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
+use std::time::Duration;
+
+fn noise(len: usize, seed: u64) -> Vec<u8> {
+    let mut x = seed | 1;
+    (0..len)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x.to_le_bytes()[0]
+        })
+        .collect()
+}
+
+/// A session folder: two big takes and a small project file.
+fn session(dir: &Path) {
+    fs::create_dir_all(dir.join("Samples")).unwrap();
+    fs::write(dir.join("Samples/take 1.wav"), noise(6 << 20, 1)).unwrap();
+    fs::write(dir.join("Samples/take 2.wav"), noise(5 << 20, 2)).unwrap();
+    fs::write(dir.join("song.als"), b"<Ableton/>").unwrap();
+}
+
+fn snapshot(r: &mut Repo, pid: i64, dir: &Path) -> (Hash, usize) {
+    let out = ingest_dir_reusing(
+        r.blobs(),
+        dir,
+        &IgnoreRules::default(),
+        &[],
+        &Reuse::nothing(),
+    )
+    .unwrap();
+    let id = r
+        .commit(pid, MAIN_LINE, &out.manifest, by("t", "v"))
+        .unwrap();
+    (id, out.cloned)
+}
+
+fn file_objects(root: &Path) -> usize {
+    crate::store::LooseFileStore::new(root.join("objects"), root.join("tmp"))
+        .unwrap()
+        .file_objects()
+        .unwrap()
+        .len()
+}
+
+#[test]
+fn a_cloned_snapshot_is_the_same_version_as_a_copied_one() {
+    let (d, mut cloning) = repo();
+    let folder = d.path().join("session");
+    session(&folder);
+    let pid = cloning.create_project("song").unwrap();
+    let (a, cloned) = snapshot(&mut cloning, pid, &folder);
+
+    let d2 = tempfile::TempDir::new().unwrap();
+    let mut dd = super::DataDir::init(&d2.path().join("store")).unwrap();
+    dd.config.clone_files = false;
+    let mut copying = Repo::open(&dd).unwrap();
+    let pid2 = copying.create_project("song").unwrap();
+    let (b, none) = snapshot(&mut copying, pid2, &folder);
+
+    assert_eq!(none, 0);
+    assert_eq!(
+        cloning.snapshot(&a).unwrap().snapshot.manifest_id,
+        copying.snapshot(&b).unwrap().snapshot.manifest_id,
+        "how the bytes are kept never changes a version's identity"
+    );
+    if cfg!(target_os = "macos") {
+        assert_eq!(cloned, 2, "both takes, not the small project file");
+    }
+    assert_eq!(file_objects(&d.path().join("store")), cloned);
+    assert!(verify(&cloning, None).unwrap().is_ok());
+}
+
+#[test]
+fn gc_and_project_deletion_free_a_clone_only_when_nothing_reaches_it() {
+    let (d, mut r) = repo();
+    let folder = d.path().join("session");
+    session(&folder);
+    let pid = r.create_project("song").unwrap();
+    let (_, cloned) = snapshot(&mut r, pid, &folder);
+    if cloned == 0 {
+        return;
+    }
+    // A second version without take 2: its clone is still reached by the first version.
+    fs::remove_file(folder.join("Samples/take 2.wav")).unwrap();
+    snapshot(&mut r, pid, &folder);
+    let plan = gc_plan(&r, Duration::ZERO).unwrap();
+    assert_empty!(plan.garbage);
+    gc_execute(&r, &plan).unwrap();
+    assert_eq!(file_objects(&d.path().join("store")), 2);
+
+    r.delete_project_and_reclaim(pid, &HashSet::new(), Duration::ZERO)
+        .unwrap();
+    assert_eq!(
+        file_objects(&d.path().join("store")),
+        0,
+        "nothing points into either clone now"
+    );
+    assert_empty!(r.blobs().list().unwrap());
+}
+
+#[test]
+fn a_clone_from_an_unfinished_snapshot_survives_gc_within_the_grace_period() {
+    let (d, mut r) = repo();
+    let pid = r.create_project("other").unwrap();
+    super::testkit::commit_files(&mut r, pid, MAIN_LINE, &[("notes.txt", b"hi")]);
+    let folder = d.path().join("session");
+    session(&folder);
+    let out = ingest_dir_reusing(
+        r.blobs(),
+        &folder,
+        &IgnoreRules::default(),
+        &[],
+        &Reuse::nothing(),
+    )
+    .unwrap();
+    if out.cloned == 0 {
+        return;
+    }
+    let plan = gc_plan(&r, Duration::from_secs(3600)).unwrap();
+    gc_execute(&r, &plan).unwrap();
+    assert_eq!(file_objects(&d.path().join("store")), 2);
+    let plan = gc_plan(&r, Duration::ZERO).unwrap();
+    gc_execute(&r, &plan).unwrap();
+    assert_eq!(file_objects(&d.path().join("store")), 0);
+}
+
+#[test]
+fn verify_finds_a_damaged_clone_and_quarantine_moves_it_aside_without_deleting() {
+    let (d, mut r) = repo();
+    let folder = d.path().join("session");
+    session(&folder);
+    let pid = r.create_project("song").unwrap();
+    let (_, cloned) = snapshot(&mut r, pid, &folder);
+    if cloned == 0 {
+        return;
+    }
+    let root = d.path().join("store");
+    let files = root.join("files");
+    let shard = fs::read_dir(&files)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let victim = fs::read_dir(&shard)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&victim, fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    let mut bytes = fs::read(&victim).unwrap();
+    bytes[100] ^= 0xff;
+    fs::write(&victim, &bytes).unwrap();
+
+    let report = verify(&r, None).unwrap();
+    let damaged = report.damaged();
+    assert_eq!(damaged.len(), 1, "one chunk of the take: {report:?}");
+    let dd = super::DataDir::open(&root).unwrap();
+    assert_eq!(super::verify::quarantine(&dd, &damaged).unwrap(), damaged);
+    assert!(!victim.exists());
+    let aside: Vec<String> = fs::read_dir(root.join(super::verify::QUARANTINE))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert!(aside.iter().any(|n| n.ends_with(".file")), "{aside:?}");
+    assert!(aside.iter().any(|n| n.ends_with(".extent")), "{aside:?}");
+    // Re-snapshotting the folder stores the take again (as a new clone).
+    snapshot(&mut r, pid, &folder);
+}

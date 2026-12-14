@@ -622,6 +622,8 @@ impl Repo {
                 done.bytes_freed += stat.size;
             }
         }
+        // Clones whose every chunk just went (docs/spec.md §5, "File objects").
+        self.blobs().release_unused(grace)?;
         Ok(done)
     }
 

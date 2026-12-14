@@ -1,9 +1,10 @@
 mod chunk;
+pub mod extent;
 mod loose;
 mod measure;
 
-pub use chunk::{ingest_reader, ingest_reader_unsynced, write_file, MAX_CHUNK};
-pub use loose::LooseFileStore;
+pub use chunk::{ingest_reader, ingest_reader_unsynced, write_file, FileRecord, MAX_CHUNK};
+pub use loose::{Located, LooseFileStore};
 pub use measure::Measure;
 
 use crate::model::Hash;
@@ -88,6 +89,17 @@ pub trait BlobStore: Send + Sync {
     fn delete(&self, id: &Hash) -> Result<bool, StoreError>;
     fn list(&self) -> Result<Vec<Hash>, StoreError>;
     fn stat(&self, id: &Hash) -> Result<ObjectStat, StoreError>;
+    /// Stores the file at `src` as a copy-on-write clone, if this store and that file can share
+    /// disk blocks; `None` means read it into chunks instead. The record names the same chunks the
+    /// chunked path would. Durable only after [`sync_barrier`](Self::sync_barrier).
+    fn ingest_clone(&self, _src: &std::path::Path) -> Result<Option<FileRecord>, StoreError> {
+        Ok(None)
+    }
+    /// Frees clones that no stored chunk refers to any more and older than `grace`: (count,
+    /// bytes). Only gc may call this, after its deletes.
+    fn release_unused(&self, _grace: std::time::Duration) -> Result<(usize, u64), StoreError> {
+        Ok((0, 0))
+    }
     /// An object removed between listing and measuring (a concurrent gc) is left out.
     fn list_sized(&self) -> Result<Vec<(Hash, u64)>, StoreError> {
         let mut out = Vec::new();

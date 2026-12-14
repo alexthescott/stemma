@@ -5,7 +5,7 @@
 use crate::db::QueryAll;
 use crate::model::{Hash, Hasher};
 use crate::repo::{DataDir, RepoError};
-use crate::store::{BlobStore, LooseFileStore};
+use crate::store::{BlobStore, LooseFileStore, StoreError};
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -401,8 +401,10 @@ impl ObjectCopy<'_> {
         let to_path = self.to.path_for(id);
         let want = match fs::metadata(&from_path) {
             Ok(m) => m.len(),
-            // Removed since we listed (a permanent delete): nothing to back up.
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            // A range of a clone: the backup gets it as an ordinary chunk, a real second copy.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return self.copy_extent(id, &to_path, report);
+            }
             Err(e) => return Err(io_err(e)),
         };
         let have = fs::metadata(&to_path).map(|m| m.len()).ok();
@@ -419,6 +421,49 @@ impl ObjectCopy<'_> {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(io_err(e)),
         }
+        Ok(())
+    }
+}
+
+impl ObjectCopy<'_> {
+    /// One chunk held as an extent (at most `MAX_CHUNK` bytes, so read whole).
+    fn copy_extent(
+        &self,
+        id: &Hash,
+        to_path: &Path,
+        report: &mut BackupReport,
+    ) -> Result<(), RepoError> {
+        let want = match self.from.stat(id) {
+            Ok(st) => st.size,
+            // Removed since we listed (a permanent delete): nothing to back up.
+            Err(StoreError::Missing(_)) => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        let have = fs::metadata(to_path).map(|m| m.len()).ok();
+        if have == Some(want) && (!self.deep || file_matches(to_path, id)) {
+            report.already_there += 1;
+            return Ok(());
+        }
+        let bytes = match self.from.get(id) {
+            Ok(b) => b,
+            Err(StoreError::Missing(_)) => return Ok(()),
+            Err(StoreError::Corrupt(_)) => {
+                report.corrupt.push(*id);
+                return Ok(());
+            }
+            Err(e) => return Err(e.into()),
+        };
+        if Hash::of(&bytes) != *id {
+            report.corrupt.push(*id);
+            return Ok(());
+        }
+        if have.is_some() {
+            // Same size, wrong bytes: an object is never rewritten in place, so move it aside.
+            fs::remove_file(to_path).map_err(io_err)?;
+        }
+        self.to.put(&bytes)?;
+        report.copied += 1;
+        report.copied_bytes += bytes.len() as u64;
         Ok(())
     }
 }
@@ -484,6 +529,47 @@ mod tests {
 
     fn object_store(root: &Path) -> LooseFileStore {
         LooseFileStore::new(root.join("objects"), root.join("tmp")).unwrap()
+    }
+
+    #[test]
+    fn chunks_held_in_clones_are_backed_up_as_real_copies() {
+        let (d, dd, mut repo) = store();
+        let pid = repo.create_project("album").unwrap();
+        let folder = d.path().join("session");
+        fs::create_dir_all(&folder).unwrap();
+        let take: Vec<u8> = (0..(6u32 << 20))
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 13).to_le_bytes()[0])
+            .collect();
+        fs::write(folder.join("take.wav"), &take).unwrap();
+        let out = crate::ingest::ingest_dir_reusing(
+            repo.blobs(),
+            &folder,
+            &crate::ingest::IgnoreRules::default(),
+            &[],
+            &crate::ingest::Reuse::nothing(),
+        )
+        .unwrap();
+        repo.commit(pid, MAIN_LINE, &out.manifest, by("t", "v1"))
+            .unwrap();
+        let dest = d.path().join("bk");
+        let r = run(&dd, &dest, &BackupOptions::default()).unwrap();
+        assert!(r.is_ok(), "{r:?}");
+        let to = object_store(&dest);
+        for id in repo.blobs().list().unwrap() {
+            assert!(
+                to.path_for(&id).is_file(),
+                "every chunk is a loose copy in the backup"
+            );
+        }
+        assert!(
+            !dest.join("files").exists(),
+            "nothing in the backup shares blocks"
+        );
+        let brepo = Repo::open(&DataDir::open(&dest).unwrap()).unwrap();
+        assert!(crate::repo::verify(&brepo, None).unwrap().is_ok());
+        drop(brepo);
+        let again = run(&dd, &dest, &BackupOptions::default()).unwrap();
+        assert_eq!(again.copied, 0, "incremental for clones too");
     }
 
     #[test]

@@ -192,7 +192,8 @@ impl AppState {
         let blobs: Arc<dyn BlobStore> = Arc::new(
             LooseFileStore::new(dd.objects_dir(), dd.tmp_dir())
                 .map_err(crate::store::StoreError::from)?
-                .with_verify_on_read(dd.config.verify_on_read),
+                .with_verify_on_read(dd.config.verify_on_read)
+                .with_clones(dd.config.clone_files),
         );
         let previews = PreviewService::start(
             MediaTools::detect(),

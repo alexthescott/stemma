@@ -818,6 +818,7 @@ mod tests {
             used_bytes: used,
             limit_bytes: Some(100),
             drive_free_bytes: None,
+            shares_space: false,
         };
         let with = |used| {
             let mut s = st(HostState::Serving, &[Synced]);

@@ -475,6 +475,15 @@ ALTER TABLE projects DROP COLUMN forked_from_snapshot;
     r"
 ALTER TABLE webauthn_credentials ADD COLUMN rp_id TEXT;
 ",
+    // Store layout features in use (docs/decisions/2026-12-13-store-clone-file-objects.md).
+    // The version bump itself is the guard: a build from before file objects and extent pointers
+    // stops at `TooNew` instead of reporting their chunks as missing.
+    r"
+CREATE TABLE store_features (
+    name  TEXT PRIMARY KEY,
+    since INTEGER NOT NULL
+);
+",
 ];
 
 #[derive(Debug)]
@@ -742,6 +751,36 @@ mod tests {
             .pragma_query_value(None, "journal_mode", |r| r.get(0))
             .unwrap();
         assert_eq!(mode, "wal");
+    }
+
+    #[test]
+    fn a_store_from_before_file_objects_gains_store_features_and_keeps_a_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("meta.db");
+        let before = MIGRATIONS.len() - 1;
+        {
+            let conn = rusqlite::Connection::open(&path).unwrap();
+            for sql in &MIGRATIONS[..before] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", count_to_sql(before))
+                .unwrap();
+            conn.execute(
+                "INSERT INTO projects (name, created_at) VALUES ('kept', 1)",
+                [],
+            )
+            .unwrap();
+        }
+        let conn = open(&path).unwrap();
+        let features: i64 = conn
+            .query_row("SELECT count(*) FROM store_features", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(features, 0, "nothing is recorded until a clone is stored");
+        let kept: String = conn
+            .query_row("SELECT name FROM projects", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(kept, "kept");
+        assert!(dir.path().join(format!("meta.db.pre-v{before}")).exists());
     }
 
     #[test]

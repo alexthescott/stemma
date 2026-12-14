@@ -343,6 +343,24 @@ fn snapshot_command(root: &Path, args: SnapshotArgs) -> CliResult {
         "{}  {} files, {} bytes, {} unchanged since the last snapshot",
         id, out.files, out.bytes, out.reused
     );
+    if out.cloned > 0 {
+        repo.note_store_feature(crate::repo::FILE_OBJECTS)?;
+        let (noun, verb) = if out.cloned == 1 {
+            ("file", "shares")
+        } else {
+            ("files", "share")
+        };
+        println!(
+            "  {} big {noun} {verb} disk space with the folder (copy-on-write clones)",
+            out.cloned
+        );
+    } else if out.clonable > 0 && dd.config.clone_files {
+        println!(
+            "  big files were stored as separate copies: the folder and the store are on different \
+             drives, or this drive cannot share space (APFS, btrfs, XFS and Windows Dev Drive can; \
+             see docs/install.md, \"Sharing disk space\")"
+        );
+    }
     if let Some(p) = &cache_path {
         // Only a cache: a snapshot that can't save it is still complete.
         let _ = out.cache.save(p);

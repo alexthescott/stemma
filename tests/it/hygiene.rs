@@ -17,6 +17,9 @@ const UNSAFE: &[(&str, usize)] = &[
     ("client/creds.rs", 3),
     ("logging.rs", 3),
     ("platform.rs", 3),
+    // Copy-on-write clones: clonefile (macOS), FICLONE (Linux), and on Windows the ReFS block
+    // cloning calls (volume flags, integrity settings, end of file, DeviceIoControl, a POD view).
+    ("platform/clone.rs", 7),
     ("platform/volumes.rs", 3),
     ("service/schtasks.rs", 8),
 ];

@@ -3,7 +3,7 @@
 
 use super::{DataDir, ProjectId, Repo, RepoError};
 use crate::model::{Hash, Hasher, Manifest, ManifestEntry, Snapshot};
-use crate::store::{LooseFileStore, StoreError};
+use crate::store::{BlobStore, Located, LooseFileStore, StoreError};
 use std::collections::HashSet;
 use std::{fmt, fs, io};
 
@@ -133,30 +133,60 @@ pub fn quarantine(dd: &DataDir, ids: &[Hash]) -> Result<Vec<Hash>, RepoError> {
     let dir = dd.root().join(QUARANTINE);
     let mut moved = Vec::new();
     for id in ids {
-        let path = store.path_for(id);
-        let mut f = match fs::File::open(&path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(StoreError::from(e).into()),
+        let path = match store.locate(id).map_err(StoreError::from)? {
+            None => continue,
+            Some(Located::Loose(path)) => path,
+            Some(Located::Extent {
+                pointer,
+                file,
+                extent,
+            }) => {
+                // A range of a clone. The pointer goes aside (so the chunk can be stored again);
+                // the clone itself too when its own bytes no longer match its name.
+                if store.get(id).is_ok_and(|b| Hash::of(&b) == *id) {
+                    continue;
+                }
+                if !hashes_to(&file, &extent.file)? {
+                    move_aside(&dir, &file, &format!("{}.file", extent.file.to_hex()))?;
+                }
+                move_aside(&dir, &pointer, &format!("{}.extent", id.to_hex()))?;
+                moved.push(*id);
+                continue;
+            }
         };
-        let mut h = Hasher::new();
-        io::copy(&mut f, &mut h).map_err(StoreError::from)?;
-        drop(f);
-        if h.finalize() == *id {
+        if hashes_to(&path, id)? {
             continue;
         }
-        fs::create_dir_all(&dir).map_err(StoreError::from)?;
-        let hex = id.to_hex();
-        let mut dest = dir.join(&hex);
-        let mut n = 1;
-        while fs::symlink_metadata(&dest).is_ok() {
-            dest = dir.join(format!("{hex}.{n}"));
-            n += 1;
-        }
-        fs::rename(&path, &dest).map_err(StoreError::from)?;
+        move_aside(&dir, &path, &id.to_hex())?;
         moved.push(*id);
     }
     Ok(moved)
+}
+
+/// Whether the file at `path` hashes to `id`; a file already gone counts as matching (nothing to
+/// move).
+fn hashes_to(path: &std::path::Path, id: &Hash) -> Result<bool, RepoError> {
+    let mut f = match fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),
+        Err(e) => return Err(StoreError::from(e).into()),
+    };
+    let mut h = Hasher::new();
+    io::copy(&mut f, &mut h).map_err(StoreError::from)?;
+    Ok(h.finalize() == *id)
+}
+
+/// Renames `path` into the quarantine folder as `name` (or `name.N` if taken). Never deletes.
+fn move_aside(dir: &std::path::Path, path: &std::path::Path, name: &str) -> Result<(), RepoError> {
+    fs::create_dir_all(dir).map_err(StoreError::from)?;
+    let mut dest = dir.join(name);
+    let mut n = 1;
+    while fs::symlink_metadata(&dest).is_ok() {
+        dest = dir.join(format!("{name}.{n}"));
+        n += 1;
+    }
+    fs::rename(path, &dest).map_err(StoreError::from)?;
+    Ok(())
 }
 
 /// Verifies one project's history, or every snapshot when `project` is `None`.

@@ -44,6 +44,10 @@ pub struct StoreUsage {
     pub used_bytes: u64,
     pub limit_bytes: Option<u64>,
     pub drive_free_bytes: Option<u64>,
+    /// Some stored files are copy-on-write clones sharing disk space with their folders, so
+    /// `used_bytes` (logical) can be more than the store adds to the drive.
+    #[serde(default)]
+    pub shares_space: bool,
 }
 
 impl StoreUsage {
@@ -62,6 +66,7 @@ pub fn store_usage(dir: &Path) -> Option<StoreUsage> {
         used_bytes,
         limit_bytes: dd.config.storage_limit_bytes,
         drive_free_bytes: crate::platform::disk_space(dd.root()).map(|d| d.free),
+        shares_space: blobs.has_file_objects(),
     })
 }
 
@@ -592,6 +597,7 @@ mod tests {
             used_bytes: 920,
             limit_bytes: Some(1000),
             drive_free_bytes: None,
+            shares_space: false,
         };
         assert_eq!(u.percent_of_limit(), Some(92));
         assert_eq!(

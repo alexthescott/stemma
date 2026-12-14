@@ -42,6 +42,9 @@ pub use edit::{
 };
 pub use filemeta::{MetaMerge, MetaSet, Note, LABEL_COLORS, MAX_NOTE_CHARS};
 pub use gc::{gc_execute, gc_plan};
+
+/// The `store_features` name for file objects and extent pointers (docs/spec.md §5).
+pub const FILE_OBJECTS: &str = "file_objects";
 pub use lines::LineRemoval;
 pub use merge::{fit_dirs, AutoKind, MergePreview, MergeState, Resolution};
 pub use peers::{fit_peer_name, pairing_proof, pairing_secret, Peer, PeerKind, INVITE_TTL_SECS};
@@ -246,7 +249,8 @@ impl Repo {
         let blobs: Arc<dyn BlobStore> = Arc::new(
             LooseFileStore::new(dd.objects_dir(), dd.tmp_dir())
                 .map_err(StoreError::from)?
-                .with_verify_on_read(dd.config.verify_on_read),
+                .with_verify_on_read(dd.config.verify_on_read)
+                .with_clones(dd.config.clone_files),
         );
         let node = crate::identity::NodeKey::load_or_create(dd.root(), &dd.tmp_dir())
             .map_err(|e| RepoError::Invalid(e.to_string()))?;
@@ -276,6 +280,15 @@ impl Repo {
 
     pub fn blobs(&self) -> &dyn BlobStore {
         self.blobs.as_ref()
+    }
+
+    /// Records that the store now uses a layout feature (`file_objects`); the first time only.
+    pub fn note_store_feature(&self, name: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO store_features (name, since) VALUES (?1, ?2)",
+            rusqlite::params![name, crate::db::to_sql_int((self.clock)())],
+        )?;
+        Ok(())
     }
 
     pub fn create_project(&mut self, name: &str) -> Result<ProjectId> {
@@ -917,6 +930,8 @@ fn insert_snapshot(
     Ok(())
 }
 
+#[cfg(test)]
+mod clone_tests;
 #[cfg(test)]
 pub(crate) mod testkit;
 #[cfg(test)]

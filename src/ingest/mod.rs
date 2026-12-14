@@ -95,6 +95,10 @@ pub struct IngestOutput {
     pub bytes: u64,
     /// Files taken from the previous version without being read.
     pub reused: usize,
+    /// Files stored as copy-on-write clones, sharing disk space with the folder.
+    pub cloned: usize,
+    /// Files read this time that were big enough to clone.
+    pub clonable: usize,
     /// What to remember for the next snapshot of this folder.
     pub cache: StatCache,
 }
@@ -137,7 +141,15 @@ pub fn ingest_dir_reusing(
 
     let walked = Walk::run(root, rules, &exclude)?;
     reject_bad_paths(&walked.found, &walked.dirs, walked.problems)?;
-    let (entries, bytes, reused) = store_files(blobs, &walked.found, reuse)?;
+    let (entries, bytes, reused, cloned) = store_files(blobs, &walked.found, reuse)?;
+    let clonable = walked
+        .found
+        .iter()
+        .filter(|f| {
+            f.size >= u64::from(crate::store::MAX_CHUNK)
+                && reuse.unchanged(&f.rel, f.size, f.mtime_ns).is_none()
+        })
+        .count();
     let cache = reuse.next(
         walked
             .found
@@ -152,6 +164,8 @@ pub fn ingest_dir_reusing(
         warnings: walked.warnings,
         bytes,
         reused,
+        cloned,
+        clonable,
         cache,
     })
 }
@@ -188,7 +202,7 @@ fn store_files(
     blobs: &dyn BlobStore,
     found: &[Found],
     reuse: &Reuse,
-) -> Result<(Vec<ManifestEntry>, u64, usize), IngestError> {
+) -> Result<(Vec<ManifestEntry>, u64, usize, usize), IngestError> {
     let known: Vec<Option<&ManifestEntry>> = found
         .iter()
         .map(|f| reuse.unchanged(&f.rel, f.size, f.mtime_ns))
@@ -204,7 +218,16 @@ fn store_files(
         .map_or(2, std::num::NonZero::get)
         .clamp(2, 6)
         .min(to_read.len().max(1));
+    let cloned = std::sync::atomic::AtomicUsize::new(0);
     let slots = crate::parallel::try_map(&to_read, workers, |f| {
+        // Big files first try to share disk space with the folder (docs/spec.md §5, "File
+        // objects"); small ones gain nothing and stay plain chunks.
+        if f.size >= u64::from(crate::store::MAX_CHUNK) {
+            if let Some(rec) = blobs.ingest_clone(&f.abs)? {
+                cloned.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                return Ok(rec);
+            }
+        }
         File::open(&f.abs)
             .map_err(IngestError::from)
             .and_then(|file| {
@@ -239,7 +262,7 @@ fn store_files(
             chunks,
         });
     }
-    Ok((entries, bytes, reused))
+    Ok((entries, bytes, reused, cloned.into_inner()))
 }
 
 struct Walk<'a> {

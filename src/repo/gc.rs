@@ -13,6 +13,8 @@ pub struct GcPlan {
     pub garbage: Vec<(Hash, u64)>,
     /// Unreachable but newer than the grace period (may belong to an in-flight snapshot).
     pub too_young: usize,
+    /// The plan's grace period, which also protects clones still being stored.
+    pub grace: Duration,
 }
 
 impl GcPlan {
@@ -59,6 +61,7 @@ pub fn gc_plan(repo: &Repo, grace: Duration) -> Result<GcPlan, RepoError> {
     let now = SystemTime::now();
     let mut plan = GcPlan {
         reachable: reachable.len(),
+        grace,
         ..Default::default()
     };
     for id in objects {
@@ -76,7 +79,8 @@ pub fn gc_plan(repo: &Repo, grace: Duration) -> Result<GcPlan, RepoError> {
     Ok(plan)
 }
 
-/// Deletes exactly the objects in `plan`. Returns how many were removed.
+/// Deletes exactly the objects in `plan`, then the clones nothing points into any more (also ones
+/// a project deletion or purge left behind). Returns how many objects were removed.
 pub fn gc_execute(repo: &Repo, plan: &GcPlan) -> Result<usize, RepoError> {
     let mut removed = 0;
     for (id, _) in &plan.garbage {
@@ -84,5 +88,6 @@ pub fn gc_execute(repo: &Repo, plan: &GcPlan) -> Result<usize, RepoError> {
             removed += 1;
         }
     }
+    repo.blobs().release_unused(plan.grace)?;
     Ok(removed)
 }

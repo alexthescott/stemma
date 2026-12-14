@@ -107,6 +107,10 @@ pub struct StoreConfig {
     /// Rehash chunks as they are served.
     #[serde(default)]
     pub verify_on_read: bool,
+    /// Store big files as copy-on-write clones where the file system allows, sharing disk space
+    /// with the folder they came from. Off: always a separate copy, as chunks.
+    #[serde(default = "yes")]
+    pub clone_files: bool,
     /// The one hostname passkeys are bound to (or its subdomains). Unset: no remote passkeys.
     #[serde(default)]
     pub passkey_rp_id: Option<String>,
@@ -158,6 +162,7 @@ impl Default for StoreConfig {
         Self {
             format_version: 1,
             verify_on_read: false,
+            clone_files: true,
             passkey_rp_id: None,
             passkey_origins: Vec::new(),
             storage_limit_bytes: None,
