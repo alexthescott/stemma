@@ -26,11 +26,20 @@ pub(super) async fn post_connect(
     Json(b): Json<ConnectBody>,
 ) -> Result<Json<Value>, ApiError> {
     let s = tokio::task::spawn_blocking(move || {
-        crate::client::login_with(&b.url, &b.user, &b.password, None, None, st.cfg())
-            .inspect(|_| {
-                st.refresh();
-            })
-            .map_err(|e| e.to_string())
+        crate::client::login_with(
+            crate::client::Credentials {
+                url: &b.url,
+                user: &b.user,
+                password: &b.password,
+                device: None,
+                expires_days: None,
+            },
+            st.cfg(),
+        )
+        .inspect(|_| {
+            st.refresh();
+        })
+        .map_err(|e| e.to_string())
     })
     .await
     .map_err(ApiError::internal)?

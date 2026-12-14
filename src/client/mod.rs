@@ -51,7 +51,7 @@ pub fn config_stamp(cfg: &Path) -> Option<std::time::SystemTime> {
     .max()
 }
 use host::{check_transport, ServerUrl};
-use http::{enc, Http};
+use http::{enc, Http, Reply};
 use serde_json::json;
 use std::error::Error;
 use std::io::Write;
@@ -133,36 +133,28 @@ pub struct SignedIn {
     pub expires_at: u64,
 }
 
+/// A sign-in with everything already asked for. `device` defaults to this computer's name.
+pub struct Credentials<'a> {
+    pub url: &'a str,
+    pub user: &'a str,
+    pub password: &'a str,
+    pub device: Option<String>,
+    pub expires_days: Option<u64>,
+}
+
 /// No prompts, so the command line and the local web UI share it.
-pub fn login_with(
-    url: &str,
-    user: &str,
-    password: &str,
-    device: Option<String>,
-    expires_days: Option<u64>,
-    dir: &Path,
-) -> Result<SignedIn, Box<dyn Error>> {
-    let server = parse_server_url(url)?;
+pub fn login_with(c: Credentials<'_>, dir: &Path) -> Result<SignedIn, Box<dyn Error>> {
+    let server = parse_server_url(c.url)?;
     check_transport(&server)?;
+    let user = c.user;
     if user.is_empty() {
         return Err("no name given".into());
     }
-    let device = device.unwrap_or_else(default_device_name);
+    let device = c.device.unwrap_or_else(default_device_name);
     let mut creds = creds::load(dir)?;
     let previous = creds.servers.get(&server.base).cloned();
 
-    let mut body = json!({ "name": user, "password": password, "device": device });
-    if let Some(days) = expires_days {
-        body["expires_days"] = json!(days);
-    }
-    let reply = Http::new(&server, None).post_json("/api/token-login", &body)?;
-    if !reply.ok() {
-        let mut msg = reply.error_message();
-        if let (429, Some(wait)) = (reply.status, reply.retry_after) {
-            msg = format!("{msg} (retry in {wait}s)");
-        }
-        return Err(msg.into());
-    }
+    let reply = request_token(&server, user, c.password, &device, c.expires_days)?;
     let field = |k: &str| {
         reply
             .body
@@ -209,6 +201,28 @@ pub fn login_with(
     })
 }
 
+fn request_token(
+    server: &ServerUrl,
+    user: &str,
+    password: &str,
+    device: &str,
+    expires_days: Option<u64>,
+) -> Result<Reply, Box<dyn Error>> {
+    let mut body = json!({ "name": user, "password": password, "device": device });
+    if let Some(days) = expires_days {
+        body["expires_days"] = json!(days);
+    }
+    let reply = Http::new(server, None).post_json("/api/token-login", &body)?;
+    if reply.ok() {
+        return Ok(reply);
+    }
+    let mut msg = reply.error_message();
+    if let (429, Some(wait)) = (reply.status, reply.retry_after) {
+        msg = format!("{msg} (retry in {wait}s)");
+    }
+    Err(msg.into())
+}
+
 pub fn login(req: LoginRequest, dir: &Path) -> CliResult {
     let user = match req.user {
         Some(u) => u,
@@ -223,11 +237,13 @@ pub fn login(req: LoginRequest, dir: &Path) -> CliResult {
         rpassword::prompt_password(format!("Password for {user}: "))?
     };
     let s = login_with(
-        &req.url,
-        &user,
-        &password,
-        req.device,
-        req.expires_days,
+        Credentials {
+            url: &req.url,
+            user: &user,
+            password: &password,
+            device: req.device,
+            expires_days: req.expires_days,
+        },
         dir,
     )?;
     let days = s.expires_at.saturating_sub(now_secs()) / 86_400;

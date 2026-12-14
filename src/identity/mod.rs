@@ -239,8 +239,16 @@ impl NodeKey {
     ) -> SignedHeaders {
         let nonce = random_hex(16);
         let body = blake3::hash(body).to_hex().to_string();
-        let msg = signing_string(method, target, ts, &nonce, &body, to);
-        let msg_pq = signing_string_as(SIGN_PREFIX_PQ, method, target, ts, &nonce, &body, to);
+        let fields = SignedFields {
+            method,
+            target,
+            ts,
+            nonce: &nonce,
+            body_hash: &body,
+            to,
+        };
+        let msg = fields.message(SIGN_PREFIX);
+        let msg_pq = fields.message(SIGN_PREFIX_PQ);
         SignedHeaders {
             node: self.public_hex(),
             ts,
@@ -273,31 +281,30 @@ pub struct SignFor<'a> {
     pub to: &'a str,
 }
 
-/// Names the receiver (`to`), so a node cannot replay a request it received to a third node.
-pub fn signing_string(
-    method: &str,
-    target: &str,
+/// The fields a request signature covers. Names the receiver (`to`), so a node cannot replay a
+/// request it received to a third node.
+struct SignedFields<'a> {
+    method: &'a str,
+    target: &'a str,
     ts: u64,
-    nonce: &str,
-    body_hash: &str,
-    to: &str,
-) -> String {
-    signing_string_as(SIGN_PREFIX, method, target, ts, nonce, body_hash, to)
+    nonce: &'a str,
+    body_hash: &'a str,
+    to: &'a str,
 }
 
-fn signing_string_as(
-    prefix: &str,
-    method: &str,
-    target: &str,
-    ts: u64,
-    nonce: &str,
-    body_hash: &str,
-    to: &str,
-) -> String {
-    format!(
-        "{prefix}\n{}\n{target}\n{ts}\n{nonce}\n{body_hash}\n{to}",
-        method.to_ascii_uppercase(),
-    )
+impl SignedFields<'_> {
+    /// Wire format: changing a byte here breaks every peer that signs the old way.
+    fn message(&self, prefix: &str) -> String {
+        format!(
+            "{prefix}\n{}\n{}\n{}\n{}\n{}\n{}",
+            self.method.to_ascii_uppercase(),
+            self.target,
+            self.ts,
+            self.nonce,
+            self.body_hash,
+            self.to,
+        )
+    }
 }
 
 /// A node's id: blake3 of `"stemma-node-id-v1\n<ed25519 hex>\n<mldsa87:hex>"`. Names no
@@ -488,10 +495,18 @@ pub fn verify_request_by(
     if h.nonce.len() < 16 || h.nonce.len() > 64 {
         return Err(IdentityError::BadSignature);
     }
+    let fields_for = |to| SignedFields {
+        method,
+        target,
+        ts: h.ts,
+        nonce: &h.nonce,
+        body_hash: &h.body,
+        to,
+    };
     let to = audiences
         .iter()
         .find(|to| {
-            let msg = signing_string(method, target, h.ts, &h.nonce, &h.body, to);
+            let msg = fields_for(to).message(SIGN_PREFIX);
             verify(&h.node, msg.as_bytes(), &h.sig).is_ok()
         })
         .ok_or(IdentityError::BadSignature)?;
@@ -500,7 +515,7 @@ pub fn verify_request_by(
     };
     let sig = h.sig_pq.as_deref().ok_or(IdentityError::BadSignature)?;
     let sig = base64::Engine::decode(&base64(), sig).map_err(|_| IdentityError::BadSignature)?;
-    let msg = signing_string_as(SIGN_PREFIX_PQ, method, target, h.ts, &h.nonce, &h.body, to);
+    let msg = fields_for(to).message(SIGN_PREFIX_PQ);
     verify(pq, msg.as_bytes(), &hex(&sig))
 }
 
@@ -520,6 +535,26 @@ mod tests {
     use super::*;
 
     const ME: &str = "receiver-key";
+
+    #[test]
+    fn the_signed_request_message_is_byte_for_byte_the_wire_format() {
+        let fields = SignedFields {
+            method: "get",
+            target: "/api/peer/x?a=1",
+            ts: 1000,
+            nonce: "n0nce",
+            body_hash: "b0dy",
+            to: ME,
+        };
+        assert_eq!(
+            fields.message(SIGN_PREFIX),
+            "stemma-peer-v2\nGET\n/api/peer/x?a=1\n1000\nn0nce\nb0dy\nreceiver-key"
+        );
+        assert_eq!(
+            fields.message(SIGN_PREFIX_PQ),
+            "stemma-peer-v3\nGET\n/api/peer/x?a=1\n1000\nn0nce\nb0dy\nreceiver-key"
+        );
+    }
 
     #[test]
     fn a_signed_request_verifies_and_anything_changed_does_not() {

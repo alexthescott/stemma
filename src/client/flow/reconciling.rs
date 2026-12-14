@@ -216,15 +216,11 @@ pub fn stash_update(link: &mut Link, cfg: &Path) -> ClientResult<StashRecord> {
         let (http, detail, _) = connect(link, cfg)?;
         let base = base_entries(&http, link, cfg, &id, &last)?;
         let files = scan_local(link, cfg, Some(&detail["ignore"]))?;
-        stash::take(
-            Path::new(&link.dir),
-            cfg,
-            &id,
-            &last,
-            &base,
-            &files,
-            &stamp(),
-        )?
+        let base = stash::Base {
+            id: &last,
+            files: &base,
+        };
+        stash::take(Path::new(&link.dir), cfg, &id, base, &files)?
     };
     // The folder is moved to the node's version by the existing hard pull, which keeps anything
     // it replaces in the recovery folder too.

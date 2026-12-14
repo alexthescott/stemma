@@ -43,16 +43,20 @@ fn save(cfg: &Path, id: &str, rec: &StashRecord) -> ClientResult<()> {
     creds::write_private(cfg, &record_name(id), &text)
 }
 
+/// The version the folder last matched, which a stash is taken against.
+pub struct Base<'a> {
+    pub id: &'a str,
+    pub files: &'a [Entry],
+}
+
 /// Refuses if a stash is already waiting, so one is never replaced. Copies are real copies (not
 /// links) and hash-checked, so a later edit of the working file can't change what was set aside.
 pub fn take(
     root: &Path,
     cfg: &Path,
     id: &str,
-    base_id: &str,
-    base: &[Entry],
+    base: Base<'_>,
     files: &LocalFiles,
-    stamp: &str,
 ) -> ClientResult<StashRecord> {
     if load(cfg, id).is_some() {
         return Err(ClientError::Refused(
@@ -60,17 +64,18 @@ pub fn take(
                 .into(),
         ));
     }
-    let changes = reconcile::changes_since(base, &files.hashes);
+    let changes = reconcile::changes_since(base.files, &files.hashes);
     if changes.is_empty() {
         return Err(ClientError::Refused(
             "nothing has changed in this folder, so there is nothing to stash".into(),
         ));
     }
-    let rel_dir = format!("{TRASH_DIR}/stash-{stamp}");
+    let now = super::now_secs();
+    let rel_dir = format!("{TRASH_DIR}/stash-{}", super::down::utc_stamp(now));
     let stash_root = root.join(&rel_dir);
     let mut rec = StashRecord {
-        base: base_id.to_owned(),
-        taken_at: super::now_secs(),
+        base: base.id.to_owned(),
+        taken_at: now,
         dir: rel_dir,
         files: Vec::new(),
         removed: Vec::new(),
@@ -81,24 +86,7 @@ pub fn take(
             continue;
         }
         let hash = files.hashes[&path].clone();
-        let from = safe_join(root, &path).map_err(ClientError::from)?;
-        let to = safe_join(&stash_root, &path).map_err(ClientError::from)?;
-        if let Some(parent) = to.parent() {
-            fs::create_dir_all(parent).map_err(|e| {
-                ClientError::local(format!("cannot create {}", parent.display()), e)
-            })?;
-        }
-        fs::copy(&from, &to)
-            .map_err(|e| ClientError::local(format!("cannot copy {path} into the stash"), e))?;
-        let copied = super::scan::hash_file(&to).map_err(|e| {
-            ClientError::local(format!("cannot read the stashed copy of {path}"), e)
-        })?;
-        if copied != hash {
-            let _ = fs::remove_file(&to);
-            return Err(ClientError::Refused(format!(
-                "{path} changed while it was being stashed. Nothing was set aside; try again."
-            )));
-        }
+        copy_verified(root, &stash_root, &path, &hash)?;
         let meta = files.meta.get(&path).copied().unwrap_or_default();
         rec.files.push(Entry {
             path,
@@ -109,6 +97,27 @@ pub fn take(
     }
     save(cfg, id, &rec)?;
     Ok(rec)
+}
+
+/// Copies `path` from the folder into the stash and checks the copy is still `hash`.
+fn copy_verified(root: &Path, stash_root: &Path, path: &str, hash: &str) -> ClientResult<()> {
+    let from = safe_join(root, path).map_err(ClientError::from)?;
+    let to = safe_join(stash_root, path).map_err(ClientError::from)?;
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| ClientError::local(format!("cannot create {}", parent.display()), e))?;
+    }
+    fs::copy(&from, &to)
+        .map_err(|e| ClientError::local(format!("cannot copy {path} into the stash"), e))?;
+    let copied = super::scan::hash_file(&to)
+        .map_err(|e| ClientError::local(format!("cannot read the stashed copy of {path}"), e))?;
+    if copied != hash {
+        let _ = fs::remove_file(&to);
+        return Err(ClientError::Refused(format!(
+            "{path} changed while it was being stashed. Nothing was set aside; try again."
+        )));
+    }
+    Ok(())
 }
 
 /// The stashed state as a file list: the base with the stashed changes laid over it.
@@ -176,6 +185,10 @@ mod tests {
         }
     }
 
+    fn based<'a>(id: &'a str, files: &'a [Entry]) -> Base<'a> {
+        Base { id, files }
+    }
+
     #[test]
     fn take_copies_changes_and_records_removals() {
         let d = tempfile::tempdir().unwrap();
@@ -190,7 +203,7 @@ mod tests {
             entry("gone.txt", b"g"),
         ];
         let files = local_files(r);
-        let rec = take(r, cfg.path(), "id1", "base1", &base, &files, "t1").unwrap();
+        let rec = take(r, cfg.path(), "id1", based("base1", &base), &files).unwrap();
         let mut got: Vec<&str> = rec.files.iter().map(|e| e.path.as_str()).collect();
         got.sort();
         assert_eq!(got, vec!["edit.txt", "new/n.txt"]);
@@ -214,8 +227,8 @@ mod tests {
         write(r, "a.txt", b"mine");
         let base = vec![entry("a.txt", b"orig")];
         let files = local_files(r);
-        take(r, cfg.path(), "id", "b", &base, &files, "t1").unwrap();
-        let again = take(r, cfg.path(), "id", "b", &base, &files, "t2");
+        take(r, cfg.path(), "id", based("b", &base), &files).unwrap();
+        let again = take(r, cfg.path(), "id", based("b", &base), &files);
         assert!(matches!(again, Err(ClientError::Refused(_))));
 
         let clean = tempfile::tempdir().unwrap();
@@ -225,10 +238,8 @@ mod tests {
             clean.path(),
             cfg.path(),
             "other",
-            "b",
-            &base,
+            based("b", &base),
             &unchanged,
-            "t",
         );
         assert!(matches!(none, Err(ClientError::Refused(_))));
     }
@@ -251,7 +262,7 @@ mod tests {
         write(r, "both.txt", b"mine-both");
         write(r, "mine.txt", b"mine-new");
         let files = local_files(r);
-        let rec = take(r, cfg.path(), "id", "b", &base, &files, "t1").unwrap();
+        let rec = take(r, cfg.path(), "id", based("b", &base), &files).unwrap();
 
         // Simulate the update to the node's version.
         fs::remove_file(r.join("edit.txt")).unwrap();
