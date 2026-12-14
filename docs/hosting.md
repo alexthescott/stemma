@@ -52,9 +52,9 @@ caffeinate -s stemma serve --data-dir /Volumes/<Drive>/stemma
 
 * Default bind is `127.0.0.1:8080`, which only this machine can reach.
 * To use it from other devices on your Wi-Fi: add `--bind 0.0.0.0:8080 --allow-remote`, then open
-  `http://<machine>.local:8080` (macOS shares its name over Bonjour). This is plain HTTP on your LAN:
+  `http://<machine>.local:8080` (macOS shares its name over Bonjour). The connection is plain HTTP on your LAN:
   fine at home, **not** across the internet. Do **not** add `--secure-cookies` here; browsers drop
-  `Secure` cookies on plain HTTP and login would silently fail.
+  `Secure` cookies on plain HTTP and signing in would fail without an error.
 * Format the drive APFS. Do not use exFAT/FAT for the store.
 
 ### Start at login
@@ -67,11 +67,11 @@ stemma service uninstall serve
 
 This writes `~/Library/LaunchAgents/app.stemma.serve.plist` and starts it. The server runs under
 `caffeinate -s` (so the Mac stays awake on power), with Homebrew on its `PATH` so ffmpeg is found, and
-launchd restarts it if it stops. If the drive is not mounted yet at login, the server refuses to start and
-launchd retries every 30 seconds until it is. Logs: `~/Library/Logs/stemma-serve.log`.
+launchd restarts it if it stops. If the drive isn't mounted yet when you sign in, the server refuses to start and
+launchd retries every 30 seconds until the drive appears. Logs: `~/Library/Logs/stemma-serve.log`.
 
-* It is a *login* agent, not a system daemon, because the drive and the tray belong to the logged-in user.
-  Set the Mac Mini to log in automatically after a restart (System Settings > Users & Groups).
+* It is a per-user launch agent, not a system daemon, because the drive and the tray belong to the signed-in user.
+  Set the Mac Mini to sign in automatically after a restart (System Settings > Users & Groups).
 * Run `service install` from the binary you intend to keep (for example one copied to `/usr/local/bin`), not
   from `target/`, which `cargo clean` removes. macOS may ask once whether `stemma` may use the removable volume.
 * The same command installs `watch` (folder sync on a laptop) and `tray` (the menu-bar icon).
@@ -93,7 +93,7 @@ diskutil apfs list    # shows "Encryption Progress" until it is done
 
 * Encryption runs in the background while the drive stays in use; the server can keep serving.
 * Write the password down somewhere safe: without it the store is gone. When macOS first asks for it
-  after a restart, tick *Remember this password in my keychain*, so the drive unlocks at login with
+  after a restart, select *Remember this password in my keychain*, so the drive unlocks when you sign in with
   no one at the screen. Until it is unlocked the server refuses to start and launchd retries every
   30 seconds, as for a drive that is late to mount.
 * Restart the server afterwards (*Restart Stemma* in the tray, or
@@ -158,9 +158,8 @@ tailscale serve status                                   # prints https://<pc>.<
 ```
 
 * Never use `tailscale funnel` unless you mean to publish the node to the whole internet (section 2).
-* Tailscale starts before anyone logs on, but the Stemma task does not (see above), so after a restart the
-  address answers only once you are logged on. A client that starts before Tailscale is connected simply
-  retries.
+* Tailscale starts before anyone signs in, but the Stemma task doesn't (see above), so after a restart the
+  address answers only once you sign in. A client that starts before Tailscale is connected retries.
 * Keep the PC awake while it serves: the supervisor stops sleep for as long as it runs. If the PC still
   sleeps (a laptop lid, or a policy), check `powercfg /requests` while the server runs, and set the plan's
   sleep to "never" on mains power: `powercfg /change standby-timeout-ac 0`.
@@ -174,7 +173,7 @@ from anywhere over HTTPS, and nothing is exposed to the public internet.
 1. Install Tailscale on the host (`brew install --cask tailscale-app`, or the Mac App Store), open it and
    sign in. Allow the network extension when macOS asks.
 2. Install Tailscale on your phone and sign in with the same account.
-3. In the admin console (login.tailscale.com, **DNS** tab), keep **MagicDNS** on and enable
+3. In the admin console (`login.tailscale.com`, **DNS** tab), keep **MagicDNS** on and enable
    **HTTPS Certificates**.
 4. On the host, put HTTPS in front of Stemma (use the port `stemma serve` listens on):
 
@@ -186,7 +185,7 @@ from anywhere over HTTPS, and nothing is exposed to the public internet.
    `--bg` keeps it running across reboots. The first request may take a few seconds while the
    certificate is issued. (If `tailscale` is not on your `PATH`, the CLI lives at
    `/Applications/Tailscale.app/Contents/MacOS/Tailscale`.)
-5. Open that URL on your phone and log in. Share > Add to Home Screen makes it feel like an app.
+5. Open that URL on your phone and sign in. Tap Share > Add to Home Screen to open it like an app.
 
 Notes:
 
@@ -194,16 +193,16 @@ Notes:
   loopback. If you also bind `0.0.0.0` for Wi-Fi access, both keep working.
 * You do **not** need `--secure-cookies`: `tailscale serve` sends `X-Forwarded-Proto: https`, so cookies
   are marked `Secure` on the Tailscale URL and stay plain on LAN HTTP. Adding the flag while you also use
-  plain `http://` on the LAN would break login there.
-* Everyone coming in through `tailscale serve` appears as `127.0.0.1`, so they share one login
-  rate-limit bucket. That is fine for a small trusted tailnet. Do not add `--trust-proxy` while the
+  plain `http://` on the LAN would break signing in there.
+* Everyone coming in through `tailscale serve` appears as `127.0.0.1`, so they share one sign-in
+  rate-limit bucket. One bucket is fine for a small trusted tailnet. Do not add `--trust-proxy` while the
   port is also reachable on the LAN.
 
 ### Devices without Tailscale: Funnel
 
 A phone that can't run Tailscale (for example a work phone whose own VPN can't run alongside it) can
 use **Tailscale Funnel**, which publishes the same `https://…ts.net` address to the whole internet.
-Your login page is then public, so lock Stemma down to Tailscale first:
+Your sign-in page is then public, so lock Stemma down to Tailscale first:
 
 ```sh
 stemma service install serve --data-dir /Volumes/<Drive>/stemma --bind 127.0.0.1:8080 --trust-proxy
@@ -212,7 +211,7 @@ tailscale funnel --bg 8080           # replaces `tailscale serve`; `tailscale fu
 
 * `--bind 127.0.0.1` means only Tailscale (on the same machine) can reach Stemma. Use the `ts.net`
   address at home too; plain `http://<machine>.local` stops working.
-* `--trust-proxy` gives each visitor their own login rate limit. Tailscale replaces any
+* `--trust-proxy` gives each visitor their own sign-in rate limit. Tailscale replaces any
   `X-Forwarded-For` the visitor sends with their real address, so it can't be forged. It is only
   safe because of the loopback bind.
 * Passkeys keep working: the hostname is the same.
@@ -231,7 +230,7 @@ tailscale funnel --bg 8080           # replaces `tailscale serve`; `tailscale fu
 For a domain of your own (say `sndbyte.link`) pointing at the machine at home, with the node on a
 subdomain such as `node.sndbyte.link`.
 
-Whatever carries the traffic, tell Stemma its public address in `<data_dir>/config.toml`:
+Whatever handles the traffic, tell Stemma its public address in `<data_dir>/config.toml`:
 
 ```toml
 public_urls = ["https://node.sndbyte.link"]
@@ -247,10 +246,10 @@ machine can reach it. With `public_urls` set:
   names. Any other host name (someone else's domain pointed at your IP, a DNS-rebinding page) gets
   `421`.
 * The public name is only served over HTTPS. A plain-HTTP request for it is sent to `https://`, and a
-  login or any other change over plain HTTP is refused. This catches a port forwarded straight to
+  sign-in or any other change over plain HTTP is refused. The refusal catches a port forwarded straight to
   Stemma by mistake.
 * Cookies are `Secure` and HSTS is sent there.
-* `client_ip_header` gives each visitor their own login limit. It is believed only on connections
+* `client_ip_header` gives each visitor their own sign-in limit. It is believed only on connections
   from this computer, where the tunnel or proxy runs.
 * `public_urls` must be `https://` addresses. Anything else stops the server from starting.
 
@@ -283,7 +282,7 @@ ingress:
 
 Then install it as a service (Windows and Linux: `cloudflared service install` as administrator/root).
 
-On macOS, run `cloudflared service install` **without** `sudo`. That makes a login launch agent that
+On macOS, run `cloudflared service install` **without** `sudo` to get a per-user launch agent that
 reads `~/.cloudflared/config.yml` and starts with the `app.stemma.*` agents. With `sudo` you get a
 boot-time daemon, which reads `/etc/cloudflared/` instead. The agent it writes runs bare `cloudflared`,
 which exits without starting the tunnel (its log says to "use `cloudflared tunnel run`"). Add the
@@ -303,13 +302,13 @@ Running `cloudflared service install` again rewrites the plist, so repeat this a
   setup. Run `tailscale serve --bg 9000` afterwards if the tailnet address should keep working, and
   keep it in `public_urls` (or `passkey_origins`) so Stemma answers it.
 * Only set `client_ip_header = "cf-connecting-ip"` once Funnel is off. Funnel also connects from this
-  computer, so through it anyone could send that header and dodge the login limit.
+  computer, so through it anyone could send that header and dodge the sign-in limit.
 * Right after `cloudflared tunnel route dns`, the node's own Mac may still have "no such name"
   cached and fail to reach the address while other machines can. Wait, or flush:
   `sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder`.
 
 * Leave Cloudflare's caching at its default. Stemma marks account data `no-store`, and file
-  addresses carry no extension Cloudflare would cache. Don't add a "Cache Everything" rule.
+  addresses don't have an extension Cloudflare would cache. Don't add a "Cache Everything" rule.
 * Cloudflare refuses request bodies over 100 MB on its free plan. Stemma never sends one: the web
   page, folder sync and zips go up in 8 MB pieces, and nodes send one ≤4 MB chunk per request.
   Downloads have no such limit, and streaming starts at once, well inside Cloudflare's 100-second
@@ -381,13 +380,13 @@ Flags the compose file passes, and why:
 
 * `--allow-remote`: the container binds `0.0.0.0` inside its own network.
 * `--secure-cookies`: Caddy always serves HTTPS, so cookies are marked `Secure`.
-* `--trust-proxy`: read the client address from the `X-Forwarded-For` entry Caddy appends, so login
+* `--trust-proxy`: read the client address from the `X-Forwarded-For` entry Caddy appends, so sign-in
   rate limiting is per person rather than one shared bucket for everyone behind the proxy.
   **Only safe when nothing but your proxy can reach the Stemma port.** If the server is directly
   reachable, anyone could forge the header and dodge the limit.
 
 On a VPS there is no browser at the node's computer, so its own settings (storage limit, previews,
-nodes, accounts) are changed with the command line, e.g.
+nodes, accounts) are changed with the command line, for example
 `docker compose exec stemma stemma storage --limit 750GB`. Set `public_urls` in the store's
 `config.toml` to your HTTPS address as well.
 
@@ -399,7 +398,7 @@ password and run `stemma init`; the password is checked against the same policy 
 ## For friends: no hosting needed
 
 The host runs `stemma user add <name>` (or uses the People page) and sends the printed link. The friend
-opens it, chooses their own password, and lands in the web UI: browse, preview, upload, fork. Projects
+opens it, chooses their own password, and arrives in the web UI: browse, preview, upload, fork. Projects
 they can see are the ones the host shared with them (viewer or editor); an editor's uploads go to a line of
 their own that the owner reviews and merges.
 
@@ -424,7 +423,7 @@ their own that the owner reviews and merges.
   `backup` will not write into a folder that is not empty and not already a backup, will not create
   a folder whose parent is missing (an unplugged drive), and will not write into a backup of another store
   (the `BACKUP` file names the node; `--other-store` replaces it).
-* **Moving the store to another drive**: `stemma move-store --to /Volumes/<New>/stemma --yes`. It copies
+* To move the store to another drive, run `stemma move-store --to /Volumes/<New>/stemma --yes`. It copies
   while the server runs; if the server holds the store it then asks you to quit Stemma and run the same
   command again, which copies the last changes and switches (the user config is pointed at the new folder).
   The old folder is left as it was until you delete it.
@@ -451,11 +450,11 @@ their own that the owner reviews and merges.
 Stemma doesn't do TLS itself, so how well a visitor's connection resists "record now, decrypt
 later" depends on what sits in front of it (`crypto.md`, "Transport"):
 
-* **Cloudflare Tunnel**: Cloudflare's edge offers the hybrid X25519MLKEM768 key exchange, but
-  only over TLS 1.3. Check **SSL/TLS → Edge Certificates → TLS 1.3** is on for the zone: with it
+* Cloudflare's edge offers the hybrid X25519MLKEM768 key exchange, but
+  only over TLS 1.3. Check that **SSL/TLS → Edge Certificates → TLS 1.3** is on for the zone: with it
   off, visitors get TLS 1.2 and a classical key exchange.
-* **Caddy** 2.10 or later (built with Go 1.24 or later) offers X25519MLKEM768 by default.
-* **Tailscale**: `tailscale serve` terminates HTTPS with Go's TLS, which offers X25519MLKEM768
+* Caddy 2.10 or later (built with Go 1.24 or later) offers X25519MLKEM768 by default.
+* `tailscale serve` terminates HTTPS with Go's TLS, which offers X25519MLKEM768
   (`tailscale version` shows the Go version; 1.24 or later). The WireGuard tunnel underneath is
   classical, but the HTTPS inside it is not.
 

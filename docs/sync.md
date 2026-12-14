@@ -16,7 +16,7 @@ moves whole versions (snapshots).
   either side may rename its copy.
 * A **peer** is a node you have paired with. Pairing is one-directional in what it enables: the
   node that ran `peer add` can pull from the other. Pair the other way round to pull both ways.
-* **Grants**: a peer sees nothing until you run `peer allow <peer> <project>` (it may fetch the
+* A peer sees nothing until you run `peer allow <peer> <project>` (it may fetch the
   project). It may push into a project only after `peer allow-push <peer> <project>`. The two are
   independent, so a project can go one way, the other, both, or neither, per peer.
 * A copied line is stored in the same project as `<line>@<peer>` (a *mirror*, flagged in the
@@ -43,7 +43,7 @@ encrypted by Stemma itself.
 
 ## Requests
 
-Every peer request carries five headers: the sender's public key, a timestamp, a random nonce,
+Every peer request has five headers: the sender's public key, a timestamp, a random nonce,
 a body hash, and a signature over `method, path+query, timestamp, nonce, body hash, the receiver's public key`. The signature is checked before the body is read, and the body against the signed hash afterwards. Naming the receiver means a request signed for one node is worthless at another (pairing, where the keys are not known yet, names `pairing` instead). Both nodes must run a version with this format. The receiver checks the
 signature, that the time is within 5 minutes of its clock, that the key is a paired peer, and
 that this nonce was never used by that peer (recorded for as long as its timestamp would still
@@ -76,7 +76,7 @@ doesn't exist.
 4. Only now does the database learn anything: snapshots and signatures are recorded, then the
    mirror lines are created or moved.
 
-So a pull that fails or is interrupted changes no rows and leaves at worst verified objects that
+So a pull that fails or is interrupted doesn't change any rows and leaves at worst verified objects that
 `stemma gc` can remove; running it again skips what is already stored. Chunks identical to ones
 you already hold (the same file in another project, or added independently on both sides) cost
 nothing to fetch.
@@ -85,7 +85,7 @@ nothing to fetch.
 
 Push is a pull turned around, with the same rules, for a node that can't be reached by the one it
 wants to give to (a laptop behind a router pushing to a Mac Mini). It needs a push grant on the
-**receiving** node, and the receiver must already have the project (matched by `uid`, e.g. from an
+**receiving** node, and the receiver must already have the project (matched by `uid`, for example from an
 earlier fetch); an ungranted project looks like one that doesn't exist.
 
 1. **Plan** (`push/have`): the sender lists the versions reachable from the lines it is pushing and
@@ -100,11 +100,11 @@ earlier fetch); an ungranted project looks like one that doesn't exist.
    list and every chunk are stored, and every signature holds, then, and only then, records the
    versions and files each pushed line as a **mirror named `<line>@<sender>`**. A long history is
    finished in batches of 2,000 versions, parents first, each with its own signatures (with ML-DSA
-   a version carries ~15 KB of them); every batch but the last says `"more": true`, so the receiver
+   a version has ~15 KB of them); every batch but the last says `"more": true`, so the receiver
    keeps what was uploaded, and the lines move with the last. Each batch is checked and recorded
    like a whole push, so an interruption leaves only complete versions behind.
 
-So a push that fails or is interrupted changes no rows, and a rerun skips what is stored. The
+So a push that fails or is interrupted doesn't change any rows, and a rerun skips what is stored. The
 receiver never moves, merges or fast-forwards a line of its own: the people there merge the copy
 with the ordinary merge dialog. Mirrors are read-only to local work and are not passed on to third
 nodes, exactly as for a pull. A pusher can read nothing it wasn't granted: `have` only reveals
@@ -153,7 +153,7 @@ conflict.
 
 ## Trust
 
-* **Signatures are evidence, not permission.** Each version a node creates is signed with its key
+* A signature is evidence, never permission. Each version a node creates is signed with its key
   (detached; see `encoding.md`). Pulled versions keep their maker's signature, even through other
   nodes. They are labelled: by this node, by a paired peer, by a key you have not paired with, or
   unsigned. Nothing is refused or allowed because of the label, and an unsigned or unknown-signer

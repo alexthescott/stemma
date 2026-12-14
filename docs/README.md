@@ -23,7 +23,7 @@ means updating its pointers. When a rule changes, change the doc first; the comm
 | [sync.md](sync.md) | node-to-node pull and push, mirrors, labels and notes |
 | [sync-model.md](sync-model.md) | accounts across nodes, signing, files-only folder sync, the local web UI |
 | [people-and-nodes.md](people-and-nodes.md) | how people, nodes and accounts relate and move between each other |
-| [hosting.md](hosting.md) | the ways to run a node, reach, start at login, public addresses |
+| [hosting.md](hosting.md) | the ways to run a node, reach, starting when you sign in, public addresses |
 | [install.md](install.md) | the release packages, what opening Stemma does, uninstalling |
 | [windows.md](windows.md) | the Windows installer: what is in stemma.exe, building it here, the hand-off check |
 | [release.md](release.md) | making a release: the checks, building, trying the packages, the upgrade test |

@@ -29,20 +29,20 @@ and do is in [install.md](install.md).
 
 ## Trying the packages by hand
 
-6. On a clean computer or VM of each kind, with throwaway data only, never the live store:
-   - **macOS 15 or later:** open the `.dmg`, drag Stemma to Applications, open it, go through
+6. On a fresh computer or VM of each kind, with throwaway data only, never the live store:
+   - macOS 15 or later: open the `.dmg`, drag Stemma to Applications, open it, go through
      **Open Anyway**. The page opens. Set up a store on a USB stick (APFS), upload a song: its
      waveform draws (the bundled ffmpeg). Eject the stick: the page says the drive is not connected.
      Plug it back in under another name (rename it in Finder first): the store is found again. Quit
      from the menu bar icon, open Stemma again: it comes back. `~/.local/bin/stemma uninstall --all`
      lists what it would remove and keeps the store.
-   - **Windows 11:** (the full checklist is in [windows.md](windows.md)) the setup `.exe` through SmartScreen; Stemma opens from the Start menu; the
+   - Windows 11 (the full checklist is in [windows.md](windows.md)): the setup `.exe` through SmartScreen; Stemma opens from the Start menu; the
      tray's notifications say "Stemma", not "Windows PowerShell"; the same drive steps with a drive
      letter change; uninstall from Settings ▸ Apps keeps the store.
-   - **Ubuntu 24.04:** `sudo apt install ./stemma-*.deb`, open Stemma from the menu; the page
+   - Ubuntu 24.04: `sudo apt install ./stemma-*.deb`, open Stemma from the menu; the page
      opens; `systemctl --user status stemma-serve` is running; it still runs after logging out and
      back in. The AppImage on a second machine (or after `apt remove`) does the same.
-   - **Two nodes:** pair the Mac and the Windows node, sign in on one with an account of the other,
+   - Two nodes: pair the Mac and the Windows node, sign in on one with an account of the other,
      push a project both ways, unpair from one side: the other says it was unpaired.
 7. Publish the draft.
 

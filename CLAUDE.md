@@ -1,4 +1,4 @@
-# CLAUDE.md — Stemma
+# CLAUDE.md: Stemma
 
 > **Stemma**: a stemma is a family tree of manuscript versions. The name lives in one place (`Cargo.toml` + `const APP_NAME`).
 
@@ -66,10 +66,10 @@ Layers run in that order, lowest first (`tests/it/layers.rs`).
 6. Never delete or overwrite anything in the data directory except through the documented commands. Any code path that removes objects must have a test and, where destructive, a `--dry-run` default.
 7. Keep the web UI fast and calm: plain, legible, dark-mode friendly, large touch-friendly targets. Media should be the star. No heavy frameworks.
 8. **Screenshots before every PR.** Before opening (or updating) a pull request that changes the web UI (or any user-visible behavior), update `README.md` with fresh screenshots (stored under `docs/screenshots/`) so the README always matches the current look. Rules:
-   - Capture them **without taking over the user's screen**: use a headless browser (e.g. headless Chrome/Chromium/Playwright `--screenshot`) or the built-in browser pane against a throwaway server, never full-screen desktop capture or computer-use that moves the mouse, steals focus, or covers windows.
+   - Capture them **without taking over the user's screen**: use a headless browser (for example headless Chrome/Chromium/Playwright `--screenshot`) or the built-in browser pane against a throwaway server, never full-screen desktop capture or computer-use that moves the mouse, steals focus, or covers windows.
    - Run the server against a **temporary data dir seeded with mock data** (never the owner's real library or USB store), on a spare localhost port, and shut it down afterwards.
    - Cover at least: project list, project page (file tree + history), and the file viewer (audio/image). Add shots for new screens. Screenshots are dark theme only; no light copies.
-   - Commit updated screenshots with the README change, in the same PR. Individual commits and pushes to a branch don't need them. If screenshots genuinely can't be captured (e.g. no headless browser available), say so and ask before opening the PR rather than skipping silently.
+   - Commit updated screenshots with the README change, in the same PR. Individual commits and pushes to a branch don't need them. If screenshots genuinely can't be captured (for example no headless browser available), say so and ask before opening the PR rather than skipping silently.
    - Keep images small (downscale/optimize; PNG or WebP) so the repo doesn't bloat.
 
 ## 13. Running on the Mac Mini (operational notes)
@@ -77,16 +77,16 @@ Layers run in that order, lowest first (`tests/it/layers.rs`).
 - Format the USB drive **APFS** (or Mac OS Extended). Avoid exFAT/FAT for the store: poor crash behavior and no reliable fsync/rename atomicity guarantees. Initialize with `stemma init --data-dir /Volumes/<DriveName>/stemma`.
 - Prevent sleep while serving: `caffeinate -s stemma serve` (or set Energy settings to never sleep the computer).
 - Install ffmpeg: `brew install ffmpeg`.
-- To start at login, use launchd (see §13b for the live instance's services and the `/redeploy` skill).
+- To start when the owner signs in, use launchd (see §13b for the live instance's services and the `/redeploy` skill).
 - A single USB drive is a single point of failure. Unless a second node pulls from this one (`stemma peer pull` / `peer push`), keep a periodic second copy of `<data_dir>` on another drive or offsite (rsync, or Backblaze B2 at roughly $7/TB/month). `stemma verify` should be run before backing up.
 
 ## 13a. Status tray (owner-approved)
 
-A small menu-bar app (macOS and Windows; Linux deferred) that shows backup and sync state, like Google Drive's tray icon, for both the hosting node and a syncing client. It is a thin view over `stemma status --json`; no sync logic lives in the tray, and it never changes a folder (it opens the web UI's sync screens). Built in `docs/archive/BUILD_PLAN.md` Part E. Local IPC only, no telemetry. **Quit Stemma** quits the application, not only the icon: it stops the installed server and watcher (`service::QUIT_STOPS`), which stay installed and start again at next login.
+A small menu-bar app (macOS and Windows; Linux deferred) that shows backup and sync state, like Google Drive's tray icon, for both the hosting node and a syncing client. It is a thin view over `stemma status --json`; no sync logic lives in the tray, and it never changes a folder (it opens the web UI's sync screens). Built in `docs/archive/BUILD_PLAN.md` Part E. Local IPC only, no telemetry. **Quit Stemma** quits the application, not only the icon: it stops the installed server and watcher (`service::QUIT_STOPS`), which stay installed and start again the next time the owner signs in.
 
 ## 13a2. Files-only sync and the local web UI (owner-approved)
 
-A computer that only syncs folders keeps no store; the node is the source of truth. A diverged folder is reconciled in the web UI (the `#/folders` section of the main app, opened on the node's own computer, or served by `stemma serve` with no data directory configured; never from another device, see "Which page am I?" in `docs/sync-model.md`; a project's page shows its local folder beside the node's version), with `stemma reconcile` as the same thing on the command line. Pushing, bringing changes in, stashing and taking theirs are always explicit; the only background work is a read-only look (hourly by `stemma watch`, every 15 minutes by the tray). Anything that would replace a file the node has never seen keeps a copy in `.stemma-trash/` first. See `docs/sync-model.md` (Files-only mode) and `docs/archive/BUILD_PLAN.md` Part L.
+A computer that only syncs folders doesn't keep a store; the node is the source of truth. A diverged folder is reconciled in the web UI (the `#/folders` section of the main app, opened on the node's own computer, or served by `stemma serve` with no data directory configured; never from another device, see "Which page am I?" in `docs/sync-model.md`; a project's page shows its local folder beside the node's version), with `stemma reconcile` as the same thing on the command line. Pushing, bringing changes in, stashing and taking theirs are always explicit; the only background work is a read-only look (hourly by `stemma watch`, every 15 minutes by the tray). Anything that would replace a file the node has never seen keeps a copy in `.stemma-trash/` first. See `docs/sync-model.md` (Files-only mode) and `docs/archive/BUILD_PLAN.md` Part L.
 
 ## 13b. Working notes for Claude (learned from past sessions)
 
@@ -102,7 +102,7 @@ A computer that only syncs folders keeps no store; the node is the source of tru
 
 **Security and performance checks (programmatic)**: `tests/it/hygiene.rs` pins, per file, every `unsafe`, `Command::new`, `format!`-built SQL, `unwrap`/`expect` in request-handling modules, and URL literal; adding one fails the test until you review it and update the table (and say why in the commit). `cargo audit` (stage "advisories" of `/regress --full`; config and the reasoned exceptions in `.cargo/audit.toml`) scans `Cargo.lock`; install once with `cargo install cargo-audit --locked`. `tools/perf_check.py` measures a throwaway store and fails past the ceilings in `tools/perf_budget.json` (about 5x the measured numbers: it catches a quadratic loop or a lost cache, not 10%). Tighten a budget when a deliberate speed-up lands; raise one only with the measurement that justifies it.
 
-**Regression rule**: every bug fix lands with a test that fails without it (Rust test for logic/server, a `check()` in `tools/ui_check.mjs` for UI). Run `/regress` (quick) before every commit and `/regress --full` when `src/web/` or `src/server/` changed.
+**Regression rule**: every bug fix comes with a test that fails without it (Rust test for logic/server, a `check()` in `tools/ui_check.mjs` for UI). Run `/regress` (quick) before every commit and `/regress --full` when `src/web/` or `src/server/` changed.
 
 **Skills (in `.claude/skills/`)**: `/regress` (tools/regress.sh battery), `/redeploy` (build release, install, kickstart services), `/check-logs` (scan the service logs), `/screenshots` (UI check + README images), `/comment-audit` (prune comments in a diff; rationale goes to `docs/decisions/` ADRs). Use them instead of improvising the commands.
 

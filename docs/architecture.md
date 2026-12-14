@@ -33,10 +33,10 @@ ingest (walk, NFC,        db (SQLite,         |  (ffmpeg, image)    |
 
 ## Data model
 
-* **Chunk**: raw bytes, `id = blake3(bytes)`. Files < 256 KiB are one chunk; an empty file has zero chunks.
-* **Manifest**: sorted list of `{path, size, executable, file_hash, chunks}`, plus an optional `dirs` list of folders that hold nothing (omitted when empty, so older manifests keep their ids); id is the hash of its canonical JSON.
-* **Snapshot**: `{manifest_id, parents[], author, timestamp(seconds), message}`; id is the hash of its canonical JSON.
-* **SQLite** holds only mutable pointers and indexes (projects, lines, snapshot index, users, sessions, preview status). Snapshot rows
+* A chunk is raw bytes, `id = blake3(bytes)`. Files < 256 KiB are one chunk; an empty file has zero chunks.
+* A manifest is a sorted list of `{path, size, executable, file_hash, chunks}`, plus an optional `dirs` list of folders that hold nothing (omitted when empty, so older manifests keep their ids); id is the hash of its canonical JSON.
+* A snapshot is `{manifest_id, parents[], author, timestamp(seconds), message}`; id is the hash of its canonical JSON.
+* SQLite holds only mutable pointers and indexes (projects, lines, snapshot index, users, sessions, preview status). Snapshot rows
   can be rebuilt from snapshot objects. Lost `previews/` is harmless.
 
 Objects are immutable and idempotent to write, which is what makes forks free and what Phase 2 sync will rely on.
@@ -57,15 +57,15 @@ build.
 
 ## Safety properties
 
-* **Atomic writes**: temp file in `tmp/`, `fsync`, `rename`. A pulled cable cannot leave a torn object at its final path.
-* **No silent store creation**: only `init` creates a data dir.
-* **gc is conservative**: every snapshot of every project keeps its objects; dry-run by default; exclusive lock; a one-hour grace period for
+* Writes are atomic: temp file in `tmp/`, `fsync`, `rename`. A pulled cable cannot leave a torn object at its final path.
+* Only `init` creates a data dir; nothing creates a store silently.
+* gc is conservative: every snapshot of every project keeps its objects; dry-run by default; exclusive lock; a one-hour grace period for
   objects not yet attached to a snapshot; aborts if the index and store disagree or any manifest is unreadable.
-* **Path handling**: file access is always object id or a manifest-path *lookup*; user strings are never joined onto filesystem paths
+* File access is always object id or a manifest-path *lookup*; user strings are never joined onto filesystem paths
   (checkout additionally rejects `..`/absolute manifest paths).
-* **Serving files**: HTML/JS/XML are served as `text/plain`, SVG with a sandbox CSP, unknown types as attachments, everything with `nosniff`.
-* **Auth**: argon2id; 256-bit random session tokens stored hashed; `HttpOnly; SameSite=Lax` cookies (`Secure` behind HTTPS); CSRF token
-  (derived from the session) required on every write; login rate limiting and an Origin check.
+* HTML/JS/XML are served as `text/plain`, SVG with a sandbox CSP, unknown types as attachments, everything with `nosniff`.
+* Auth uses argon2id; 256-bit random session tokens stored hashed; `HttpOnly; SameSite=Lax` cookies (`Secure` behind HTTPS); CSRF token
+  (derived from the session) required on every write; sign-in rate limiting and an Origin check.
 
 ## Accounts and access
 
@@ -81,20 +81,20 @@ project A read project B through a bare id. Access is re-checked when an upload 
 ## Passkeys (WebAuthn)
 
 Passwords stay the baseline (bootstrap, invite acceptance, fallback); passkeys are additive. We use
-the `webauthn-rs` crate with its `conditional-ui` (discoverable) API for **usernameless** login:
+the `webauthn-rs` crate with its `conditional-ui` (discoverable) API for **usernameless** sign-in:
 tap Touch ID / Face ID / a phone, no name typed. A credential stores only its public key (the
 serialized `Passkey`, which also holds the signature counter) in `webauthn_credentials`; a per-user
 `users.webauthn_handle` (a UUID, minted on first registration) is what a discoverable assertion maps
-back to. In-flight register/login ceremonies live in memory (`server::webauthn::Ceremonies`),
+back to. In-flight registration and sign-in ceremonies live in memory (`server::webauthn::Ceremonies`),
 single-use and pruned after five minutes, so a restart only drops challenges in flight.
 
 A passkey is bound to one **relying-party id** (a hostname) and the page must be a secure context.
-The relying party is fixed at startup from `config.toml` — `passkey_rp_id` plus `passkey_origins`
-(each HTTPS, host matching the id) — or, when unset, a `http://localhost:<port>` dev fallback so the
-server's own machine works with no config. `rp_id` cannot change later without invalidating every
-registered passkey, so it is a config commitment like the on-disk formats. Login endpoints are
-public but rate-limited per IP and origin-checked exactly like password login; register/manage
-endpoints require a session and CSRF. The `conditional-ui` feature is enabled; registration/login
+The relying party is fixed at startup from `config.toml`: `passkey_rp_id` plus `passkey_origins`
+(each HTTPS, host matching the id). When those are unset, a `http://localhost:<port>` dev fallback lets the
+server's own machine work with no config. `rp_id` cannot change later without invalidating every
+registered passkey, so it is a config commitment like the on-disk formats. Sign-in endpoints are
+public but rate-limited per IP and origin-checked exactly like password sign-in; register/manage
+endpoints require a session and CSRF. The `conditional-ui` feature is enabled; registration and sign-in
 *state* serialisation is not (ceremony state is kept as live values, never persisted).
 
 ## Nodes, pairing and signatures

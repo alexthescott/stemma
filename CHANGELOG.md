@@ -14,7 +14,7 @@ The first public release.
 - Packages for macOS (`.dmg`, Apple Silicon and Intel), Windows (installer and portable `.zip`) and
   Linux (`.deb`, AppImage, `.tar.gz`), each with its own ffmpeg for previews. Builds are not signed:
   see [Installing an unsigned app](README.md#installing-an-unsigned-app).
-- The Windows installer is per person (no administrator), shows the licence, and `stemma.exe` carries
+- The Windows installer is per person (no administrator), shows the licence, and `stemma.exe` has
   Stemma's icon and file properties.
 - Linux runs the server and folder sync; the status icon in the menu bar is macOS and Windows only.
 

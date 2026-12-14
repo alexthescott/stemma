@@ -10,9 +10,9 @@ A self-hostable, cross-platform **collaborative file hub for creatives** (musici
  
 The headline features:
  
-1. **Great media presentation in the browser.** Audio gets a waveform player. Images get thumbnails, a gallery and a proper viewer. Everything else gets a clean file list and download.
+1. **Great media presentation in the browser.** Audio gets a waveform player. Images get thumbnails, a gallery and a proper viewer. Everything else gets a plain file list and a download button.
 2. **Version history as a DAG** (like git, but for big binaries and non-programmers).
-3. **Forking is a first-class, nearly free operation.** Take any version of a project, fork it, and carry on in a new direction. No data is copied.
+3. **Forking is a first-class, nearly free operation.** Take any version of a project, fork it, and continue in a new direction. No data is copied.
 4. **Self-hostable, and eventually peer-to-peer.** Anyone can run their own node. Nodes reconcile history and files with each other. (Sync is Phase 2. Design for it now, don't build it yet.)
 ### Owner context (who we're building for)
  
@@ -55,13 +55,13 @@ Everything in the store is identified by a **BLAKE3 hash (32 bytes, hex-encoded)
  
 ### 4.1 Objects (content-addressed, immutable)
  
-- **Chunk**: raw bytes of a slice of a file. `id = blake3(bytes)`.
+- A chunk is the raw bytes of a slice of a file. `id = blake3(bytes)`.
   - Chunking parameters (initial, make them config constants): min 256 KiB, avg 1 MiB, max 4 MiB.
   - Small files (< min chunk) are a single chunk.
-- **Manifest**: the complete file listing of one version. A sorted list of entries:
+- A manifest is the complete file listing of one version, as a sorted list of entries:
   `{ path, size, executable: bool, file_hash, chunks: [chunk_id, ...] }`
   where `file_hash = blake3(entire file contents)`. Entries are sorted by normalized path. `id = blake3(canonical_encoding(manifest))`.
-- **Snapshot** (a "version"): `{ format_version, manifest_id, parents: [snapshot_id, ...], author, timestamp, message }`. `id = blake3(canonical_encoding(snapshot))`.
+- A snapshot (a "version") is `{ format_version, manifest_id, parents: [snapshot_id, ...], author, timestamp, message }`. `id = blake3(canonical_encoding(snapshot))`.
   - `parents` is a list: 0 for the first version, 1 normally, 2+ reserved for future merges.
   - Include a `format_version` field and leave room for `signature` and `author_pubkey` later (Phase 2 adds ed25519 signing). Phase 1 `author` is a plain display name.
 **Canonical encoding is critical**: identical logical content must always produce identical bytes and therefore identical hashes. Pick one scheme (sorted-key JSON with no whitespace, or deterministic CBOR), document it in `docs/encoding.md`, and add **golden tests** with hard-coded expected hashes so accidental changes break CI.
@@ -77,14 +77,14 @@ File mtime, permissions beyond the executable bit, and ownership are **not** par
 - `previews(content_hash, kind, status, path, created_at)`. Derived-data cache (see §6).
 ### 4.3 Forking semantics (the shtick, get this right)
  
-- **Fork a line** (same project): create a new line pointing at any chosen snapshot. Costs one DB row.
+- Forking a line (same project) creates a new line pointing at any chosen snapshot. It costs one DB row.
 - There is no project fork: a fork is always a new line (`decisions/2026-12-06-no-project-forks.md`).
 - Taking a new snapshot on a line advances that line's head and sets the new snapshot's parent to the previous head.
-- Never silently overwrite or merge. If two histories diverge, they are simply two heads. (This matters most in Phase 2 sync: **conflicts become forks**, the user decides what to do. Do not build auto-merge.)
+- Never silently overwrite or merge. If two histories diverge, they are two heads. (The rule matters most in Phase 2 sync: **conflicts become forks**, the user decides what to do. Do not build auto-merge.)
 
 ## 5. Storage layout
  
-The data directory is configurable (`--data-dir`, or `STEMMA_DATA_DIR`, or `config.toml`). On the owner's Mac Mini it will point at a USB drive, e.g. `/Volumes/<DriveName>/stemma`.
+The data directory is configurable (`--data-dir`, or `STEMMA_DATA_DIR`, or `config.toml`). On the owner's Mac Mini it points at a USB drive, for example `/Volumes/<DriveName>/stemma`.
  
 ```
 <data_dir>/
@@ -101,20 +101,20 @@ The data directory is configurable (`--data-dir`, or `STEMMA_DATA_DIR`, or `conf
  
 Rules:
  
-- **Atomic writes**: write to `tmp/`, flush and `fsync`, then `rename` into place. The USB drive may be yanked at any time. A torn write must never leave a corrupt object at its final path.
-- **Idempotent writes**: if an object already exists, skip it. This is how dedup and cheap forks work.
-- **Refuse to start if `data_dir` is missing or looks uninitialized** unless `init` was explicitly run. When the USB drive is unplugged, the server must NOT silently create a fresh empty store on the boot volume. Print a clear error.
-- **Blob store behind a trait** (`BlobStore`: `has`, `get`, `put`, `delete`, `list`). Phase 1 implements `LooseFileStore`. A future `PackStore` (bundling chunks into 16–64 MB packfiles, to keep request counts low on object storage) and `S3Store` must slot in without touching callers.
+- Writes are atomic: write to `tmp/`, flush and `fsync`, then `rename` into place. The USB drive may be yanked at any time. A torn write must never leave a corrupt object at its final path.
+- Writes are idempotent: if an object already exists, skip it. Dedup and cheap forks depend on this rule.
+- Refuse to start if `data_dir` is missing or looks uninitialized, unless `init` was explicitly run. When the USB drive is unplugged, the server must NOT silently create a fresh empty store on the boot volume. Print a clear error.
+- The blob store sits behind a trait (`BlobStore`: `has`, `get`, `put`, `delete`, `list`). Phase 1 implements `LooseFileStore`. A future `PackStore` (bundling chunks into 16–64 MB packfiles, to keep request counts low on object storage) and `S3Store` must slot in without touching callers.
 - Optional "verify on read" flag that rehashes chunks as they're served.
-- **File objects.** Where the file system can clone (APFS, btrfs, XFS with reflink, ReFS/Dev Drive), a file of at least 4 MiB is stored as a copy-on-write clone under `files/` (named by its `file_hash`), and each of its chunks the store did not already hold gets a 64-byte extent pointer under `extents/` (`stemma-extent-1\n`, the file object's hash, offset and length as little-endian u64). The store answers for those chunk ids exactly as for loose ones. Object identity (§4) is unchanged: the same folder gives the same version whether it was cloned or chunked. Never a hard link or a symlink. `clone_files = false` in `config.toml` turns it off. A file object goes only when no pointer names it and it is older than gc's grace period. See `decisions/2026-12-13-store-clone-file-objects.md`.
+- Where the file system can clone (APFS, btrfs, XFS with reflink, ReFS/Dev Drive), a file of at least 4 MiB is stored as a copy-on-write clone under `files/` (named by its `file_hash`), and each of its chunks the store did not already hold gets a 64-byte extent pointer under `extents/` (`stemma-extent-1\n`, the file object's hash, offset and length as little-endian u64). The store answers for those chunk ids exactly as for loose ones. Object identity (§4) is unchanged: the same folder gives the same version whether it was cloned or chunked. Never a hard link or a symlink. `clone_files = false` in `config.toml` turns it off. A file object goes only when no pointer names it and it is older than gc's grace period. See `decisions/2026-12-13-store-clone-file-objects.md`.
 
 ## 6. Previews (derived data)
  
 Previews are keyed by **content hash**, never by path, so they are shared across versions, forks, and (later) nodes. They live under `previews/` and are always regenerable.
  
-- **Images**: thumbnails at 256 px and 1024 px (WebP or JPEG), generated lazily or in a background worker on first view/ingest.
-- **Audio**: waveform peaks as a compact JSON array (via `ffmpeg` decoding to mono PCM, then downsampling to at most 16,384 peaks, one per sample for short files, the maximum of each group for longer ones; see `docs/decisions/2026-11-30-preview-waveform-peaks.md`), plus a browser-friendly streaming proxy (e.g., MP3/AAC or Opus) for lossless or exotic formats (WAV/AIFF/FLAC are heavy). Always serve HTTP **Range** requests so scrubbing works.
-- **Everything else**: generic icon by extension.
+- Images get thumbnails at 256 px and 1024 px (WebP or JPEG), generated lazily or in a background worker on first view/ingest.
+- Audio gets waveform peaks as a compact JSON array (via `ffmpeg` decoding to mono PCM, then downsampling to at most 16,384 peaks, one per sample for short files, the maximum of each group for longer ones; see `docs/decisions/2026-11-30-preview-waveform-peaks.md`), plus a browser-friendly streaming proxy (for example MP3/AAC or Opus) for lossless or exotic formats (WAV/AIFF/FLAC are heavy). Always serve HTTP **Range** requests so scrubbing works.
+- Everything else gets a generic icon by extension.
 - Generation runs in a bounded background worker pool. The UI shows a placeholder and updates when ready. A failed preview is recorded (`status = failed`) and never retried in a hot loop.
 
 ## 7. Phase 1 scope (build this first, nothing else)
@@ -132,8 +132,8 @@ A **single-node** system. Done when all of the following work:
 - `stemma verify [--project X] [--repair]`: rehash chunks, report corruption and missing objects. `--repair` moves objects whose bytes no longer match their hash into `quarantine/` (never deleted), since a store never rewrites an object it already holds; uploading the same content again, or copying it from a backup, then stores a good copy.
 - `stemma share-space --dir <folder> [--yes]`: **dry run by default**. Turns the store's separate copies of a folder's big files that still match stored content into clones (§5, "File objects"), deleting a loose chunk only after a pointer serving its exact bytes is durable.
 - `stemma gc [--dry-run]`: **dry-run by default**. Remove chunks unreachable from any snapshot. Never delete anything reachable from any line head, any snapshot, or any fork. Err heavily on the side of keeping data.
-**Web UI** (login required):
-- Login page. Single admin user in Phase 1 (schema already supports many).
+**Web UI** (sign-in required):
+- Sign-in page. Single admin user in Phase 1 (schema already supports many).
 - Project list.
 - Project page: file tree for the selected version, a version history list (and a simple DAG/line view if time allows), the line picker.
 - "Save version" box (message) when files change *(see stretch goal)* and a **"Fork from this version"** action on any snapshot.
@@ -144,7 +144,7 @@ A **single-node** system. Done when all of the following work:
 ### Acceptance tests (write these as automated tests)
  
 1. Chunk → reassemble round-trips byte-for-byte, including empty files and files exactly at chunk-size boundaries.
-2. Same input folder ingested twice yields identical manifest and snapshot IDs (modulo timestamp, so make the timestamp injectable in tests).
+2. Same input folder ingested twice gives identical manifest and snapshot IDs (modulo timestamp, so make the timestamp injectable in tests).
 3. Changing a small region of a large file stores only a handful of new chunks (assert on chunk-count delta).
 4. Forking a project adds **zero** new chunk files on disk.
 5. `verify` detects a deliberately corrupted chunk and a deliberately deleted chunk.
@@ -155,9 +155,9 @@ A **single-node** system. Done when all of the following work:
 ## 8. Cross-platform rules (decide once, enforce everywhere)
  
 - Store paths **relative, forward-slash separated, Unicode NFC-normalized**. (macOS often produces NFD filenames; without this the same file hashes differently across OSes.)
-- Detect **case-insensitive collisions** (e.g., `Kick.wav` vs `kick.wav` in the same directory) at ingest and fail with a clear message listing the conflicting paths. A repo created on Linux must stay checkout-able on macOS and Windows.
+- Detect **case-insensitive collisions** (for example `Kick.wav` vs `kick.wav` in the same directory) at ingest and fail with a clear message listing the conflicting paths. A repo created on Linux must stay checkout-able on macOS and Windows.
 - Reject or flag names that are invalid on Windows (reserved names like `CON`, `NUL`; trailing dots or spaces; characters `<>:"|?*`) at ingest, with a clear explanation. Don't silently rename.
-- **Never follow symlinks** during ingest. Skip and warn (record the skip), don't crash.
+- Never follow symlinks during ingest. Skip and warn (record the skip), don't crash.
 - Default ignore list (configurable per project): `.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`, `*.tmp`, and Ableton's `Backup/` autosave folder. The `.stemma` data directory must always be excluded if it sits inside the ingested folder.
 - Handle files larger than 4 GB, non-UTF-8 names (store as bytes plus lossy display name, or reject with a clear error. Pick one and document it), and long paths on Windows.
 - Streaming everywhere: never load a whole file into memory.
@@ -178,10 +178,10 @@ A **single-node** system. Done when all of the following work:
 - CSRF protection on all state-changing endpoints.
 - Path traversal: all file access goes through object IDs and manifest paths. Never join user-supplied strings onto filesystem paths.
 - Serve user files with `Content-Disposition` and correct `Content-Type`. Never render user-supplied HTML or SVG inline in the app's origin (serve SVG as an image only, or sandboxed).
-- Rate-limit login attempts.
+- Rate-limit sign-in attempts.
 - A node's routes for its own computer (`/api/local/*`: linked folders, the disk browser) answer only a browser on that computer: a loopback connection with a loopback `Host`, no proxy or tunnel headers, and a loopback `Origin` when one is sent. Through Tailscale, Cloudflare or a reverse proxy they are refused, even for the admin.
 - Three exposures, one set of rules, no code per proxy: local/LAN (nothing configured), a tailnet, and a public URL (`public_urls` in `config.toml`, HTTPS only; Cloudflare Tunnel or Caddy in front). With `public_urls` set, the node answers only those names, loopback, private/tailnet IPs and `.local`; the public names only over HTTPS. `client_ip_header` names the header the proxy on the same machine writes the visitor's address into, believed only from loopback.
-- Changes to the node's computer (storage and previews, trusted nodes, accounts, linked folders) need an admin at a browser on that computer who confirmed with a passkey made for `localhost` within the last 10 minutes. Header checks can be defeated by a proxy on the same machine that disguises its requests; a `localhost` passkey cannot, since the signed client data carries the browser's real origin. Reading those settings works from anywhere; the CLI, which needs the data folder, needs no passkey.
+- Changes to the node's computer (storage and previews, trusted nodes, accounts, linked folders) need an admin at a browser on that computer who confirmed with a passkey made for `localhost` within the last 10 minutes. Header checks can be defeated by a proxy on the same machine that disguises its requests; a `localhost` passkey can't be fooled, since the signed client data holds the browser's real origin. Reading those settings works from anywhere; the CLI, which needs the data folder, doesn't need a passkey.
 - Every connection has a deadline for its request headers. No upload path sends a request body over 64 MB (Cloudflare refuses 100 MB).
 - `tools/exposure_check.py` (`/exposure-check`) attacks throwaway nodes in each exposure; it runs in `regress.sh --full` and in CI on every OS.
 
@@ -210,8 +210,8 @@ tests/               # integration + property tests
 
 ## 14. Roadmap (context only, do not build now)
  
-- **Phase 2: two-node sync.** Exchange snapshot graphs, fetch missing chunks by hash (resumable, verified), divergent heads surface as forks. Per-user ed25519 identity with signed snapshots. Connectivity via Tailscale first, later `iroh` for NAT traversal.
-- **Phase 3: collaboration.** Multiple users and permissions, per-file timestamped comments, public share links, partial clone / lazy fetch, packfiles, optional S3-compatible chunk backend for a cloud node, video proxies.
+- Phase 2, two-node sync: exchange snapshot graphs, fetch missing chunks by hash (resumable, verified), divergent heads surface as forks. Per-user ed25519 identity with signed snapshots. Connectivity via Tailscale first, later `iroh` for NAT traversal.
+- Phase 3, collaboration: multiple users and permissions, per-file timestamped comments, public share links, partial clone / lazy fetch, packfiles, optional S3-compatible chunk backend for a cloud node, video proxies.
 
 ## 15. Decisions from the open questions
 

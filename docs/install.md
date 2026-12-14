@@ -6,7 +6,7 @@ node (reach, public addresses, the drive), see [hosting.md](hosting.md).
 ## The packages
 
 Every release (`.github/workflows/release.yml`, started by hand, published by hand after
-[release.md](release.md)) carries the same program in these forms:
+[release.md](release.md)) has the same program in these forms:
 
 | download | for | holds |
 |---|---|---|
@@ -35,7 +35,7 @@ prints help):
 1. If the installed copy (`~/.local/bin/stemma`, or `%LOCALAPPDATA%\Programs\stemma\stemma.exe`)
    did not come from this one, or a background part is missing or stopped, it does
    what `stemma install` does: copies itself and its ffmpeg there and starts the background parts
-   at login. Settings chosen earlier (host or client, reach, port) are kept.
+   when you sign in. Settings chosen earlier (host or client, reach, port) are kept.
    Installing notes, in `stemma.source` beside the copy, the hash of the program it came from and
    of what it became: comparing the two programs is not enough, because macOS signs the copy again
    (below).
@@ -63,7 +63,7 @@ so.
 ## Sharing disk space
 
 On a drive that can make copy-on-write clones, a store on the **same drive** as your project
-folders keeps big files (4 MiB and up) as clones. A clone takes no extra space until either copy
+folders keeps big files (4 MiB and up) as clones. A clone doesn't take extra space until either copy
 changes, and a change to your folder never changes a stored version. `stemma snapshot` says how
 many files shared space; `stemma status --json` reports `shares_space`. Folders synced from the
 node's own computer share space the same way, in both directions, and `stemma checkout` restores

@@ -30,12 +30,12 @@ reached) and `docs/sync-model.md` (accounts, signing in with another node).
    What they can do with an unencrypted drive that Stemma could make harder:
    - read every file (not preventable without encryption);
    - add themselves as an admin by editing `meta.db` (not preventable on the same disk);
-   - **copy `node.key` and speak as this node to its peers**. This is the one worth fixing: the
-     key does not need to live on the data drive. See the to-dos below.
+   - copy `node.key` and speak as this node to its peers. Only this one is worth fixing, because the
+     key doesn't need to live on the data drive. See the to-dos below.
 
 ## Admin
 
-- **Admin is lent only to your own node.** An account another node vouches for is a member, and can be
+- Admin is lent only to your own node. An account another node vouches for is a member, and can be
   made an admin here only while that node is paired as the same person's own (`Repo::may_be_admin`). Marking
   the pairing `other`, or unpairing, takes the role away and signs them out at once. Such an admin never
   counts as the last admin, so the node can't be left run only by a guest. It has no passkey made here, so
@@ -43,26 +43,26 @@ reached) and `docs/sync-model.md` (accounts, signing in with another node).
   minutes; from anywhere else it is an admin who can change nothing on the machine. That check is weaker than
   a `localhost` passkey (it trusts the locality headers and the home node), which is the cost of the choice.
   For anyone else on a paired node, make a separate account here.
-- **Moving an account's home** (`docs/sync-model.md`) needs both the person's fresh credential on this node and their
+- Moving an account's home (`docs/sync-model.md`) needs both the person's fresh credential on this node and their
   confirmation on the new home, in a message signed with its own purpose (`move-home`), so neither a sign-in nor a
   same-account pairing can be replayed as one. After it the account is vouched: a member, never an admin. API tokens
   made before the move outlive the vouched day-long session; that is the cost of not breaking the person's clients,
   and unpairing the new home or turning its sign-in off ends them.
-- **Node admin acts only on the node.** The exceptions only reduce harm: unpairing, turning sign-in or cloning off, and
+- A node admin acts only on the node. The exceptions only reduce harm: unpairing, turning sign-in or cloning off, and
   marking a pairing `other` work from any device without a passkey (`session::harm_reducing`, with a small body limit).
   Anything that turns something on needs the at-computer passkey.
-- **Access travels only from a same-account pairing**, or as owners at the first clone, and is dropped when the pairing
+- Access travels only from a same-account pairing, or as owners at the first clone, and is dropped when the pairing
   is removed or marked `other`. A removal another node makes shows as a record on the project page; nothing is deleted.
-- **An admin with a passkey signs in with it.** A password is refused for that account at any address
+- An admin with a passkey signs in with it. A password is refused for that account at any address
   where it holds a passkey (each passkey records its `rp_id`; one for `localhost` doesn't block a phone
-  on the LAN). The refusal comes after the right password, so it names no one. If the passkey is lost,
+  on the LAN). The refusal comes after the right password, so it doesn't reveal who has a passkey. If the passkey is lost,
   `stemma user reset` on the computer with the data folder is the way back in; it also removes the
   account's passkeys, tokens and sessions.
-- **A password still gets an API token** (`/api/token-login`) for an admin with a passkey: the command
+- A password still gets an API token (`/api/token-login`) for an admin with a passkey: the command
   line and folder sync have no passkey. A token can't change accounts or this computer
   (`require_admin_browser`), so it reaches only that person's projects.
-- **An admin session lasts twelve hours**, anyone else's thirty days.
-- **Changing the machine needs a fresh passkey.** Storage, nodes, accounts and linked folders need an
+- An admin session lasts twelve hours, anyone else's thirty days.
+- Changing the machine needs a fresh passkey. Storage, nodes, accounts and linked folders need an
   admin at a browser on this computer who confirmed with a `localhost` passkey in the last ten
   minutes (`session::require_machine_admin`). The page shows this as *admin mode* and lets you leave it.
 
@@ -94,7 +94,7 @@ Done on every OS: the rules above, and owner-only files for the client's secrets
       `UserName`, their processes run as the owner, the logs are mode 600, and a scan for tokens,
       cookies, passwords and bearer headers found none;
       `the_log_names_refusals_by_route_and_never_holds_secrets` covers the server).
-- Deferred until releases are signed (owner, 2026-11-24): the node key in the login Keychain (or a
+- Deferred until releases are signed (owner, 2026-11-24): the node key in the user's login keychain (or a
   Secure Enclave key for the passkey side), and client sign-in tokens in the Keychain rather than a
   file. The Keychain grants access per code signature, and a self-built binary gets a new one on
   every rebuild, so after each `/redeploy` macOS would ask again, and `stemma watch`, running with

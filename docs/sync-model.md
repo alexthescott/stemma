@@ -55,7 +55,7 @@ project, and removing files from a synced folder (including `sync --down` remova
 The warning:
 
 - names the project and folder, and the number of files and bytes that will be removed;
-- lists, or links to, what is only held here: versions no other node holds;
+- lists, or links to, the versions that only this computer holds;
 - if nothing else holds a version, offers **push first** as the default action;
 - requires typing the project name to confirm when any version would be lost.
 
@@ -67,7 +67,7 @@ Designed, built, never wired, and removed on 2026-12-05 (the last version is in 
 
 - Each account has an Ed25519 key and an ML-DSA-87 key beside it, both secrets stored only sealed under the password (argon2id + ChaCha20-Poly1305). A password change re-seals the same key; an admin reset revokes it and makes a new one.
 - The node attests each user public key; peers accept a user key only with that attestation.
-- A snapshot made by a user can carry that user's detached signature beside the node's.
+- A snapshot made by a user can include that user's detached signature beside the node's.
 - Remote delete is allowed for the snapshot's uploader or the project owner key, only via a node that attested the requester's live key.
 - Attestation binds the key, not the display name.
 
@@ -79,11 +79,11 @@ Designed, built, never wired, and removed on 2026-12-05 (the last version is in 
 
 A person with an account on node A signs in on node B without a second password. A vouches; no password or hash is ever copied.
 
-- **Off by default.** B's admin turns it on per paired node ("sign in with this node" under the node on the sync page; `POST /api/nodes/{peer}/signin`). Turning it off, or unpairing A, signs out everyone A signed in, at once.
-- **The flow.** B's sign-in page lists the nodes allowed. Choosing one, B signs a request (A's key, B's key, the page's own address, a nonce, ten minutes) and sets a cookie holding the nonce. The browser goes to A, where the person signs in as usual (password or A's own passkey) and confirms. A checks the request is from a node it is paired with and signs an assertion (B's key, A's key, the account's id and name on A, the nonce, the expiry). The browser carries it back; B checks A's signature, that A may vouch here, and that the nonce is the one in this browser's cookie, and spends it. Both messages travel in the URL fragment, which browsers never send to a server.
-- **Who the person is on B.** An account found by A's key plus the account's id on A, never by name. The first time, it takes A's name, or `name@A` when B already has someone of that name. It is a member with no projects until B's admin shares some. No password opens it, and it cannot sign in any other way (a passkey added on B would outlive unpairing A).
-- **How long.** A day at most; then the person signs in through A again. Sooner when their password changes on A (from the page, a reset link or `stemma user passwd`) or their account is removed there: A tells each paired node (`POST /api/peer/signout`, signed), which ends that person's sessions at once. A node only ever signs out people it vouched for. A node that is off misses the notice; its session still ends within the day. A only vouches for its own accounts, never for someone another node signed in there.
-- **Never an admin.** An account another node vouches for stays a member however it is asked (`Repo::set_role` refuses); admin on this node is a separate account made here. See `docs/threat-model.md`.
+- It is off by default. B's admin turns it on per paired node ("sign in with this node" under the node on the sync page; `POST /api/nodes/{peer}/signin`). Turning it off, or unpairing A, signs out everyone A signed in, at once.
+- B's sign-in page lists the nodes allowed. When the person chooses one, B signs a request (A's key, B's key, the page's own address, a nonce, ten minutes) and sets a cookie holding the nonce. The browser goes to A, where the person signs in as usual (password or A's own passkey) and confirms. A checks the request is from a node it is paired with and signs an assertion (B's key, A's key, the account's id and name on A, the nonce, the expiry). The browser takes it back; B checks A's signature, that A may vouch here, and that the nonce is the one in this browser's cookie, and spends it. Both messages travel in the URL fragment, which browsers never send to a server.
+- B finds the person's account by A's key plus the account's id on A, never by name. The first time, it takes A's name, or `name@A` when B already has someone of that name. It is a member with no projects until B's admin shares some. No password opens it, and it cannot sign in any other way (a passkey added on B would outlive unpairing A).
+- A session lasts a day at most; then the person signs in through A again. Sooner when their password changes on A (from the page, a reset link or `stemma user passwd`) or their account is removed there: A tells each paired node (`POST /api/peer/signout`, signed), which ends that person's sessions at once. A node only ever signs out people it vouched for. A node that is off misses the notice; its session still ends within the day. A only vouches for its own accounts, never for someone another node signed in there.
+- An account another node vouches for is never an admin. It stays a member however it is asked (`Repo::set_role` refuses); admin on this node is a separate account made here. See `docs/threat-model.md`.
 - The message formats are in `src/identity/signin.rs`; the HTTP is `src/server/vouch.rs`.
 2. **Watch mode.** Resolved: `stemma watch` only looks (read-only; the server's own fetch runs every five minutes) and never sends or changes anything.
 
@@ -91,52 +91,52 @@ A person with an account on node A signs in on node B without a second password.
 
 A person with an account on A who sets up a node of their own (W) can make W the home of that account. The row on A is converted in place, so its id, memberships, project-admin roles and tokens stay; only who proves the person is who changes. No password or hash is copied either way.
 
-- **Before.** A and W are paired and A's admin has turned on "sign in with this node" for W (the same right a vouched sign-in needs). The person is signed in on A in a browser, is not themselves vouched there, and is not a node admin (an admin is demoted first; a vouched account cannot be admin except on a `same` pairing).
-- **The flow** is the sign-in handshake with the roles reversed and `purpose = move-home` signed into both messages, so it passes as neither a sign-in nor a same-account pairing. A, after a fresh password or passkey check, signs a request for W. The person signs in on W and confirms; W signs an assertion naming their account there (never one W itself got through vouching). Back on A, in one transaction: `home_node` / `home_user` become W and its id, the password is replaced by the vouched marker, passkeys and sessions are removed. API tokens are kept. A vouched row for the same (W, id) that already exists is merged into this one first.
-- **After.** The account signs in on A only through W, for a day at a time, as a member. Tokens made before keep working until they expire or are revoked (`docs/decisions/2026-12-06-account-home-move.md`); none can be made, since there is no password.
-- **Projects.** Moving the account moves no data. Afterwards A offers the projects the person administers to W (the project-admin "allow clone" act, unless a node admin has switched cloning off for the pairing); W then brings them in with its normal pull.
+- To start, A and W must be paired, and A's admin has turned on "sign in with this node" for W (the same right a vouched sign-in needs). The person is signed in on A in a browser, is not themselves vouched there, and is not a node admin (an admin is demoted first; a vouched account cannot be admin except on a `same` pairing).
+- The move is the sign-in handshake with the roles reversed and `purpose = move-home` signed into both messages, so it passes as neither a sign-in nor a same-account pairing. A, after a fresh password or passkey check, signs a request for W. The person signs in on W and confirms; W signs an assertion naming their account there (never one W itself got through vouching). Back on A, in one transaction: `home_node` / `home_user` become W and its id, the password is replaced by the vouched marker, passkeys and sessions are removed. API tokens are kept. A vouched row for the same (W, id) that already exists is merged into this one first.
+- Afterwards the account signs in on A only through W, for a day at a time, as a member. Tokens made before keep working until they expire or are revoked (`docs/decisions/2026-12-06-account-home-move.md`); none can be made, since there is no password.
+- Moving the account doesn't move any data. Afterwards A offers the projects the person administers to W (the project-admin "allow clone" act, unless a node admin has switched cloning off for the pairing); W then brings them in with its normal pull.
 - The messages are in `src/identity/signin.rs`; the HTTP is `src/server/account_move.rs`, on the handshake it shares with sign-in and pairing (`src/server/handshake.rs`); the conversion is `Repo::convert_to_linked`.
 
 ## People, nodes and projects (built, owner decisions 2026-11-23)
 
 Status: built on branch `sync-model-nodes-build` (record: `docs/archive/build-plan-nodes.md`). What the build settled:
 
-- **Identity** across nodes is the pair (home node key, account id on that node), never a name. `via_peer` marks access
-  carried from a peer; `project_member_claims` holds access for a person with no account here yet and is applied at
+- Identity across nodes is the pair (home node key, account id on that node), never a name. `via_peer` marks access
+  that came from a peer; `project_member_claims` holds access for a person with no account here yet and is applied at
   their first sign-in.
-- **Pairing kind** is `same` or `other`; `same` is made only through the home node (the "this is my node too" flow, a
+- The pairing kind is `same` or `other`; `same` is made only through the home node (the "this is my node too" flow, a
   signed assertion with `purpose = same-account`). Cloning is stored on/off/unset; unset means on for `same`, off for `other`.
-- **Removals are history**: `line_deleted`, `history_rewritten` and `unshared` are recorded once per event and shown on
+- Removals are history. `line_deleted`, `history_rewritten` and `unshared` are recorded once per event and shown on
   the project page; nothing is deleted, and a removal can be dismissed or kept as a line.
-- **Node admin acts only on the node**; the harm-reducing exceptions (unpair, sign-in off, cloning off, kind `other`)
+- A node admin acts only on the node; the harm-reducing exceptions (unpair, sign-in off, cloning off, kind `other`)
   work from any device. Everything that turns something on needs the at-computer passkey.
-- **A vouched account may be node admin here only on a `same` pairing** (stage 10): granted by the local admin at the
+- A vouched account can be node admin here only on a `same` pairing (stage 10). The local admin grants it at the
   computer, taken away at once by marking the pairing `other` or unpairing, and confirmed at the computer by signing in
   through its home node there (it has no passkey made here). Making your own node the home of your account is in "Moving an account's home".
 
 The picture it serves: one person makes music on a Mac mini (node), a laptop (client) and a Windows PC (node), and friends
 join either by syncing folders or by pairing a node of their own (a Raspberry Pi, say) that their own computers sync with.
-Every move is a snapshot pull or push, history only grows, and a person settles diverged heads.
+Every move is a snapshot pull or push, history only grows, and a person decides between diverged heads.
 
 ### Two kinds of pairing
 
-- **Same account.** Both nodes are run by one person. Their projects travel with their access, and one "sync" press
+- Same account: one person runs both nodes. Their projects travel with their access, and one "sync" press
   pulls, moves lines that are strictly behind forward, and pushes, for every project they hold. Nothing runs on a timer
   and nothing is merged for them.
-- **Different account.** Today's pairing: projects are chosen one at a time, and nothing about access travels.
+- Different account: today's pairing, where projects are chosen one at a time, and nothing about access travels.
 
 The kind is chosen when pairing, by the node admin on each side. Same account also needs the person to sign in on the
 new node through their home node, so the home node must be reachable from it (its public address or the tailnet). A home
-node that can't be reached means no same-account pairing; different account still works.
+node that can't be reached rules out same-account pairing; different account still works.
 
 ### Two kinds of admin
 
-- **Node admin**: the machine and its drive. Accounts, pairing, storage, `gc`, backups, permanent deletes. Never carried
+- A node admin runs the machine and its drive: accounts, pairing, storage, `gc`, backups, permanent deletes. The role is never carried
   to another node, never vouched for, and only usable on that node itself: elevated access needs being at the same
   drive. From any other device these actions are refused, except ones that only reduce harm and destroy nothing:
   signing a person out, revoking a token, turning off "sign in with this node", pausing a pairing. Today a node admin
   can act from anywhere they are signed in, so this tightens it.
-- **Project admin**: the project's originator (who created it; `projects.owner_key`, see "Not yet wired") plus whoever
+- A project admin is the project's originator (who created it; `projects.owner_key`, see "Not yet wired") plus whoever
   the originator makes a project admin. Today's `owner` access. They share the project, set its members, and decide
   whether it may be cloned to another node and pushed into from one.
 
@@ -162,10 +162,10 @@ which overrides project admins: on by default between same-account nodes, off by
 A pull only adds (already true, `src/peer/pull.rs`). What is missing is seeing what the other node removed. A pull keeps
 everything here and reports, on the project page and in `peer pull` / `peer status`:
 
-- **a line deleted there**: the mirror stays at its last head, marked "deleted on <node>, <time>". Today it silently
+- A line deleted there: the mirror stays at its last head, marked "deleted on <node>, <time>". Today it silently
   stays stale.
-- **a project deleted or no longer shared there**: the copy stays, marked the same way.
-- **history rewritten there** (`purge`): the old versions stay here; the mirror moves to the new head and the report
+- A project deleted or no longer shared there: the copy stays, marked the same way.
+- History rewritten there (`purge`): the old versions stay here; the mirror moves to the new head and the report
   lists the versions the other node no longer has. Today the mirror moves silently.
 
 Nothing another node does deletes anything here. Removing a copy is a local act under the local delete rules above.
@@ -213,8 +213,8 @@ moves data. Everything that does is a button or a command:
 
 A transfer that is cut off (a timeout, a dropped connection, an outage) keeps what already moved, and the folder says so with a
 **resume** button (in the web UI; re-running the command does the same). Coming down, each finished file stays as a checked temporary
-file in the folder, a partial one carries on with a Range request, and none of them is a real file until everything has arrived. Going
-up, the node keeps the upload session, so resuming sends only what it lacks, and a big file carries on from its last piece. The session
+file in the folder, a partial one continues with a Range request, and none of them is a real file until everything has arrived. Going
+up, the node keeps the upload session, so resuming sends only what it lacks, and a big file continues from its last piece. The session
 is only reused while every file it was told about is still in the folder, so a file deleted since cannot come back. If the node
 restarted, its session is gone and the push starts again. A first bring-in that is cut off keeps its link, so the folder stays listed.
 Temporary files that no longer belong to what is being fetched are removed by the next transfer.
@@ -243,14 +243,14 @@ A node host's own folders follow the same rules, through the same screens.
 One sync of a folder runs at a time (the folder lock, `src/client/lock.rs`). A second one that finds it held is **busy**, not
 an error: nothing failed and nothing was changed. The client calls it `ClientError::Busy` (not "needs attention", so the tray
 and resume notes treat it as "later"), and the server's folder routes answer 409 with
-`{ "error", "busy": true, "what", "by", "started" }`, taken from the note the holder left (what it is doing, the program,
+`{ "error", "busy": true, "what", "by", "started" }`, read from what the holder wrote in the lock file (what it is doing, the program,
 since when). It is logged once, as an INFO line from the lock, never with the request's body.
 
 A plan preview never waits for the lock; applying, and the command line, still wait up to 10 s for one that is just finishing.
 The plan page shows busy calmly ("a sync of this folder is already running (applying a plan, started 16:25:35)") with that
 sync's progress from the activity feed (an apply writes its progress where other windows and the tray read it), and when the
 folder is no longer busy it looks again: the fresh plan if there is still something to bring in, otherwise where the folder now
-stands. It offers no retry button, and the apply button is disabled from the click until the answer, so a page can't queue a
+stands. The page doesn't offer a retry button, and the apply button is disabled from the click until the answer, so a page can't queue a
 second apply.
 
 #### One node, several addresses
@@ -279,7 +279,7 @@ server is a node:
 | `remote` | a node | another device (a phone, the `tailscale serve` address) | none: no folders screens, panels or "on this computer" lines |
 
 A request counts as local only when it connects from loopback, its `Host` names loopback (`127.0.0.1`, `localhost`, `[::1]`), and it
-carries no proxy header (`X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `Tailscale-*`). Anything else is `remote`, and on a node the
+has no proxy header (`X-Forwarded-*`, `Forwarded`, `X-Real-IP`, `Tailscale-*`). Anything else is `remote`, and on a node the
 `/api/local/*` routes refuse it with 403 even for the admin (`src/server/locality.rs`).
 
 #### Playing from the synced folder (`client` only)
@@ -300,47 +300,47 @@ over are `unsure` and get no mark, rather than a wrong one.
 
 ### Empty folders
 
-A version lists its empty folders (`encoding.md`, "Empty folders"), and a synced folder carries them
+A version lists its empty folders (`encoding.md`, "Empty folders"), and a synced folder syncs them
 both ways, so a project that depends on one (Ableton's `Ableton Project Info/`) opens on the other
 computer as a project. They are never a conflict and never ask the person to decide.
 
-- **Looking.** The scan lists every folder with no syncable file or folder under it. The project's
+- The scan lists every folder with no syncable file or folder under it. The project's
   ignore rules decide what is syncable, so a folder holding only `.DS_Store` counts as empty.
-- **Going up.** The push sends the whole list in the upload's `declare` (`dirs`, replacing any earlier
+- A push sends the whole list in the upload's `declare` (`dirs`, replacing any earlier
   list of that session). The node makes it the new version's list, so a folder deleted here is gone from
   the version. A change to the list alone is a change: it commits a version, and `status` counts it
   (`folders` in the inspection, added to `mine`). A web upload that adds files keeps the line's empty
   folders; a push replaces them.
-- **Coming down** (bring in, `sync --down`, take theirs, linking a folder). The version's folders are made.
+- Coming down (bring in, `sync --down`, take theirs, linking a folder), Stemma makes the version's folders.
   A folder the new version no longer lists is removed when the old version had it **and** it is still
   empty here, then the empty folders above it that it alone kept alive. Empty means nothing but the
   files the operating system scatters (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`, `Icon\r`); a
   file the project's own ignore rules skip still makes a folder not empty, because those rules can match
   real work. Nothing non-empty is ever removed, and no folder is removed that the old version did not
   list: an empty folder made here and never pushed stays.
-- **Take theirs** (a hard pull) also removes the empty folders here that the version lacks, since it makes
+- Take theirs (a hard pull) also removes the empty folders here that the version lacks, since it makes
   the folder identical.
-- **Merging.** Folders merge as a union of the three lists. The node's new ones arrive, the ones it
+- Folders merge as a union of the three lists. The node's new ones arrive, the ones it
   dropped go (when empty), and this folder's own stay and go up with the next push. A conflict on a
   file never involves a folder.
-- **Older nodes.** A node that sends no `dirs` is read as having none, and one that ignores `dirs` in
-  `declare` simply never keeps them; neither breaks the sync.
+- An older node that doesn't send `dirs` is read as having none, and one that ignores `dirs` in
+  `declare` never keeps them; neither breaks the sync.
 
 ### Lines that move or go away
 
 A folder follows one line. The node can change that line under it without touching any file here:
 
-- **merged into.** A line whose head is in another line's history reports `merged_into` (computed, nothing stored; `main`
+- Merged into: a line whose head is in another line's history reports `merged_into` (computed, nothing stored; `main`
   never reports it). The folder shows "merged into main" and offers *follow main*.
-- **line gone.** The line was deleted. The folder keeps every file and shows `line_gone`, with *follow another line* and
+- Line gone: the line was deleted. The folder keeps every file and shows `line_gone`, with *follow another line* and
   *restore the line*.
-- **follow another line.** Changes only which line the link names and keeps the base. The base is in both lines' history, so
+- *Follow another line* changes only which line the link names and keeps the base. The base is in both lines' history, so
   the usual three-way plan applies and nothing changes on disk until it is accepted.
 
 Deleting a line moves its row to `deleted_lines`; no snapshot or object is touched (gc keeps every indexed snapshot), so a
 deleted line is restorable for 14 days. Expired rows are dropped lazily. *Delete permanently* drops the row now and still
-deletes no version or file. Owners may delete any line but `main`; an editor may delete the line named after them once it is
-merged into another. A line holding versions no other line has asks for its name. A merge can be undone: the line returns to
+doesn't delete a version or file. Owners may delete any line but `main`; an editor may delete the line named after them once it is
+merged into another. Deleting a line that holds versions found on no other line asks for its name. A merge can be undone: the line returns to
 its earlier version and the merged result is kept on an `undo-<line>-<id>` line.
 
 ### Live status: how the page and the tray read it
@@ -353,7 +353,7 @@ one place it comes from:
 | **activity** | what is moving right now: uploads and downloads with bytes done, and folders another process is syncing | `GET /api/local/activity` | local only, cheap | the page, every 1 s while something moves, else every 4 s |
 | **the look** | each folder against its node: in sync, changed here, node ahead, diverged | `GET /api/local/overview` (reuses the last look for 60 s), `POST /api/local/check` (forced) | asks the node once per folder | the page (on visit, on return after 60 s, refresh button); the tray (`stemma status --json --remote`) |
 
-**Activity** is the live part: it carries each transfer's `progress` (`files_total`, `bytes_done`, `bytes_resumed`) and drives
+**Activity** is the live part: it holds each transfer's `progress` (`files_total`, `bytes_done`, `bytes_resumed`) and drives
 the page's "syncing now" band and speed meters. It is read from the running server, so a transfer started in the page is seen by
 every window on that server, and by the tray once the tray reads it.
 
@@ -367,7 +367,7 @@ Fetch sequence for the tray (implemented in `src/tray/shell.rs`; the Mac mini ch
    the tray falls back to `stemma status --json --remote` alone.
 2. `GET /api/local/events` with the token, held open (server-sent events: `hello`, then `job` when one of the server's jobs
    starts or ends and `busy` when another process starts or stops syncing a folder, which the server checks every 2 s from
-   the lock files while someone listens; a keep-alive every 15 s). Events carry no names. Each one, and the stream opening
+   the lock files while someone listens; a keep-alive every 15 s). Events don't include names. Each one, and the stream opening
    or ending, wakes the tray for step 3. Silent for 45 s or closed: the tray polls every 4 s and reconnects, waiting longer each
    time up to 30 s.
 3. `GET /api/local/activity` with the token: every 1 s while it lists jobs; while idle only when an event says so (or every 4 s
@@ -375,24 +375,24 @@ Fetch sequence for the tray (implemented in `src/tray/shell.rs`; the Mac mini ch
    finished job triggers step 4 once.
 4. On start, on "Check now", and after a job finishes: `POST /api/local/check`, then the tray reads the look from the response.
    Every 15 minutes the tray also looks on its own (hourly until 2026-11-24).
-6. **Head check.** Every minute the tray asks each folder's node for the head of the folder's line (`GET /api/projects/<name>`,
+5. The tray's icon and menu come from the activity and the look together, through the existing `model` functions, so the icon
+   shows syncing while a transfer runs, whatever the look said.
+6. Head check: every minute the tray asks each folder's node for the head of the folder's line (`GET /api/projects/<name>`,
    one small request per folder; no folder is walked or hashed) and compares it with the head its last look saw. A head that
    moved starts a look at once, and so does a node that answers again after the last look found it offline (a tray that
-   started before its server). This is what tells the tray about work another computer pushed: the node's events reach a
+   started before its server). The head check is how the tray learns about work another computer pushed: the node's events reach a
    tray only in files-only mode (step 2), and a node host's tray has no `local-url` at all. A failed head check changes
    nothing; the next look reports offline or errors as usual.
-7. **Config check.** Each time it wakes (every 4 s without an event stream, at least once a minute with one, for the head check) the tray reads the
+7. Config check: each time it wakes (every 4 s without an event stream, at least once a minute with one, for the head check) the tray reads the
    modified times of `links.toml`, `credentials.toml`, `scope.toml` and `device.toml`, the same stamp the server uses to
    tell whether its last look still holds (`client::config_stamp`). A change since the last look starts a look at once:
-   bringing the node's version in moves no head on the node, only this computer's record of the folder, so the head check
+   bringing the node's version in doesn't move a head on the node, only this computer's record of the folder, so the head check
    alone would leave the tray saying "behind" until the next look. Local reads only.
 8. A folder that falls behind (the node has a newer version and nothing changed here) is announced once per new version,
    while notifications are on. Diverged and error stay announced as before; a state already there when the tray starts is
    not announced as news.
-5. The tray's icon and menu come from the activity and the look together, through the existing `model` functions, so the icon
-   shows syncing while a transfer runs, whatever the look said.
 
 Before this, the tray polled `stemma status --json --remote` on its own (and on Check now), and still does when there is no `local-url`. That process reads the folders itself and does not see
 transfers running inside `stemma serve`, so a download started in the page is invisible to the tray until the look catches up.
-That is the gap this section closes. Nothing here moves data: activity and look are reads, and transfers keep the rules above.
+The activity feed and event stream close that gap. Nothing here moves data: activity and look are reads, and transfers keep the rules above.
 

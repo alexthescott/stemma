@@ -19,7 +19,7 @@ only lose margin and stay.
 | passwords | Argon2id | `src/server/auth.rs` | stays |
 | exported node key | Argon2id from a passphrase, then AES-256-GCM | `src/identity/export.rs` | stays: symmetric, so quantum-safe at 256 bits (see "Exporting the node key") |
 | snapshot signatures | Ed25519 + ML-DSA-87, one row each | `src/identity/`, `src/identity/pq.rs` | hybrid: the ML-DSA row holds if Ed25519 falls |
-| node identity | id = blake3 of both public keys | `src/identity/mod.rs`, `src/repo/node_keys.rs` | names no algorithm (see "Node identity and binding") |
+| node identity | id = blake3 of both public keys | `src/identity/mod.rs`, `src/repo/node_keys.rs` | doesn't name an algorithm (see "Node identity and binding") |
 | peer requests, cross-node sign-in | Ed25519 + ML-DSA-87 | `src/identity/`, `src/server/peer/mod.rs` | hybrid: the ML-DSA signature is required once the other node's key is pinned |
 | passkeys | ES256, EdDSA, RS256 (the authenticator's choice) | `webauthn-rs`, `src/server/webauthn.rs` | **quantum-vulnerable**, waits on platforms and `webauthn-rs` (see "Passkeys") |
 | outgoing HTTPS | rustls on aws-lc-rs, hybrid X25519MLKEM768 first | `src/net/http.rs` | post-quantum key exchange where the server supports it (see Transport) |
@@ -46,15 +46,15 @@ key) with what it offers: ES256, EdDSA or RSA, all broken by the same quantum at
 Stemma cannot change that, and `webauthn-rs` 0.6 cannot verify an ML-DSA passkey either. What
 narrows the risk until then:
 
-- **The public key stays secret.** Forging a passkey needs its public key, and unlike a node key it
-  is published nowhere: it lives in the database and travels once, at registration. The
+- The public key stays secret. Forging a passkey needs its public key, and unlike a node key it
+  isn't published anywhere: it lives in the database and travels once, at registration. The
   credential listing answers names, dates and the algorithm only
   (`webauthn_tests::register_list_and_delete_a_passkey` pins the fields), nothing logs a key,
   and backups are owner-only. Keep the store drive encrypted (`hosting.md`, "Own and encrypt the
   store drive").
-- **Register over post-quantum TLS**, so the registration cannot be recorded now and its key read
+- Register over post-quantum TLS, so the registration cannot be recorded now and its key read
   later: on the node's own computer (`localhost`), or through a proxy that passes the check above.
-- **It is a live attack.** A forgery needs a quantum computer at the moment of signing in; nothing
+- A forgery is a live attack: it needs a quantum computer at the moment of signing in; nothing
   recorded today lets one sign in later.
 
 Account settings show each passkey's algorithm. When `webauthn-rs` and the platforms support
@@ -133,7 +133,7 @@ its id.
 **What is checked.** Everything from a peer must carry a good ML-DSA signature under its pinned
 key as well as the Ed25519 one, so a forged Ed25519 signature alone gets nowhere. A paired node
 that has not bound an ML-DSA key (one older than ML-DSA) is refused everything except
-`POST /api/peer/bind`, whose body carries both signatures; that is how a fresh pairing gets its
+`POST /api/peer/bind`, whose body holds both signatures; that is how a fresh pairing gets its
 key pinned. There is no setting to accept Ed25519 alone.
 
 | what | Ed25519 signs | ML-DSA signs |

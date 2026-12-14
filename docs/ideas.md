@@ -80,7 +80,7 @@ Found by reading the code; the speed-ups below were not measured, so measure bef
 ## Still open from the build plan
 Carried over from `docs/archive/BUILD_PLAN.md`, which has the context for each.
 
-### M10 — Hardening & docs
+### M10: Hardening & docs
 * Windows/Linux CI green (repo is private; not verifiable from the build machine, check the Actions tab).
       The full suite passes locally on Windows 11 (2026-11-06).
 
@@ -96,7 +96,7 @@ Carried over from `docs/archive/BUILD_PLAN.md`, which has the context for each.
       2026-11-30: not done; the account signed in on the Windows node is a viewer, so it can't add labels. Needs an owner or editor.
       2026-12-13, Windows node, signed in as the owner: labels, notes and favorites persist across a reload.
 
-### I2: Agent that starts at login
+### I2: Agent that starts when you sign in
 * `stemma agent`: one long-running per-user process that runs the existing watch loop for every link
       and writes status for the tray. Replaces running `watch` and `tray` as separate things on Windows;
       same code path as `stemma watch`, so the deletion guard, mid-sync abort and branch-never-overwrite apply.
@@ -138,11 +138,11 @@ Carried over from `docs/archive/BUILD_PLAN.md`, which has the context for each.
 
 ### I5: Packaging and updates
 * Build `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` (Windows 11 on ARM is common); static CRT.
-* **MSIX** installer (clean uninstall, per-user, the sparse package for I4, toast identity), plus a
+* MSIX installer (complete uninstall, per-user, the sparse package for I4, toast identity), plus a
       `winget` manifest and a portable `stemma.exe` zip for CLI-only users. Adds `stemma` to PATH.
-* **Signing, owner-decided: build and install first, like the Mac.** `stemma install` (a script plus
+* Signing, owner-decided: build and install first, like the Mac. `stemma install` (a script plus
       `cargo build --release`) puts the binary in `%LOCALAPPDATA%\Programs\stemma`, adds it to PATH and runs
-      `stemma service install`. A binary built on the machine carries no download mark, so SmartScreen
+      `stemma service install`. A binary built on the machine doesn't have a download mark, so SmartScreen
       never sees it and no certificate is needed. **Caveat found 2026-11-06:** with *Smart App Control* on,
       Windows checks every unsigned executable's reputation regardless of the download mark, and blocked
       some local builds (debug `stemma.exe`, test binaries) while allowing others. Self-built installs on
@@ -159,19 +159,19 @@ Carried over from `docs/archive/BUILD_PLAN.md`, which has the context for each.
 * ffmpeg is only needed on the server; the client does not require it.
 
 ### I6: Tailscale on Windows (reaching a node, hosting for friends)
-* **Hosting:** prefer `stemma serve --bind 127.0.0.1:8080` plus `tailscale serve --bg 8080`
+* Hosting: prefer `stemma serve --bind 127.0.0.1:8080` plus `tailscale serve --bg 8080`
       (tailscale.exe, HTTPS on `<pc>.<tailnet>.ts.net`, `--secure-cookies`, passkey RP id as in README).
       Second choice: bind to the machine's Tailscale IP only. Never `0.0.0.0` on Windows: it triggers the
       Defender Firewall prompt and may open the LAN. `stemma service install` prints which of these it set up.
       Never `tailscale funnel` (public internet); docs say so.
-* **Host without a logged-in user:** a headless Windows PC should serve after reboot. For the host role
+* Host without a signed-in user: a headless Windows PC should serve after reboot. For the host role
       only, install a Task Scheduler task "At startup" that runs as the user (password stored by Windows),
       or a real Windows Service when the data dir is on a fixed disk. Tailscale itself already starts
-      before login as a service. The client agent stays a per-user at-logon task (I2).
-* **Client:** `stemma login https://<pc>.<tailnet>.ts.net`; sharing a node to a friend's tailnet is done
+      before anyone signs in, as a service. The client agent stays a per-user at-logon task (I2).
+* Client: `stemma login https://<pc>.<tailnet>.ts.net`; sharing a node to a friend's tailnet is done
       in Tailscale, not in Stemma. Agent retries with the existing backoff, so starting before Tailscale is
       connected or MagicDNS is up is harmless.
-* **Status honesty:** when a folder is `offline`, the tray can tell *Tailscale is off or not connected*
+* Status honesty: when a folder is `offline`, the tray can tell *Tailscale is off or not connected*
       from *the server is down* by running `tailscale status --json` if `tailscale.exe` exists. Optional
       and local only; without it the tray says plainly "cannot reach <host>".
 * Node-to-node peer sync over the tailnet uses the same URLs; no NAT traversal code of our own
@@ -181,30 +181,30 @@ Carried over from `docs/archive/BUILD_PLAN.md`, which has the context for each.
 
 ## Reaching nodes from the internet (noted 2026-11-12, not built)
 
-* **Several nodes behind one public address.** Cloudflare Tunnel can run replicas of one tunnel, but
+* Several nodes behind one public address. Cloudflare Tunnel can run replicas of one tunnel, but
   two nodes with their own stores behind one name would answer differently from request to request.
   The workable shape is a directory: a static page at the bare domain lists the nodes
   (`mini.sndbyte.link`, `pi.sndbyte.link`, ...), checks which are up, and sends people to one. Needs no
   server-side code.
-* **A slow backup node on a Raspberry Pi over the tailnet.** Already possible with peer push and a
+* A slow backup node on a Raspberry Pi over the tailnet. Already possible with peer push and a
   `pull` grant; worth a hosting.md recipe (drive, power, `stemma serve` as a systemd unit, Tailscale).
-* **Copies on other nodes when one loses files.** If a node's drive is pulled or files go missing,
+* Copies on other nodes when one loses files. If a node's drive is pulled or files go missing,
   `stemma verify` reports them; a later `repair --from <peer>` could fetch the missing chunks by hash
   from a node that holds the same snapshots. Content addressing makes this safe; nothing is fetched
   that does not hash right.
-* **Very large manifests through Cloudflare.** A peer push sends each object in one request; a
+* Very large manifests through Cloudflare. A peer push sends each object in one request; a
   manifest for hundreds of thousands of files could pass Cloudflare's 100 MB request limit. Send big
   objects in pieces too if that ever happens.
-* **Passkey labels per address.** The passkeys list could say which address each passkey works at
+* Passkey labels per address. The passkeys list could say which address each passkey works at
   (`localhost` or the public name); that needs the relying party stored with each credential (a schema
   migration).
-* **History rail on phones.** Under the files on a phone the rail now takes the full width with each
+* History rail on phones. Under the files on a phone the rail now takes the full width with each
   version's message and date beside the graph (2026-11-24). Still open: it can push the files' neighbours
   far down on a long history; a collapsed "last 5" with "+N" could keep it short.
-* **Pinned lines on the history rail.** The rail draws your line, diverged copies and the two most
+* Pinned lines on the history rail. The rail draws your line, diverged copies and the two most
   recently touched lines, so what folds changes from day to day. Letting a person pin lines would keep
   the drawing steady for those who want it.
-* **Naming a private network the address check can't recognise.** Plain http to a public address is
+* Naming a private network the address check can't recognise. Plain http to a public address is
   refused with no override (`--insecure` was removed 2026-11-24). Headscale or ZeroTier names on a real
   domain, a home LAN reached by global IPv6, or a site-to-site VPN with public addressing look public
   to it; a `private_hosts` list in the config would let a person say otherwise. Add it when someone
@@ -221,7 +221,7 @@ Before merging / opening the PR:
       also "Start at login" (`schtasks /Change /ENABLE|/DISABLE`, read from `/Query /XML`) and "Open logs" (`explorer.exe`),
       and on Linux `systemctl --user enable|disable`: unit-tested on the Mac, never compiled for those targets (no cross C toolchain here).
       2026-11-30, Windows 11: the release build (tray included) compiles; the tray, service and schtasks tests pass; the
-      ignored `scheduler_round_trip` now also turns starting at login off and on through real Task Scheduler and passes.
+      ignored `scheduler_round_trip` now also turns start-at-login off and on through real Task Scheduler and passes.
       Still open: Linux, and pressing "Open logs" and "Start at login" in the menu itself.
 - [ ] Try the tray by hand: stop `serve`, expect one "not answering" notice after 10 s and one "answering again"; toggle notifications; press "Check for updates".
       2026-11-30, Windows 11: the not-answering / answering-again pair was seen in the toast history. Still open: toggling
@@ -243,12 +243,12 @@ Left out on purpose:
 - [ ] Linux tray (it errors today).
 - [ ] Signing and notarization of releases, a nightly prerelease channel (owner: not ready to talk about signing).
 
-- **Node retirement.** (The account home move is built.) A `stemma node retire` that unpairs every peer, reports where the data went and hands over project admin; clients that follow a project to another node. See `docs/people-and-nodes.md`.
+- Node retirement. (The account home move is built.) A `stemma node retire` that unpairs every peer, reports where the data went and hands over project admin; clients that follow a project to another node. See `docs/people-and-nodes.md`.
 - Moving an account's home back (W's account to A again), and a vouched account minting new client tokens.
-- **A tab left over from before a restart.** The sync screens' access token changes each time `stemma serve` starts, so after an update or reinstall an already open tab stops working. The page could say so and point at the menu bar icon's "Open web UI".
+- A tab left over from before a restart. The sync screens' access token changes each time `stemma serve` starts, so after an update or reinstall an already open tab stops working. The page could say so and point at the menu bar icon's "Open web UI".
 
 ## Sharing disk space (after clone-backed file objects, `decisions/2026-12-13-store-clone-file-objects.md`)
 
-- **NTFS: protected hard links (owner decision).** DVC's model: a hard link from the store into the folder, with an ACL that denies writing data, appending and changing the ACL (plus an `OWNER RIGHTS` entry so the owner cannot quietly undo it), and an "unlock for editing" action that swaps the link for a private copy. No administrator needed. Before building: test which Windows DAWs (Ableton, Reaper, FL Studio, Cubase, Pro Tools) open existing audio for writing (destructive edits, BWF/iXML or marker chunks), because those would hit "access denied". It changes how files in the person's folder behave, so it needs the owner's approval.
-- **NTFS: "online-only" archived projects.** Through the Cloud Files API (OneDrive's Files On-Demand), a finished project's folder becomes placeholders backed by the local store, filled in when opened. This saves space only for projects nobody opens, because reading a file brings its bytes back. It reverses the files-only model and needs owner approval.
-- **NTFS: a copy-up virtual folder** (WinFsp, as in Unity Version Control's dynamic workspaces). Only if protected hard links fail DAW testing: it needs a driver installed once, and puts a user-mode process in every audio read.
+- NTFS: protected hard links (owner decision). DVC's model: a hard link from the store into the folder, with an ACL that denies writing data, appending and changing the ACL (plus an `OWNER RIGHTS` entry so the owner cannot quietly undo it), and an "unlock for editing" action that swaps the link for a private copy. No administrator needed. Before building: test which Windows DAWs (Ableton, Reaper, FL Studio, Cubase, Pro Tools) open existing audio for writing (destructive edits, BWF/iXML or marker chunks), because those would hit "access denied". It changes how files in the person's folder behave, so it needs the owner's approval.
+- NTFS: "online-only" archived projects. Through the Cloud Files API (OneDrive's Files On-Demand), a finished project's folder becomes placeholders backed by the local store, filled in when opened. This saves space only for projects nobody opens, because reading a file brings its bytes back. It reverses the files-only model and needs owner approval.
+- NTFS: a copy-up virtual folder (WinFsp, as in Unity Version Control's dynamic workspaces). Only if protected hard links fail DAW testing: it needs a driver installed once, and puts a user-mode process in every audio read.

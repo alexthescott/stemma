@@ -31,16 +31,16 @@ Each pairing has:
 
 Shapes this produces:
 
-- **Personal cluster**: every pairing `same`. Access travels with projects; one "sync" pulls, fast-forwards
+- A personal cluster pairs every node as `same`. Access travels with projects; one "sync" pulls, fast-forwards
   lines that are behind, and pushes, for every project held.
-- **Hub and spokes**: a host paired `other` with each friend's node. Projects are chosen one at a time; no
+- Hub and spokes is a host paired `other` with each friend's node. Projects are chosen one at a time; no
   access travels.
-- **Backup node**: a pull-only pairing. Pulls only add, so it keeps everything if the source fails.
-- **Friend mesh**: independent pairings. A cloned project keeps one id on every copy; the project page's "held
+- A backup node has a pull-only pairing. Pulls only add, so it keeps everything if the source fails.
+- A friend mesh is a set of independent pairings. A cloned project keeps one id on every copy; the project page's "held
   on" row lists each node, its kind, how far ahead or behind it is, and removals it reported.
-- **Sign-in federation**: one hop only. A vouches for its own accounts, never for someone another node
+- Sign-in federation goes one hop only. A vouches for its own accounts, never for someone another node
   signed in.
-- **Diverged histories** are two heads; a person settles them. Nothing merges automatically.
+- Diverged histories are two heads, and a person decides between them. Nothing merges automatically.
 
 A pull never deletes. A line deleted, a project unshared or history rewritten on the other node is recorded as an event
 on the project page; the local copy stays.
@@ -119,7 +119,7 @@ replaced without a copy in `.stemma-trash/`.
 Gaps:
 
 - Making your own node the home of your account is built (`docs/sync-model.md`, "Moving an account's home"): the member account on the host is converted in place and then answers to the new node.
-- **gap**: no guided "promote this client to a node".
+- Gap: there is no guided "promote this client to a node".
 - A member who is not a project admin cannot take a project with them; the host's project admin must allow the clone.
 
 ### 3. Demotion: retiring a node (partly built)
@@ -140,8 +140,8 @@ What others see:
 
 Gaps:
 
-- **gap**: no single "retire this node" command (unpair everyone, tell clients where the data went, hand over project admin).
-- **gap**: nothing tells linked clients to follow a project to another node; they need a new login and new links.
+- Gap: there is no single "retire this node" command (unpair everyone, tell clients where the data went, hand over project admin).
+- Gap: nothing tells linked clients to follow a project to another node; they need to sign in again and link again.
 - Open decision (threat model): a node restored on a new computer without `node.key` is a new node to its peers.
   A store that already has history refuses to start without its key files rather than make new ones
   (`repo::refuse_lost_identity`); `stemma backup` keeps them.

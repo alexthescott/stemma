@@ -47,7 +47,7 @@ It is unsigned. SmartScreen says "Windows protected your PC": **More info ▸ Ru
 (README, "Installing an unsigned app"). Smart App Control can refuse it outright; the portable `.zip`
 is the way round.
 
-## Hand-off check (Windows 11, a clean user or VM, throwaway data only, never the live store)
+## Hand-off check (Windows 11, a fresh user or VM, throwaway data only, never the live store)
 
 - [ ] SmartScreen path matches the README; the licence page shows; no administrator prompt.
 - [ ] Start menu: **Stemma** with the icon; opening it brings up the page (setup on a new computer).
