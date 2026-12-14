@@ -30,7 +30,7 @@ mod users;
 mod verify;
 mod webauthn;
 
-pub use access::{Access, Who};
+pub use access::{Access, Claim, Who};
 pub use backup::{backup, promote as promote_copy, BackupOptions, MARKER as BACKUP_MARKER};
 pub use checkout::checkout;
 pub use datadir::{

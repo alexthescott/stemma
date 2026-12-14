@@ -506,7 +506,13 @@ fn apply_members(
             }
         } else {
             claims.insert((m.home.clone(), m.user));
-            repo.add_claim(pid, &m.home, m.user, &m.name, m.access, peer.pubkey)?;
+            let claim = crate::repo::Claim {
+                home_node: &m.home,
+                home_user: m.user,
+                name: &m.name,
+                access: m.access,
+            };
+            repo.add_claim(pid, &claim, peer.pubkey)?;
             change.waiting += 1;
         }
     }

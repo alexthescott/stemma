@@ -637,6 +637,10 @@ fn a_pull_from_an_unpaired_signer_is_flagged_not_refused() {
 // ---- end to end with a realistic folder, and gc safety ----
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario over a costly paired-node setup"
+)]
 fn a_realistic_session_folder_survives_the_trip_byte_for_byte() {
     let n = nodes();
     let b = n.node("b");

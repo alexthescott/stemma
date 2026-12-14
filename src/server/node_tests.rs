@@ -240,6 +240,10 @@ async fn only_admins_see_nodes_and_only_in_the_browser_may_they_change_them() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario over a costly paired-node setup"
+)]
 async fn directions_are_set_per_project_and_per_peer() {
     let e = env_with(|r| {
         r.create_project("album").unwrap();

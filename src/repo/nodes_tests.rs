@@ -210,11 +210,17 @@ fn access_waiting_for_a_person_arrives_the_first_time_they_sign_in() {
     r.create_user_with_role("alex", "$argon2id$x", Role::Admin)
         .unwrap();
     let pid = r.create_project("album").unwrap();
-    r.add_claim(pid, KEY_A, 7, "guest", Access::Editor, KEY_B)
+    let claim = |home_user, name, access| Claim {
+        home_node: KEY_A,
+        home_user,
+        name,
+        access,
+    };
+    r.add_claim(pid, &claim(7, "guest", Access::Editor), KEY_B)
         .unwrap();
-    r.add_claim(pid, KEY_A, 7, "guest", Access::Viewer, KEY_B)
+    r.add_claim(pid, &claim(7, "guest", Access::Viewer), KEY_B)
         .unwrap(); // replaces
-    r.add_claim(pid, KEY_A, 9, "someone else", Access::Owner, KEY_B)
+    r.add_claim(pid, &claim(9, "someone else", Access::Owner), KEY_B)
         .unwrap();
     assert_eq!(r.claims_via(pid, KEY_B).unwrap().len(), 2);
     let (id, _) = r.linked_user(KEY_A, 7, "guest", "macmini").unwrap();
