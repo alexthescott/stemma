@@ -285,6 +285,13 @@ you sign in at your own node as usual, it asks you to confirm, and you come back
 
 ![Your home node asks before signing you in elsewhere](docs/screenshots/signin-vouch.png)
 
+If you set up a node of your own, you can make it your account's home: the node you joined first then signs you
+in through yours, and nothing is copied either way (`docs/sync-model.md`, "Moving an account's home").
+
+| Your new node asks before taking the account | Done: the old node now signs you in through yours |
+|---|---|
+| ![Confirming the move on your own node](docs/screenshots/move-vouch.png) | ![The account now signs in through your node](docs/screenshots/move-done.png) |
+
 ## Syncing a folder from your computer
 
 Point a folder (the whole thing, or one subfolder) at a project and send it up without the web UI:
