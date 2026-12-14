@@ -183,3 +183,30 @@ fn verify_finds_a_damaged_clone_and_quarantine_moves_it_aside_without_deleting()
     // Re-snapshotting the folder stores the take again (as a new clone).
     snapshot(&mut r, pid, &folder);
 }
+
+#[test]
+fn a_checkout_of_a_cloned_version_is_cloned_back_and_editing_it_changes_nothing_stored() {
+    let (d, mut r) = repo();
+    let folder = d.path().join("session");
+    session(&folder);
+    let pid = r.create_project("song").unwrap();
+    let (snap, cloned) = snapshot(&mut r, pid, &folder);
+    let out = d.path().join("restored");
+    let report = super::checkout(&r, &snap, &out).unwrap();
+    assert_eq!(report.files, 3);
+    assert_eq!(
+        report.cloned, cloned,
+        "each stored clone comes back as a clone"
+    );
+    let take = out.join("Samples/take 1.wav");
+    assert_eq!(fs::read(&take).unwrap(), noise(6 << 20, 1));
+    // An ordinary, writable file, whatever the store's clone is.
+    fs::write(&take, b"overwritten in the restored folder").unwrap();
+    assert!(verify(&r, None).unwrap().is_ok());
+    let again = d.path().join("again");
+    super::checkout(&r, &snap, &again).unwrap();
+    assert_eq!(
+        fs::read(again.join("Samples/take 1.wav")).unwrap(),
+        noise(6 << 20, 1)
+    );
+}

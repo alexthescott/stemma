@@ -32,7 +32,7 @@ mod zipfile;
 pub use committing::*;
 pub use declare::*;
 pub use diffing::*;
-pub use drop::{drop_create, drop_finish};
+pub use drop::{clone_out, clone_out_done, drop_create, drop_finish, Lent};
 pub use parts::*;
 pub use transfer::*;
 pub use zipfile::*;
@@ -340,6 +340,7 @@ pub fn clean_stale_temp_files(tmp: &FsPath) {
             || name.starts_with("upload-")
             || name.starts_with("pv-")
             || name.starts_with("drop-")
+            || name.starts_with("out-")
         {
             let _ = std::fs::remove_file(e.path());
         }

@@ -55,6 +55,7 @@ pub(super) struct Inner {
     /// Chunk sizes seen recently (see `files::chunk_source`).
     pub(super) chunk_sizes: Mutex<std::collections::HashMap<Hash, (u64, std::time::Instant)>>,
     pub(super) uploads: upload::Uploads,
+    pub(super) lent: upload::Lent,
     pub(super) storage: storage::Meter,
     pub(super) jobs: nodes::Jobs,
     pub(super) tmp_dir: std::path::PathBuf,
@@ -229,6 +230,7 @@ impl AppState {
             chunk_sizes: Mutex::default(),
             stream_slots: Arc::new(tokio::sync::Semaphore::new(MAX_STREAMS)),
             uploads: upload::Uploads::default(),
+            lent: upload::Lent::default(),
             storage: storage::Meter::default(),
             jobs: nodes::Jobs::default(),
             tmp_dir: dd.tmp_dir(),

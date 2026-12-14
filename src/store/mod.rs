@@ -95,6 +95,12 @@ pub trait BlobStore: Send + Sync {
     fn ingest_clone(&self, _src: &std::path::Path) -> Result<Option<FileRecord>, StoreError> {
         Ok(None)
     }
+    /// Puts a whole stored file at `dest` (which must not exist) as a copy-on-write clone of the
+    /// store's own clone of it. `false` when there is none or it cannot be cloned there; the
+    /// caller then writes the chunks. The caller still checks what it got.
+    fn clone_out(&self, _file_hash: &Hash, _dest: &std::path::Path) -> Result<bool, StoreError> {
+        Ok(false)
+    }
     /// Frees clones that no stored chunk refers to any more and older than `grace`: (count,
     /// bytes). Only gc may call this, after its deletes.
     fn release_unused(&self, _grace: std::time::Duration) -> Result<(usize, u64), StoreError> {

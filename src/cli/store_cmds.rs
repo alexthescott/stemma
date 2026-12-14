@@ -188,6 +188,12 @@ fn checkout_command(root: &Path, project: &str, reference: &str, to: &Path) -> C
         r.bytes,
         to.display()
     );
+    if r.cloned > 0 {
+        println!(
+            "  {} of them share disk space with the store (copy-on-write clones)",
+            r.cloned
+        );
+    }
     Ok(())
 }
 

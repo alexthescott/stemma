@@ -2,6 +2,7 @@
 //! instead of sending its bytes, so the store and the folder share disk space. The server names
 //! every path (a slot in its own `tmp/`); it never opens a path a client gives it, and only a
 //! request from this computer, straight to this server, gets a slot.
+//! The other way, a stored clone is lent to such a client for a download (`clone_out`).
 //! Why: docs/decisions/2026-12-13-store-clone-file-objects.md, "Linked folders".
 
 use super::super::error::{blocking, ApiError, ApiResult};
@@ -15,7 +16,9 @@ use axum::http::StatusCode;
 use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Slots handed out and not yet used, per upload. A client uses one at a time per thread.
 const MAX_OPEN_SLOTS: usize = 64;
@@ -184,4 +187,88 @@ pub async fn drop_finish(
         "file_hash": file_hash,
         "shared": cloned,
     })))
+}
+
+/// Clones lent to a client on this computer for a download, removed when it says it is done, after
+/// [`LENT_TTL`], or at startup (`tmp/out-*.clone`).
+#[derive(Default)]
+pub struct Lent(Mutex<HashMap<String, Loan>>);
+
+/// Who it was lent to, the clone, and when.
+type Loan = (i64, Arc<DropSlot>, Instant);
+
+const LENT_TTL: Duration = Duration::from_secs(600);
+
+impl Lent {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Loan>> {
+        use crate::locks::LockOrRecover;
+        let mut map = self.0.lock_or_recover();
+        map.retain(|_, (_, _, at)| at.elapsed() < LENT_TTL);
+        map
+    }
+}
+
+#[derive(Deserialize)]
+pub struct LendRequest {
+    #[serde(rename = "ref")]
+    reference: Option<String>,
+    path: String,
+}
+
+/// `{"slot", "at"}`: a clone of the stored file at `at` for the client to clone into its folder,
+/// then `DELETE /api/clone-out/{slot}`. 404 when the store keeps no clone of it (or cannot clone
+/// one here); the client then downloads it as usual.
+pub async fn clone_out(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    browser: Browser,
+    Path(project): Path<String>,
+    Json(body): Json<LendRequest>,
+) -> ApiResult<Json<Value>> {
+    if browser != Browser::OnThisComputer {
+        return Err(ApiError::forbidden(
+            "a file can be lent as a clone only on the node's own computer",
+        ));
+    }
+    let entry =
+        super::super::api::requested_entry(&state, &sess, project, body.reference, &body.path)
+            .await?;
+    if entry.size < DROP_MIN_BYTES {
+        return Err(ApiError::bad_request("small files are downloaded"));
+    }
+    let slot = super::super::session::generate_token()[..32].to_owned();
+    let file = state.0.tmp_dir.join(format!("out-{slot}.clone"));
+    let held = Arc::new(DropSlot {
+        file: file.clone(),
+        path: entry.path.clone(),
+    });
+    let st = state.clone();
+    let target = file.clone();
+    let made = blocking(move || st.blobs().clone_out(&entry.file_hash, &target)).await??;
+    if !made {
+        return Err(ApiError::not_found("this file is not kept as a clone here"));
+    }
+    state
+        .0
+        .lent
+        .lock()
+        .insert(slot.clone(), (sess.user_id, held, Instant::now()));
+    Ok(Json(json!({ "slot": slot, "at": file.to_string_lossy() })))
+}
+
+/// The client has its own clone now; the lent one goes.
+pub async fn clone_out_done(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(slot): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let mut map = state.0.lent.lock();
+    if map
+        .get(&slot)
+        .is_some_and(|(user, _, _)| *user == sess.user_id)
+    {
+        map.remove(&slot);
+    }
+    drop(map);
+    super::super::error::ok_reply()
 }

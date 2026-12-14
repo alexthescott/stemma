@@ -283,7 +283,26 @@ fn big_files_on_this_computer_are_handed_over_as_clones() {
     assert!(t["Samples/take.wav"] == take);
     let out = w.ok(&["sync"]);
     assert!(out.contains("Synced"), "{out}");
-    assert!(w.server_tree("handed", LINE)["Samples/take.wav"] != take);
+    let edited = w.server_tree("handed", LINE)["Samples/take.wav"].clone();
+    assert!(edited != take);
+
+    // Brought down into a second folder on this computer: a clone of the node's copy where the
+    // drive allows, and in any case exactly the stored bytes, with nothing left in the store's tmp.
+    let second = w.tmp.path().join("second");
+    fs::create_dir_all(&second).unwrap();
+    let s = second.to_str().unwrap();
+    w.ok(&["link", "handed", "--dir", s]);
+    let out = w.ok(&["sync", "--down", s]);
+    assert!(out.contains("2 files written"), "{out}");
+    assert!(fs::read(second.join("Samples/take.wav")).unwrap() == edited);
+    fs::write(second.join("Samples/take.wav"), b"scribbled over").unwrap();
+    assert!(w.server_tree("handed", LINE)["Samples/take.wav"] == edited);
+    let lent: Vec<_> = fs::read_dir(w.store().join("tmp"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with("out-"))
+        .collect();
+    assert!(lent.is_empty(), "lent clones are given back");
 }
 
 #[test]

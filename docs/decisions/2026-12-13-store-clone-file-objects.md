@@ -100,6 +100,22 @@ Writing into the slot needs write access to the node's own `tmp/`, which only th
 user has. That is already enough to read the store directly, so the slot gives no account more
 than it had.
 
+**The way down** works the same in reverse:
+
+1. For a file of at least 4 MiB, the client asks
+   `POST /api/projects/{p}/clone-out {ref, path}`. The same "this computer only" rule applies,
+   and the same read access as a download.
+2. The server clones its own file object to `tmp/out-<random>.clone` and replies with that path.
+   If it keeps no clone of the file, it answers `404` and the client downloads as before.
+3. The client clones that path into its own temporary file beside the destination, then says
+   `DELETE /api/clone-out/{slot}`. The server also removes lent clones after 10 minutes and at
+   startup.
+4. The client checks the size and hash exactly as it checks a download. Anything wrong and the
+   clone is removed and the file downloaded.
+
+`stemma checkout` clones straight from `files/` when the destination is on the same drive, and
+still hashes every restored file.
+
 ### Freeing, checking and copying
 
 - **gc**: a pointer is an ordinary object to the gc plan. After deleting, `gc_execute` (and a
@@ -135,7 +151,6 @@ conversion: they simply have no `files/` or `extents/` yet.
   the same volume as the work.
 - Not built yet (`docs/ideas.md`):
   - turning existing loose chunks into clones of a folder that still matches ("reclaim");
-  - cloning from the store into a folder on checkout or download;
   - NTFS protected hard links;
   - "online-only" archived projects through the Cloud Files API.
 - The Windows path was compiled and reviewed, but not yet run on a real ReFS or Dev Drive volume
@@ -147,8 +162,9 @@ conversion: they simply have no `files/` or `extents/` yet.
 - `src/store/extent.rs`, `src/store/loose.rs` (`ingest_clone`, `release_unused`, `locate`),
   `src/store/mod.rs` (`BlobStore::ingest_clone`, `BlobStore::release_unused`)
 - `src/ingest/mod.rs`: `store_files`
-- `src/server/upload/drop.rs`, `src/client/upload.rs` (`hand_over`), `src/net/http.rs`
-  (`targets_this_computer`)
+- `src/server/upload/drop.rs` (also `clone_out`), `src/client/upload.rs` (`hand_over`),
+  `src/client/down/transfer.rs` (`cloned_in`, `HttpSource::clone_into`), `src/net/http.rs`
+  (`targets_this_computer`), `src/repo/checkout.rs`, `BlobStore::clone_out`
 - `src/repo/gc.rs`, `purge.rs`, `delete.rs`, `verify.rs` (`quarantine`), `backup.rs`
   (`copy_extent`), `datadir.rs` (`clone_files`), `src/db/mod.rs` (migration)
 - `src/client/status.rs` (`shares_space`), `src/cli/store_cmds.rs` (snapshot report)

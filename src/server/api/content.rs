@@ -105,7 +105,7 @@ pub struct FileQuery {
 }
 
 /// Defaults to the default line's head.
-async fn requested_entry(
+pub(crate) async fn requested_entry(
     state: &AppState,
     sess: &Session,
     project: String,

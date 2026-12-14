@@ -609,6 +609,14 @@ impl BlobStore for LooseFileStore {
     fn release_unused(&self, grace: std::time::Duration) -> Result<(usize, u64), StoreError> {
         LooseFileStore::release_unused(self, grace)
     }
+
+    fn clone_out(&self, file_hash: &Hash, dest: &Path) -> Result<bool, StoreError> {
+        let file = self.file_path(file_hash);
+        if !self.clones || !file.is_file() {
+            return Ok(false);
+        }
+        Ok(crate::platform::clone::clone_file(&file, dest)? == crate::platform::clone::Cloned::Yes)
+    }
 }
 
 impl LooseFileStore {

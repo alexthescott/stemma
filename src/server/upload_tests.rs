@@ -1516,3 +1516,64 @@ async fn a_symlink_in_the_slot_is_never_followed() {
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     assert!(secret.exists());
 }
+
+#[tokio::test]
+async fn a_stored_clone_is_lent_only_to_this_computer_and_goes_when_done() {
+    let c = ctx(album).await;
+    let id = c.create("album").await;
+    let take = pseudo_random(6 * 1024 * 1024 + 1, 21);
+    let r = hand_over(&c, &id, "take.wav", &take, None).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let shared = r.json()["shared"] == true;
+    assert_eq!(c.commit(&id, "v", "merge").await.status, StatusCode::OK);
+
+    let lend = |from: Option<std::net::SocketAddr>, path: &'static str| {
+        send(
+            &c.e.app,
+            Method::POST,
+            "/api/projects/album/clone-out",
+            Req {
+                cookie: Some(&c.tok),
+                csrf: Some(&c.csrf),
+                json: Some(json!({ "path": path })),
+                from,
+                ..Default::default()
+            },
+        )
+    };
+    let lan = Some(std::net::SocketAddr::from(([192, 168, 1, 5], 50000)));
+    assert_eq!(lend(lan, "take.wav").await.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        lend(None, "no-such.wav").await.status,
+        StatusCode::NOT_FOUND
+    );
+    let r = lend(None, "take.wav").await;
+    if !shared {
+        // This temp folder cannot clone: nothing to lend, the client downloads.
+        assert_eq!(r.status, StatusCode::NOT_FOUND);
+        return;
+    }
+    assert_eq!(
+        r.status,
+        StatusCode::OK,
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+    let at = std::path::PathBuf::from(r.json()["at"].as_str().unwrap());
+    assert!(at.starts_with(c.e.dd.tmp_dir()));
+    assert_eq!(std::fs::read(&at).unwrap(), take);
+    let slot = r.json()["slot"].as_str().unwrap().to_owned();
+    let done = send(
+        &c.e.app,
+        Method::DELETE,
+        &format!("/api/clone-out/{slot}"),
+        Req {
+            cookie: Some(&c.tok),
+            csrf: Some(&c.csrf),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(done.status, StatusCode::OK);
+    assert!(!at.exists(), "the lent clone is removed");
+}

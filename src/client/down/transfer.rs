@@ -147,6 +147,8 @@ impl Fetcher<'_> {
             Got::Reused
         } else if near.is_some_and(|n| n.copy_into(e, tmp)) {
             Got::Local
+        } else if self.cloned_in(e, tmp) {
+            Got::Cloned
         } else {
             self.download(e, tmp)?;
             Got::Downloaded
@@ -158,6 +160,21 @@ impl Fetcher<'_> {
             p.finish_file(&e.path);
         }
         Ok(got)
+    }
+
+    /// A clone of the node's own copy (same computer, same drive), checked like a download;
+    /// anything wrong and it is removed and downloaded instead.
+    fn cloned_in(&self, e: &Entry, tmp: &Path) -> bool {
+        if !self.src.clone_into(self.snapshot, e, tmp) {
+            return false;
+        }
+        let good = fs::metadata(tmp).is_ok_and(|m| m.len() == e.size)
+            && current_hash(tmp).ok().flatten().as_deref() == Some(e.hash.as_str())
+            && File::open(tmp).is_ok_and(|f| seal(&f, tmp, e).is_ok());
+        if !good {
+            let _ = fs::remove_file(tmp);
+        }
+        good
     }
 
     /// Fetches and verifies every entry into a temporary file beside where it goes in `root`,
@@ -240,6 +257,8 @@ pub(in crate::client) enum Got {
     Reused,
     /// Copied from another file in the folder with the same content (it moved or was renamed).
     Local,
+    /// A copy-on-write clone of the node's own copy, on this computer.
+    Cloned,
 }
 
 /// A fetched and verified file, waiting in `tmp` beside `dest` (the real file, under the folder),
@@ -270,6 +289,26 @@ pub(in crate::client) struct HttpSource<'a> {
 }
 
 impl Source for HttpSource<'_> {
+    fn clone_into(&self, snapshot: &str, e: &Entry, tmp: &Path) -> bool {
+        if e.size < u64::from(crate::store::MAX_CHUNK) || !self.http.targets_this_computer() {
+            return false;
+        }
+        let Ok(r) = self.http.post_json(
+            &format!("/api/projects/{}/clone-out", enc(self.project)),
+            &serde_json::json!({ "ref": snapshot, "path": e.path }),
+        ) else {
+            return false;
+        };
+        let (Some(slot), Some(at)) = (r.body["slot"].as_str(), r.body["at"].as_str()) else {
+            return false;
+        };
+        // Removed, not truncated (see `open_part`).
+        let _ = fs::remove_file(tmp);
+        let made = crate::platform::clone::clone_file(Path::new(at), tmp);
+        let _ = self.http.delete(&format!("/api/clone-out/{}", enc(slot)));
+        matches!(made, Ok(crate::platform::clone::Cloned::Yes))
+    }
+
     fn open(&self, snapshot: &str, e: &Entry) -> Result<Box<dyn Read + Send>, String> {
         self.http
             .open(&format!(

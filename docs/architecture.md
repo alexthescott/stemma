@@ -162,7 +162,9 @@ A sync client on the node's own computer hands big files (4 MiB and up) over as 
 `POST .../drop {path, size}` gives a slot the server names (`tmp/drop-*.clone`, only to a request from this computer straight to
 this server), the client clones its file there, and `POST .../drop/{slot} {file_hash, size}` stores it (a clone again where the
 store can, else chunks), refusing a symlink, a size mismatch or a different hash (`409`). Any failure and the client sends the
-bytes instead. See `decisions/2026-12-13-store-clone-file-objects.md`, "Linked folders on the node's own computer".
+bytes instead. Downloads go the other way: `POST /projects/{p}/clone-out {ref, path}` lends a clone of the store's own copy at
+`tmp/out-*.clone` (same "this computer only" rule), the client clones it beside the destination, checks it like a download and
+says `DELETE /clone-out/{slot}`. See `decisions/2026-12-13-store-clone-file-objects.md`, "Linked folders on the node's own computer".
 
 ## Previews
 

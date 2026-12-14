@@ -49,6 +49,13 @@ pub trait Source {
     ) -> Result<Option<Box<dyn Read + Send>>, String> {
         Ok(None)
     }
+
+    /// Puts the file at `tmp` (which this removes first) as a copy-on-write clone of the server's
+    /// own, when the server is on this computer and keeps one. `false`: download it. The caller
+    /// checks the result like any download.
+    fn clone_into(&self, _snapshot: &str, _entry: &Entry, _tmp: &std::path::Path) -> bool {
+        false
+    }
 }
 
 #[derive(Debug)]
@@ -282,6 +289,52 @@ mod tests {
             } else {
                 Ok(None)
             }
+        }
+    }
+
+    /// A node on this computer that lends clones: `lend` is what it puts at `tmp` (the right
+    /// bytes, or wrong ones), and it can also be downloaded from.
+    struct Lender {
+        data: Vec<u8>,
+        lend: Vec<u8>,
+        downloads: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Source for Lender {
+        fn open(&self, _s: &str, _e: &Entry) -> Result<Box<dyn Read + Send>, String> {
+            self.downloads
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(Box::new(Cursor::new(self.data.clone())))
+        }
+        fn clone_into(&self, _s: &str, _e: &Entry, tmp: &Path) -> bool {
+            std::fs::write(tmp, &self.lend).unwrap();
+            true
+        }
+    }
+
+    #[test]
+    fn a_lent_clone_is_used_only_when_it_checks_out() {
+        let data = vec![5u8; 4096];
+        let e = entry("take.wav", &data);
+        for (lend, want_got, want_downloads) in [
+            (data.clone(), Got::Cloned, 0),
+            (vec![6u8; 4096], Got::Downloaded, 1),
+            (vec![5u8; 100], Got::Downloaded, 1),
+        ] {
+            let d = tempfile::tempdir().unwrap();
+            let src = Lender {
+                data: data.clone(),
+                lend,
+                downloads: std::sync::atomic::AtomicUsize::new(0),
+            };
+            let tmp = temp_of(d.path(), &e);
+            let got = fetcher(&src, None).fetch_one(&e, &tmp, None).unwrap();
+            assert_eq!(got, want_got);
+            assert_eq!(
+                src.downloads.load(std::sync::atomic::Ordering::Relaxed),
+                want_downloads
+            );
+            assert_eq!(std::fs::read(&tmp).unwrap(), data, "always the right bytes");
         }
     }
 

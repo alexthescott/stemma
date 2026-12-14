@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 pub struct CheckoutReport {
     pub files: usize,
     pub bytes: u64,
+    /// Files restored as copy-on-write clones of the store's own (no extra disk space).
+    pub cloned: usize,
 }
 
 /// Hashes everything written through it, so the finished file can be verified.
@@ -52,7 +54,11 @@ pub fn checkout(repo: &Repo, snapshot: &Hash, dest: &Path) -> Result<CheckoutRep
         Err(e) => return Err(store_io(e)),
     }
 
-    let mut report = CheckoutReport { files: 0, bytes: 0 };
+    let mut report = CheckoutReport {
+        files: 0,
+        bytes: 0,
+        cloned: 0,
+    };
     for dir in manifest.dirs() {
         fs::create_dir_all(safe_join(dest, dir)?).map_err(store_io)?;
     }
@@ -61,20 +67,29 @@ pub fn checkout(repo: &Repo, snapshot: &Hash, dest: &Path) -> Result<CheckoutRep
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(store_io)?;
         }
-        let file = File::create(&target).map_err(store_io)?;
-        let mut tee = Tee {
-            inner: BufWriter::new(file),
-            hasher: Hasher::new(),
+        // A file the store keeps as a clone comes back as a clone of it: no extra space.
+        let (written, hash) = if repo.blobs().clone_out(&entry.file_hash, &target)? {
+            let mut h = Hasher::new();
+            let n =
+                io::copy(&mut File::open(&target).map_err(store_io)?, &mut h).map_err(store_io)?;
+            report.cloned += 1;
+            (n, h.finalize())
+        } else {
+            let file = File::create(&target).map_err(store_io)?;
+            let mut tee = Tee {
+                inner: BufWriter::new(file),
+                hasher: Hasher::new(),
+            };
+            let written = write_file(repo.blobs(), &entry.chunks, &mut tee)?;
+            tee.flush().map_err(store_io)?;
+            (written, tee.hasher.finalize())
         };
-        let written = write_file(repo.blobs(), &entry.chunks, &mut tee)?;
-        tee.flush().map_err(store_io)?;
-        if written != entry.size || tee.hasher.finalize() != entry.file_hash {
+        if written != entry.size || hash != entry.file_hash {
             return Err(RepoError::Invalid(format!(
                 "{}: restored content does not match the recorded hash (store is corrupt; run `stemma verify`)",
                 entry.path
             )));
         }
-        drop(tee);
         set_executable(&target, entry.executable).map_err(store_io)?;
         report.files += 1;
         report.bytes += written;

@@ -66,7 +66,8 @@ On a drive that can make copy-on-write clones, a store on the **same drive** as 
 folders keeps big files (4 MiB and up) as clones. A clone takes no extra space until either copy
 changes, and a change to your folder never changes a stored version. `stemma snapshot` says how
 many files shared space; `stemma status --json` reports `shares_space`. Folders synced from the
-node's own computer share space the same way. Drives that cannot clone keep a separate copy,
+node's own computer share space the same way, in both directions, and `stemma checkout` restores
+a stored clone as a clone. Drives that cannot clone keep a separate copy,
 as before.
 
 | system | shares space on | keeps a separate copy on |

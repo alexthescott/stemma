@@ -162,6 +162,11 @@ fn upload_routes() -> Router<AppState> {
         .route("/api/uploads/{id}/declare", post(upload::declare))
         .route("/api/uploads/{id}/drop", post(upload::drop_create))
         .route("/api/uploads/{id}/drop/{slot}", post(upload::drop_finish))
+        .route("/api/projects/{project}/clone-out", post(upload::clone_out))
+        .route(
+            "/api/clone-out/{slot}",
+            axum::routing::delete(upload::clone_out_done),
+        )
         .route("/api/uploads/{id}/commit", post(upload::commit))
         .route("/api/uploads/{id}/parts", post(upload::part_create))
         .route(
