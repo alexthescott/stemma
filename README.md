@@ -4,9 +4,9 @@ A self-hostable, cross-platform file hub for creatives (musicians first). Files 
 content-addressed, versioned store; the web UI gives you waveform playback, image
 thumbnails, version history and cheap forks. One binary, no cloud, no telemetry.
 
-* **Versions** are snapshots in a DAG (like git, but for big binaries and non-programmers).
-* **Forks** are nearly free: a new line pointing at an existing snapshot. No data is copied.
-* **Dedup**: files are split into content-defined chunks; unchanged chunks are stored once across versions, forks and projects.
+Versions are snapshots in a DAG, like git but for big binaries and people who don't program. A fork is a new
+line pointing at an existing snapshot, so it doesn't copy any data. Files are split into content-defined chunks, and an
+unchanged chunk is stored once across versions, forks and projects.
 
 Status: Phase 1 (single node) plus accounts, sharing, merging, folder sync from your computers to a
 server (M0–M21), node-to-node fetch and push (M22–M26), a Storage and Nodes UI with a storage limit (Part J), and files-only computers
@@ -20,12 +20,12 @@ The web UI in the light and dark themes (screenshots are taken against a throwaw
 
 Audio keeps playing while you browse. The bar at the bottom has previous and next, and **auto-next** (on by default, remembered in the browser) plays the folder's tracks in album order, by disc and track tag, else by name, and skips any track that can't play.
 
-Projects can have a cover: any photo is turned into a 1-bit dithered plate (the original is never stored), shown on the project list.
+A project can have a cover. Stemma turns any photo into a 1-bit dithered plate for the project list and doesn't keep the original.
 
 A project page is mostly its files. The header is one row: the name, a few chips to glance at (sync state, the line, who can see
 it, how big it is), each opening a drawer with the rest, and **upload**. History is a narrow graph beside the files: your line,
 any copy of it that has diverged, and the two lines touched most recently, with the quieter lines folded into small markers.
-Hover a version for its card; click it (or the widen button) for the full history, where every line is drawn.
+Hover over a version for its card; click it (or the widen button) for the full history, which draws every line.
 
 | | |
 |---|---|
@@ -51,7 +51,7 @@ Download the package for your computer from the [latest release](https://github.
 | Ubuntu, Debian, Raspberry Pi OS | `stemma-<version>-linux-<x86_64 or aarch64>.deb`: `sudo apt install ./stemma-*.deb` |
 | other Linux | `stemma-<version>-linux-<x86_64 or aarch64>.AppImage`: make it executable and open it |
 
-Then open **Stemma**. It sets itself up to start at login (a small icon appears in the menu bar or
+Then open **Stemma**. It sets itself up to start when you sign in (a small icon appears in the menu bar or
 notification area on macOS and Windows) and opens its page in your browser, which walks you through
 the rest: keeping a store on this computer's drive, or syncing folders with another node. Each package
 includes ffmpeg, so waveforms and previews work straight away. To update, install the new package
@@ -82,7 +82,7 @@ Stemma may accept connections: allow **Private networks** only.
 
 ### Uninstalling
 
-`stemma uninstall` stops Stemma and takes it out of your login items. `stemma uninstall --all` lists
+`stemma uninstall` stops Stemma and removes it from the items that open when you sign in. `stemma uninstall --all` lists
 what else it would remove (the program, its settings, cache and logs) and removes them with `--yes`.
 Your stores and synced folders are never removed. On Windows, use **Settings ▸ Apps**, which does the same;
 on a Mac, then move Stemma to the Trash; with the `.deb`, `sudo apt remove stemma`.
@@ -96,7 +96,7 @@ cargo test --release -- --ignored   # also streams a 5 GiB file through the stor
 ```
 
 Optional, for previews: `brew install ffmpeg` (waveforms, audio proxies, TIFF/HEIC thumbnails).
-The release packages carry their own (`packaging/ffmpeg/build.sh`). Without ffmpeg everything else
+The release packages include their own (`packaging/ffmpeg/build.sh`). Without ffmpeg everything else
 works and the UI shows a banner.
 
 ## Quick start
@@ -138,8 +138,8 @@ creates a fresh store on the boot volume. Only `stemma init` creates one.
   every platform: case-only collisions (`Kick.wav` vs `kick.wav`), Windows-reserved names (`CON`, `NUL`, ...),
   trailing dots/spaces, `<>:"|?*`, control characters, or non-UTF-8 names. The error lists every
   offender. Rename them, or ignore them on purpose.
-* Empty directories are not picked up from a folder on disk (`stemma snapshot`, sync). Folders made in the web UI
-  are kept, even while empty (see below).
+* Empty folders are kept, whether they come from a folder on disk, an upload or the web UI. Ableton needs this:
+  a project folder isn't a Live Project without its `Ableton Project Info/` folder, which starts empty.
 
 ## Working with files in the browser (like a desktop)
 
@@ -147,20 +147,20 @@ The files of a version are laid out like a desktop: **icons** or a **list**, sor
 
 ![The files of a version as icons](docs/screenshots/files-desktop.png)
 
-* **Click** to select, **double-click** (or Enter) to open, **Shift/Ctrl/⌘-click** and **drag a box** to select several,
-  arrow keys and type-ahead to move. On a phone, tap opens and a long press (or the ⋯ button) is the right-click.
-* **Right-click** for the menu: open, edit text, download, favorite and label, rename (F2), duplicate (⌘D),
-  cut/copy/paste (⌘X/⌘C/⌘V), move to…, delete, get info (⌘I). Right-click the empty space for **new folder**, **new text file**,
+* Click to select, double-click (or press Enter) to open. Shift-, Ctrl- or ⌘-click, or drag a box, to select several;
+  use the arrow keys and type-ahead to move. On a phone, tap to open, and long-press (or tap the ⋯ button) for the menu.
+* Right-click an item for open, edit text, download, favorite and label, rename (F2), duplicate (⌘D),
+  cut/copy/paste (⌘X/⌘C/⌘V), move to…, delete and get info (⌘I). Right-click empty space for **new folder**, **new text file**,
   upload here, paste, select all and the view and sort options.
-* **Drag** an item onto a folder (or onto a folder name in the path above) to move it; hold Option/Alt to copy.
+* Drag an item onto a folder, or onto a folder name in the path bar, to move it; hold Option/Alt to copy.
   Drop files from your computer onto a folder to upload into it.
-* **New text file** and **edit text** let you write notes or edit a text/markdown file in the browser (up to 1 MB per file).
+* Use **new text file** and **edit text** to write a text or markdown file in the browser, up to 1 MB.
 
 ![The right-click menu](docs/screenshots/files-menu.png)
 
 None of this touches the store as you go. Every change collects in a **pending changes** bar (new items are marked **+**,
-edited **~**, moved or renamed **→**), and **save version** turns them all into **one new version**; undo (⌘Z) or discard
-whenever you like. Nothing is copied: renaming, moving and copying only change the version's file list, and a copy shares its
+edited **~**, moved or renamed **→**), and **save version** turns them all into one new version; undo (⌘Z) or discard
+at any point. Nothing is copied: renaming, moving and copying only change the version's file list, and a copy shares its
 data with the original. If the line moved on while you were arranging, nothing is saved over the newer work.
 
 ![Pending changes, ready to save](docs/screenshots/files-pending.png)
@@ -170,17 +170,17 @@ a line from another node and view-only access are read-only, and the page says w
 
 ## Uploading from the browser
 
-On a project page, click **upload** or just drag a **folder, files or a `.zip`** onto the page.
+On a project page, click **upload** or drag a folder, files or a `.zip` onto the page.
 Nothing changes until you press **Save version**:
 
 1. Files stream to the server one at a time (multi-GB files are fine; the server's memory stays flat).
 2. A summary shows what is new, changed, unchanged or removed compared with the current version.
 3. Choose how it applies: **Add or overwrite only these files** (default, keeps everything else) or
    **Replace the whole version** (the new version is exactly what you uploaded; older versions keep the rest).
-4. Add an optional message and save. The new snapshot lands on the line you are viewing.
+4. Add an optional message and save. The new snapshot goes on the line you are viewing.
 
-Files of 32 MB or more upload in 8 MB pieces and **resume after a dropped connection** (the dialog shows
-"Connection problem, retrying"; the server tells the client where to carry on). A `.zip` is sent in one request, so very large
+Files of 32 MB or more upload in 8 MB pieces and resume after a dropped connection (the dialog shows
+"Connection problem, retrying"; the server tells the client where to continue). A `.zip` is sent in one request, so very large
 zips are better unpacked first. Closing the page abandons an upload in progress; unfinished uploads expire after 12 hours.
 
 The same rules as `stemma snapshot` apply: junk files are skipped, the folder you dropped (or the one a zip was made
@@ -202,32 +202,32 @@ your tailnet, then the wifi (only if `serve` listens beyond this computer). The 
 the others too; `--base-url` picks one by hand. The invite link lets them choose their own password; the same mechanism resets a forgotten one
 (`stemma user invite sam`, or **Reset password link**).
 
-* **Projects are private to their members.** Everyone, admins included, sees only the projects they own or that were shared
-  with them; **admins** additionally manage people. A project has one or more **owners** (never zero), and clicking the
+* Projects are private to their members. Everyone, admins included, sees only the projects they own or that were shared
+  with them; admins also manage people. A project has one or more **owners** (never zero), and clicking the
   lock chip next to a project's name shows who owns it and who else can see it.
 * Projects made on the command line need an owner: `stemma project create album --owner alex` (the only admin is assumed
   if you leave `--owner` out; with several admins it is required).
   Projects pulled from a paired node are owned by the admins.
 * Upgrading: any existing project that has no owner is handed to all current admins, so nothing becomes unreachable.
-* **Viewer**: browse, download and preview. **Editor**: also upload new versions and create lines.
-  **Owner**: also share the project. A project someone can't see answers exactly like one that doesn't exist.
+* A viewer can browse, download and preview. An editor can also upload new versions and create lines, and an owner can
+  also share the project. A project someone can't see answers exactly like one that doesn't exist.
 * Members can create their own projects (they own them). Forking makes you the owner of the fork.
 * Every version records who made it, so the history shows `alex` and `sam` side by side.
-* **Editors work on a line of their own.** An editor's first upload creates a line named after them (started from the line they were
+* Editors work on a line of their own. An editor's first upload creates a line named after them (started from the line they were
   viewing); you review it and **Merge…** it into `main`. Editors can merge `main` into *their own* line to catch up, but not into `main`.
-* **Merging** compares the two lines against their last common version, file by file. Changes only one side made are taken
-  automatically; a file both sides changed differently is a **conflict** you decide on (keep yours, take theirs, or keep both:
-  theirs is added as `name (from sam).ext`). A line that hasn't changed since the other branched simply moves forward. The
+* A merge compares the two lines against their last common version, file by file. It takes changes only one side made;
+  a file both sides changed differently is a conflict you decide on (keep yours, take theirs, or keep both:
+  theirs is added as `name (from sam).ext`). A line that hasn't changed since the other branched moves forward. The
   result is a version with two parents, so history shows exactly what was combined and never re-conflicts on the same changes.
 * To reach your server from another machine use **Tailscale** (share the machine with them; no ports opened) and run
-  `stemma serve --allow-remote` (add `--secure-cookies` only when the connection is HTTPS, e.g. via `tailscale serve`).
+  `stemma serve --allow-remote` (add `--secure-cookies` only when the connection is HTTPS, for example through `tailscale serve`).
   Avoid exposing it directly to the internet; for a public address see [docs/hosting.md](docs/hosting.md).
 
 ### Passkeys (Touch ID, Face ID, Android, Windows Hello)
 
-Sign in with a passkey instead of a password. On the machine running the server you can use passkeys
-right away at `http://localhost:8080` — open the account menu (your name's neighbour, **Passkeys**),
-**Add a passkey**, then log out and use **Sign in with a passkey**.
+Sign in with a passkey instead of a password. On the computer running the server, passkeys work
+at `http://localhost:8080` with no setup. Open the account menu next to your name, choose **Passkeys**,
+then **Add a passkey**. Sign out and use **Sign in with a passkey**.
 
 To use passkeys from your phone or another device, the browser needs HTTPS on one stable hostname,
 which a passkey is then tied to. Choosing how the node is reached (`stemma install --reach tailnet`,
@@ -254,7 +254,7 @@ already registered, so pick the hostname you'll keep.)
 
 ## Signing in from another computer
 
-A computer that is not the server can sign in once and get its own revocable token (no browser needed):
+A computer that isn't the server signs in once and gets its own token, which you can revoke (no browser needed):
 
 ```sh
 stemma login https://files.example.com --user sam     # asks for the password; add --device "Sam's laptop" to name it
@@ -278,7 +278,7 @@ Windows machine), you don't need a second password. The other node's admin turns
 your node (sync page, under **accounts** or the node itself). Its sign-in page then offers **sign in with mac-mini**:
 you sign in at your own node as usual, it asks you to confirm, and you come back signed in.
 
-* The other node keeps no password of yours. You get an account there of your own (named after you, or `you@mac-mini` if
+* The other node doesn't keep a password of yours. You get an account there of your own (named after you, or `you@mac-mini` if
   the name is taken), with no projects until its admin shares some.
 * A session made this way lasts a day. Changing your password at home, being removed there, or the other node turning the
   option off or unlinking your node signs you out there at once.
@@ -287,7 +287,7 @@ you sign in at your own node as usual, it asks you to confirm, and you come back
 
 ## Syncing a folder from your computer
 
-Point a folder (the whole thing, or just one subfolder) at a project and send it up without the web UI:
+Point a folder (the whole thing, or one subfolder) at a project and send it up without the web UI:
 
 ```sh
 stemma login https://files.example.com --user sam
@@ -299,23 +299,23 @@ stemma unlink MYMusic                                              # stop syncin
 
 * Each computer syncs to **its own line** (`<you>@<computer>`), so two machines never fight over `main`; you review and merge
   from the web UI. If the project's `main` already has your files, the first sync costs nothing.
-* Only changes travel. Unchanged files are recognised by content (a rename sends no bytes) and a hash cache makes a re-sync of a
+* Only changes travel. Unchanged files are recognised by content (a rename doesn't send any bytes) and a hash cache makes a re-sync of a
   large folder near-instant. Big files go up in resumable pieces.
-* **Soft and hard.** Plain `sync` and `sync --down` are *soft*: they never delete anything on your computer or erase anything
+* Plain `sync` and `sync --down` are *soft*: they never delete anything on your computer or erase anything
   from the server's history. The `--hard` forms are explicit, show a preview, and only act with `--yes`:
 
   | | Soft (default) | Hard (`--hard`, preview unless `--yes`) |
   |---|---|---|
   | **Push** (`sync`) | what you deleted locally becomes a new version without it; older versions keep it | the same, then those files are **erased from every version on the server** (permanent; same as `stemma purge`) |
-  | **Pull** (`sync --down`) | brings newer work down onto a clean folder; never overwrites or deletes anything it didn't sync | makes the folder **identical** to the server's version: local edits and extra files are moved to `.stemma-trash/<time>/` inside the folder (never deleted); files the project ignores are left alone |
+  | **Pull** (`sync --down`) | brings newer work down onto a folder with no local changes; never overwrites or deletes anything it didn't sync | makes the folder **identical** to the server's version: local edits and extra files are moved to `.stemma-trash/<time>/` inside the folder (never deleted); files the project ignores are left alone |
 
   A hard pull may overwrite work the server has never seen, so its preview warns about those files; they end up in the trash.
 * Safety checks: a folder that suddenly has far fewer files (an unplugged drive, a wrong path) is refused unless you pass
   `--force`; a file that changes while it is being sent aborts that round; and if the line was changed on the server since your
   last sync, your work is saved on a new line (`...-diverged-<id>`) instead of overwriting theirs.
 * Skipped with a warning (never renamed): symlinks, names Windows can't have, non-UTF-8 names. Junk (`.DS_Store`, `Backup/`, ...)
-  is ignored. Empty folders on disk aren't recorded yet (folders made in the web UI are).
-* **Getting changes back down:** `stemma sync --down` brings a folder up to the latest of its line, for example on a second
+  is ignored. Empty folders are synced, and an empty folder removed on one side is removed on the other.
+* `stemma sync --down` brings a folder up to the latest of its line, for example on a second
   computer that shares it (`stemma link PROJECT --dir ... --line <the shared line>`). It only ever applies onto a folder with
   **no unsynced changes**; otherwise it touches nothing and tells you what is different. Run `stemma sync` first to save your
   work (if the line moved meanwhile it goes on its own line, to merge in the web UI). Files are fetched and checked first, then
@@ -337,12 +337,12 @@ file: pushing, bringing changes in and reconciling are things you do, in the web
 ### Folders that drift apart: the sync screens and `stemma reconcile`
 
 A folder follows a line on a node. When the folder has changed **and** the node has moved on, it has *diverged*. This computer
-keeps no versions of its own (files-only mode), so what you changed is simply the folder as it is now; the node is the source of
+doesn't keep versions of its own (files-only mode), so what you changed is the folder as it is now; the node is the source of
 truth, and a folder only shows up in the node's history when you push it.
 
 The screens are the **projects table** of the sync page in the main web app (`#/sync`; `#/sync/folders` and `#/folders` still land there): on a node they sit in the same app, top bar and theme as
-projects. On a computer with no store, `stemma serve` serves the same app with a short nav (folders and set up) and no sign-in; it
-needs no data directory (one that is configured but missing is still an error):
+projects. On a computer with no store, `stemma serve` serves the same app with a short nav (folders and set up) and no sign-in. It
+doesn't need a data directory, but one that is configured and missing is still an error:
 
 ```sh
 stemma serve --bind 127.0.0.1:9000   # no data dir configured: sync-only. Prints an address with an access token to open
@@ -369,14 +369,14 @@ folder not found), the projects the node shares that you are not following (noth
 reconcile screen for a diverged folder: what changed here, what the node has, the files that differ with this folder's and the
 node's versions side by side, and four ways forward:
 
-* **bring in theirs and merge**: a three-way merge in the folder. Files only the node changed are brought in; files only you
-  changed are left alone; for a file both changed you choose mine, theirs or keep both. A plan lists every file operation first.
+* bring in theirs and merge: a three-way merge in the folder. It brings in files only the node changed and leaves files only you
+  changed alone; for a file both changed you choose mine, theirs or keep both. A plan lists every file operation first.
   Anything it replaces that the node has never seen is kept in `.stemma-trash/` first. A file the node only moved or renamed is
   copied from where it already is in the folder, not downloaded again. If another sync of the folder is already running, the
   plan page says so and follows its progress, then shows the fresh plan once it ends.
-* **push mine alongside**: send the folder to the node on a line of its own; its `main` is not touched.
-* **stash my changes**: set your changed files aside, bring the folder to the node's newest version, reapply later.
-* **take theirs**: make the folder match the node. Your changes are pushed to their own line first, so nothing is lost.
+* push mine alongside: send the folder to the node on a line of its own; its `main` is not touched.
+* stash my changes: set your changed files aside, bring the folder to the node's newest version, reapply later.
+* take theirs: make the folder match the node. Your changes are pushed to their own line first, so nothing is lost.
 
 The same operations from the command line, as JSON (changing anything needs `--yes`; without it they preview):
 
@@ -406,13 +406,13 @@ on this computer or anything on the node, and the project is offered again as "n
 ### When a transfer is cut off
 
 A timeout or dropped connection doesn't throw away what already moved. The folder is marked **interrupted**, says how much arrived
-and why it stopped, and offers **resume**. This survives a restart, and re-running the same `stemma` command carries on in the same way.
+and why it stopped, and offers **resume**. The state survives a restart, and running the same `stemma` command again continues the transfer.
 
 ![An interrupted folder with a resume button](docs/screenshots/local-interrupted.png)
 
-* **Coming down**, each finished file is kept as a checked temporary file in the folder (`*.stemma-part.tmp`), and a partial one
-  carries on from where it stopped. No real file is touched until everything has arrived, and a first bring-in stays listed.
-* **Going up**, the node holds on to what it received, so resuming sends only what's missing and a big file continues from its last
+* Coming down, each finished file is kept as a checked temporary file in the folder (`*.stemma-part.tmp`), and a partial one
+  continues from where it stopped. No real file is touched until everything has arrived, and a first bring-in stays listed.
+* Going up, the node holds on to what it received, so resuming sends only what's missing and a big file continues from its last
   piece. A push starts over if the node restarted, or if a file it had been told about has since been deleted from the folder.
 
 ### Offline: what your computers and phone keep
@@ -421,10 +421,10 @@ So that pages open quickly and what you've seen stays browsable when the node ca
 previews: file trees, project and version lists, thumbnails, waveforms, covers and avatars. Audio and original files always stream
 from the node. While the node answers it is still asked every time, so revoked access takes effect at once.
 
-* **A computer with no store** keeps them in the system's cache folder (`~/Library/Caches/stemma`, `%LOCALAPPDATA%\stemma\cache`, or
-  `~/.cache/stemma`): up to 512 MiB, per account on each node, cleared by `stemma logout`. It is always safe to delete.
-* **A browser or home-screen app** on a node keeps them with a service worker, along with the app itself, and clears them when you
-  log out. This needs HTTPS or localhost, and the phone may clear it whenever it likes; see `docs/hosting.md`.
+* A computer with no store keeps them in the system's cache folder (`~/Library/Caches/stemma`, `%LOCALAPPDATA%\stemma\cache`, or
+  `~/.cache/stemma`): up to 512 MiB, per account on each node, cleared by `stemma logout`. You can always delete it.
+* A browser or home-screen app on a node keeps them with a service worker, along with the app itself, and clears them when you
+  sign out. This needs HTTPS or localhost, and the phone may clear it whenever it likes; see `docs/hosting.md`.
 
 When the node stops answering, a banner says so, counts down to the next try and offers "retry now"; the kept pages stay open.
 
@@ -438,23 +438,23 @@ Stemma never looks for updates by itself. Settings ▸ about has a button that a
 
 Client setup for a Mac that syncs folders to a Stemma server (for example a Mac Mini on the same network, port 9000).
 
-1. **Install Rust:** `brew install rust`. (Optional, for previews on the server only: `brew install ffmpeg`.)
-2. **Build the client:** `cargo build --release`. The binary is `target/release/stemma`.
-3. **Sign in:** `stemma login http://<mac-mini-address>:9000 --user <name> --device "<this Mac>"` and enter the password. The token is stored in `~/.config/stemma/credentials.toml`. LAN names (`*.local`) and private IPs are allowed over plain `http://`.
-4. **Link and sync a folder:** `stemma link <project> --dir <folder> --create`, then `stemma sync`. Each Mac syncs to its own line; review and merge in the web UI.
-5. **Open the sync screens:** `stemma serve --bind 127.0.0.1:9000` (on a computer with no store) and open the address it prints. Optionally `stemma watch` reports when a folder needs you.
+1. Install Rust: `brew install rust`. For previews on the server, also `brew install ffmpeg`.
+2. Build the client with `cargo build --release`. The binary is `target/release/stemma`.
+3. Sign in: `stemma login http://<mac-mini-address>:9000 --user <name> --device "<this Mac>"` and enter the password. The token is stored in `~/.config/stemma/credentials.toml`. LAN names (`*.local`) and private IPs are allowed over plain `http://`.
+4. Link and sync a folder: `stemma link <project> --dir <folder> --create`, then `stemma sync`. Each Mac syncs to its own line; review and merge in the web UI.
+5. Open the sync screens: `stemma serve --bind 127.0.0.1:9000` (on a computer with no store) and open the address it prints. Optionally `stemma watch` reports when a folder needs you.
 
 On the server Mac, start with `--allow-remote` and a non-loopback `--bind` (for example `--bind 0.0.0.0:9000 --allow-remote`), and run `caffeinate -s` to keep it awake.
 
 ### Setup on Linux
 
 Install the `.deb` (Ubuntu, Debian, Raspberry Pi OS) or the AppImage from the release, then open
-**Stemma** from your applications menu (or run `stemma launch`). That sets up a systemd user service
-for you (no root), which starts at login, and opens the page. There is no status icon on Linux:
+**Stemma** from your applications menu (or run `stemma launch`). Stemma sets up a systemd user service
+(no root) that starts when you sign in, and opens the page. There is no status icon on Linux:
 `stemma status` says the same things.
 
 To keep a node running when nobody is signed in (a Raspberry Pi in a cupboard), your user's services
-must run without a login ("linger"). Stemma turns that on when it can; when it can't, it says to run
+must run while nobody is signed in ("linger"). Stemma turns that on when it can; when it can't, it says to run
 `sudo loginctl enable-linger $USER` once. `docs/hosting.md` covers reaching it from other computers.
 
 From source: `cargo build --release`, then `target/release/stemma install`. For previews,
@@ -465,32 +465,32 @@ From source: `cargo build --release`, then `target/release/stemma install`. For 
 The CLI, the server, the web UI, folder sync and `stemma service` work on Windows 11 (built and tested
 with MSVC), including the tray icon.
 
-1. **Install the tools** (one administrator prompt, for the C++ build tools):
+1. Install the tools (one administrator prompt, for the C++ build tools):
    ```powershell
    winget install -e --id Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
    winget install -e --id Rustlang.Rustup
    winget install -e --id Gyan.FFmpeg      # optional, only for previews on a server
    ```
    Open a new terminal afterwards so `cargo` and `ffmpeg` are on `PATH`.
-2. **Build:** `cargo build --release` (or `.\stemma.ps1 build`). The binary is `target\release\stemma.exe`; copy it
+2. Build with `cargo build --release` (or `.\stemma.ps1 build`). The binary is `target\release\stemma.exe`; copy it
    somewhere stable such as `%LOCALAPPDATA%\Programs\stemma` and add that folder to your `PATH`.
-3. **Sign in:** `stemma login http://<server>:9000 --user <name> --device "<this PC>"`. On Windows the token goes into
+3. Sign in: `stemma login http://<server>:9000 --user <name> --device "<this PC>"`. On Windows the token goes into
    **Credential Manager** (look for `stemma:<server>`); `%APPDATA%\stemma\credentials.toml` keeps only the user name,
    device and expiry, and is readable by your account alone.
-4. **Link and sync a folder:** `stemma link <project> --dir <folder> --create`, then `stemma sync`.
-5. **Optional:** `stemma watch`, or `stemma service install watch` to start it at every log on (Task Scheduler), and
+4. Link and sync a folder: `stemma link <project> --dir <folder> --create`, then `stemma sync`.
+5. Optionally, run `stemma watch`, or `stemma service install watch` to start it at every log on (Task Scheduler), and
    `stemma service install tray` for the status icon in the notification area.
 
 Windows specifics:
 
-* **Smart App Control** (Windows 11, *Windows Security > App & browser control*) may refuse to run a `stemma.exe`
+* Smart App Control (Windows 11, *Windows Security > App & browser control*) can refuse to run a `stemma.exe`
   you just built ("An Application Control policy has blocked this file"), because it is unsigned and new to
   Microsoft's reputation service. It decides per build, so one build can run and the next be blocked; `cargo test`
   then fails to start the test binaries. Either develop on a machine with Smart App Control off (a Windows security
   choice only you should make), or keep a release build that runs and install from that.
 * `stemma.ps1` is the PowerShell twin of `stemma.sh` (`.\stemma.ps1 start`, `stop`, `status`, `logs`, ...).
-* Passwords piped from PowerShell (`'...' | stemma init --password-stdin`) work: PowerShell adds an invisible
-  byte-order mark, which Stemma strips.
+* You can pipe a password from PowerShell (`'...' | stemma init --password-stdin`). Stemma strips the invisible
+  byte-order mark PowerShell adds.
 * A file open in another program (a DAW playing a sample) can't be replaced on Windows. `sync --down` retries for a
   few seconds, then stops with a message naming the file; nothing is half-written, and running it again finishes.
 * Folder paths match without regard to case (`C:\Music` is `c:\music`). Long paths (over 260 characters) work
@@ -523,12 +523,12 @@ stemma peer allow bob album             # after bob has paired: nothing is share
 # on the node that wants a copy
 stemma peer add https://their.node --code <code> --as bob --name alice
 stemma peer pull alice                  # copies history; their lines appear as main@alice
-stemma peer sync alice --ff             # pull, then move your lines that are simply behind
+stemma peer sync alice --ff             # pull, then move forward your lines that are only behind
 stemma peer status                      # where each copied line stands (works offline)
 ```
 
 A pull only adds. Your own lines are never moved or overwritten: their `main` shows up as `main@alice` next to yours,
-and when both of you have added versions they are simply two heads. The project page shows an `@alice` banner on a
+and when both of you have added versions they are two heads. The project page shows an `@alice` banner on a
 copied line with the safe next step (move forward, merge, or make a line from it) and a "Sync now" button. Pairing
 is one-directional in what it enables: the node that ran `peer add` knows the other's address. Add `--my-url <your address>`
 when linking if the other side should be able to reach you as well (the nodes section of the sync page has a field for it).
@@ -565,15 +565,15 @@ The **nodes** section of the sync page (admins) links to other Stemma nodes and 
 transfer is a button press that moves whole versions (snapshots), so you always know what moved and when. (The folder
 `watch` agent, which only saves versions of a folder on its own device line, is unchanged.)
 
-* **Link a node:** *create an invite code* on one node, enter its address and the code on the other. Give your own
+* To link a node, *create an invite code* on one node and enter its address and the code on the other. Give your own
   address when linking if the other node should be able to reach you too; leave it out for a laptop behind a router
   (it can still push to you). Compare the fingerprints both sides show.
-* **Directions are per project and per node.** For each of your projects: may this node **fetch** it from you (↓), may it
+* Directions are per project and per node. For each of your projects: may this node **fetch** it from you (↓), may it
   **push** into it (↑). The other half, what *you* may do on *them*, is read live from the node.
-* **FETCH** asks every linked node what it has that you don't: new versions, new lines, about how many bytes. That only
-  looks. Nothing is downloaded until you press *download*, and it refuses up front if it would not fit under your limit.
+* Press **FETCH** to ask every linked node what it has that you don't: new versions, new lines, about how many bytes. The check only
+  looks. Nothing downloads until you press *download*, and the download refuses up front if it won't fit under your limit.
   Fetched lines arrive as copies named `line@node`; yours never move.
-* **Push** (on a project's page, or under the node): pick a node that accepts pushes and the lines to send, preview
+* To push, on a project's page or under the node, pick a node that accepts pushes and the lines to send, preview
   ("3 versions, about 1.2 MB"), send. They arrive on the other node as `line@you`. Its own lines never move; the people
   there merge with the normal merge dialog. The other node must have the project already (matched by its `uid`, from an
   earlier fetch) and must have allowed pushes for it.
@@ -618,14 +618,14 @@ caffeinate -s stemma serve          # keep a Mac Mini awake while serving
   TLS-terminating reverse proxy in front; then pass `--secure-cookies` (or send `X-Forwarded-Proto: https`).
 * `serve` and `gc` take an exclusive lock on `LOCK`, so they can't run at the same time.
   `snapshot`, `fork`, `checkout`, `verify` work while the server is up.
-* Login attempts are rate limited (5 failures / 5 min per address and per user name).
+* Sign-in attempts are rate limited (5 failures in 5 minutes per address and per user name).
 
 ## Operating notes (Mac Mini + external drive)
 
 * Format the drive **APFS** (or Mac OS Extended); avoid exFAT/FAT for the store.
 * A single drive is a single point of failure. Run `stemma backup --to <second drive folder>` regularly (it is
   incremental and checks every object); copy that folder offsite if you like. Previews regenerate and are not backed up.
-* To start the server at login: `stemma service install serve` (see docs/hosting.md). Back up with `stemma backup --to <folder>`.
+* To start the server when you sign in: `stemma service install serve` (see docs/hosting.md).
 * Previews are a cache and can grow; `stemma previews prune --max-mb N` trims the oldest (dry run unless `--delete`).
 
 ## Known limits
@@ -633,7 +633,6 @@ caffeinate -s stemma serve          # keep a Mac Mini awake while serving
 * DAW projects that reference samples by absolute path will not relink on another machine (see docs/spec.md §9).
 * On Windows the executable bit doesn't exist: a file keeps the bit it had in the previous version while its
   content is unchanged, and new files are saved as not executable.
-* Empty folders are not recorded (in snapshots, uploads or folder sync).
 * `stemma sync --down` follows the folder's own line only.
 * No comments or public share links yet.
 * Nodes exchange work only when someone presses fetch or push; nothing syncs between them automatically. The `stemma sync` above is
