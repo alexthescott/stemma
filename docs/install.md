@@ -60,6 +60,43 @@ macOS remembers the answer per build of an unsigned program, so it asks again af
 and the server waits until someone answers. The note in the disk image and the release notes say
 so.
 
+## Sharing disk space
+
+On a drive that can make copy-on-write clones, a store on the **same drive** as your project
+folders keeps big files (4 MiB and up) as clones. A clone takes no extra space until either copy
+changes, and a change to your folder never changes a stored version. `stemma snapshot` says how
+many files shared space; `stemma status --json` reports `shares_space`. Folders synced from the
+node's own computer share space the same way. Drives that cannot clone keep a separate copy,
+as before.
+
+| system | shares space on | keeps a separate copy on |
+|---|---|---|
+| macOS | APFS (every Mac's internal drive, and most external ones formatted on a Mac) | Mac OS Extended (HFS+), exFAT |
+| Linux | btrfs, XFS (made with reflink, the default since 2019), bcachefs, ZFS 2.2+ | ext4 |
+| Windows | a Dev Drive (ReFS) | NTFS (every ordinary Windows drive) |
+
+On Windows, sharing space needs a **Dev Drive**:
+
+1. Windows 11 (build 22621.2338 or later, any edition) can make one. Go to Settings ▸ System ▸
+   Storage ▸ Advanced storage settings ▸ Disks & volumes ▸ **Create Dev Drive**. This needs an
+   administrator, once.
+2. Choose **Create new VHD**. A dynamically expanding VHDX file on your ordinary drive works
+   without repartitioning. Give it at least 50 GB.
+3. Put both the store (`stemma init --data-dir D:\stemma`, with the Dev Drive's letter) and your
+   project folders on the Dev Drive.
+
+Limits worth knowing:
+
+- A Dev Drive cannot be C:.
+- It is not supported on removable or external drives, including a VHD stored on one.
+- A company's policy can block it.
+- Windows turns on Defender's "performance mode" for it, which scans less.
+- Microsoft describes it as meant for developer work. It works for any files.
+
+A clone shares blocks with your file, so one bad block on the drive damages both. Keep a backup on
+another drive (`stemma backup`) or a second node either way. To keep a separate copy even on a drive
+that could share, set `clone_files = false` in the store's `config.toml`.
+
 ## Removing it
 
 `stemma uninstall` stops and removes the background parts and leaves the program and its settings.

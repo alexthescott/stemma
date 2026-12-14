@@ -49,6 +49,7 @@ lines (`/comment-audit` does this); name it `YYYY-MM-DD-<area>-<topic>.md`.
 | [crypto-post-quantum](decisions/2026-12-04-crypto-post-quantum.md) | moving to lattice (post-quantum) cryptography: TLS, then hybrid ML-DSA signatures |
 | [sync-empty-folders](decisions/2026-12-05-sync-empty-folders.md) | empty folders travel with a synced folder, and their removal follows |
 | [ingest-snapshot-stat-cache](decisions/2026-12-01-ingest-snapshot-stat-cache.md) | `snapshot` skips files with unchanged size and modified time |
+| [store-clone-file-objects](decisions/2026-12-13-store-clone-file-objects.md) | big files stored as copy-on-write clones that share disk space with their folder; the handoff from a sync client on the same computer; NTFS |
 | [peer-project-scoped-references](decisions/2026-11-30-peer-project-scoped-references.md) | a pull or push refers only to what the project holds |
 | [model-stored-manifest-decode](decisions/2026-12-01-model-stored-manifest-decode.md) | stored manifests skip the re-encode when their hash matches |
 | [preview-prebuild](decisions/2026-11-30-preview-prebuild.md) | pre-building previews in the background |

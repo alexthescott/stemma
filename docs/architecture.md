@@ -158,6 +158,12 @@ appends the body at `N` (a mismatch answers `409 {offset}` so a retrying client 
 rolled back); `POST .../finish` verifies the length and chunks the finished file into the store. Pieces live in `tmp/up-*.part`, owned by
 reference-counted handles so they disappear with the session; leftovers from a crash are swept at startup.
 
+A sync client on the node's own computer hands big files (4 MiB and up) over as copy-on-write clones instead of sending them:
+`POST .../drop {path, size}` gives a slot the server names (`tmp/drop-*.clone`, only to a request from this computer straight to
+this server), the client clones its file there, and `POST .../drop/{slot} {file_hash, size}` stores it (a clone again where the
+store can, else chunks), refusing a symlink, a size mismatch or a different hash (`409`). Any failure and the client sends the
+bytes instead. See `decisions/2026-12-13-store-clone-file-objects.md`, "Linked folders on the node's own computer".
+
 ## Previews
 
 Keyed by `(file content hash, kind)`: `thumb256`, `thumb1024`, `waveform`, `audio`. A request returns 200 (data), 202 (queued, poll), 424 (failed,

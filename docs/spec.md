@@ -91,6 +91,8 @@ The data directory is configurable (`--data-dir`, or `STEMMA_DATA_DIR`, or `conf
   config.toml        # created on init
   meta.db            # SQLite
   objects/ab/cdef... # loose chunk and manifest files, sharded by hash prefix
+  files/ab/cdef...   # file objects: copy-on-write clones of whole files (only where the drive can clone)
+  extents/ab/cdef... # extent pointers: a chunk held as a range of a file object
   previews/          # derived cache, safe to delete, always regenerable
   tmp/               # staging for atomic writes
   quarantine/        # damaged objects moved aside by `verify --repair` (only if any)
@@ -104,6 +106,7 @@ Rules:
 - **Refuse to start if `data_dir` is missing or looks uninitialized** unless `init` was explicitly run. When the USB drive is unplugged, the server must NOT silently create a fresh empty store on the boot volume. Print a clear error.
 - **Blob store behind a trait** (`BlobStore`: `has`, `get`, `put`, `delete`, `list`). Phase 1 implements `LooseFileStore`. A future `PackStore` (bundling chunks into 16–64 MB packfiles, to keep request counts low on object storage) and `S3Store` must slot in without touching callers.
 - Optional "verify on read" flag that rehashes chunks as they're served.
+- **File objects.** Where the file system can clone (APFS, btrfs, XFS with reflink, ReFS/Dev Drive), a file of at least 4 MiB is stored as a copy-on-write clone under `files/` (named by its `file_hash`), and each of its chunks the store did not already hold gets a 64-byte extent pointer under `extents/` (`stemma-extent-1\n`, the file object's hash, offset and length as little-endian u64). The store answers for those chunk ids exactly as for loose ones. Object identity (§4) is unchanged: the same folder gives the same version whether it was cloned or chunked. Never a hard link or a symlink. `clone_files = false` in `config.toml` turns it off. A file object goes only when no pointer names it and it is older than gc's grace period. See `decisions/2026-12-13-store-clone-file-objects.md`.
 
 ## 6. Previews (derived data)
  
@@ -157,6 +160,7 @@ A **single-node** system. Done when all of the following work:
 - Default ignore list (configurable per project): `.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`, `*.tmp`, and Ableton's `Backup/` autosave folder. The `.stemma` data directory must always be excluded if it sits inside the ingested folder.
 - Handle files larger than 4 GB, non-UTF-8 names (store as bytes plus lossy display name, or reject with a clear error. Pick one and document it), and long paths on Windows.
 - Streaming everywhere: never load a whole file into memory.
+- Copy-on-write clones (§5, "File objects") are used only where the file system offers them, and are never required: everywhere else (ext4, NTFS, HFS+) the store keeps chunks as before. macOS `clonefile`, Linux `FICLONE`, Windows ReFS block cloning (`src/platform/clone.rs`).
 - CI must build and run tests on macOS, Linux and Windows (GitHub Actions matrix), even if Phase 1 development happens on the Mac Mini.
 
 ## 9. Known hard problems (don't solve yet, but don't design them out)
