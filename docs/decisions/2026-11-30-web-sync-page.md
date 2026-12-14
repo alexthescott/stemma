@@ -11,13 +11,13 @@ once and read rarely, and sat in the way of the day-to-day view.
 ## Decision
 
 - The day-to-day page (`synchub.ts`) is ordered by urgency, not by kind of object:
-  - **map**: this computer, the node, and the nodes linked to it, with what waits on each link;
-  - **needs you**: folders and lines waiting for a decision (diverged, line gone, node ahead, merged up);
-  - **safe moves**: the pushes and bring-ins that lose nothing, reviewed as one plan, then run as planned
+  - map: this computer, the node, and the nodes linked to it, with what waits on each link;
+  - needs you: folders and lines waiting for a decision (diverged, line gone, node ahead, merged up);
+  - safe moves: the pushes and bring-ins that lose nothing, reviewed as one plan, then run as planned
     (see `docs/sync-model.md`);
-  - **projects**: one table, each project's folder here and where it stands on every linked node;
-  - **not following**: shared with you, nothing downloaded until you bring it in;
-  - **setup**: one line per setting, each linking to its section of the setup screen.
+  - projects: one table, each project's folder here and where it stands on every linked node;
+  - not following: shared with you, nothing downloaded until you bring it in;
+  - setup: one line per setting, each linking to its section of the setup screen.
 - Nothing syncs by itself: every move is a button, and a plan is shown before files change.
 - The settings live on their own screen, `#/sync/setup` (`syncsetup.ts`): one plain section each (this
   computer, reach, nodes, accounts), with a rail that jumps between them and shows each one's current

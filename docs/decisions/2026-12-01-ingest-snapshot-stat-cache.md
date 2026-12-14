@@ -14,13 +14,13 @@ size and modified time (`client::scan`).
   its entry (hash and chunk list) is taken from the target line's current head.
 - An entry is reused only when that head holds the same path with the same hash and size. The
   head's chunks are known to be in the store, so a reused entry can never name a missing chunk (a
-  `gc` or a purge since the last snapshot simply means the file is read again).
+  `gc` or a purge since the last snapshot means the file is read again).
 - Files modified within 2 s of the snapshot starting are not remembered, since a second edit in the
   same timestamp tick would be invisible (git's "racily clean" rule, as in `client::scan`).
 - The cache is `<cache dir>/snapshot-<blake3(store path, folder path)>.json`, written atomically.
   It is outside the data directory (no change to the layout in `docs/spec.md` §5), and losing or
   damaging it only costs time: a file that won't parse reads as empty. `STEMMA_CACHE_DIR` moves it
-  (tests and the perf tools use this so nothing lands in the real `~/Library/Caches`).
+  (tests and the perf tools use this so nothing ends up in the real `~/Library/Caches`).
 - `stemma snapshot --rehash` ignores the cache and reads every file.
 
 ## Consequences

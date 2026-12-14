@@ -9,7 +9,7 @@ onto a computer and back to its page. The role and reach it asks about are in `d
 ## Decision
 
 - `install` copies the running program into a folder of the person's own, then starts it at every
-  login: the page for this computer's folders and, on macOS and Windows, the status icon.
+  sign-in: the page for this computer's folders and, on macOS and Windows, the status icon.
 - The page is `serve` with no `--data-dir`, for clients and hosts alike. With no store it serves this
   computer's folders; once the user config remembers a store (`init --remember`, or first-run setup),
   the same service serves that store instead. Nothing has to be reinstalled when a store appears.

@@ -9,7 +9,7 @@ would put names and paths into a long-lived channel.
 ## Decision
 
 `GET /api/events` (and `/api/local/events` in client mode) is a server-sent event stream whose
-events carry only a kind and, at most, the random id of the page that made the change
+events hold only a kind and, at most, the random id of the page that made the change
 (`x-stemma-page`, so that page can skip the echo of its own work). No names, paths or account ids.
 
 Kinds:

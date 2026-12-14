@@ -106,7 +106,7 @@ than it had.
    `POST /api/projects/{p}/clone-out {ref, path}`. The same "this computer only" rule applies,
    and the same read access as a download.
 2. The server clones its own file object to `tmp/out-<random>.clone` and replies with that path.
-   If it keeps no clone of the file, it answers `404` and the client downloads as before.
+   If it doesn't keep a clone of the file, it answers `404` and the client downloads as before.
 3. The client clones that path into its own temporary file beside the destination, then says
    `DELETE /api/clone-out/{slot}`. The server also removes lent clones after 10 minutes and at
    startup.
@@ -118,17 +118,17 @@ still hashes every restored file.
 
 ### Freeing, checking and copying
 
-- **gc**: a pointer is an ordinary object to the gc plan. After deleting, `gc_execute` (and a
+- `gc`: a pointer is an ordinary object to the gc plan. After deleting, `gc_execute` (and a
   purge or a permanent project delete) calls `release_unused(grace)`, which removes file objects
   that no pointer names and that are older than the grace period. A clone being stored has a
   fresh modified time, so a concurrent gc never takes it.
-- **verify** rehashes every chunk through `get`, so a damaged clone shows as damaged chunks.
+- `verify` rehashes every chunk through `get`, so a damaged clone shows as damaged chunks.
   `--repair` moves the pointer aside (`<id>.extent`) and the file object as well when its own
   bytes no longer match its name (`<hash>.file`), so the next snapshot or sync can store the file
   again. Nothing is deleted.
-- **backup** copies a chunk held in a clone as an ordinary loose chunk. A backup is a real second
+- `backup` copies a chunk held in a clone as an ordinary loose chunk. A backup is a real second
   copy on another drive and never shares blocks.
-- **Storage reports and the limit** count logical bytes, so a cloned file counts in full. That
+- Storage reports and the limit count logical bytes, so a cloned file counts in full. That
   errs toward refusing too early, never toward overfilling the drive. Measuring the bytes really
   shared is not portable. `stemma status --json` reports `shares_space` when any file object
   exists.
@@ -142,7 +142,7 @@ holds the same content:
 - It looks only at big files (4 MiB and up) whose whole-file hash some stored version holds. A
   file changed since then is left alone. It never follows symlinks and never enters the data
   directory.
-- **It is a dry run unless given `--yes`.** The dry run only reads, and reports how many loose
+- It is a dry run unless given `--yes`. The dry run only reads, and reports how many loose
   copies and bytes it would free.
 - With `--yes`, for each matching file:
   1. The file is cloned and the clone hashed, as for a snapshot.
@@ -160,7 +160,7 @@ One append-only migration adds `store_features(name, since)`. A snapshot or hand
 a clone records `file_objects` there. The version bump is what matters: a build from before this
 change stops at `meta.db is schema version N…; upgrade stemma` instead of reporting cloned chunks
 as missing. `meta.db.pre-v<N>` is kept as with every migration. Existing stores need no
-conversion: they simply have no `files/` or `extents/` yet.
+conversion: they don't have `files/` or `extents/` yet.
 
 ## Consequences
 
