@@ -37,7 +37,8 @@ fn parse(input: &str) -> Result<ServerUrl, String> {
     };
     if !(tail.is_empty() || tail == "/") {
         return Err(
-            "the address must be just the server (no path), e.g. https://files.example.com".into(),
+            "the address must be just the server (no path), for example https://files.example.com"
+                .into(),
         );
     }
     if authority.is_empty() || authority.contains('@') || authority.contains(char::is_whitespace) {

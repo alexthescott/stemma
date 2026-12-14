@@ -42,7 +42,7 @@ export function loginView(root, signedIn) {
     clear(root);
     root.append(h('main', { class: 'login' }, windowBox('log in', [
         h('h1', null, logoMark('logo-lg'), 'stemma'),
-        h('p', { class: 'tagline' }, 'every version of your work, kept. fork any of them and carry on.'),
+        h('p', { class: 'tagline' }, 'every version of your work, kept. fork any of them and keep working.'),
         sentInTheClear(location.protocol, location.hostname) && h('p', { class: 'warn-text plain-http', role: 'note' }, 'this connection is not encrypted: anyone on this network could read your password. '
             + 'use the node\u2019s https address (tailscale or your own domain) instead.'),
         knownNames().length > 0 && h('p', { class: 'known-names muted' }, 'switch to ', knownNames().map((n) => h('button', { type: 'button', class: 'button small', onclick: () => { name.value = n; password.focus(); } }, n))),

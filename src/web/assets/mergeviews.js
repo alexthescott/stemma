@@ -16,7 +16,7 @@ export function previewView({ pv, src, into, from, note, onClose, onMerge, onRev
     }
     if (pv.state === 'fast_forward') {
         return [head,
-            h('p', null, `“${into}” hasn’t changed since “${src}” branched off, so it can simply move forward to match it.`),
+            h('p', null, `“${into}” hasn’t changed since “${src}” branched off, so it can move forward to match it.`),
             h('p', { class: 'muted' }, 'no new version is created; the history stays a straight line.'),
             h('div', { class: 'row end' }, btn('cancel', onClose), btn('move forward', onMerge, 'button primary'))];
     }

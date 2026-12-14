@@ -31,7 +31,7 @@ pub(super) enum Command {
         #[arg(long)]
         remember: bool,
     },
-    /// Put Stemma where it belongs on this computer and start it at every login: the page for
+    /// Put Stemma where it belongs on this computer and start it every time you sign in: the page for
     /// this computer's folders (and, where there is one, the status icon). Safe to run again to
     /// upgrade. Never touches a store or a folder.
     Install {
@@ -76,7 +76,7 @@ pub(super) enum Command {
     Launch,
     /// Sign in to a Stemma server from this computer (stores a per-device token).
     Login {
-        /// The server, e.g. https://files.example.com or http://stemma.local:8090
+        /// The server, for example https://files.example.com or http://stemma.local:8090
         url: String,
         /// Your account name (asked for if omitted).
         #[arg(long)]
@@ -162,7 +162,7 @@ pub(super) enum Command {
         /// Actually change the folder.
         #[arg(long)]
         yes: bool,
-        /// Name used for the node's file kept beside mine ("both"), e.g. `kick (sam).wav`.
+        /// Name used for the node's file kept beside mine ("both"), for example `kick (sam).wav`.
         #[arg(long, default_value = "theirs")]
         label: String,
         /// A choice for a conflicting file: `path=mine`, `path=theirs` or `path=both`. Repeatable.
@@ -178,7 +178,7 @@ pub(super) enum Command {
     Purge {
         /// The project's name on the server.
         project: String,
-        /// Files or folders inside the project (e.g. `Samples/old` or `bounce.wav`).
+        /// Files or folders inside the project (for example `Samples/old` or `bounce.wav`).
         #[arg(required = true)]
         paths: Vec<String>,
         /// Actually erase (the default is a dry run).
@@ -203,7 +203,7 @@ pub(super) enum Command {
     /// "Open sync". It runs `stemma status --json --remote` every 15 minutes (and on "Check now"), looks
     /// sooner when a folder's line moves on its node (a head check each minute), and hears transfers from this computer's sync server as they happen; no sync logic of its own.
     Tray {
-        /// Print a macOS launchd agent that opens the tray at login, then exit.
+        /// Print a macOS launchd agent that opens the tray when you sign in, then exit.
         #[arg(long)]
         print_launchd: bool,
     },
@@ -219,11 +219,11 @@ pub(super) enum Command {
         /// sends anything. Kept so services installed earlier keep starting.
         #[arg(long, hide = true)]
         quiet: Option<u64>,
-        /// Print a macOS launchd agent that runs this at login, then exit.
+        /// Print a macOS launchd agent that runs this when you sign in, then exit.
         #[arg(long)]
         print_launchd: bool,
     },
-    /// Run Stemma at login (macOS: a launchd agent; Windows: a Task Scheduler task): the server, folder watcher or tray.
+    /// Run Stemma when you sign in (macOS: a launchd agent; Windows: a Task Scheduler task): the server, folder watcher or tray.
     Service {
         #[command(subcommand)]
         command: ServiceCommand,
@@ -335,7 +335,7 @@ pub(super) enum Command {
     },
     /// Show how much room the store takes (per project, and the drive), and set the limit.
     Storage {
-        /// Set the most the store may hold, e.g. `500GB` or `1.5TB`; `none` removes the limit.
+        /// Set the most the store may hold, for example `500GB` or `1.5TB`; `none` removes the limit.
         /// New data that would pass it is refused; nothing already stored is ever removed.
         #[arg(long, value_name = "SIZE")]
         limit: Option<String>,
@@ -459,7 +459,7 @@ pub(super) struct ServeArgs {
     #[arg(long)]
     pub(super) secure_cookies: bool,
     /// Trust the last X-Forwarded-For entry as the client address. Only behind your own
-    /// reverse proxy (e.g. Caddy); otherwise anyone could forge it and dodge rate limits.
+    /// reverse proxy (for example Caddy); otherwise anyone could forge it and dodge rate limits.
     #[arg(long)]
     pub(super) trust_proxy: bool,
     /// Do not build waveforms and thumbnails ahead of time; make them only when a file is
@@ -510,7 +510,7 @@ pub(super) struct ServiceInstall {
     /// serve: allow a non-loopback address (see `stemma serve --help`).
     #[arg(long)]
     pub(super) allow_remote: bool,
-    /// serve: mark cookies Secure (when HTTPS is terminated in front, e.g. tailscale serve).
+    /// serve: mark cookies Secure (when HTTPS is terminated in front, for example tailscale serve).
     #[arg(long)]
     pub(super) secure_cookies: bool,
     /// serve: trust X-Forwarded-For from a reverse proxy.
@@ -520,7 +520,7 @@ pub(super) struct ServiceInstall {
     #[arg(long)]
     pub(super) no_caffeinate: bool,
     /// serve: no store on this computer; serve only the page for its linked folders. Without
-    /// this, a data directory is required (and checked now, not at every login).
+    /// this, a data directory is required (and checked now, not at every sign-in).
     #[arg(long)]
     pub(super) sync_only: bool,
     /// watch: only this link (folder path or project name); all links if omitted.
@@ -536,7 +536,7 @@ pub(super) struct ServiceInstall {
 
 #[derive(Subcommand)]
 pub(super) enum ServiceCommand {
-    /// Install (or replace) the agent and start it. Takes effect at every login.
+    /// Install (or replace) the agent and start it. Takes effect every time you sign in.
     Install(ServiceInstall),
     /// Stop an agent and remove it.
     Uninstall { kind: crate::service::Kind },

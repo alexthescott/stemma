@@ -58,10 +58,10 @@ impl super::ServiceManager for Systemd {
         });
         if spec.hosts_store {
             if done.lingering {
-                told.push("It also starts at boot, before anyone logs in.".into());
+                told.push("It also starts at boot, before anyone signs in.".into());
             } else if !no_load {
                 told.push(
-                    "To start at boot with nobody logged in, run: sudo loginctl enable-linger $USER"
+                    "To start at boot with nobody signed in, run: sudo loginctl enable-linger $USER"
                         .into(),
                 );
             }

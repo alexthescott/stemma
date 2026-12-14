@@ -30,7 +30,7 @@ export async function localsync(ctx) {
     await page.click('a[href="#/folders/setup"]');
     await page.waitFor("location.pathname === '/' && location.hash.startsWith('#/folders') && document.querySelector('.ls-form')", 'first-run connect form');
     check(await page.eval("[...document.querySelectorAll('.topbar nav a')].map((a) => a.textContent).join(',')") === 'folders,set up', 'with no store the main app shows a short nav: folders and set up');
-    check(!/log out/.test(await page.text('.topbar')), 'with no store there is nothing to sign in to');
+    check(!/sign out/.test(await page.text('.topbar')), 'with no store there is nothing to sign in to');
     check(/connect to a node/.test(await page.text()), 'first run asks which node to connect to');
     await page.eval(`(() => { document.getElementById('c-url').value = ${JSON.stringify(aUrl)}; document.getElementById('c-user').value = 'admin'; document.getElementById('c-pass').value = ${JSON.stringify(PASSWORD)}; document.querySelector('.ls-form').requestSubmit(); })()`);
     await page.waitFor("document.querySelector('.ls-card')", 'this computer\'s settings after connecting');

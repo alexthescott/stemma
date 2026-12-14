@@ -20,7 +20,7 @@ export function resumeButton(dir, err, redo, cls = 'button small primary') {
 }
 export function interruptedWindow(dir, i, err, redo) {
     return windowBox('transfer interrupted', [
-        h('p', null, interruptedText(i), ' what already moved is kept, and resume carries on from there.'),
+        h('p', null, interruptedText(i), ' what already moved is kept, and resume continues from there.'),
         h('p', { class: 'muted' }, i.error),
         h('div', { class: 'ls-row' }, resumeButton(dir, err, redo, 'button primary'))
     ]);

@@ -44,7 +44,7 @@ export async function runJob(peer: string, body: JobRequest, onTick?: (job: Node
     onTick?.(j);
     return j;
   }, (j) => j.state !== 'running', { every: (i) => (i < 3 ? 400 : 1000), tries: 7200 });
-  if (!job) throw new ApiError(0, 'the transfer is taking very long. check sync ▸ nodes later.');
+  if (!job) throw new ApiError(0, 'the transfer is taking a long time. check sync ▸ nodes later.');
   return job;
 }
 

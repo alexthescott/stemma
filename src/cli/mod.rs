@@ -140,7 +140,7 @@ fn run_with(cli: Cli) -> CliResult {
             return launch::launch();
         }
         <Cli as clap::CommandFactory>::command().print_help()?;
-        return Err("give a command, e.g. `stemma open`".into());
+        return Err("give a command, for example `stemma open`".into());
     };
     run_command(Given {
         command,

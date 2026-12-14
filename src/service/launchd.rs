@@ -42,7 +42,7 @@ impl super::ServiceManager for Launchd {
         });
         if spec.hosts_store {
             told.push(
-                "The Mac Mini should log in automatically after a restart (System Settings > Users & Groups).\n\
+                "The Mac Mini should sign in automatically after a restart (System Settings > Users & Groups).\n\
                  If the drive is unplugged the server keeps retrying every 30 seconds until it is back."
                     .into(),
             );
@@ -364,8 +364,8 @@ mod tests {
         );
         assert!(told[1].starts_with("not started"), "{told:?}");
         assert!(
-            told.iter().any(|l| l.contains("log in automatically")),
-            "a host is told to log in"
+            told.iter().any(|l| l.contains("sign in automatically")),
+            "a host is told to sign in automatically"
         );
         s.hosts_store = false;
         let told = Launchd.install(&s, home.path(), true).unwrap();

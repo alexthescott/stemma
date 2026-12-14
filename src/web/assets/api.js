@@ -71,7 +71,7 @@ async function request(method, url, body, retried = false) {
     }
     if (res.status === 401 && !isSignInAttempt(url)) {
         onUnauthorized();
-        throw new ApiError(401, 'please log in');
+        throw new ApiError(401, 'sign in to continue');
     }
     if (!res.ok) {
         let msg = res.statusText;
@@ -168,7 +168,7 @@ export function sendFile(method, url, file, onProgress) {
             catch { /* not json */ }
             if (xhr.status === 401) {
                 onUnauthorized();
-                reject(new ApiError(401, 'please log in'));
+                reject(new ApiError(401, 'sign in to continue'));
             }
             else if (xhr.status >= 200 && xhr.status < 300)
                 resolve(body);

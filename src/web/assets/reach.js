@@ -30,7 +30,7 @@ export async function reachWindow() {
     const draw = () => {
         let picked = state.mode;
         const url = h('input', { type: 'text', inputmode: 'url', id: 'reach-url', placeholder: 'https://node.example.com', value: state.public_url ?? '', autocomplete: 'off' });
-        const header = h('input', { type: 'text', id: 'reach-header', placeholder: 'cf-connecting-ip (cloudflare) — optional', autocomplete: 'off' });
+        const header = h('input', { type: 'text', id: 'reach-header', placeholder: 'cf-connecting-ip (cloudflare), optional', autocomplete: 'off' });
         const publicRow = h('div', { class: 'ls-form' }, h('label', { for: 'reach-url' }, 'public address'), url, h('label', { for: 'reach-header' }, 'visitor address header'), header);
         // `hidden` loses to the form's grid layout, so the row is shown and hidden by its style.
         const showPublic = () => { publicRow.style.display = picked === 'public' ? '' : 'none'; };

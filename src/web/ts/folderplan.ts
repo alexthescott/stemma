@@ -164,7 +164,7 @@ export async function planView(root: HTMLElement, dir: string, kind: string | nu
     body.replaceChildren(windowBox(reapply ? 'putting your changes back' : 'applying the plan', [
       h('p', { class: 'ls-applying', role: 'status' }, reapply ? 'putting your stashed changes back into the folder.' : 'bringing the node\'s changes into the folder.'),
       progress.box,
-      h('p', { class: 'muted' }, 'it carries on if you leave this page; the folder\'s page shows it too.')]));
+      h('p', { class: 'muted' }, 'it keeps going if you leave this page; the folder\'s page shows it too.')]));
     let done: ApplyDone;
     try { done = await post<ApplyDone>(endpoint, { dir, choices, label, yes: true }); } catch (e) {
       const busy = busyOf(e);

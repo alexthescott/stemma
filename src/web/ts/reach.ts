@@ -34,7 +34,7 @@ export async function reachWindow(): Promise<HTMLElement> {
   const draw = () => {
     let picked: ReachMode = state.mode;
     const url = h('input', { type: 'text', inputmode: 'url', id: 'reach-url', placeholder: 'https://node.example.com', value: state.public_url ?? '', autocomplete: 'off' }) as HTMLInputElement;
-    const header = h('input', { type: 'text', id: 'reach-header', placeholder: 'cf-connecting-ip (cloudflare) — optional', autocomplete: 'off' }) as HTMLInputElement;
+    const header = h('input', { type: 'text', id: 'reach-header', placeholder: 'cf-connecting-ip (cloudflare), optional', autocomplete: 'off' }) as HTMLInputElement;
     const publicRow = h('div', { class: 'ls-form' },
       h('label', { for: 'reach-url' }, 'public address'), url,
       h('label', { for: 'reach-header' }, 'visitor address header'), header);

@@ -77,7 +77,7 @@ function nodeBannerElement() {
       window.clearInterval(tick);
       nodeBannerEl!.hidden = !s.offline;
       what.textContent = s.drive
-        ? 'the node\u2019s drive is not connected. plug it back in; nothing was changed, and this page carries on when it is back. '
+        ? 'the node\u2019s drive is not connected. plug it back in; nothing was changed, and this page picks up again when it is back. '
         : 'the node is unreachable. showing the projects and previews already seen here; changes wait until it answers. ';
       retry.hidden = !s.offline || s.probing;
       if (!s.offline) { when.textContent = ''; return; }
@@ -101,7 +101,7 @@ async function banner() {
     const s = await get<ServerStatus>('/api/status');
     if (s.ffmpeg === false) {
       return h('div', { class: 'banner', role: 'status' },
-        'ffmpeg was not found on this server, so audio waveforms and some image previews are unavailable. Install it (e.g. brew install ffmpeg) and restart.');
+        'ffmpeg was not found on this server, so audio waveforms and some image previews are unavailable. Install it (for example, brew install ffmpeg) and restart.');
     }
   } catch { /* status is optional */ }
   return null;
@@ -189,7 +189,7 @@ function buildTopbar() {
       try { await post('/api/logout'); } catch { /* already out */ }
       signOut();
       location.hash = '#/login';
-    } }, 'log out')) as Topbar;
+    } }, 'sign out')) as Topbar;
   bar.setCurrent = (view) => {
     const key = view === 'project' ? 'projects' : (view === 'folders' || view === 'nodes') ? 'sync' : view === 'storage' ? 'settings' : view;
     for (const [k, a] of Object.entries(links)) {

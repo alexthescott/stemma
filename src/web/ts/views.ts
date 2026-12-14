@@ -43,7 +43,7 @@ export function loginView(root: HTMLElement, signedIn: (session: SignedIn) => vo
   root.append(h('main', { class: 'login' },
     windowBox('log in', [
       h('h1', null, logoMark('logo-lg'), 'stemma'),
-      h('p', { class: 'tagline' }, 'every version of your work, kept. fork any of them and carry on.'),
+      h('p', { class: 'tagline' }, 'every version of your work, kept. fork any of them and keep working.'),
       sentInTheClear(location.protocol, location.hostname) && h('p', { class: 'warn-text plain-http', role: 'note' },
         'this connection is not encrypted: anyone on this network could read your password. '
         + 'use the node\u2019s https address (tailscale or your own domain) instead.'),

@@ -260,7 +260,7 @@ export async function passkeysDialog() {
 
   async function add() {
     error.textContent = '';
-    const raw = prompt('Name this passkey (e.g. the device it lives on):', deviceGuess());
+    const raw = prompt('Name this passkey (for example, the device it is on):', deviceGuess());
     if (raw === null) return;
     const name = raw.trim();
     const password = prompt('Enter your password to confirm it is you:');

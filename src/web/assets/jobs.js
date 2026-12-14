@@ -42,7 +42,7 @@ export async function runJob(peer, body, onTick) {
         return j;
     }, (j) => j.state !== 'running', { every: (i) => (i < 3 ? 400 : 1000), tries: 7200 });
     if (!job)
-        throw new ApiError(0, 'the transfer is taking very long. check sync ▸ nodes later.');
+        throw new ApiError(0, 'the transfer is taking a long time. check sync ▸ nodes later.');
     return job;
 }
 // Partial cells are not drawn: the numbers beside it are exact.
