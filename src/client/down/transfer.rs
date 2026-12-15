@@ -170,7 +170,7 @@ impl Fetcher<'_> {
         }
         let good = fs::metadata(tmp).is_ok_and(|m| m.len() == e.size)
             && current_hash(tmp).ok().flatten().as_deref() == Some(e.hash.as_str())
-            && File::open(tmp).is_ok_and(|f| seal(&f, tmp, e).is_ok());
+            && open_to_flush(tmp).is_ok_and(|f| seal(&f, tmp, e).is_ok());
         if !good {
             let _ = fs::remove_file(tmp);
         }
@@ -233,6 +233,15 @@ fn copy_in(
             *reported += n as u64;
         }
     }
+}
+
+/// Windows refuses to flush (`FlushFileBuffers`) a file opened only for reading.
+fn open_to_flush(tmp: &Path) -> std::io::Result<File> {
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(windows)]
+    opts.write(true);
+    opts.open(tmp)
 }
 
 /// Makes a verified temporary file durable, with the entry's permissions.

@@ -156,7 +156,16 @@ mod imp {
         f.as_raw_handle() as HANDLE
     }
 
+    fn dword(n: usize) -> io::Result<u32> {
+        u32::try_from(n).map_err(|_| io::Error::other("a buffer longer than 4 GiB"))
+    }
+
+    fn signed(n: u64) -> io::Result<i64> {
+        i64::try_from(n).map_err(|_| io::Error::other("an offset past 8 EiB"))
+    }
+
     fn ioctl(f: &File, code: u32, input: &[u8], output: &mut [u8]) -> io::Result<()> {
+        let (input_len, output_len) = (dword(input.len())?, dword(output.len())?);
         let mut returned = 0u32;
         // SAFETY: the buffers are valid for the lengths given and outlive the synchronous call.
         let ok = unsafe {
@@ -164,9 +173,9 @@ mod imp {
                 handle(f),
                 code,
                 input.as_ptr().cast(),
-                input.len() as u32,
+                input_len,
                 output.as_mut_ptr().cast(),
-                output.len() as u32,
+                output_len,
                 &mut returned,
                 std::ptr::null_mut(),
             )
@@ -244,15 +253,16 @@ mod imp {
             return fail(e);
         }
         let eof = FILE_END_OF_FILE_INFO {
-            EndOfFile: len as i64,
+            EndOfFile: signed(len)?,
         };
+        let eof_len = dword(std::mem::size_of::<FILE_END_OF_FILE_INFO>())?;
         // SAFETY: `eof` is the struct this information class expects, passed with its size.
         let sized = unsafe {
             SetFileInformationByHandle(
                 handle(&to),
                 FileEndOfFileInfo,
                 (&raw const eof).cast(),
-                std::mem::size_of::<FILE_END_OF_FILE_INFO>() as u32,
+                eof_len,
             )
         };
         if sized == 0 {
@@ -264,9 +274,9 @@ mod imp {
             let n = (whole - at).min(MAX_REGION);
             let region = DUPLICATE_EXTENTS_DATA {
                 FileHandle: handle(&from),
-                SourceFileOffset: at as i64,
-                TargetFileOffset: at as i64,
-                ByteCount: n as i64,
+                SourceFileOffset: signed(at)?,
+                TargetFileOffset: signed(at)?,
+                ByteCount: signed(n)?,
             };
             if let Err(e) = ioctl(
                 &to,
