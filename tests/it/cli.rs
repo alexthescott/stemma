@@ -674,32 +674,90 @@ fn until(what: &str, mut ok: impl FnMut() -> bool) {
 }
 
 #[test]
-// Windows will not rename a folder a running server holds open, so a drive going away cannot be
-// imitated this way there; the check is by hand (docs/windows.md, hand-off check).
-#[cfg_attr(windows, ignore = "Windows cannot rename a folder the server has open")]
+// Windows will not rename a folder a running server holds open; there the drive is a `subst`
+// letter that is taken away and given back (the test below).
+#[cfg(not(windows))]
 fn a_server_whose_drive_goes_away_waits_for_it_and_serves_again() {
     let (tmp, _client, server) = crate::common::start();
     drop(server);
     let store = tmp.path().join("store");
+    let away = tmp.path().join("unplugged");
+    drive_goes_away_and_comes_back(
+        &store,
+        || std::fs::rename(&store, &away).unwrap(),
+        || std::fs::rename(&away, &store).unwrap(),
+    );
+}
+
+#[test]
+#[cfg(windows)]
+fn a_server_whose_drive_letter_goes_away_waits_for_it_and_serves_again() {
+    let (tmp, _client, server) = crate::common::start();
+    drop(server);
+    let letter = ('M'..='Z')
+        .rev()
+        .find(|l| !Path::new(&format!("{l}:\\")).exists())
+        .expect("a free drive letter");
+    let drive = format!("{letter}:");
+    let subst = |args: &[&std::ffi::OsStr]| {
+        let ok = std::process::Command::new("subst")
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(ok, "subst {args:?}");
+    };
+    let plug = || subst(&[drive.as_ref(), tmp.path().as_os_str()]);
+    let unplug = || subst(&[drive.as_ref(), "/D".as_ref()]);
+    // Taken away again whatever happens, so no letter is left behind on the computer.
+    struct Unplug(String);
+    impl Drop for Unplug {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("subst")
+                .args([self.0.as_str(), "/D"])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+    }
+    plug();
+    let _guard = Unplug(drive.clone());
+    let store = std::path::PathBuf::from(format!("{drive}\\store"));
+    drive_goes_away_and_comes_back(&store, unplug, plug);
+}
+
+/// Serves the store at `store`, takes its drive away and brings it back, and checks the same
+/// address says so and then serves again by itself.
+fn drive_goes_away_and_comes_back(store: &Path, away: impl FnOnce(), back: impl FnOnce()) {
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
         .unwrap()
         .port();
-    let mut child = std::process::Command::new(crate::common::BIN)
-        .args(["--data-dir", store.to_str().unwrap(), "serve", "--bind"])
-        .arg(format!("127.0.0.1:{port}"))
-        .env_remove("STEMMA_DATA_DIR")
-        .env("STEMMA_WATCH_MS", "100")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
+    // Stopped even when a check fails: on Windows a server left running keeps the test's output
+    // pipe open, and `cargo test` never finishes.
+    struct Killed(std::process::Child);
+    impl Drop for Killed {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let _child = Killed(
+        std::process::Command::new(crate::common::BIN)
+            .args(["--data-dir", store.to_str().unwrap(), "serve", "--bind"])
+            .arg(format!("127.0.0.1:{port}"))
+            .env_remove("STEMMA_DATA_DIR")
+            .env("STEMMA_WATCH_MS", "100")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
     until("the server", || healthz(port).contains("200 OK"));
 
     // The drive goes: the same address says so, and nothing is made at the old path.
-    let away = tmp.path().join("unplugged");
-    std::fs::rename(&store, &away).unwrap();
+    away();
     until("the waiting page", || {
         healthz(port)
             .to_ascii_lowercase()
@@ -708,10 +766,8 @@ fn a_server_whose_drive_goes_away_waits_for_it_and_serves_again() {
     assert!(!store.exists(), "no empty store was made in its place");
 
     // It comes back: the server serves it again, by itself.
-    std::fs::rename(&away, &store).unwrap();
+    back();
     until("serving again", || healthz(port).contains("200 OK"));
-    let _ = child.kill();
-    let _ = child.wait();
 }
 
 #[test]

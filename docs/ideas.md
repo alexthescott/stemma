@@ -11,10 +11,11 @@
   moving it to `%LOCALAPPDATA%` only matters for roaming profiles.
 * Windows: the service runs only while the user is logged on (no stored password). A Task Scheduler
   "at startup" variant for a headless host is BUILD_PLAN I6.
-* Windows, still open as of 2026-12-08: tray hand-checks ("Open logs", "Start at login", notification toggle,
-  "Check for updates"); Windows CI green on Actions; Part G labels checked by eye (needs an owner or editor
+* Windows, still open as of 2026-12-14: tray hand-checks ("Open logs", "Start at login", notification toggle,
+  "Check for updates"); Part G labels checked by eye (needs an owner or editor
   account); `docs/windows.md` release checklist on a real box; tray extras (I3); ARM64 build and winget (I5);
   (Smart App Control note: in README and windows.md. Volume GUID path advice: in hosting.md, 2026-12-13.)
+  (Windows CI: the `test (windows-latest)` job passed on Actions run 49159089813, 2026-12-13; later runs are held by GitHub billing.)
   (A load-dependent failure in `listings_and_previews_are_kept_…` was fixed 2026-12-13: a body is in place before its address entry, so the test now waits for the entries.)
 * Per-DAW "collect all and save" helpers and path-rewrite adapters (docs/spec.md §9).
 * Debounced file-watcher auto-snapshots.
