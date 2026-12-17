@@ -155,8 +155,14 @@ pub(super) async fn available(
     State(state): State<AppState>,
     browser: Browser,
     headers: HeaderMap,
-) -> Json<Value> {
-    Json(json!({ "enabled": state.passkey_host_allowed(&headers, browser) }))
+) -> ApiResult<Json<Value>> {
+    let enabled = state.passkey_host_allowed(&headers, browser);
+    let rp_id = state.rp_id_for(browser).to_owned();
+    // why: docs/architecture.md, "Passkeys (WebAuthn)"
+    let registered = enabled && state.with_repo(move |r| r.any_passkey_for(&rp_id)).await?;
+    Ok(Json(
+        json!({ "enabled": enabled, "registered": registered }),
+    ))
 }
 
 pub(super) async fn login_start(

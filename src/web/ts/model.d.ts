@@ -39,6 +39,8 @@ export interface SignedIn { user: string; role: Role; csrf?: string; id?: number
 export interface SigninHome { name: string; node: string }
 
 /** A passkey ceremony the server has started: echo `state_id` back with the browser's answer. */
+/** `GET /api/webauthn/available`: passkeys can work at this address; someone has one for it. */
+export interface PasskeyAvailable { enabled: boolean; registered: boolean }
 export interface PasskeyStart { state_id: string; options: { publicKey: any } }
 /** `POST /api/nodes/key-export`: the locked key file's text, and the name to save it under. */
 export interface KeyExport { name: string; file: string }

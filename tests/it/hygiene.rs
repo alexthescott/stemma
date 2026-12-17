@@ -22,6 +22,9 @@ const UNSAFE: &[(&str, usize)] = &[
     ("platform/clone.rs", 7),
     ("platform/volumes.rs", 3),
     ("service/schtasks.rs", 8),
+    // The native window's alert, confirm and prompt dialogs, added to wry's WKWebView delegate
+    // at run time.
+    ("tray/native_panels.rs", 2),
 ];
 
 /// Programs we start. Every one is given arguments, never a shell line.
@@ -87,6 +90,8 @@ const URLS: &[(&str, usize)] = &[
     ("service/schtasks.rs", 1),
     ("tray/model.rs", 6),
     ("tray/shell.rs", 3),
+    // The native window's passkey page answers on a one-time 127.0.0.1 listener.
+    ("tray/native_window.rs", 1),
 ];
 
 /// Lines that use a cryptographic library: the inventory of docs/crypto.md, kept honest. A new

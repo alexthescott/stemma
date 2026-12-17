@@ -17,6 +17,19 @@ pub const RESTART_EXIT_CODE: i32 = 75;
 #[cfg(any(target_os = "macos", windows))]
 pub use shell::run;
 
+#[cfg(target_os = "macos")]
+mod native_panels;
+#[cfg(any(target_os = "macos", windows))]
+mod native_window;
+
+#[cfg(any(target_os = "macos", windows))]
+pub use native_window::run as window;
+
+#[cfg(not(any(target_os = "macos", windows)))]
+pub fn window(_url: &str) -> Result<(), Box<dyn std::error::Error>> {
+    Err("the window is only available on macOS and Windows for now".into())
+}
+
 #[cfg(not(any(target_os = "macos", windows)))]
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     Err("the tray is only available on macOS and Windows for now (see docs/ideas.md)".into())

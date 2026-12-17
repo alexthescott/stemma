@@ -97,6 +97,11 @@ public but rate-limited per IP and origin-checked exactly like password sign-in;
 endpoints require a session and CSRF. The `conditional-ui` feature is enabled; registration and sign-in
 *state* serialisation is not (ceremony state is kept as live values, never persisted).
 
+The sign-in page offers "use a passkey" only when someone has a passkey for the relying party this
+browser would use (`/api/webauthn/available` answers `registered`). That tells an anonymous visitor
+one bit, whether the node has any passkey for that address, and saves everyone else a button that
+can only fail.
+
 ## Nodes, pairing and signatures
 Each data directory has an Ed25519 node key (`node.key`) and an ML-DSA-87 one (`node.pq.key`),
 both mode 0600. Nodes pair once with a

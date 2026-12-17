@@ -57,11 +57,24 @@ libc = "0.2"
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 tao = "0.37"
 tray-icon = "0.26"
+# Already in the tree through webauthn-rs and wry: building the window's passkey page address.
+url = "2"
+# Spike: the web UI in a window (system WebView, not Electron). docs/ideas.md, "Native window".
+wry = "0.57"
+
+# Spike: the native window's alert, confirm and prompt dialogs, which wry's WKWebView leaves out.
+# Already in the tree through wry; macOS only.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSGeometry", "objc2-core-foundation"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSWindow", "NSAlert", "NSButton", "NSControl", "NSTextField", "NSSecureTextField", "NSView", "objc2-core-foundation"] }
+block2 = "0.6"
 
 # Windows edges: block cloning on ReFS/Dev Drive (DeviceIoControl), the `stemma service` supervisor (job object, keep-awake, process liveness),
 # Credential Manager for sign-in tokens, owner-only ACLs on secret files, and the message box
 # that tells someone who opened Stemma from the Start menu why it could not start. Already in the
 # dependency tree through tokio/mio; Windows-only.
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",

@@ -18,7 +18,7 @@ export function loginView(root, signedIn) {
     const name = h('input', { type: 'text', name: 'name', autocomplete: 'username', required: true, autofocus: true });
     const password = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
     const submit = h('button', { class: 'button primary', type: 'submit' }, 'log in');
-    // Shown only once the server confirms a passkey relying party covers this host.
+    // Shown only once the server confirms someone has a passkey for this address.
     const passkey = h('button', { class: 'button', type: 'button', hidden: true, onclick: async () => {
             error.textContent = '';
             passkey.disabled = true;
@@ -35,7 +35,7 @@ export function loginView(root, signedIn) {
     const passkeyRow = h('div', { class: 'passkey-row', hidden: true }, h('span', { class: 'or-line', 'aria-hidden': 'true' }, 'or'), passkey);
     if (passkeysSupported()) {
         get('/api/webauthn/available').then((r) => {
-            if (r.enabled) {
+            if (r.registered) {
                 passkey.hidden = false;
                 passkeyRow.hidden = false;
             }

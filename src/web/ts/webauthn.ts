@@ -16,9 +16,19 @@ type ServerRequestOptions = Omit<PublicKeyCredentialRequestOptions, 'challenge' 
 type AttestationCredential = PublicKeyCredential & { response: AuthenticatorAttestationResponse };
 type AssertionCredential = PublicKeyCredential & { response: AuthenticatorAssertionResponse };
 
-export const passkeysSupported = () =>
+/** Set by Stemma's own window (`stemma window`): an app's WebView may not use passkeys itself, so
+ * the window runs the ceremony elsewhere and returns the credential as server JSON.
+ * docs/ideas.md, "Native window". */
+type NativeWindow = { passkey?: (kind: CeremonyKind, publicKey: unknown) => Promise<unknown> };
+type CeremonyKind = 'create' | 'get';
+const nativeWindow = (window as unknown as { stemmaWindow?: NativeWindow }).stemmaWindow;
+
+const browserPasskeys = () =>
   typeof window.PublicKeyCredential !== 'undefined' &&
   typeof navigator.credentials?.create === 'function';
+
+export const passkeysSupported = () =>
+  nativeWindow ? typeof nativeWindow.passkey === 'function' : browserPasskeys();
 
 function b64urlToBuf(s: string) {
   const pad = '='.repeat((4 - (s.length % 4)) % 4);
@@ -89,17 +99,32 @@ function guardCeremony(err: any): never {
   throw err;
 }
 
+/** Runs a ceremony in this page and returns the credential as server JSON. */
+export async function browserCeremony(kind: CeremonyKind, publicKey: any) {
+  if (kind === 'create') {
+    const cred = await navigator.credentials.create({ publicKey: toCreateOptions(publicKey) });
+    return registrationToJSON(cred as AttestationCredential);
+  }
+  const cred = await navigator.credentials.get({ publicKey: toRequestOptions(publicKey) });
+  return assertionToJSON(cred as AssertionCredential);
+}
+
+async function ceremony(kind: CeremonyKind, publicKey: unknown) {
+  try {
+    return nativeWindow?.passkey
+      ? await nativeWindow.passkey(kind, publicKey)
+      : await browserCeremony(kind, publicKey);
+  } catch (err) { return guardCeremony(err); }
+}
+
 /** Registers a new passkey for the signed-in user. `label` names the device; `password` re-confirms
  * who is asking, so a borrowed session can't plant a passkey that outlives it. */
 export async function registerPasskey(label: string | undefined, password: string) {
   const start = await post<PasskeyStart>('/api/webauthn/register/start', { password });
-  let cred;
-  try {
-    cred = await navigator.credentials.create({ publicKey: toCreateOptions(start.options.publicKey) });
-  } catch (err) { guardCeremony(err); }
+  const credential = await ceremony('create', start.options.publicKey);
   return post('/api/webauthn/register/finish', {
     state_id: start.state_id,
-    credential: registrationToJSON(cred as AttestationCredential),
+    credential,
     label,
   });
 }
@@ -108,29 +133,20 @@ export async function registerPasskey(label: string | undefined, password: strin
  * passkey made at `http://localhost` works, so the page must be open at that address. */
 export async function confirmWithPasskey() {
   const start = await post<PasskeyStart>('/api/webauthn/confirm/start');
-  let cred;
-  try {
-    cred = await navigator.credentials.get({ publicKey: toRequestOptions(start.options.publicKey) });
-  } catch (err) { guardCeremony(err); }
+  const credential = await ceremony('get', start.options.publicKey);
   return post('/api/webauthn/confirm/finish', {
     state_id: start.state_id,
-    credential: assertionToJSON(cred as AssertionCredential),
+    credential,
   });
 }
 
 /** Usernameless login. Returns the same `{ user, role, csrf }` shape as a password login. */
 export async function loginWithPasskey() {
   const start = await post<PasskeyStart>('/api/webauthn/login/start');
-  let cred;
-  try {
-    cred = await navigator.credentials.get({
-      publicKey: toRequestOptions(start.options.publicKey),
-      mediation: 'optional',
-    });
-  } catch (err) { guardCeremony(err); }
+  const credential = await ceremony('get', start.options.publicKey);
   const r = await post<SignedIn>('/api/webauthn/login/finish', {
     state_id: start.state_id,
-    credential: assertionToJSON(cred as AssertionCredential),
+    credential,
   });
   setCsrf(r.csrf);
   return r;

@@ -70,6 +70,13 @@ pub(super) enum Command {
     },
     /// Open Stemma's page for this computer in the browser.
     Open,
+    /// Spike: open Stemma's page in a native window instead of the browser (macOS, Windows).
+    #[command(hide = true)]
+    Window {
+        /// The page to open; this computer's page if omitted.
+        #[arg(long)]
+        url: Option<String>,
+    },
     /// What opening the app or its shortcut does: install or upgrade this copy where needed,
     /// start Stemma, and open its page.
     #[command(hide = true)]

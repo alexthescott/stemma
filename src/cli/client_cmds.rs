@@ -31,6 +31,9 @@ pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> Cli
         }
         Command::Uninstall { all, yes } => super::install_cmds::uninstall(all, yes),
         Command::Open => super::install_cmds::open(),
+        Command::Window { url } => {
+            crate::tray::window(&url.unwrap_or_else(super::install_cmds::page_url))
+        }
         Command::Launch => super::launch::launch(),
         Command::Tray {
             print_launchd: false,

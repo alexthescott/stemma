@@ -1,8 +1,10 @@
 // The server speaks WebAuthn JSON (binary fields as base64url); navigator.credentials speaks
 // ArrayBuffers. Native PublicKeyCredential.parse*/toJSON are too new to rely on.
 import { post, setCsrf } from './api.js';
-export const passkeysSupported = () => typeof window.PublicKeyCredential !== 'undefined' &&
+const nativeWindow = window.stemmaWindow;
+const browserPasskeys = () => typeof window.PublicKeyCredential !== 'undefined' &&
     typeof navigator.credentials?.create === 'function';
+export const passkeysSupported = () => nativeWindow ? typeof nativeWindow.passkey === 'function' : browserPasskeys();
 function b64urlToBuf(s) {
     const pad = '='.repeat((4 - (s.length % 4)) % 4);
     const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/') + pad);
@@ -67,20 +69,33 @@ function guardCeremony(err) {
     }
     throw err;
 }
+/** Runs a ceremony in this page and returns the credential as server JSON. */
+export async function browserCeremony(kind, publicKey) {
+    if (kind === 'create') {
+        const cred = await navigator.credentials.create({ publicKey: toCreateOptions(publicKey) });
+        return registrationToJSON(cred);
+    }
+    const cred = await navigator.credentials.get({ publicKey: toRequestOptions(publicKey) });
+    return assertionToJSON(cred);
+}
+async function ceremony(kind, publicKey) {
+    try {
+        return nativeWindow?.passkey
+            ? await nativeWindow.passkey(kind, publicKey)
+            : await browserCeremony(kind, publicKey);
+    }
+    catch (err) {
+        return guardCeremony(err);
+    }
+}
 /** Registers a new passkey for the signed-in user. `label` names the device; `password` re-confirms
  * who is asking, so a borrowed session can't plant a passkey that outlives it. */
 export async function registerPasskey(label, password) {
     const start = await post('/api/webauthn/register/start', { password });
-    let cred;
-    try {
-        cred = await navigator.credentials.create({ publicKey: toCreateOptions(start.options.publicKey) });
-    }
-    catch (err) {
-        guardCeremony(err);
-    }
+    const credential = await ceremony('create', start.options.publicKey);
     return post('/api/webauthn/register/finish', {
         state_id: start.state_id,
-        credential: registrationToJSON(cred),
+        credential,
         label,
     });
 }
@@ -88,34 +103,19 @@ export async function registerPasskey(label, password) {
  * passkey made at `http://localhost` works, so the page must be open at that address. */
 export async function confirmWithPasskey() {
     const start = await post('/api/webauthn/confirm/start');
-    let cred;
-    try {
-        cred = await navigator.credentials.get({ publicKey: toRequestOptions(start.options.publicKey) });
-    }
-    catch (err) {
-        guardCeremony(err);
-    }
+    const credential = await ceremony('get', start.options.publicKey);
     return post('/api/webauthn/confirm/finish', {
         state_id: start.state_id,
-        credential: assertionToJSON(cred),
+        credential,
     });
 }
 /** Usernameless login. Returns the same `{ user, role, csrf }` shape as a password login. */
 export async function loginWithPasskey() {
     const start = await post('/api/webauthn/login/start');
-    let cred;
-    try {
-        cred = await navigator.credentials.get({
-            publicKey: toRequestOptions(start.options.publicKey),
-            mediation: 'optional',
-        });
-    }
-    catch (err) {
-        guardCeremony(err);
-    }
+    const credential = await ceremony('get', start.options.publicKey);
     const r = await post('/api/webauthn/login/finish', {
         state_id: start.state_id,
-        credential: assertionToJSON(cred),
+        credential,
     });
     setCsrf(r.csrf);
     return r;

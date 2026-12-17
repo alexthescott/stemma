@@ -1,7 +1,7 @@
 import { h, clear, fmtDate, whenClosed } from './dom.js';
 import { get, post, del, acceptInvite, accountUrls } from './api.js';
 import { passkeysSupported, registerPasskey, PasskeyCancelled } from './webauthn.js';
-import type { AccountRow, SigninHome, DeviceToken, Invite, Renamed, NodeAddress, PasskeyRow, Reach, SignedIn } from './model.js';
+import type { AccountRow, SigninHome, DeviceToken, Invite, Renamed, NodeAddress, PasskeyAvailable, PasskeyRow, Reach, SignedIn } from './model.js';
 import { avatar } from './avatar.js';
 import { errorText } from './util.js';
 import { FormError, formDialog } from './formdialog.js';
@@ -237,7 +237,7 @@ export async function passkeysDialog() {
       return;
     }
     // A passkey is bound to the server's configured hostname; elsewhere the browser would refuse.
-    const { enabled } = await get<{ enabled: boolean }>('/api/webauthn/available').catch(() => ({ enabled: true }));
+    const { enabled } = await get<PasskeyAvailable>('/api/webauthn/available').catch(() => ({ enabled: true }));
     addBtn.hidden = !enabled;
     if (!enabled) {
       body.append(h('p', { class: 'muted' },

@@ -2380,6 +2380,19 @@ fn a_passkey_counts_only_for_the_address_it_was_made_for() {
 }
 
 #[test]
+fn the_node_has_a_passkey_only_for_the_address_one_was_made_for() {
+    let (_d, mut r) = repo();
+    r.create_user("alex", "$argon2id$fake").unwrap();
+    let uid = r.user_for_login("alex").unwrap().unwrap().0;
+    assert!(!r.any_passkey_for("localhost").unwrap());
+
+    r.add_credential(uid, "aa", "{}", "laptop", "studio.example.ts.net")
+        .unwrap();
+    assert!(r.any_passkey_for("studio.example.ts.net").unwrap());
+    assert!(!r.any_passkey_for("localhost").unwrap());
+}
+
+#[test]
 fn removing_a_user_removes_their_passkeys() {
     let (_d, mut r) = repo();
     r.create_user("alex", "$argon2id$fake").unwrap();

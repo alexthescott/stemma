@@ -42,6 +42,7 @@ pub(super) fn store_command(command: Command, root: &Path) -> CliResult {
         | Command::Install { .. }
         | Command::Uninstall { .. }
         | Command::Open
+        | Command::Window { .. }
         | Command::Launch
         | Command::Tray { .. } => {
             unreachable!("client commands return before a data directory is resolved")
