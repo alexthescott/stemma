@@ -247,6 +247,9 @@ mod exposure_tests;
 mod filemeta_tests;
 
 #[cfg(test)]
+mod folder_tests;
+
+#[cfg(test)]
 mod merge_tests;
 
 #[cfg(test)]

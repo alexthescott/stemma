@@ -33,7 +33,7 @@ pub(super) fn end_sessions_from(tx: &Transaction<'_>, home_node: &str) -> Result
     )?)
 }
 
-/// The higher role per project wins; tokens, notes and favorites follow `into`.
+/// The higher role per project wins; tokens, notes, favorites and project folders follow `into`.
 fn merge_into(tx: &Transaction<'_>, from: i64, into: i64) -> Result<()> {
     tx.execute(
         "UPDATE project_members SET role = (SELECT f.role FROM project_members f
@@ -62,6 +62,7 @@ fn merge_into(tx: &Transaction<'_>, from: i64, into: i64) -> Result<()> {
         "UPDATE OR IGNORE file_favorites SET user_id = ?2 WHERE user_id = ?1",
         params![from, into],
     )?;
+    super::project_folders::merge_folders(tx, from, into)?;
     tx.execute("DELETE FROM sessions WHERE user_id = ?1", [from])?;
     tx.execute("DELETE FROM file_favorites WHERE user_id = ?1", [from])?;
     tx.execute("DELETE FROM user_prefs WHERE user_id = ?1", [from])?;

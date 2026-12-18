@@ -29,13 +29,22 @@ pub async fn list_projects(
     let out = state
         .with_read(move |r| {
             let projects = r.projects_for(sess.who())?;
-            projects
+            let placed = r.project_folder_placements(sess.user_id)?;
+            let entries = projects
                 .iter()
-                .map(|(p, access)| list_entry(r, p, access))
-                .collect::<Result<Vec<_>, _>>()
+                .map(|(p, access)| {
+                    let mut entry = list_entry(r, p, access)?;
+                    entry["folder"] = json!(placed.get(&p.id));
+                    Ok::<_, RepoError>(entry)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let folders = r.project_folders(sess.user_id)?;
+            Ok::<_, RepoError>((entries, folders))
         })
         .await?;
-    Ok(Json(json!({ "projects": out })))
+    let (projects, folders) = out;
+    let folders: Vec<Value> = folders.iter().map(super::folders::folder_json).collect();
+    Ok(Json(json!({ "projects": projects, "folders": folders })))
 }
 
 fn list_entry(r: &Repo, p: &ProjectInfo, access: &Access) -> Result<Value, RepoError> {

@@ -144,6 +144,7 @@ export const urls = {
     purge: (project) => `${proj(project)}/purge`,
     archive: (project) => `${proj(project)}/archive`,
     restore: (project) => `${proj(project)}/restore`,
+    folder: (project) => `${proj(project)}/folder`,
     cover: (project, version) => `${proj(project)}/cover${version ? `?v=${version}` : ''}`,
     peerSync: (project) => `${proj(project)}/peer-sync`,
     projectNodes: (project) => `${proj(project)}/nodes`,

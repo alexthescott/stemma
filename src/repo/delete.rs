@@ -98,6 +98,7 @@ impl Repo {
             "file_labels",
             "file_notes",
             "file_favorites",
+            "project_folder_items",
             "project_covers",
             "peer_projects",
             "peer_push_grants",

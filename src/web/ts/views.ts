@@ -7,7 +7,8 @@ import { summarize } from './syncsummary.js';
 import { knownNames, rememberName } from './knownnames.js';
 import { passkeysSupported, loginWithPasskey, PasskeyCancelled } from './webauthn.js';
 import { homeButtons } from './vouch.js';
-import type { ArchivedProject, ArrivingProject, Project, SignedIn } from './model.js';
+import type { ArchivedProject, ArrivingProject, Project, ProjectFolder, SignedIn } from './model.js';
+import { folderHead, folderTile, moveButton, newFolderDialog, openMoveMenu } from './projectfolders.js';
 import type { UploadItem } from './upload.js';
 import { errorText } from './util.js';
 import { formDialog } from './formdialog.js';
@@ -71,7 +72,7 @@ export function loginView(root: HTMLElement, signedIn: (session: SignedIn) => vo
     h('p', { class: 'login-foot muted' }, 'self-hosted \u00b7 your files stay on your own machine \u00b7 no telemetry, ever')));
 }
 
-function card(p: Project, follows: ReturnType<typeof followsFrom>) {
+function card(p: Project, follows: ReturnType<typeof followsFrom>, folders: ProjectFolder[], refresh: () => void) {
   const main = p.lines.find((l) => l.name === 'main');
   const lines = `${p.lines.length} line${p.lines.length === 1 ? '' : 's'}`;
   // A 1-bit dithered plate, picked by name so each project keeps its own.
@@ -83,7 +84,12 @@ function card(p: Project, follows: ReturnType<typeof followsFrom>) {
     // Quoted: an unquoted url() is invalid CSS for a name like "Mix (remix)", and the cover silently vanishes.
     art.style.setProperty('--cover', `url("${urls.cover(p.name, p.cover)}")`);
   }
-  return h('li', null, h('a', { class: 'card project-card', href: hashFor(p.name) },
+  // Right-click opens the same folder menu as the ⋯ button.
+  const oncontextmenu = (e: MouseEvent) => {
+    e.preventDefault();
+    openMoveMenu(p, folders, { x: e.clientX, y: e.clientY }, e.currentTarget as Element, refresh);
+  };
+  return h('li', { class: 'project-item' }, moveButton(p, folders, refresh), h('a', { class: 'card project-card', href: hashFor(p.name), oncontextmenu },
     art,
     h('span', { class: 'card-body' },
       h('span', { class: 'card-top' },
@@ -102,7 +108,8 @@ function ownerLine(p: Project) {
 }
 
 export async function projectsView(root: HTMLElement) {
-  const [{ projects }, look] = await Promise.all([get<{ projects: Project[] }>('/api/projects'), localLook()]);
+  const [{ projects, folders = [] }, look] = await Promise.all([get<{ projects: Project[]; folders?: ProjectFolder[] }>('/api/projects'), localLook()]);
+  const refresh = () => { void projectsView(root); };
   const follows = followsFrom(look);
   const sum = summarize(look?.folders || [], look?.checked_at);
   const summary = sum.total ? h('p', { class: `muted ls-summary${sum.attention ? ' attention' : ''}`, role: 'status' },
@@ -139,18 +146,34 @@ export async function projectsView(root: HTMLElement) {
     addBtn.setAttribute('aria-expanded', String(!hero.hidden));
     addBtn.textContent = hero.hidden ? 'add project' : 'close';
   } }, 'add project');
-  const list = h('ul', { class: 'project-list' }, projects.map((p) => card(p, follows)));
+  const cardOf = (p: Project) => card(p, follows, folders, refresh);
+  const known = new Set(folders.map((f) => f.id));
+  // `#/?folder=<id>` opens one of the person's folders; an id that is gone shows the whole list.
+  const openId = Number(new URLSearchParams(location.hash.split('?')[1] || '').get('folder'));
+  const open = folders.find((f) => f.id === openId);
+  if (open) {
+    const inside = projects.filter((p) => p.folder === open.id);
+    root.append(windowBox('library', [folderHead(open, inside.length, refresh),
+      inside.length ? h('ul', { class: 'project-list' }, inside.map(cardOf))
+        : h('p', { class: 'muted' }, 'empty. use \u22EF on a project to move it here.')], 'library-win'));
+    return;
+  }
+  const loose = projects.filter((p) => p.folder == null || !known.has(p.folder));
+  const tiles = folders.map((f) => folderTile(f, projects.filter((p) => p.folder === f.id).length));
+  const list = h('ul', { class: 'project-list' }, loose.map(cardOf));
+  const folderBtn = h('button', { type: 'button', class: 'button small', onclick: () => newFolderDialog(refresh) }, 'new folder');
   const arrivingBox = h('section', { class: 'arriving', hidden: true, 'aria-live': 'polite' });
   watchArriving(root, arrivingBox);
   const { projects: archived } = await get<{ projects: ArchivedProject[] }>('/api/archived-projects');
   root.append(windowBox('library', [
     h('div', { class: 'page-head' }, h('h1', null, 'projects'),
       projects.length > 0 && h('div', { class: 'row center' },
-        h('span', { class: 'muted proj-count' }, `${projects.length} project${projects.length === 1 ? '' : 's'}`), addBtn)),
+        h('span', { class: 'muted proj-count' }, `${projects.length} project${projects.length === 1 ? '' : 's'}`), folderBtn, addBtn)),
     summary,
     arrivingBox,
     hero,
-    projects.length ? list : null,
+    tiles.length ? h('ul', { class: 'folder-list', 'aria-label': 'your folders' }, tiles) : null,
+    loose.length ? list : null,
     archived.length ? archivedSection(archived, () => projectsView(root)) : null], 'library-win'));
 }
 

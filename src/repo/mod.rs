@@ -16,6 +16,7 @@ pub(crate) mod merge;
 pub mod node_keys;
 mod peers;
 pub mod prefs;
+pub mod project_folders;
 mod purge;
 pub use purge::PurgePlan;
 #[cfg(test)]

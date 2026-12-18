@@ -184,6 +184,11 @@ fn me_routes() -> Router<AppState> {
         .route("/api/me", get(me))
         .route("/api/node", get(node_info::get))
         .route("/api/me/prefs", get(prefs::get).post(prefs::set))
+        .route("/api/project-folders", post(api::create_folder))
+        .route(
+            "/api/project-folders/{id}",
+            post(api::rename_folder).delete(api::delete_folder),
+        )
         .route(
             "/api/me/avatar",
             axum::routing::put(avatar::put_mine).delete(avatar::delete_mine),
@@ -233,6 +238,7 @@ fn project_routes() -> Router<AppState> {
             get(api::project_detail).delete(api::delete_project),
         )
         .route("/api/archived-projects", get(api::list_archived))
+        .route("/api/projects/{project}/folder", post(api::place_project))
         .route("/api/sync/overview", get(api::sync_overview))
         .route("/api/projects/{project}/purge", post(api::purge_history))
         .route("/api/projects/{project}/remove", post(api::remove_paths))

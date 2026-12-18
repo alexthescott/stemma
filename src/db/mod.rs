@@ -484,6 +484,24 @@ CREATE TABLE store_features (
     since INTEGER NOT NULL
 );
 ",
+    // Each person's own folders on the project list: flat, a project in at most one of a
+    // person's folders. This node only; they never sync (docs/spec.md, "Project folders").
+    r"
+CREATE TABLE project_folders (
+    id         INTEGER PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE (user_id, name)
+);
+CREATE TABLE project_folder_items (
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    folder_id  INTEGER NOT NULL REFERENCES project_folders(id) ON DELETE CASCADE,
+    PRIMARY KEY (user_id, project_id)
+);
+CREATE INDEX project_folder_items_folder ON project_folder_items(folder_id);
+",
 ];
 
 #[derive(Debug)]

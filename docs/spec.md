@@ -75,6 +75,11 @@ File mtime, permissions beyond the executable bit, and ownership are **not** par
 - `lines(project_id, name, head_snapshot_id, created_at, forked_from_snapshot NULL)`. A **line** is a named head (like a git branch). Every project starts with a line called `main`.
 - `users(id, name, password_hash, created_at)`, `sessions(token_hash, user_id, expires_at)`
 - `previews(content_hash, kind, status, path, created_at)`. Derived-data cache (see §6).
+- `project_folders(id, user_id, name, created_at)` and `project_folder_items(user_id, project_id, folder_id)`: see "Project folders" below.
+
+#### Project folders
+
+Each person can sort the project list into folders of their own. They are flat (no folder inside a folder), and a project sits in at most one of a person's folders, or loose at the top. Nobody else sees them: another member of the same project sees it wherever they put it. They live on this node only and never sync to another node, and a folder never changes a project, its members or its files; deleting a folder puts its projects back at the top. Folder names are 1-64 characters, unique per person; at most 200 folders each. Another person's folder answers as not found. When two accounts become one, their folders join (same names merge, and the surviving account's own placement wins); removing a person or deleting a project removes their rows.
 ### 4.3 Forking semantics (the shtick, get this right)
  
 - Forking a line (same project) creates a new line pointing at any chosen snapshot. It costs one DB row.
