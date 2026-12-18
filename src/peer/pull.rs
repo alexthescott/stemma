@@ -1024,9 +1024,12 @@ mod tests {
     fn a_peer_member_list_fails_on_a_broken_entry_and_skips_only_unknown_access() {
         let m = |access: serde_json::Value| serde_json::json!({"home": "h", "user": 1, "name": "Ana", "access": access});
         assert_eq!(parse_members(&[m("editor".into())]).unwrap().len(), 1);
-        assert!(parse_members(&[m("some-future-level".into())])
-            .unwrap()
-            .is_empty());
+        assert_eq!(
+            parse_members(&[m("some-future-level".into())])
+                .unwrap()
+                .len(),
+            0
+        );
         assert!(parse_members(&[m(serde_json::Value::Null)]).is_err());
         assert!(parse_members(&[
             serde_json::json!({"home": "h", "name": "Ana", "access": "editor"})
