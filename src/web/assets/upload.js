@@ -76,8 +76,8 @@ function showOverlay(on) {
     }
     if (on) {
         overlay.firstChild.textContent = context?.newProject
-            ? 'Drop a folder to start a new project'
-            : 'Drop files, a folder or a .zip to upload a new version';
+            ? 'drop a folder to start a new project'
+            : 'drop files, a folder or a .zip to upload a new version';
     }
     overlay.classList.toggle('visible', on);
 }
@@ -120,10 +120,10 @@ function dropZone(onItems) {
 }
 function dialogIntro({ creating, project, line, createFrom }) {
     if (creating)
-        return 'Drop a folder and it becomes a project, with its first version. Nothing is created until you click Upload.';
+        return 'drop a folder and it becomes a project, with its first version. nothing is created until you click upload.';
     if (createFrom)
-        return `Goes onto your own line \u201C${line}\u201D (started from \u201C${createFrom}\u201D the first time). An owner can merge it in later. Nothing changes until you save.`;
-    return `To ${project}, line ${line}. Nothing changes until you save.`;
+        return `goes onto your own line \u201C${line}\u201D (started from \u201C${createFrom}\u201D the first time). an owner can merge it in later. nothing changes until you save.`;
+    return `to ${project}, line ${line}. nothing changes until you save.`;
 }
 /** Opened on first use. Until committed, closing the dialog or starting over abandons it, so the
   *  node can let go of what was sent. */
@@ -158,14 +158,14 @@ class UploadSession {
     }
 }
 function modeChoices(onChange) {
-    return [h('legend', null, 'How should this upload apply?'),
-        radio('mode', 'merge', 'Add or overwrite only these files', 'Everything else in the current version is kept.', true, onChange),
-        radio('mode', 'replace', 'Replace the whole version', 'The new version contains exactly what you uploaded; files you did not upload are left out of it (older versions keep them).', false, onChange)];
+    return [h('legend', null, 'how should this upload apply?'),
+        radio('mode', 'merge', 'add or overwrite only these files', 'everything else in the current version is kept.', true, onChange),
+        radio('mode', 'replace', 'replace the whole version', 'the new version contains exactly what you uploaded; files you did not upload are left out of it (older versions keep them).', false, onChange)];
 }
 function zipChoices(onChange) {
-    return [h('legend', null, 'This is a .zip file'),
-        radio('zip', 'unpack', 'Unpack it', 'Use the files inside the zip.', true, onChange),
-        radio('zip', 'keep', 'Keep it as a file', 'Store the .zip itself in the project.', false, onChange)];
+    return [h('legend', null, 'this is a .zip file'),
+        radio('zip', 'unpack', 'unpack it', 'use the files inside the zip.', true, onChange),
+        radio('zip', 'keep', 'keep it as a file', 'store the .zip itself in the project.', false, onChange)];
 }
 /** The dialog's status and choice elements, empty and (where they wait for a step) hidden. */
 function dialogParts() {
@@ -176,7 +176,7 @@ function dialogParts() {
         summary: h('div', { class: 'upload-summary', 'aria-live': 'polite' }),
         failBox: h('div', { class: 'upload-failed', 'aria-live': 'polite', hidden: true }),
         error: h('p', { class: 'error', role: 'alert' }),
-        message: h('textarea', { rows: 2, placeholder: 'What changed? (optional)', 'aria-label': 'Version message' }),
+        message: h('textarea', { rows: 2, placeholder: 'what changed? (optional)', 'aria-label': 'Version message' }),
         modeBox: h('fieldset', { class: 'modes', hidden: true }),
         zipBox: h('fieldset', { class: 'modes', hidden: true }),
         namesBox: h('fieldset', { class: 'modes', hidden: true }),
@@ -211,7 +211,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
     const saveBtn = h('button', { type: 'button', class: 'button primary', disabled: true, onclick: () => (phase === 'upload' ? startUpload() : save()) }, 'save version');
     const cancelBtn = h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel');
     const nameInput = h('input', { type: 'text', autocomplete: 'off', maxlength: 120, oninput: () => { nameTouched = true; } });
-    const nameBox = h('label', { hidden: !creating }, 'Project name', nameInput);
+    const nameBox = h('label', { hidden: !creating }, 'project name', nameInput);
     const zone = dropZone((picked) => add(picked));
     modeBox.append(...modeChoices((v) => { mode = v; refresh(); }));
     zipBox.append(...zipChoices((v) => { zipChoice = v; }));
@@ -230,7 +230,7 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
         namesBox.append(...nameChoiceView(plan, nameChoice, (v) => { nameChoice = v; }));
         namesBox.hidden = false;
     }
-    const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' }, h('h2', null, creating ? 'Start a new project' : 'Upload a new version'), h('p', { class: 'muted' }, dialogIntro({ creating, project, line, createFrom })), zone, nameBox, note, namesBox, progress, progressText, zipBox, modeBox, failBox, summary, message, error, h('div', { class: 'row end' }, cancelBtn, saveBtn)));
+    const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' }, h('h2', null, creating ? 'start a new project' : 'upload a new version'), h('p', { class: 'muted' }, dialogIntro({ creating, project, line, createFrom })), zone, nameBox, note, namesBox, progress, progressText, zipBox, modeBox, failBox, summary, message, error, h('div', { class: 'row end' }, cancelBtn, saveBtn)));
     whenClosed(dialog, async () => {
         aborted = true;
         await session.abandon();

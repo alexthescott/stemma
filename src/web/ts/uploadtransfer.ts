@@ -59,7 +59,7 @@ export async function uploadQueue<Item extends QueuedFile>(id: string, queue: It
 /** Throws `err` when it should not be retried. */
 async function waitToRetry(err: unknown, failures: number, io: Pick<UploadIo<never>, 'onRetry'>, retryOptions: RetryOptions, wait = sleep) {
   if (!isRetryable(err, retryOptions) || failures > MAX_RETRIES) throw err;
-  io.onRetry(`Connection problem, retrying (${failures}/${MAX_RETRIES})…`);
+  io.onRetry(`connection problem, retrying (${failures}/${MAX_RETRIES})…`);
   await wait(backoffMs(failures));
 }
 

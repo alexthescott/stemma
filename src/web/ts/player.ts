@@ -181,7 +181,7 @@ audio.addEventListener('error', () => {
 });
 
 export function autoNextButton(signal?: AbortSignal) {
-  const b = h('button', { type: 'button', class: 'button small auto-next', title: 'Play the next track when this one ends',
+  const b = h('button', { type: 'button', class: 'button small auto-next', title: 'play the next track when this one ends',
     onclick: () => setAutoNext(!getAutoNext()) });
   const paint = () => {
     b.textContent = `auto-next ${getAutoNext() ? 'on' : 'off'}`;

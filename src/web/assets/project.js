@@ -125,11 +125,11 @@ export async function projectView(root, name, params, me) {
     let edit = null;
     let readOnlyWhy = '';
     if (!canEdit)
-        readOnlyWhy = 'You have view-only access to this project.';
+        readOnlyWhy = 'you have view-only access to this project.';
     else if (snapParam)
-        readOnlyWhy = 'This is an older version. Open the latest version of the line to make changes.';
+        readOnlyWhy = 'this is an older version. open the latest version of the line to make changes.';
     else if (ownLine && lineNames.includes(me) && line !== me)
-        readOnlyWhy = `To change files, switch to your own line \u201C${me}\u201D.`;
+        readOnlyWhy = `to change files, switch to your own line \u201C${me}\u201D.`;
     else if (ownLine)
         edit = { line: me, createFrom: line };
     else
@@ -221,7 +221,7 @@ function syncGlance(glance, o) {
     const syncText = h('span', null, 'sync');
     const copies = h('div', { class: 'copies-slot' });
     const syncActions = h('div', { class: 'row wrap ph-drawer-actions' });
-    const syncChip = glance('sync', 'Sync', [syncMark, icon('sync'), syncText], [copies, syncActions]);
+    const syncChip = glance('sync', 'sync', [syncMark, icon('sync'), syncText], [copies, syncActions]);
     syncChip.hidden = true;
     o.local.then(({ rows, state }) => {
         if (!rows.length)
@@ -250,12 +250,12 @@ function lineGlance(glance, o, here) {
         onchange: (e) => { location.hash = hashFor(name, { line: e.target.value }); },
     }, rest.map(option), tidy.length ? h('optgroup', { label: 'merged, safe to delete' }, tidy.map(option)) : null);
     const others = detail.lines.length - 1;
-    const lineChip = glance('line', 'Lines', [
+    const lineChip = glance('line', 'lines', [
         icon('line'), h('span', null, line),
         others > 0 && h('span', { class: 'muted' }, `+${others}`),
         standing?.merged_into && h('span', { class: 'muted' }, '\u00b7 merged'),
     ], [
-        h('div', { class: 'ph-which' }, h('label', { class: 'picker' }, 'line ', picker), standing?.merged_into && h('span', { class: 'badge line-note', title: 'Everything on this line is also in the other line' }, `merged into ${standing.merged_into}`), canEdit && standing?.merged_into && removal.ok && h('button', { class: 'button small', type: 'button', onclick: deleteHere }, 'delete line\u2026')),
+        h('div', { class: 'ph-which' }, h('label', { class: 'picker' }, 'line ', picker), standing?.merged_into && h('span', { class: 'badge line-note', title: 'everything on this line is also in the other line' }, `merged into ${standing.merged_into}`), canEdit && standing?.merged_into && removal.ok && h('button', { class: 'button small', type: 'button', onclick: deleteHere }, 'delete line\u2026')),
         h('div', { class: 'row wrap ph-drawer-actions' }, canMerge && h('button', { class: 'button', type: 'button', onclick: () => openMergeDialog({
                 project: name, into: line, lines: o.lineNames, onDone,
                 deletable: (l) => { const x = detail.lines.find((y) => y.name === l); return !!x && canDeleteLine(detail.access, me, { ...x, merged_into: line }).ok; },
@@ -267,7 +267,7 @@ function lineGlance(glance, o, here) {
 function accessGlance(glance, o) {
     const { name, detail, me } = o;
     const people = detail.member_count ?? (detail.owners || []).length;
-    const accessChip = glance('access', 'Who can see this', [
+    const accessChip = glance('access', 'who can see this', [
         icon('lock'), icon('people'), h('span', null, String(Math.max(people, 1))),
         detail.access === 'viewer' && h('span', { class: 'muted' }, 'view only'),
     ], [
@@ -281,7 +281,7 @@ function sizeGlance(glance, tree) {
         return;
     const total = tree.entries.reduce((n, e) => n + e.size, 0);
     const parts = sizeParts(tree);
-    glance('size', 'What takes up space', [icon('drive'), h('span', null, fmtBytes(total))], [
+    glance('size', 'what takes up space', [icon('drive'), h('span', null, fmtBytes(total))], [
         h('p', { class: 'muted' }, `${tree.entries.length} file${tree.entries.length === 1 ? '' : 's'} \u00b7 ${fmtBytes(total)} in this version`),
         h('div', { class: 'size-bar', 'aria-hidden': 'true' }, parts.map((p, i) => h('span', { class: `size-seg s${i}`, style: { flexGrow: String(p.bytes) } }))),
         h('ul', { class: 'plain size-legend' }, parts.map((p, i) => h('li', null, h('span', { class: `size-sw s${i}`, 'aria-hidden': 'true' }), p.name, ' ', h('span', { class: 'muted' }, fmtBytes(p.bytes))))),
@@ -472,7 +472,7 @@ function browserWindows(c) {
     });
     const out = [];
     if (snapParam)
-        out.push(h('p', { class: 'badge note' }, `Viewing snapshot ${tree.snapshot.slice(0, 8)}`, ' ', h('a', { href: hashFor(name, { line }) }, 'back to latest on this line')));
+        out.push(h('p', { class: 'badge note' }, `viewing snapshot ${tree.snapshot.slice(0, 8)}`, ' ', h('a', { href: hashFor(name, { line }) }, 'back to latest on this line')));
     if (!tree.snapshot)
         out.push(h('p', { class: 'muted' }, 'nothing has been saved to this line yet. make a folder or a text file here, or upload files.'));
     out.push(desk.el);
@@ -491,11 +491,11 @@ function sigBadge(sig, onMirror) {
     if (!sig)
         return null;
     if (sig.state === 'peer')
-        return h('span', { class: 'badge', title: 'Signed by a node you have paired with' }, `signed by ${sig.peer}`);
+        return h('span', { class: 'badge', title: 'signed by a node you have paired with' }, `signed by ${sig.peer}`);
     if (sig.state === 'unknown_key')
-        return h('span', { class: 'badge warn', title: 'Signed by a key you have not paired with' }, `unknown signer ${sig.fingerprint}`);
+        return h('span', { class: 'badge warn', title: 'signed by a key you have not paired with' }, `unknown signer ${sig.fingerprint}`);
     if (sig.state === 'unsigned' && onMirror)
-        return h('span', { class: 'badge warn', title: 'Nobody vouches for this version' }, 'unsigned');
+        return h('span', { class: 'badge warn', title: 'nobody vouches for this version' }, 'unsigned');
     return null;
 }
 /** What the history narrows to: the file open, or the folder being browsed, if `path` is either in `tree`. */
@@ -580,7 +580,7 @@ function historyPanel(name, snapshots, onLine, headsAt, currentSnap, snapParam, 
 // Hides the project and makes it read-only; nothing is removed.
 function archiveDialog(name) {
     formDialog({
-        title: `Archive \u201C${name}\u201D?`, ok: 'archive project',
+        title: `archive \u201C${name}\u201D?`, ok: 'archive project',
         body: [
             h('p', null, 'it disappears from the project list and becomes read-only (no uploads or syncing) for everyone. all of its history and files are kept on this node.'),
             h('p', { class: 'muted' }, 'folders on your computers that are linked to it are not touched. you can restore it from \u201CArchived\u201D on the project list at any time.')
@@ -602,7 +602,7 @@ export function deleteDialog(name, detail, onDone = () => { location.hash = '#/'
         body: [
             h('p', null, 'this removes the project and its whole version history from this node, for everyone, and frees the files only it used. it can\u2019t be undone.'),
             h('p', { class: 'muted' }, 'want to keep the history? use \u201CArchive\u201D instead. folders on your computers that were synced to it are not touched.'),
-            h('label', null, `Type \u201C${name}\u201D to confirm`, input)
+            h('label', null, `type \u201C${name}\u201D to confirm`, input)
         ],
         submit: async (close) => {
             await del(deleteProjectUrl(name));
@@ -615,10 +615,10 @@ export function deleteDialog(name, detail, onDone = () => { location.hash = '#/'
 function forkDialog(project, snapshotId) {
     const nameInput = h('input', { type: 'text', required: true, name: 'name', autocomplete: 'off', placeholder: 'new line name' });
     formDialog({
-        title: `New line from ${shortId(snapshotId)}`, ok: 'new line', focus: nameInput,
+        title: `new line from ${shortId(snapshotId)}`, ok: 'new line', focus: nameInput,
         body: [
             h('p', { class: 'muted' }, 'a line is a named branch of this project. nothing is copied: it shares all data with the others.'),
-            h('label', null, 'Name', nameInput)
+            h('label', null, 'name', nameInput)
         ],
         submit: async (close) => {
             const line = nameInput.value.trim();

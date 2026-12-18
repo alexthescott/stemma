@@ -14,7 +14,7 @@ export function openRemoveDialog({ project, line, path, isDir, canErase, onDone 
   const eraseBox = h('input', { type: 'checkbox', id: 'erase-box' });
   const preview = h('div', { class: 'stack', hidden: true });
   const nameInput = h('input', { type: 'text', autocomplete: 'off', 'aria-label': 'Project name', placeholder: project });
-  const nameRow = h('label', { hidden: true }, `Type \u201C${project}\u201D to confirm`, nameInput);
+  const nameRow = h('label', { hidden: true }, `type \u201C${project}\u201D to confirm`, nameInput);
   const submit = h('button', { type: 'submit', class: 'button primary' }, 'remove');
   let planned = false; // the erase preview has loaded
 
@@ -75,10 +75,10 @@ export function openRemoveDialog({ project, line, path, isDir, canErase, onDone 
         refresh();
       }
     } },
-      h('h2', null, `Remove \u201C${path}\u201D?`),
+      h('h2', null, `remove \u201C${path}\u201D?`),
       h('p', null, `this saves a new version of \u201C${line}\u201D without this ${what}. earlier versions keep it, so you can still go back.`),
       canErase && h('label', { class: 'radio', for: 'erase-box' }, eraseBox,
-        h('span', null, h('strong', null, 'Also erase it from every earlier version, permanently'),
+        h('span', null, h('strong', null, 'also erase it from every earlier version, permanently'),
           h('br'), h('span', { class: 'muted' }, 'rewrites this project\u2019s history so the files are gone from the node.'))),
       preview, nameRow, error,
       h('div', { class: 'row end' },

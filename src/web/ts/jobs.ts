@@ -58,9 +58,9 @@ export function asciiBar(fraction: number, width = 28) {
 /** What a transfer in a node's history was, in words. `sentence`: "You fetched" (a node's own page);
  *  `phrase`: "fetched from" (it is followed by the node's name). */
 const ACTIVITY: Record<string, { sentence: string; phrase: string }> = {
-  fetch: { sentence: 'You fetched', phrase: 'fetched from' },
-  push: { sentence: 'You pushed', phrase: 'pushed to' },
-  received: { sentence: 'They pushed', phrase: 'received a push from' },
+  fetch: { sentence: 'you fetched', phrase: 'fetched from' },
+  push: { sentence: 'you pushed', phrase: 'pushed to' },
+  received: { sentence: 'they pushed', phrase: 'received a push from' },
 };
 export const activityWords = (kind: string, form: 'sentence' | 'phrase') => ACTIVITY[kind]?.[form] || kind;
 

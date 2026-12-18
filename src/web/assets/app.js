@@ -155,7 +155,7 @@ function adminModeButton() {
     const paint = (note = '') => {
         const on = left > 0;
         btn.textContent = on ? `admin mode · ${Math.max(1, Math.ceil(left / 60))}m` : 'admin mode: off';
-        btn.title = note || (on ? 'You can change this computer’s settings. Click to leave admin mode.' : 'Confirm with your passkey, at this computer, to change its settings.');
+        btn.title = note || (on ? 'you can change this computer’s settings. click to leave admin mode.' : 'confirm with your passkey, at this computer, to change its settings.');
         btn.setAttribute('aria-pressed', String(on));
     };
     const refresh = async () => {
@@ -194,7 +194,7 @@ function buildTopbar() {
         users: machineAdmin(role) && h('a', { href: '#/users', class: 'toplink' }, 'people'),
         settings: h('a', { href: '#/settings', class: 'toplink' }, 'settings'),
     };
-    const themeLabel = () => (isDark() ? 'Switch to the light theme' : 'Switch to the dark theme');
+    const themeLabel = () => (isDark() ? 'switch to the light theme' : 'switch to the dark theme');
     const themeBtn = h('button', { class: 'button small theme-btn', 'aria-label': themeLabel(), title: themeLabel(), onclick: async () => {
             try {
                 await toggleTheme();
@@ -203,7 +203,7 @@ function buildTopbar() {
             themeBtn.setAttribute('aria-label', themeLabel());
             themeBtn.title = themeLabel();
         } }, '◐');
-    const bar = h('header', { class: 'topbar' }, h('a', { href: '#/', class: 'brand' }, logoMark(), 'stemma'), h('nav', { 'aria-label': 'Main' }, links.projects, links.sync, links.users, links.settings), h('span', { class: 'spacer' }), machineAdmin(role) && adminModeButton(), h('a', { href: '#/settings', class: 'toplink user-link', title: 'Your account and settings' }, avatar(user, 22), h('span', { class: 'user-name' }, user)), themeBtn, h('button', { class: 'button small logout-btn', onclick: async () => {
+    const bar = h('header', { class: 'topbar' }, h('a', { href: '#/', class: 'brand' }, logoMark(), 'stemma'), h('nav', { 'aria-label': 'Main' }, links.projects, links.sync, links.users, links.settings), h('span', { class: 'spacer' }), machineAdmin(role) && adminModeButton(), h('a', { href: '#/settings', class: 'toplink user-link', title: 'your account and settings' }, avatar(user, 22), h('span', { class: 'user-name' }, user)), themeBtn, h('button', { class: 'button small logout-btn', onclick: async () => {
             try {
                 await post('/api/logout');
             }

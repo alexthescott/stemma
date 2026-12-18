@@ -151,7 +151,7 @@ async function showAudio(body, project, ref, entry, fileUrl, current, folderCove
     offerQueue(project, ref, siblings, folderCover, pinned);
     // Everything gets its final size now, so nothing moves as data arrives or on to the next file.
     const details = h('div', { class: 'audio-details' });
-    const player = waveformPlayer({ key: trackKey(entry.file_hash, entry.path), status: 'Generating waveform\u2026', loading: true });
+    const player = waveformPlayer({ key: trackKey(entry.file_hash, entry.path), status: 'generating waveform\u2026', loading: true });
     body.append(player, details);
     refreshDock();
     // Metadata arrives on its own schedule; it never blocks or breaks the player.
@@ -202,7 +202,7 @@ async function showAudio(body, project, ref, entry, fileUrl, current, folderCove
         return;
     if (wave.state !== 'ready') {
         player.setData({ peaks: new Array(200).fill(0.04), duration: 0 });
-        player.setStatus(wave.state === 'failed' ? 'Waveform unavailable (preview failed).' : 'Waveform unavailable.');
+        player.setStatus(wave.state === 'failed' ? 'waveform unavailable (preview failed).' : 'waveform unavailable.');
         refreshDock();
         return;
     }
@@ -216,7 +216,7 @@ async function showAudio(body, project, ref, entry, fileUrl, current, folderCove
     refreshDock();
 }
 async function showText(body, entry, fileUrl, e) {
-    const pre = h('pre', { class: 'text-preview' }, 'Loading…');
+    const pre = h('pre', { class: 'text-preview' }, 'loading…');
     body.append(pre);
     try {
         const text = await getText(fileUrl, { headers: { range: `bytes=0-${TEXT_PREVIEW_LIMIT - 1}` } });

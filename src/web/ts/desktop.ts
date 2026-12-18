@@ -147,7 +147,7 @@ export function fileDesktop(ctx: FileDesktopContext) {
     clear(surface);
     if (desk.view === 'list') {
       surface.append(h('div', { class: 'item-head', 'aria-hidden': 'true' },
-        h('span'), colHead('name', 'Name'), colHead('kind', 'Kind'), colHead('size', 'Size'), h('span')));
+        h('span'), colHead('name', 'name'), colHead('kind', 'kind'), colHead('size', 'size'), h('span')));
     }
     const audio = [];
     for (const it of desk.items) {
@@ -162,7 +162,7 @@ export function fileDesktop(ctx: FileDesktopContext) {
     painted = true;
     if (!desk.items.length) {
       surface.append(h('p', { class: 'empty-folder muted' },
-        canEdit ? 'This folder is empty. Right-click for new folder or new text file, or drop files here.' : 'This folder is empty.'));
+        canEdit ? 'this folder is empty. right-click for new folder or new text file, or drop files here.' : 'this folder is empty.'));
     }
   }
 
@@ -275,7 +275,7 @@ export function fileDesktop(ctx: FileDesktopContext) {
     const state = {
       sel: selectedItems(), items: desk.items, canEdit, hasClip: !!clipboard.value, view: desk.view, sort: desk.sort, staged: desk.staged, canEditText, ctx,
     };
-    openMenu({ x, y, items: fileMenuItems(state, menuActions), label: 'File actions', restore: restore || surface });
+    openMenu({ x, y, items: fileMenuItems(state, menuActions), label: 'file actions', restore: restore || surface });
   }
 
   const { armDropTarget } = attachInput(Object.assign(desk, commands, { showMenu }));
@@ -296,7 +296,7 @@ export function fileDesktop(ctx: FileDesktopContext) {
   return { el, staged: () => desk.staged, currentDir: () => ctx.dir, editText, canEditText };
 }
 
-const STATE_MARK: Record<string, [string, string]> = { new: ['+', 'New, not saved yet'], edited: ['~', 'Edited, not saved yet'], moved: ['→', 'Moved or renamed, not saved yet'] };
+const STATE_MARK: Record<string, [string, string]> = { new: ['+', 'new, not saved yet'], edited: ['~', 'edited, not saved yet'], moved: ['→', 'moved or renamed, not saved yet'] };
 
 interface ItemLook {
   project: string;
@@ -323,7 +323,7 @@ function itemNode(it: DeskItem, look: ItemLook) {
     whereMark(look.where),
     mark && h('span', { class: `pmark ${it.state}`, title: mark[1] }, mark[0], h('span', { class: 'sr-only' }, ` (${mark[1].toLowerCase()})`)),
     !it.isDir && it.hash ? fileMarks(look.meta, it.hash) : null);
-  const more = h('button', { type: 'button', class: 'more', tabindex: '-1', 'aria-label': `Actions for ${it.name}`, title: 'Actions' }, '⋯');
+  const more = h('button', { type: 'button', class: 'more', tabindex: '-1', 'aria-label': `Actions for ${it.name}`, title: 'actions' }, '⋯');
   const sizeText = it.isDir ? (look.view === 'list' ? `${plural(it.count!, 'file')} · ${fmtBytes(it.size)}` : plural(it.count!, 'file')) : fmtBytes(it.size);
   const node = h('div', {
     class: `item ${it.isDir ? 'dir' : 'file'}${it.state ? ` is-${it.state}` : ''}${look.viewing ? ' viewing' : ''}${look.changed ? ' changed' : ''}`,

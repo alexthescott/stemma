@@ -73,9 +73,9 @@ export function fileMarks(meta, hash) {
         const notes = meta.notes(hash).length;
         const bits = [];
         if (label)
-            bits.push(h('span', { title: `Label: ${label}` }, swatch(label), h('span', { class: 'sr-only' }, `label ${label}`)));
+            bits.push(h('span', { title: `label: ${label}` }, swatch(label), h('span', { class: 'sr-only' }, `label ${label}`)));
         if (meta.isFavorite(hash))
-            bits.push(h('span', { class: 'fav-mark', title: 'Favorite' }, '★', h('span', { class: 'sr-only' }, 'favorite')));
+            bits.push(h('span', { class: 'fav-mark', title: 'favorite' }, '★', h('span', { class: 'sr-only' }, 'favorite')));
         if (notes)
             bits.push(h('span', { class: 'note-mark', title: `${notes} note${notes === 1 ? '' : 's'}` }, `✎${notes}`));
         el.replaceChildren(...bits);
@@ -119,7 +119,7 @@ export function fileMetaPanel(meta, hash) {
         labels.append(pick(null, '∅', 'none'), ...colors.map((c) => pick(c, swatch(c), c)));
     }
     const list = h('ol', { class: 'notes' });
-    const text = h('textarea', { rows: 2, placeholder: 'Add a note about this file…', 'aria-label': 'New note' });
+    const text = h('textarea', { rows: 2, placeholder: 'add a note about this file…', 'aria-label': 'New note' });
     const addBtn = h('button', { type: 'submit', class: 'button small primary' }, 'add note');
     const form = h('form', { class: 'note-form' }, text, h('div', { class: 'row end' }, addBtn));
     form.addEventListener('submit', (e) => {

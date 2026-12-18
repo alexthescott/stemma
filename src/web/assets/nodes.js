@@ -116,8 +116,8 @@ function bigFetch(data) {
         } }, 'FETCH');
     return windowBox('what’s new', [
         h('p', null, linked.length
-            ? 'Fetch asks every linked node what it has that you don’t. It only looks: nothing is downloaded until you press download under a node.'
-            : 'Link a node to see what it has.'),
+            ? 'fetch asks every linked node what it has that you don’t. it only looks: nothing is downloaded until you press download under a node.'
+            : 'link a node to see what it has.'),
         btn, out
     ], 'fetch-win');
 }
@@ -277,12 +277,12 @@ function grantTable(p, projects, refresh) {
         const push = has(p.may_push, name);
         const cell = (on, field, label) => h('button', {
             class: 'button small', type: 'button', 'aria-pressed': String(on),
-            title: on ? `${p.name} ${label}. Press to stop.` : `Let ${p.name} ${label}.`,
+            title: on ? `${p.name} ${label}. Press to stop.` : `let ${p.name} ${label}.`,
             onclick: toggle(name, field, !on),
         }, on ? 'allowed' : 'no');
         return h('tr', null, h('th', { scope: 'row' }, h('a', { href: hashFor(name) }, name)), h('td', { 'data-label': 'fetch from me' }, cell(read, 'read', 'fetch this from you')), h('td', { 'data-label': 'push into mine' }, cell(push, 'push', 'push into this (it arrives as a copy; your lines never move)')));
     });
-    return h('div', { class: 'table-wrap' }, h('table', { class: 'grid' }, h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'project'), h('th', { scope: 'col', title: 'They download your versions' }, `↓ ${p.name} fetches`), h('th', { scope: 'col', title: 'They send you lines to merge' }, `↑ ${p.name} pushes`))), h('tbody', null, rows)), err);
+    return h('div', { class: 'table-wrap' }, h('table', { class: 'grid' }, h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'project'), h('th', { scope: 'col', title: 'they download your versions' }, `↓ ${p.name} fetches`), h('th', { scope: 'col', title: 'they send you lines to merge' }, `↑ ${p.name} pushes`))), h('tbody', null, rows)), err);
 }
 function fillRemote(el, state, p, r, refresh) {
     if (!r.reachable) {

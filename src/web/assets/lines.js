@@ -49,7 +49,7 @@ export function openTidyDialog({ project, lines, onDone }) {
     const error = h('p', { class: 'error', role: 'alert' });
     const boxes = lines.map((l) => ({ l, box: h('input', { type: 'checkbox', checked: true }) }));
     const go = h('button', { type: 'button', class: 'button primary' }, 'delete ticked lines');
-    const dialog = h('dialog', { class: 'wide line-dialog' }, h('div', { class: 'stack' }, h('h2', null, 'Tidy up merged lines'), h('p', { class: 'muted' }, 'every version on these lines is also in another line, so nothing is lost. they stay restorable for 14 days.'), ...boxes.map(({ l, box }) => h('label', { class: 'radio compact' }, box, h('span', null, h('strong', null, l.name), ` \u00b7 merged into ${l.merged_into}`))), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), go)));
+    const dialog = h('dialog', { class: 'wide line-dialog' }, h('div', { class: 'stack' }, h('h2', null, 'tidy up merged lines'), h('p', { class: 'muted' }, 'every version on these lines is also in another line, so nothing is lost. they stay restorable for 14 days.'), ...boxes.map(({ l, box }) => h('label', { class: 'radio compact' }, box, h('span', null, h('strong', null, l.name), ` \u00b7 merged into ${l.merged_into}`))), error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'cancel'), go)));
     go.addEventListener('click', async () => {
         go.disabled = true;
         const gone = [];
@@ -86,10 +86,10 @@ export function openDeleteLineDialog({ project, line, onDone }) {
             holds
                 ? h('div', { class: 'callout' }, h('strong', null, `${plural(holds, 'version')} ${holds === 1 ? 'is' : 'are'} in no other line.`), h('p', null, 'you can restore the line for 14 days from \u201Cdeleted lines\u201D. after that the line is gone for good; the versions stay on the node until its storage is cleaned up.'))
                 : h('p', null, line.merged_into
-                    ? `Every version is in ${line.merged_into}. Nothing is lost.`
-                    : 'No version is lost. You can restore the line for 14 days.'),
+                    ? `every version is in ${line.merged_into}. nothing is lost.`
+                    : 'no version is lost. you can restore the line for 14 days.'),
             h('p', { class: 'muted' }, 'folders that follow this line keep all their files. they will show \u201Cline gone\u201D.'),
-            holds ? h('label', null, 'Type the line name to confirm', typed) : null
+            holds ? h('label', null, 'type the line name to confirm', typed) : null
         ],
         submit: async (close) => {
             await post(lineUrls.remove(project), { line: line.name, confirm: holds ? typed.value : undefined });

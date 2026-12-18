@@ -49,7 +49,7 @@ export async function uploadQueue(id, queue, io) {
 async function waitToRetry(err, failures, io, retryOptions, wait = sleep) {
     if (!isRetryable(err, retryOptions) || failures > MAX_RETRIES)
         throw err;
-    io.onRetry(`Connection problem, retrying (${failures}/${MAX_RETRIES})…`);
+    io.onRetry(`connection problem, retrying (${failures}/${MAX_RETRIES})…`);
     await wait(backoffMs(failures));
 }
 /** Only for requests safe to repeat (the same file to the same path just replaces it). */

@@ -102,7 +102,7 @@ export async function lines(ctx) {
   check(await page.waitFor("[...document.querySelectorAll('#ph-drawer-line button')].some((b) => /^merge/.test(b.textContent))", 'the merge button', 5000).catch(() => false), 'merge is a button in the line chip\'s drawer, with fork, not buried in the ⋯ menu');
   await page.click('.ph-actions button', 'upload');
   await page.waitFor("document.querySelector('dialog.wide .dropzone')", 'the upload dialog');
-  check(await page.eval("[...document.querySelectorAll('dialog.wide label')].every((l) => !/Project name/.test(l.textContent) || l.offsetParent === null)"), 'the upload dialog for an existing project has no visible "Project name" field');
+  check(await page.eval("[...document.querySelectorAll('dialog.wide label')].every((l) => !/project name/i.test(l.textContent) || l.offsetParent === null)"), 'the upload dialog for an existing project has no visible "Project name" field');
   // Uploads that go wrong. The page's XHR is wrapped: a.txt's first send drops the connection,
   // b.txt is refused while window.__failB is set, and every file goes to an upload the node
   // doesn't know while window.__lose is set (as after a restart).
@@ -200,7 +200,7 @@ export async function lines(ctx) {
   check(await page.eval("document.querySelector('.chip-line').classList.contains('attention') && /merged/.test(document.querySelector('.chip-line').textContent)"), 'the line chip says the line is merged without opening it');
   await page.click('.ph-which button', 'delete line');
   await page.waitFor("document.querySelector('dialog.line-dialog')", 'delete dialog for a merged line');
-  check(!await page.eval("!!document.querySelector('dialog.line-dialog input[type=text]')") && /Nothing is lost/.test(await page.text('dialog.line-dialog')), 'deleting a merged line needs no typing and says nothing is lost');
+  check(!await page.eval("!!document.querySelector('dialog.line-dialog input[type=text]')") && /nothing is lost/i.test(await page.text('dialog.line-dialog')), 'deleting a merged line needs no typing and says nothing is lost');
   await page.eval("document.querySelector('.undo-toast')?.remove()"); // the earlier delete's toast must not satisfy the wait
   await page.eval("document.querySelector('dialog.line-dialog form').requestSubmit()");
   await page.waitFor("document.querySelector('.undo-toast')", 'the undo toast');

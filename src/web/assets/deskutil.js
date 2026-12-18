@@ -1,7 +1,7 @@
 import { h, clear } from './dom.js';
 import { loadThumbnail } from './previews.js';
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || '');
-const MOD = MAC ? '⌘' : 'Ctrl+';
+const MOD = MAC ? '⌘' : 'ctrl+';
 export const KEYS = { open: '↵', rename: 'F2', del: MAC ? '⌫' : 'Del', copy: `${MOD}C`, cut: `${MOD}X`, paste: `${MOD}V`, dup: `${MOD}D`, info: `${MOD}I`, all: `${MOD}A`, undo: `${MOD}Z` };
 /** Natural, case-insensitive name order ("track 2" before "track 10"). */
 const extOf = (name) => (name.includes('.') ? name.split('.').pop().toLowerCase() : '');

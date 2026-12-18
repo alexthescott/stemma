@@ -128,7 +128,7 @@ function createMiniPlayer() {
   seekable(bar);
   const play = h('button', { type: 'button', class: 'button primary round', onclick: togglePlay }, PLAY);
   const open = h('button', { type: 'button', class: 'dock-open', 'aria-label': 'Open the player' }, art);
-  const link = h('a', { class: 'dock-link', title: 'Show this file in the project' }, title);
+  const link = h('a', { class: 'dock-link', title: 'show this file in the project' }, title);
   const info = h('div', { class: 'dock-info' }, open, h('div', { class: 'dock-text' }, link, sub));
   const el = h('div', { class: 'dock', hidden: true, role: 'region', 'aria-label': 'Now playing' },
     info, play, stepButton(1, undefined, 'button small dock-next'), bar);
@@ -148,7 +148,7 @@ function createMiniPlayer() {
 
 function createSheet(onOpened: () => void) {
   const art = h('div', { class: 'sheet-art', 'aria-hidden': 'true' });
-  const link = h('a', { class: 'sheet-link', title: 'Show this file in the project', onclick: () => close() });
+  const link = h('a', { class: 'sheet-link', title: 'show this file in the project', onclick: () => close() });
   const title = h('h2', { class: 'sheet-title' }, link);
   const sub = h('div', { class: 'muted sheet-sub' });
   const wave = h('canvas', { class: 'sheet-wave', 'aria-hidden': 'true' });

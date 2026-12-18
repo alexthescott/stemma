@@ -7,12 +7,12 @@ import { openPushDialog } from './push.js';
 import { openMergeDialog } from './merge.js';
 import { enc, errorText } from './util.js';
 export const STATES = {
-    in_sync: { label: 'in sync', help: 'Same version on both sides. Nothing to move.', action: null },
-    fast_forward: { label: 'pull available', help: 'The peer is ahead and you have nothing it lacks. A pull brings its versions here; your line is not moved until you merge or fast-forward it.', action: 'pull' },
-    new: { label: 'new from peer', help: 'The peer has a line you do not have locally yet.', action: 'pull' },
-    ahead: { label: 'push available', help: 'You are ahead; the peer lacks your versions. Push sends them, and the peer gets them as a copy named for you.', action: 'push' },
-    diverged: { label: 'diverged', help: 'Both sides have versions the other lacks. Merging is your decision: pick files, or keep both as lines.', action: 'merge' },
-    unknown: { label: 'not checked', help: 'This copy has no local line to compare with yet.', action: null },
+    in_sync: { label: 'in sync', help: 'same version on both sides. nothing to move.', action: null },
+    fast_forward: { label: 'pull available', help: 'the peer is ahead and you have nothing it lacks. a pull brings its versions here; your line is not moved until you merge or fast-forward it.', action: 'pull' },
+    new: { label: 'new from peer', help: 'the peer has a line you do not have locally yet.', action: 'pull' },
+    ahead: { label: 'push available', help: 'you are ahead; the peer lacks your versions. push sends them, and the peer gets them as a copy named for you.', action: 'push' },
+    diverged: { label: 'diverged', help: 'both sides have versions the other lacks. merging is your decision: pick files, or keep both as lines.', action: 'merge' },
+    unknown: { label: 'not checked', help: 'this copy has no local line to compare with yet.', action: null },
 };
 const short = (id) => (id ? id.slice(0, 12) : '—');
 const OVERVIEW = '/api/sync/overview';

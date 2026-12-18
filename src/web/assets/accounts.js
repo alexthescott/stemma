@@ -7,9 +7,9 @@ import { FormError, formDialog } from './formdialog.js';
 function passkeyAddressAdvice() {
     if (location.hostname === '127.0.0.1' || location.hostname === '[::1]') {
         const here = `${location.protocol}//localhost${location.port ? `:${location.port}` : ''}`;
-        return `Passkeys don’t work at this address. On this computer, open ${here} instead.`;
+        return `passkeys don’t work at this address. on this computer, open ${here} instead.`;
     }
-    return 'Passkeys aren’t set up for this address. Open Stemma at its HTTPS address (for example over Tailscale), or at localhost on the node’s own computer, to add one.';
+    return 'passkeys aren’t set up for this address. open stemma at its https address (for example over tailscale), or at localhost on the node’s own computer, to add one.';
 }
 export async function inviteView(root, token, onDone) {
     clear(root);
@@ -38,7 +38,7 @@ export async function inviteView(root, token, onDone) {
             catch (err) {
                 error.textContent = errorText(err);
             }
-        } }, h('label', null, 'Password (at least 8 characters)', pw), h('label', null, 'Repeat password', again), error, h('button', { class: 'button primary', type: 'submit' }, 'create account'))));
+        } }, h('label', null, 'password (at least 8 characters)', pw), h('label', null, 'repeat password', again), error, h('button', { class: 'button primary', type: 'submit' }, 'create account'))));
 }
 const REACH_LABEL = { internet: 'anyone', tailnet: 'tailscale', lan: 'this wifi', 'this-computer': 'this computer' };
 const REACH_WHO = {
@@ -62,12 +62,12 @@ function linkBox(token, addresses) {
                 input.select();
                 copy.textContent = 'press Ctrl/Cmd+C';
             }
-        } }, 'Copy');
+        } }, 'copy');
     const pick = options.length > 1 ? h('div', { class: 'row invite-addresses', role: 'group', 'aria-label': 'Who the link is for' }) : null;
     const choose = (i) => {
         input.value = `${options[i].url}/#/invite/${token}`;
         who.textContent = REACH_WHO[options[i].reach];
-        copy.textContent = 'Copy';
+        copy.textContent = 'copy';
         pick?.querySelectorAll('button').forEach((b, j) => b.setAttribute('aria-pressed', String(i === j)));
     };
     pick?.append(...options.map((a, i) => h('button', { type: 'button', class: 'button small', title: a.url, onclick: () => choose(i) }, REACH_LABEL[a.reach])));
@@ -75,7 +75,7 @@ function linkBox(token, addresses) {
     return h('div', { class: 'stack' }, h('div', { class: 'link-box' }, input, copy), who, pick);
 }
 function showInvite({ user, token, addresses }) {
-    const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' }, h('h2', null, `Invite link for ${user}`), h('p', { class: 'muted' }, 'send this to them privately. it works once and expires in 7 days. they choose their own password.'), linkBox(token, addresses || []), h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
+    const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' }, h('h2', null, `invite link for ${user}`), h('p', { class: 'muted' }, 'send this to them privately. it works once and expires in 7 days. they choose their own password.'), linkBox(token, addresses || []), h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
     whenClosed(dialog);
     document.body.append(dialog);
     dialog.showModal();
@@ -95,7 +95,7 @@ export async function usersView(root, me, rerender) {
                 catch (err) {
                     alert(errorText(err));
                 }
-            } }, u.pending ? 'New invite link' : 'Reset password link'), !self && h('button', { class: 'button small', title: u.home && u.role !== 'admin' ? `allowed only when ${u.home} is paired as your own node` : '', onclick: async () => {
+            } }, u.pending ? 'new invite link' : 'reset password link'), !self && h('button', { class: 'button small', title: u.home && u.role !== 'admin' ? `allowed only when ${u.home} is paired as your own node` : '', onclick: async () => {
                 try {
                     await post(accountUrls.role(u.name), { role: u.role === 'admin' ? 'member' : 'admin' });
                     rerender();
@@ -103,7 +103,7 @@ export async function usersView(root, me, rerender) {
                 catch (err) {
                     alert(errorText(err));
                 }
-            } }, u.role === 'admin' ? 'Make member' : 'Make admin'), !self && h('button', { class: 'button small danger', onclick: async () => {
+            } }, u.role === 'admin' ? 'make member' : 'make admin'), !self && h('button', { class: 'button small danger', onclick: async () => {
                 if (!confirm(`remove ${u.name}? they are signed out immediately. their uploads stay in the history.`))
                     return;
                 try {
@@ -113,16 +113,16 @@ export async function usersView(root, me, rerender) {
                 catch (err) {
                     alert(errorText(err));
                 }
-            } }, 'Remove'))));
+            } }, 'remove'))));
     }
-    root.append(h('div', { class: 'page-head' }, h('h1', null, 'People'), h('button', { class: 'button primary', onclick: () => addDialog(rerender) }, 'invite someone')), h('p', { class: 'muted' }, 'members only see projects that have been shared with them. admins see everything and manage people.'), rows);
+    root.append(h('div', { class: 'page-head' }, h('h1', null, 'people'), h('button', { class: 'button primary', onclick: () => addDialog(rerender) }, 'invite someone')), h('p', { class: 'muted' }, 'members only see projects that have been shared with them. admins see everything and manage people.'), rows);
 }
 function addDialog(rerender) {
     const name = h('input', { type: 'text', required: true, autocomplete: 'off', placeholder: 'e.g. sam' });
-    const role = h('select', null, h('option', { value: 'member' }, 'Member'), h('option', { value: 'admin' }, 'Admin'));
+    const role = h('select', null, h('option', { value: 'member' }, 'member'), h('option', { value: 'admin' }, 'admin'));
     formDialog({
         title: 'invite someone', ok: 'create invite', focus: name,
-        body: [h('label', null, 'Name (no spaces)', name), h('label', null, 'Role', role)],
+        body: [h('label', null, 'name (no spaces)', name), h('label', null, 'role', role)],
         submit: async (close) => {
             const r = await post(accountUrls.users, { name: name.value.trim(), role: role.value });
             close();
@@ -139,9 +139,9 @@ export function passwordDialog() {
         title: 'change password', ok: 'change password', focus: current,
         body: [
             h('p', { class: 'muted' }, 'your other sessions are signed out.'),
-            h('label', null, 'Current password', current),
-            h('label', null, 'New password (at least 8 characters)', next),
-            h('label', null, 'Repeat new password', again)
+            h('label', null, 'current password', current),
+            h('label', null, 'new password (at least 8 characters)', next),
+            h('label', null, 'repeat new password', again)
         ],
         submit: async (close) => {
             if (next.value !== again.value)
@@ -167,8 +167,8 @@ export async function moveHomeDialog() {
         title: 'move this account to my own node', ok: 'continue',
         body: [
             h('p', { class: 'muted' }, 'the node you pick becomes where you sign in here. your projects, access and devices stay; this password and your passkeys stop working, and you sign in here through that node from then on. you are sent there to confirm.'),
-            h('label', null, 'Your node', pick),
-            h('label', null, 'Current password', current)
+            h('label', null, 'your node', pick),
+            h('label', null, 'current password', current)
         ],
         submit: async () => {
             const r = await post('/api/account/move/start', { home: pick.value, password: current.value });
@@ -185,8 +185,8 @@ export function nameDialog(user) {
         title: 'change name', ok: 'change name', focus: name,
         body: [
             h('p', { class: 'muted' }, 'you sign in with the new name from now on. you stay signed in everywhere, and earlier versions still show the old name as their author.'),
-            h('label', null, 'New name (no spaces)', name),
-            h('label', null, 'Current password', current)
+            h('label', null, 'new name (no spaces)', name),
+            h('label', null, 'current password', current)
         ],
         submit: async (close) => {
             const next = name.value.trim();
@@ -203,14 +203,14 @@ export function nameDialog(user) {
 function deviceGuess() {
     const p = (navigator.userAgentData?.platform || navigator.platform || '').toLowerCase();
     if (p.includes('mac') || p.includes('iphone') || p.includes('ipad') || /ios/.test(p))
-        return 'Apple device';
+        return 'apple device';
     if (p.includes('android'))
-        return 'Android phone';
+        return 'android phone';
     if (p.includes('win'))
-        return 'Windows PC';
+        return 'windows pc';
     if (p.includes('linux'))
-        return 'Linux device';
-    return 'This device';
+        return 'linux device';
+    return 'this device';
 }
 export async function passkeysDialog() {
     const body = h('div', { class: 'stack' });
@@ -257,11 +257,11 @@ export async function passkeysDialog() {
                 catch (err) {
                     error.textContent = errorText(err);
                 }
-            } }, 'Remove')))));
+            } }, 'remove')))));
     }
     async function add() {
         error.textContent = '';
-        const raw = prompt('Name this passkey (for example, the device it is on):', deviceGuess());
+        const raw = prompt('name this passkey (for example, the device it is on):', deviceGuess());
         if (raw === null)
             return;
         const name = raw.trim();
@@ -308,8 +308,8 @@ export async function devicesDialog() {
         }
         body.append(h('ul', { class: 'user-list' }, tokens.map((t) => h('li', { class: 'user-row' }, h('div', null, h('strong', null, t.name), t.current && h('span', { class: 'badge' }, 'this device'), h('br'), h('span', { class: 'muted' }, `last used ${when(t.last_used)} \u00b7 expires ${fmtDate(t.expires_at)}`)), h('button', { class: 'button small danger', onclick: async () => {
                 const question = t.current
-                    ? 'Revoke this device? This computer will stop syncing until you sign in again.'
-                    : `Revoke “${t.name}”? It is signed out at once.`;
+                    ? 'revoke this device? this computer will stop syncing until you sign in again.'
+                    : `revoke “${t.name}”? it is signed out at once.`;
                 if (!window.confirm(question))
                     return;
                 try {
@@ -319,7 +319,7 @@ export async function devicesDialog() {
                 catch (err) {
                     body.append(h('p', { class: 'error' }, errorText(err)));
                 }
-            } }, 'Revoke')))));
+            } }, 'revoke')))));
     }
     await load();
 }

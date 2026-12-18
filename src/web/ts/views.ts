@@ -140,9 +140,9 @@ export async function projectsView(root: HTMLElement) {
     h('div', { class: 'hero-text' },
       h('h2', null, projects.length ? 'start something new' : 'drop a folder to begin'),
       h('p', { class: 'muted' },
-        h('span', { class: 'drag-hint' }, 'Drag a folder (a DAW session, an album, an art set) anywhere onto this page. '),
-        h('span', { class: 'touch-hint' }, 'Pick files or a .zip (an album, an art set). '),
-        'It becomes a project with its first version.')),
+        h('span', { class: 'drag-hint' }, 'drag a folder (a daw session, an album, an art set) anywhere onto this page. '),
+        h('span', { class: 'touch-hint' }, 'pick files or a .zip (an album, an art set). '),
+        'it becomes a project with its first version.')),
     h('div', { class: 'row wrap' },
       // Touch browsers handle folder pickers poorly and can't drag, so files/.zip leads there.
       h('button', { class: `button${touch ? '' : ' primary'}`, onclick: () => pickFolder.click() }, 'choose folder'),
@@ -236,7 +236,7 @@ function archivedSection(archived: ArchivedProject[], refresh: () => void) {
       h('button', { class: 'button small', onclick: async (e) => {
         e.target.disabled = true;
         try { await post(urls.restore(p.name)); refresh(); } catch (err) { e.target.disabled = false; alert(errorText(err)); }
-      } }, 'Restore'),
+      } }, 'restore'),
       h('button', { class: 'button small danger', onclick: () => deleteDialog(p.name, null, refresh) }, 'delete permanently\u2026')));
   return h('details', { class: 'archived' },
     h('summary', null, `archived (${archived.length})`),
@@ -247,7 +247,7 @@ function newProjectDialog() {
   const input = h('input', { type: 'text', required: true, autocomplete: 'off' });
   formDialog({
     title: 'new project', ok: 'create', focus: input,
-    body: [h('label', null, 'Name', input)],
+    body: [h('label', null, 'name', input)],
     submit: async (close) => {
       await post('/api/projects', { name: input.value.trim() });
       close();

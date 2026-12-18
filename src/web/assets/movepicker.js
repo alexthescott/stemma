@@ -14,7 +14,7 @@ export function pickFolder(staged, paths, onPick) {
         return row;
     }));
     formDialog({
-        title: paths.length === 1 ? `Move \u201C${baseName(paths[0])}\u201D to\u2026` : `Move ${paths.length} items to\u2026`,
+        title: paths.length === 1 ? `move \u201C${baseName(paths[0])}\u201D to\u2026` : `move ${paths.length} items to\u2026`,
         ok: 'move here', body: [list],
         submit: (close) => {
             if (choice === null)
