@@ -9,7 +9,7 @@ use crate::db::{to_sql_int, QueryAll};
 use crate::ingest::normalize_relative;
 use crate::model::{Hash, Manifest, ManifestEntry, Snapshot};
 use crate::repo::CommitInfo;
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::{Duration, SystemTime};
 
@@ -126,7 +126,7 @@ impl Repo {
                     [cur.to_hex()],
                     |r| r.get(0),
                 )
-                .ok();
+                .optional()?;
             match next {
                 Some(n) => cur = hash_col(n)?,
                 None => break,
@@ -465,13 +465,22 @@ impl Repo {
         for r in &plan.rewrites {
             candidates.remove(&r.id);
             candidates.remove(&r.snapshot.manifest_id);
-            if let Some(bytes) = plan.new_manifests.get(&r.snapshot.manifest_id) {
-                if let Ok(m) = Manifest::decode(bytes) {
-                    for e in m.entries() {
-                        for c in &e.chunks {
-                            candidates.remove(c);
-                        }
-                    }
+            // A rewrite whose files were untouched keeps its old manifest, which is not in
+            // new_manifests but still holds chunks a purged file may share.
+            let mid = r.snapshot.manifest_id;
+            let m = match plan.new_manifests.get(&mid) {
+                Some(bytes) => Manifest::decode_stored(bytes, &mid)?,
+                None => {
+                    let bytes = self
+                        .blobs
+                        .get(&mid)
+                        .map_err(|e| unreadable(&r.id, e.into()))?;
+                    Manifest::decode_stored(&bytes, &mid)?
+                }
+            };
+            for e in m.entries() {
+                for c in &e.chunks {
+                    candidates.remove(c);
                 }
             }
         }

@@ -24,5 +24,8 @@ pub fn exchange(key: &NodeKey, peer_url: &str, to: &str) -> Result<Option<Bindin
         return Ok(None);
     }
     reply.expect_ok()?;
-    Ok(serde_json::from_value(reply.body["binding"].clone()).ok())
+    // A 200 whose binding can't be read is a peer we misunderstand, not one without binding.
+    serde_json::from_value(reply.body["binding"].clone())
+        .map(Some)
+        .map_err(|e| format!("the peer's binding was not understood: {e}"))
 }

@@ -65,7 +65,7 @@ async function hostView(root) {
         const up = await poll(async () => {
             try {
                 const r = await fetch('/api/instance', { cache: 'no-store' });
-                return r.ok && (await r.json()).kind === 'host';
+                return r.ok && (await r.json())?.kind === 'host';
             }
             catch {
                 return false; /* the address is between servers */

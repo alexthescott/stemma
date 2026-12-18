@@ -94,13 +94,18 @@ pub async fn commit(
         }
         map.remove(&id).ok_or_else(not_found)?
     };
-    let up2 = up.clone();
+    // The put-back runs in the blocking task, which finishes even if this request is dropped
+    // (the client gave up mid-commit): a failed commit must leave the upload there to retry.
+    let st = state.clone();
     let outcome = state
-        .with_repo(move |r| save_upload(r, &up2, req, &sess))
+        .with_repo(move |r| {
+            let out = save_upload(r, &up, req, &sess);
+            if !matches!(out, Ok(Outcome::Done { .. })) {
+                st.0.uploads.lock().insert(id, up);
+            }
+            out
+        })
         .await;
-    if !matches!(outcome, Ok(Outcome::Done { .. })) {
-        state.0.uploads.lock().insert(id, up);
-    }
     outcome_response(outcome?)
 }
 

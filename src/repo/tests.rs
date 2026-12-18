@@ -2063,6 +2063,38 @@ fn purge_erases_paths_from_every_version_and_frees_only_their_files() {
 }
 
 #[test]
+fn purge_keeps_chunks_a_rewritten_but_unchanged_version_still_uses() {
+    let (_d, mut r) = repo();
+    let p = r.create_project("album").unwrap();
+    let m1 = manifest(&r, &[("a.txt", b"alpha"), ("dir/b.wav", b"SHARED")]);
+    let m2 = manifest(&r, &[("a.txt", b"alpha"), ("copy.wav", b"SHARED")]);
+    r.commit(p, MAIN_LINE, &m1, by("Alex", "one")).unwrap();
+    r.commit(p, MAIN_LINE, &m2, by("Alex", "two")).unwrap();
+    let shared = manifest_chunks(&r, &m2, "copy.wav");
+
+    r.purge(p, &["dir".into()], &no_protect(), Duration::ZERO)
+        .unwrap();
+
+    let head = r.line_head(p, MAIN_LINE).unwrap().unwrap();
+    assert_eq!(paths_of(&r, &head), ["a.txt", "copy.wav"]);
+    assert!(
+        shared.iter().all(|c| r.blobs().has(c).unwrap()),
+        "the head's copy.wav shares its chunks with the purged file"
+    );
+}
+
+#[test]
+fn resolve_alias_reports_a_database_error_instead_of_no_alias() {
+    let (_d, r) = repo();
+    let id = Hash::of(b"some snapshot");
+    assert_eq!(r.resolve_alias(id).unwrap(), id);
+    r.conn
+        .execute_batch("ALTER TABLE snapshot_aliases RENAME TO gone")
+        .unwrap();
+    assert!(r.resolve_alias(id).is_err());
+}
+
+#[test]
 fn purge_matches_whole_path_components_only() {
     let (_d, mut r) = repo();
     let p = r.create_project("album").unwrap();

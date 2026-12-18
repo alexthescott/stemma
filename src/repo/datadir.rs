@@ -573,9 +573,16 @@ fn edit_user_config(
         .parse()
         .map_err(|e| DataDirError::BadConfig(format!("{}: {e}", config.display())))?;
     if change(&mut table) {
-        let text = toml::to_string_pretty(&table).unwrap_or_default();
-        crate::platform::replace_file(config, text.as_bytes())?;
+        write_config_table(config, &table)?;
     }
+    Ok(())
+}
+
+/// Replaces `config` with `table`. A table that will not serialize is an error, never an empty file.
+pub(crate) fn write_config_table(config: &Path, table: &toml::Table) -> Result<(), DataDirError> {
+    let text = toml::to_string_pretty(table)
+        .map_err(|e| DataDirError::BadConfig(format!("{}: {e}", config.display())))?;
+    crate::platform::replace_file(config, text.as_bytes())?;
     Ok(())
 }
 
@@ -601,9 +608,7 @@ pub fn remember_data_dir(config: &Path, data_dir: &Path) -> Result<(), DataDirEr
         None => {}
     }
     table.insert("data_dir".into(), toml::Value::String(wanted));
-    let text = toml::to_string_pretty(&table).unwrap_or_default();
-    crate::platform::replace_file(config, text.as_bytes())?;
-    Ok(())
+    write_config_table(config, &table)
 }
 
 fn owners_ignored_warning(root: &Path, ignored: Option<bool>) -> Option<String> {

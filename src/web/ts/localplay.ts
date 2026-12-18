@@ -50,7 +50,9 @@ export async function localSource(w: LocalWant): Promise<string | null> {
   try {
     const res = await raw(`/api/local/play/check?${params(w)}`, { signal: stop.signal });
     if (!res.ok) throw new Error(res.statusText);
-    r = await res.json();
+    const body = await res.json() as Partial<LocalPlayCheck> | null;
+    if (typeof body?.found !== 'boolean') throw new Error('the answer was not understood');
+    r = body as LocalPlayCheck;
   } catch (e) {
     const late = stop.signal.aborted;
     present.delete(w.project);

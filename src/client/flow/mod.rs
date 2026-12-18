@@ -63,7 +63,7 @@ mod tests {
         for name in state_files(&old) {
             fs::write(cfg.path().join(name), "x").unwrap();
         }
-        move_state(cfg.path(), &old, &new);
+        move_state(cfg.path(), &old, &new).unwrap();
         for (o, n) in state_files(&old).iter().zip(state_files(&new)) {
             assert!(!cfg.path().join(o).exists(), "{o} should have moved");
             assert!(cfg.path().join(n).exists());
@@ -72,6 +72,23 @@ mod tests {
         assert!(state_files(&new)
             .iter()
             .all(|n| !cfg.path().join(n).exists()));
+    }
+
+    #[test]
+    fn state_that_cannot_follow_a_moved_folder_is_an_error_not_lost() {
+        let cfg = tempfile::tempdir().unwrap();
+        let (old, new) = (link_id("/old/place"), link_id("/new/place"));
+        fs::create_dir_all(cfg.path().join("transfers")).unwrap();
+        let first_old = &state_files(&old)[0];
+        let first_new = &state_files(&new)[0];
+        fs::write(cfg.path().join(first_old), "x").unwrap();
+        // Something in the way that a rename cannot replace: a folder with a file in it.
+        fs::create_dir_all(cfg.path().join(first_new).join("in-the-way")).unwrap();
+        assert!(move_state(cfg.path(), &old, &new).is_err());
+        assert!(
+            cfg.path().join(first_old).exists(),
+            "the state stays where it was"
+        );
     }
 
     #[test]

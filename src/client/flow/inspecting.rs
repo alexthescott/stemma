@@ -47,7 +47,9 @@ pub fn save_base_cache_with(
         dirs: dirs.map(<[String]>::to_vec),
     };
     if let Ok(text) = serde_json::to_string(&c) {
-        let _ = creds::write_private(cfg, &cache_name(id), &text);
+        if let Err(e) = creds::write_private(cfg, &cache_name(id), &text) {
+            log_warn_once!("sync", "could not save the base cache ({e})");
+        }
     }
 }
 

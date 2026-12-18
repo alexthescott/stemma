@@ -147,12 +147,21 @@ impl Holdings<'_> {
 pub fn objects_of(blobs: &dyn BlobStore, manifests: &[Hash]) -> HashSet<Hash> {
     let mut out = HashSet::new();
     for id in manifests {
-        let Some(manifest) = blobs
-            .get(id)
-            .ok()
-            .and_then(|bytes| Manifest::decode(&bytes).ok())
-        else {
-            continue;
+        let manifest = match blobs.get(id) {
+            Ok(bytes) => Manifest::decode(&bytes).map_err(|e| e.to_string()),
+            Err(crate::store::StoreError::Missing(_)) => continue,
+            Err(e) => Err(e.to_string()),
+        };
+        let manifest = match manifest {
+            Ok(m) => m,
+            Err(e) => {
+                // Still skipped (the sender is asked again), but a damaged store is worth a line.
+                log_warn_once!(
+                    "push",
+                    "file list {id} is unreadable ({e}); run `stemma verify`"
+                );
+                continue;
+            }
         };
         out.insert(*id);
         for entry in manifest.entries() {

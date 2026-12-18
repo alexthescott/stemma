@@ -164,9 +164,7 @@ pub fn save(config: &Path, role: Option<Role>, reach: &Reach) -> Result<(), Data
     let reach_table =
         toml::Value::try_from(reach).map_err(|e| DataDirError::BadConfig(format!("reach: {e}")))?;
     table.insert("reach".into(), reach_table);
-    let text = toml::to_string_pretty(&table).unwrap_or_default();
-    crate::platform::replace_file(config, text.as_bytes())?;
-    Ok(())
+    super::datadir::write_config_table(config, &table)
 }
 
 #[cfg(test)]

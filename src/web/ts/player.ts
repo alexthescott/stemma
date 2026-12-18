@@ -34,7 +34,7 @@ export function loadTrack(t: Track, { play = false }: { play?: boolean } = {}) {
       const at = audio.currentTime;
       const playing = !audio.paused && !audio.ended;
       audio.src = t.src;
-      if (at > 0) audio.addEventListener('loadedmetadata', () => { audio.currentTime = at; }, { once: true });
+      if (at > 0) seekWhenLoaded(at);
       if (playing || play) audio.play().catch(() => {});
     }
     syncMediaSession();
@@ -151,12 +151,23 @@ audio.addEventListener('timeupdate', () => {
   lastGood = audio.currentTime;
 });
 
+/** Seeks to `at` once this source's metadata is in. Another track set before then is left alone:
+ *  the listener would otherwise fire on it and jump it to the old position. */
+function seekWhenLoaded(at: number, then?: () => void) {
+  const src = audio.src;
+  audio.addEventListener('loadedmetadata', () => {
+    if (audio.src !== src) return;
+    audio.currentTime = at;
+    then?.();
+  }, { once: true });
+}
+
 function reload() {
   if (!track || reloads >= 2) return;
   reloads++;
   const at = lastGood;
   audio.src = track.src;
-  if (at > 0) audio.addEventListener('loadedmetadata', () => { audio.currentTime = at; lastGood = at; }, { once: true });
+  if (at > 0) seekWhenLoaded(at, () => { lastGood = at; });
   audio.play().catch(() => {});
 }
 

@@ -15,23 +15,68 @@ pub const SAFE_INPUT: [&str; 2] = ["-protocol_whitelist", "file,pipe"];
 /// A hard limit on how long one media file may be decoded or encoded (6 hours of audio).
 pub const MAX_MEDIA_SECS: &str = "21600";
 
-/// Kills `child` if `done` is not set within `timeout`, so callers can read its output directly.
-pub fn watchdog(child: &Arc<Mutex<Child>>, timeout: Duration) -> Arc<AtomicBool> {
-    let done = Arc::new(AtomicBool::new(false));
-    let (child, flag) = (Arc::clone(child), Arc::clone(&done));
-    std::thread::spawn(move || {
-        let start = Instant::now();
-        while !flag.load(Ordering::Acquire) {
-            if start.elapsed() > timeout {
-                if let Ok(mut c) = child.lock() {
-                    let _ = c.kill();
+/// A child process with a time limit. `wait` never holds the lock while the child runs, so the
+/// limit can always kill it; dropping it (any early return) kills and reaps the child.
+pub struct Supervised {
+    child: Arc<Mutex<Child>>,
+    done: Arc<AtomicBool>,
+}
+
+impl Supervised {
+    pub fn new(child: Child, timeout: Duration) -> Self {
+        let child = Arc::new(Mutex::new(child));
+        let done = Arc::new(AtomicBool::new(false));
+        let (c, flag) = (Arc::clone(&child), Arc::clone(&done));
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            while !flag.load(Ordering::Acquire) {
+                if start.elapsed() > timeout {
+                    if let Ok(mut c) = c.lock() {
+                        let _ = c.kill();
+                    }
+                    return;
                 }
-                return;
+                std::thread::sleep(Duration::from_millis(100));
             }
-            std::thread::sleep(Duration::from_millis(100));
+        });
+        Self { child, done }
+    }
+
+    pub fn take_stdout(&self) -> Result<std::process::ChildStdout, Failure> {
+        self.child
+            .lock()
+            .map_err(|_| "process handle poisoned")?
+            .stdout
+            .take()
+            .ok_or_else(|| "no stdout".into())
+    }
+
+    pub fn wait(&self) -> std::io::Result<std::process::ExitStatus> {
+        loop {
+            let polled = self
+                .child
+                .lock()
+                .map_err(|_| std::io::Error::other("process handle poisoned"))?
+                .try_wait()?;
+            if let Some(status) = polled {
+                self.done.store(true, Ordering::Release);
+                return Ok(status);
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
-    });
-    done
+    }
+}
+
+impl Drop for Supervised {
+    fn drop(&mut self) {
+        self.done.store(true, Ordering::Release);
+        if let Ok(mut c) = self.child.lock() {
+            if matches!(c.try_wait(), Ok(None)) {
+                let _ = c.kill();
+            }
+            let _ = c.wait();
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]

@@ -34,3 +34,14 @@ export async function poll<T>(read: () => Promise<T>, done: (value: T) => boolea
   }
   return undefined;
 }
+
+/** Runs `tick` every `ms` after the last one finished, until it says done (or throws): a slow
+ *  request can't overlap the next tick and redraw twice. */
+export function pollUntil(ms: number, tick: () => Promise<boolean>) {
+  const next = () => window.setTimeout(async () => {
+    let done = true;
+    try { done = await tick(); } catch { /* stop: the next visit starts over */ }
+    if (!done) next();
+  }, ms);
+  next();
+}

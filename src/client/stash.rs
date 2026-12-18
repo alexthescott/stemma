@@ -35,7 +35,7 @@ pub fn load(cfg: &Path, id: &str) -> Option<StashRecord> {
 }
 
 pub fn clear(cfg: &Path, id: &str) {
-    let _ = fs::remove_file(cfg.join(record_name(id)));
+    crate::client::remove_logged(&cfg.join(record_name(id)));
 }
 
 fn save(cfg: &Path, id: &str, rec: &StashRecord) -> ClientResult<()> {

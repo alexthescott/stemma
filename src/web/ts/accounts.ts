@@ -258,20 +258,31 @@ export async function passkeysDialog() {
       } }, 'remove')))));
   }
 
-  async function add() {
+  // A form rather than prompt(): the password is masked, a password manager can fill it, and iOS
+  // doesn't block it.
+  function add() {
     error.textContent = '';
-    const raw = prompt('name this passkey (for example, the device it is on):', deviceGuess());
-    if (raw === null) return;
-    const name = raw.trim();
-    const password = prompt('Enter your password to confirm it is you:');
-    if (!password) return;
-    addBtn.disabled = true;
-    try { await registerPasskey(name || undefined, password); await load(); }
-    catch (err) {
-      if (err instanceof PasskeyCancelled) return;
-      // The browser's own WebAuthn errors (e.g. SecurityError) explain more than a generic line.
-      error.textContent = err instanceof DOMException ? `passkey failed: ${err.message}` : errorText(err);
-    } finally { addBtn.disabled = false; }
+    const nameInput = h('input', { type: 'text', name: 'passkey-name', value: deviceGuess(), autocomplete: 'off' });
+    const passwordInput = h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true });
+    const d = formDialog({
+      title: 'add a passkey', ok: 'add passkey', focus: nameInput,
+      body: [
+        h('label', null, 'name (for example, the device it is on)', nameInput),
+        h('label', null, 'your password, to confirm it is you', passwordInput)],
+      canSubmit: () => passwordInput.value.length > 0,
+      submit: async (close) => {
+        addBtn.disabled = true;
+        try { await registerPasskey(nameInput.value.trim() || undefined, passwordInput.value); }
+        catch (err) {
+          if (err instanceof PasskeyCancelled) { close(); return; }
+          // The browser's own WebAuthn errors (e.g. SecurityError) explain more than a generic line.
+          throw err instanceof DOMException ? new FormError(`passkey failed: ${err.message}`) : err;
+        } finally { addBtn.disabled = false; }
+        close();
+        await load();
+      },
+    });
+    passwordInput.addEventListener('input', d.refresh);
   }
 
   await load();

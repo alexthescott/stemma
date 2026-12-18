@@ -294,7 +294,13 @@ pub fn mirror_once(
     let synced: BTreeMap<String, String> = match link.last_synced.as_deref() {
         Some(last) => fetch_manifest(&http, &link.project, last)
             .map(|v| v.into_iter().map(|e| (e.path, e.hash)).collect())
-            .unwrap_or_default(),
+            .unwrap_or_else(|e| {
+                // Empty is the safe side (every local file counts as unseen and is kept), but the
+                // report would then say the server has never seen any of them.
+                log_warn!("mirror", "{}: could not read the last-synced version: {e}", link.dir);
+                voice.say("Could not read the version this folder last matched; treating every local file as new.");
+                BTreeMap::new()
+            }),
         None => BTreeMap::new(),
     };
 

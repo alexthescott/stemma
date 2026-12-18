@@ -26,3 +26,17 @@ export async function poll(read, done, opts) {
     }
     return undefined;
 }
+/** Runs `tick` every `ms` after the last one finished, until it says done (or throws): a slow
+ *  request can't overlap the next tick and redraw twice. */
+export function pollUntil(ms, tick) {
+    const next = () => window.setTimeout(async () => {
+        let done = true;
+        try {
+            done = await tick();
+        }
+        catch { /* stop: the next visit starts over */ }
+        if (!done)
+            next();
+    }, ms);
+    next();
+}

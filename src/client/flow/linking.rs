@@ -34,14 +34,24 @@ pub(super) fn state_files(id: &str) -> [String; 6] {
 /// Forgets the folder's saved state in the config directory; the folder itself is not touched.
 pub fn forget(cfg: &Path, link: &Link) {
     for name in state_files(&link_id(&link.dir)) {
-        let _ = fs::remove_file(cfg.join(name));
+        crate::client::remove_logged(&cfg.join(name));
     }
 }
 
-pub(super) fn move_state(cfg: &Path, from: &str, to: &str) {
+/// A file that did not move would leave the relinked folder without its resume or stash record.
+pub(super) fn move_state(cfg: &Path, from: &str, to: &str) -> ClientResult<()> {
     for (old, new) in state_files(from).into_iter().zip(state_files(to)) {
-        let _ = fs::rename(cfg.join(old), cfg.join(new));
+        match fs::rename(cfg.join(&old), cfg.join(new)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(ClientError::local(
+                    format!("cannot move the folder's state {old}"),
+                    e,
+                ));
+            }
+            _ => {}
+        }
     }
+    Ok(())
 }
 
 fn followed(cfg: &Path, dir: &str) -> ClientResult<Link> {
@@ -127,7 +137,7 @@ pub fn relink(cfg: &Path, old_dir: &str, new_dir: &Path) -> ClientResult<Link> {
             .cloned()
             .ok_or_else(|| ClientError::Local("the link was lost while saving".into()))
     })?;
-    move_state(cfg, &link_id(old_dir), &link_id(&new_str));
+    move_state(cfg, &link_id(old_dir), &link_id(&new_str))?;
     Ok(relinked)
 }
 

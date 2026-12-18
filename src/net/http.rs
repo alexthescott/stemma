@@ -78,6 +78,9 @@ pub fn agent_builder() -> ureq::config::ConfigBuilder<ureq::typestate::AgentScop
     ureq::Agent::config_builder()
         .tls_config(tls())
         .http_status_as_error(false)
+        // Never follow: a redirect keeps the request-signature headers (only Authorization and
+        // cookies are dropped), so a peer could pass them on to another host. A 3xx is an answer.
+        .max_redirects(0)
         .user_agent(format!("stemma/{}", env!("CARGO_PKG_VERSION")))
 }
 
@@ -512,6 +515,51 @@ mod tests {
             started.elapsed() < Duration::from_secs(20),
             "{:?}",
             started.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_redirect_is_returned_not_followed() {
+        use super::Http;
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+        let elsewhere = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let elsewhere_port = elsewhere.local_addr().unwrap().port();
+        let reached = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&reached);
+        elsewhere.set_nonblocking(true).unwrap();
+        std::thread::spawn(move || {
+            for _ in 0..50 {
+                if elsewhere.accept().is_ok() {
+                    flag.store(true, Ordering::Release);
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        });
+        let peer = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = peer.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut sock, _)) = peer.accept() {
+                let mut buf = [0u8; 4096];
+                let _ = sock.read(&mut buf);
+                let _ = sock.write_all(
+                    format!(
+                        "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:{elsewhere_port}/x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+        let server =
+            super::super::host::parse_server_url(&format!("http://127.0.0.1:{port}")).unwrap();
+        let reply = Http::new(&server, None).get("/api/peer/hello").unwrap();
+        assert_eq!(reply.status, 307);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(
+            !reached.load(Ordering::Acquire),
+            "the redirect was followed"
         );
     }
 }

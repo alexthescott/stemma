@@ -68,7 +68,10 @@ pub fn load(dir: &Path) -> ClientResult<Credentials> {
     if uses_vault(dir) {
         for (server, entry) in &mut creds.servers {
             if entry.token.is_empty() {
-                entry.token = vault::read(&vault_target(server)).unwrap_or_default();
+                match vault::read(&vault_target(server)) {
+                    Some(t) => entry.token = t,
+                    None => log_warn!("creds", "no token for {server} in Credential Manager"),
+                }
             }
         }
     }

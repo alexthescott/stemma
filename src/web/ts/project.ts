@@ -2,7 +2,7 @@ import { formDialog } from './formdialog.js';
 import { h, clear, fmtBytes, fmtDate, shortId, windowBox } from './dom.js';
 import { get, post, del, sendFile, urls, deleteProjectUrl, ApiError } from './api.js';
 import { renderViewer } from './viewer.js';
-import { openUploadDialog, setUploadContext, collectDropped } from './upload.js';
+import { openUploadDialog, claimUploadContext, collectDropped } from './upload.js';
 import { openShareDialog, openAccessDialog } from './share.js';
 import { openMergeDialog } from './merge.js';
 import { openDeleteLineDialog, openDeletedLinesDialog, openTidyDialog, canDeleteLine, lineNote } from './lines.js';
@@ -119,6 +119,7 @@ export function hashFor(project: string, { line, snap, path }: PageTarget = {}) 
 }
 
 export async function projectView(root: HTMLElement, name: string, params: Record<string, string>, me: string) {
+  const setUploadContext = claimUploadContext(); // before any await: the navigation this page belongs to
   // log/tree are fetched in parallel, keyed by the URL's line; if `detail` resolves a different
   // line (stale or invalid `line` param), the guess is discarded and refetched.
   const guessLine = params.line || 'main';
@@ -434,11 +435,12 @@ function moreMenu(items: MoreMenuItem[]) {
   });
   menu.append(list);
   menu.addEventListener('keydown', (e) => { if (e.key === 'Escape') { close(); menu.querySelector('summary')!.focus(); } });
-  const outside = (e: MouseEvent) => {
-    if (!menu.isConnected) document.removeEventListener('click', outside); // page was re-rendered
-    else if (!menu.contains(e.target as Node)) close();
-  };
-  document.addEventListener('click', outside);
+  // Listening only while open, so a re-rendered page doesn't leave a listener per render behind.
+  const outside = (e: MouseEvent) => { if (!menu.isConnected || !menu.contains(e.target as Node)) close(); };
+  menu.addEventListener('toggle', () => {
+    if (menu.open) document.addEventListener('click', outside);
+    else document.removeEventListener('click', outside);
+  });
   return menu;
 }
 
@@ -685,8 +687,10 @@ function forkDialog(project: string, snapshotId: string) {
       const line = nameInput.value.trim();
       await post(urls.forkLine(project), { from: snapshotId, line });
       close();
-      location.hash = hashFor(project, { line });
-      if (location.hash === hashFor(project, { line })) location.reload();
+      // Compared before assigning (after, it is always equal, and a reload stops playback and uploads).
+      const target = hashFor(project, { line });
+      if (location.hash === target) window.dispatchEvent(new HashChangeEvent('hashchange'));
+      else location.hash = target;
     },
   });
 }

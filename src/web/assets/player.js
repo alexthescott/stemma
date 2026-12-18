@@ -26,7 +26,7 @@ export function loadTrack(t, { play = false } = {}) {
             const playing = !audio.paused && !audio.ended;
             audio.src = t.src;
             if (at > 0)
-                audio.addEventListener('loadedmetadata', () => { audio.currentTime = at; }, { once: true });
+                seekWhenLoaded(at);
             if (playing || play)
                 audio.play().catch(() => { });
         }
@@ -162,6 +162,17 @@ audio.addEventListener('timeupdate', () => {
         reloads = 0;
     lastGood = audio.currentTime;
 });
+/** Seeks to `at` once this source's metadata is in. Another track set before then is left alone:
+ *  the listener would otherwise fire on it and jump it to the old position. */
+function seekWhenLoaded(at, then) {
+    const src = audio.src;
+    audio.addEventListener('loadedmetadata', () => {
+        if (audio.src !== src)
+            return;
+        audio.currentTime = at;
+        then?.();
+    }, { once: true });
+}
 function reload() {
     if (!track || reloads >= 2)
         return;
@@ -169,7 +180,7 @@ function reload() {
     const at = lastGood;
     audio.src = track.src;
     if (at > 0)
-        audio.addEventListener('loadedmetadata', () => { audio.currentTime = at; lastGood = at; }, { once: true });
+        seekWhenLoaded(at, () => { lastGood = at; });
     audio.play().catch(() => { });
 }
 export function resume() {

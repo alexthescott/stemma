@@ -72,7 +72,7 @@ async function hostView(root: HTMLElement) {
     const up = await poll(async () => {
       try {
         const r = await fetch('/api/instance', { cache: 'no-store' });
-        return r.ok && (await r.json() as Instance).kind === 'host';
+        return r.ok && ((await r.json()) as Partial<Instance> | null)?.kind === 'host';
       } catch { return false; /* the address is between servers */ }
     }, Boolean, { every: 500, tries: 120 });
     if (up) return;

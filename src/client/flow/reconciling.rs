@@ -273,7 +273,15 @@ pub fn reapply(
     let trash = root.join(TRASH_DIR).join(stamp());
     // What the folder holds now is the node's version, so that is the "base" for what is replaced.
     let current_base: Vec<Entry> = match link.last_synced.as_deref() {
-        Some(l) => base_entries(&http, link, cfg, &id, l).unwrap_or_default(),
+        // Empty is the safe side: every replaced file is then kept in the trash first.
+        Some(l) => base_entries(&http, link, cfg, &id, l).unwrap_or_else(|e| {
+            log_warn!(
+                "reconcile",
+                "{}: could not read the last-synced version: {e}",
+                link.dir
+            );
+            Vec::new()
+        }),
         None => Vec::new(),
     };
     let src = StashSource {

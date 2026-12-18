@@ -102,6 +102,7 @@ pub async fn delete_project(
             r.delete_project_and_reclaim(pid, &protect, RECLAIM_GRACE)
         })
         .await?;
+    state.forget_chunk_sizes();
     Ok(Json(json!({
         "deleted": plan.project,
         "snapshots_removed": plan.snapshots_removed,
@@ -225,6 +226,7 @@ pub async fn purge_history(
             }))
         })
         .await?;
+    state.forget_chunk_sizes();
     Ok(Json(out))
 }
 

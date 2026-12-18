@@ -773,6 +773,53 @@ pub struct HttpSource<'a> {
 use crate::net::http::Reply;
 use crate::platform::now_secs as now;
 
+/// A project uid as nodes make them (32 lowercase hex digits); it goes into request paths.
+fn is_uid(s: &str) -> bool {
+    s.len() == 32 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn parse_projects(b: &serde_json::Value) -> Result<Vec<(String, String)>, String> {
+    let list = b["projects"]
+        .as_array()
+        .ok_or("the peer's project list was not understood")?;
+    list.iter()
+        .map(|p| match (p["name"].as_str(), p["uid"].as_str()) {
+            (Some(name), Some(uid)) if is_uid(uid) => Ok((name.to_owned(), uid.to_owned())),
+            _ => Err(format!("the peer's project list was not understood: {p}")),
+        })
+        .collect()
+}
+
+/// An unknown access level (a newer peer) skips that member with a log line; anything else that
+/// is not understood fails the list, so a pull never quietly drops a grant.
+fn parse_members(list: &[serde_json::Value]) -> Result<Vec<RemoteMember>, String> {
+    let mut out = Vec::new();
+    for m in list {
+        let (Some(home), Some(user), Some(name), Some(access)) = (
+            m["home"].as_str(),
+            m["user"].as_i64(),
+            m["name"].as_str(),
+            m["access"].as_str(),
+        ) else {
+            return Err(format!("the peer's member list was not understood: {m}"));
+        };
+        let Ok(access) = Access::parse_grantable(access) else {
+            log_warn!(
+                "peer",
+                "skipping member {name} of {home}: unknown access {access:?}"
+            );
+            continue;
+        };
+        out.push(RemoteMember {
+            home: home.to_owned(),
+            user,
+            name: name.to_owned(),
+            access,
+        });
+    }
+    Ok(out)
+}
+
 impl Source for HttpSource<'_> {
     fn projects(&self) -> Result<Vec<(String, String)>, String> {
         let b = Reply::into_body(self.http.signed(
@@ -782,19 +829,7 @@ impl Source for HttpSource<'_> {
             &self.signer,
             now(),
         )?)?;
-        Ok(b["projects"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|p| {
-                        Some((
-                            p["name"].as_str()?.to_owned(),
-                            p["uid"].as_str()?.to_owned(),
-                        ))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default())
+        parse_projects(&b)
     }
 
     fn refs(&self, uid: &str) -> Result<Vec<(String, Option<Hash>)>, String> {
@@ -907,18 +942,7 @@ impl Source for HttpSource<'_> {
         let list = body["members"]
             .as_array()
             .ok_or("the peer's member list was not understood")?;
-        Ok(Some(
-            list.iter()
-                .filter_map(|m| {
-                    Some(RemoteMember {
-                        home: m["home"].as_str()?.to_owned(),
-                        user: m["user"].as_i64()?,
-                        name: m["name"].as_str()?.to_owned(),
-                        access: Access::parse_grantable(m["access"].as_str()?).ok()?,
-                    })
-                })
-                .collect(),
-        ))
+        Ok(Some(parse_members(list)?))
     }
 
     fn object(&self, uid: &str, id: &Hash, snapshot: &Hash, max: u64) -> Result<Vec<u8>, String> {
@@ -978,6 +1002,40 @@ mod tests {
     use super::*;
     use crate::model::ManifestEntry;
     use crate::repo::testkit::by;
+
+    #[test]
+    fn a_peer_project_list_with_a_bad_entry_is_refused_not_trimmed() {
+        let uid = "0123456789abcdef0123456789abcdef";
+        let ok = serde_json::json!({"projects": [{"name": "album", "uid": uid}]});
+        assert_eq!(
+            parse_projects(&ok).unwrap(),
+            [("album".to_owned(), uid.to_owned())]
+        );
+        for bad in [
+            serde_json::json!({"projects": [{"name": "album"}]}),
+            serde_json::json!({"projects": [{"name": "album", "uid": "../../api/x"}]}),
+            serde_json::json!({}),
+        ] {
+            assert!(parse_projects(&bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_peer_member_list_fails_on_a_broken_entry_and_skips_only_unknown_access() {
+        let m = |access: serde_json::Value| serde_json::json!({"home": "h", "user": 1, "name": "Ana", "access": access});
+        assert_eq!(parse_members(&[m("editor".into())]).unwrap().len(), 1);
+        assert_eq!(
+            parse_members(&[m("some-future-level".into())])
+                .unwrap()
+                .len(),
+            0
+        );
+        assert!(parse_members(&[m(serde_json::Value::Null)]).is_err());
+        assert!(parse_members(&[
+            serde_json::json!({"home": "h", "name": "Ana", "access": "editor"})
+        ])
+        .is_err());
+    }
     use crate::repo::ProjectId;
     use crate::repo::Who;
 

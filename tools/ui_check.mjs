@@ -35,6 +35,7 @@ import { playback } from './ui/playback.mjs';
 import { live } from './ui/live.mjs';
 import { nodegone } from './ui/nodegone.mjs';
 import { layout } from './ui/layout.mjs';
+import { reviewfixes } from './ui/reviewfixes.mjs';
 
 async function main() {
   for (const port of [A_PORT, B_PORT, LOCAL_PORT, SETUP_PORT, CDP_PORT]) await portFree(port);
@@ -110,8 +111,8 @@ async function main() {
   const ctx = { page, A, B, aUrl, bUrl, bCode, nodeA, errors };
   // In order: signin is late because it takes the tab to the laptop and back, and the passkey kept
   // for localhost does not survive that. Everything after it starts from a fresh page and changes no
-  // settings. layout comes before nodegone, which stops the mini.
-  const scenarios = { account, player, settings, lines, nodes, folders, projectfolders, plates, desktop, convert, localsync, firstrun, themes, signin, move, worker, playback, live, layout, nodegone };
+  // settings. layout and reviewfixes come before nodegone, which stops the mini.
+  const scenarios = { account, player, settings, lines, nodes, folders, projectfolders, plates, desktop, convert, localsync, firstrun, themes, signin, move, worker, playback, live, layout, reviewfixes, nodegone };
   if (only && !scenarios[only]) throw new Error(`no scenario called ${only} (there are: ${Object.keys(scenarios).join(', ')})`);
   for (const [name, run] of Object.entries(scenarios)) if (!only || only === name) await run(ctx);
 }

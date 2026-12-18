@@ -50,7 +50,18 @@ export function stripCommonRoot(items) {
     return { items: items.map((i) => ({ ...i, path: i.path.slice(root.length + 1) })), root };
 }
 let context = null;
-export function setUploadContext(ctx) { context = ctx; }
+let claims = 0;
+/** Where a drop goes now (read by the UI check). */
+export const uploadContextNow = () => context;
+/** Clears the drop target; every navigation starts here, which voids earlier claims. */
+export function setUploadContext(ctx) { claims++; context = ctx; }
+/** Taken when a page starts loading; setting through it does nothing once the person has moved on,
+ *  so a slow page that finishes late can't make drops elsewhere upload into it. */
+export function claimUploadContext() {
+    const mine = claims;
+    return (ctx) => { if (mine === claims)
+        context = ctx; };
+}
 /** A project name from what was dropped: the folder, else the .zip, else a placeholder. */
 export function suggestProjectName(items) {
     let name = '';

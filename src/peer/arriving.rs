@@ -61,7 +61,13 @@ impl ArrivalFile {
             quick: true,
             ..Default::default()
         };
-        let _ = crate::platform::write_atomic(&self.path, &text, how);
+        if let Err(e) = crate::platform::write_atomic(&self.path, &text, how) {
+            log_warn_once!(
+                "peer",
+                "could not write pull progress to {}: {e}",
+                self.path.display()
+            );
+        }
     }
 }
 
