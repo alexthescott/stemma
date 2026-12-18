@@ -252,7 +252,8 @@ fn seal(file: &File, tmp: &Path, e: &Entry) -> Result<(), DownError> {
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = if e.executable { 0o755 } else { 0o644 };
-        let _ = fs::set_permissions(tmp, fs::Permissions::from_mode(mode));
+        fs::set_permissions(tmp, fs::Permissions::from_mode(mode))
+            .map_err(|x| failed("cannot set a file's permissions", x))?;
     }
     #[cfg(not(unix))]
     let _ = (tmp, e);
@@ -407,4 +408,22 @@ pub(in crate::client) fn fetch_tree(
         })
         .collect::<ClientResult<Vec<Entry>>>()?;
     Ok((entries, dirs))
+}
+
+#[cfg(all(test, unix))]
+mod seal_tests {
+    use super::*;
+
+    #[test]
+    fn a_file_whose_permissions_cannot_be_set_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = File::create(dir.path().join("real")).unwrap();
+        let e = Entry {
+            path: "run.sh".into(),
+            size: 0,
+            hash: String::new(),
+            executable: true,
+        };
+        assert!(seal(&file, &dir.path().join("gone"), &e).is_err());
+    }
 }
