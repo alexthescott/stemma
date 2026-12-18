@@ -85,7 +85,10 @@ mod tests {
         // Something in the way that a rename cannot replace: a folder with a file in it.
         fs::create_dir_all(cfg.path().join(first_new).join("in-the-way")).unwrap();
         assert!(move_state(cfg.path(), &old, &new).is_err());
-        assert!(cfg.path().join(first_old).exists(), "the state stays where it was");
+        assert!(
+            cfg.path().join(first_old).exists(),
+            "the state stays where it was"
+        );
     }
 
     #[test]
