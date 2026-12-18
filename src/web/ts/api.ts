@@ -160,6 +160,7 @@ export const urls = {
   archive: (project: string) => `${proj(project)}/archive`,
   restore: (project: string) => `${proj(project)}/restore`,
   folder: (project: string) => `${proj(project)}/folder`,
+  plate: (project: string) => `${proj(project)}/plate`,
   cover: (project: string, version?: string | null) => `${proj(project)}/cover${version ? `?v=${version}` : ''}`,
   peerSync: (project: string) => `${proj(project)}/peer-sync`,
   projectNodes: (project: string) => `${proj(project)}/nodes`,

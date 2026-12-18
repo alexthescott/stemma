@@ -239,6 +239,7 @@ fn project_routes() -> Router<AppState> {
         )
         .route("/api/archived-projects", get(api::list_archived))
         .route("/api/projects/{project}/folder", post(api::place_project))
+        .route("/api/projects/{project}/plate", post(api::reroll_plate))
         .route("/api/sync/overview", get(api::sync_overview))
         .route("/api/projects/{project}/purge", post(api::purge_history))
         .route("/api/projects/{project}/remove", post(api::remove_paths))

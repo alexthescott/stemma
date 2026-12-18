@@ -8,6 +8,7 @@ import { knownNames, rememberName } from './knownnames.js';
 import { passkeysSupported, loginWithPasskey, PasskeyCancelled } from './webauthn.js';
 import { homeButtons } from './vouch.js';
 import type { ArchivedProject, ArrivingProject, Project, ProjectFolder, SignedIn } from './model.js';
+import { plateParams, plateUrl } from './chladni.js';
 import { folderHead, folderTile, moveButton, newFolderDialog, openMoveMenu } from './projectfolders.js';
 import type { UploadItem } from './upload.js';
 import { errorText } from './util.js';
@@ -78,6 +79,14 @@ function card(p: Project, follows: ReturnType<typeof followsFrom>, folders: Proj
   // A 1-bit dithered plate, picked by name so each project keeps its own.
   const n = nameHash(p.name);
   const art = h('span', { class: 'card-art', 'aria-hidden': 'true', 'data-art': String(n % 4), 'data-flip': String((n >>> 2) & 1), 'data-tint': String(((n >>> 3) & 3) === 0 ? 1 : 0) });
+  // The project's own Chladni plate, from the seed the server keeps for it; the name-picked plate
+  // above stays only for a server too old to send one.
+  if (p.plate != null) {
+    delete art.dataset.art; delete art.dataset.flip;
+    art.dataset.plate = '1';
+    art.dataset.tint = plateParams(p.plate).tint ? '1' : '0';
+    art.style.setProperty('--plate', `url("${plateUrl(p.plate)}")`);
+  }
   // Their own photo, dithered by the server, replaces the built-in plate. `?v=` busts the cache on change.
   if (p.cover) {
     art.dataset.cover = '1';

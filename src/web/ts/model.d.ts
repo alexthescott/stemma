@@ -75,6 +75,8 @@ export interface Project {
   owners?: string[];
   member_count?: number;
   deleted_lines?: number;
+  /** The seed of its generated picture (`/api/projects` only); see chladni.ts. */
+  plate?: number;
   /** Which of the signed-in person's own folders it sits in (`/api/projects` only). */
   folder?: number | null;
 }

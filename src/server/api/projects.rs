@@ -55,6 +55,7 @@ fn list_entry(r: &Repo, p: &ProjectInfo, access: &Access) -> Result<Value, RepoE
         "owners": r.owners(p.id)?,
         "member_count": r.members(p.id)?.len(),
         "cover": r.cover_version(p.id)?,
+        "plate": r.plate(p.id)?,
         "lines": lines.iter().map(|(n, h)| json!({"name": n, "head": h.as_ref().map(|h| h.to_hex())})).collect::<Vec<_>>(),
     }))
 }
@@ -529,4 +530,20 @@ pub async fn log(
         })
         .await?;
     Ok(Json(json!({ "snapshots": snapshots })))
+}
+
+/// A different generated picture for the project, for everyone who sees it on this node.
+pub async fn reroll_plate(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let who = sess.who();
+    let plate = state
+        .with_repo(move |r| {
+            let pid = r.require(&project, who, Access::Editor)?;
+            r.reroll_plate(pid)
+        })
+        .await?;
+    Ok(Json(json!({ "plate": plate })))
 }

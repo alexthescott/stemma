@@ -207,6 +207,8 @@ label[hidden], fieldset[hidden] { display: none; }
 /* four plates x mirrored x highlight-tinted: sixteen looks, so neighbours rarely match */
 .card-art[data-flip="1"]::before { transform: scaleX(-1); }
 .card-art[data-tint="1"]::before { background-color: var(--sig); }
+/* a project's generated Chladni plate (chladni.ts); tinted like the built-in plates, never flipped */
+.card-art[data-plate]::before { -webkit-mask-image: var(--plate); mask-image: var(--plate); transform: none; }
 /* a project's own photo, dithered server-side to the same kind of 1-bit mask; never flipped or tinted */
 .card-art[data-cover]::before { -webkit-mask-image: var(--cover); mask-image: var(--cover); transform: none; background-color: var(--ink); }
 /* the plate inks the photo's dark areas; in dark themes ink is light, so swap roles to keep the photo positive */

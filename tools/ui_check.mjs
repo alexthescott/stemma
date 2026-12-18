@@ -24,6 +24,7 @@ import { signin } from './ui/signin.mjs';
 import { move } from './ui/move.mjs';
 import { folders } from './ui/folders.mjs';
 import { projectfolders } from './ui/projectfolders.mjs';
+import { plates } from './ui/plates.mjs';
 import { desktop } from './ui/desktop.mjs';
 import { localsync } from './ui/localsync.mjs';
 import { firstrun } from './ui/firstrun.mjs';
@@ -109,7 +110,7 @@ async function main() {
   // In order: signin is late because it takes the tab to the laptop and back, and the passkey kept
   // for localhost does not survive that. Everything after it starts from a fresh page and changes no
   // settings. layout comes before nodegone, which stops the mini.
-  const scenarios = { account, player, settings, lines, nodes, folders, projectfolders, desktop, localsync, firstrun, themes, signin, move, worker, playback, live, layout, nodegone };
+  const scenarios = { account, player, settings, lines, nodes, folders, projectfolders, plates, desktop, localsync, firstrun, themes, signin, move, worker, playback, live, layout, nodegone };
   if (only && !scenarios[only]) throw new Error(`no scenario called ${only} (there are: ${Object.keys(scenarios).join(', ')})`);
   for (const [name, run] of Object.entries(scenarios)) if (!only || only === name) await run(ctx);
 }

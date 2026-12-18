@@ -53,26 +53,32 @@ function deleteDialog(f: ProjectFolder, count: number, refresh: () => void) {
 
 const place = (project: string, folder: number | null) => post(urls.folder(project), { folder });
 
-/** The "move to folder" menu for one project. */
+/** One project's menu: which folder it sits in, and (for editors) a different picture. */
 export function openMoveMenu(p: Project, folders: ProjectFolder[], at: { x: number; y: number }, restore: Element | null, refresh: () => void) {
   const go = (folder: number | null) => async () => {
     try { await place(p.name, folder); refresh(); } catch (err) { alert(errorText(err)); }
   };
+  const reroll = async () => {
+    try { await post(urls.plate(p.name)); refresh(); } catch (err) { alert(errorText(err)); }
+  };
   openMenu({
-    x: at.x, y: at.y, restore, label: `move ${p.name}`,
+    x: at.x, y: at.y, restore, label: `${p.name} actions`,
     items: [
       { heading: 'move to folder' },
       ...folders.map((f) => ({ label: f.name, checked: p.folder === f.id, onclick: go(f.id) })),
       { label: 'no folder', checked: p.folder == null, onclick: go(null) },
       { sep: true },
       { label: 'new folder\u2026', onclick: () => newFolderDialog(refresh, (f) => place(p.name, f.id)) },
+      // A cover photo hides the generated picture, so there is nothing to change then.
+      (p.access === 'owner' || p.access === 'editor') && !p.cover && { sep: true },
+      (p.access === 'owner' || p.access === 'editor') && !p.cover && { label: 'new picture', hint: 'for everyone', onclick: reroll },
     ],
   });
 }
 
-/** A small button beside a project card that opens its folder menu. */
+/** A small button beside a project card that opens its menu. */
 export function moveButton(p: Project, folders: ProjectFolder[], refresh: () => void) {
-  const b = h('button', { type: 'button', class: 'card-move', 'aria-label': `move ${p.name} to a folder`, 'aria-haspopup': 'menu', title: 'move to folder' }, '\u22EF');
+  const b = h('button', { type: 'button', class: 'card-move', 'aria-label': `${p.name} actions`, 'aria-haspopup': 'menu', title: 'folder and picture' }, '\u22EF');
   b.addEventListener('click', (e) => {
     e.preventDefault();
     const r = b.getBoundingClientRect();

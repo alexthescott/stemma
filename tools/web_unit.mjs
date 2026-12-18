@@ -66,3 +66,20 @@ for (const [proto, host, want] of [
   ['http:', '100.20.2.3', true],
 ]) assert.equal(sentInTheClear(proto, host), want, `${proto}//${host}`);
 console.log('plain http ok');
+
+// Project pictures: the same seed draws the same plate, and seeds spread over the whole range.
+const { PAIRS, PLATE_COUNT, plateParams, plateInk } = await import('../src/web/assets/chladni.js');
+assert.equal(PAIRS.length, 58, 'mode pairs n < m <= 12, none too plain or too dense');
+assert.equal(PLATE_COUNT, 16_800, 'the number of distinct plates');
+assert.deepEqual(plateParams(12345), plateParams(12345));
+assert.deepEqual(plateInk(plateParams(12345), 32, 24), plateInk(plateParams(12345), 32, 24));
+const looks = new Set();
+for (let s = 0; s < 2000; s++) looks.add(JSON.stringify(plateParams((s * 2654435761) >>> 0)));
+// 16,800 plates with weighted choices: 2000 seeds repeat ~150 by chance, not hundreds.
+assert.ok(looks.size > 1750, `2000 seeds gave ${looks.size} different plates`);
+for (const seed of [0, 1, 0xffffffff, 777]) {
+  const ink = plateInk(plateParams(seed), 64, 48);
+  const share = ink.reduce((a, b) => a + b, 0) / ink.length;
+  assert.ok(share > 0.02 && share < 0.98, `seed ${seed}: a picture, not a blank or a solid block (${share.toFixed(2)})`);
+}
+console.log('chladni ok');

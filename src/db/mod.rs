@@ -502,6 +502,11 @@ CREATE TABLE project_folder_items (
 );
 CREATE INDEX project_folder_items_folder ON project_folder_items(folder_id);
 ",
+    // How many times a project's generated picture was asked to change (docs/spec.md, "Project
+    // pictures"). This node only, like `project_covers`.
+    r"
+ALTER TABLE projects ADD COLUMN plate_roll INTEGER NOT NULL DEFAULT 0;
+",
 ];
 
 #[derive(Debug)]
