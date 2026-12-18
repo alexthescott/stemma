@@ -8,6 +8,7 @@ import { uniqueName, nameProblem, parentOf, baseName, join, splitName } from './
 import { planPaste, planDuplicate, planMove } from './deskplan.js';
 import { pickFolder } from './movepicker.js';
 import { openInfo as showInfo } from './fileinfo.js';
+import { openConvertDialog } from './convert.js';
 export function makeCommands(d) {
     const { ctx, project, line, canEdit, pending, surface, flash, stage, commit, refuse, select, paintSelection, itemOf, targets } = d;
     function open(it) {
@@ -204,8 +205,25 @@ export function makeCommands(d) {
         a.click();
         a.remove();
     }
+    /** Lands next to the original, under a name not yet taken when the person adds it. */
+    function convert(it, format) {
+        if (!it.origin)
+            return;
+        openConvertDialog({
+            project, ref: ctx.ref, path: it.origin, format,
+            add: canEdit ? (id, size, name) => {
+                const dir = parentOf(it.path);
+                const path = join(dir, uniqueName(d.staged, dir, name));
+                if (!stage({ op: 'converted', path, id, size }))
+                    return false;
+                select([path], { focus: false });
+                flash(`${baseName(path)} added. it’s saved with the other changes.`);
+                return true;
+            } : null,
+        });
+    }
     return {
-        open, newFolder, newTextFile, removeSelected, copyToClip, pasteInto, duplicate, moveTo, copyTo,
+        convert, open, newFolder, newTextFile, removeSelected, copyToClip, pasteInto, duplicate, moveTo, copyTo,
         movePicker, startRename, canEditText, editText, openInfo, download,
     };
 }

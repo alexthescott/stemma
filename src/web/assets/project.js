@@ -359,6 +359,11 @@ function pendingTextView(container, f) {
         ? h('p', { class: 'muted' }, 'empty so far. use “edit text” to write something.')
         : (isMd ? renderMarkdown(f.content) : h('pre', { class: 'text-preview' }, f.content))));
 }
+function pendingConvertedView(container, f) {
+    const name = f.path.split('/').pop();
+    const src = `/api/conversions/${encodeURIComponent(f.converted)}/file`;
+    container.append(h('div', { class: 'viewer-head' }, h('h2', null, name), h('div', { class: 'muted' }, `${fmtBytes(f.size)} · converted, not saved yet`)), h('div', { class: 'viewer-body' }, h('audio', { controls: true, preload: 'none', src })));
+}
 function browserWindows(c) {
     const { name, tree, line, snapParam, go, canEdit, edit, readOnlyWhy, upload, removal, meta, onDone, path } = c;
     if (!tree)
@@ -407,6 +412,8 @@ function browserWindows(c) {
         clear(viewer);
         if (f.content != null)
             pendingTextView(viewer, f);
+        else if (f.converted)
+            pendingConvertedView(viewer, f);
         else {
             renderViewer(viewer, { project: name, ref: tree.snapshot, entry: { ...f, path: f.origin, displayName: f.path }, folderCover: f.kind === 'audio' ? findFolderCover(tr, f) : null, siblings: f.kind === 'audio' ? audioSiblings(tr, f, hrefFor) : null, pinned: !!snapParam });
             viewer.append(fileMetaPanel(meta, f.file_hash));

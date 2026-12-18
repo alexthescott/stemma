@@ -1,4 +1,5 @@
 import { KEYS } from './deskutil.js';
+import { CONVERT_FORMATS, alreadyIs, convertible } from './convert.js';
 const menuItem = (label, onclick, extra = {}) => ({ label, onclick, ...extra });
 export function fileMenuItems(s, act) {
     const { sel, ctx } = s;
@@ -23,6 +24,10 @@ export function fileMenuItems(s, act) {
             out.push(menuItem('Edit text…', () => act.editText(one.path)));
         if (one.origin)
             out.push(menuItem('Download', () => act.download(one.path)));
+        // From the saved file, so not one with a pending text edit.
+        if (one.origin && one.state !== 'edited' && convertible(one.kind, one.origin)) {
+            out.push(...CONVERT_FORMATS.filter((f) => !alreadyIs(one.origin, f)).map((f) => menuItem(`Convert to ${f}…`, () => act.convert(one, f))));
+        }
     }
     // Only a folder the saved version already has: one made or moved in this session has no zip yet.
     if (one.isDir && one.state === '')

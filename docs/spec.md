@@ -26,7 +26,7 @@ The headline features:
 - No real-time co-editing. Files are versioned snapshots, not live documents.
 - No DAW plugin or DAW-project parsing or path rewriting (note it as a known problem, see §9, but do not solve it yet).
 - No multi-node sync, user permissions, comments, or public share links in Phase 1.
-- No video transcoding in Phase 1 (video files are stored and downloadable, with a generic icon).
+- No video transcoding (video files are stored and downloadable, with a generic icon). Taking the sound out of a video is allowed: see §6a.
 - No cloud-specific code. Keep the blob store behind a trait so S3-compatible backends can be added later.
 - No telemetry, analytics, or network calls home. Ever.
 
@@ -126,6 +126,15 @@ Previews are keyed by **content hash**, never by path, so they are shared across
 - Audio gets waveform peaks as a compact JSON array (via `ffmpeg` decoding to mono PCM, then downsampling to at most 16,384 peaks, one per sample for short files, the maximum of each group for longer ones; see `docs/decisions/2026-11-30-preview-waveform-peaks.md`), plus a browser-friendly streaming proxy (for example MP3/AAC or Opus) for lossless or exotic formats (WAV/AIFF/FLAC are heavy). Always serve HTTP **Range** requests so scrubbing works.
 - Everything else gets a generic icon by extension.
 - Generation runs in a bounded background worker pool. The UI shows a placeholder and updates when ready. A failed preview is recorded (`status = failed`) and never retried in a hot loop.
+
+## 6a. Converting sound
+
+A person can convert one sound or video file to **wav** or **mp3** from the file's right-click menu. Unlike a preview, the result is a new file a person keeps, not derived data:
+
+- Anyone who can read the project can convert; the result waits on the node for 12 hours, for that person only, like an unsaved upload. They download it, or (editors only) add it to the project as a pending change next to the original, saved with the next version. The original is never changed.
+- Quality is the most the format allows, never less than the source: a wav keeps the source's sample rate, channels and bit depth (24-bit for lossy sound); an mp3 is 320 kbps, with the sample rate and channels brought down only where mp3 can't hold them. See `docs/decisions/2026-12-18-audio-conversion-quality.md`.
+- Only the first sound stream is converted, with its tags. Video is never re-encoded.
+- One conversion runs at a time on a node; a person may have two waiting.
 
 ## 7. Phase 1 scope (build this first, nothing else)
  

@@ -64,6 +64,10 @@ is the way round.
 - [~] Setup run again over it (same version, then a newer one): no "file in use" error, settings kept.
       Same version, over a running install, silent: done 2026-12-13 (exit 0, services back, settings and store
       untouched, `verify` OK). A newer version, and the interactive run, are still open.
+- [ ] Convert to mp3 works with the bundled ffmpeg: right-click a WAV (or a video) ▸ **Convert to mp3…**
+      finishes, downloads and plays. The Windows ffmpeg is cross-built with LAME 3.100 (whose 2017
+      configure scripts are the risk); the release workflow checks the encoder is present, not that it
+      runs. `ffmpeg -hide_banner -encoders | findstr libmp3lame` beside `stemma.exe` is the quick look.
 - [ ] Settings ▸ Apps ▸ Uninstall: the Start entry and background parts go, the store stays.
 - [~] Unplug the store's USB stick while Stemma runs: the page says the drive is not connected, and
       serving resumes when it is back. Automated on Windows since 2026-12-14

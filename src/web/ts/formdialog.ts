@@ -14,6 +14,8 @@ export interface FormDialogOptions {
   ok?: string;
   /** Classes of the submit button; `button primary` unless it deletes something. */
   okClass?: string;
+  /** The other button's label; `cancel` unless closing loses nothing. */
+  cancel?: string;
   className?: string;
   /** Focused (and selected, if text) once the dialog is open. */
   focus?: HTMLInputElement;
@@ -57,7 +59,7 @@ export function formDialog(o: FormDialogOptions): FormDialog {
     ...o.body,
     error,
     h('div', { class: 'row end' },
-      h('button', { type: 'button', class: 'button', onclick: close }, 'cancel'),
+      h('button', { type: 'button', class: 'button', onclick: close }, o.cancel ?? 'cancel'),
       ok)));
   refresh();
   whenClosed(dialog);

@@ -1,7 +1,7 @@
 use super::signin::{login, logout, me, status};
 use super::state::AppState;
 use super::{
-    account_move, accounts, api, assets, avatar, edit, events, filemeta, local, locality,
+    account_move, accounts, api, assets, avatar, convert, edit, events, filemeta, local, locality,
     node_info, node_proxy, nodes, peer, prefs, reach, session, storage, tokens, upload, vouch,
     webauthn,
 };
@@ -288,6 +288,9 @@ fn project_routes() -> Router<AppState> {
         .route("/api/projects/{project}/merge", post(api::merge))
         .route("/api/projects/{project}/undo-merge", post(api::undo_merge))
         .route("/api/projects/{project}/edit", post(edit::edit))
+        .route("/api/projects/{project}/convert", post(convert::start))
+        .route("/api/conversions/{id}", get(convert::status))
+        .route("/api/conversions/{id}/file", get(convert::download))
         .route("/api/projects/{project}/filemeta", get(filemeta::get))
         .route(
             "/api/projects/{project}/filemeta/label",

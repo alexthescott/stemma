@@ -54,6 +54,7 @@ lines (`/comment-audit` does this); name it `YYYY-MM-DD-<area>-<topic>.md`.
 | [model-stored-manifest-decode](decisions/2026-12-01-model-stored-manifest-decode.md) | stored manifests skip the re-encode when their hash matches |
 | [preview-prebuild](decisions/2026-11-30-preview-prebuild.md) | pre-building previews in the background |
 | [preview-waveform-peaks](decisions/2026-11-30-preview-waveform-peaks.md) | how many peaks a waveform keeps |
+| [audio-conversion-quality](decisions/2026-12-18-audio-conversion-quality.md) | what a wav or mp3 conversion keeps from the source |
 | [repo-history-purge](decisions/2026-11-30-repo-history-purge.md) | purge rewrites one project's history and nothing else |
 | [repo-live-backup](decisions/2026-11-30-repo-live-backup.md) | backups run while the server is serving |
 | [repo-project-deletion](decisions/2026-11-30-repo-project-deletion.md) | deleting a project removes index rows, re-homes shared snapshots |

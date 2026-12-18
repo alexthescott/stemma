@@ -107,6 +107,15 @@ export interface AudioProbe {
   bit_rate?: number;
   tags?: AudioTags;
 }
+export interface ConversionStatus {
+  id: string;
+  name: string;
+  format: string;
+  state: 'queued' | 'running' | 'done' | 'failed';
+  progress: number;
+  size?: number;
+  error?: string;
+}
 export interface Waveform { peaks: number[]; duration: number }
 
 export interface FileNote { id: string; text: string; author: string; at: number; mine?: boolean }

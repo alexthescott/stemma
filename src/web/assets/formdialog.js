@@ -28,7 +28,7 @@ export function formDialog(o) {
             }
             if (dialog.open)
                 refresh();
-        } }, h('h2', null, o.title), ...o.body, error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: close }, 'cancel'), ok)));
+        } }, h('h2', null, o.title), ...o.body, error, h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: close }, o.cancel ?? 'cancel'), ok)));
     refresh();
     whenClosed(dialog);
     document.body.append(dialog);

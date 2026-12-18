@@ -241,10 +241,10 @@ export function fileDesktop(ctx) {
         itemOf, selectedItems, targets, select, paintSelection, render,
     });
     const commands = makeCommands(desk);
-    const { open, newFolder, newTextFile, removeSelected, copyToClip, pasteInto, duplicate, moveTo, copyTo, movePicker, startRename, canEditText, editText, openInfo, download, } = commands;
+    const { open, newFolder, newTextFile, removeSelected, copyToClip, pasteInto, duplicate, moveTo, copyTo, movePicker, startRename, canEditText, editText, openInfo, download, convert, } = commands;
     const menuActions = {
         newFolder, newTextFile, pasteInto, setView, setSort, openInfo, targets, copyToClip, movePicker,
-        duplicate, removeSelected, open, editText, download, startRename, fail,
+        duplicate, removeSelected, open, editText, download, startRename, fail, convert,
         selectAll: () => select(desk.items.map((i) => i.path)),
     };
     function showMenu(x, y, restore) {

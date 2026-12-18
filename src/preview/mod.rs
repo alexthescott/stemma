@@ -5,6 +5,7 @@ use crate::failure::Failure;
 use crate::locks::{LockOrRecover, RwLockOrRecover};
 pub mod audio;
 pub mod avatar;
+pub mod convert;
 pub mod dither;
 pub mod ffmpeg;
 pub mod photo;
