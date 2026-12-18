@@ -45,10 +45,35 @@ opens the same store.
 
 - The page's text is lowercase throughout, matching the rest of the design.
 
+**Fixes**
+
+- Erasing files from history (purge) could delete a piece of a file that a later version still
+  needed, when that file shared bytes with an erased one (silence in audio, or a copy under another
+  name). The later version then failed to open. Purge now checks every version it rewrites.
+- An upload cut off mid-file and resumed could write the file twice over itself. A commit that the
+  page gave up on is kept, so trying again works instead of saying the upload is gone.
+- Dropping files right after leaving a project page, before it finished loading, could upload them
+  into that project. They now go where you are.
+- Making a line no longer reloads the page, which stopped playback and uploads in progress.
+- After a restart or a dropped connection, the page could keep hiding the people page, admin mode and
+  folders until you reloaded it. It now asks again.
+- A failed preview no longer leaves a copy of the file (possibly gigabytes) in the store's `tmp`
+  folder.
+- Adding a passkey asks for your password in a masked field, which password managers can fill,
+  instead of a browser prompt that showed it.
+- A text preview of a very large file no longer loads the whole file.
+- A downloaded script or program keeps its "can run" permission, or the sync says it couldn't.
+- Moving a linked folder fails with a message if its sync records can't move with it, instead of
+  quietly losing them.
+
 **Security**
 
 - Dependencies with advisories updated, including ed25519-dalek 3 (RUSTSEC-2026-0620) and serde_json
   (RUSTSEC-2026-0649, RUSTSEC-2026-0650).
+- Stemma no longer follows HTTP redirects. A node could answer a signed request with a redirect,
+  and the request's signature headers would go along to the other address.
+- A paired node's list of projects or members is refused if it isn't understood, rather than
+  trimmed without a word.
 
 **Known issues**
 
