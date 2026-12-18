@@ -5,8 +5,6 @@ use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const SAMPLE_RATE: u32 = 8000;
@@ -73,20 +71,12 @@ pub fn waveform_json(ffmpeg_bin: &Path, src: &Path) -> Result<String, Failure> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("could not start ffmpeg: {e}"))?;
-    let child = Arc::new(Mutex::new(child));
-    let done = ffmpeg::watchdog(&child, Duration::from_secs(30 * 60));
-    let mut stdout = child
-        .lock()
-        .map_err(|_| "ffmpeg handle poisoned")?
-        .stdout
-        .take()
-        .ok_or("no ffmpeg stdout")?;
+    let child = ffmpeg::Supervised::new(child, Duration::from_secs(30 * 60));
+    let mut stdout = child.take_stdout()?;
 
     let mut peaks = Peaks::new();
     read_samples(&mut stdout, &mut peaks)?;
-    let status = child.lock().map_err(|_| "ffmpeg handle poisoned")?.wait();
-    done.store(true, Ordering::Release);
-    let status = status?;
+    let status = child.wait()?;
     let (windows, total) = peaks.finish();
     if !status.success() || total == 0 {
         return Err("ffmpeg could not decode any audio".into());
@@ -230,6 +220,9 @@ pub fn summarize_probe(raw: &[u8]) -> Result<String, Failure> {
     .to_string())
 }
 
+/// The most ffprobe output read.
+const PROBE_CAP: u64 = 4 << 20;
+
 pub fn probe_json(ffprobe_bin: &Path, src: &Path) -> Result<String, Failure> {
     let child = Command::new(ffprobe_bin)
         .args(["-v", "error"])
@@ -241,20 +234,15 @@ pub fn probe_json(ffprobe_bin: &Path, src: &Path) -> Result<String, Failure> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("could not start ffprobe: {e}"))?;
-    let child = Arc::new(Mutex::new(child));
-    let done = ffmpeg::watchdog(&child, Duration::from_secs(60));
-    let stdout = child
-        .lock()
-        .map_err(|_| "ffprobe handle poisoned")?
-        .stdout
-        .take()
-        .ok_or("no ffprobe stdout")?;
+    let child = ffmpeg::Supervised::new(child, Duration::from_secs(60));
+    let stdout = child.take_stdout()?;
     // Metadata is small; a file that makes ffprobe print megabytes is not worth reading.
     let mut raw = Vec::new();
-    let read = stdout.take(4 << 20).read_to_end(&mut raw);
-    let status = child.lock().map_err(|_| "ffprobe handle poisoned")?.wait();
-    done.store(true, Ordering::Release);
-    read?;
+    stdout.take(PROBE_CAP).read_to_end(&mut raw)?;
+    if raw.len() as u64 >= PROBE_CAP {
+        return Err("ffprobe printed too much about this file".into());
+    }
+    let status = child.wait();
     if !status.is_ok_and(|s| s.success()) {
         return Err("ffprobe could not read this file".into());
     }
@@ -285,6 +273,45 @@ pub fn make_proxy(ffmpeg_bin: &Path, src: &Path, dest: &Path) -> Result<(), Fail
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    fn fake_tool(dir: &Path, script: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join("tool");
+        std::fs::write(&p, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_ffprobe_that_prints_too_much_is_refused_promptly() {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = fake_tool(
+            dir.path(),
+            "yes aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa | head -c 6000000",
+        );
+        let src = dir.path().join("a.wav");
+        std::fs::write(&src, b"x").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(probe_json(&tool, &src));
+        });
+        let got = rx
+            .recv_timeout(Duration::from_secs(20))
+            .expect("probe_json did not return");
+        assert!(got.is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dropping_a_supervised_child_kills_and_reaps_it() {
+        let child = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = child.id().to_string();
+        drop(ffmpeg::Supervised::new(child, Duration::from_secs(600)));
+        let alive = Command::new("kill").args(["-0", &pid]).status().unwrap();
+        assert!(!alive.success(), "sleep {pid} is still running");
+    }
 
     #[test]
     fn peaks_keep_the_loudest_sample_of_each_window_and_stay_bounded() {

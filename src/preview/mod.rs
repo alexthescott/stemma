@@ -368,10 +368,63 @@ fn publish(
     Ok(rel)
 }
 
+/// Removes everything a job left in `tmp/` (its input copy and half-made outputs) on any exit,
+/// a panic included: the input can be gigabytes on the store's drive.
+struct TmpStem<'a> {
+    dir: &'a Path,
+    stem: &'a str,
+}
+
+impl Drop for TmpStem<'_> {
+    fn drop(&mut self) {
+        for e in fs::read_dir(self.dir).into_iter().flatten().flatten() {
+            let name = e.file_name();
+            let rest = name.to_string_lossy();
+            // `pv-…-1` must not take `pv-…-10`'s files: the stem is followed by `.` or `-`.
+            if rest
+                .strip_prefix(self.stem)
+                .is_some_and(|r| r.starts_with('.') || r.starts_with('-'))
+            {
+                let _ = fs::remove_file(e.path());
+            }
+        }
+    }
+}
+
+/// Sum of the stored chunk sizes, without reading them.
+fn stored_size(blobs: &dyn BlobStore, chunks: &[Hash]) -> Result<u64, Failure> {
+    let mut total = 0u64;
+    for c in chunks {
+        total = total.saturating_add(blobs.stat(c).map_err(|e| e.to_string())?.size);
+    }
+    Ok(total)
+}
+
 fn process(shared: &Shared, job: &Job) {
     let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let stem = format!("pv-{}-{n}", &job.content.to_hex()[..16]);
     let input = shared.tmp.join(format!("{stem}.{}", safe_ext(&job.ext)));
+    let _cleanup = TmpStem {
+        dir: &shared.tmp,
+        stem: &stem,
+    };
+
+    // Refuse an image too big to decode before copying it out of the store.
+    if job.class == Class::Image && thumbs::decodable_natively(&job.ext) {
+        let refusal = match stored_size(&*shared.blobs, &job.chunks) {
+            Ok(len) if len > MAX_NATIVE_IMAGE_BYTES => Some(Failure::from(format!(
+                "image is too large to thumbnail ({len} bytes)"
+            ))),
+            Ok(_) => None,
+            Err(e) => Some(e),
+        };
+        if let Some(msg) = refusal {
+            for kind in kinds_for(job.class, &job.ext) {
+                record(shared, &job.content, kind, &Err(msg.clone()));
+            }
+            return;
+        }
+    }
 
     let materialize = || -> Result<(), Failure> {
         let file = File::create(&input)?;
@@ -379,7 +432,6 @@ fn process(shared: &Shared, job: &Job) {
         Ok(())
     };
     if let Err(msg) = materialize() {
-        let _ = fs::remove_file(&input);
         for kind in kinds_for(job.class, &job.ext) {
             record(shared, &job.content, kind, &Err(msg.clone()));
         }
@@ -391,7 +443,6 @@ fn process(shared: &Shared, job: &Job) {
         Class::Image => build_thumbs(shared, job, &input, &stem),
         Class::Audio => build_audio(shared, job, &input, &stem),
     }
-    let _ = fs::remove_file(&input);
 }
 
 fn build_cover(shared: &Shared, job: &Job, input: &Path, stem: &str) {
@@ -519,7 +570,35 @@ fn make_thumb(
 
 #[cfg(test)]
 mod tests {
-    use super::{Class, Kind};
+    use super::{Class, Kind, TmpStem};
+    use std::fs;
+
+    #[test]
+    fn a_jobs_temp_files_go_even_when_it_panics() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in [
+            "pv-ab-1.wav",
+            "pv-ab-1-cover.png",
+            "pv-ab-10.wav",
+            "up-x.part",
+        ] {
+            fs::write(dir.path().join(name), b"x").unwrap();
+        }
+        let r = std::panic::catch_unwind(|| {
+            let _cleanup = TmpStem {
+                dir: dir.path(),
+                stem: "pv-ab-1",
+            };
+            panic!("a decoder bug");
+        });
+        assert!(r.is_err());
+        let mut left: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["pv-ab-10.wav", "up-x.part"]);
+    }
 
     #[test]
     fn kind_names_are_pinned_and_round_trip() {
