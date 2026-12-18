@@ -1,6 +1,8 @@
 ---
 name: comment-audit
 description: Strictly audit source comments in the current diff (or named files) — delete anything the code already says, move design rationale into ADRs under docs/decisions/, cut hazard notes to one line, flag unlinked TODOs — without changing any code. Use before a PR, after a large generated change, or when asked to "clean up comments" / "audit comments".
+argument-hint: "[files...]"
+allowed-tools: Bash(python3 tools/comment_check.py:*), Bash(git diff:*), Read, Grep
 ---
 
 # Comment audit
