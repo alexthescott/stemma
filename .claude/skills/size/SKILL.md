@@ -1,6 +1,8 @@
 ---
 name: size
 description: Report how big the Stemma repo is, on disk (working tree, .git, target/, node_modules, screenshots, largest files) and in source (lines of Rust, TypeScript, generated JS, tests, docs; per module area; longest files). Use for "how big is the repo", "size check", "what is bloating", "where is the code", or before a PR that adds assets or large modules.
+argument-hint: "[--check | --json | --top N | --save FILE | --baseline FILE]"
+allowed-tools: Bash(python3 tools/size.py:*), Bash(git count-objects:*), Read
 ---
 
 # Repo size
@@ -8,17 +10,17 @@ description: Report how big the Stemma repo is, on disk (working tree, .git, tar
 Read-only. Run:
 
 ```
-python3 .claude/skills/size/size.py            # text report
-python3 .claude/skills/size/size.py --top 30   # longer lists
-python3 .claude/skills/size/size.py --json     # everything, machine-readable
-python3 .claude/skills/size/size.py --check    # exit 1 past a ceiling; prints only the breaches
-python3 .claude/skills/size/size.py --save OUT.json            # keep headline metrics
-python3 .claude/skills/size/size.py --baseline OLD.json        # print deltas against a saved run
+python3 tools/size.py            # text report
+python3 tools/size.py --top 30   # longer lists
+python3 tools/size.py --json     # everything, machine-readable
+python3 tools/size.py --check    # exit 1 past a ceiling; prints only the breaches
+python3 tools/size.py --save OUT.json            # keep headline metrics
+python3 tools/size.py --baseline OLD.json        # print deltas against a saved run
 ```
 
 ## Budget (`--check`)
 
-Ceilings live in `.claude/skills/size/size_budget.json`: tracked bytes, `.git`, screenshots, the longest production Rust file, production lines, plus a per-file cap on bytes and on production lines, with `allow_large` / `allow_long` lists for reviewed exceptions. `--check` also fails when a `src/web/ts/*.ts` has no generated `assets/*.js` (forgotten `npm run build`). Like `tools/perf_budget.json`: raise a ceiling only with the number that justifies it, and say why in the commit. Adding to an allow list means the file was looked at.
+Ceilings live in `tools/size_budget.json`: tracked bytes, `.git`, screenshots, the longest production Rust file, production lines, plus a per-file cap on bytes and on production lines, with `allow_large` / `allow_long` lists for reviewed exceptions. `--check` also fails when a `src/web/ts/*.ts` has no generated `assets/*.js` (forgotten `npm run build`). Like `tools/perf_budget.json`: raise a ceiling only with the number that justifies it, and say why in the commit. Adding to an allow list means the file was looked at.
 
 ## What it measures
 

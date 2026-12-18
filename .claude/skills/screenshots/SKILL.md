@@ -1,6 +1,7 @@
 ---
 name: screenshots
 description: Regenerate the README screenshots (docs/screenshots) and run the UI end-to-end check against throwaway nodes. Use before opening or updating a PR that touches the web UI, or when asked for "new screenshots".
+allowed-tools: Bash(cargo build:*), Bash(node tools/ui_check.mjs:*), Bash(python3 tools/shots_check.py:*), Bash(git status:*), Read
 ---
 
 # README screenshots + UI check

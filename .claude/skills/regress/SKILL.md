@@ -1,6 +1,8 @@
 ---
 name: regress
-description: Run the Stemma regression battery (fmt, clippy, cargo tests, JS syntax, and optionally the headless UI end-to-end check) and report only what regressed. Use before commits, before PRs, after a refactor, or when asked to "run the tests" / "check for regressions".
+description: Run the Stemma regression battery (fmt, clippy, cargo tests, TypeScript build, JS syntax, comment links; --full adds the headless UI check, exposure probe, cargo audit, perf budget and screenshot check) and report only what regressed. Use before commits, before PRs, after a refactor, or when asked to "run the tests" / "check for regressions".
+argument-hint: "[--full | --slow]"
+allowed-tools: Bash(tools/regress.sh:*), Bash(tools/needs.sh:*), Read, Grep
 ---
 
 # Regression battery

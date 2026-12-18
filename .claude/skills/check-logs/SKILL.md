@@ -1,6 +1,8 @@
 ---
 name: check-logs
 description: Scan the Stemma service logs (serve, watch, tray) for errors, panics, repeated warnings and crash loops, then summarize and diagnose. Use for "check the logs", "anything wrong with the server", "what went wrong", or after a redeploy.
+argument-hint: "[--around TIME | --lines N]"
+allowed-tools: Bash(python3 tools/check_logs.py:*), Bash(launchctl list:*), Read, Grep
 ---
 
 # Check Stemma logs

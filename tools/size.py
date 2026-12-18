@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stemma size report: bytes on disk and lines of source. Read-only.
 
-Usage: python3 .claude/skills/size/size.py [--top N] [--json]
+Usage: python3 tools/size.py [--top N] [--json]
          [--check]            exit 1 if any ceiling in size_budget.json is passed
          [--save FILE]        write the metrics as JSON (for later --baseline)
          [--baseline FILE]    print deltas against a saved run

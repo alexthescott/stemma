@@ -1,6 +1,8 @@
 ---
 name: exposure-check
 description: Attack throwaway Stemma nodes the way the internet would, in all three exposures (local/LAN, tailnet, public URL behind Cloudflare Tunnel or Caddy), and optionally probe the real public address read-only. Use before a PR that touches src/server/, auth, sessions, routing, headers or anything about how a node is reached; after changing hosting docs or config; when asked to "check security", "harden", "is it safe to expose", or before pointing a domain at a node.
+argument-hint: "[--live URL | --config DATA_DIR]"
+allowed-tools: Bash(cargo build:*), Bash(python3 tools/exposure_check.py:*), Read, Grep
 ---
 
 # Exposure check
