@@ -266,7 +266,12 @@ pub fn scan_and_hash(
     let sc = scan(root, rules)?;
     let mut cache = load_cache(cfg, id);
     let hashed = hash_files(&sc.files, &mut cache, started, |_, _| {})?;
-    let _ = save_cache(cfg, id, &cache);
+    if let Err(e) = save_cache(cfg, id, &cache) {
+        log_warn_once!(
+            "scan",
+            "could not save the hash cache ({e}); every scan will re-hash"
+        );
+    }
     let hashes = hashed.into_iter().map(|h| (h.rel, h.hash)).collect();
     Ok((sc, hashes))
 }

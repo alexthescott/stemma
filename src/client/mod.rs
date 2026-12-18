@@ -469,10 +469,10 @@ pub fn unlink(target: &str, dir: &Path) -> CliResult {
         now.links.retain(|l| l.dir != gone.dir);
         Ok(())
     })?;
-    let _ = std::fs::remove_file(dir.join(format!("cache-{id}.json")));
+    remove_logged(&dir.join(format!("cache-{id}.json")));
     drop(lock);
-    let _ = std::fs::remove_file(dir.join(format!("link-{id}.lock")));
-    let _ = std::fs::remove_file(lock::holder_path(dir, &id));
+    remove_logged(&dir.join(format!("link-{id}.lock")));
+    remove_logged(&lock::holder_path(dir, &id));
     println!(
         "Unlinked {}. Nothing was deleted: the folder and everything already on the server stay as they are.",
         gone.dir
@@ -714,6 +714,16 @@ fn print_purge_plan(project: &str, plan: &serde_json::Value) {
         );
     }
     println!("  Other computers or nodes that already copied these files keep their copies.");
+}
+
+/// Removes a file the client keeps for itself; already gone is fine, anything else is logged
+/// (a stale state file left behind changes what the next sync believes).
+pub(crate) fn remove_logged(path: &std::path::Path) {
+    if let Err(e) = std::fs::remove_file(path) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            log_warn!("sync", "could not remove {}: {e}", path.display());
+        }
+    }
 }
 
 #[cfg(test)]

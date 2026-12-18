@@ -127,7 +127,8 @@ pub(in crate::client) fn install_new(tmp: &Path, dest: &Path) -> Result<(), Down
     };
     match fs::hard_link(tmp, dest) {
         Ok(()) => {
-            let _ = fs::remove_file(tmp);
+            // The file is in place; a leftover temporary would show up as a local addition.
+            crate::client::remove_logged(tmp);
             Ok(())
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(appeared()),

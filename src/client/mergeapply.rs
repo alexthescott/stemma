@@ -200,7 +200,7 @@ impl<'a, 't> Applying<'a, 't> {
             let Some(entry) = &it.source else { continue };
             let cur = current_hash(dest)?;
             if cur.as_deref() == Some(entry.hash.as_str()) {
-                let _ = fs::remove_file(tmp); // already in place
+                crate::client::remove_logged(tmp); // already in place
                 continue;
             }
             // A case-only rename was just done: the file here is the old name's.

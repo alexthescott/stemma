@@ -408,7 +408,12 @@ fn scan_folder(
         }
     })?;
     // Even if the rest fails, the hashes are still right.
-    let _ = scan::save_cache(cfg, id, &cache);
+    if let Err(e) = scan::save_cache(cfg, id, &cache) {
+        log_warn_once!(
+            "scan",
+            "could not save the hash cache ({e}); every scan will re-hash"
+        );
+    }
     Ok(FolderScan {
         hashed,
         dirs: sc.dirs,
@@ -594,12 +599,21 @@ pub(super) fn follow_purges(http: &Http, link: &mut Link) {
         return;
     };
     let url = format!("/api/projects/{}/alias?id={last}", enc(&link.project));
-    if let Ok(r) = http.get(&url) {
-        if let Some(now) = r.ok().then(|| r.body["id"].as_str()).flatten() {
-            if now != last {
-                link.last_synced = Some(now.to_owned());
+    match http.get(&url) {
+        Ok(r) if r.ok() => {
+            if let Some(now) = r.body["id"].as_str() {
+                if now != last {
+                    link.last_synced = Some(now.to_owned());
+                }
             }
         }
+        Ok(r) => log_warn!(
+            "sync",
+            "{}: could not follow purges (status {})",
+            link.dir,
+            r.status
+        ),
+        Err(e) => log_warn!("sync", "{}: could not follow purges: {e}", link.dir),
     }
 }
 

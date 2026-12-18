@@ -201,7 +201,7 @@ pub(in crate::client) fn clear_stale_parts(root: &Path, keep: &HashSet<PathBuf>)
             && is_part_name(&name.to_string_lossy())
             && !keep.contains(&entry.path())
         {
-            let _ = fs::remove_file(entry.path());
+            crate::client::remove_logged(&entry.path());
         }
     }
 }

@@ -92,7 +92,9 @@ fn write(cfg: &Path, name: &str, value: &impl Serialize) {
     };
     let file = name.rsplit('/').next().unwrap_or(name);
     // Only a note about the transfer: failing to write it must not replace the transfer's own error.
-    let _ = creds::write_private(&cfg.join(DIR), file, &text);
+    if let Err(e) = creds::write_private(&cfg.join(DIR), file, &text) {
+        log_warn_once!("sync", "could not record transfer progress ({e})");
+    }
 }
 
 fn read<T: for<'de> Deserialize<'de>>(cfg: &Path, name: &str) -> Option<T> {
