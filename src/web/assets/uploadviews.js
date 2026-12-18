@@ -7,9 +7,9 @@ export function nameChoiceView(plan, choice, onChange) {
     return [
         h('legend', null, `${plural(plan.renames.length, 'name')} can\u2019t exist on Windows`),
         h('p', { class: 'muted' }, `${plural(n, 'file')} affected. Projects must stay usable on every platform, so these need to change or be left out.`),
-        radio('names', 'rename', 'Rename them', 'Keeps every file. Bad characters become \u201C_\u201D and trailing dots or spaces are dropped (listed below).', choice === 'rename', onChange),
-        radio('names', 'skip', `Leave out these ${plural(n, 'file')}`, 'They are not uploaded. Everything else is.', choice === 'skip', onChange),
-        h('details', null, h('summary', null, 'Show the names'), h('ul', { class: 'mini-list' }, renames, plan.renames.length > 12 && h('li', { class: 'muted' }, `\u2026and ${plan.renames.length - 12} more`))),
+        radio('names', 'rename', 'rename them', 'keeps every file. bad characters become \u201C_\u201D and trailing dots or spaces are dropped (listed below).', choice === 'rename', onChange),
+        radio('names', 'skip', `Leave out these ${plural(n, 'file')}`, 'they are not uploaded. everything else is.', choice === 'skip', onChange),
+        h('details', null, h('summary', null, 'show the names'), h('ul', { class: 'mini-list' }, renames, plan.renames.length > 12 && h('li', { class: 'muted' }, `\u2026and ${plan.renames.length - 12} more`))),
     ];
 }
 export function applyNameChoice(state, choice) {
@@ -30,7 +30,7 @@ export function applyNameChoice(state, choice) {
 /** Nothing that arrived is sent twice, unless the node lost the upload, when a retry starts afresh. */
 export function failuresView(state, onRetry, onDiscard) {
     const n = state.failures.length;
-    return h('div', { class: 'error-box' }, h('strong', null, state.lost ? 'The node lost this upload' : `${plural(n, 'file')} didn\u2019t upload`), h('p', { class: 'muted' }, state.lost
+    return h('div', { class: 'error-box' }, h('strong', null, state.lost ? 'the node lost this upload' : `${plural(n, 'file')} didn\u2019t upload`), h('p', { class: 'muted' }, state.lost
         ? 'it probably restarted part way through. nothing was saved. uploading again sends everything from the start.'
         : 'the connection dropped or the node had a problem. everything else arrived; retrying sends only these.'), !state.lost && h('ul', { class: 'mini-list' }, state.failures.slice(0, 30).map((f) => h('li', null, `${f.item.path}: ${f.message}`)), n > 30 && h('li', null, `\u2026and ${n - 30} more`)), h('div', { class: 'row' }, h('button', { type: 'button', class: 'button', onclick: onDiscard }, 'discard this upload'), h('button', { type: 'button', class: 'button primary', onclick: onRetry }, state.lost ? 'upload again' : `retry ${plural(n, 'file')}`)));
 }
@@ -50,10 +50,10 @@ export function summaryView(s) {
     if (s.unchanged)
         parts.push(`${s.unchanged} unchanged`);
     // Build through h(): Element.append(null) would add the literal text "null".
-    const view = [h('div', null, h('p', { class: 'summary-line' }, parts.length ? parts.join(' · ') : 'Nothing to upload yet'), s.stripped_root && h('p', { class: 'muted' }, `using the contents of “${s.stripped_root}”.`), s.skipped ? h('p', { class: 'muted' }, `${plural(s.skipped, 'junk file')} skipped (.DS_Store, Backup folders, …).`) : null, list('New files', s.examples.added, s.added), list('Changed files', s.examples.modified, s.modified), list('Removed files', s.examples.removed, s.removed), s.warnings.map((w) => h('p', { class: 'muted' }, w)))];
+    const view = [h('div', null, h('p', { class: 'summary-line' }, parts.length ? parts.join(' · ') : 'nothing to upload yet'), s.stripped_root && h('p', { class: 'muted' }, `using the contents of “${s.stripped_root}”.`), s.skipped ? h('p', { class: 'muted' }, `${plural(s.skipped, 'junk file')} skipped (.DS_Store, Backup folders, …).`) : null, list('new files', s.examples.added, s.added), list('changed files', s.examples.modified, s.modified), list('removed files', s.examples.removed, s.removed), s.warnings.map((w) => h('p', { class: 'muted' }, w)))];
     const issues = s.problems;
     if (issues.length) {
-        view.push(h('div', { class: 'error-box' }, h('strong', null, 'This can’t be saved yet'), h('p', { class: 'muted' }, 'rename these on your computer (they can’t exist on every platform) and upload again.'), h('ul', { class: 'mini-list' }, issues.slice(0, 30).map((p) => h('li', null, p)), issues.length > 30 && h('li', null, `…and ${issues.length - 30} more`))));
+        view.push(h('div', { class: 'error-box' }, h('strong', null, 'this can’t be saved yet'), h('p', { class: 'muted' }, 'rename these on your computer (they can’t exist on every platform) and upload again.'), h('ul', { class: 'mini-list' }, issues.slice(0, 30).map((p) => h('li', null, p)), issues.length > 30 && h('li', null, `…and ${issues.length - 30} more`))));
     }
     else if (!s.can_commit && s.files) {
         view.push(h('p', { class: 'muted' }, 'this matches the current version exactly, so there is nothing to save.'));

@@ -9,7 +9,7 @@ const TEXT = new Set(['txt', 'md', 'markdown', 'json', 'csv', 'xml', 'yml', 'yam
 const TEXT_LIMIT = 64 * 1024;
 export const btn = (label, onclick, cls = 'button', disabled = false) => h('button', { type: 'button', class: cls, disabled, onclick }, label);
 export function previewView({ pv, src, into, from, note, onClose, onMerge, onReview }) {
-    const head = h('div', { class: 'stack' }, h('h2', null, `Merge ${src} into ${into}`), h('p', { class: 'muted' }, `you are bringing ${src}’s work into ${into}. nothing changes until you merge, and the result is one new version on ${into}. ${src} stays exactly as it is.`), h('div', { class: 'row wrap' }, h('label', { class: 'picker' }, 'bring in work from ', from), h('span', null, 'into'), h('strong', { class: 'badge' }, into)));
+    const head = h('div', { class: 'stack' }, h('h2', null, `merge ${src} into ${into}`), h('p', { class: 'muted' }, `you are bringing ${src}’s work into ${into}. nothing changes until you merge, and the result is one new version on ${into}. ${src} stays exactly as it is.`), h('div', { class: 'row wrap' }, h('label', { class: 'picker' }, 'bring in work from ', from), h('span', null, 'into'), h('strong', { class: 'badge' }, into)));
     if (pv.state === 'up_to_date') {
         return [head, h('p', null, `“${into}” already has everything from “${src}”. Nothing to merge.`),
             h('div', { class: 'row end' }, btn('close', onClose))];
@@ -34,8 +34,8 @@ export function previewView({ pv, src, into, from, note, onClose, onMerge, onRev
     if (need) {
         return [...summary, h('div', { class: 'row end' }, btn('cancel', onClose), btn(`review the ${plural(need, 'file')} →`, onReview, 'button primary'))];
     }
-    note.placeholder = `Merge ${src} into ${into}`;
-    return [...summary, h('label', null, 'Message (optional)', note),
+    note.placeholder = `merge ${src} into ${into}`;
+    return [...summary, h('label', null, 'message (optional)', note),
         h('div', { class: 'row end' }, btn('cancel', onClose), btn('merge', onMerge, 'button primary'))];
 }
 function sidePreview(project, ref, path, s) {
@@ -64,18 +64,18 @@ export function decideView({ project, pv, src, into, current, choices, note, onP
         type: 'button', class: `merge-nav-item${i === current ? ' current' : ''}`,
         onclick: () => onGoto(i),
     }, `${choices.has(x.path) ? '✓' : i === current ? '▸' : '·'} ${x.path}`)), pv.auto.length ? h('span', { class: 'muted' }, `+ ${plural(pv.auto.length, 'change')} come in on their own`) : null);
-    note.placeholder = `Merge ${src} into ${into}`;
+    note.placeholder = `merge ${src} into ${into}`;
     const ready = decided === pv.conflicts.length;
     return [
-        h('div', { class: 'row between wrap' }, h('h2', null, `Merge ${src} into ${into} · decide`), h('span', { class: 'badge' }, `${decided} of ${pv.conflicts.length} decided`)),
+        h('div', { class: 'row between wrap' }, h('h2', null, `merge ${src} into ${into} · decide`), h('span', { class: 'badge' }, `${decided} of ${pv.conflicts.length} decided`)),
         h('div', { class: 'merge-decide' }, nav, h('div', { class: 'stack' }, h('strong', null, c.path), h('p', { class: 'muted' }, `both sides changed this file after they split. pick what the merged version should hold.`), h('div', { class: 'merge-pair' }, card('ours', `keep ${into}’s`, into, c.ours), card('theirs', `take ${src}’s`, src, c.theirs)), c.ours && c.theirs ? h('div', { class: `merge-card both${choices.get(c.path) === 'both' ? ' picked' : ''}` }, radio('both', 'keep both'), h('p', { class: 'muted' }, `${into}’s stays where it is and ${src}’s is added beside it under another name. Nothing is lost.`)) : null)),
-        h('div', { class: 'merge-foot' }, h('label', null, 'Message', note), h('div', { class: 'row end' }, btn('back', onBack), current < pv.conflicts.length - 1 && !ready ? btn('next file →', () => onGoto(current + 1)) : null, btn('merge →', onMerge, 'button primary', !ready))),
+        h('div', { class: 'merge-foot' }, h('label', null, 'message', note), h('div', { class: 'row end' }, btn('back', onBack), current < pv.conflicts.length - 1 && !ready ? btn('next file →', () => onGoto(current + 1)) : null, btn('merge →', onMerge, 'button primary', !ready))),
     ];
 }
 export function doneView({ project, src, into, result: r, undone, canTidy, onClose, onUndone }) {
     if (undone) {
         return [
-            h('div', { class: 'merge-headline' }, h('span', { class: 'muted' }, 'undone'), h('strong', null, `${into} is back at ${shortId(r.previous)}`), h('span', null, `The merged result was kept on a line called “${undone}”, so you can look at it or merge it again.`)),
+            h('div', { class: 'merge-headline' }, h('span', { class: 'muted' }, 'undone'), h('strong', null, `${into} is back at ${shortId(r.previous)}`), h('span', null, `the merged result was kept on a line called “${undone}”, so you can look at it or merge it again.`)),
             h('div', { class: 'row end' }, btn('close', onClose, 'button primary')),
         ];
     }
@@ -105,7 +105,7 @@ export function doneView({ project, src, into, result: r, undone, canTidy, onClo
     return [
         h('div', { class: 'merge-headline done' }, h('span', { class: 'muted' }, r.fast_forward ? 'moved forward' : 'merged'), h('strong', null, `${src} is now in ${into}`), h('span', null, r.fast_forward
             ? `${into} now points at ${shortId(r.snapshot)}.`
-            : `New version ${shortId(r.snapshot)}. It has two parents: where ${into} was, and where ${src} was.`)),
+            : `new version ${shortId(r.snapshot)}. it has two parents: where ${into} was, and where ${src} was.`)),
         canTidy ? h('div', { class: 'merge-card' }, h('label', { class: 'radio compact' }, tidy, h('strong', null, `delete line “${src}” (restorable for 14 days)`)), h('p', { class: 'muted' }, `its work is all in ${into} now, so nothing is lost. left unticked, the line stays and keeps its “merged into ${into}” note. folders that follow ${src} can then follow ${into} in one step.`)) : '',
         r.previous ? h('div', { class: 'merge-card undo' }, h('strong', null, 'changed your mind?'), h('p', { class: 'muted' }, `put ${into} back at ${shortId(r.previous)}. the merged result isn’t deleted; it moves to a line of its own.`), btn(`move ${into} back to ${shortId(r.previous)}`, undo)) : '',
         err,

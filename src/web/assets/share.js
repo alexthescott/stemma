@@ -3,15 +3,15 @@ import { get, post, del, shareUrls } from './api.js';
 import { avatar } from './avatar.js';
 import { errorText } from './util.js';
 const LEVELS = [
-    ['viewer', 'Viewer', 'Can browse, download and fork into a project of their own.'],
-    ['editor', 'Editor', 'Can also upload new versions and create lines.'],
-    ['owner', 'Owner', 'Can also share the project with others.'],
+    ['viewer', 'viewer', 'can browse, download and fork into a project of their own.'],
+    ['editor', 'editor', 'can also upload new versions and create lines.'],
+    ['owner', 'owner', 'can also share the project with others.'],
 ];
-const LEVEL_LABEL = { owner: 'Owner', editor: 'Editor', viewer: 'Viewer' };
+const LEVEL_LABEL = { owner: 'owner', editor: 'editor', viewer: 'viewer' };
 // Any member may open it; owners get a button through to the share dialog.
 export async function openAccessDialog(project, me, { canManage = false } = {}) {
     const body = h('div', { class: 'stack' });
-    const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' }, h('h2', null, `Who can see ${project}`), body, h('div', { class: 'row end' }, canManage && h('button', { class: 'button', onclick: () => { dialog.close(); openShareDialog(project, me); } }, 'manage sharing…'), h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
+    const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' }, h('h2', null, `who can see ${project}`), body, h('div', { class: 'row end' }, canManage && h('button', { class: 'button', onclick: () => { dialog.close(); openShareDialog(project, me); } }, 'manage sharing…'), h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
     whenClosed(dialog);
     document.body.append(dialog);
     dialog.showModal();
@@ -28,7 +28,7 @@ export async function openAccessDialog(project, me, { canManage = false } = {}) 
 export async function openShareDialog(project, me) {
     const body = h('div', { class: 'stack' });
     const error = h('p', { class: 'error', role: 'alert' });
-    const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' }, h('h2', null, `Share ${project}`), h('p', { class: 'muted' }, 'this project is private: only the people listed here can see it, admins included. a project always keeps at least one owner, and its creator stays an owner.'), body, error, h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
+    const dialog = h('dialog', { class: 'wide' }, h('div', { class: 'stack' }, h('h2', null, `share ${project}`), h('p', { class: 'muted' }, 'this project is private: only the people listed here can see it, admins included. a project always keeps at least one owner, and its creator stays an owner.'), body, error, h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
     whenClosed(dialog);
     document.body.append(dialog);
     dialog.showModal();
@@ -50,7 +50,7 @@ export async function openShareDialog(project, me) {
         for (const m of members) {
             // The creator always stays an owner: show that, offer nothing to change.
             if (m.creator) {
-                list.append(h('li', { class: 'user-row' }, h('div', { class: 'user-who' }, avatar(m.user, 32), h('strong', null, m.user), m.user === me && h('span', { class: 'muted' }, ' (you)')), h('div', { class: 'row' }, h('span', { class: 'badge' }, 'creator'), h('span', { class: 'badge line' }, 'Owner'))));
+                list.append(h('li', { class: 'user-row' }, h('div', { class: 'user-who' }, avatar(m.user, 32), h('strong', null, m.user), m.user === me && h('span', { class: 'muted' }, ' (you)')), h('div', { class: 'row' }, h('span', { class: 'badge' }, 'creator'), h('span', { class: 'badge line' }, 'owner'))));
                 continue;
             }
             const sel = levelSelect(m.access);
@@ -71,7 +71,7 @@ export async function openShareDialog(project, me) {
                     catch (err) {
                         error.textContent = errorText(err);
                     }
-                } }, 'Remove'))));
+                } }, 'remove'))));
         }
         body.append(list);
         const taken = new Set(members.map((m) => m.user));
@@ -79,7 +79,7 @@ export async function openShareDialog(project, me) {
         if (candidates.length) {
             const who = h('select', { 'aria-label': 'Person' }, candidates.map((p) => h('option', { value: p }, p)));
             const level = levelSelect('viewer');
-            body.append(h('div', { class: 'add-member' }, h('strong', null, 'Add someone'), h('div', { class: 'row' }, who, level, h('button', { class: 'button primary small', onclick: async () => {
+            body.append(h('div', { class: 'add-member' }, h('strong', null, 'add someone'), h('div', { class: 'row' }, who, level, h('button', { class: 'button primary small', onclick: async () => {
                     try {
                         await post(shareUrls.members(project), { user: who.value, access: level.value });
                         await render();
@@ -87,7 +87,7 @@ export async function openShareDialog(project, me) {
                     catch (err) {
                         error.textContent = errorText(err);
                     }
-                } }, 'Share')), h('p', { class: 'muted' }, LEVELS.map(([, label, hint]) => `${label}: ${hint}`).join(' '))));
+                } }, 'share')), h('p', { class: 'muted' }, LEVELS.map(([, label, hint]) => `${label}: ${hint}`).join(' '))));
         }
         else {
             body.append(h('p', { class: 'muted' }, 'everyone on this server already has access. invite more people from the people page.'));

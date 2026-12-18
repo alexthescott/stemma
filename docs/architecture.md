@@ -195,7 +195,7 @@ the menu. Code: `src/tray/native_window.rs`, `src/tray/native_panels.rs`.
 - On macOS the window has the usual application, Edit and Window menus, because copy, paste and
   quit shortcuts come from the menu bar. wry's WKWebView leaves out `alert`, `confirm` and `prompt`
   (WebKit answers each as cancelled, silently), so the window adds them as native panels.
-- **Passkeys.** In an unsigned WKWebView, `PublicKeyCredential` exists but every ceremony fails with
+- Passkeys can't run in the window itself. In an unsigned WKWebView, `PublicKeyCredential` exists but every ceremony fails with
   `NotAllowedError`: Apple gives platform passkeys to an app's WebView only with the browser
   entitlement or an associated domain, and `localhost` cannot be one. An `ASWebAuthenticationSession`
   sheet does not help either: macOS hands it to the default browser (Firefox refused it at once), and
@@ -204,7 +204,7 @@ the menu. Code: `src/tray/native_window.rs`, `src/tray/native_panels.rs`.
   page runs the ceremony and goes to a one-time listener on `127.0.0.1` at a random path with the
   result. The window hands it to its page (`stemmaWindow.passkey`), which finishes the step with its
   own session as usual. The listener waits as long as the server keeps a ceremony (five minutes).
-  Windows works the same way, but it has not been tried there yet.
+  Windows works the same way, but nobody has tried it there yet.
 - `tests/it/window.rs` drives it headless: a debug build with `STEMMA_WINDOW_TEST` keeps the window
   unseen and out of the Dock, runs a probe script in the page, and prints the passkey page's address
   instead of opening it, so the test answers as the browser would. It needs a desktop session, so it

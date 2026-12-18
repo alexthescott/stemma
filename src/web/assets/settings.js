@@ -8,7 +8,7 @@ import { loadPrefs, savePrefs, currentPrefs } from './prefs.js';
 import { avatarEditor } from './avatar.js';
 import { errorText } from './util.js';
 const THEMES = [['light', 'light'], ['dark', 'dark'], ['system', 'follow system']];
-const sections = (current) => tabStrip('Settings', [
+const sections = (current) => tabStrip('settings', [
     { href: '#/settings', label: 'look & account', current: current === 'look' },
     { href: '#/settings/storage', label: 'storage', current: current === 'storage' },
 ]);
@@ -22,7 +22,7 @@ export async function settingsView(root, user, role = 'member', section = '') {
     }
     const prefs = (await loadPrefs()) || currentPrefs();
     if (!prefs)
-        throw new Error('Could not load your settings.');
+        throw new Error('could not load your settings.');
     clear(root);
     const msg = h('p', { class: 'settings-msg', role: 'status', 'aria-live': 'polite' });
     const say = (text, isError) => { msg.textContent = text; msg.classList.toggle('error', isError); };
@@ -57,7 +57,7 @@ export async function settingsView(root, user, role = 'member', section = '') {
             save({ accent: v.startsWith('#') ? v : `#${v}` }, `highlight: ${v}`);
         } }, h('label', { for: 'custom-accent' }, '> custom color', hex), wheel, h('button', { type: 'submit', class: 'button' }, 'use this color'), h('button', { type: 'button', class: 'button small', onclick: () => save({ accent: 'signal' }, 'highlight: signal') }, 'reset to signal'));
     const highlight = windowBox('highlight color', [
-        h('p', { class: 'tagline' }, 'The one color in the interface: primary buttons, the played part of a waveform, the current version, change marks. Everything else stays ink on paper.'),
+        h('p', { class: 'tagline' }, 'the one color in the interface: primary buttons, the played part of a waveform, the current version, change marks. everything else stays ink on paper.'),
         h('div', { class: 'accent-grid', role: 'group', 'aria-label': 'Highlight presets' }, picks.map((p) => p.btn)),
         custom,
         h('p', { class: 'muted' }, 'small text uses a darker or lighter shade of your color so it stays readable (4.5:1) in both themes. a color too close to either background is refused, with a note.'),
@@ -72,8 +72,8 @@ export async function settingsView(root, user, role = 'member', section = '') {
     ]);
     const account = windowBox('account', [
         avatarEditor(user),
-        h('p', { class: 'tagline' }, `Signed in as ${user}.`),
-        h('div', { class: 'theme-picks' }, h('button', { type: 'button', class: 'button', onclick: () => nameDialog(user) }, 'change name'), h('button', { type: 'button', class: 'button', onclick: () => passwordDialog() }, 'change password'), h('button', { type: 'button', class: 'button', title: 'Sign in with Touch ID, Face ID or your phone', onclick: () => passkeysDialog() }, 'passkeys'), h('button', { type: 'button', class: 'button', title: 'Computers signed in with the stemma command', onclick: () => devicesDialog() }, 'devices'), role === 'admin' ? '' : h('button', { type: 'button', class: 'button', title: 'Make a node of your own the place you sign in', onclick: () => moveHomeDialog() }, 'move to my node')),
+        h('p', { class: 'tagline' }, `signed in as ${user}.`),
+        h('div', { class: 'theme-picks' }, h('button', { type: 'button', class: 'button', onclick: () => nameDialog(user) }, 'change name'), h('button', { type: 'button', class: 'button', onclick: () => passwordDialog() }, 'change password'), h('button', { type: 'button', class: 'button', title: 'sign in with touch id, face id or your phone', onclick: () => passkeysDialog() }, 'passkeys'), h('button', { type: 'button', class: 'button', title: 'computers signed in with the stemma command', onclick: () => devicesDialog() }, 'devices'), role === 'admin' ? '' : h('button', { type: 'button', class: 'button', title: 'make a node of your own the place you sign in', onclick: () => moveHomeDialog() }, 'move to my node')),
     ]);
     const about = await aboutBox(role);
     root.append(h('div', { class: 'page-head' }, h('h1', null, 'settings'), h('span', { class: 'muted' }, `${user} · saved on this node · applies to every page`)), sections('look'), h('div', { class: 'settings-layout' }, h('div', null, highlight, msg, theme, account, about), h('div', { 'aria-label': 'Preview', role: 'region' }, previewPane('light'), previewPane('dark'))));
@@ -144,7 +144,7 @@ async function aboutBox(role) {
                 btn.disabled = false;
             }
         });
-        kids.push(h('p', { class: 'tagline' }, 'Stemma never looks for updates by itself. This asks github.com once, now, and sends nothing about you or this node.'), btn);
+        kids.push(h('p', { class: 'tagline' }, 'stemma never looks for updates by itself. this asks github.com once, now, and sends nothing about you or this node.'), btn);
     }
     kids.push(result);
     return windowBox('about', kids);

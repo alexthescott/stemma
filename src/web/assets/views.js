@@ -115,7 +115,7 @@ export async function projectsView(root) {
     const pickFiles = h('input', { type: 'file', multiple: true, hidden: true, onchange: (e) => start(collectPicked(e.target.files)) });
     const touch = matchMedia('(pointer: coarse)').matches;
     // Closed until "add project" is pressed; with no projects yet it starts open so the page isn't blank.
-    const hero = h('section', { class: 'hero-drop', id: 'new-project', hidden: projects.length > 0 }, h('div', { class: 'hero-icon', 'aria-hidden': 'true' }, '\u2934'), h('div', { class: 'hero-text' }, h('h2', null, projects.length ? 'start something new' : 'drop a folder to begin'), h('p', { class: 'muted' }, h('span', { class: 'drag-hint' }, 'Drag a folder (a DAW session, an album, an art set) anywhere onto this page. '), h('span', { class: 'touch-hint' }, 'Pick files or a .zip (an album, an art set). '), 'It becomes a project with its first version.')), h('div', { class: 'row wrap' }, 
+    const hero = h('section', { class: 'hero-drop', id: 'new-project', hidden: projects.length > 0 }, h('div', { class: 'hero-icon', 'aria-hidden': 'true' }, '\u2934'), h('div', { class: 'hero-text' }, h('h2', null, projects.length ? 'start something new' : 'drop a folder to begin'), h('p', { class: 'muted' }, h('span', { class: 'drag-hint' }, 'drag a folder (a daw session, an album, an art set) anywhere onto this page. '), h('span', { class: 'touch-hint' }, 'pick files or a .zip (an album, an art set). '), 'it becomes a project with its first version.')), h('div', { class: 'row wrap' }, 
     // Touch browsers handle folder pickers poorly and can't drag, so files/.zip leads there.
     h('button', { class: `button${touch ? '' : ' primary'}`, onclick: () => pickFolder.click() }, 'choose folder'), h('button', { class: `button${touch ? ' primary' : ''}`, onclick: () => pickFiles.click() }, 'files or .zip'), h('button', { class: 'button', onclick: () => newProjectDialog() }, 'empty project')), pickFolder, pickFiles);
     const addBtn = h('button', { type: 'button', class: 'button small', 'aria-controls': 'new-project', 'aria-expanded': 'false', onclick: () => {
@@ -216,14 +216,14 @@ function archivedSection(archived, refresh) {
                 e.target.disabled = false;
                 alert(errorText(err));
             }
-        } }, 'Restore'), h('button', { class: 'button small danger', onclick: () => deleteDialog(p.name, null, refresh) }, 'delete permanently\u2026')));
+        } }, 'restore'), h('button', { class: 'button small danger', onclick: () => deleteDialog(p.name, null, refresh) }, 'delete permanently\u2026')));
     return h('details', { class: 'archived' }, h('summary', null, `archived (${archived.length})`), h('ul', { class: 'archived-list' }, archived.map(row)));
 }
 function newProjectDialog() {
     const input = h('input', { type: 'text', required: true, autocomplete: 'off' });
     formDialog({
         title: 'new project', ok: 'create', focus: input,
-        body: [h('label', null, 'Name', input)],
+        body: [h('label', null, 'name', input)],
         submit: async (close) => {
             await post('/api/projects', { name: input.value.trim() });
             close();

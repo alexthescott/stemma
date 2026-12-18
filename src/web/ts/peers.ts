@@ -15,12 +15,12 @@ function describe(remote: LineCopy, line: string) {
   const who = remote.peer || 'another node';
   const mine = remote.local;
   switch (remote.state) {
-    case 'in_sync': return `This is ${who}\u2019s \u201c${remote.line}\u201d, and your \u201c${mine}\u201d is exactly the same.`;
+    case 'in_sync': return `this is ${who}\u2019s \u201c${remote.line}\u201d, and your \u201c${mine}\u201d is exactly the same.`;
     case 'fast_forward': return `${who} has newer versions of \u201c${remote.line}\u201d. Your \u201c${mine}\u201d has nothing they lack, so it can move forward.`;
-    case 'ahead': return `Your \u201c${mine}\u201d is ahead of this copy of ${who}\u2019s \u201c${remote.line}\u201d. They get your work when they pull from you.`;
+    case 'ahead': return `your \u201c${mine}\u201d is ahead of this copy of ${who}\u2019s \u201c${remote.line}\u201d. they get your work when they pull from you.`;
     case 'diverged': return `${who} and you both added versions to \u201c${remote.line}\u201d. Nothing has been changed; merge them, or keep both as separate lines.`;
     case 'new': return `${who} has a line \u201c${remote.line}\u201d that you don\u2019t have yet.`;
-    default: return `This is a copy of a line from ${who}. It can\u2019t be edited here; fork it to work on it.`;
+    default: return `this is a copy of a line from ${who}. it can\u2019t be edited here; fork it to work on it.`;
   }
 }
 
@@ -31,7 +31,7 @@ export function peerBanner({ project, detail, line, lineNames, me, onDone }: Pee
   const mayMerge = remote.local && (detail.access === 'owner' || (detail.access === 'editor' && remote.local === me));
   const actions: HTMLElement[] = [];
   if (remote.state === 'fast_forward' || remote.state === 'diverged') {
-    const label = remote.state === 'fast_forward' ? `Move \u201c${remote.local}\u201d forward\u2026` : 'Merge\u2026';
+    const label = remote.state === 'fast_forward' ? `move \u201c${remote.local}\u201d forward\u2026` : 'merge\u2026';
     if (mayMerge) {
       actions.push(h('button', { class: 'button primary', onclick: () => openMergeDialog({ project, into: remote.local!, from: line, lines: lineNames, onDone: () => onDone(remote.local) }) }, label));
     } else {
@@ -48,7 +48,7 @@ export function peerBanner({ project, detail, line, lineNames, me, onDone }: Pee
           onDone(remote.line);
         } catch (err) { error.textContent = errorText(err); }
       },
-    }, `Make a line \u201c${remote.line}\u201d from this`));
+    }, `make a line \u201c${remote.line}\u201d from this`));
   }
   return h('div', { class: 'peer-note' },
     h('p', null, h('span', { class: 'badge' }, `@${remote.peer || 'peer'}`), ' ', describe(remote, line)),
@@ -67,7 +67,7 @@ export async function syncNowButton(project: string, detail: Project, onDone: ()
   const untilIdle = async () => (await poll(() => get<PeerSyncStatus>(urls.peerSync(project)), (s) => !s.running, { every: 1500, tries: 600 })) ?? null;
   async function start() {
     btn.disabled = true;
-    note.textContent = 'Syncing\u2026';
+    note.textContent = 'syncing\u2026';
     try {
       await post(urls.peerSync(project), {});
       const s = await untilIdle();
@@ -75,6 +75,6 @@ export async function syncNowButton(project: string, detail: Project, onDone: ()
       onDone();
     } catch (err) { note.textContent = errorText(err); btn.disabled = false; }
   }
-  if (status.running) { btn.disabled = true; note.textContent = 'Syncing\u2026'; untilIdle().then(() => onDone()); }
+  if (status.running) { btn.disabled = true; note.textContent = 'syncing\u2026'; untilIdle().then(() => onDone()); }
   return h('span', { class: 'row' }, btn, note);
 }

@@ -48,44 +48,44 @@ export function fileMenuItems(s: MenuState, act: DeskCommands): (MenuEntry | fal
   if (sel.length > 1) {
     return [{ heading: `${sel.length} items` },
       edit(menuItem('Cut', () => act.copyToClip('cut'), { hint: KEYS.cut })),
-      menuItem('Copy', () => act.copyToClip('copy'), { hint: KEYS.copy }),
-      edit(menuItem('Move to…', act.movePicker)),
-      edit(menuItem('Duplicate', act.duplicate, { hint: KEYS.dup })),
+      menuItem('copy', () => act.copyToClip('copy'), { hint: KEYS.copy }),
+      edit(menuItem('move to…', act.movePicker)),
+      edit(menuItem('duplicate', act.duplicate, { hint: KEYS.dup })),
       { sep: true },
       edit(menuItem('Delete', act.removeSelected, { hint: KEYS.del, danger: true })),
       { sep: true },
-      menuItem('Get info', () => act.openInfo(act.targets()), { hint: KEYS.info })];
+      menuItem('get info', () => act.openInfo(act.targets()), { hint: KEYS.info })];
   }
 
   const one = sel[0];
-  const out: (MenuEntry | false | null | undefined)[] = [menuItem('Open', () => act.open(one), { hint: KEYS.open })];
+  const out: (MenuEntry | false | null | undefined)[] = [menuItem('open', () => act.open(one), { hint: KEYS.open })];
   if (!one.isDir) {
-    if (s.canEditText(s.staged.files.get(one.path))) out.push(menuItem('Edit text…', () => act.editText(one.path)));
-    if (one.origin) out.push(menuItem('Download', () => act.download(one.path)));
+    if (s.canEditText(s.staged.files.get(one.path))) out.push(menuItem('edit text…', () => act.editText(one.path)));
+    if (one.origin) out.push(menuItem('download', () => act.download(one.path)));
     // From the saved file, so not one with a pending text edit.
     if (one.origin && one.state !== 'edited' && convertible(one.kind, one.origin)) {
-      out.push(...CONVERT_FORMATS.filter((f) => !alreadyIs(one.origin!, f)).map((f) => menuItem(`Convert to ${f}…`, () => act.convert(one, f))));
+      out.push(...CONVERT_FORMATS.filter((f) => !alreadyIs(one.origin!, f)).map((f) => menuItem(`convert to ${f}…`, () => act.convert(one, f))));
     }
   }
   // Only a folder the saved version already has: one made or moved in this session has no zip yet.
-  if (one.isDir && one.state === '') out.push(menuItem('Download as .zip', () => act.download(one.path)));
+  if (one.isDir && one.state === '') out.push(menuItem('download as .zip', () => act.download(one.path)));
   if (one.isDir && s.canEdit) {
-    out.push(menuItem('New folder inside', () => act.newFolder(one.path)),
-      menuItem('New text file inside', () => act.newTextFile(one.path)),
-      ctx.upload && menuItem('Upload into…', () => ctx.upload!(one.path)),
-      menuItem('Paste into', () => act.pasteInto(one.path), { hint: KEYS.paste, disabled: !s.hasClip }));
+    out.push(menuItem('new folder inside', () => act.newFolder(one.path)),
+      menuItem('new text file inside', () => act.newTextFile(one.path)),
+      ctx.upload && menuItem('upload into…', () => ctx.upload!(one.path)),
+      menuItem('paste into', () => act.pasteInto(one.path), { hint: KEYS.paste, disabled: !s.hasClip }));
   }
   if (!one.isDir && one.hash && ctx.meta) out.push(...labelItems(ctx.meta, one.hash, act.fail));
   out.push({ sep: true },
-    edit(menuItem('Rename', () => act.startRename(one.path), { hint: KEYS.rename })),
-    edit(menuItem('Duplicate', act.duplicate, { hint: KEYS.dup })),
+    edit(menuItem('rename', () => act.startRename(one.path), { hint: KEYS.rename })),
+    edit(menuItem('duplicate', act.duplicate, { hint: KEYS.dup })),
     edit(menuItem('Cut', () => act.copyToClip('cut'), { hint: KEYS.cut })),
-    menuItem('Copy', () => act.copyToClip('copy'), { hint: KEYS.copy }),
-    edit(menuItem('Move to…', act.movePicker)),
+    menuItem('copy', () => act.copyToClip('copy'), { hint: KEYS.copy }),
+    edit(menuItem('move to…', act.movePicker)),
     { sep: true },
     edit(menuItem('Delete', act.removeSelected, { hint: KEYS.del, danger: true })));
-  if (ctx.eraseFrom) out.push(menuItem('Erase from all versions…', () => ctx.eraseFrom!(one.path, one.isDir), { danger: true }));
-  out.push({ sep: true }, menuItem('Get info', () => act.openInfo([one.path]), { hint: KEYS.info }));
+  if (ctx.eraseFrom) out.push(menuItem('erase from all versions…', () => ctx.eraseFrom!(one.path, one.isDir), { danger: true }));
+  out.push({ sep: true }, menuItem('get info', () => act.openInfo([one.path]), { hint: KEYS.info }));
   return out;
 }
 
@@ -93,23 +93,23 @@ function emptySpaceMenu(s: MenuState, act: DeskCommands) {
   const out: (MenuEntry | false | null | undefined)[] = [];
   if (s.canEdit) {
     out.push(
-      menuItem('New folder', () => act.newFolder()),
-      menuItem('New text file', () => act.newTextFile()),
-      s.ctx.upload && menuItem('Upload here…', () => s.ctx.upload!(s.ctx.dir)),
+      menuItem('new folder', () => act.newFolder()),
+      menuItem('new text file', () => act.newTextFile()),
+      s.ctx.upload && menuItem('upload here…', () => s.ctx.upload!(s.ctx.dir)),
       { sep: true },
-      menuItem('Paste', () => act.pasteInto(), { hint: KEYS.paste, disabled: !s.hasClip }),
+      menuItem('paste', () => act.pasteInto(), { hint: KEYS.paste, disabled: !s.hasClip }),
       { sep: true });
   }
   out.push(
-    menuItem('Select all', act.selectAll, { hint: KEYS.all, disabled: !s.items.length }),
+    menuItem('select all', act.selectAll, { hint: KEYS.all, disabled: !s.items.length }),
     { sep: true },
-    { heading: 'View' },
+    { heading: 'view' },
     menuItem('as icons', () => act.setView('icons'), { checked: s.view === 'icons' }),
     menuItem('as list', () => act.setView('list'), { checked: s.view === 'list' }),
-    { heading: 'Sort by' },
+    { heading: 'sort by' },
     ...(['name', 'size', 'kind'] as SortKey[]).map((k) => menuItem(k, () => act.setSort(k), { checked: s.sort === k })),
     { sep: true },
-    menuItem('Get info', () => act.openInfo([s.ctx.dir]), { hint: KEYS.info }));
+    menuItem('get info', () => act.openInfo([s.ctx.dir]), { hint: KEYS.info }));
   return out;
 }
 
@@ -118,7 +118,7 @@ function labelItems(meta: FileMeta, hash: string, fail: (err: unknown) => void) 
     menuItem(meta.isFavorite(hash) ? '★ Remove favorite' : '☆ Favorite', () => meta.setFavorite(hash, !meta.isFavorite(hash)).catch(fail))];
   if (meta.data.can_label) {
     const cur = meta.label(hash);
-    out.push({ heading: 'Label' },
+    out.push({ heading: 'label' },
       menuItem('none', () => meta.setLabel(hash, null).catch(fail), { checked: !cur }),
       ...meta.data.colors.map((c) => menuItem(c, () => meta.setLabel(hash, c).catch(fail), { checked: cur === c, swatch: c })));
   }

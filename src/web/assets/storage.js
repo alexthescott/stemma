@@ -44,7 +44,7 @@ function storeWindow(s, refresh) {
         if (s.bytes > limit)
             parts.push(h('p', { class: 'error', role: 'alert' }, `the store is over its limit by ${fmtBytes(s.bytes - limit)}. new uploads, fetches and pushes are refused until space is freed or the limit is raised. nothing already stored was removed.`));
         else if (nearly)
-            parts.push(h('p', { class: 'badge warn note', role: 'status' }, `Only ${fmtBytes(limit - s.bytes)} left under the limit.`));
+            parts.push(h('p', { class: 'badge warn note', role: 'status' }, `only ${fmtBytes(limit - s.bytes)} left under the limit.`));
     }
     else {
         parts.push(h('p', null, h('strong', null, 'store '), `${fmtBytes(s.bytes)} · no limit set (only the drive’s free space limits growth)`));
@@ -53,7 +53,7 @@ function storeWindow(s, refresh) {
         const used = s.drive_total_bytes - s.drive_free_bytes;
         const low = s.drive_free_bytes < s.free_floor_bytes * 4;
         parts.push(meter('drive', used / s.drive_total_bytes, `${fmtBytes(s.drive_free_bytes)} free of ${fmtBytes(s.drive_total_bytes)}`, low));
-        parts.push(h('p', { class: 'muted' }, `Stemma keeps ${fmtBytes(s.free_floor_bytes)} of the drive free no matter what, so the database and previews are never starved.`));
+        parts.push(h('p', { class: 'muted' }, `stemma keeps ${fmtBytes(s.free_floor_bytes)} of the drive free no matter what, so the database and previews are never starved.`));
     }
     else {
         parts.push(h('p', { class: 'muted' }, 'this system did not report the drive’s size.'));
@@ -149,10 +149,10 @@ async function previewCacheWindow(refresh) {
     return windowBox('preview cache', [
         h('p', null, cache.files ? `${plural(cache.files, 'file')}, ${fmtBytes(cache.bytes)}.` : 'nothing cached.', cache.building ? ` ${cache.building} being made now.` : ''),
         h('label', { class: 'check' }, master, ' make previews'),
-        cache.enabled ? null : h('p', { class: 'muted' }, 'off: nothing new is made or built ahead, and a file shows no preview until this is on again. what is already cached is still shown.'),
+        cache.enabled ? null : h('p', { class: 'muted' }, 'off: nothing new is made or built ahead, and a file doesn’t show a preview until this is on again. what is already cached is still shown.'),
         h('div', { class: 'table-wrap' }, h('table', { class: 'grid' }, h('thead', null, h('tr', null, ['on', 'kind (biggest first)', 'files', 'size', ''].map((c) => h('th', { scope: 'col' }, c)))), h('tbody', null, rows))),
-        h('p', { class: 'muted' }, 'thumbnails, waveforms and playback copies, made from the stored files and shared by every version and fork. ', cache.prebuild && cache.enabled ? 'While the server runs they are built ahead of time, newest first, one at a time, so a file is usually ready before you open it. After a clear they are rebuilt the same way.'
-            : 'Building ahead of time is off on this server (it was started with --no-prebuild), so they are made when a file is opened.'),
+        h('p', { class: 'muted' }, 'thumbnails, waveforms and playback copies, made from the stored files and shared by every version and fork. ', cache.prebuild && cache.enabled ? 'while the server runs they are built ahead of time, newest first, one at a time, so a file is usually ready before you open it. after a clear they are rebuilt the same way.'
+            : 'building ahead of time is off on this server (it was started with --no-prebuild), so they are made when a file is opened.'),
         h('div', { class: 'row' }, all), err,
     ], 'cache-win');
 }
@@ -188,7 +188,7 @@ function projectTable(rows, info, nodes, role, refresh) {
         const i = info.get(p.name);
         const lines = i ? i.lines.length : '';
         const act = lastActivity(nodes, p.name);
-        return h('tr', null, h('th', { scope: 'row' }, h('a', { href: hashFor(p.name) }, p.name), act && h('div', { class: 'muted' }, act)), h('td', { class: 'num', 'data-label': 'size' }, fmtBytes(p.total_bytes)), h('td', { class: 'num', 'data-label': 'only here', title: 'Freed if this project were deleted' }, fmtBytes(p.unique_bytes)), h('td', { class: 'num', 'data-label': 'shared', title: 'Also used by a copy from another node' }, fmtBytes(p.shared_bytes)), h('td', { class: 'num', 'data-label': 'lines' }, lines), nodes && h('td', { 'data-label': 'nodes' }, h('span', { class: 'badges' }, nodeChips(nodes, p.name))), h('td', { class: 'actions' }, actions(p, i, refresh)));
+        return h('tr', null, h('th', { scope: 'row' }, h('a', { href: hashFor(p.name) }, p.name), act && h('div', { class: 'muted' }, act)), h('td', { class: 'num', 'data-label': 'size' }, fmtBytes(p.total_bytes)), h('td', { class: 'num', 'data-label': 'only here', title: 'freed if this project were deleted' }, fmtBytes(p.unique_bytes)), h('td', { class: 'num', 'data-label': 'shared', title: 'also used by a copy from another node' }, fmtBytes(p.shared_bytes)), h('td', { class: 'num', 'data-label': 'lines' }, lines), nodes && h('td', { 'data-label': 'nodes' }, h('span', { class: 'badges' }, nodeChips(nodes, p.name))), h('td', { class: 'actions' }, actions(p, i, refresh)));
     };
     return h('div', { class: 'table-wrap' }, h('table', { class: 'grid' }, h('thead', null, h('tr', null, head.map((c) => h('th', { scope: 'col' }, c)))), h('tbody', null, rows.map(tr))), h('p', { class: 'muted' }, 'size counts everything a project can reach, every version, once. “only here” is what deleting it would free; “shared” is data a copy from another node also uses.'), nodes && h('p', { class: 'muted' }, '↓ the node may fetch this project from you · ↑ the node may push into it (arrives as a copy; your own lines never move).'));
 }

@@ -12,7 +12,7 @@ import { errorText } from './util.js';
 
 const THEMES = [['light', 'light'], ['dark', 'dark'], ['system', 'follow system']];
 
-const sections = (current: 'look' | 'storage') => tabStrip('Settings', [
+const sections = (current: 'look' | 'storage') => tabStrip('settings', [
   { href: '#/settings', label: 'look & account', current: current === 'look' },
   { href: '#/settings/storage', label: 'storage', current: current === 'storage' },
 ]);
@@ -29,7 +29,7 @@ export async function settingsView(root: HTMLElement, user: string, role: Role =
     return;
   }
   const prefs = (await loadPrefs()) || currentPrefs();
-  if (!prefs) throw new Error('Could not load your settings.');
+  if (!prefs) throw new Error('could not load your settings.');
   clear(root);
 
   const msg = h('p', { class: 'settings-msg', role: 'status', 'aria-live': 'polite' });
@@ -70,7 +70,7 @@ export async function settingsView(root: HTMLElement, user: string, role: Role =
     h('button', { type: 'button', class: 'button small', onclick: () => save({ accent: 'signal' }, 'highlight: signal') }, 'reset to signal'));
 
   const highlight = windowBox('highlight color', [
-    h('p', { class: 'tagline' }, 'The one color in the interface: primary buttons, the played part of a waveform, the current version, change marks. Everything else stays ink on paper.'),
+    h('p', { class: 'tagline' }, 'the one color in the interface: primary buttons, the played part of a waveform, the current version, change marks. everything else stays ink on paper.'),
     h('div', { class: 'accent-grid', role: 'group', 'aria-label': 'Highlight presets' }, picks.map((p) => p.btn)),
     custom,
     h('p', { class: 'muted' }, 'small text uses a darker or lighter shade of your color so it stays readable (4.5:1) in both themes. a color too close to either background is refused, with a note.'),
@@ -87,13 +87,13 @@ export async function settingsView(root: HTMLElement, user: string, role: Role =
 
   const account = windowBox('account', [
     avatarEditor(user),
-    h('p', { class: 'tagline' }, `Signed in as ${user}.`),
+    h('p', { class: 'tagline' }, `signed in as ${user}.`),
     h('div', { class: 'theme-picks' },
       h('button', { type: 'button', class: 'button', onclick: () => nameDialog(user) }, 'change name'),
       h('button', { type: 'button', class: 'button', onclick: () => passwordDialog() }, 'change password'),
-      h('button', { type: 'button', class: 'button', title: 'Sign in with Touch ID, Face ID or your phone', onclick: () => passkeysDialog() }, 'passkeys'),
-      h('button', { type: 'button', class: 'button', title: 'Computers signed in with the stemma command', onclick: () => devicesDialog() }, 'devices'),
-      role === 'admin' ? '' : h('button', { type: 'button', class: 'button', title: 'Make a node of your own the place you sign in', onclick: () => moveHomeDialog() }, 'move to my node')),
+      h('button', { type: 'button', class: 'button', title: 'sign in with touch id, face id or your phone', onclick: () => passkeysDialog() }, 'passkeys'),
+      h('button', { type: 'button', class: 'button', title: 'computers signed in with the stemma command', onclick: () => devicesDialog() }, 'devices'),
+      role === 'admin' ? '' : h('button', { type: 'button', class: 'button', title: 'make a node of your own the place you sign in', onclick: () => moveHomeDialog() }, 'move to my node')),
   ]);
 
   const about = await aboutBox(role);
@@ -178,7 +178,7 @@ async function aboutBox(role: Role) {
         result.textContent = errorText(err, 'could not reach the release list.');
       } finally { btn.disabled = false; }
     });
-    kids.push(h('p', { class: 'tagline' }, 'Stemma never looks for updates by itself. This asks github.com once, now, and sends nothing about you or this node.'), btn);
+    kids.push(h('p', { class: 'tagline' }, 'stemma never looks for updates by itself. this asks github.com once, now, and sends nothing about you or this node.'), btn);
   }
   kids.push(result);
   return windowBox('about', kids);

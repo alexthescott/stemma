@@ -156,8 +156,12 @@ The files of a version are laid out like a desktop: **icons** or a **list**, sor
 * Drag an item onto a folder, or onto a folder name in the path bar, to move it; hold Option/Alt to copy.
   Drop files from your computer onto a folder to upload into it.
 * Use **new text file** and **edit text** to write a text or markdown file in the browser, up to 1 MB.
+* Right-click a sound or video file and choose **convert to wav** or **convert to mp3** to download the sound as that
+  format, or add it to the project as a pending change.
 
 ![The right-click menu](docs/screenshots/files-menu.png)
+
+![Converting a recording to wav](docs/screenshots/convert.png)
 
 None of this touches the store as you go. Every change collects in a **pending changes** bar (new items are marked **+**,
 edited **~**, moved or renamed **→**), and **save version** turns them all into one new version; undo (⌘Z) or discard

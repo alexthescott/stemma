@@ -181,9 +181,9 @@ export async function projectView(root: HTMLElement, name: string, params: Recor
   // Desktop-style edits become one new version on a writable line; elsewhere files are read-only.
   let edit: UploadTarget | null = null;
   let readOnlyWhy = '';
-  if (!canEdit) readOnlyWhy = 'You have view-only access to this project.';
-  else if (snapParam) readOnlyWhy = 'This is an older version. Open the latest version of the line to make changes.';
-  else if (ownLine && lineNames.includes(me) && line !== me) readOnlyWhy = `To change files, switch to your own line \u201C${me}\u201D.`;
+  if (!canEdit) readOnlyWhy = 'you have view-only access to this project.';
+  else if (snapParam) readOnlyWhy = 'this is an older version. open the latest version of the line to make changes.';
+  else if (ownLine && lineNames.includes(me) && line !== me) readOnlyWhy = `to change files, switch to your own line \u201C${me}\u201D.`;
   else if (ownLine) edit = { line: me, createFrom: line };
   else edit = { line, createFrom: null };
   const tree: VersionTree | null = loadedTree || (edit && !head ? { snapshot: '', entries: [], dirs: [] } : null);
@@ -230,20 +230,10 @@ function historyColumn(detail: Project, c: HistoryOptions) {
   return col;
 }
 
-function header(o: HeaderOptions) {
-  const { name, detail, line, currentSnap, onDone, canEdit, me, upload, canMerge, tree } = o;
-  const tidy = detail.lines.filter((l) => l.name !== line && l.merged_into && canDeleteLine(detail.access, me, l).ok);
-  const option = (l: ProjectLine) => h('option', { value: l.name, selected: l.name === line }, lineNote(l) ? `${l.name} \u00b7 ${lineNote(l)}` : l.name);
-  const rest = detail.lines.filter((l) => !tidy.includes(l));
-  const picker = h('select', {
-    'aria-label': 'Line',
-    onchange: (e) => { location.hash = hashFor(name, { line: e.target.value }); },
-  }, rest.map(option), tidy.length ? h('optgroup', { label: 'merged, safe to delete' }, tidy.map(option)) : null);
-  const standing = detail.lines.find((l) => l.name === line);
-  const removal = standing ? canDeleteLine(detail.access, me, standing) : { ok: false, why: '' };
-  const goneTo = (gone: string) => { if (gone === line) location.hash = hashFor(name, {}); else onDone(); };
-  const deleteHere = () => standing && openDeleteLineDialog({ project: name, line: standing, onDone: goneTo });
+type Glance = (key: string, label: string, face: Kid[], body: Kid[]) => HTMLButtonElement;
 
+/** The header's chips and their drawers: at most one drawer is open, and Escape closes it. */
+function chipDeck() {
   const chips: HTMLButtonElement[] = [];
   const drawers: HTMLElement[] = [];
   const toggle = (chip: HTMLButtonElement, drawer: HTMLElement, open = drawer.hidden) => {
@@ -251,7 +241,7 @@ function header(o: HeaderOptions) {
     drawers.forEach((d) => { d.hidden = true; });
     if (open) { chip.setAttribute('aria-expanded', 'true'); drawer.hidden = false; }
   };
-  const glance = (key: string, label: string, face: Kid[], body: Kid[]) => {
+  const glance: Glance = (key, label, face, body) => {
     const drawer = h('div', { class: `ph-drawer ph-drawer-${key}`, id: `ph-drawer-${key}`, role: 'region', 'aria-label': label, hidden: true }, body);
     const chip: HTMLButtonElement = h('button', {
       type: 'button', class: `chip chip-${key}`, 'aria-expanded': 'false', 'aria-controls': drawer.id,
@@ -262,12 +252,36 @@ function header(o: HeaderOptions) {
     drawers.push(drawer);
     return chip;
   };
+  return { glance, chips, drawers };
+}
 
+interface LineHere {
+  standing: ProjectLine | undefined;
+  /** Merged lines that may be deleted, offered apart in the picker. */
+  tidy: ProjectLine[];
+  removal: { ok: boolean; why: string };
+  deleteHere: () => void;
+}
+
+function lineHere(o: HeaderOptions): LineHere {
+  const { name, detail, line, me, onDone } = o;
+  const standing = detail.lines.find((l) => l.name === line);
+  const goneTo = (gone: string) => { if (gone === line) location.hash = hashFor(name, {}); else onDone(); };
+  return {
+    standing,
+    tidy: detail.lines.filter((l) => l.name !== line && l.merged_into && canDeleteLine(detail.access, me, l).ok),
+    removal: standing ? canDeleteLine(detail.access, me, standing) : { ok: false, why: '' },
+    deleteHere: () => { if (standing) openDeleteLineDialog({ project: name, line: standing, onDone: goneTo }); },
+  };
+}
+
+/** Hidden until this computer keeps a copy of the project or may sync it. */
+function syncGlance(glance: Glance, o: HeaderOptions) {
   const syncMark = h('span', { class: 'chip-mark', 'aria-hidden': 'true' });
   const syncText = h('span', null, 'sync');
   const copies = h('div', { class: 'copies-slot' });
   const syncActions = h('div', { class: 'row wrap ph-drawer-actions' });
-  const syncChip = glance('sync', 'Sync', [syncMark, icon('sync'), syncText], [copies, syncActions]);
+  const syncChip = glance('sync', 'sync', [syncMark, icon('sync'), syncText], [copies, syncActions]);
   syncChip.hidden = true;
   o.local.then(({ rows, state }) => {
     if (!rows.length) return;
@@ -279,16 +293,26 @@ function header(o: HeaderOptions) {
     syncChip.classList.toggle('attention', state !== 'synced' && state !== 'not_kept');
   }).catch(() => {});
   for (const b of o.syncButtons) b.then((el) => { if (el) { syncActions.append(el); syncChip.hidden = false; } }).catch(() => {});
+}
 
+function lineGlance(glance: Glance, o: HeaderOptions, here: LineHere) {
+  const { name, detail, line, currentSnap, onDone, canEdit, me, canMerge } = o;
+  const { standing, tidy, removal, deleteHere } = here;
+  const option = (l: ProjectLine) => h('option', { value: l.name, selected: l.name === line }, lineNote(l) ? `${l.name} \u00b7 ${lineNote(l)}` : l.name);
+  const rest = detail.lines.filter((l) => !tidy.includes(l));
+  const picker = h('select', {
+    'aria-label': 'Line',
+    onchange: (e) => { location.hash = hashFor(name, { line: e.target.value }); },
+  }, rest.map(option), tidy.length ? h('optgroup', { label: 'merged, safe to delete' }, tidy.map(option)) : null);
   const others = detail.lines.length - 1;
-  const lineChip = glance('line', 'Lines', [
+  const lineChip = glance('line', 'lines', [
     icon('line'), h('span', null, line),
     others > 0 && h('span', { class: 'muted' }, `+${others}`),
     standing?.merged_into && h('span', { class: 'muted' }, '\u00b7 merged'),
   ], [
     h('div', { class: 'ph-which' },
       h('label', { class: 'picker' }, 'line ', picker),
-      standing?.merged_into && h('span', { class: 'badge line-note', title: 'Everything on this line is also in the other line' }, `merged into ${standing.merged_into}`),
+      standing?.merged_into && h('span', { class: 'badge line-note', title: 'everything on this line is also in the other line' }, `merged into ${standing.merged_into}`),
       canEdit && standing?.merged_into && removal.ok && h('button', { class: 'button small', type: 'button', onclick: deleteHere }, 'delete line\u2026'),
     ),
     h('div', { class: 'row wrap ph-drawer-actions' },
@@ -299,9 +323,12 @@ function header(o: HeaderOptions) {
       canEdit && currentSnap && h('button', { class: 'button', type: 'button', onclick: () => forkDialog(name, currentSnap) }, 'fork from this version')),
   ]);
   if (standing?.merged_into) lineChip.classList.add('attention');
+}
 
+function accessGlance(glance: Glance, o: HeaderOptions) {
+  const { name, detail, me } = o;
   const people = detail.member_count ?? (detail.owners || []).length;
-  const accessChip = glance('access', 'Who can see this', [
+  const accessChip = glance('access', 'who can see this', [
     icon('lock'), icon('people'), h('span', null, String(Math.max(people, 1))),
     detail.access === 'viewer' && h('span', { class: 'muted' }, 'view only'),
   ], [
@@ -311,19 +338,24 @@ function header(o: HeaderOptions) {
       detail.access === 'owner' && h('button', { class: 'button', type: 'button', onclick: () => openShareDialog(name, me) }, 'share')),
   ]);
   accessChip.setAttribute('aria-label', `${ownersText(detail)}${detail.access === 'viewer' ? ', view only' : ''}`);
+}
 
-  if (tree?.entries.length) {
-    const total = tree.entries.reduce((n, e) => n + e.size, 0);
-    const parts = sizeParts(tree);
-    glance('size', 'What takes up space', [icon('drive'), h('span', null, fmtBytes(total))], [
-      h('p', { class: 'muted' }, `${tree.entries.length} file${tree.entries.length === 1 ? '' : 's'} \u00b7 ${fmtBytes(total)} in this version`),
-      h('div', { class: 'size-bar', 'aria-hidden': 'true' }, parts.map((p, i) => h('span', { class: `size-seg s${i}`, style: { flexGrow: String(p.bytes) } }))),
-      h('ul', { class: 'plain size-legend' }, parts.map((p, i) => h('li', null,
-        h('span', { class: `size-sw s${i}`, 'aria-hidden': 'true' }), p.name, ' ', h('span', { class: 'muted' }, fmtBytes(p.bytes))))),
-    ]);
-  }
+function sizeGlance(glance: Glance, tree: VersionTree | null) {
+  if (!tree?.entries.length) return;
+  const total = tree.entries.reduce((n, e) => n + e.size, 0);
+  const parts = sizeParts(tree);
+  glance('size', 'what takes up space', [icon('drive'), h('span', null, fmtBytes(total))], [
+    h('p', { class: 'muted' }, `${tree.entries.length} file${tree.entries.length === 1 ? '' : 's'} \u00b7 ${fmtBytes(total)} in this version`),
+    h('div', { class: 'size-bar', 'aria-hidden': 'true' }, parts.map((p, i) => h('span', { class: `size-seg s${i}`, style: { flexGrow: String(p.bytes) } }))),
+    h('ul', { class: 'plain size-legend' }, parts.map((p, i) => h('li', null,
+      h('span', { class: `size-sw s${i}`, 'aria-hidden': 'true' }), p.name, ' ', h('span', { class: 'muted' }, fmtBytes(p.bytes))))),
+  ]);
+}
 
-  const more = moreMenu([
+function projectMenu(o: HeaderOptions, here: LineHere) {
+  const { name, detail, line, currentSnap, onDone, canEdit, me } = o;
+  const { standing, tidy, removal, deleteHere } = here;
+  return moreMenu([
     currentSnap && { label: 'download version as .zip', href: urls.zip(name, currentSnap) },
     canEdit && standing && line !== 'main' && !standing.remote && (removal.ok
       ? { label: 'delete this line\u2026', onclick: deleteHere }
@@ -336,7 +368,16 @@ function header(o: HeaderOptions) {
     detail.access === 'owner' && { label: 'archive\u2026', onclick: () => archiveDialog(name) },
     detail.access === 'owner' && { label: 'delete permanently\u2026', danger: true, onclick: () => deleteDialog(name, detail) },
   ] as MoreMenuItem[]);
+}
 
+function header(o: HeaderOptions) {
+  const { name, onDone, canEdit, upload } = o;
+  const here = lineHere(o);
+  const { glance, chips, drawers } = chipDeck();
+  syncGlance(glance, o);
+  lineGlance(glance, o, here);
+  accessGlance(glance, o);
+  sizeGlance(glance, o.tree);
   const bar = h('div', { class: 'ph-bar' },
     h('div', { class: 'ph-title' },
       h('a', { href: '#/', class: 'crumb' }, 'projects'), ' / ',
@@ -344,7 +385,7 @@ function header(o: HeaderOptions) {
     h('div', { class: 'ph-chips', role: 'group', 'aria-label': 'Project at a glance' }, chips),
     h('div', { class: 'ph-actions' },
       canEdit && h('button', { class: 'button primary', type: 'button', onclick: () => openUploadDialog({ project: name, ...upload, onDone }) }, icon('upload'), 'upload'),
-      more));
+      projectMenu(o, here)));
   return h('div', { class: 'proj-head' }, bar, drawers);
 }
 
@@ -483,7 +524,7 @@ function browserWindows(c: BrowserOptions) {
   });
 
   const out: Kid[] = [];
-  if (snapParam) out.push(h('p', { class: 'badge note' }, `Viewing snapshot ${tree.snapshot.slice(0, 8)}`, ' ', h('a', { href: hashFor(name, { line }) }, 'back to latest on this line')));
+  if (snapParam) out.push(h('p', { class: 'badge note' }, `viewing snapshot ${tree.snapshot.slice(0, 8)}`, ' ', h('a', { href: hashFor(name, { line }) }, 'back to latest on this line')));
   if (!tree.snapshot) out.push(h('p', { class: 'muted' }, 'nothing has been saved to this line yet. make a folder or a text file here, or upload files.'));
   out.push(desk.el);
 
@@ -502,9 +543,9 @@ const AUTO_PREFIX = 'auto: ';
 // versions are flagged only on copied lines (older local versions are unsigned too).
 function sigBadge(sig: SnapshotSignature | null | undefined, onMirror: boolean) {
   if (!sig) return null;
-  if (sig.state === 'peer') return h('span', { class: 'badge', title: 'Signed by a node you have paired with' }, `signed by ${sig.peer}`);
-  if (sig.state === 'unknown_key') return h('span', { class: 'badge warn', title: 'Signed by a key you have not paired with' }, `unknown signer ${sig.fingerprint}`);
-  if (sig.state === 'unsigned' && onMirror) return h('span', { class: 'badge warn', title: 'Nobody vouches for this version' }, 'unsigned');
+  if (sig.state === 'peer') return h('span', { class: 'badge', title: 'signed by a node you have paired with' }, `signed by ${sig.peer}`);
+  if (sig.state === 'unknown_key') return h('span', { class: 'badge warn', title: 'signed by a key you have not paired with' }, `unknown signer ${sig.fingerprint}`);
+  if (sig.state === 'unsigned' && onMirror) return h('span', { class: 'badge warn', title: 'nobody vouches for this version' }, 'unsigned');
   return null;
 }
 
@@ -601,7 +642,7 @@ function historyPanel(name: string, snapshots: Snapshot[], onLine: Set<string>, 
 // Hides the project and makes it read-only; nothing is removed.
 function archiveDialog(name: string) {
   formDialog({
-    title: `Archive \u201C${name}\u201D?`, ok: 'archive project',
+    title: `archive \u201C${name}\u201D?`, ok: 'archive project',
     body: [
       h('p', null, 'it disappears from the project list and becomes read-only (no uploads or syncing) for everyone. all of its history and files are kept on this node.'),
       h('p', { class: 'muted' }, 'folders on your computers that are linked to it are not touched. you can restore it from \u201CArchived\u201D on the project list at any time.')],
@@ -623,7 +664,7 @@ export function deleteDialog(name: string, detail: Project | null, onDone: () =>
     body: [
       h('p', null, 'this removes the project and its whole version history from this node, for everyone, and frees the files only it used. it can\u2019t be undone.'),
       h('p', { class: 'muted' }, 'want to keep the history? use \u201CArchive\u201D instead. folders on your computers that were synced to it are not touched.'),
-      h('label', null, `Type \u201C${name}\u201D to confirm`, input)],
+      h('label', null, `type \u201C${name}\u201D to confirm`, input)],
     submit: async (close) => {
       await del(deleteProjectUrl(name));
       close();
@@ -636,10 +677,10 @@ export function deleteDialog(name: string, detail: Project | null, onDone: () =>
 function forkDialog(project: string, snapshotId: string) {
   const nameInput = h('input', { type: 'text', required: true, name: 'name', autocomplete: 'off', placeholder: 'new line name' });
   formDialog({
-    title: `New line from ${shortId(snapshotId)}`, ok: 'new line', focus: nameInput,
+    title: `new line from ${shortId(snapshotId)}`, ok: 'new line', focus: nameInput,
     body: [
       h('p', { class: 'muted' }, 'a line is a named branch of this project. nothing is copied: it shares all data with the others.'),
-      h('label', null, 'Name', nameInput)],
+      h('label', null, 'name', nameInput)],
     submit: async (close) => {
       const line = nameInput.value.trim();
       await post(urls.forkLine(project), { from: snapshotId, line });

@@ -23,7 +23,7 @@ async function pushTargets(project: string) {
 
 export function openPushDialog({ project, peer = null, lines = null, onDone }: PushOptions) {
   const body = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'looking for nodes that accept pushes…'));
-  const dialog = h('dialog', { class: 'push-dialog' }, h('h2', null, `Push “${project}”`), body);
+  const dialog = h('dialog', { class: 'push-dialog' }, h('h2', null, `push “${project}”`), body);
   whenClosed(dialog);
   document.body.append(dialog);
   dialog.showModal();
@@ -111,5 +111,5 @@ export async function pushButton(project: string, onDone: () => void, line: stri
   let me: SignedIn;
   try { me = await get<SignedIn>('/api/me'); } catch { return null; }
   if (!machineAdmin(me.role)) return null;
-  return h('button', { class: 'button', type: 'button', title: 'Send your lines to a linked node', onclick: () => openPushDialog({ project, lines: line ? [line] : null, onDone }) }, 'push…');
+  return h('button', { class: 'button', type: 'button', title: 'send your lines to a linked node', onclick: () => openPushDialog({ project, lines: line ? [line] : null, onDone }) }, 'push…');
 }

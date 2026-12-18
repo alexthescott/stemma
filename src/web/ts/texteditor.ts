@@ -14,7 +14,7 @@ export async function openTextEditor({ path, size, load, onKeep }: TextEditorOpt
   const error = h('p', { class: 'error', role: 'alert' });
   const area = h('textarea', {
     class: 'text-edit', spellcheck: 'false', 'aria-label': `Contents of ${name}`, wrap: 'soft', disabled: true,
-  }, 'Loading…');
+  }, 'loading…');
   const preview = h('div', { class: 'md-preview', hidden: true });
   const keep = h('button', { type: 'button', class: 'button primary', disabled: true }, 'keep changes');
   const toggle = isMarkdown(path)

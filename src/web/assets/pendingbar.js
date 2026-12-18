@@ -12,12 +12,12 @@ export function drawPendingBar(box, { pending, project, edit }) {
         return;
     const message = h('input', {
         type: 'text', class: 'bar-message', maxlength: 200, autocomplete: 'off', value: pending.message,
-        placeholder: 'Describe this version (optional)', 'aria-label': 'Version message',
+        placeholder: 'describe this version (optional)', 'aria-label': 'Version message',
     });
     message.addEventListener('input', () => { pending.message = message.value; });
     const err = h('p', { class: 'error', role: 'alert' });
     const saveBtn = h('button', { type: 'button', class: 'button primary small' }, 'save version');
-    const undoBtn = h('button', { type: 'button', class: 'button small', title: `Undo the last change (${KEYS.undo})` }, 'undo');
+    const undoBtn = h('button', { type: 'button', class: 'button small', title: `undo the last change (${KEYS.undo})` }, 'undo');
     const dropBtn = h('button', { type: 'button', class: 'button small' }, 'discard all');
     undoBtn.addEventListener('click', () => pending.set(ops.slice(0, -1)));
     dropBtn.addEventListener('click', () => {

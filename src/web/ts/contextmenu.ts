@@ -27,7 +27,7 @@ export function closeMenu() {
   (restore as HTMLElement | null | undefined)?.focus?.({ preventScroll: true });
 }
 
-export function openMenu({ x, y, items, label = 'Actions', restore = document.activeElement }: MenuOptions) {
+export function openMenu({ x, y, items, label = 'actions', restore = document.activeElement }: MenuOptions) {
   closeMenu();
   // Drop separators that would lead or trail or double up (items come from conditions).
   const clean: MenuEntry[] = [];

@@ -1,15 +1,15 @@
-use super::args::Command;
+use super::args::ClientCommand;
 use super::service_cmds::service_command;
 use super::{user_config_path, CliResult};
 use crate::repo::{resolve_data_dir, DATA_DIR_ENV};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> CliResult {
+pub(super) fn client_command(command: ClientCommand, data_dir: Option<PathBuf>) -> CliResult {
     // These never read the sign-in folder.
     match command {
-        Command::Service { command } => service_command(command, data_dir),
-        Command::Install {
+        ClientCommand::Service { command } => service_command(command, data_dir),
+        ClientCommand::Install {
             no_load,
             print,
             role,
@@ -29,22 +29,22 @@ pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> Cli
                 super::install_cmds::install(no_load, &choice)
             }
         }
-        Command::Uninstall { all, yes } => super::install_cmds::uninstall(all, yes),
-        Command::Open => super::install_cmds::open(),
-        Command::Window { url, stdin } => crate::tray::window(if stdin {
+        ClientCommand::Uninstall { all, yes } => super::install_cmds::uninstall(all, yes),
+        ClientCommand::Open => super::install_cmds::open(),
+        ClientCommand::Window { url, stdin } => crate::tray::window(if stdin {
             crate::tray::WindowSource::Stdin
         } else {
             crate::tray::WindowSource::Url(url.unwrap_or_else(super::install_cmds::page_url))
         }),
-        Command::Launch => super::launch::launch(),
-        Command::Tray {
+        ClientCommand::Launch => super::launch::launch(),
+        ClientCommand::Tray {
             print_launchd: false,
         } => crate::tray::run(),
-        Command::Watch {
+        ClientCommand::Watch {
             print_launchd: true,
             ..
         }
-        | Command::Tray {
+        | ClientCommand::Tray {
             print_launchd: true,
         } if !cfg!(target_os = "macos") => {
             Err(
@@ -53,12 +53,12 @@ pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> Cli
                     .into(),
             )
         }
-        Command::Watch {
+        ClientCommand::Watch {
             target,
             print_launchd: true,
             ..
         } => print_watch_launchd(target.as_deref()),
-        Command::Tray {
+        ClientCommand::Tray {
             print_launchd: true,
         } => print_tray_launchd(),
         other => signed_in_command(other, data_dir),
@@ -66,11 +66,11 @@ pub(super) fn client_command(command: Command, data_dir: Option<PathBuf>) -> Cli
 }
 
 /// The client commands that read the sign-in folder.
-fn signed_in_command(command: Command, data_dir: Option<PathBuf>) -> CliResult {
+fn signed_in_command(command: ClientCommand, data_dir: Option<PathBuf>) -> CliResult {
     use crate::client;
     let cfg = client::creds::config_dir()?;
     match command {
-        Command::Login {
+        ClientCommand::Login {
             url,
             user,
             password_stdin,
@@ -86,10 +86,10 @@ fn signed_in_command(command: Command, data_dir: Option<PathBuf>) -> CliResult {
             },
             &cfg,
         ),
-        Command::Logout { url } => client::logout(url.as_deref(), &cfg),
-        Command::Whoami { url } => client::whoami(url.as_deref(), &cfg),
-        Command::Projects { url } => client::list_projects(url.as_deref(), &cfg),
-        Command::Link {
+        ClientCommand::Logout { url } => client::logout(url.as_deref(), &cfg),
+        ClientCommand::Whoami { url } => client::whoami(url.as_deref(), &cfg),
+        ClientCommand::Projects { url } => client::list_projects(url.as_deref(), &cfg),
+        ClientCommand::Link {
             project,
             dir,
             server,
@@ -105,10 +105,10 @@ fn signed_in_command(command: Command, data_dir: Option<PathBuf>) -> CliResult {
             },
             &cfg,
         ),
-        Command::Status { json, remote } => status_command(data_dir, json, remote, &cfg),
-        Command::Links => client::list_links(&cfg),
-        Command::Unlink { target } => client::unlink(&target, &cfg),
-        Command::Sync {
+        ClientCommand::Status { json, remote } => status_command(data_dir, json, remote, &cfg),
+        ClientCommand::Links => client::list_links(&cfg),
+        ClientCommand::Unlink { target } => client::unlink(&target, &cfg),
+        ClientCommand::Sync {
             target,
             force,
             down,
@@ -120,7 +120,7 @@ fn signed_in_command(command: Command, data_dir: Option<PathBuf>) -> CliResult {
             yes,
             &cfg,
         ),
-        Command::Reconcile {
+        ClientCommand::Reconcile {
             target,
             action,
             yes,
@@ -137,13 +137,13 @@ fn signed_in_command(command: Command, data_dir: Option<PathBuf>) -> CliResult {
             },
             &cfg,
         ),
-        Command::Purge {
+        ClientCommand::Purge {
             project,
             paths,
             yes,
             server,
         } => client::purge_history(&project, &paths, yes, server.as_deref(), &cfg),
-        Command::Watch {
+        ClientCommand::Watch {
             target, interval, ..
         } => {
             let watch_cfg = client::watch::Config {

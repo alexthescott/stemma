@@ -91,7 +91,7 @@ export async function deviceCacheWindow(refresh) {
     const all = h('button', { class: 'button danger', type: 'button', disabled: files === 0,
         onclick: () => clearing(all, null, `Clear everything Stemma keeps on this device (${plural(files, 'item')}, ${fmtBytes(bytes)})? Nothing on the node is touched. While the node can’t be reached, this device then shows nothing until it can.`) }, 'clear all…');
     const est = await navigator.storage?.estimate?.().catch(() => null);
-    const total = est?.usage ? `This site uses about ${fmtBytes(est.usage)} here${est.quota ? ` of roughly ${fmtBytes(est.quota)} the browser allows` : ''}, all of it counted, not only what is listed.` : '';
+    const total = est?.usage ? `this site uses about ${fmtBytes(est.usage)} here${est.quota ? ` of roughly ${fmtBytes(est.quota)} the browser allows` : ''}, all of it counted, not only what is listed.` : '';
     return windowBox('this device', [
         h('p', null, files ? `${plural(files, 'saved item')}, ${fmtBytes(bytes)}.` : 'nothing saved on this device.'),
         h('div', { class: 'table-wrap' }, h('table', { class: 'grid' }, h('thead', null, h('tr', null, ['kept for offline (biggest first)', 'items', 'size', ''].map((c) => h('th', { scope: 'col' }, c)))), h('tbody', null, rows))),

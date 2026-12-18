@@ -35,7 +35,7 @@ export async function convert(ctx) {
   const t = await menuFor('take.aif');
   check(/convert to wav/i.test(t) && /convert to mp3/i.test(t), 'a sound file can be converted to wav or mp3');
 
-  await page.click('.ctx-menu .ctx-item', 'Convert to wav');
+  await page.click('.ctx-menu .ctx-item', 'convert to wav');
   await page.waitFor("document.querySelector('dialog.convert-dialog a.button:not([hidden])')", 'the conversion to finish', 30000);
   const d = await page.text('dialog.convert-dialog');
   check(/take\.wav is ready/.test(d), `the dialog says the file is ready (${d.split('\n').find((l) => /ready/.test(l)) || ''})`);

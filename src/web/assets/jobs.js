@@ -54,9 +54,9 @@ export function asciiBar(fraction, width = 28) {
 /** What a transfer in a node's history was, in words. `sentence`: "You fetched" (a node's own page);
  *  `phrase`: "fetched from" (it is followed by the node's name). */
 const ACTIVITY = {
-    fetch: { sentence: 'You fetched', phrase: 'fetched from' },
-    push: { sentence: 'You pushed', phrase: 'pushed to' },
-    received: { sentence: 'They pushed', phrase: 'received a push from' },
+    fetch: { sentence: 'you fetched', phrase: 'fetched from' },
+    push: { sentence: 'you pushed', phrase: 'pushed to' },
+    received: { sentence: 'they pushed', phrase: 'received a push from' },
 };
 export const activityWords = (kind, form) => ACTIVITY[kind]?.[form] || kind;
 // "about 1.2 GB": download sizes are estimates, so they are never shown as exact.

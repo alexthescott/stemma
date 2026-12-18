@@ -46,7 +46,7 @@ export function fetchPanel(peer, project, onDone) {
         status.className = 'muted';
         status.textContent = anything
             ? `${peer} has changes you don’t have yet. Nothing has been downloaded.`
-            : `You’re up to date with ${peer}.`;
+            : `you’re up to date with ${peer}.`;
         results.replaceChildren(h('ul', { class: 'plain fetch-list' }, rows.map((r) => h('li', null, h('strong', null, r.project), ': ', r.text, r.lines.length > 0 && h('div', { class: 'muted' }, `lines: ${r.lines.join(', ')}`)))));
         const old = actions.querySelector('.download');
         if (old)

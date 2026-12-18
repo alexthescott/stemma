@@ -12,9 +12,9 @@ const RESERVED = new Set(['CON', 'PRN', 'AUX', 'NUL', ...Array.from({ length: 9 
 /** null if usable; the same rules the server enforces. */
 export function nameProblem(name) {
     if (!name || !name.trim())
-        return 'Give it a name.';
+        return 'give it a name.';
     if (name === '.' || name === '..')
-        return 'That name is not allowed.';
+        return 'that name is not allowed.';
     if (name.includes('/'))
         return 'A name can’t contain “/”.';
     // eslint-disable-next-line no-control-regex
@@ -22,13 +22,13 @@ export function nameProblem(name) {
         return 'A name can’t contain control characters.';
     const bad = name.match(/[<>:"|?*\\]/);
     if (bad)
-        return `Windows can’t have “${bad[0]}” in a name.`;
+        return `windows can’t have “${bad[0]}” in a name.`;
     if (/[. ]$/.test(name))
-        return 'Windows doesn’t allow a name ending in a dot or space.';
+        return 'windows doesn’t allow a name ending in a dot or space.';
     if (RESERVED.has(name.split('.')[0].toUpperCase()))
         return `“${name.split('.')[0]}” is a reserved name on Windows.`;
     if (name.length > 255)
-        return 'That name is too long.';
+        return 'that name is too long.';
     return null;
 }
 export class Tree {
@@ -157,7 +157,7 @@ export class Tree {
                 if (!this.exists(from))
                     throw new Error(`“${baseName(from)}” is not here.`);
                 if (from === to)
-                    throw new Error('It is already there.');
+                    throw new Error('it is already there.');
                 if (within(to, from))
                     throw new Error('A folder can’t go inside itself.');
                 this.freeTarget(to);
@@ -177,7 +177,7 @@ export class Tree {
                 break;
             }
             default:
-                throw new Error(`Unknown change ${op.op}`);
+                throw new Error(`unknown change ${op.op}`);
         }
     }
 }
@@ -196,7 +196,7 @@ export function applyAll(base, ops) {
             t.apply(op);
         }
         catch (e) {
-            throw new Error(ops.length > 1 ? `Change ${i + 1} of ${ops.length}: ${e.message}` : e.message);
+            throw new Error(ops.length > 1 ? `change ${i + 1} of ${ops.length}: ${e.message}` : e.message);
         }
     });
     return t;

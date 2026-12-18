@@ -98,7 +98,8 @@ export function fileDesktop(ctx) {
         });
         return node;
     }
-    function render() {
+    /** The base version with the pending edits on top; edits that no longer fit are dropped. */
+    function restage() {
         try {
             desk.staged = applyAll(base, pending.ops);
         }
@@ -108,7 +109,9 @@ export function fileDesktop(ctx) {
             desk.staged = base;
             flash(`your pending changes no longer fit this version and were dropped. (${e.message})`, true);
         }
-        // Walk up to a folder that still exists (the one we were in may have been moved or deleted).
+    }
+    /** Walks up to a folder that still exists (the one we were in may have been moved or deleted). */
+    function stayInAFolder() {
         let dir = ctx.dir;
         while (dir && !desk.staged.isDir(dir))
             dir = parentOf(dir);
@@ -117,17 +120,12 @@ export function fileDesktop(ctx) {
             if (!desk.renaming)
                 ctx.go(dir);
         }
-        desk.items = listing();
-        whereNow = whereHere();
-        desk.byPath = new Map(desk.items.map((i) => [i.path, i]));
-        desk.painted = null;
-        for (const p of [...selected])
-            if (!desk.items.some((i) => i.path === p))
-                selected.delete(p);
+    }
+    function drawItems() {
         surface.className = `surface as-${desk.view}`;
         clear(surface);
         if (desk.view === 'list') {
-            surface.append(h('div', { class: 'item-head', 'aria-hidden': 'true' }, h('span'), colHead('name', 'Name'), colHead('kind', 'Kind'), colHead('size', 'Size'), h('span')));
+            surface.append(h('div', { class: 'item-head', 'aria-hidden': 'true' }, h('span'), colHead('name', 'name'), colHead('kind', 'kind'), colHead('size', 'size'), h('span')));
         }
         const audio = [];
         for (const it of desk.items) {
@@ -143,8 +141,20 @@ export function fileDesktop(ctx) {
                 lastState.set(it.path, it.state);
         painted = true;
         if (!desk.items.length) {
-            surface.append(h('p', { class: 'empty-folder muted' }, canEdit ? 'This folder is empty. Right-click for new folder or new text file, or drop files here.' : 'This folder is empty.'));
+            surface.append(h('p', { class: 'empty-folder muted' }, canEdit ? 'this folder is empty. right-click for new folder or new text file, or drop files here.' : 'this folder is empty.'));
         }
+    }
+    function render() {
+        restage();
+        stayInAFolder();
+        desk.items = listing();
+        whereNow = whereHere();
+        desk.byPath = new Map(desk.items.map((i) => [i.path, i]));
+        desk.painted = null;
+        for (const p of [...selected])
+            if (!desk.items.some((i) => i.path === p))
+                selected.delete(p);
+        drawItems();
         paintSelection();
         drawCrumbs();
         drawBar();
@@ -251,7 +261,7 @@ export function fileDesktop(ctx) {
         const state = {
             sel: selectedItems(), items: desk.items, canEdit, hasClip: !!clipboard.value, view: desk.view, sort: desk.sort, staged: desk.staged, canEditText, ctx,
         };
-        openMenu({ x, y, items: fileMenuItems(state, menuActions), label: 'File actions', restore: restore || surface });
+        openMenu({ x, y, items: fileMenuItems(state, menuActions), label: 'file actions', restore: restore || surface });
     }
     const { armDropTarget } = attachInput(Object.assign(desk, commands, { showMenu }));
     const unwatch = pending.onChange(() => {
@@ -270,7 +280,7 @@ export function fileDesktop(ctx) {
     warnBeforeLeaving(el, pending);
     return { el, staged: () => desk.staged, currentDir: () => ctx.dir, editText, canEditText };
 }
-const STATE_MARK = { new: ['+', 'New, not saved yet'], edited: ['~', 'Edited, not saved yet'], moved: ['→', 'Moved or renamed, not saved yet'] };
+const STATE_MARK = { new: ['+', 'new, not saved yet'], edited: ['~', 'edited, not saved yet'], moved: ['→', 'moved or renamed, not saved yet'] };
 /** One file or folder as drawn, before any handler is attached. */
 function itemNode(it, look) {
     const thumb = h('span', { class: 'thumb', 'aria-hidden': 'true' }, icon(it.isDir ? 'dir' : it.kind));
@@ -281,7 +291,7 @@ function itemNode(it, look) {
     const mark = STATE_MARK[it.state];
     const text = h('span', { class: 'fname-text' }, it.name);
     const name = h('span', { class: 'fname' }, text, whereMark(look.where), mark && h('span', { class: `pmark ${it.state}`, title: mark[1] }, mark[0], h('span', { class: 'sr-only' }, ` (${mark[1].toLowerCase()})`)), !it.isDir && it.hash ? fileMarks(look.meta, it.hash) : null);
-    const more = h('button', { type: 'button', class: 'more', tabindex: '-1', 'aria-label': `Actions for ${it.name}`, title: 'Actions' }, '⋯');
+    const more = h('button', { type: 'button', class: 'more', tabindex: '-1', 'aria-label': `Actions for ${it.name}`, title: 'actions' }, '⋯');
     const sizeText = it.isDir ? (look.view === 'list' ? `${plural(it.count, 'file')} · ${fmtBytes(it.size)}` : plural(it.count, 'file')) : fmtBytes(it.size);
     const node = h('div', {
         class: `item ${it.isDir ? 'dir' : 'file'}${it.state ? ` is-${it.state}` : ''}${look.viewing ? ' viewing' : ''}${look.changed ? ' changed' : ''}`,

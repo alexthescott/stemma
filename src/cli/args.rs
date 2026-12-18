@@ -17,20 +17,15 @@ pub(super) struct Cli {
 
 #[derive(Subcommand)]
 pub(super) enum Command {
-    /// Create a new store and set the admin password.
-    Init {
-        /// Name of the admin account.
-        #[arg(long, default_value = "admin")]
-        admin_name: String,
-        /// Read the password from the first line of stdin instead of prompting.
-        /// (Containers can instead set STEMMA_ADMIN_PASSWORD_FILE to a file holding it.)
-        #[arg(long)]
-        password_stdin: bool,
-        /// Write this store's location to the user config file, so later commands, the
-        /// background services and the tray find it without `--data-dir`.
-        #[arg(long)]
-        remember: bool,
-    },
+    #[command(flatten)]
+    Client(ClientCommand),
+    #[command(flatten)]
+    Store(StoreCommand),
+}
+
+/// Commands that run without a store: this computer's install, its linked folders and sign-ins.
+#[derive(Subcommand)]
+pub(super) enum ClientCommand {
     /// Put Stemma where it belongs on this computer and start it every time you sign in: the page for
     /// this computer's folders (and, where there is one, the status icon). Safe to run again to
     /// upgrade. Never touches a store or a folder.
@@ -238,6 +233,27 @@ pub(super) enum Command {
     Service {
         #[command(subcommand)]
         command: ServiceCommand,
+    },
+}
+
+/// Commands that work on a store (`--data-dir`).
+#[derive(Subcommand)]
+pub(super) enum StoreCommand {
+    /// Create a new store and set the admin password.
+    // First in `--help`: a new store starts here.
+    #[command(display_order = 0)]
+    Init {
+        /// Name of the admin account.
+        #[arg(long, default_value = "admin")]
+        admin_name: String,
+        /// Read the password from the first line of stdin instead of prompting.
+        /// (Containers can instead set STEMMA_ADMIN_PASSWORD_FILE to a file holding it.)
+        #[arg(long)]
+        password_stdin: bool,
+        /// Write this store's location to the user config file, so later commands, the
+        /// background services and the tray find it without `--data-dir`.
+        #[arg(long)]
+        remember: bool,
     },
     /// Manage accounts (invite people, reset passwords).
     User {

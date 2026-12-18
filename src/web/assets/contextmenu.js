@@ -11,7 +11,7 @@ export function closeMenu() {
     el.remove();
     restore?.focus?.({ preventScroll: true });
 }
-export function openMenu({ x, y, items, label = 'Actions', restore = document.activeElement }) {
+export function openMenu({ x, y, items, label = 'actions', restore = document.activeElement }) {
     closeMenu();
     // Drop separators that would lead or trail or double up (items come from conditions).
     const clean = [];
