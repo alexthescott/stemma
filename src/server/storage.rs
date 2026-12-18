@@ -40,7 +40,7 @@ impl Meter {
         self.0.lock_or_recover()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))] // its one test is unix-only (it makes tmp/ read-only)
     pub(super) fn added(&self) -> u64 {
         self.lock().added
     }
