@@ -5,7 +5,58 @@ release may change how things work, but never what is already stored: a store ma
 is always opened (and upgraded) by a newer one, and a newer store is refused by an older release rather
 than damaged.
 
-## 0.0.1 (unreleased)
+## 0.0.2 (2026-12-18)
+
+A store opened by 0.0.2 is upgraded in place (a copy of the database is kept first, as
+before). After that, 0.0.1 refuses to open it rather than misread it, so upgrade every computer that
+opens the same store.
+
+**Your files and your drive**
+
+- When a folder and the store are on the same drive and the drive supports it (APFS on a Mac, ReFS or a
+  Dev Drive on Windows), files of 4 MB and up are stored as copy-on-write clones: they share disk space
+  with the folder's copy instead of taking it twice. Checkouts, downloads and linked folders on the
+  node's own computer get clones too.
+- `stemma share-space` turns the separate copies an older store already holds into clones.
+
+**Sound**
+
+- Right-click a sound or video file and choose **convert to wav** or **convert to mp3**. You can
+  download the result, or add it to the project next to the original (editors). The original never
+  changes. Packages now include LAME, so mp3 works out of the box.
+- iOS: the lock-screen scrub bar can now be dragged. The skip buttons are gone from the lock screen.
+
+**Projects**
+
+- Make your own folders on the project list and move projects into them. Each person has their own.
+- A project without a cover gets a generated picture (a Chladni plate); **new picture** draws another.
+
+**Sync**
+
+- The plan before bringing changes in now counts and lists empty folders that it makes or removes.
+- The tray notices a moved line or a changed sync record within a minute, not after 15.
+
+**Menu bar and windows**
+
+- The menu bar icon's **Open Stemma** opens the page in a window of its own, and **Open in browser**
+  is still there. Passkeys in the window are confirmed in your browser, which hands the result back.
+
+**Interface**
+
+- The page's text is lowercase throughout, matching the rest of the design.
+
+**Security**
+
+- Dependencies with advisories updated, including ed25519-dalek 3 (RUSTSEC-2026-0620) and serde_json
+  (RUSTSEC-2026-0649, RUSTSEC-2026-0650).
+
+**Known issues**
+
+- Windows: block cloning on ReFS and Dev Drive has not run on a real volume yet; on any failure Stemma
+  stores the file as before (`docs/known-bugs.md`).
+- The window has been tested on macOS only.
+
+## 0.0.1 (2026-12-13)
 
 The first public release.
 
