@@ -13,13 +13,12 @@ export async function plates(ctx) {
     'every project without a cover shows its own generated plate');
   const plates = await page.eval(`[...document.querySelectorAll('.card-art[data-plate]')].map((a) => a.style.getPropertyValue('--plate'))`);
   check(new Set(plates).size === plates.length, 'no two projects share a plate');
-  await page.shot('plates-1-list.png', { full: false });
 
   const before = await page.eval(plateOf(project));
   await page.eval(`[...document.querySelectorAll('.project-item')].find((li) => li.textContent.includes(${JSON.stringify(project)})).querySelector('.card-move').click()`);
   await page.waitFor("document.querySelector('.ctx-menu')", 'the card menu');
   await sleep(100);
-  await page.shot('plates-2-menu.png', { full: false });
+  await page.shot('project-menu.png', { full: false });
   await page.click('.ctx-menu .ctx-item', 'new picture');
   await page.waitFor(`(${plateOf(project)}) && (${plateOf(project)}) !== ${JSON.stringify(before)}`, 'a different plate');
   check(true, '"new picture" gives the project a different plate');
