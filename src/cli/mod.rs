@@ -15,7 +15,7 @@ mod launch;
 mod service_cmds;
 mod store_cmds;
 mod users;
-use args::{Cli, Command, ServeArgs};
+use args::{Cli, ClientCommand, Command, ServeArgs, StoreCommand};
 use client_cmds::client_command;
 use store_cmds::store_command;
 
@@ -131,7 +131,7 @@ fn serve_client_mode(args: ServeArgs) -> CliResult {
         return Ok(());
     }
     // Setup remembered the new store in the user config, so it resolves like any other.
-    store_command(Command::Serve(args), &data_root(None)?)
+    store_command(StoreCommand::Serve(args), &data_root(None)?)
 }
 
 fn run_with(cli: Cli) -> CliResult {
@@ -156,38 +156,22 @@ struct Given {
 
 fn run_command(cli: Given) -> CliResult {
     match &cli.command {
-        Command::Serve(_) => crate::logging::start_service_log("serve"),
-        Command::Watch { .. } => crate::logging::start_service_log("watch"),
-        Command::Tray { .. } => crate::logging::start_service_log("tray"),
+        Command::Store(StoreCommand::Serve(_)) => crate::logging::start_service_log("serve"),
+        Command::Client(ClientCommand::Watch { .. }) => crate::logging::start_service_log("watch"),
+        Command::Client(ClientCommand::Tray { .. }) => crate::logging::start_service_log("tray"),
         _ => {}
     }
-    if matches!(cli.command, Command::Serve(_)) && no_store_configured(&cli.data_dir) {
-        let Command::Serve(args) = cli.command else {
+    if matches!(cli.command, Command::Store(StoreCommand::Serve(_)))
+        && no_store_configured(&cli.data_dir)
+    {
+        let Command::Store(StoreCommand::Serve(args)) = cli.command else {
             unreachable!("checked above")
         };
         return serve_client_mode(args);
     }
     match cli.command {
-        command @ (Command::Login { .. }
-        | Command::Logout { .. }
-        | Command::Whoami { .. }
-        | Command::Projects { .. }
-        | Command::Link { .. }
-        | Command::Links
-        | Command::Unlink { .. }
-        | Command::Sync { .. }
-        | Command::Reconcile { .. }
-        | Command::Purge { .. }
-        | Command::Watch { .. }
-        | Command::Status { .. }
-        | Command::Service { .. }
-        | Command::Install { .. }
-        | Command::Uninstall { .. }
-        | Command::Open
-        | Command::Window { .. }
-        | Command::Launch
-        | Command::Tray { .. }) => client_command(command, cli.data_dir),
-        command => store_command(command, &data_root(cli.data_dir)?),
+        Command::Client(command) => client_command(command, cli.data_dir),
+        Command::Store(command) => store_command(command, &data_root(cli.data_dir)?),
     }
 }
 

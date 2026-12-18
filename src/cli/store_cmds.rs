@@ -1,5 +1,5 @@
 use super::args::{
-    BackupArgs, Command, MergeArgs, PreviewsCommand, ProjectCommand, ServeArgs, SnapshotArgs,
+    BackupArgs, MergeArgs, PreviewsCommand, ProjectCommand, ServeArgs, SnapshotArgs, StoreCommand,
 };
 use super::peer;
 use super::users::{init, user_command};
@@ -24,84 +24,65 @@ fn sig_text(s: &crate::repo::SigStatus) -> String {
     }
 }
 
-pub(super) fn store_command(command: Command, root: &Path) -> CliResult {
+pub(super) fn store_command(command: StoreCommand, root: &Path) -> CliResult {
     match command {
-        Command::Login { .. }
-        | Command::Logout { .. }
-        | Command::Whoami { .. }
-        | Command::Projects { .. }
-        | Command::Link { .. }
-        | Command::Links
-        | Command::Unlink { .. }
-        | Command::Sync { .. }
-        | Command::Reconcile { .. }
-        | Command::Purge { .. }
-        | Command::Watch { .. }
-        | Command::Status { .. }
-        | Command::Service { .. }
-        | Command::Install { .. }
-        | Command::Uninstall { .. }
-        | Command::Open
-        | Command::Window { .. }
-        | Command::Launch
-        | Command::Tray { .. } => {
-            unreachable!("client commands return before a data directory is resolved")
-        }
-        Command::Init {
+        StoreCommand::Init {
             admin_name,
             password_stdin,
             remember,
         } => init(root, &admin_name, password_stdin, remember),
-        Command::User { command } => {
+        StoreCommand::User { command } => {
             let (dd, mut repo) = open_repo(root)?;
             user_command(&dd, &mut repo, command)
         }
-        Command::Node { command } => {
+        StoreCommand::Node { command } => {
             let dd = DataDir::open(root)?;
             peer::node_command(&dd, command)
         }
-        Command::Peer { command } => {
+        StoreCommand::Peer { command } => {
             let (dd, mut repo) = open_repo(root)?;
             peer::peer_command(&dd, &mut repo, command)
         }
-        Command::Project { command } => {
+        StoreCommand::Project { command } => {
             let (_dd, mut repo) = open_repo(root)?;
             project_command(&mut repo, command)
         }
-        Command::Snapshot(args) => snapshot_command(root, args),
-        Command::Log { project, line } => log_command(root, &project, &line),
-        Command::Fork {
+        StoreCommand::Snapshot(args) => snapshot_command(root, args),
+        StoreCommand::Log { project, line } => log_command(root, &project, &line),
+        StoreCommand::Fork {
             project,
             from,
             line,
         } => fork_command(root, &project, &from, &line),
-        Command::DeleteLine {
+        StoreCommand::DeleteLine {
             project,
             line,
             confirm,
         } => delete_line_command(root, &project, &line, confirm),
-        Command::DeletedLines { project } => deleted_lines_command(root, &project),
-        Command::RestoreLine {
+        StoreCommand::DeletedLines { project } => deleted_lines_command(root, &project),
+        StoreCommand::RestoreLine {
             project,
             line,
             as_name,
         } => restore_line_command(root, &project, &line, as_name.as_deref()),
-        Command::PurgeLine { project, line } => purge_line_command(root, &project, &line),
-        Command::Merge(args) => merge_command(root, args),
-        Command::Checkout {
+        StoreCommand::PurgeLine { project, line } => purge_line_command(root, &project, &line),
+        StoreCommand::Merge(args) => merge_command(root, args),
+        StoreCommand::Checkout {
             project,
             reference,
             to,
         } => checkout_command(root, &project, &reference, &to),
-        Command::Verify { project, repair } => verify_command(root, project.as_deref(), repair),
-        Command::Storage { limit, json } => storage_command(root, limit.as_deref(), json),
-        Command::Backup(args) => backup_command(root, &args),
-        Command::MoveStore { to, yes } => move_store(root, &to, yes),
-        Command::RestoreStore { from, to, yes } => restore_store(&from, &to, yes),
-        Command::Serve(args) => serve_command(root, &args),
-        Command::Gc { delete, grace_secs } => gc_command(root, delete, grace_secs),
-        Command::ShareSpace { dir, yes } => share_space_command(root, &dir, yes),
-        Command::Previews {
+        StoreCommand::Verify { project, repair } => {
+            verify_command(root, project.as_deref(), repair)
+        }
+        StoreCommand::Storage { limit, json } => storage_command(root, limit.as_deref(), json),
+        StoreCommand::Backup(args) => backup_command(root, &args),
+        StoreCommand::MoveStore { to, yes } => move_store(root, &to, yes),
+        StoreCommand::RestoreStore { from, to, yes } => restore_store(&from, &to, yes),
+        StoreCommand::Serve(args) => serve_command(root, &args),
+        StoreCommand::Gc { delete, grace_secs } => gc_command(root, delete, grace_secs),
+        StoreCommand::ShareSpace { dir, yes } => share_space_command(root, &dir, yes),
+        StoreCommand::Previews {
             command: PreviewsCommand::Prune { max_mb, delete },
         } => prune_previews_command(root, max_mb, delete),
     }
