@@ -88,6 +88,8 @@ jobs:
         run: |
           conf="$(ffmpeg-out/ffmpeg -hide_banner -buildconf)"; echo "$conf"
           ! grep -Eq -- '--enable-(gpl|nonfree)' <<<"$conf"
+          # mp3 conversion needs LAME's encoder (docs/spec.md §6a).
+          ffmpeg-out/ffmpeg -hide_banner -encoders | grep -q libmp3lame
       - uses: actions/upload-artifact@v4
         with:
           name: ffmpeg-${{ matrix.name }}

@@ -16,8 +16,9 @@ Every release (`.github/workflows/release.yml`, started by hand, published by ha
 | `stemma-<v>-linux-<arch>.AppImage` | other Linux | the same, in one file |
 | `.tar.gz` / `.zip` | scripts, `install.sh` / `install.ps1` | the program, its ffmpeg and the licenses |
 
-Each has its own ffmpeg and ffprobe (for waveforms, audio previews and thumbnails): LGPL builds made
-from FFmpeg's own source by `packaging/ffmpeg/build.sh`, pinned by hash. Stemma uses the copy beside
+Each has its own ffmpeg and ffprobe (for waveforms, audio previews, thumbnails and converting to wav
+or mp3): LGPL builds made from FFmpeg's own source, with LAME's mp3 encoder, by
+`packaging/ffmpeg/build.sh`, both pinned by hash. Stemma uses the copy beside
 it first, then one on `PATH`, then the usual package-manager folders (`src/preview/ffmpeg.rs`).
 
 None of them is signed: signing needs a paid Apple Developer ID and a Windows code-signing
