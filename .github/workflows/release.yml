@@ -243,8 +243,10 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+      # Only the packages: the ffmpeg and notices artifacts are inputs to the build, not downloads.
       - uses: actions/download-artifact@v4
         with:
+          pattern: stemma-*
           path: out
           merge-multiple: true
       - name: Checksums
