@@ -752,6 +752,23 @@ mod tests {
         assert!(verify_snapshot(&k.public_hex(), &id, &req.sig).is_err());
     }
 
+    /// Made by ed25519-dalek 2.2.0 from the seed `[7; 32]`: keys and snapshot signatures already
+    /// on disk must survive a library upgrade unchanged.
+    #[test]
+    fn keys_and_snapshot_signatures_match_those_made_by_earlier_releases() {
+        const PUBLIC: &str = "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c";
+        const SIG: &str = "a37bc62c157b359873642a88051cf52c270864e90303c4fcacb0b1ba43bb926d\
+                           5a273dfc94d394153ad4b9a9160f8a46faa161f9049825a3ca2a965253f88b09";
+        let k = NodeKey {
+            key: SigningKey::from_bytes(&[7; 32]),
+            pq: pq::PqKey::generate(),
+        };
+        let id = "ab".repeat(32);
+        assert_eq!(k.public_hex(), PUBLIC);
+        assert_eq!(k.sign_snapshot(&id), SIG);
+        assert!(verify_snapshot(PUBLIC, &id, SIG).is_ok());
+    }
+
     #[test]
     fn fingerprints_are_stable_and_readable() {
         let f = fingerprint(&"ab".repeat(32));
