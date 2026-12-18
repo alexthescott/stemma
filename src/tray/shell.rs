@@ -18,7 +18,8 @@ const HEAD_CHECK: Duration = Duration::from_secs(60);
 /// Three missed keep-alives (the server sends one every 15 s).
 const EVENTS_SILENCE: Duration = Duration::from_secs(45);
 const REFRESH: &str = "refresh";
-const OPEN: &str = "open-web";
+const OPEN: &str = "open-window";
+const OPEN_BROWSER: &str = "open-web";
 const RESTART: &str = "restart";
 const NOTIFY: &str = "toggle-notifications";
 const UPDATE: &str = "check-updates";
@@ -328,7 +329,13 @@ fn menu_for(result: &Result<Status, String>) -> Result<Menu, tray_icon::menu::Er
     ))?;
     menu.append(&MenuItem::with_id(UPDATE, "Check for updates…", true, None))?;
     menu.append(&PredefinedMenuItem::separator())?;
-    menu.append(&MenuItem::with_id(OPEN, "Open web UI", true, None))?;
+    menu.append(&MenuItem::with_id(OPEN, "Open Stemma", true, None))?;
+    menu.append(&MenuItem::with_id(
+        OPEN_BROWSER,
+        "Open in browser",
+        true,
+        None,
+    ))?;
     menu.append(&MenuItem::with_id(REFRESH, "Check now", true, None))?;
     menu.append(&MenuItem::with_id(RESTART, "Restart Stemma", true, None))?;
     menu.append(&MenuItem::with_id(LOGS, "Open logs", true, None))?;
@@ -389,6 +396,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         frame_due: None,
         proxy,
         nudge,
+        window: None,
     };
     event_loop.run(move |event, _, flow| {
         match event {
@@ -429,6 +437,9 @@ struct Shell {
     frame_due: Option<Instant>,
     proxy: EventLoopProxy<Msg>,
     nudge: std::sync::mpsc::Sender<Wake>,
+    /// The window (`stemma window --stdin`) and our end of its input: the window closes when
+    /// that ends, so it goes when the tray does.
+    window: Option<(std::process::Child, std::process::ChildStdin)>,
 }
 
 impl Shell {
@@ -497,11 +508,45 @@ impl Shell {
         }
     }
 
+    /// Brings the window forward, opening it if it is not open; the browser if it can't open.
+    fn open_window(&mut self) {
+        use std::io::Write;
+        let Some(url) = web_ui_url(self.last.as_ref()) else {
+            return;
+        };
+        if let Some((child, input)) = &mut self.window {
+            let alive = matches!(child.try_wait(), Ok(None));
+            if alive && writeln!(input, "{url}").is_ok() {
+                return;
+            }
+            let _ = child.kill();
+            let _ = child.wait(); // so a closed window leaves no zombie behind
+            self.window = None;
+        }
+        let started = stemma(&["window", "--stdin"]).and_then(|mut c| {
+            let mut child = c.stdin(Stdio::piped()).spawn()?;
+            let mut input = child.stdin.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
+            writeln!(input, "{url}")?;
+            Ok((child, input))
+        });
+        match started {
+            Ok(w) => self.window = Some(w),
+            Err(e) => {
+                log_warn!(
+                    "tray",
+                    "could not open the window, opening the browser: {e}"
+                );
+                os::open_url(&url);
+            }
+        }
+    }
+
     fn on_menu(&mut self, id: &str) {
         match id {
             QUIT => {
                 // The icon goes first, so it does not linger while the server and watcher stop.
                 self.tray = None;
+                self.window = None;
                 os::quit(self.send_later(|| Msg::Quit));
             }
             REFRESH => {
@@ -515,7 +560,12 @@ impl Shell {
             LOGIN => toggle_at_login(self.send_later(|| Msg::Redraw)),
             LOGS => open_logs(),
             RESTART => os::restart(self.send_later(|| Msg::Restarted)),
-            OPEN => open_web_ui(self.last.as_ref()),
+            OPEN => self.open_window(),
+            OPEN_BROWSER => {
+                if let Some(url) = web_ui_url(self.last.as_ref()) {
+                    os::open_url(&url);
+                }
+            }
             _ => {}
         }
     }
@@ -607,16 +657,14 @@ fn poll_status(
     }
 }
 
-fn open_web_ui(last: Option<&Result<Status, String>>) {
+/// Only ever a web address: `open` and the Windows shell take file paths too.
+fn web_ui_url(last: Option<&Result<Status, String>>) -> Option<String> {
     let client_url = client_mode_url();
     let url = match last {
         Some(Ok(s)) => model::ui_url(s, client_url.as_deref()),
         _ => client_url.unwrap_or_else(|| crate::DEFAULT_WEB_URL.to_owned()),
     };
-    // Only ever a web address: `open` and the Windows shell take file paths too.
-    if model::is_web_address(&url) {
-        os::open_url(&url);
-    }
+    model::is_web_address(&url).then_some(url)
 }
 
 #[cfg(target_os = "macos")]

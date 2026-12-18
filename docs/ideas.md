@@ -247,10 +247,17 @@ Left out on purpose:
 
 - Node retirement. (The account home move is built.) A `stemma node retire` that unpairs every peer, reports where the data went and hands over project admin; clients that follow a project to another node. See `docs/people-and-nodes.md`.
 - Moving an account's home back (W's account to A again), and a vouched account minting new client tokens.
-- A tab left over from before a restart. The sync screens' access token changes each time `stemma serve` starts, so after an update or reinstall an already open tab stops working. The page could say so and point at the menu bar icon's "Open web UI".
+- A tab left over from before a restart. The sync screens' access token changes each time `stemma serve` starts, so after an update or reinstall an already open tab stops working. The page could say so and point at the menu bar icon's "Open Stemma".
 
 ## Sharing disk space (after clone-backed file objects, `decisions/2026-12-13-store-clone-file-objects.md`)
 
 - NTFS: protected hard links (owner decision). DVC's model: a hard link from the store into the folder, with an ACL that denies writing data, appending and changing the ACL (plus an `OWNER RIGHTS` entry so the owner cannot quietly undo it), and an "unlock for editing" action that swaps the link for a private copy. No administrator needed. Before building: test which Windows DAWs (Ableton, Reaper, FL Studio, Cubase, Pro Tools) open existing audio for writing (destructive edits, BWF/iXML or marker chunks), because those would hit "access denied". It changes how files in the person's folder behave, so it needs the owner's approval.
 - NTFS: "online-only" archived projects. Through the Cloud Files API (OneDrive's Files On-Demand), a finished project's folder becomes placeholders backed by the local store, filled in when opened. This saves space only for projects nobody opens, because reading a file brings its bytes back. It reverses the files-only model and needs owner approval.
 - NTFS: a copy-up virtual folder (WinFsp, as in Unity Version Control's dynamic workspaces). Only if protected hard links fail DAW testing: it needs a driver installed once, and puts a user-mode process in every audio read.
+
+## Native window
+
+Built: docs/architecture.md, "The window". Left for later:
+
+- One passkey for every address: a passkey belongs to one relying-party id, so today the localhost one, the public domain's and a tailnet name's are three different passkeys. Possible: the window runs its passkey step on the public address instead (the server would accept that relying party from this computer), and WebAuthn related origins (`/.well-known/webauthn` on the public domain) let the tailnet name use it too; browser support for related origins is uneven (Firefox).
+- Opening the app (`stemma launch`, the Dock or Start menu shortcut) still opens the browser; it could open the window instead.

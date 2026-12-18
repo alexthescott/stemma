@@ -108,6 +108,17 @@ impl Repo {
         )?)
     }
 
+    /// Whether anyone has a passkey made for `rp_id`, so the sign-in page offers one only when it
+    /// could work. Rows from before rp_id was recorded count as `localhost`.
+    pub fn any_passkey_for(&self, rp_id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM webauthn_credentials
+               WHERE COALESCE(rp_id, 'localhost') = ?1)",
+            params![rp_id],
+            |r| r.get(0),
+        )?)
+    }
+
     /// No key material.
     pub fn credentials_for_user(&self, user_id: i64) -> Result<Vec<CredentialInfo>> {
         Ok(self.conn.query_all(

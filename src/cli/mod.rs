@@ -184,6 +184,7 @@ fn run_command(cli: Given) -> CliResult {
         | Command::Install { .. }
         | Command::Uninstall { .. }
         | Command::Open
+        | Command::Window { .. }
         | Command::Launch
         | Command::Tray { .. }) => client_command(command, cli.data_dir),
         command => store_command(command, &data_root(cli.data_dir)?),
