@@ -33,8 +33,12 @@ pub enum WindowSource {
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-pub fn window(_source: WindowSource) -> Result<(), Box<dyn std::error::Error>> {
-    Err("the window is only available on macOS and Windows for now".into())
+pub fn window(source: WindowSource) -> Result<(), Box<dyn std::error::Error>> {
+    let open = match source {
+        WindowSource::Url(url) => format!("; open {url} in a browser"),
+        WindowSource::Stdin => String::new(),
+    };
+    Err(format!("the window is only available on macOS and Windows for now{open}").into())
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
