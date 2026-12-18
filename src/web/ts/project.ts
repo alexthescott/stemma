@@ -255,7 +255,6 @@ function chipDeck() {
   return { glance, chips, drawers };
 }
 
-/** What the header knows about the line on show. */
 interface LineHere {
   standing: ProjectLine | undefined;
   /** Merged lines that may be deleted, offered apart in the picker. */

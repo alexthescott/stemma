@@ -240,7 +240,7 @@ pub(super) enum ClientCommand {
 #[derive(Subcommand)]
 pub(super) enum StoreCommand {
     /// Create a new store and set the admin password.
-    // First in `--help`, where it was before the commands were split in two.
+    // First in `--help`: a new store starts here.
     #[command(display_order = 0)]
     Init {
         /// Name of the admin account.
