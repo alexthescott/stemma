@@ -177,6 +177,39 @@ Keyed by `(file content hash, kind)`: `thumb256`, `thumb1024`, `waveform`, `audi
 recorded, never retried automatically; `?retry=1` forces it) or 404 (unsupported here). Two worker threads, queue depth 256, output published atomically.
 Waveform peaks are normalized so the loudest is 1.0. Browser-friendly audio (mp3/m4a/aac/ogg/opus) gets a waveform but no proxy.
 
+## The window
+
+The tray's **Open Stemma** opens the web UI in a window of its own: `stemma window --stdin`, a
+separate process with the system WebView (`wry`: WKWebView on macOS, WebView2 on Windows) on the
+tray's `tao`. It is the same page as in the browser, not a second UI. **Open in browser** stays in
+the menu. Code: `src/tray/native_window.rs`, `src/tray/native_panels.rs`.
+
+- The tray sends the page's address on the window's standard input, never on its command line,
+  because the local server's access token is in it and a command line is visible to anyone listing
+  processes. Pressing **Open Stemma** again sends the address again: the window comes forward and
+  keeps its place, and loads the address only if it changed (the local server restarted with a new
+  token). When the tray quits, the input ends and the window closes, so **Quit Stemma** quits it too.
+- The window stays on the page's own origin. A link elsewhere, or one that asks for a new window,
+  opens in the person's browser; only web addresses are opened. Downloads go to the Downloads
+  folder, numbered rather than overwriting.
+- On macOS the window has the usual application, Edit and Window menus, because copy, paste and
+  quit shortcuts come from the menu bar. wry's WKWebView leaves out `alert`, `confirm` and `prompt`
+  (WebKit answers each as cancelled, silently), so the window adds them as native panels.
+- **Passkeys.** In an unsigned WKWebView, `PublicKeyCredential` exists but every ceremony fails with
+  `NotAllowedError`: Apple gives platform passkeys to an app's WebView only with the browser
+  entitlement or an associated domain, and `localhost` cannot be one. An `ASWebAuthenticationSession`
+  sheet does not help either: macOS hands it to the default browser (Firefox refused it at once), and
+  an unbundled binary fails "Unable to validate calling app". So the window opens `/passkey.html`,
+  on the window's own origin so the signed origin matches, in the person's default browser. That
+  page runs the ceremony and goes to a one-time listener on `127.0.0.1` at a random path with the
+  result. The window hands it to its page (`stemmaWindow.passkey`), which finishes the step with its
+  own session as usual. The listener waits as long as the server keeps a ceremony (five minutes).
+  Windows works the same way, but it has not been tried there yet.
+- `tests/it/window.rs` drives it headless: a debug build with `STEMMA_WINDOW_TEST` keeps the window
+  unseen and out of the Dock, runs a probe script in the page, and prints the passkey page's address
+  instead of opening it, so the test answers as the browser would. It needs a desktop session, so it
+  is `#[ignore]`d and runs with `--slow`.
+
 ## Web UI look and preferences
 
 1-bit: two inks per theme (light `#f3f3ef`/`#0d0d0d`, dark `#0c0c0b`/`#ecebe4`) and one highlight color. Tone comes from

@@ -1,5 +1,5 @@
 // The passkey step for Stemma's own window, opened in the person's browser: an app's WebView may
-// not use passkeys, a browser may. docs/ideas.md, "Native window".
+// not use passkeys, a browser may. docs/architecture.md, "The window".
 import { browserCeremony } from './webauthn.js';
 const asked = new URLSearchParams(location.hash.slice(1));
 const kind = asked.get('kind') === 'create' ? 'create' : 'get';

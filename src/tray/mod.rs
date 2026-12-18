@@ -23,10 +23,17 @@ mod native_panels;
 mod native_window;
 
 #[cfg(any(target_os = "macos", windows))]
-pub use native_window::run as window;
+pub use native_window::{run as window, Source as WindowSource};
+
+/// Where the window's address comes from (the real one is `native_window::Source`).
+#[cfg(not(any(target_os = "macos", windows)))]
+pub enum WindowSource {
+    Url(String),
+    Stdin,
+}
 
 #[cfg(not(any(target_os = "macos", windows)))]
-pub fn window(_url: &str) -> Result<(), Box<dyn std::error::Error>> {
+pub fn window(_source: WindowSource) -> Result<(), Box<dyn std::error::Error>> {
     Err("the window is only available on macOS and Windows for now".into())
 }
 

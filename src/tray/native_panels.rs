@@ -1,6 +1,6 @@
 //! The page's `alert()`, `confirm()` and `prompt()` as native dialogs in the window. wry's
 //! WKWebView delegate leaves them out, and without them WebKit answers every one as cancelled
-//! without showing anything. docs/ideas.md, "Native window".
+//! without showing anything. docs/architecture.md, "The window".
 
 use block2::Block;
 use objc2::rc::Retained;
@@ -43,13 +43,12 @@ pub fn install(webview: &AnyObject) {
     unsafe {
         let delegate: *mut AnyObject = objc2::msg_send![webview, UIDelegate];
         let Some(owner) = delegate.as_ref() else {
-            eprintln!("[window] the webview has no UI delegate");
+            log_warn!(
+                "window",
+                "the webview has no UI delegate: alert, confirm and prompt stay silent"
+            );
             return;
         };
-        eprintln!(
-            "[window] delegate class {}",
-            owner.class().name().to_string_lossy()
-        );
         let class = owner.class() as *const AnyClass as *mut AnyClass;
         let alert: Imp = std::mem::transmute::<Alert, Imp>(alert);
         let confirm: Imp = std::mem::transmute::<Confirm, Imp>(confirm);
@@ -72,8 +71,8 @@ pub fn install(webview: &AnyObject) {
             ),
         ];
         for (name, imp, types) in added {
-            let added = objc2::ffi::class_addMethod(class, name, imp, types.as_ptr());
-            eprintln!("[window] add {name}: {}", added.as_bool());
+            // False when the class has it already: that one stays.
+            let _ = objc2::ffi::class_addMethod(class, name, imp, types.as_ptr());
         }
         let _: () = objc2::msg_send![webview, setUIDelegate: delegate];
     }
@@ -96,7 +95,6 @@ extern "C-unwind" fn alert(
     _frame: *mut AnyObject,
     done: &Block<dyn Fn()>,
 ) {
-    eprintln!("[window] alert");
     if let Some(mtm) = MainThreadMarker::new() {
         dialog(mtm, message, &["OK"]).runModal();
     }
@@ -111,12 +109,8 @@ extern "C-unwind" fn confirm(
     _frame: *mut AnyObject,
     done: &Block<dyn Fn(Bool)>,
 ) {
-    eprintln!("[window] confirm");
     let ok = MainThreadMarker::new().is_some_and(|mtm| {
-        let t = std::time::Instant::now();
-        let r = dialog(mtm, message, &["OK", "Cancel"]).runModal();
-        eprintln!("[window] confirm answered {r} after {:?}", t.elapsed());
-        r == NSAlertFirstButtonReturn
+        dialog(mtm, message, &["OK", "Cancel"]).runModal() == NSAlertFirstButtonReturn
     });
     done.call((Bool::new(ok),));
 }
@@ -130,7 +124,6 @@ extern "C-unwind" fn prompt(
     _frame: *mut AnyObject,
     done: &Block<dyn Fn(*const NSString)>,
 ) {
-    eprintln!("[window] prompt");
     let Some(mtm) = MainThreadMarker::new() else {
         done.call((std::ptr::null(),));
         return;

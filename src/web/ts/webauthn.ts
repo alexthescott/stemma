@@ -18,7 +18,7 @@ type AssertionCredential = PublicKeyCredential & { response: AuthenticatorAssert
 
 /** Set by Stemma's own window (`stemma window`): an app's WebView may not use passkeys itself, so
  * the window runs the ceremony elsewhere and returns the credential as server JSON.
- * docs/ideas.md, "Native window". */
+ * docs/architecture.md, "The window". */
 type NativeWindow = { passkey?: (kind: CeremonyKind, publicKey: unknown) => Promise<unknown> };
 type CeremonyKind = 'create' | 'get';
 const nativeWindow = (window as unknown as { stemmaWindow?: NativeWindow }).stemmaWindow;

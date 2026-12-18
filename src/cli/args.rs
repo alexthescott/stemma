@@ -70,12 +70,16 @@ pub(super) enum Command {
     },
     /// Open Stemma's page for this computer in the browser.
     Open,
-    /// Spike: open Stemma's page in a native window instead of the browser (macOS, Windows).
+    /// Open Stemma's page in a window of its own (macOS, Windows). The tray runs it.
     #[command(hide = true)]
     Window {
         /// The page to open; this computer's page if omitted.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "stdin")]
         url: Option<String>,
+        /// Read the page's address from standard input, one a line; the window closes when
+        /// the input ends. How the tray runs it, keeping the access token off the command line.
+        #[arg(long)]
+        stdin: bool,
     },
     /// What opening the app or its shortcut does: install or upgrade this copy where needed,
     /// start Stemma, and open its page.
