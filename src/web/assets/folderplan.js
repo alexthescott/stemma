@@ -16,11 +16,14 @@ function moveTest(items) {
     const gone = new Set(items.filter((i) => i.op === 'delete' && i.moved).map((i) => i.path));
     return (i) => (i.op === 'add' && !!i.from && gone.has(i.from)) || (i.op === 'delete' && !!i.moved);
 }
-function planStats(items, conflicts) {
+const noFolders = { made: [], removed: [] };
+// An empty folder made or removed counts as added or deleted, and is listed with a trailing slash.
+const folderItems = (dirs, op) => dirs.map((d) => ({ path: `${d}/`, op }));
+function planStats(items, conflicts, folders) {
     const isMove = moveTest(items);
     const n = (op) => items.filter((i) => i.op === op && !isMove(i)).length;
     const moved = items.filter((i) => i.op === 'add' && isMove(i)).length;
-    return h('div', { class: 'ls-stats' }, stat(n('add'), 'added'), moved ? stat(moved, 'moved') : null, stat(n('replace'), 'replaced'), stat(n('delete'), 'deleted'), stat(conflicts.length, 'your choice'));
+    return h('div', { class: 'ls-stats' }, stat(n('add') + folders.made.length, 'added'), moved ? stat(moved, 'moved') : null, stat(n('replace'), 'replaced'), stat(n('delete') + folders.removed.length, 'deleted'), stat(conflicts.length, 'your choice'));
 }
 /** null when nothing comes from the node (a stash). */
 function downloadLine(r) {
@@ -48,8 +51,12 @@ function fileListWindow(title, items, cls = 'plain') {
 }
 function appliedWindow(done, dir) {
     const a = done.applied;
+    const f = done.folders ?? noFolders;
+    const folderLine = f.made.length || f.removed.length
+        ? `${plural(f.made.length, 'empty folder')} made, ${f.removed.length} removed.` : null;
     return windowBox('done', [
         h('p', null, `${plural(a.added, 'file')} added, ${plural(a.replaced, 'file')} replaced, ${plural(a.deleted, 'file')} deleted.`),
+        folderLine ? h('p', null, folderLine) : null,
         a.moved ? h('p', { class: 'muted' }, `${plural(a.moved, 'file')} moved within the folder, copied here instead of downloaded.`) : null,
         done.trash ? h('p', { class: 'muted' }, `your own versions of ${plural(a.kept, 'file')} were kept in ${done.trash}`) : null,
         h('p', null, 'this folder now includes the node\'s changes plus what you kept. pushing is a separate step.'),
@@ -83,14 +90,16 @@ function planWindows(r, choices, onChoose) {
     const isMove = moveTest(r.items);
     const plain = (op) => ops(op).filter((i) => !decided.has(i.path) && !isMove(i));
     const moves = ops('add').filter((i) => isMove(i) && !decided.has(i.path));
-    const deletes = ops('delete').filter((i) => !i.moved);
+    const folders = r.folders ?? noFolders;
+    const deletes = [...ops('delete').filter((i) => !i.moved), ...folderItems(folders.removed, 'delete')];
+    const adds = [...plain('add'), ...folderItems(folders.made, 'add')];
     return [
-        planStats(r.items, r.conflicts),
+        planStats(r.items, r.conflicts, folders),
         downloadLine(r),
         deletes.length ? fileListWindow('will be deleted', deletes, 'plain ls-del') : null,
         r.conflicts.length ? conflictsWindow(r.conflicts, choices, onChoose) : null,
         moves.length ? movesWindow(moves) : null,
-        plain('add').length ? fileListWindow('will be added', plain('add')) : null,
+        adds.length ? fileListWindow('will be added', adds) : null,
         plain('replace').length ? fileListWindow('will be replaced', plain('replace')) : null,
     ];
 }

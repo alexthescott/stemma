@@ -318,8 +318,11 @@ export interface FolderBusy {
   what: string | null; by: string | null; started: number | null;
 }
 /** `download_bytes`: what has to come from the node (null when putting a stash back). */
-export interface ApplyPlan { items: PlanItem[]; conflicts: PlanConflict[]; unresolved: string[]; download_bytes?: number | null }
+/** Empty folders a plan makes and removes (docs/sync-model.md, "Empty folders"). */
+export interface PlanFolders { made: string[]; removed: string[] }
+export interface ApplyPlan { items: PlanItem[]; conflicts: PlanConflict[]; unresolved: string[]; download_bytes?: number | null; folders?: PlanFolders }
 export interface ApplyDone {
+  folders?: PlanFolders;
   /** `moved`: of those added or replaced, files copied from elsewhere in the folder (moved or renamed), not downloaded. */
   applied: { added: number; replaced: number; deleted: number; kept: number; moved: number; bytes: number };
   trash?: string | null;

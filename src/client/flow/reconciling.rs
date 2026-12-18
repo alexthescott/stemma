@@ -31,6 +31,9 @@ pub struct ApplyReport {
     /// What the folder already holds of the node's version and what must be downloaded; `None` when
     /// putting a stash back.
     pub here: Option<FromFolder>,
+    /// Empty folders made and removed (or, for a preview, that would be). Why: docs/sync-model.md,
+    /// "Empty folders".
+    pub folders: down::FoldersPlan,
 }
 
 impl ApplyReport {
@@ -49,6 +52,7 @@ impl ApplyReport {
             applied: None,
             trash: None,
             here: None,
+            folders: down::FoldersPlan::default(),
         }
     }
 }
@@ -146,10 +150,12 @@ pub fn apply_with(
     let (items, open) = settle(&p, choices, label, &local, &theirs, mode)?;
     let mut report = ApplyReport::preview(items.clone(), p.conflicts, open, false);
     report.here = Some(reconcile::from_folder(&items, &local));
+    let root = Path::new(&link.dir);
+    let last_dirs = base_dirs(&http, link, cfg, &id, &last)?;
+    report.folders = down::plan_folders(root, &last_dirs, &theirs_dirs);
     if mode == Mode::Preview {
         return Ok(report);
     }
-    let root = Path::new(&link.dir);
     let trash = root.join(TRASH_DIR).join(stamp());
     let src = HttpSource {
         http: &http,
@@ -162,7 +168,6 @@ pub fn apply_with(
         choices: choices.clone(),
         label: label.to_owned(),
     };
-    let last_dirs = base_dirs(&http, link, cfg, &id, &last)?;
     let done = resume::track(cfg, &id, op, &progress, || {
         let done = apply_plan(
             &Target {
@@ -336,6 +341,7 @@ impl ApplyReport {
                 "added": a.added, "replaced": a.replaced, "deleted": a.deleted,
                 "kept": a.kept, "moved": a.moved, "bytes": a.bytes,
             })),
+            "folders": { "made": self.folders.made, "removed": self.folders.removed },
             "trash": self.trash.as_ref().map(|p| p.display().to_string()),
         })
     }

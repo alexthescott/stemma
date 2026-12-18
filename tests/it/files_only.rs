@@ -309,6 +309,37 @@ fn merging_in_place_keeps_my_work_and_pushes_as_a_fast_forward() {
     assert_eq!(w.rec(&w.a, &[])["state"], "synced");
 }
 
+/// The plan names the empty folders it makes and removes; a folder-only change used to show as
+/// nothing at all, and the folder went without a word.
+#[test]
+fn the_plan_counts_empty_folders_it_makes_and_removes() {
+    let w = world();
+    fs::create_dir(w.b.join("Old Takes")).unwrap();
+    w.sync(&w.b);
+    w.down(&w.a);
+    assert!(w.a.join("Old Takes").is_dir());
+    fs::remove_dir(w.b.join("Old Takes")).unwrap();
+    fs::create_dir_all(w.b.join("Ableton Project Info")).unwrap();
+    w.sync(&w.b);
+    w.put(&w.a, "bridge.wav", b"mine");
+
+    let preview = w.rec(&w.a, &["--apply"]);
+    assert_eq!(
+        preview["folders"]["made"],
+        serde_json::json!(["Ableton Project Info"])
+    );
+    assert_eq!(
+        preview["folders"]["removed"],
+        serde_json::json!(["Old Takes"])
+    );
+    assert!(w.a.join("Old Takes").is_dir(), "a preview changes nothing");
+
+    let done = w.rec(&w.a, &["--apply", "--yes"]);
+    assert_eq!(done["folders"], preview["folders"]);
+    assert!(!w.a.join("Old Takes").exists());
+    assert!(w.a.join("Ableton Project Info").is_dir());
+}
+
 #[test]
 fn choosing_theirs_keeps_my_version_in_the_recovery_folder() {
     let w = world();

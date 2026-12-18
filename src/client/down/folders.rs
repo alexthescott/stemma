@@ -7,7 +7,14 @@ use super::localfiles::{sync_dir, write_path};
 use super::{failed, DownError};
 use std::collections::HashSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// What [`apply_folders`] would do, changing nothing: the folders it would make and remove.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct FoldersPlan {
+    pub made: Vec<String>,
+    pub removed: Vec<String>,
+}
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct FoldersApplied {
@@ -22,21 +29,51 @@ fn is_os_junk(name: &str) -> bool {
     matches!(name, ".DS_Store" | "Thumbs.db" | "desktop.ini" | "Icon\r") || name.starts_with("._")
 }
 
-/// Removes `dir` if nothing but OS junk is in it. False when it holds anything else (or is gone).
-fn remove_if_empty(dir: &Path) -> bool {
-    let Ok(read) = fs::read_dir(dir) else {
-        return false;
-    };
+/// The OS junk in `dir` when that is all it holds; `None` when it holds anything else (or is gone).
+fn only_junk(dir: &Path) -> Option<Vec<PathBuf>> {
     let mut junk = Vec::new();
-    for entry in read {
-        let Ok(entry) = entry else { return false };
+    for entry in fs::read_dir(dir).ok()? {
+        let entry = entry.ok()?;
         let is_file = entry.file_type().is_ok_and(|t| t.is_file());
         if !is_file || !is_os_junk(&entry.file_name().to_string_lossy()) {
-            return false;
+            return None;
         }
         junk.push(entry.path());
     }
+    Some(junk)
+}
+
+/// Removes `dir` if nothing but OS junk is in it. False when it holds anything else (or is gone).
+fn remove_if_empty(dir: &Path) -> bool {
+    let Some(junk) = only_junk(dir) else {
+        return false;
+    };
     junk.iter().all(|p| fs::remove_file(p).is_ok()) && fs::remove_dir(dir).is_ok()
+}
+
+/// The folders [`apply_folders`] would make and remove, for a plan shown before anything changes.
+/// A name that cannot be written here is left out; applying refuses it.
+pub fn plan_folders(root: &Path, base: &[String], target: &[String]) -> FoldersPlan {
+    let mut plan = FoldersPlan::default();
+    for d in target {
+        let Ok(dest) = write_path(root, d) else {
+            continue;
+        };
+        // A file where the folder goes wins (see apply_folders), so nothing is made.
+        if fs::symlink_metadata(&dest).is_err() {
+            plan.made.push(d.clone());
+        }
+    }
+    let keep: HashSet<&str> = target.iter().map(String::as_str).collect();
+    for d in base.iter().filter(|d| !keep.contains(d.as_str())) {
+        let Ok(dest) = write_path(root, d) else {
+            continue;
+        };
+        if only_junk(&dest).is_some() {
+            plan.removed.push(d.clone());
+        }
+    }
+    plan
 }
 
 /// Makes the folders of `target` and removes those the version left behind: in `base`, not in
@@ -184,6 +221,28 @@ mod tests {
         let done = apply_folders(d.path(), &s(&["a/b", "a/c"]), &s(&["a/b"])).unwrap();
         assert_eq!(done.removed, 1);
         assert_eq!(dirs(d.path()), ["a", "a/b", "mine"]);
+    }
+
+    #[test]
+    fn the_plan_names_what_applying_then_does() {
+        let d = tempfile::tempdir().unwrap();
+        for p in ["gone", "kept", "here"] {
+            fs::create_dir(d.path().join(p)).unwrap();
+        }
+        fs::write(d.path().join("kept/song.wav"), b"work").unwrap();
+        fs::write(d.path().join("blocked"), b"a file").unwrap();
+        let base = s(&["gone", "kept"]);
+        let target = s(&["new/inner", "here", "blocked"]);
+        let plan = plan_folders(d.path(), &base, &target);
+        assert_eq!(plan.made, ["new/inner"]);
+        assert_eq!(plan.removed, ["gone"]);
+        assert_eq!(
+            dirs(d.path()),
+            ["gone", "here", "kept"],
+            "a plan changes nothing"
+        );
+        let done = apply_folders(d.path(), &base, &target).unwrap();
+        assert_eq!((done.made, done.removed), (1, 1));
     }
 
     #[test]
