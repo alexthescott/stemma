@@ -5,6 +5,8 @@ import { check, sleep, mod } from './harness.mjs';
 export async function reviewfixes(ctx) {
   const { page } = ctx;
   console.log('Review fixes');
+  // nodegone, next, reopens whatever page this found, from what the page kept: go back to it after.
+  const start = await page.eval('location.hash');
   await page.go('#/');
   await page.settled();
 
@@ -72,4 +74,6 @@ export async function reviewfixes(ctx) {
   await page.waitFor("decodeURIComponent(location.hash).includes('review-fork')", 'the new line', 10000);
   await sleep(600);
   check(await page.eval('window.__sameApp === 1'), 'making a line does not reload the app');
+  await page.go(start);
+  await page.settled();
 }
