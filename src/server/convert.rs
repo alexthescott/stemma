@@ -180,13 +180,7 @@ pub async fn start(
             target.ext()
         )));
     }
-    let tools = state.previews().tools().clone();
-    let (Some(ffmpeg), Some(ffprobe)) = (tools.ffmpeg, tools.ffprobe) else {
-        return Err(ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "ffmpeg is not installed on this node, so it can't convert files",
-        ));
-    };
+    // Access and existence first: a missing tool must not tell a stranger the file is there.
     let entry = super::api::requested_entry(
         &state,
         &sess,
@@ -195,6 +189,13 @@ pub async fn start(
         &body.path,
     )
     .await?;
+    let tools = state.previews().tools().clone();
+    let (Some(ffmpeg), Some(ffprobe)) = (tools.ffmpeg, tools.ffprobe) else {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "ffmpeg is not installed on this node, so it can't convert files",
+        ));
+    };
     let can = {
         let ffmpeg = ffmpeg.clone();
         blocking(move || convert::supports(&ffmpeg, target)).await?
