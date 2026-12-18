@@ -71,7 +71,11 @@ pub async fn part_create(
             state.reserve_room(body.size).await?;
             let part_id = super::super::session::generate_token()[..24].to_owned();
             let file = state.0.tmp_dir.join(format!("up-{part_id}.part"));
-            File::create(&file).map_err(ApiError::internal)?;
+            if let Err(e) = File::create(&file) {
+                // No PartFile yet to hand the room back when it drops.
+                state.release_room(body.size);
+                return Err(ApiError::internal(e));
+            }
             let part = Arc::new(PartFile {
                 file,
                 path: path.clone(),
@@ -141,7 +145,7 @@ pub async fn part_append(
     req: Request,
 ) -> ApiResult<Response> {
     let p = find_part(&state, &id, sess.user_id, &part)?;
-    let Some(_guard) = PartGuard::acquire(&p) else {
+    let Some(guard) = PartGuard::acquire(&p) else {
         return Ok(out_of_step(
             p.len.load(Ordering::Acquire),
             "another request is still writing this file",
@@ -157,27 +161,30 @@ pub async fn part_append(
 
     let permit = state.try_stream_slot().ok_or_else(ApiError::busy)?;
     let (tx, rx) = mpsc::channel::<Bytes>(4);
-    let part_file = p.clone();
     let worker = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let mut reader = ChannelReader {
             rx,
             cur: Bytes::new(),
         };
-        write_at(&part_file, start, &mut reader)
+        append_owned(guard, start, &mut reader)
     });
     let pumped = pump(req.into_body(), tx).await;
     let written = worker
         .await
         .map_err(ApiError::internal)?
         .map_err(write_error)?;
-    if let Err(e) = pumped {
-        // The connection dropped mid-request: keep what arrived, tell nobody (nobody is listening).
-        p.len.fetch_add(written, Ordering::AcqRel);
-        return Err(e);
-    }
-    let new_len = p.len.fetch_add(written, Ordering::AcqRel) + written;
-    Ok(Json(json!({ "offset": new_len })).into_response())
+    // The connection dropped mid-request: what arrived is kept, and nobody is listening.
+    pumped?;
+    Ok(Json(json!({ "offset": start + written })).into_response())
+}
+
+/// Writes and counts the bytes, then lets the part go. The guard lives here, not in the request:
+/// a request dropped mid-body must not free the part while this task is still writing to it.
+fn append_owned(guard: PartGuard, start: u64, reader: &mut impl io::Read) -> io::Result<u64> {
+    let written = write_at(&guard.0, start, reader)?;
+    guard.0.len.fetch_add(written, Ordering::AcqRel);
+    Ok(written)
 }
 
 /// Writes what `reader` gives into the part file from byte `start`, never past its declared
@@ -308,4 +315,58 @@ pub async fn part_abort(
         Ok(())
     })?;
     ok_reply()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::PartFile;
+    use super::*;
+    use std::sync::mpsc as std_mpsc;
+
+    struct Feed(std_mpsc::Receiver<Vec<u8>>, Vec<u8>);
+
+    impl io::Read for Feed {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            while self.1.is_empty() {
+                match self.0.recv() {
+                    Ok(b) => self.1 = b,
+                    Err(_) => return Ok(0),
+                }
+            }
+            let n = buf.len().min(self.1.len());
+            buf[..n].copy_from_slice(&self.1.drain(..n).collect::<Vec<_>>());
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn a_part_stays_busy_until_its_writer_has_counted_the_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("p.part");
+        File::create(&file).unwrap();
+        let part = Arc::new(PartFile {
+            file,
+            path: "a.wav".into(),
+            declared: 100,
+            file_hash: None,
+            len: AtomicU64::new(0),
+            busy: AtomicBool::new(false),
+            zip: false,
+            room: std::sync::Weak::new(),
+            staged: AtomicBool::new(false),
+        });
+        // The request that took the guard has gone (its future was dropped); the writer has it.
+        let guard = PartGuard::acquire(&part).unwrap();
+        let (tx, rx) = std_mpsc::channel();
+        let writer = std::thread::spawn(move || append_owned(guard, 0, &mut Feed(rx, Vec::new())));
+        tx.send(b"hello".to_vec()).unwrap();
+        assert!(
+            PartGuard::acquire(&part).is_none(),
+            "a retry must wait while the old writer is still running"
+        );
+        drop(tx);
+        assert_eq!(writer.join().unwrap().unwrap(), 5);
+        assert_eq!(part.len.load(Ordering::Acquire), 5);
+        assert!(PartGuard::acquire(&part).is_some());
+    }
 }

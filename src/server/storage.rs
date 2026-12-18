@@ -39,6 +39,11 @@ impl Meter {
     fn lock(&self) -> std::sync::MutexGuard<'_, Cached> {
         self.0.lock_or_recover()
     }
+
+    #[cfg(test)]
+    pub(super) fn added(&self) -> u64 {
+        self.lock().added
+    }
 }
 
 /// The limit as `config.toml` says now. A store whose config can't be read has no limit rather
@@ -374,6 +379,7 @@ pub async fn remove_copy(
             r.delete_project_and_reclaim(pid, &protect, Duration::from_secs(3600))
         })
         .await?;
+    state.forget_chunk_sizes();
     Ok(Json(json!({
         "deleted": plan.project,
         "snapshots_removed": plan.snapshots_removed,

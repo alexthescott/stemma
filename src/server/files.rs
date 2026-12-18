@@ -373,10 +373,12 @@ fn produce_chunks(
         // Chunk sizes were checked by `chunk_source`; read just the slice this request needs.
         let from = start.saturating_sub(chunk_start);
         let to = (end + 1).min(chunk_end).saturating_sub(chunk_start);
-        let bytes = state
-            .blobs()
-            .get_range(id, from, to)
-            .map_err(|e| io::Error::other(e.to_string()))?;
+        let bytes = state.blobs().get_range(id, from, to).map_err(|e| {
+            if matches!(e, crate::store::StoreError::Missing(_)) {
+                state.forget_chunk_sizes();
+            }
+            io::Error::other(e.to_string())
+        })?;
         if bytes.len() as u64 != to - from {
             return Err(io::Error::other(format!("chunk {id} changed size on disk")));
         }
@@ -493,5 +495,52 @@ mod tests {
         assert!(d.starts_with("attachment; filename=\"na_me _.wav\""), "{d}");
         assert!(d.contains("filename*=UTF-8''na%22me%20%C3%A9.wav"), "{d}");
         assert!(!d.contains('\n'));
+    }
+}
+
+#[cfg(test)]
+mod chunk_cache_tests {
+    use super::*;
+    use crate::server::tests::{commit_samples, env_with};
+
+    #[tokio::test]
+    async fn a_chunk_found_missing_mid_stream_is_a_clean_503_next_time() {
+        let data = vec![7u8; 4096];
+        let e = env_with(|r| commit_samples(r, "p", &[("a.bin", data.clone())]));
+        let (chunks, size) = {
+            let repo = e.state.0.repo.lock().unwrap();
+            let pid = repo.project_id("p").unwrap();
+            let head = repo
+                .line_head(pid, crate::repo::MAIN_LINE)
+                .unwrap()
+                .unwrap();
+            let m = repo.manifest_of(&head).unwrap();
+            let entry = &m.entries()[0];
+            (entry.chunks.clone(), entry.size)
+        };
+        assert!(
+            chunk_source(&e.state, &chunks, size).await.is_ok(),
+            "sizes now cached"
+        );
+        for c in &chunks {
+            e.state.blobs().delete(c).unwrap();
+        }
+        // The cached sizes still answer, so this request's headers promise the bytes...
+        let Ok(Source::Chunks(sized)) = chunk_source(&e.state, &chunks, size).await else {
+            panic!("expected the cached sizes");
+        };
+        let (tx, _rx) = mpsc::channel(4);
+        let state = e.state.clone();
+        let streamed =
+            tokio::task::spawn_blocking(move || produce_chunks(&state, &sized, 0, size - 1, &tx))
+                .await
+                .unwrap();
+        assert!(streamed.is_err());
+        // ...but having found them gone, the next request is refused before any bytes.
+        let next = chunk_source(&e.state, &chunks, size).await;
+        assert_eq!(
+            next.err().map(|e| e.status),
+            Some(StatusCode::SERVICE_UNAVAILABLE)
+        );
     }
 }

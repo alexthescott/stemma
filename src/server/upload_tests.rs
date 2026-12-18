@@ -1577,3 +1577,75 @@ async fn a_stored_clone_is_lent_only_to_this_computer_and_goes_when_done() {
     assert_eq!(done.status, StatusCode::OK);
     assert!(!at.exists(), "the lent clone is removed");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_part_that_cannot_be_created_hands_its_room_back() {
+    use std::os::unix::fs::PermissionsExt;
+    let c = ctx(|r| {
+        r.create_project("p").unwrap();
+    })
+    .await;
+    let id = c.create("p").await;
+    let tmp = c.e.state.0.tmp_dir.clone();
+    let before = c.e.state.0.storage.added();
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let r = post(
+        &c.e.app,
+        &format!("/api/uploads/{id}/parts"),
+        &c.tok,
+        &c.csrf,
+        json!({"path": "big.wav", "size": 5_000_000}),
+    )
+    .await;
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        r.status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "{:?}",
+        r.json()
+    );
+    assert_eq!(c.e.state.0.storage.added(), before);
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // deliberately: the held repo keeps the commit waiting
+async fn a_commit_dropped_mid_way_that_fails_leaves_the_upload_to_retry() {
+    let c = ctx(|r| {
+        r.create_project("p").unwrap();
+    })
+    .await;
+    let id = c.create("p").await;
+    put_upload_file(&c.e.app, &id, "a.txt", b"alpha", &c.tok, &c.csrf).await;
+    let stale = crate::model::Hash::of(b"a head the line never had").to_hex();
+    let body = json!({"message": "m", "mode": "replace", "base": stale});
+    {
+        // Hold the repo so the commit waits in its blocking task; then drop the request.
+        let held = c.e.state.0.repo.lock().unwrap();
+        let uri = format!("/api/uploads/{id}/commit");
+        let req = post(&c.e.app, &uri, &c.tok, &c.csrf, body.clone());
+        let timed_out = tokio::time::timeout(std::time::Duration::from_millis(100), req).await;
+        assert!(timed_out.is_err(), "the commit should still be waiting");
+        drop(held);
+    }
+    // The dropped commit finds the line moved and puts the upload back, so a retry gets the same
+    // 409 rather than "no such upload".
+    let mut r = None;
+    for _ in 0..100 {
+        let reply = post(
+            &c.e.app,
+            &format!("/api/uploads/{id}/commit"),
+            &c.tok,
+            &c.csrf,
+            body.clone(),
+        )
+        .await;
+        if reply.status != StatusCode::NOT_FOUND {
+            r = Some(reply);
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let r = r.expect("the upload never came back");
+    assert_eq!(r.status, StatusCode::CONFLICT, "{:?}", r.json());
+}

@@ -175,6 +175,12 @@ impl AppState {
             .map(|(s, _)| *s)
     }
 
+    /// After objects were removed (purge, delete, a missing chunk found mid-stream): a cached size
+    /// would skip the "not on this node" 503 and promise bytes that are gone.
+    pub(crate) fn forget_chunk_sizes(&self) {
+        self.0.chunk_sizes.lock_or_recover().clear();
+    }
+
     pub(crate) fn remember_chunk_size(&self, id: Hash, size: u64) {
         let mut c = self.0.chunk_sizes.lock_or_recover();
         if c.len() >= CHUNK_SIZE_MAX {
