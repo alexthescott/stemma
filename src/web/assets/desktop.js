@@ -315,19 +315,19 @@ function drawCrumbTrail(box, dir, link) {
         box.append(' / ', link(part, acc));
     }
 }
-/** Asks before the page is left with unsaved changes, until `el` is gone. */
+/** The desktop on screen; one listener for the page's life rather than one per render. (The
+ *  changes themselves are kept in sessionStorage, which is what saves them on iOS, where this
+ *  question is never asked.) */
+let leaving = null;
+window.addEventListener('beforeunload', (e) => {
+    if (leaving?.el.isConnected && leaving.pending.ops.length) {
+        e.preventDefault();
+        e.returnValue = '';
+    }
+});
+/** Asks before the page is left with unsaved changes, while `el` is shown. */
 function warnBeforeLeaving(el, pending) {
-    const guard = (e) => {
-        if (!el.isConnected) {
-            window.removeEventListener('beforeunload', guard);
-            return;
-        }
-        if (pending.ops.length) {
-            e.preventDefault();
-            e.returnValue = '';
-        }
-    };
-    window.addEventListener('beforeunload', guard);
+    leaving = { el, pending };
 }
 function drawToolbar(box, { view, sort, setView, setSort, edit }) {
     const layout = (key) => h('button', {

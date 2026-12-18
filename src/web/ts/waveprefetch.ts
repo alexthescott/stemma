@@ -19,8 +19,16 @@ async function pollWaveform(url: string, signal: AbortSignal) {
 // Waveform only. The playback copy is deliberately not touched: asking for it makes the server
 // transcode, which is only worth doing for a file you open.
 async function loadWave({ url }: AudioRow, signal: AbortSignal): Promise<Waveform> {
-  const data = await (await pollWaveform(url, signal)).json();
-  return { peaks: data.peaks, duration: data.duration };
+  return asWaveform(await (await pollWaveform(url, signal)).json());
+}
+
+/** A waveform answer checked for shape, so a bad one fails here rather than inside the drawing. */
+export function asWaveform(data: unknown): Waveform {
+  const w = data as Partial<Waveform> | null;
+  if (!w || !Array.isArray(w.peaks) || !w.peaks.every((p) => typeof p === 'number') || typeof w.duration !== 'number') {
+    throw new Error('the waveform answer was not understood');
+  }
+  return { peaks: w.peaks, duration: w.duration };
 }
 
 const loader = new WindowLoader({ load: loadWave, concurrency: 2, capacity: 48 });

@@ -98,11 +98,15 @@ async function request(method, url, body, retried = false) {
 // The last answer this page got for each GET. A tab switch paints from it at once while the fresh
 // answer is on its way; sign-out forgets it (see app.ts).
 const seen = new Map();
-export const lastSeen = (url) => seen.get(url);
+let asked = 0;
+export const lastSeen = (url) => seen.get(url)?.body;
 export function forgetSeen() { seen.clear(); }
 export const get = async (url) => {
+    const n = ++asked;
     const body = await request('GET', url);
-    seen.set(url, body);
+    // A slow answer to an older request must not replace a newer one that came back first.
+    if ((seen.get(url)?.asked ?? 0) < n)
+        seen.set(url, { body, asked: n });
     return body;
 };
 /** A read of something that is not an API answer (a file, a preview, a HEAD probe): same origin,
@@ -114,6 +118,38 @@ export async function getText(url, init) {
     if (!res.ok)
         throw new ApiError(res.status, res.statusText);
     return res.text();
+}
+/** The first `limit` bytes of `url` as text. Asks for a range, and stops reading at `limit` even
+ *  if the answer is the whole file (a proxy that drops Range), so a huge file never loads whole. */
+export async function getTextUpTo(url, limit) {
+    const res = await raw(url, { headers: { range: `bytes=0-${limit - 1}` } });
+    if (!res.ok)
+        throw new ApiError(res.status, res.statusText);
+    if (!res.body)
+        return (await res.text()).slice(0, limit);
+    const reader = res.body.getReader();
+    const parts = [];
+    let got = 0;
+    while (got < limit) {
+        const { done, value } = await reader.read();
+        if (done)
+            break;
+        parts.push(value);
+        got += value.length;
+    }
+    if (got >= limit)
+        void reader.cancel();
+    const all = new Uint8Array(Math.min(got, limit));
+    let at = 0;
+    for (const p of parts) {
+        const take = p.subarray(0, all.length - at);
+        all.set(take, at);
+        at += take.length;
+        if (at >= all.length)
+            break;
+    }
+    // `fatal: false`: a cut in the middle of a character shows as one replacement mark.
+    return new TextDecoder('utf-8', { fatal: false }).decode(all);
 }
 /** Whether a HEAD of `url` answers 200 (asking is what makes the node build a preview). */
 export const answers = (url) => raw(url, { method: 'HEAD' }).then((r) => r.status === 200, () => false);
@@ -160,8 +196,14 @@ export function sendFile(method, url, file, onProgress) {
         for (const [name, value] of Object.entries(changeHeaders()))
             xhr.setRequestHeader(name, value);
         xhr.setRequestHeader('content-type', 'application/octet-stream');
-        xhr.upload.onprogress = (e) => { if (e.lengthComputable)
+        // A dead mobile connection can leave a request open forever; with no progress for a minute it
+        // is given up, so the upload's retry takes over.
+        let stall = 0;
+        const watch = () => { clearTimeout(stall); stall = window.setTimeout(() => xhr.abort(), UPLOAD_STALL_MS); };
+        xhr.upload.onprogress = (e) => { watch(); if (e.lengthComputable)
             onProgress?.(e.loaded); };
+        xhr.onloadend = () => clearTimeout(stall);
+        xhr.onabort = () => reject(new ApiError(0, 'the upload stalled'));
         xhr.onload = () => {
             let body = null;
             try {
@@ -182,8 +224,10 @@ export function sendFile(method, url, file, onProgress) {
         };
         xhr.onerror = () => reject(new ApiError(0, 'network error during upload'));
         xhr.send(file);
+        watch();
     });
 }
+const UPLOAD_STALL_MS = 60_000;
 export const del = (url) => request('DELETE', url);
 export const uploadUrls = {
     create: (project) => `${proj(project)}/uploads`,

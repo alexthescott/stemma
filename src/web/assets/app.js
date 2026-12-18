@@ -181,8 +181,16 @@ function adminModeButton() {
     };
     paint();
     void refresh();
-    window.setInterval(() => { if (!document.hidden)
-        void refresh(); }, 30_000);
+    // Each top bar builds its own button; one left behind (signed out, signed in again) stops here
+    // rather than poll /api/me from a detached page.
+    const timer = window.setInterval(() => {
+        if (!btn.isConnected) {
+            clearInterval(timer);
+            return;
+        }
+        if (!document.hidden)
+            void refresh();
+    }, 30_000);
     return btn;
 }
 function buildTopbar() {
@@ -245,6 +253,14 @@ async function render() {
     setBusy(true);
     try {
         await renderPage();
+    }
+    catch (err) {
+        // Throws before a view's own error box (asking what this node is, restoring the session) end
+        // up here, not as an unhandled rejection with the busy bar left on.
+        if (seq === renderSeq && !(err instanceof ApiError && err.status === 401)) {
+            app.replaceChildren(h('div', { class: 'error-box' }, h('h2', null, 'something went wrong'), h('p', null, err.message)));
+            frame = null;
+        }
     }
     finally {
         if (seq === renderSeq)

@@ -8,10 +8,18 @@ import type { Instance, Role } from './model.js';
 const UNKNOWN: Instance = { kind: 'remote', store: true, local_folders: false };
 let current: Instance | null = null;
 
+/** Only an answer is kept: a failure (a restart, a dropped connection) is asked again next time,
+ *  or it would hide the admin's pages and the folders until a reload. */
 export async function loadInstance(): Promise<Instance> {
-  if (!current) current = await get<Instance>('/api/instance').catch(() => UNKNOWN);
+  if (!current) {
+    try { current = await get<Instance>('/api/instance'); }
+    catch { return UNKNOWN; }
+  }
   return current;
 }
+
+// The app re-renders on reconnecting; ask again first if the last try failed.
+window.addEventListener('stemma:reconnected', () => { if (!current) void loadInstance(); });
 
 /** Valid after `loadInstance` (the app awaits it before any page renders). */
 export function instance(): Instance {

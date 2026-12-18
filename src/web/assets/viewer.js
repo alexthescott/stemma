@@ -1,9 +1,9 @@
 import { h, clear, fmtBytes, shortId } from './dom.js';
-import { answers, getText, urls } from './api.js';
+import { answers, getTextUpTo, urls } from './api.js';
 import { fetchPreview } from './previews.js';
 import { renderMarkdown } from './markdown.js';
 import { waveformPlayer } from './waveform.js';
-import { peekWave, rememberWave } from './waveprefetch.js';
+import { asWaveform, peekWave, rememberWave } from './waveprefetch.js';
 import { trackKey } from './queue.js';
 import { loadTrack, setTrackInfo, setQueue } from './player.js';
 import { refreshDock } from './dock.js';
@@ -62,7 +62,14 @@ async function showImage(body, project, ref, entry, fileUrl, e) {
     body.append(note, img);
     const { state, res } = await fetchPreview(urls.preview(project, ref, entry.path, 'thumb1024'));
     if (state === 'ready') {
-        img.src = URL.createObjectURL(await res.blob());
+        const blob = await res.blob();
+        if (!img.isConnected)
+            return; // moved on to another file while it was fetched
+        // Released once shown, or every RAW or HEIC looked at keeps a 1024px image in memory (iOS).
+        const url = URL.createObjectURL(blob);
+        img.addEventListener('load', () => URL.revokeObjectURL(url), { once: true });
+        img.addEventListener('error', () => URL.revokeObjectURL(url), { once: true });
+        img.src = url;
         img.hidden = false;
         note.remove();
     }
@@ -206,7 +213,18 @@ async function showAudio(body, project, ref, entry, fileUrl, current, folderCove
         refreshDock();
         return;
     }
-    const data = await wave.res.json();
+    let data;
+    try {
+        data = asWaveform(await wave.res.json());
+    }
+    catch {
+        if (!current())
+            return;
+        player.setData({ peaks: new Array(200).fill(0.04), duration: 0 });
+        player.setStatus('waveform unavailable.');
+        refreshDock();
+        return;
+    }
     if (!current())
         return;
     rememberWave(entry.file_hash, { peaks: data.peaks, duration: data.duration });
@@ -219,7 +237,7 @@ async function showText(body, entry, fileUrl, e) {
     const pre = h('pre', { class: 'text-preview' }, 'loading…');
     body.append(pre);
     try {
-        const text = await getText(fileUrl, { headers: { range: `bytes=0-${TEXT_PREVIEW_LIMIT - 1}` } });
+        const text = await getTextUpTo(fileUrl, TEXT_PREVIEW_LIMIT);
         const truncated = entry.size > TEXT_PREVIEW_LIMIT;
         const view = (e === 'md' || e === 'markdown') ? renderMarkdown(text) : (pre.textContent = text, pre);
         if (view !== pre)

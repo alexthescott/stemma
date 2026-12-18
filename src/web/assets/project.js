@@ -2,7 +2,7 @@ import { formDialog } from './formdialog.js';
 import { h, clear, fmtBytes, fmtDate, shortId, windowBox } from './dom.js';
 import { get, post, del, sendFile, urls, deleteProjectUrl, ApiError } from './api.js';
 import { renderViewer } from './viewer.js';
-import { openUploadDialog, setUploadContext, collectDropped } from './upload.js';
+import { openUploadDialog, claimUploadContext, collectDropped } from './upload.js';
 import { openShareDialog, openAccessDialog } from './share.js';
 import { openMergeDialog } from './merge.js';
 import { openDeleteLineDialog, openDeletedLinesDialog, openTidyDialog, canDeleteLine, lineNote } from './lines.js';
@@ -61,6 +61,7 @@ export function hashFor(project, { line, snap, path } = {}) {
     return `#/p/${encodeURIComponent(project)}${qs ? `?${qs}` : ''}`;
 }
 export async function projectView(root, name, params, me) {
+    const setUploadContext = claimUploadContext(); // before any await: the navigation this page belongs to
     // log/tree are fetched in parallel, keyed by the URL's line; if `detail` resolves a different
     // line (stale or invalid `line` param), the guess is discarded and refetched.
     const guessLine = params.line || 'main';
@@ -375,13 +376,15 @@ function moreMenu(items) {
         close();
         menu.querySelector('summary').focus();
     } });
-    const outside = (e) => {
-        if (!menu.isConnected)
-            document.removeEventListener('click', outside); // page was re-rendered
-        else if (!menu.contains(e.target))
-            close();
-    };
-    document.addEventListener('click', outside);
+    // Listening only while open, so a re-rendered page doesn't leave a listener per render behind.
+    const outside = (e) => { if (!menu.isConnected || !menu.contains(e.target))
+        close(); };
+    menu.addEventListener('toggle', () => {
+        if (menu.open)
+            document.addEventListener('click', outside);
+        else
+            document.removeEventListener('click', outside);
+    });
     return menu;
 }
 // A file that exists only in the pending changes (new, or edited and not saved yet).
@@ -624,9 +627,12 @@ function forkDialog(project, snapshotId) {
             const line = nameInput.value.trim();
             await post(urls.forkLine(project), { from: snapshotId, line });
             close();
-            location.hash = hashFor(project, { line });
-            if (location.hash === hashFor(project, { line }))
-                location.reload();
+            // Compared before assigning (after, it is always equal, and a reload stops playback and uploads).
+            const target = hashFor(project, { line });
+            if (location.hash === target)
+                window.dispatchEvent(new HashChangeEvent('hashchange'));
+            else
+                location.hash = target;
         },
     });
 }

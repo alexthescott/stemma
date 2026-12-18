@@ -35,7 +35,10 @@ export async function localSource(w) {
         const res = await raw(`/api/local/play/check?${params(w)}`, { signal: stop.signal });
         if (!res.ok)
             throw new Error(res.statusText);
-        r = await res.json();
+        const body = await res.json();
+        if (typeof body?.found !== 'boolean')
+            throw new Error('the answer was not understood');
+        r = body;
     }
     catch (e) {
         const late = stop.signal.aborted;

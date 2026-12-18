@@ -1,7 +1,7 @@
 import { h, clear, logoMark, windowBox, ditherBand, fmtBytes, fmtDate, nameHash } from './dom.js';
 import { get, post, login, urls } from './api.js';
 import { hashFor, deleteDialog } from './project.js';
-import { openUploadDialog, setUploadContext, collectPicked } from './upload.js';
+import { openUploadDialog, claimUploadContext, collectPicked } from './upload.js';
 import { localLook, followsFrom, followLine } from './localfolders.js';
 import { summarize } from './syncsummary.js';
 import { knownNames, rememberName } from './knownnames.js';
@@ -11,7 +11,7 @@ import type { ArchivedProject, ArrivingProject, PasskeyAvailable, Project, Proje
 import { plateParams, plateUrl } from './chladni.js';
 import { folderHead, folderTile, moveButton, newFolderDialog, openMoveMenu } from './projectfolders.js';
 import type { UploadItem } from './upload.js';
-import { errorText } from './util.js';
+import { errorText, pollUntil } from './util.js';
 import { formDialog } from './formdialog.js';
 import { sentInTheClear } from './transport.js';
 
@@ -117,6 +117,7 @@ function ownerLine(p: Project) {
 }
 
 export async function projectsView(root: HTMLElement) {
+  const setUploadContext = claimUploadContext();
   const [{ projects, folders = [] }, look] = await Promise.all([get<{ projects: Project[]; folders?: ProjectFolder[] }>('/api/projects'), localLook()]);
   const refresh = () => { void projectsView(root); };
   const follows = followsFrom(look);
@@ -205,26 +206,27 @@ function arrivingRows(rows: ArrivingProject[]) {
 /** Admins only; others stop at the first answer. Draws the list again when the last arrives. */
 function watchArriving(root: HTMLElement, box: HTMLElement) {
   let had = false;
-  const timer = window.setInterval(async () => {
-    if (!box.isConnected) { clearInterval(timer); return; }
-    let rows: ArrivingProject[];
-    try { rows = (await get<{ arriving: ArrivingProject[] }>('/api/arriving')).arriving; } catch { clearInterval(timer); return; }
-    if (!box.isConnected) return;
+  pollUntil(2000, async () => {
+    if (!box.isConnected) return true;
+    const rows = (await get<{ arriving: ArrivingProject[] }>('/api/arriving')).arriving;
+    if (!box.isConnected) return true;
     box.hidden = rows.length === 0;
     box.replaceChildren(...(rows.length ? [arrivingRows(rows)] : []));
-    if (had && rows.length === 0) { clearInterval(timer); await projectsView(root); return; }
+    if (had && rows.length === 0) { await projectsView(root); return true; }
     had = rows.length > 0;
-  }, 2000);
+    return false;
+  });
 }
 
 /** A few tries, never forever. */
 function waitForLook(root: HTMLElement) {
   let tries = 0;
-  const timer = window.setInterval(async () => {
-    if (!root.isConnected || !root.querySelector('.library-win') || ++tries > 8) { clearInterval(timer); return; }
+  pollUntil(1000, async () => {
+    if (!root.isConnected || !root.querySelector('.library-win') || ++tries > 8) return true;
     const look = await localLook();
-    if (look?.checked_at) { clearInterval(timer); await projectsView(root); }
-  }, 1000);
+    if (look?.checked_at) { await projectsView(root); return true; }
+    return false;
+  });
 }
 
 // Hidden from the list; history and files are kept.
