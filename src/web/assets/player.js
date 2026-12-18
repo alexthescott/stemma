@@ -231,13 +231,20 @@ export function setTrackInfo(key, info) {
     emit();
 }
 const knownInfo = new Map(); // tags can arrive before the track is loaded
+/** False on iPhone and iPad (iPadOS reports itself as a Mac with touch). */
+export function lockScreenTrackSkips(nav) {
+    const ios = /iPhone|iPad|iPod/.test(nav.userAgent) || (/Mac/.test(nav.platform || '') && (nav.maxTouchPoints || 0) > 1);
+    return !ios;
+}
 function syncMediaSession() {
     if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined')
         return;
     // The lock screen only shows skip buttons that have a handler.
+    // why: docs/decisions/2026-11-30-web-audio-player.md, "Decision" (iOS: a track handler freezes the scrubber)
+    const tracks = lockScreenTrackSkips(navigator);
     try {
-        navigator.mediaSession.setActionHandler('nexttrack', hasNext() ? () => { step(1); } : null);
-        navigator.mediaSession.setActionHandler('previoustrack', hasPrevious() ? () => { step(-1); } : null);
+        navigator.mediaSession.setActionHandler('nexttrack', tracks && hasNext() ? () => { step(1); } : null);
+        navigator.mediaSession.setActionHandler('previoustrack', tracks && hasPrevious() ? () => { step(-1); } : null);
     }
     catch { /* not supported here */ }
     if (!track) {
