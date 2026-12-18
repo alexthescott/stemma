@@ -98,7 +98,8 @@ export function fileDesktop(ctx) {
         });
         return node;
     }
-    function render() {
+    /** The base version with the pending edits on top; edits that no longer fit are dropped. */
+    function restage() {
         try {
             desk.staged = applyAll(base, pending.ops);
         }
@@ -108,7 +109,9 @@ export function fileDesktop(ctx) {
             desk.staged = base;
             flash(`your pending changes no longer fit this version and were dropped. (${e.message})`, true);
         }
-        // Walk up to a folder that still exists (the one we were in may have been moved or deleted).
+    }
+    /** Walks up to a folder that still exists (the one we were in may have been moved or deleted). */
+    function stayInAFolder() {
         let dir = ctx.dir;
         while (dir && !desk.staged.isDir(dir))
             dir = parentOf(dir);
@@ -117,13 +120,8 @@ export function fileDesktop(ctx) {
             if (!desk.renaming)
                 ctx.go(dir);
         }
-        desk.items = listing();
-        whereNow = whereHere();
-        desk.byPath = new Map(desk.items.map((i) => [i.path, i]));
-        desk.painted = null;
-        for (const p of [...selected])
-            if (!desk.items.some((i) => i.path === p))
-                selected.delete(p);
+    }
+    function drawItems() {
         surface.className = `surface as-${desk.view}`;
         clear(surface);
         if (desk.view === 'list') {
@@ -145,6 +143,18 @@ export function fileDesktop(ctx) {
         if (!desk.items.length) {
             surface.append(h('p', { class: 'empty-folder muted' }, canEdit ? 'This folder is empty. Right-click for new folder or new text file, or drop files here.' : 'This folder is empty.'));
         }
+    }
+    function render() {
+        restage();
+        stayInAFolder();
+        desk.items = listing();
+        whereNow = whereHere();
+        desk.byPath = new Map(desk.items.map((i) => [i.path, i]));
+        desk.painted = null;
+        for (const p of [...selected])
+            if (!desk.items.some((i) => i.path === p))
+                selected.delete(p);
+        drawItems();
         paintSelection();
         drawCrumbs();
         drawBar();

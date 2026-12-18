@@ -230,20 +230,10 @@ function historyColumn(detail: Project, c: HistoryOptions) {
   return col;
 }
 
-function header(o: HeaderOptions) {
-  const { name, detail, line, currentSnap, onDone, canEdit, me, upload, canMerge, tree } = o;
-  const tidy = detail.lines.filter((l) => l.name !== line && l.merged_into && canDeleteLine(detail.access, me, l).ok);
-  const option = (l: ProjectLine) => h('option', { value: l.name, selected: l.name === line }, lineNote(l) ? `${l.name} \u00b7 ${lineNote(l)}` : l.name);
-  const rest = detail.lines.filter((l) => !tidy.includes(l));
-  const picker = h('select', {
-    'aria-label': 'Line',
-    onchange: (e) => { location.hash = hashFor(name, { line: e.target.value }); },
-  }, rest.map(option), tidy.length ? h('optgroup', { label: 'merged, safe to delete' }, tidy.map(option)) : null);
-  const standing = detail.lines.find((l) => l.name === line);
-  const removal = standing ? canDeleteLine(detail.access, me, standing) : { ok: false, why: '' };
-  const goneTo = (gone: string) => { if (gone === line) location.hash = hashFor(name, {}); else onDone(); };
-  const deleteHere = () => standing && openDeleteLineDialog({ project: name, line: standing, onDone: goneTo });
+type Glance = (key: string, label: string, face: Kid[], body: Kid[]) => HTMLButtonElement;
 
+/** The header's chips and their drawers: at most one drawer is open, and Escape closes it. */
+function chipDeck() {
   const chips: HTMLButtonElement[] = [];
   const drawers: HTMLElement[] = [];
   const toggle = (chip: HTMLButtonElement, drawer: HTMLElement, open = drawer.hidden) => {
@@ -251,7 +241,7 @@ function header(o: HeaderOptions) {
     drawers.forEach((d) => { d.hidden = true; });
     if (open) { chip.setAttribute('aria-expanded', 'true'); drawer.hidden = false; }
   };
-  const glance = (key: string, label: string, face: Kid[], body: Kid[]) => {
+  const glance: Glance = (key, label, face, body) => {
     const drawer = h('div', { class: `ph-drawer ph-drawer-${key}`, id: `ph-drawer-${key}`, role: 'region', 'aria-label': label, hidden: true }, body);
     const chip: HTMLButtonElement = h('button', {
       type: 'button', class: `chip chip-${key}`, 'aria-expanded': 'false', 'aria-controls': drawer.id,
@@ -262,7 +252,32 @@ function header(o: HeaderOptions) {
     drawers.push(drawer);
     return chip;
   };
+  return { glance, chips, drawers };
+}
 
+/** What the header knows about the line on show. */
+interface LineHere {
+  standing: ProjectLine | undefined;
+  /** Merged lines that may be deleted, offered apart in the picker. */
+  tidy: ProjectLine[];
+  removal: { ok: boolean; why: string };
+  deleteHere: () => void;
+}
+
+function lineHere(o: HeaderOptions): LineHere {
+  const { name, detail, line, me, onDone } = o;
+  const standing = detail.lines.find((l) => l.name === line);
+  const goneTo = (gone: string) => { if (gone === line) location.hash = hashFor(name, {}); else onDone(); };
+  return {
+    standing,
+    tidy: detail.lines.filter((l) => l.name !== line && l.merged_into && canDeleteLine(detail.access, me, l).ok),
+    removal: standing ? canDeleteLine(detail.access, me, standing) : { ok: false, why: '' },
+    deleteHere: () => { if (standing) openDeleteLineDialog({ project: name, line: standing, onDone: goneTo }); },
+  };
+}
+
+/** Hidden until this computer keeps a copy of the project or may sync it. */
+function syncGlance(glance: Glance, o: HeaderOptions) {
   const syncMark = h('span', { class: 'chip-mark', 'aria-hidden': 'true' });
   const syncText = h('span', null, 'sync');
   const copies = h('div', { class: 'copies-slot' });
@@ -279,7 +294,17 @@ function header(o: HeaderOptions) {
     syncChip.classList.toggle('attention', state !== 'synced' && state !== 'not_kept');
   }).catch(() => {});
   for (const b of o.syncButtons) b.then((el) => { if (el) { syncActions.append(el); syncChip.hidden = false; } }).catch(() => {});
+}
 
+function lineGlance(glance: Glance, o: HeaderOptions, here: LineHere) {
+  const { name, detail, line, currentSnap, onDone, canEdit, me, canMerge } = o;
+  const { standing, tidy, removal, deleteHere } = here;
+  const option = (l: ProjectLine) => h('option', { value: l.name, selected: l.name === line }, lineNote(l) ? `${l.name} \u00b7 ${lineNote(l)}` : l.name);
+  const rest = detail.lines.filter((l) => !tidy.includes(l));
+  const picker = h('select', {
+    'aria-label': 'Line',
+    onchange: (e) => { location.hash = hashFor(name, { line: e.target.value }); },
+  }, rest.map(option), tidy.length ? h('optgroup', { label: 'merged, safe to delete' }, tidy.map(option)) : null);
   const others = detail.lines.length - 1;
   const lineChip = glance('line', 'Lines', [
     icon('line'), h('span', null, line),
@@ -299,7 +324,10 @@ function header(o: HeaderOptions) {
       canEdit && currentSnap && h('button', { class: 'button', type: 'button', onclick: () => forkDialog(name, currentSnap) }, 'fork from this version')),
   ]);
   if (standing?.merged_into) lineChip.classList.add('attention');
+}
 
+function accessGlance(glance: Glance, o: HeaderOptions) {
+  const { name, detail, me } = o;
   const people = detail.member_count ?? (detail.owners || []).length;
   const accessChip = glance('access', 'Who can see this', [
     icon('lock'), icon('people'), h('span', null, String(Math.max(people, 1))),
@@ -311,19 +339,24 @@ function header(o: HeaderOptions) {
       detail.access === 'owner' && h('button', { class: 'button', type: 'button', onclick: () => openShareDialog(name, me) }, 'share')),
   ]);
   accessChip.setAttribute('aria-label', `${ownersText(detail)}${detail.access === 'viewer' ? ', view only' : ''}`);
+}
 
-  if (tree?.entries.length) {
-    const total = tree.entries.reduce((n, e) => n + e.size, 0);
-    const parts = sizeParts(tree);
-    glance('size', 'What takes up space', [icon('drive'), h('span', null, fmtBytes(total))], [
-      h('p', { class: 'muted' }, `${tree.entries.length} file${tree.entries.length === 1 ? '' : 's'} \u00b7 ${fmtBytes(total)} in this version`),
-      h('div', { class: 'size-bar', 'aria-hidden': 'true' }, parts.map((p, i) => h('span', { class: `size-seg s${i}`, style: { flexGrow: String(p.bytes) } }))),
-      h('ul', { class: 'plain size-legend' }, parts.map((p, i) => h('li', null,
-        h('span', { class: `size-sw s${i}`, 'aria-hidden': 'true' }), p.name, ' ', h('span', { class: 'muted' }, fmtBytes(p.bytes))))),
-    ]);
-  }
+function sizeGlance(glance: Glance, tree: VersionTree | null) {
+  if (!tree?.entries.length) return;
+  const total = tree.entries.reduce((n, e) => n + e.size, 0);
+  const parts = sizeParts(tree);
+  glance('size', 'What takes up space', [icon('drive'), h('span', null, fmtBytes(total))], [
+    h('p', { class: 'muted' }, `${tree.entries.length} file${tree.entries.length === 1 ? '' : 's'} \u00b7 ${fmtBytes(total)} in this version`),
+    h('div', { class: 'size-bar', 'aria-hidden': 'true' }, parts.map((p, i) => h('span', { class: `size-seg s${i}`, style: { flexGrow: String(p.bytes) } }))),
+    h('ul', { class: 'plain size-legend' }, parts.map((p, i) => h('li', null,
+      h('span', { class: `size-sw s${i}`, 'aria-hidden': 'true' }), p.name, ' ', h('span', { class: 'muted' }, fmtBytes(p.bytes))))),
+  ]);
+}
 
-  const more = moreMenu([
+function projectMenu(o: HeaderOptions, here: LineHere) {
+  const { name, detail, line, currentSnap, onDone, canEdit, me } = o;
+  const { standing, tidy, removal, deleteHere } = here;
+  return moreMenu([
     currentSnap && { label: 'download version as .zip', href: urls.zip(name, currentSnap) },
     canEdit && standing && line !== 'main' && !standing.remote && (removal.ok
       ? { label: 'delete this line\u2026', onclick: deleteHere }
@@ -336,7 +369,16 @@ function header(o: HeaderOptions) {
     detail.access === 'owner' && { label: 'archive\u2026', onclick: () => archiveDialog(name) },
     detail.access === 'owner' && { label: 'delete permanently\u2026', danger: true, onclick: () => deleteDialog(name, detail) },
   ] as MoreMenuItem[]);
+}
 
+function header(o: HeaderOptions) {
+  const { name, onDone, canEdit, upload } = o;
+  const here = lineHere(o);
+  const { glance, chips, drawers } = chipDeck();
+  syncGlance(glance, o);
+  lineGlance(glance, o, here);
+  accessGlance(glance, o);
+  sizeGlance(glance, o.tree);
   const bar = h('div', { class: 'ph-bar' },
     h('div', { class: 'ph-title' },
       h('a', { href: '#/', class: 'crumb' }, 'projects'), ' / ',
@@ -344,7 +386,7 @@ function header(o: HeaderOptions) {
     h('div', { class: 'ph-chips', role: 'group', 'aria-label': 'Project at a glance' }, chips),
     h('div', { class: 'ph-actions' },
       canEdit && h('button', { class: 'button primary', type: 'button', onclick: () => openUploadDialog({ project: name, ...upload, onDone }) }, icon('upload'), 'upload'),
-      more));
+      projectMenu(o, here)));
   return h('div', { class: 'proj-head' }, bar, drawers);
 }
 
