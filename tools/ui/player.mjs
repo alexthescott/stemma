@@ -84,6 +84,16 @@ export async function player(ctx) {
   check(plain.wave && plain.inked, 'once its peaks are known the plate becomes a dithered picture of the sound');
   check(plain.lock, 'the lock screen gets that picture as its artwork');
 
+  // iOS freezes the lock-screen scrubber when next/previous track handlers are set.
+  const skips = await page.eval(`${mod('player.js')}.then((p) => ({
+    iphone: p.lockScreenTrackSkips({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15', platform: 'iPhone', maxTouchPoints: 5 }),
+    ipad: p.lockScreenTrackSkips({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15', platform: 'MacIntel', maxTouchPoints: 5 }),
+    mac: p.lockScreenTrackSkips({ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15', platform: 'MacIntel', maxTouchPoints: 0 }),
+    here: p.lockScreenTrackSkips(navigator),
+  }))`);
+  check(!skips.iphone && !skips.ipad, `iPhone and iPad lock screens get no track skips, so the scrubber drags (${JSON.stringify(skips)})`);
+  check(skips.mac && skips.here, `desktop lock screens keep next/previous track (${JSON.stringify(skips)})`);
+
   // The mini player opens a "now playing" sheet with the queue; Escape closes it, stop ends playback.
   const sheet = await page.eval(`${mod('player.js')}.then(async (p) => {
     const tick = () => new Promise((r) => setTimeout(r, 60));
