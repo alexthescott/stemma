@@ -299,7 +299,8 @@ pub fn check_folder(link: &Link, last: &str, cfg: &Path) -> RemoteCheck {
 }
 
 /// The head of the folder's line on its node (`None`: the line is gone). One request; the folder
-/// is not read.
+/// is not read. Only the tray asks, so only where there is one.
+#[cfg(any(target_os = "macos", windows))]
 pub fn line_head(link: &Link, cfg: &Path) -> ClientResult<Option<String>> {
     let (_, entry) = line_on_server(link, cfg)?;
     Ok(entry.and_then(|l| l["head"].as_str().map(str::to_owned)))
