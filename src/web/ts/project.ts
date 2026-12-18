@@ -412,6 +412,14 @@ function pendingTextView(container: HTMLElement, f: StagedFile) {
       : (isMd ? renderMarkdown(f.content!) : h('pre', { class: 'text-preview' }, f.content))));
 }
 
+function pendingConvertedView(container: HTMLElement, f: StagedFile) {
+  const name = f.path.split('/').pop()!;
+  const src = `/api/conversions/${encodeURIComponent(f.converted!)}/file`;
+  container.append(
+    h('div', { class: 'viewer-head' }, h('h2', null, name), h('div', { class: 'muted' }, `${fmtBytes(f.size)} · converted, not saved yet`)),
+    h('div', { class: 'viewer-body' }, h('audio', { controls: true, preload: 'none', src })));
+}
+
 function browserWindows(c: BrowserOptions) {
   const { name, tree, line, snapParam, go, canEdit, edit, readOnlyWhy, upload, removal, meta, onDone, path } = c;
   if (!tree) return [windowBox('files', h('div', { class: 'empty' }, h('p', null, 'no versions yet.'), h('p', { class: 'muted' }, canEdit ? 'drop a folder, files or a .zip anywhere on this page, or use "upload new version". from a terminal: stemma snapshot <project> --dir <folder> -m "message"' : 'nothing has been saved to this project yet.')))];
@@ -452,6 +460,7 @@ function browserWindows(c: BrowserOptions) {
     viewedSig = sig;
     clear(viewer);
     if (f.content != null) pendingTextView(viewer, f);
+    else if (f.converted) pendingConvertedView(viewer, f);
     else {
       renderViewer(viewer, { project: name, ref: tree.snapshot, entry: { ...f, path: f.origin, displayName: f.path } as ViewedEntry, folderCover: f.kind === 'audio' ? findFolderCover(tr, f) : null, siblings: f.kind === 'audio' ? audioSiblings(tr, f, hrefFor) : null, pinned: !!snapParam });
       viewer.append(fileMetaPanel(meta, f.file_hash!));

@@ -4,6 +4,8 @@ import type { DeskItem, DeskView, SortKey } from './deskplan.js';
 import type { FileDesktopContext } from './desktop.js';
 import type { StagedFile, Tree } from './editmodel.js';
 import type { FileMeta } from './filemeta.js';
+import { CONVERT_FORMATS, alreadyIs, convertible } from './convert.js';
+import type { ConvertFormat } from './convert.js';
 
 export interface MenuState {
   sel: DeskItem[];
@@ -33,6 +35,7 @@ export interface DeskCommands {
   editText(path: string): void;
   download(path: string): void;
   startRename(path: string): void;
+  convert(item: DeskItem, format: ConvertFormat): void;
   fail(err: unknown): void;
 }
 
@@ -59,6 +62,10 @@ export function fileMenuItems(s: MenuState, act: DeskCommands): (MenuEntry | fal
   if (!one.isDir) {
     if (s.canEditText(s.staged.files.get(one.path))) out.push(menuItem('Edit text…', () => act.editText(one.path)));
     if (one.origin) out.push(menuItem('Download', () => act.download(one.path)));
+    // From the saved file, so not one with a pending text edit.
+    if (one.origin && one.state !== 'edited' && convertible(one.kind, one.origin)) {
+      out.push(...CONVERT_FORMATS.filter((f) => !alreadyIs(one.origin!, f)).map((f) => menuItem(`Convert to ${f}…`, () => act.convert(one, f))));
+    }
   }
   // Only a folder the saved version already has: one made or moved in this session has no zip yet.
   if (one.isDir && one.state === '') out.push(menuItem('Download as .zip', () => act.download(one.path)));

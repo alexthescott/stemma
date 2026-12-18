@@ -26,11 +26,29 @@ pub const MAX_TOTAL_TEXT_BYTES: usize = 32 * 1024 * 1024;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 enum OpBody {
-    Mkdir { path: String },
-    Move { from: String, to: String },
-    Copy { from: String, to: String },
-    Delete { path: String },
-    Write { path: String, content: String },
+    Mkdir {
+        path: String,
+    },
+    Move {
+        from: String,
+        to: String,
+    },
+    Copy {
+        from: String,
+        to: String,
+    },
+    Delete {
+        path: String,
+    },
+    Write {
+        path: String,
+        content: String,
+    },
+    /// A finished conversion of this person's, in this project (`convert`).
+    Converted {
+        path: String,
+        id: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -70,7 +88,12 @@ fn check_body(body: &EditBody) -> Result<(String, Option<Hash>), ApiError> {
 
 /// Turns the browser's changes into edit operations. Text goes into the chunk store first; until
 /// the version is saved these are unreferenced objects, which gc's grace period protects.
-async fn store_text(state: &AppState, ops: Vec<OpBody>) -> ApiResult<Vec<EditOp>> {
+async fn store_text(
+    state: &AppState,
+    ops: Vec<OpBody>,
+    who: Who,
+    project: &str,
+) -> ApiResult<Vec<EditOp>> {
     let mut total = 0usize;
     let mut out = Vec::with_capacity(ops.len());
     for op in ops {
@@ -79,6 +102,17 @@ async fn store_text(state: &AppState, ops: Vec<OpBody>) -> ApiResult<Vec<EditOp>
             OpBody::Move { from, to } => EditOp::Move { from, to },
             OpBody::Copy { from, to } => EditOp::Copy { from, to },
             OpBody::Delete { path } => EditOp::Delete { path },
+            OpBody::Converted { path, id } => {
+                let rec = super::convert::take(state, &id, who, project).await?;
+                EditOp::Write {
+                    path,
+                    file: StoredFile {
+                        size: rec.size,
+                        file_hash: rec.file_hash,
+                        chunks: rec.chunks,
+                    },
+                }
+            }
             OpBody::Write { path, content } => {
                 total += content.len();
                 if content.len() > MAX_TEXT_BYTES || total > MAX_TOTAL_TEXT_BYTES {
@@ -204,7 +238,7 @@ pub async fn edit(
         })
         .await?;
 
-    let ops = store_text(&state, body.ops).await?;
+    let ops = store_text(&state, body.ops, sess.who(), &project).await?;
     let save = Save {
         project,
         uid: sess.user_id,

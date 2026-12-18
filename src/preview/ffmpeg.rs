@@ -4,7 +4,7 @@
 use crate::failure::Failure;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -159,14 +159,46 @@ pub(crate) fn run(
     args: &[&std::ffi::OsStr],
     timeout: Duration,
 ) -> Result<(), Failure> {
+    run_reporting(ffmpeg, args, timeout, None)
+}
+
+/// [`run`], and when `progress` is given, keeps it at the microseconds of output written so far.
+pub(crate) fn run_reporting(
+    ffmpeg: &Path,
+    args: &[&std::ffi::OsStr],
+    timeout: Duration,
+    progress: Option<Arc<AtomicU64>>,
+) -> Result<(), Failure> {
     let mut child = Command::new(ffmpeg)
         .args(["-nostdin", "-y", "-v", "error"])
+        .args(if progress.is_some() {
+            &["-nostats", "-progress", "pipe:1"][..]
+        } else {
+            &[]
+        })
         .args(args)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(if progress.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("could not start ffmpeg: {e}"))?;
+    if let (Some(out), Some(progress)) = (child.stdout.take(), progress) {
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
+                if let Some(us) = line
+                    .strip_prefix("out_time_us=")
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+                {
+                    progress.store(us, Ordering::Relaxed);
+                }
+            }
+        });
+    }
     // Drain stderr (keeping a few KB): an unread pipe fills and stalls ffmpeg until the timeout.
     let stderr = child.stderr.take().map(|s| {
         std::thread::spawn(move || {

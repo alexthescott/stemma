@@ -17,7 +17,7 @@ Still out of scope:
 - Real-time co-editing, and any automatic merge. Diverged histories are two heads; the person decides.
 - DAW plugins, project parsing or path rewriting.
 - Comments and public share links.
-- Video transcoding.
+- Video transcoding. (Taking the sound out of a video as wav or mp3 is in scope: `docs/spec.md` §6a.)
 - Cloud-specific code. Blob storage stays behind the `BlobStore` trait.
 - Telemetry, analytics or network calls home. Ever. The only exception is "check for updates" (tray menu, settings ▸ about): a person presses it, it asks github.com's release list once, sends nothing about them and downloads nothing (`src/net/update.rs`). Nothing checks by itself.
 

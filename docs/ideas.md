@@ -62,6 +62,7 @@ Found by reading the code; the speed-ups below were not measured, so measure bef
 * Store chunk sizes in the manifest (a format change) so Range requests need no per-chunk `stat` at all. A short-lived
   in-memory cache covers most of the benefit today.
 * Previews copy the source file to `tmp/` before ffmpeg reads it, and decode an image once per thumbnail size.
+* Convert several selected files at once; cancel a running conversion.
 * Web UI: about 35 unbundled modules each revalidate on load; content-hashed URLs with long `max-age` would remove that.
 * Release profile: `lto = "fat"` and `codegen-units = 1` may give a few percent; not measured.
 

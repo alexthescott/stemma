@@ -58,6 +58,7 @@ pub(super) struct Inner {
     pub(super) lent: upload::Lent,
     pub(super) storage: storage::Meter,
     pub(super) jobs: nodes::Jobs,
+    pub(super) conversions: super::convert::Conversions,
     pub(super) tmp_dir: std::path::PathBuf,
     pub(super) previews_dir: std::path::PathBuf,
     pub(super) node: crate::identity::NodeKey,
@@ -233,6 +234,7 @@ impl AppState {
             lent: upload::Lent::default(),
             storage: storage::Meter::default(),
             jobs: nodes::Jobs::default(),
+            conversions: super::convert::Conversions::default(),
             tmp_dir: dd.tmp_dir(),
             previews_dir: dd.previews_dir(),
             node: crate::identity::NodeKey::load_or_create(dd.root(), &dd.tmp_dir())
@@ -403,6 +405,14 @@ impl AppState {
 
     pub fn previews(&self) -> &PreviewService {
         &self.0.previews
+    }
+
+    pub(super) fn conversions(&self) -> &super::convert::Conversions {
+        &self.0.conversions
+    }
+
+    pub(super) fn tmp_dir(&self) -> &std::path::Path {
+        &self.0.tmp_dir
     }
 
     pub(crate) fn limiter(&self) -> std::sync::MutexGuard<'_, RateLimiter> {

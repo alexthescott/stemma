@@ -135,6 +135,16 @@ export class Tree {
                 });
                 break;
             }
+            case 'converted': {
+                if (this.isDir(op.path))
+                    throw new Error(`“${baseName(op.path)}” is a folder.`);
+                this.checkParentsFree(op.path);
+                const old = this.files.get(op.path);
+                this.files.set(op.path, {
+                    path: op.path, size: op.size, file_hash: null, kind: 'audio', origin: old ? old.origin : null, edited: true, converted: op.id,
+                });
+                break;
+            }
             case 'delete':
                 if (!this.exists(op.path))
                     throw new Error(`“${baseName(op.path)}” is not here.`);
@@ -247,6 +257,7 @@ export function describeOp(op) {
         case 'mkdir': return `new folder “${n(op.path)}”`;
         case 'delete': return `delete “${n(op.path)}”`;
         case 'write': return `write “${n(op.path)}”`;
+        case 'converted': return `add converted “${n(op.path)}”`;
         case 'copy': return `copy “${n(op.from)}” to “${op.to}”`;
         case 'move': return parentOf(op.from) === parentOf(op.to)
             ? `rename “${n(op.from)}” to “${n(op.to)}”`
@@ -304,7 +315,7 @@ export function pendingFor(key) {
         },
         /** Renaming something made in this same batch just changes the change, instead of piling on. */
         withRenamed(from, to) {
-            const i = ops.findIndex((o) => (o.op === 'mkdir' || o.op === 'write') && o.path === from);
+            const i = ops.findIndex((o) => (o.op === 'mkdir' || o.op === 'write' || o.op === 'converted') && o.path === from);
             if (i !== -1 && !ops.slice(i + 1).some((o) => touches(o, from))) {
                 return ops.map((o, j) => (j === i ? { ...o, path: to } : o));
             }

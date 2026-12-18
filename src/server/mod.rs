@@ -7,6 +7,7 @@ mod avatar;
 mod cache;
 pub mod client_mode;
 pub mod client_setup;
+mod convert;
 mod edit;
 mod error;
 pub(crate) mod events;
@@ -231,6 +232,9 @@ mod account_tests;
 
 #[cfg(test)]
 mod avatar_tests;
+
+#[cfg(test)]
+mod convert_tests;
 
 #[cfg(test)]
 mod cover_tests;
