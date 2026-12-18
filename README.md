@@ -32,7 +32,8 @@ Hover over a version for its card; click it (or the widen button) for the full h
 | ![Project list](docs/screenshots/projects.png) | ![Project page: files and history](docs/screenshots/project.png) |
 | ![Audio viewer with waveform](docs/screenshots/audio-dark.png) | ![Image thumbnails in a folder](docs/screenshots/images-dark.png) |
 | ![Now-playing bar with auto-next while browsing a folder](docs/screenshots/audio-queue-dark.png) | ![Storage: drive, limit and every project's size](docs/screenshots/storage.png) |
-| ![Nodes: linking, directions, fetch](docs/screenshots/nodes.png) | |
+| ![Nodes: linking, directions, fetch](docs/screenshots/nodes.png) | ![Your own folders on the project list](docs/screenshots/project-folders.png) |
+| ![An open folder with its projects](docs/screenshots/project-folder-open.png) | ![A project card's menu: move to a folder, or a new generated picture](docs/screenshots/project-menu.png) |
 
 On a phone (every page is checked at phone, tablet and desktop sizes, with 44-point touch targets):
 

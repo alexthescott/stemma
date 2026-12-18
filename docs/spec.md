@@ -75,6 +75,16 @@ File mtime, permissions beyond the executable bit, and ownership are **not** par
 - `lines(project_id, name, head_snapshot_id, created_at, forked_from_snapshot NULL)`. A **line** is a named head (like a git branch). Every project starts with a line called `main`.
 - `users(id, name, password_hash, created_at)`, `sessions(token_hash, user_id, expires_at)`
 - `previews(content_hash, kind, status, path, created_at)`. Derived-data cache (see §6).
+- `project_folders(id, user_id, name, created_at)` and `project_folder_items(user_id, project_id, folder_id)`: see "Project folders" below.
+
+#### Project folders
+
+Each person can sort the project list into folders of their own. They are flat (no folder inside a folder), and a project sits in at most one of a person's folders, or loose at the top. Nobody else sees them: another member of the same project sees it wherever they put it. They live on this node only and never sync to another node, and a folder never changes a project, its members or its files; deleting a folder puts its projects back at the top. Folder names are 1-64 characters, unique per person; at most 200 folders each. Another person's folder answers as not found. When two accounts become one, their folders join (same names merge, and the surviving account's own placement wins); removing a person or deleting a project removes their rows.
+
+#### Project pictures
+
+A project with no cover photo shows a generated 1-bit picture: a square Chladni plate (`src/web/ts/chladni.ts`). Its seed comes from the project's `uid`, so it is the same on every node and does not depend on the name, mixed with `projects.plate_roll`, a count of how many times an editor or owner asked for a different picture ("new picture" in a card's ⋯ menu; `POST /api/projects/{project}/plate`). Like covers, `plate_roll` lives on this node only and never syncs. The same seed always draws the same plate; there are 16,800 distinct plates (58 mode pairs, 8 mixes, sand lines in 3 widths or filled, 3 crops, turned or not, tinted or not), with crops and fills that would look plain left out. An uploaded cover still replaces the plate. Tracks without art in the player keep the four built-in plates.
+
 ### 4.3 Forking semantics (the shtick, get this right)
  
 - Forking a line (same project) creates a new line pointing at any chosen snapshot. It costs one DB row.

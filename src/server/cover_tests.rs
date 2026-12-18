@@ -142,3 +142,42 @@ async fn deleting_a_project_takes_its_cover_with_it() {
         StatusCode::NOT_FOUND
     );
 }
+
+fn plate_of(v: &serde_json::Value) -> u64 {
+    v["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "shared")
+        .unwrap()["plate"]
+        .as_u64()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn editors_reroll_a_plate_and_everyone_sees_the_new_one() {
+    let w = world().await;
+    let uri = "/api/projects/shared/plate";
+    let (vera, _) = super::access_tests::who(&w, "vera");
+    let before = plate_of(&get(&w.e.app, "/api/projects", vera).await.json());
+
+    assert_eq!(
+        status(&w, "vera", Method::POST, uri, None).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        status(&w, "sam", Method::POST, uri, None).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        plate_of(&get(&w.e.app, "/api/projects", vera).await.json()),
+        before
+    );
+
+    assert_eq!(
+        status(&w, "eddie", Method::POST, uri, None).await,
+        StatusCode::OK
+    );
+    let after = plate_of(&get(&w.e.app, "/api/projects", vera).await.json());
+    assert_ne!(after, before);
+}

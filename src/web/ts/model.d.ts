@@ -75,7 +75,13 @@ export interface Project {
   owners?: string[];
   member_count?: number;
   deleted_lines?: number;
+  /** The seed of its generated picture (`/api/projects` only); see chladni.ts. */
+  plate?: number;
+  /** Which of the signed-in person's own folders it sits in (`/api/projects` only). */
+  folder?: number | null;
 }
+/** One of the signed-in person's own folders on the project list; nobody else sees it. */
+export interface ProjectFolder { id: number; name: string }
 export interface ArchivedProject { name: string; access: Access; archived_at: number }
 
 export interface SnapshotSignature { state: string; peer?: string; fingerprint?: string }

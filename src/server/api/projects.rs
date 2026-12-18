@@ -29,13 +29,22 @@ pub async fn list_projects(
     let out = state
         .with_read(move |r| {
             let projects = r.projects_for(sess.who())?;
-            projects
+            let placed = r.project_folder_placements(sess.user_id)?;
+            let entries = projects
                 .iter()
-                .map(|(p, access)| list_entry(r, p, access))
-                .collect::<Result<Vec<_>, _>>()
+                .map(|(p, access)| {
+                    let mut entry = list_entry(r, p, access)?;
+                    entry["folder"] = json!(placed.get(&p.id));
+                    Ok::<_, RepoError>(entry)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let folders = r.project_folders(sess.user_id)?;
+            Ok::<_, RepoError>((entries, folders))
         })
         .await?;
-    Ok(Json(json!({ "projects": out })))
+    let (projects, folders) = out;
+    let folders: Vec<Value> = folders.iter().map(super::folders::folder_json).collect();
+    Ok(Json(json!({ "projects": projects, "folders": folders })))
 }
 
 fn list_entry(r: &Repo, p: &ProjectInfo, access: &Access) -> Result<Value, RepoError> {
@@ -46,6 +55,7 @@ fn list_entry(r: &Repo, p: &ProjectInfo, access: &Access) -> Result<Value, RepoE
         "owners": r.owners(p.id)?,
         "member_count": r.members(p.id)?.len(),
         "cover": r.cover_version(p.id)?,
+        "plate": r.plate(p.id)?,
         "lines": lines.iter().map(|(n, h)| json!({"name": n, "head": h.as_ref().map(|h| h.to_hex())})).collect::<Vec<_>>(),
     }))
 }
@@ -520,4 +530,20 @@ pub async fn log(
         })
         .await?;
     Ok(Json(json!({ "snapshots": snapshots })))
+}
+
+/// A different generated picture for the project, for everyone who sees it on this node.
+pub async fn reroll_plate(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let who = sess.who();
+    let plate = state
+        .with_repo(move |r| {
+            let pid = r.require(&project, who, Access::Editor)?;
+            r.reroll_plate(pid)
+        })
+        .await?;
+    Ok(Json(json!({ "plate": plate })))
 }
