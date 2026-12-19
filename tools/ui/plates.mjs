@@ -22,8 +22,9 @@ export async function plates(ctx) {
   await page.click('.ctx-menu .ctx-item', 'new picture');
   await page.waitFor(`(${plateOf(project)}) && (${plateOf(project)}) !== ${JSON.stringify(before)}`, 'a different plate');
   check(true, '"new picture" gives the project a different plate');
+  const rolled = await page.eval(plateOf(project));
   await page.send('Page.reload');
-  await page.waitFor("document.querySelector('.project-card')", 'the project list again');
-  const after = await page.eval(plateOf(project));
-  check(after !== before && after.length > 0, 'the new plate is kept');
+  await page.settled();
+  const kept = await page.waitFor(`(${plateOf(project)}) === ${JSON.stringify(rolled)}`, 'the new plate after a reload').catch(() => false);
+  check(kept, 'the new plate is kept');
 }
