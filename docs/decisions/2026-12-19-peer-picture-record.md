@@ -19,6 +19,13 @@ owner wants them to match across nodes (owner-approved, 2026-12-19).
   was customised is ahead of one where it never was, and the first pull after the upgrade keeps
   the customised one.
 - Pull only, like labels and notes (`docs/sync.md`, "Project pictures").
+- A received record is refused, changing nothing, when its version is 0 or above 2^40, its
+  change time is more than one day ahead of this node's clock, or its cover is over 1 MiB or is
+  not a PNG with an `IHDR` header of 1 to 4096 pixels a side. Local changes stop adding to the
+  version at 2^40 instead of failing. A stored cover is a dithered plate of tens of KB, so 1 MiB is
+  generous; the 25 MB limit stays for photos uploaded here, before dithering.
+- `stemma peer check` and the fetch panel read the peer's record without writing and report a
+  picture-only difference as something to download.
 
 ## Rejected
 
@@ -28,7 +35,9 @@ older copy from coming back.
 
 ## Consequences
 
-- Clock skew matters only in a tie; the version counter decides everything else.
+- Clock skew matters only in a tie; the version counter decides everything else. The one-day
+  limit keeps a peer with a clock far ahead from winning every later tie, and the version ceiling
+  keeps a peer from sending a version so high this node could never pass it by counting.
 - A picture set on a node that only receives pushes reaches the other node only when that node
   pulls.
 
@@ -36,3 +45,5 @@ older copy from coming back.
 
 - `src/db/mod.rs`: the `picture_version` / `picture_changed_at` migration
 - `src/repo/covers.rs`: `Picture`, `PictureMerge`, `picture_export`, `picture_adopt`, the version bumps
+- `src/peer/pull.rs`: `picture_differs` in the pull preview
+- `src/web/ts/jobs.ts`, `src/web/ts/fetchpanel.ts`: "new picture" in the fetch panel

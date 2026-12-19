@@ -149,13 +149,25 @@ the labels and notes and keeps whichever record is ahead:
 - An equal version with different content (both nodes changed it since they last met) goes to the
   later change time; if the times are equal too, to the larger `(plate_roll, cover bytes)`, where
   no cover sorts lowest. Both nodes pick the same winner, so they converge.
-- The record is read in one transaction on the peer and written in one on this node. The cover is
-  checked against its hash, the PNG signature and the size cap before anything is written, so a
-  cut-off or bad transfer leaves the old picture as it was.
+- The record is read in one transaction on the peer and written in one on this node. Before
+  anything is written the record is checked, so a cut-off or bad transfer leaves the old picture as
+  it was: the cover must match its hash, be at most 1 MiB (a stored cover is a dithered 1-bit plate
+  of a few tens of KB; the 25 MB limit is for photos uploaded here, before dithering), start with
+  the PNG signature followed by an `IHDR` header whose width and height are each 1 to 4096; the
+  version must be 1 to 2^40; and the change time must be no more than one day ahead of this
+  node's clock, so a peer with a clock far in the future can't win every later tie.
+- The version stops at 2^40. A node already there still re-rolls, sets and removes covers; the
+  version stays at the ceiling and the change time decides between equal versions.
 
 Pictures travel by pull only, like labels and notes; a push carries history alone. To move a
 picture the other way, pull from the other node. A peer too old to send a picture is skipped
 without a word, and one that fails to send it doesn't stop the history pull; the report says so.
+
+Checking a node before downloading (`stemma peer check`, the fetch panel in the web UI) reads the
+peer's picture too, without changing anything, and says when a pull would replace this node's
+picture with a different one, so a project whose only difference is its picture still shows as
+something to download ("new picture"). A peer that can't send its picture is checked as if the
+pictures matched. After the download, the result says which pictures were replaced.
 
 ## After a pull
 
