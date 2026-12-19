@@ -262,28 +262,22 @@ Built: docs/architecture.md, "The window". Left for later:
 - One passkey for every address: a passkey belongs to one relying-party id, so today the localhost one, the public domain's and a tailnet name's are three different passkeys. Possible: the window runs its passkey step on the public address instead (the server would accept that relying party from this computer), and WebAuthn related origins (`/.well-known/webauthn` on the public domain) let the tailnet name use it too; browser support for related origins is uneven (Firefox).
 - Opening the app (`stemma launch`, the Dock or Start menu shortcut) still opens the browser; it could open the window instead.
 
-## Seen in [untitled] (untitled.stream, noted 2026-12-18)
+## Seen in [untitled] (untitled.stream, noted 2026-12-18; owner decisions 2026-12-19)
 
-A hosted app for sharing unfinished music. These are the features it has and Stemma doesn't, taken from its App Store listings and press coverage (the site refuses automated fetches). Items marked *out of scope* conflict with CLAUDE.md or the spec as written and need an owner decision first.
+A hosted app for sharing unfinished music. These are the features it has and Stemma doesn't, from its App Store listings and press coverage (the site refuses automated fetches). Its zoomable waveform and "drop a folder to make a project" are already in Stemma.
 
-Listening tools:
-* Speed and pitch controls in the player (varispeed, change key or tempo) without opening a DAW.
-* Loop a region, an EQ, a tuner, a zoomable waveform.
-* Trim a recording; record an idea in the browser, or record over an existing track.
-* AI stem splitting (for example muting the vocal). This needs a local model such as Demucs, because nothing may call out to a server. A large dependency.
+The principle behind the decisions: Stemma is where music is played and versioned. Files are changed outside it, in the DAW or editor.
 
-Feedback and people:
-* Comments on projects and tracks, and timestamped notes on audio. Spec Phase 3; grows out of file notes (above).
-* "Who listened": a per-track listen count and an insights page. It could be kept on the node only, so nothing is sent anywhere. Needs a schema decision.
-* Notifications when someone plays a track or edits a note, switched on or off per project (desktop push and tray).
+Wanted:
+* Timestamped comments on audio, shown on the waveform as SoundCloud does. They grow out of file notes (above). Owner decisions: a comment belongs to the file version it was written on (its content hash), and is kept in history but not shown on the current version once the file changes; one level of replies; comments move between nodes only with an explicit pull or push, never in the background. The table layout still needs owner sign-off. Spec §8 Phase 3.
+* Offline listening, only on a client that doesn't host a node (a hosting node already has the files). A "keep offline" choice per project or track, stored in the service worker's cache and listed on the device-cache screen. See "Client web cache" above.
+* Public share links that have both a password and an expiry date, turned on per project or per file. CLAUDE.md lists public share links as out of scope, so CLAUDE.md and the spec change first.
+* Upload from the iOS share sheet (AirDrop, Files) through the web app manifest's `share_target`. It may be hard on iOS, but worth a try.
+* Listen counts per track, kept on the node only (no insights page, no record of who listened). Needs a schema decision.
 
-Sharing (*out of scope*: public share links):
-* Share links, with an optional password and an expiry, or never expiring.
-* Pay-what-you-want or priced projects (they use Stripe). Probably never for a self-hosted tool.
-* Referral credits. Not applicable.
-
-Getting files in and taking them along:
-* Upload from the iOS share sheet (AirDrop, iMessage, Files) and from Google Drive or Dropbox.
-* Drop a folder of audio on the home screen to create a project from it.
-* Offline listening on the phone: they cache the audio. Stemma's browser cache never keeps songs today (see "Client web cache" above).
-* Native iOS, Android and Mac apps. Stemma has the web UI as a home-screen app, plus the native window.
+Decided against:
+* Speed, pitch and loop controls, EQ, tuner, trim, and recording in the browser.
+* AI stem splitting.
+* A notification when someone plays a track. Notifications for edits already exist.
+* Paid projects, referral credits, and importing from Google Drive or Dropbox.
+* Native iOS, Android and Mac apps. The home-screen web app and the native window cover these.
