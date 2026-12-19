@@ -488,7 +488,7 @@ with MSVC), including the tray icon.
    winget install -e --id Gyan.FFmpeg      # optional, only for previews on a server
    ```
    Open a new terminal afterwards so `cargo` and `ffmpeg` are on `PATH`.
-2. Build with `cargo build --release` (or `.\stemma.ps1 build`). The binary is `target\release\stemma.exe`; copy it
+2. Build with `cargo build --release`. The binary is `target\release\stemma.exe`; copy it
    somewhere stable such as `%LOCALAPPDATA%\Programs\stemma` and add that folder to your `PATH`.
 3. Sign in: `stemma login http://<server>:9000 --user <name> --device "<this PC>"`. On Windows the token goes into
    **Credential Manager** (look for `stemma:<server>`); `%APPDATA%\stemma\credentials.toml` keeps only the user name,
@@ -504,7 +504,6 @@ Windows specifics:
   Microsoft's reputation service. It decides per build, so one build can run and the next be blocked; `cargo test`
   then fails to start the test binaries. Either develop on a machine with Smart App Control off (a Windows security
   choice only you should make), or keep a release build that runs and install from that.
-* `stemma.ps1` is the PowerShell twin of `stemma.sh` (`.\stemma.ps1 start`, `stop`, `status`, `logs`, ...).
 * You can pipe a password from PowerShell (`'...' | stemma init --password-stdin`). Stemma strips the invisible
   byte-order mark PowerShell adds.
 * A file open in another program (a DAW playing a sample) can't be replaced on Windows. `sync --down` retries for a
