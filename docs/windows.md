@@ -64,15 +64,20 @@ is the way round.
 - [~] Setup run again over it (same version, then a newer one): no "file in use" error, settings kept.
       Same version, over a running install, silent: done 2026-12-13 (exit 0, services back, settings and store
       untouched, `verify` OK). A newer version, and the interactive run, are still open.
-- [ ] Convert to mp3 works with the bundled ffmpeg: right-click a WAV (or a video) ▸ **Convert to mp3…**
+- [~] Convert to mp3 works with the bundled ffmpeg: right-click a WAV (or a video) ▸ **Convert to mp3…**
       finishes, downloads and plays. The Windows ffmpeg is cross-built with LAME 3.100 (whose 2017
       configure scripts are the risk); the release workflow checks the encoder is present, not that it
       runs. `ffmpeg -hide_banner -encoders | findstr libmp3lame` beside `stemma.exe` is the quick look.
+      2026-12-19, Windows 11: stemma's own mp3 arguments run against the installed ffmpeg (gyan.dev, GPL) gave a
+      320 kbps, 44.1 kHz mp3 that ffprobe reads back; the wav convert passes the headless UI check. Not tried with the
+      release's LGPL cross-build, or by clicking through the dialog to mp3.
 - [ ] Settings ▸ Apps ▸ Uninstall: the Start entry and background parts go, the store stays.
 - [~] Unplug the store's USB stick while Stemma runs: the page says the drive is not connected, and
       serving resumes when it is back. Automated on Windows since 2026-12-14
       (`a_server_whose_drive_letter_goes_away_waits_for_it_and_serves_again`: the store is on a `subst`
       letter that is taken away and given back). A real stick pulled out is still to be tried.
+- [x] The window (tray's **Open Stemma**, `stemma window --stdin`, WebView2): `window::the_window_runs_the_passkey_step_in_the_browser_and_closes_with_the_tray`
+      runs on Windows since 2026-12-19 (ignored by default: `cargo test --test it window -- --ignored`; needs a desktop session).
 - [ ] Windows Firewall, if the node is shared: allow **Private networks** only.
 
 ## Not done

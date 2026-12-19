@@ -34,5 +34,5 @@ mod layers;
 mod local_api;
 mod peer_pairing;
 mod ui;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod window;
