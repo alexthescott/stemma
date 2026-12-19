@@ -45,7 +45,7 @@ const COMMANDS: &[(&str, usize)] = &[
 
 /// SQL assembled with `format!`. Each interpolates a constant (a column list or a fixed table
 /// list), never text from a request; values always go through `?` parameters.
-const FORMATTED_SQL: &[(&str, usize)] = &[("repo/delete.rs", 1), ("repo/peers.rs", 3)];
+const FORMATTED_SQL: &[(&str, usize)] = &[("repo/delete.rs", 1), ("repo/peers.rs", 4)];
 
 /// `.unwrap()` and `.expect(` in the code that handles requests, peers and the store. A request
 /// must never be able to panic a worker, so each is an invariant or a start-up check.

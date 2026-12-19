@@ -15,7 +15,8 @@ moves whole versions (snapshots).
 * A **project** has a `uid` (random, fixed at creation). Nodes match projects by `uid`, so
   either side may rename its copy.
 * A **peer** is a node you have paired with. Pairing is one-directional in what it enables: the
-  node that ran `peer add` can pull from the other. Pair the other way round to pull both ways.
+  node that ran `peer add` can pull from the other. Pair the other way round to pull both ways
+  (see "Pairing the other way round").
 * A peer sees nothing until you run `peer allow <peer> <project>` (it may fetch the
   project). It may push into a project only after `peer allow-push <peer> <project>`. The two are
   independent, so a project can go one way, the other, both, or neither, per peer.
@@ -35,6 +36,15 @@ moves whole versions (snapshots).
    the code cannot substitute a key.
 3. Both sides print the other's fingerprint. Compare it with `stemma node show` on the other
    machine for certainty.
+
+### Pairing the other way round
+
+A node has at most one peer record for each other node, whichever side ran `peer add`. When a
+pairing arrives from a node that is already paired, by its Ed25519 key or by its id once its keys
+are bound, the existing record is kept, with its name, grants and cloning switch, and its address
+is updated when the pairing brings one. The code is still spent, and `--as` and `--name` are
+ignored: `peer add` prints the name the node already has here. So after B pairs with A, A pairs
+with B to pull from it, and B's grants go to the name B already uses for A.
 
 Transport: use https or a private network (Tailscale). Plain http to a public address is always
 refused, with no override: the pairing code never crosses the wire, and request signatures prevent
