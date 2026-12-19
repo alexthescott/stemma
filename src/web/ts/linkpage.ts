@@ -1,0 +1,54 @@
+// The page a share link opens (`/s/<token>`): a password, then the shared files to play. It is not
+// the app: it asks the node for nothing but this link, and keeps no sign-in.
+
+const token = decodeURIComponent(location.pathname.split('/')[2] || '');
+const root = document.getElementById('share')!;
+const api = (rest: string) => `/s/${encodeURIComponent(token)}/${rest}`;
+
+interface Info { allow_download: boolean; expires_at: number; files: { path: string; size: number; kind: string }[] }
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string | boolean> = {}, ...kids: (Node | string)[]) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === true) e.setAttribute(k, '');
+    else if (v !== false) e.setAttribute(k, String(v));
+  }
+  e.append(...kids);
+  return e;
+}
+
+function gate(note = '') {
+  const pw = el('input', { type: 'password', autocomplete: 'current-password', 'aria-label': 'Password', placeholder: 'password' });
+  const msg = el('p', { class: 'error', role: 'alert' }, note);
+  const form = el('form', { class: 'stack' }, el('h1', {}, 'a shared track'), el('p', { class: 'muted' }, 'enter the password you were given.'), pw,
+    el('button', { type: 'submit', class: 'button primary' }, 'open'), msg);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const res = await fetch(api('unlock'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: pw.value }) }).catch(() => null);
+    if (!res) { msg.textContent = 'the node can’t be reached.'; return; }
+    if (res.status === 429) { msg.textContent = 'too many tries. wait a little and try again.'; return; }
+    if (!res.ok) { msg.textContent = 'that link or password is not valid.'; return; }
+    const { unlock } = await res.json() as { unlock: string };
+    await show(unlock);
+  });
+  root.replaceChildren(form);
+  pw.focus();
+}
+
+async function show(u: string) {
+  const res = await fetch(`${api('info')}?u=${encodeURIComponent(u)}`).catch(() => null);
+  if (!res?.ok) { gate('that link has ended or the password was refused.'); return; }
+  const info = await res.json() as Info;
+  const url = (path: string, extra = '') => `${api('file')}?u=${encodeURIComponent(u)}&path=${encodeURIComponent(path)}${extra}`;
+  const items = info.files.map((f) => {
+    const name = f.path.split('/').pop()!;
+    const media = f.kind === 'audio' ? el('audio', { controls: true, preload: 'metadata', src: url(f.path) })
+      : f.kind === 'image' ? el('img', { src: url(f.path), alt: name, class: 'share-image' }) : null;
+    const dl = info.allow_download ? el('a', { class: 'button small', href: url(f.path, '&download=1') }, 'download') : null;
+    return el('li', { class: 'share-item' }, el('strong', {}, name), media ?? el('span', { class: 'muted' }, ' (no preview)'), dl ?? '');
+  });
+  root.replaceChildren(el('h1', {}, 'shared with you'), el('ul', { class: 'share-list' }, ...items),
+    el('p', { class: 'muted' }, `this link works until ${new Date(info.expires_at * 1000).toLocaleDateString()}.`));
+}
+
+gate();

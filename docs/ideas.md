@@ -270,7 +270,6 @@ The principle behind the decisions: Stemma is where music is played and versione
 
 Wanted:
 * Timestamped comments on audio, shown on the waveform as SoundCloud does. They grow out of file notes (above). Owner decisions: a comment belongs to the file version it was written on (its content hash), and is kept in history but not shown on the current version once the file changes; one level of replies; comments move between nodes only with an explicit pull or push, never in the background. The table layout still needs owner sign-off. Spec §8 Phase 3.
-* Public share links that have both a password and an expiry date, turned on per project or per file. CLAUDE.md lists public share links as out of scope, so CLAUDE.md and the spec change first.
 * Upload from the iOS share sheet (AirDrop, Files) through the web app manifest's `share_target`. It may be hard on iOS, but worth a try.
 * Listen counts per track, kept on the node only (no insights page, no record of who listened). Needs a schema decision.
 

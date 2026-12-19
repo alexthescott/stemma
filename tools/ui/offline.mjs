@@ -18,9 +18,10 @@ export async function offline(ctx) {
   cli(A, ['project', 'create', project]);
   cli(A, ['snapshot', project, '--dir', folder('kept', { 'silence.mp3': silence() }), '-m', 'a take']);
   const open = async () => {
-    await page.send('Page.navigate', { url: `${aUrl}/#/p/${encodeURIComponent(project)}?path=silence.mp3` });
+    await page.go(`#/p/${encodeURIComponent(project)}?path=silence.mp3`);
+    await page.waitFor("location.hash.includes('silence.mp3')", 'the address to change');
     await page.send('Page.reload', { ignoreCache: false });
-    await page.waitFor("document.querySelector('.viewer-head')", 'the track page', 20000);
+    await page.waitFor("document.querySelector('.viewer-head')?.innerText.includes('silence.mp3')", 'the track page', 20000);
   };
   const keys = "caches.has('stemma-audio-v1').then((has) => has ? caches.open('stemma-audio-v1').then((c) => c.keys()).then((k) => k.length) : 0)";
 
@@ -35,7 +36,12 @@ export async function offline(ctx) {
   await page.waitFor("document.querySelector('.keep-offline')", 'the keep offline button on a remote device');
   check(true, 'a device that opens the node from elsewhere is offered "keep offline"');
   await page.click('.keep-offline');
-  await page.waitFor(`${keys}.then((n) => n === 1 || !!document.querySelector('.keep-note')?.textContent)`, 'the track to be kept', 15000);
+  try {
+    await page.waitFor(`${keys}.then((n) => n === 1 || !!document.querySelector('.keep-note')?.textContent)`, 'the track to be kept', 15000);
+  } catch (e) {
+    const seen = await page.eval(`(async () => JSON.stringify({ disabled: document.querySelector('.keep-offline')?.disabled, text: document.querySelector('.keep-offline')?.textContent, keys: await ${keys}, sw: !!navigator.serviceWorker?.controller, hash: location.hash }))()`).catch((x) => String(x));
+    throw new Error(`${e.message.split('\n')[0]} ${seen}`);
+  }
   const said = await page.eval("document.querySelector('.keep-note')?.textContent || ''");
   if (said) console.log(`  (the page said: ${said})`);
   await page.waitFor("document.querySelector('.keep-offline')?.getAttribute('aria-pressed') === 'true'", 'the button to say it is kept');

@@ -1230,3 +1230,8 @@ html.offline-open, html.offline-open body { overflow: hidden; }
 .keep-box { display: inline-flex; flex-wrap: wrap; gap: .4rem .6rem; align-items: center; }
 .keep-note { font-size: .8rem; }
 .kept-projects { list-style: none; padding: 0; margin: .4rem 0 1rem; display: grid; gap: .4rem; }
+.share-page main { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
+.share-list { list-style: none; padding: 0; display: grid; gap: 1rem; }
+.share-item { display: grid; gap: .4rem; }
+.share-item audio, .share-image { width: 100%; max-width: 100%; }
+.link-url { width: 100%; }

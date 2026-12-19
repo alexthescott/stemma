@@ -9,6 +9,7 @@ import { loadTrack, setTrackInfo, setQueue } from './player.js';
 import { refreshDock } from './dock.js';
 import { localSource } from './localplay.js';
 import { keepTrackButton, keptSource } from './offline.js';
+import { openPublicLinks } from './sharelinks.js';
 let viewSeq = 0; // a newer viewer makes slower, older ones give up
 const TEXT_PREVIEW_LIMIT = 1024 * 1024;
 const BROWSER_IMAGES = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif']);
@@ -24,12 +25,12 @@ export function icon(entryOrKind) {
         default: return '\u{1F4E6}';
     }
 }
-export function renderViewer(container, { project, ref, entry, folderCover, siblings, pinned = false }) {
+export function renderViewer(container, { project, ref, entry, folderCover, siblings, pinned = false, canShare = false }) {
     const seq = ++viewSeq;
     clear(container);
     const name = (entry.displayName || entry.path).split('/').pop();
     const body = h('div', { class: 'viewer-body' });
-    container.append(h('div', { class: 'viewer-head' }, h('h2', null, name), h('div', { class: 'muted' }, `${fmtBytes(entry.size)} · ${shortId(entry.file_hash)}`), h('a', { class: 'button primary', href: urls.file(project, ref, entry.path, true) }, 'download'), entry.kind === 'audio' ? keepTrackButton(project, ref, entry.path, entry.file_hash, entry.size) : null), body);
+    container.append(h('div', { class: 'viewer-head' }, h('h2', null, name), h('div', { class: 'muted' }, `${fmtBytes(entry.size)} · ${shortId(entry.file_hash)}`), h('a', { class: 'button primary', href: urls.file(project, ref, entry.path, true) }, 'download'), entry.kind === 'audio' ? keepTrackButton(project, ref, entry.path, entry.file_hash, entry.size) : null, canShare ? h('button', { type: 'button', class: 'button public-link', onclick: () => { void openPublicLinks(project, entry.path); } }, 'public link\u2026') : null), body);
     const fileUrl = urls.file(project, ref, entry.path);
     const e = ext(entry.path);
     if (entry.kind === 'image')

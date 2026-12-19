@@ -22,6 +22,7 @@ import { uiPref, saveUiPref } from './prefs.js';
 import { byline } from './avatar.js';
 import { errorText } from './util.js';
 import { keepProjectButton } from './offline.js';
+import { openPublicLinks } from './sharelinks.js';
 const COVER_NAMES = new Set(['cover', 'folder', 'front', 'album', 'albumart', 'artwork']);
 const COVER_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp']);
 /** A cover-art image next to `f`: the stored path (origin) to ask the server for, or null. */
@@ -308,6 +309,7 @@ function projectMenu(o, here) {
                 alert(errorText(err));
             } } },
         detail.access === 'owner' && { label: 'share', onclick: () => openShareDialog(name, me) },
+        canEdit && { label: 'public link\u2026', onclick: () => { void openPublicLinks(name); } },
         detail.access === 'owner' && { label: 'archive\u2026', onclick: () => archiveDialog(name) },
         detail.access === 'owner' && { label: 'delete permanently\u2026', danger: true, onclick: () => deleteDialog(name, detail) },
     ]);
@@ -452,7 +454,7 @@ function browserWindows(c) {
         else if (f.converted)
             pendingConvertedView(viewer, f);
         else {
-            renderViewer(viewer, { project: name, ref: tree.snapshot, entry: { ...f, path: f.origin, displayName: f.path }, folderCover: f.kind === 'audio' ? findFolderCover(tr, f) : null, siblings: f.kind === 'audio' ? audioSiblings(tr, f, hrefFor) : null, pinned: !!snapParam });
+            renderViewer(viewer, { project: name, ref: tree.snapshot, entry: { ...f, path: f.origin, displayName: f.path }, folderCover: f.kind === 'audio' ? findFolderCover(tr, f) : null, siblings: f.kind === 'audio' ? audioSiblings(tr, f, hrefFor) : null, pinned: !!snapParam, canShare: canEdit });
             viewer.append(fileMetaPanel(meta, f.file_hash));
         }
         if (desk.canEditText(f)) {

@@ -24,6 +24,7 @@ mod nodes_tests;
 mod remote;
 mod removals;
 mod share;
+pub mod sharelinks;
 mod sigs;
 pub(crate) mod storage;
 mod tokens;

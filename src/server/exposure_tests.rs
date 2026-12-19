@@ -983,3 +983,30 @@ async fn a_copy_from_another_node_can_be_removed_only_at_the_node_and_only_a_cop
     assert!(repo.project_id("theirs").is_err());
     assert!(repo.project_id("mine").is_ok());
 }
+
+#[tokio::test]
+async fn a_share_address_follows_the_same_exposure_rules() {
+    let e = public_env(|_| {});
+    let at = |host: &'static str, uri: &'static str| {
+        let app = e.app.clone();
+        async move {
+            send(
+                &app,
+                Method::GET,
+                uri,
+                Req {
+                    host: Some(host),
+                    ..Default::default()
+                },
+            )
+            .await
+        }
+    };
+    assert_eq!(
+        at("evil.example", "/s/abc").await.status,
+        StatusCode::MISDIRECTED_REQUEST
+    );
+    let plain = at("node.sndbyte.link", "/s/abc").await;
+    assert_eq!(plain.status, StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(plain.header("location"), "https://node.sndbyte.link/s/abc");
+}

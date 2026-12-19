@@ -1,0 +1,292 @@
+use super::access_tests::world;
+use super::tests::*;
+use axum::http::{Method, StatusCode};
+use axum::Router;
+use serde_json::{json, Value};
+
+const PW: &str = "listen-only-please";
+
+async fn enable(app: &Router, who: &(String, String), on: bool) -> StatusCode {
+    post(
+        app,
+        "/api/projects/shared/shares/enable",
+        &who.0,
+        &who.1,
+        json!({ "on": on }),
+    )
+    .await
+    .status
+}
+
+async fn create(app: &Router, who: &(String, String), body: Value) -> Reply {
+    post(app, "/api/projects/shared/shares", &who.0, &who.1, body).await
+}
+
+async fn visit(app: &Router, method: Method, uri: &str, body: Option<Value>) -> Reply {
+    send(
+        app,
+        method,
+        uri,
+        Req {
+            json: body,
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+async fn unlock(app: &Router, url: &str, password: &str) -> Reply {
+    visit(
+        app,
+        Method::POST,
+        &format!("{url}/unlock"),
+        Some(json!({ "password": password })),
+    )
+    .await
+}
+
+/// A link on the shared project, opened with its password: `(url, unlock token)`.
+async fn opened(app: &Router, who: &(String, String), body: Value) -> (String, String) {
+    let made = create(app, who, body).await;
+    assert_eq!(made.status, StatusCode::OK, "{:?}", made.json());
+    let url = made.json()["url"].as_str().unwrap().to_owned();
+    let u = unlock(app, &url, PW).await.json()["unlock"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (url, u)
+}
+
+#[tokio::test]
+async fn only_an_owner_turns_links_on_and_nothing_is_made_while_they_are_off() {
+    let w = world().await;
+    let app = &w.e.app;
+    let body = json!({ "password": PW, "days": 7 });
+    assert_eq!(
+        create(app, &w.eddie, body.clone()).await.status,
+        StatusCode::FORBIDDEN,
+        "off by default"
+    );
+    assert_eq!(enable(app, &w.eddie, true).await, StatusCode::FORBIDDEN);
+    assert_eq!(enable(app, &w.vera, true).await, StatusCode::FORBIDDEN);
+    assert_eq!(enable(app, &w.sam, true).await, StatusCode::NOT_FOUND);
+    assert_eq!(enable(app, &w.olga, true).await, StatusCode::OK);
+    assert_eq!(
+        create(app, &w.vera, body.clone()).await.status,
+        StatusCode::FORBIDDEN,
+        "a viewer can't"
+    );
+    assert_eq!(
+        create(app, &w.sam, body.clone()).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(create(app, &w.eddie, body).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_link_needs_a_decent_password_a_bounded_expiry_and_a_real_file() {
+    let w = world().await;
+    let app = &w.e.app;
+    enable(app, &w.olga, true).await;
+    for body in [
+        json!({ "password": "short", "days": 7 }),
+        json!({ "password": PW, "days": 0 }),
+        json!({ "password": PW, "days": 366 }),
+        json!({ "password": PW, "days": 7, "path": "nope.wav" }),
+    ] {
+        let r = create(app, &w.eddie, body.clone()).await;
+        assert!(r.status.is_client_error(), "{body} gave {}", r.status);
+    }
+    assert!(
+        create(app, &w.eddie, json!({ "password": PW }))
+            .await
+            .status
+            .is_client_error(),
+        "an expiry is required"
+    );
+}
+
+#[tokio::test]
+async fn a_visitor_needs_the_password_and_then_sees_only_what_was_shared() {
+    let w = world().await;
+    let app = &w.e.app;
+    enable(app, &w.olga, true).await;
+    let (url, u) = opened(
+        app,
+        &w.eddie,
+        json!({ "password": PW, "days": 7, "path": "notes.txt" }),
+    )
+    .await;
+
+    let wrong = unlock(app, &url, "not the password").await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+    assert!(
+        wrong.headers.get("set-cookie").is_none(),
+        "a visitor never gets a session"
+    );
+    let no_unlock = visit(app, Method::GET, &format!("{url}/info"), None).await;
+    assert_eq!(no_unlock.status, StatusCode::UNAUTHORIZED);
+
+    let info = visit(app, Method::GET, &format!("{url}/info?u={u}"), None).await;
+    assert_eq!(info.status, StatusCode::OK);
+    let listed: Vec<String> = info.json()["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["path"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(listed, ["notes.txt"]);
+
+    let file = visit(
+        app,
+        Method::GET,
+        &format!("{url}/file?u={u}&path=notes.txt"),
+        None,
+    )
+    .await;
+    assert_eq!(file.status, StatusCode::OK);
+    assert_eq!(file.body, b"hello notes");
+    assert!(file.header("cache-control").contains("no-store"));
+    // Another file of the same version, a path trick, another project's file: none of it.
+    for path in [
+        "song.wav",
+        "../secret/plans.txt",
+        "plans.txt",
+        "dir/ün\u{ef}.txt",
+    ] {
+        let r = visit(
+            app,
+            Method::GET,
+            &format!("{url}/file?u={u}&path={path}"),
+            None,
+        )
+        .await;
+        assert!(
+            r.status == StatusCode::NOT_FOUND || r.status == StatusCode::BAD_REQUEST,
+            "{path}: {}",
+            r.status
+        );
+    }
+}
+
+#[tokio::test]
+async fn downloads_only_when_the_link_allows_them() {
+    let w = world().await;
+    let app = &w.e.app;
+    enable(app, &w.olga, true).await;
+    let (play, pu) = opened(app, &w.eddie, json!({ "password": PW, "days": 7 })).await;
+    let (dl, du) = opened(
+        app,
+        &w.eddie,
+        json!({ "password": PW, "days": 7, "allow_download": true }),
+    )
+    .await;
+    let uri = |url: &str, u: &str| format!("{url}/file?u={u}&path=notes.txt&download=1");
+    assert_eq!(
+        visit(app, Method::GET, &uri(&play, &pu), None).await.status,
+        StatusCode::FORBIDDEN
+    );
+    let got = visit(app, Method::GET, &uri(&dl, &du), None).await;
+    assert_eq!(got.status, StatusCode::OK);
+    assert!(got.header("content-disposition").starts_with("attachment"));
+}
+
+#[tokio::test]
+async fn an_unlock_opens_only_its_own_link() {
+    let w = world().await;
+    let app = &w.e.app;
+    enable(app, &w.olga, true).await;
+    let (a, ua) = opened(app, &w.eddie, json!({ "password": PW, "days": 7 })).await;
+    let (b, _) = opened(app, &w.eddie, json!({ "password": PW, "days": 7 })).await;
+    assert_ne!(a, b);
+    assert_eq!(
+        visit(app, Method::GET, &format!("{b}/info?u={ua}"), None)
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn revoking_or_switching_off_ends_a_link_at_once() {
+    let w = world().await;
+    let app = &w.e.app;
+    enable(app, &w.olga, true).await;
+    let (url, u) = opened(app, &w.eddie, json!({ "password": PW, "days": 7 })).await;
+    let info = format!("{url}/info?u={u}");
+    assert_eq!(
+        visit(app, Method::GET, &info, None).await.status,
+        StatusCode::OK
+    );
+    let listed = get(app, "/api/projects/shared/shares", &w.eddie.0)
+        .await
+        .json();
+    let id = listed["links"][0]["id"].as_i64().unwrap();
+    assert!(!listed.to_string().contains(url.trim_start_matches("/s/")));
+    let gone = delete_as(
+        app,
+        &format!("/api/projects/shared/shares/{id}"),
+        &w.eddie.0,
+        &w.eddie.1,
+    )
+    .await;
+    assert_eq!(gone.status, StatusCode::OK);
+    assert_eq!(
+        visit(app, Method::GET, &info, None).await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(unlock(app, &url, PW).await.status, StatusCode::UNAUTHORIZED);
+
+    let (url, u) = opened(app, &w.eddie, json!({ "password": PW, "days": 7 })).await;
+    enable(app, &w.olga, false).await;
+    assert_eq!(
+        visit(app, Method::GET, &format!("{url}/info?u={u}"), None)
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn guessing_a_password_runs_into_a_limit() {
+    let w = world().await;
+    let app = &w.e.app;
+    enable(app, &w.olga, true).await;
+    let (url, _) = opened(app, &w.eddie, json!({ "password": PW, "days": 7 })).await;
+    let mut limited = false;
+    for i in 0..15 {
+        let r = unlock(app, &url, &format!("guess number {i}")).await;
+        if r.status == StatusCode::TOO_MANY_REQUESTS {
+            limited = true;
+            break;
+        }
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    }
+    assert!(limited, "fifteen wrong guesses were all answered");
+    assert_eq!(
+        unlock(app, &url, PW).await.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "even the right one waits"
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_token_looks_like_a_wrong_password() {
+    let w = world().await;
+    let app = &w.e.app;
+    let r = unlock(app, "/s/0000", PW).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        visit(app, Method::GET, "/s/0000/info?u=x", None)
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+    // The page is the same whatever the address.
+    let page = visit(app, Method::GET, "/s/0000", None).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.header("content-type").starts_with("text/html"));
+    assert!(page
+        .header("content-security-policy")
+        .contains("script-src 'self'"));
+}

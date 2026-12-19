@@ -527,6 +527,26 @@ CREATE TABLE file_listens (
     PRIMARY KEY (project_id, content_hash)
 );
 ",
+    // Public share links (docs/decisions/2026-12-19-share-links.md): one fixed version, a password
+    // and a required expiry. Only the hash of the token is kept. `projects.share_links` is the
+    // owner's switch, off by default. This node only; never synced.
+    r"
+CREATE TABLE share_links (
+    id             INTEGER PRIMARY KEY,
+    project_id     INTEGER NOT NULL REFERENCES projects(id),
+    token_hash     TEXT NOT NULL UNIQUE,
+    path           TEXT,
+    snapshot_id    TEXT NOT NULL,
+    password_hash  TEXT NOT NULL,
+    expires_at     INTEGER NOT NULL,
+    allow_download INTEGER NOT NULL,
+    created_by     TEXT NOT NULL,
+    created_at     INTEGER NOT NULL,
+    revoked_at     INTEGER
+);
+CREATE INDEX share_links_project ON share_links(project_id);
+ALTER TABLE projects ADD COLUMN share_links INTEGER NOT NULL DEFAULT 0;
+",
 ];
 
 #[derive(Debug)]

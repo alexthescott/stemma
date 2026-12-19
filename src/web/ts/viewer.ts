@@ -9,12 +9,13 @@ import { loadTrack, setTrackInfo, setQueue } from './player.js';
 import { refreshDock } from './dock.js';
 import { localSource } from './localplay.js';
 import { keepTrackButton, keptSource } from './offline.js';
+import { openPublicLinks } from './sharelinks.js';
 import type { AudioProbe, TreeEntry } from './model.js';
 
 export interface ViewedEntry extends TreeEntry { displayName?: string }
 export interface AudioSibling { path: string; origin: string; file_hash: string; size: number; href: string }
 /** `pinned`: the page was opened on this version on purpose (an older one), not on a line's newest. */
-export interface ViewerOptions { project: string; ref: string; entry: ViewedEntry; folderCover: string | null; siblings: AudioSibling[] | null; pinned?: boolean }
+export interface ViewerOptions { project: string; ref: string; entry: ViewedEntry; folderCover: string | null; siblings: AudioSibling[] | null; pinned?: boolean; canShare?: boolean }
 
 let viewSeq = 0; // a newer viewer makes slower, older ones give up
 
@@ -34,7 +35,7 @@ export function icon(entryOrKind: string | undefined) {
   }
 }
 
-export function renderViewer(container: HTMLElement, { project, ref, entry, folderCover, siblings, pinned = false }: ViewerOptions) {
+export function renderViewer(container: HTMLElement, { project, ref, entry, folderCover, siblings, pinned = false, canShare = false }: ViewerOptions) {
   const seq = ++viewSeq;
   clear(container);
   const name = (entry.displayName || entry.path).split('/').pop()!;
@@ -44,7 +45,8 @@ export function renderViewer(container: HTMLElement, { project, ref, entry, fold
       h('h2', null, name),
       h('div', { class: 'muted' }, `${fmtBytes(entry.size)} · ${shortId(entry.file_hash)}`),
       h('a', { class: 'button primary', href: urls.file(project, ref, entry.path, true) }, 'download'),
-      entry.kind === 'audio' ? keepTrackButton(project, ref, entry.path, entry.file_hash, entry.size) : null),
+      entry.kind === 'audio' ? keepTrackButton(project, ref, entry.path, entry.file_hash, entry.size) : null,
+      canShare ? h('button', { type: 'button', class: 'button public-link', onclick: () => { void openPublicLinks(project, entry.path); } }, 'public link\u2026') : null),
     body);
 
   const fileUrl = urls.file(project, ref, entry.path);

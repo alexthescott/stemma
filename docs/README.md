@@ -41,6 +41,7 @@ lines (`/comment-audit` does this); name it `YYYY-MM-DD-<area>-<topic>.md`.
 |---|---|
 | [cli-install-model](decisions/2026-11-30-cli-install-model.md) | what `stemma install` sets up |
 | [cli-windows-running-binary](decisions/2026-11-30-cli-windows-running-binary.md) | replacing a running program on Windows |
+| [share-links](decisions/2026-12-19-share-links.md) | public links with a password, an expiry and one fixed version |
 | [no-project-forks](decisions/2026-12-06-no-project-forks.md) | forking is a new line; there is no project fork |
 | [account-home-move](decisions/2026-12-06-account-home-move.md) | converting an account in place when its person's own node becomes its home |
 | [tray-icon-mark](decisions/2026-12-07-tray-icon-mark.md) | the tray icon: the stemma mark, a corner glyph per state, template images on macOS |

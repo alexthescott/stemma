@@ -116,6 +116,9 @@ worker.addEventListener('fetch', (e) => {
     const url = new URL(request.url);
     if (url.origin !== worker.location.origin)
         return;
+    // A visitor's share link is none of the app's business: nothing of it is kept here.
+    if (url.pathname.startsWith('/s/'))
+        return;
     if (url.pathname.startsWith('/api/')) {
         const kind = classify(url);
         // Files and streams must go straight to the network, online or off.

@@ -25,7 +25,7 @@ The headline features:
  
 - No real-time co-editing. Files are versioned snapshots, not live documents.
 - No DAW plugin or DAW-project parsing or path rewriting (note it as a known problem, see §9, but do not solve it yet).
-- No multi-node sync, user permissions, comments, or public share links in Phase 1.
+- No multi-node sync, user permissions, comments, or public share links in Phase 1. (Share links came later: password and expiry required, `docs/decisions/2026-12-19-share-links.md`.)
 - No video transcoding (video files are stored and downloadable, with a generic icon). Taking the sound out of a video is allowed: see §6a.
 - No cloud-specific code. Keep the blob store behind a trait so S3-compatible backends can be added later.
 - No telemetry, analytics, or network calls home. Ever.
