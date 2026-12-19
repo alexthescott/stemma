@@ -83,3 +83,18 @@ for (const seed of [0, 1, 0xffffffff, 777]) {
   assert.ok(share > 0.02 && share < 0.98, `seed ${seed}: a picture, not a blank or a solid block (${share.toFixed(2)})`);
 }
 console.log('chladni ok');
+
+// The offline screen's noise: p5's noise(x) with noiseDetail(4, 0.2) stays in [0, 0.624] and is smooth.
+const { makeNoise } = await import('../src/web/assets/mousestudy.js');
+let seed = 7;
+const noise = makeNoise(() => ((seed = (seed * 16807) % 2147483647) / 2147483647));
+let lo = 1, hi = 0, jump = 0;
+for (let i = 0; i < 20000; i++) {
+  const x = i * 0.003, v = noise(x);
+  lo = Math.min(lo, v); hi = Math.max(hi, v);
+  if (i) jump = Math.max(jump, Math.abs(v - noise(x - 0.003)));
+}
+assert.ok(lo >= 0 && hi <= 0.5 + 0.1 + 0.02 + 0.004 + 1e-9, `noise stays in range (${lo.toFixed(3)}..${hi.toFixed(3)})`);
+assert.ok(hi - lo > 0.2, 'noise moves');
+assert.ok(jump < 0.02, `noise is smooth (largest step ${jump.toFixed(4)})`);
+console.log('mouse study ok');

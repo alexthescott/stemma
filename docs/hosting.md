@@ -508,4 +508,9 @@ Audio and original files always stream from the node.
 - iOS and other systems may clear a site's stored data. Adding the app to the home screen helps, but treat it as best-effort:
   everything kept can be fetched again.
 - Logging out clears the kept data on that device.
+- While the node can't be reached the app fills the screen with "mouse study 02" (a generative sketch by the owner,
+  `src/web/ts/mousestudy.ts`), says it is offline and counts down to the next try. "browse what's kept" puts it away
+  until the node answers again. It is part of the app, so the service worker keeps it like every other asset; nothing is
+  fetched from another origin. A computer with Stemma installed shows the same screen from its own server. A missing drive
+  is not shown this way: the node answers then, and the banner says to plug it back in.
 - While offline the top bar shows a generic name, because account details are never kept.

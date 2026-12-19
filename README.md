@@ -438,7 +438,11 @@ from the node. While the node answers it is still asked every time, so revoked a
 * A browser or home-screen app on a node keeps them with a service worker, along with the app itself, and clears them when you
   sign out. This needs HTTPS or localhost, and the phone may clear it whenever it likes; see `docs/hosting.md`.
 
-When the node stops answering, a banner says so, counts down to the next try and offers "retry now"; the kept pages stay open.
+When the node stops answering, the screen fills with a sketch that says so, counts down to the next try and offers "retry now".
+"browse what's kept" puts it away, and the kept pages stay open under a banner that keeps counting.
+
+![The node can't be reached: the offline screen](docs/screenshots/offline-screen.png)
+
 
 ![The node can't be reached: a kept page with the banner](docs/screenshots/offline-banner.png)
 
