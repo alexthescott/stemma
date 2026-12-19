@@ -27,6 +27,9 @@ import type { Project, ProjectLine, ProjectLog, Snapshot, SnapshotSignature, Ver
 import type { AudioSibling, ViewedEntry } from './viewer.js';
 import { byline } from './avatar.js';
 import { errorText } from './util.js';
+import { keepProjectButton } from './offline.js';
+import { openPublicLinks } from './sharelinks.js';
+import { commentsPanel } from './comments.js';
 
 export interface PageTarget { line?: string; snap?: string; path?: string }
 type Go = (next: PageTarget) => void;
@@ -366,6 +369,7 @@ function projectMenu(o: HeaderOptions, here: LineHere) {
     canEdit && { label: detail.cover ? 'change cover photo\u2026' : 'set cover photo\u2026', onclick: () => pickCover(name, onDone) },
     canEdit && detail.cover && { label: 'remove cover photo', onclick: async () => { try { await del(urls.cover(name)); onDone(); } catch (err) { alert(errorText(err)); } } },
     detail.access === 'owner' && { label: 'share', onclick: () => openShareDialog(name, me) },
+    canEdit && { label: 'public link\u2026', onclick: () => { void openPublicLinks(name); } },
     detail.access === 'owner' && { label: 'archive\u2026', onclick: () => archiveDialog(name) },
     detail.access === 'owner' && { label: 'delete permanently\u2026', danger: true, onclick: () => deleteDialog(name, detail) },
   ] as MoreMenuItem[]);
@@ -386,6 +390,7 @@ function header(o: HeaderOptions) {
     h('div', { class: 'ph-chips', role: 'group', 'aria-label': 'Project at a glance' }, chips),
     h('div', { class: 'ph-actions' },
       canEdit && h('button', { class: 'button primary', type: 'button', onclick: () => openUploadDialog({ project: name, ...upload, onDone }) }, icon('upload'), 'upload'),
+      o.tree && keepProjectButton(name, o.tree),
       projectMenu(o, here)));
   return h('div', { class: 'proj-head' }, bar, drawers);
 }
@@ -505,7 +510,8 @@ function browserWindows(c: BrowserOptions) {
     if (f.content != null) pendingTextView(viewer, f);
     else if (f.converted) pendingConvertedView(viewer, f);
     else {
-      renderViewer(viewer, { project: name, ref: tree.snapshot, entry: { ...f, path: f.origin, displayName: f.path } as ViewedEntry, folderCover: f.kind === 'audio' ? findFolderCover(tr, f) : null, siblings: f.kind === 'audio' ? audioSiblings(tr, f, hrefFor) : null, pinned: !!snapParam });
+      renderViewer(viewer, { project: name, ref: tree.snapshot, entry: { ...f, path: f.origin, displayName: f.path } as ViewedEntry, folderCover: f.kind === 'audio' ? findFolderCover(tr, f) : null, siblings: f.kind === 'audio' ? audioSiblings(tr, f, hrefFor) : null, pinned: !!snapParam, canShare: canEdit });
+      if (f.kind === 'audio' && f.file_hash) viewer.append(commentsPanel(meta, f.file_hash));
       viewer.append(fileMetaPanel(meta, f.file_hash!));
     }
     if (desk.canEditText(f)) {

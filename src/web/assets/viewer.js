@@ -8,6 +8,8 @@ import { trackKey } from './queue.js';
 import { loadTrack, setTrackInfo, setQueue } from './player.js';
 import { refreshDock } from './dock.js';
 import { localSource } from './localplay.js';
+import { keepTrackButton, keptSource } from './offline.js';
+import { openPublicLinks } from './sharelinks.js';
 let viewSeq = 0; // a newer viewer makes slower, older ones give up
 const TEXT_PREVIEW_LIMIT = 1024 * 1024;
 const BROWSER_IMAGES = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif']);
@@ -23,12 +25,12 @@ export function icon(entryOrKind) {
         default: return '\u{1F4E6}';
     }
 }
-export function renderViewer(container, { project, ref, entry, folderCover, siblings, pinned = false }) {
+export function renderViewer(container, { project, ref, entry, folderCover, siblings, pinned = false, canShare = false }) {
     const seq = ++viewSeq;
     clear(container);
     const name = (entry.displayName || entry.path).split('/').pop();
     const body = h('div', { class: 'viewer-body' });
-    container.append(h('div', { class: 'viewer-head' }, h('h2', null, name), h('div', { class: 'muted' }, `${fmtBytes(entry.size)} · ${shortId(entry.file_hash)}`), h('a', { class: 'button primary', href: urls.file(project, ref, entry.path, true) }, 'download')), body);
+    container.append(h('div', { class: 'viewer-head' }, h('h2', null, name), h('div', { class: 'muted' }, `${fmtBytes(entry.size)} · ${shortId(entry.file_hash)}`), h('a', { class: 'button primary', href: urls.file(project, ref, entry.path, true) }, 'download'), entry.kind === 'audio' ? keepTrackButton(project, ref, entry.path, entry.file_hash, entry.size) : null, canShare ? h('button', { type: 'button', class: 'button public-link', onclick: () => { void openPublicLinks(project, entry.path); } }, 'public link\u2026') : null), body);
     const fileUrl = urls.file(project, ref, entry.path);
     const e = ext(entry.path);
     if (entry.kind === 'image')
@@ -121,6 +123,9 @@ async function findArtwork(project, ref, path, folderCover) {
 // The synced folder's copy if here, else the original, or the compressed copy for formats browsers
 // can't play. Asking makes the server build that copy: call only for a file about to play.
 async function playbackSource(project, ref, path, hash, size, pinned) {
+    const kept = await keptSource(project, ref, path, hash);
+    if (kept)
+        return kept;
     const local = await localSource({ project, path, hash, size, snapshot: ref, pinned });
     if (local)
         return local;
@@ -188,8 +193,11 @@ async function showAudio(body, project, ref, entry, fileUrl, current, folderCove
     const local = await localSource({ project, path: entry.path, hash: entry.file_hash, size: entry.size, snapshot: ref, pinned });
     if (!current())
         return;
-    let src = local ?? fileUrl;
-    if (!local && !BROWSER_AUDIO.has(ext(entry.path))) {
+    const kept = local ? null : await keptSource(project, ref, entry.path, entry.file_hash);
+    if (!current())
+        return;
+    let src = local ?? kept ?? fileUrl;
+    if (!local && !kept && !BROWSER_AUDIO.has(ext(entry.path))) {
         const proxy = urls.preview(project, ref, entry.path, 'audio');
         const built = await answers(proxy);
         if (!current())

@@ -19,7 +19,10 @@ fn parse_hash(s: &str) -> ApiResult<Hash> {
 }
 
 fn note_json(n: &crate::repo::Note, mine: bool) -> Value {
-    json!({ "id": n.id, "author": n.author, "at": n.at, "text": n.text, "mine": mine })
+    json!({
+        "id": n.id, "author": n.author, "at": n.at, "text": n.text, "mine": mine,
+        "at_ms": n.at_ms, "parent": n.parent,
+    })
 }
 
 /// Everything the caller sees for the project's files, keyed by content hash:
@@ -146,6 +149,53 @@ pub async fn add_listen(
 pub struct NoteBody {
     hash: String,
     text: String,
+    /// Where in the track a comment sits, in milliseconds.
+    at_ms: Option<i64>,
+    /// The comment a reply answers.
+    parent_id: Option<String>,
+}
+
+/// Seconds as whole milliseconds, rounded up; nothing negative, infinite or past a day.
+#[allow(clippy::cast_possible_truncation)] // checked to fit just above
+fn ceil_ms(seconds: f64) -> Option<i64> {
+    let ms = (seconds * 1000.0).ceil();
+    (0.0..=crate::repo::MAX_COMMENT_AT_MS as f64)
+        .contains(&ms)
+        .then_some(ms as i64)
+}
+
+/// The track's length in milliseconds, if its waveform has been made (it carries the duration).
+async fn track_length_ms(state: &AppState, hash: Hash) -> Option<i64> {
+    let rel = state
+        .with_read(move |r| r.preview_get(&hash, "waveform"))
+        .await
+        .ok()??;
+    let (status, path) = rel;
+    let path = path.filter(|_| status == "ok")?;
+    let full = state.0.previews.resolve(&path)?;
+    let json: Value = super::error::blocking(move || {
+        std::fs::read(&full)
+            .map_err(|e| e.to_string())
+            .and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()))
+    })
+    .await
+    .ok()?
+    .map_err(|e| {
+        log_warn!(
+            "comments",
+            "a waveform could not be read, so a comment's moment isn't checked: {e}"
+        )
+    })
+    .ok()?;
+    // Rounded up: a comment on the very last moment is still on the track.
+    let ms = json["duration"].as_f64().and_then(ceil_ms);
+    if ms.is_none() {
+        log_warn!(
+            "comments",
+            "a waveform has no usable duration, so a comment's moment isn't checked"
+        );
+    }
+    ms
 }
 
 pub async fn add_note(
@@ -155,10 +205,30 @@ pub async fn add_note(
     Json(body): Json<NoteBody>,
 ) -> ApiResult<Json<Value>> {
     let hash = parse_hash(&body.hash)?;
+    if let Some(at) = body.at_ms {
+        // Only someone who can see the project learns how long a track is.
+        let (p, who) = (project.clone(), sess.who());
+        state
+            .with_repo(move |r| r.require(&p, who, Access::Viewer).map(|_| ()))
+            .await?;
+        if track_length_ms(&state, hash).await.is_some_and(|l| at > l) {
+            return Err(ApiError::bad_request(
+                "that moment is past the end of the track",
+            ));
+        }
+    }
     let note = state
         .with_repo(move |r| {
             let pid = r.require(&project, sess.who(), Access::Viewer)?;
-            r.add_note(pid, &hash, sess.user_id, &sess.name, &body.text)
+            r.add_comment(
+                pid,
+                &hash,
+                sess.user_id,
+                &sess.name,
+                &body.text,
+                body.at_ms,
+                body.parent_id.as_deref(),
+            )
         })
         .await?;
     Ok(Json(json!({ "note": note_json(&note, true) })))

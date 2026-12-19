@@ -587,11 +587,22 @@ async fn file_meta(
     State(state): State<AppState>,
     Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
     Path(uid): Path<String>,
+    Query(q): Query<MetaQuery>,
 ) -> ApiResult<Json<crate::repo::MetaSet>> {
     let pid = granted(&state, &peer, uid).await?;
+    let comments = q.comments.is_some();
     Ok(Json(
-        state.with_read(move |r| r.file_meta_export(pid)).await?,
+        state
+            .with_read(move |r| r.file_meta_export_for(pid, comments))
+            .await?,
     ))
+}
+
+/// `?comments=1` is how a puller says it understands waveform comments: an older one doesn't ask
+/// and gets only ordinary notes.
+#[derive(Deserialize)]
+struct MetaQuery {
+    comments: Option<String>,
 }
 
 /// The project's picture, roll and cover, as one record read at once: docs/sync.md, "Project

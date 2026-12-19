@@ -3,21 +3,24 @@
 
 import { h, windowBox, fmtBytes, plural } from './dom.js';
 import { errorText } from './util.js';
+import { keptTracks, removeKept } from './offline.js';
 
 const PREFIX = 'stemma-';
 
-type Group = 'app' | 'lists' | 'thumbs' | 'waves' | 'art';
+type Group = 'app' | 'lists' | 'thumbs' | 'waves' | 'art' | 'songs';
 const GROUPS: [Group, string][] = [
   ['app', 'the app itself'],
   ['lists', 'project lists, history and file lists'],
   ['thumbs', 'thumbnails'],
   ['waves', 'waveforms'],
   ['art', 'cover art and avatars'],
+  ['songs', 'tracks kept offline'],
 ];
 
 /** Which group a kept answer belongs to (mirrors `classify` in sw.ts). */
 export function groupOf(cacheName: string, url: URL): Group {
   if (cacheName.includes('shell')) return 'app';
+  if (cacheName.includes('audio')) return 'songs';
   const parts = url.pathname.replace(/^\//, '').split('/');
   if (parts[1] === 'users') return 'art';
   if (parts[3] === 'cover') return 'art';
@@ -85,6 +88,23 @@ export async function deviceCacheWindow(refresh: () => void) {
   });
   const all: HTMLButtonElement = h('button', { class: 'button danger', type: 'button', disabled: files === 0,
     onclick: () => clearing(all, null, `Clear everything Stemma keeps on this device (${plural(files, 'item')}, ${fmtBytes(bytes)})? Nothing on the node is touched. While the node can’t be reached, this device then shows nothing until it can.`) }, 'clear all…');
+  let keptNote = '';
+  const kept = await keptTracks().catch(() => { keptNote = 'the tracks kept offline could not be read.'; return []; });
+  const byProject = new Map<string, { files: number; bytes: number }>();
+  for (const t of kept) {
+    const p = byProject.get(t.project) ?? { files: 0, bytes: 0 };
+    p.files += 1; p.bytes += t.bytes || t.size;
+    byProject.set(t.project, p);
+  }
+  const projectRows = [...byProject].map(([project, p]) => {
+    const btn: HTMLButtonElement = h('button', { class: 'button small', type: 'button', 'aria-label': `Remove the tracks kept offline for ${project}`,
+      onclick: async () => {
+        if (!confirm(`Remove ${plural(p.files, 'track')} kept offline for ${project} (${fmtBytes(p.bytes)})? They stream from the node again.`)) return;
+        btn.disabled = true;
+        try { await removeKept(project); refresh(); } catch (e) { btn.disabled = false; err.textContent = errorText(e); }
+      } }, 'remove…');
+    return h('li', { 'data-project': project }, `${project}: ${plural(p.files, 'track')}, ${fmtBytes(p.bytes)} `, btn);
+  });
   const est = await navigator.storage?.estimate?.().catch(() => null);
   const total = est?.usage ? `this site uses about ${fmtBytes(est.usage)} here${est.quota ? ` of roughly ${fmtBytes(est.quota)} the browser allows` : ''}, all of it counted, not only what is listed.` : '';
   return windowBox('this device', [
@@ -92,7 +112,9 @@ export async function deviceCacheWindow(refresh: () => void) {
     h('div', { class: 'table-wrap' }, h('table', { class: 'grid' },
       h('thead', null, h('tr', null, ['kept for offline (biggest first)', 'items', 'size', ''].map((c) => h('th', { scope: 'col' }, c)))),
       h('tbody', null, rows))),
-    h('p', { class: 'muted' }, 'what this browser or home-screen app keeps so it still shows what it has seen when the node can’t be reached. it is separate from the node’s preview cache above and from the switches there. songs and original files are never kept. ', total),
+    h('p', { class: 'muted' }, 'what this browser or home-screen app keeps so it still shows what it has seen when the node can’t be reached. it is separate from the node’s preview cache above and from the switches there. tracks are kept only when you press “keep offline” on a track or a project. ', total),
+    keptNote ? h('p', { class: 'error', role: 'alert' }, keptNote) : null,
+    projectRows.length ? h('div', null, h('h3', null, 'tracks kept offline'), h('ul', { class: 'kept-projects' }, projectRows)) : null,
     h('div', { class: 'row' }, all), err,
   ], 'device-win');
 }

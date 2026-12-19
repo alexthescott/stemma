@@ -248,3 +248,101 @@ async fn archived_projects_show_metadata_but_refuse_changes() {
     );
     assert_eq!(note(app, &w.admin, "x").await.status, StatusCode::FORBIDDEN);
 }
+
+/// A waveform of `seconds` for `KICK`, as the preview worker would have left it.
+async fn seed_waveform(w: &super::access_tests::World, seconds: f64) {
+    let kick: crate::model::Hash = KICK.parse().unwrap();
+    let dir = w.e.dd.previews_dir().join("wf");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("kick.json"),
+        json!({"peaks": [0.1], "duration": seconds}).to_string(),
+    )
+    .unwrap();
+    w.e.state
+        .with_repo(move |r| r.preview_set(&kick, "waveform", "ok", Some("wf/kick.json")))
+        .await
+        .unwrap();
+}
+
+async fn comment(
+    app: &Router,
+    who: &(String, String),
+    text: &str,
+    at_ms: Option<i64>,
+    parent: Option<&str>,
+) -> Reply {
+    post(
+        app,
+        "/api/projects/shared/filemeta/notes",
+        &who.0,
+        &who.1,
+        json!({"hash": KICK, "text": text, "at_ms": at_ms, "parent_id": parent}),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn comments_sit_inside_the_track_and_replies_go_one_level_deep() {
+    let w = world().await;
+    let app = &w.e.app;
+    seed_waveform(&w, 12.5).await;
+
+    let past = comment(app, &w.vera, "too late", Some(13_000), None).await;
+    assert_eq!(past.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        comment(app, &w.vera, "before the start", Some(-5), None)
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+    let end = comment(app, &w.vera, "right at the end", Some(12_500), None).await;
+    assert_eq!(end.status, StatusCode::OK, "{:?}", end.json());
+    let top = comment(app, &w.vera, "here", Some(3_000), None)
+        .await
+        .json();
+    let id = top["note"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(top["note"]["at_ms"], 3_000);
+
+    let reply = comment(app, &w.eddie, "yes", None, Some(&id)).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    let reply_id = reply.json()["note"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(reply.json()["note"]["parent"], id.as_str());
+    assert!(
+        comment(app, &w.eddie, "no", None, Some(&reply_id))
+            .await
+            .status
+            .is_client_error(),
+        "a reply to a reply"
+    );
+    assert!(
+        comment(app, &w.eddie, "no", Some(5), Some(&id))
+            .await
+            .status
+            .is_client_error(),
+        "a reply with a time of its own"
+    );
+    // Someone who can't see the project can't comment on it, and can't learn the track's length
+    // by asking for a moment past its end.
+    assert_eq!(
+        comment(app, &w.sam, "hi", Some(1), None).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        comment(app, &w.sam, "hi", Some(99_000), None).await.status,
+        StatusCode::NOT_FOUND
+    );
+    // The list carries the moment and the parent; deleting the comment takes the reply with it.
+    let seen = meta(app, "shared", &w.vera).await.json();
+    assert_eq!(seen["notes"][KICK].as_array().unwrap().len(), 3);
+    let del = delete_note(app, &w.vera, &id).await;
+    assert_eq!(del.status, StatusCode::OK);
+    let after = meta(app, "shared", &w.vera).await.json();
+    let left: Vec<&str> = after["notes"][KICK]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(left, ["right at the end"]);
+}

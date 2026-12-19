@@ -120,7 +120,7 @@ export interface ConversionStatus {
 }
 export interface Waveform { peaks: number[]; duration: number }
 
-export interface FileNote { id: string; text: string; author: string; at: number; mine?: boolean }
+export interface FileNote { id: string; text: string; author: string; at: number; mine?: boolean; at_ms?: number | null; parent?: string | null }
 export interface FileMetaData {
   labels: Record<string, { color: string }>;
   notes: Record<string, FileNote[]>;

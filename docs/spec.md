@@ -25,7 +25,7 @@ The headline features:
  
 - No real-time co-editing. Files are versioned snapshots, not live documents.
 - No DAW plugin or DAW-project parsing or path rewriting (note it as a known problem, see §9, but do not solve it yet).
-- No multi-node sync, user permissions, comments, or public share links in Phase 1.
+- No multi-node sync, user permissions, comments, or public share links in Phase 1. (Share links came later: password and expiry required, `docs/decisions/2026-12-19-share-links.md`.)
 - No video transcoding (video files are stored and downloadable, with a generic icon). Taking the sound out of a video is allowed: see §6a.
 - No cloud-specific code. Keep the blob store behind a trait so S3-compatible backends can be added later.
 - No telemetry, analytics, or network calls home. Ever.
@@ -125,6 +125,7 @@ Previews are keyed by **content hash**, never by path, so they are shared across
 - Images get thumbnails at 256 px and 1024 px (WebP or JPEG), generated lazily or in a background worker on first view/ingest.
 - Audio gets waveform peaks as a compact JSON array (via `ffmpeg` decoding to mono PCM, then downsampling to at most 16,384 peaks, one per sample for short files, the maximum of each group for longer ones; see `docs/decisions/2026-11-30-preview-waveform-peaks.md`), plus a browser-friendly streaming proxy (for example MP3/AAC or Opus) for lossless or exotic formats (WAV/AIFF/FLAC are heavy). Always serve HTTP **Range** requests so scrubbing works.
 - Everything else gets a generic icon by extension.
+- On a device that opens a node from elsewhere, a person may keep a track (or a project's audio) for offline listening in the browser: the playable copy only, never kept by itself. See `docs/architecture.md`, "Offline listening".
 - Generation runs in a bounded background worker pool. The UI shows a placeholder and updates when ready. A failed preview is recorded (`status = failed`) and never retried in a hot loop.
 
 ## 6a. Converting sound
@@ -230,7 +231,7 @@ tests/               # integration + property tests
 ## 14. Roadmap (context only, do not build now)
  
 - Phase 2, two-node sync: exchange snapshot graphs, fetch missing chunks by hash (resumable, verified), divergent heads surface as forks. Per-user ed25519 identity with signed snapshots. Connectivity via Tailscale first, later `iroh` for NAT traversal.
-- Phase 3, collaboration: multiple users and permissions, per-file timestamped comments, public share links, partial clone / lazy fetch, packfiles, optional S3-compatible chunk backend for a cloud node, video proxies.
+- Phase 3, collaboration: multiple users and permissions, partial clone / lazy fetch, packfiles, optional S3-compatible chunk backend for a cloud node, video proxies.
 
 ## 15. Decisions from the open questions
 

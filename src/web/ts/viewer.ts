@@ -8,12 +8,14 @@ import { trackKey } from './queue.js';
 import { loadTrack, setTrackInfo, setQueue } from './player.js';
 import { refreshDock } from './dock.js';
 import { localSource } from './localplay.js';
+import { keepTrackButton, keptSource } from './offline.js';
+import { openPublicLinks } from './sharelinks.js';
 import type { AudioProbe, TreeEntry } from './model.js';
 
 export interface ViewedEntry extends TreeEntry { displayName?: string }
 export interface AudioSibling { path: string; origin: string; file_hash: string; size: number; href: string }
 /** `pinned`: the page was opened on this version on purpose (an older one), not on a line's newest. */
-export interface ViewerOptions { project: string; ref: string; entry: ViewedEntry; folderCover: string | null; siblings: AudioSibling[] | null; pinned?: boolean }
+export interface ViewerOptions { project: string; ref: string; entry: ViewedEntry; folderCover: string | null; siblings: AudioSibling[] | null; pinned?: boolean; canShare?: boolean }
 
 let viewSeq = 0; // a newer viewer makes slower, older ones give up
 
@@ -33,7 +35,7 @@ export function icon(entryOrKind: string | undefined) {
   }
 }
 
-export function renderViewer(container: HTMLElement, { project, ref, entry, folderCover, siblings, pinned = false }: ViewerOptions) {
+export function renderViewer(container: HTMLElement, { project, ref, entry, folderCover, siblings, pinned = false, canShare = false }: ViewerOptions) {
   const seq = ++viewSeq;
   clear(container);
   const name = (entry.displayName || entry.path).split('/').pop()!;
@@ -42,7 +44,9 @@ export function renderViewer(container: HTMLElement, { project, ref, entry, fold
     h('div', { class: 'viewer-head' },
       h('h2', null, name),
       h('div', { class: 'muted' }, `${fmtBytes(entry.size)} · ${shortId(entry.file_hash)}`),
-      h('a', { class: 'button primary', href: urls.file(project, ref, entry.path, true) }, 'download')),
+      h('a', { class: 'button primary', href: urls.file(project, ref, entry.path, true) }, 'download'),
+      entry.kind === 'audio' ? keepTrackButton(project, ref, entry.path, entry.file_hash, entry.size) : null,
+      canShare ? h('button', { type: 'button', class: 'button public-link', onclick: () => { void openPublicLinks(project, entry.path); } }, 'public link\u2026') : null),
     body);
 
   const fileUrl = urls.file(project, ref, entry.path);
@@ -127,6 +131,8 @@ async function findArtwork(project: string, ref: string, path: string, folderCov
 // The synced folder's copy if here, else the original, or the compressed copy for formats browsers
 // can't play. Asking makes the server build that copy: call only for a file about to play.
 async function playbackSource(project: string, ref: string, path: string, hash: string, size: number, pinned: boolean) {
+  const kept = await keptSource(project, ref, path, hash);
+  if (kept) return kept;
   const local = await localSource({ project, path, hash, size, snapshot: ref, pinned });
   if (local) return local;
   const fileUrl = urls.file(project, ref, path);
@@ -187,8 +193,10 @@ async function showAudio(body: HTMLElement, project: string, ref: string, entry:
   const wavePromise = warm ? null : fetchPreview(urls.preview(project, ref, entry.path, 'waveform'));
   const local = await localSource({ project, path: entry.path, hash: entry.file_hash, size: entry.size, snapshot: ref, pinned });
   if (!current()) return;
-  let src = local ?? fileUrl;
-  if (!local && !BROWSER_AUDIO.has(ext(entry.path))) {
+  const kept = local ? null : await keptSource(project, ref, entry.path, entry.file_hash);
+  if (!current()) return;
+  let src = local ?? kept ?? fileUrl;
+  if (!local && !kept && !BROWSER_AUDIO.has(ext(entry.path))) {
     const proxy = urls.preview(project, ref, entry.path, 'audio');
     const built = await answers(proxy);
     if (!current()) return;

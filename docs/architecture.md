@@ -177,6 +177,22 @@ Keyed by `(file content hash, kind)`: `thumb256`, `thumb1024`, `waveform`, `audi
 recorded, never retried automatically; `?retry=1` forces it) or 404 (unsupported here). Two worker threads, queue depth 256, output published atomically.
 Waveform peaks are normalized so the loudest is 1.0. Browser-friendly audio (mp3/m4a/aac/ogg/opus) gets a waveform but no proxy.
 
+## Offline listening
+
+Only where the page is served by a node on another device (`instance().kind === 'remote'`): a node's own computer already holds the files, and a files-only client's synced folders may. There the person can press "keep offline" on a track, or on a project (every audio file of its current version, one at a time, with progress). Nothing is kept by itself, so `webcache.rs` keeps its "only what is named" rule.
+
+- A third cache, `stemma-audio-v1`, written by the page (never by the service worker, which still never answers a Range request: that breaks iOS scrubbing). The page downloads with a plain GET and streams the body into the cache; a kept entry is named by project and content hash and carries the path, size and the time it was kept as headers (`x-stemma-path`, `x-stemma-size`, `x-stemma-at`).
+- What is kept is what would play: the original for formats browsers play (mp3, m4a, aac, ogg, oga, opus), else the node's compressed `audio` preview. So a wav is never kept at full size.
+- Playback: when the node can't be reached, the player sets `audio.src` to a blob URL made from the kept copy (blob URLs scrub on iOS Safari). While the node answers, it is asked as before.
+- A kept copy is tied to its content hash. A newer version of the file is not fetched on its own: the old copy is shown as "an older version is kept", and its button offers "keep this version offline".
+- When the node answers 401, 403 or 404 for a kept file as it is played, the copy is deleted, the same rule the data cache follows.
+- The device-cache screen lists them as "tracks kept offline", with sizes and per-project removal. The service worker's `activate` keeps `stemma-audio-v1` when it clears old caches.
+- No size cap of its own: a refusal from the browser's storage quota stops the download with a message.
+
+## Share into Stemma
+
+The web app manifest declares a `share_target`: a POST of multipart files to `/share-in`. The service worker answers it (the server has no such route): the files go into IndexedDB (`stemma-share-in`) as blobs the browser keeps on disk, and the worker redirects to `#/share-in`. That page asks which project (or a new one) and hands the files to the ordinary upload dialog, so chunking, resuming and naming stay in `upload.ts`. Signed out, the address is remembered and the sign-in returns to it; the files wait in the browser meanwhile. Android Chrome supports the share target; whether iOS Safari lists a home-screen app in its share sheet is untested here (`docs/ideas.md`).
+
 ## The window
 
 The tray's **Open Stemma** opens the web UI in a window of its own: `stemma window --stdin`, a

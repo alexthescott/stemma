@@ -1,4 +1,4 @@
-// Labels, notes and favorites belong to the file's content within the project, so they follow it
+// Labels, notes, favorites and play counts belong to the file's content within the project, so they follow it
 // across versions and lines. Everything user-written goes in as text.
 import { h, fmtDate } from './dom.js';
 import { get, post, del } from './api.js';
@@ -32,7 +32,10 @@ export async function loadFileMeta(project: string) {
     data,
     listens: (hash: string) => data.listens?.[hash] || 0,
     label: (hash: string) => data.labels[hash]?.color || null,
-    notes: (hash: string) => data.notes[hash] || [],
+    /** Ordinary notes; a comment on the waveform is in `comments`. */
+    notes: (hash: string) => (data.notes[hash] || []).filter((n) => n.at_ms == null && !n.parent),
+    /** Comments and their replies, oldest first. */
+    comments: (hash: string) => (data.notes[hash] || []).filter((n) => n.at_ms != null || !!n.parent),
     isFavorite: (hash: string) => data.favorites.includes(hash),
     // A listener whose element has left the page drops itself.
     watch(el: Element, fn: (hash: string) => void) {
@@ -56,9 +59,15 @@ export async function loadFileMeta(project: string) {
       (data.notes[hash] ||= []).push(r.note);
       changed(hash);
     },
+    async addComment(hash: string, text: string, atMs: number | null, parent: string | null = null) {
+      const r = await post<{ note: FileNote }>(`${base(project)}/notes`, { hash, text, at_ms: atMs, parent_id: parent });
+      (data.notes[hash] ||= []).push(r.note);
+      changed(hash);
+    },
     async deleteNote(hash: string, id: string) {
       await del(`${base(project)}/notes/${encodeURIComponent(id)}`);
-      data.notes[hash] = (data.notes[hash] || []).filter((n) => n.id !== id);
+      // A comment's replies go with it.
+      data.notes[hash] = (data.notes[hash] || []).filter((n) => n.id !== id && n.parent !== id);
       if (!data.notes[hash].length) delete data.notes[hash];
       changed(hash);
     },

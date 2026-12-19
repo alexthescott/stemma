@@ -2,6 +2,7 @@ import { h, logoMark } from './dom.js';
 import { get, post, restoreSession, setUnauthorizedHandler, setPasskeyConfirmer, ApiError, forgetSeen } from './api.js';
 import { confirmWithPasskey, PasskeyCancelled } from './webauthn.js';
 import { loginView, projectsView } from './views.js';
+import { shareInView } from './sharein.js';
 import { projectView } from './project.js';
 import { stopWatching } from './waveprefetch.js';
 import { inviteView, usersView } from './accounts.js';
@@ -68,6 +69,8 @@ function parseHash() {
     const move = /^\/move-home\/([0-9a-f]+)$/.exec(path);
     if (move)
         return { view: 'move-home', token: move[1] };
+    if (path === '/share-in')
+        return { view: 'share-in' };
     return { view: 'projects' };
 }
 // One banner for the page's life: its listener is added once, not on every render.
@@ -133,7 +136,11 @@ function signOut() {
     clearTrack();
     // The next person on this device starts clean. (Named in sw.ts as well.)
     if (typeof caches !== 'undefined')
-        caches.delete('stemma-data-v1').catch(() => { });
+        for (const c of ['stemma-data-v1', 'stemma-audio-v1'])
+            caches.delete(c).catch(() => { });
+    // Kept tracks and files waiting from the share sheet belong to whoever was signed in.
+    if (typeof indexedDB !== 'undefined')
+        indexedDB.deleteDatabase('stemma-share-in');
 }
 function buildClientTopbar() {
     const folders = h('a', { href: '#/folders', class: 'toplink' }, 'folders');
@@ -328,6 +335,9 @@ async function renderPage() {
                     rememberAfterSignin(`#/vouch/${route.token}`);
                 if (route.view === 'same-account')
                     rememberAfterSignin(`#/same-account/${route.token}`);
+                // Shared files wait in the browser, so signing in first loses nothing.
+                if (route.view === 'share-in')
+                    rememberAfterSignin('#/share-in');
                 if (!stale())
                     location.hash = '#/login';
                 return;
@@ -379,6 +389,8 @@ async function renderPage() {
             await sameAccountView(main, route.token);
         else if (route.view === 'move-home')
             await moveHomeView(main, route.token);
+        else if (route.view === 'share-in')
+            await shareInView(main);
         else if (route.view === 'project')
             await projectView(main, route.name, route.params, user);
         else

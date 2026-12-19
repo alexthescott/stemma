@@ -36,6 +36,7 @@ use std::net::SocketAddr;
 
 pub(crate) mod request_log;
 mod routes;
+mod sharelinks;
 mod signin;
 mod state;
 pub use routes::*;
@@ -273,6 +274,8 @@ mod route_walk_tests;
 
 #[cfg(test)]
 mod security_tests;
+#[cfg(test)]
+mod sharelinks_tests;
 
 #[cfg(test)]
 mod sync_tests;

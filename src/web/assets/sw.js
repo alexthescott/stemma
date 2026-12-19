@@ -4,6 +4,8 @@
 const worker = self;
 const SHELL = 'stemma-shell-v1';
 const DATA = 'stemma-data-v1';
+// Written by the page (offline.ts), never here: only kept so a new worker doesn't clear it.
+const AUDIO = 'stemma-audio-v1';
 const PREVIEW_KINDS = ['thumb256', 'thumb1024', 'waveform'];
 const MAX_PREVIEWS = 1500;
 const MAX_LISTINGS = 200;
@@ -85,7 +87,7 @@ async function shellGet(request) {
 worker.addEventListener('install', (e) => { e.waitUntil(worker.skipWaiting()); });
 worker.addEventListener('activate', (e) => {
     e.waitUntil((async () => {
-        const current = [SHELL, DATA];
+        const current = [SHELL, DATA, AUDIO];
         await Promise.all((await caches.keys())
             .filter((n) => n.startsWith('stemma-') && !current.includes(n))
             .map((n) => caches.delete(n)));
@@ -107,12 +109,59 @@ worker.addEventListener('message', (e) => {
             .map((r) => cache.delete(r)));
     })());
 });
+// The share sheet (manifest `share_target`) POSTs files to /share-in. They go into IndexedDB, as
+// blobs the browser keeps on disk, and the person lands on a page that asks which project.
+const SHARE_DB = 'stemma-share-in';
+function saveShared(files) {
+    return new Promise((resolve, reject) => {
+        const open = indexedDB.open(SHARE_DB, 1);
+        open.onupgradeneeded = () => { open.result.createObjectStore('files', { autoIncrement: true }); };
+        open.onerror = () => reject(open.error);
+        open.onblocked = () => reject(new Error('the browser is holding the share store open'));
+        open.onsuccess = () => {
+            const db = open.result;
+            try {
+                const tx = db.transaction('files', 'readwrite');
+                for (const f of files)
+                    tx.objectStore('files').add({ name: f.name, type: f.type, blob: f });
+                tx.oncomplete = () => { db.close(); resolve(); };
+                // A full disk aborts the transaction instead of erroring it.
+                tx.onabort = () => { db.close(); reject(tx.error ?? new Error('the files could not be kept (no room?)')); };
+            }
+            catch (e) {
+                db.close();
+                reject(e);
+            }
+        };
+    });
+}
+async function shareIn(request) {
+    let failed = '';
+    try {
+        const form = await request.formData();
+        const files = form.getAll('files').filter((v) => typeof v !== 'string' && v.size > 0);
+        if (files.length)
+            await saveShared(files);
+    }
+    catch (e) {
+        failed = e?.name === 'QuotaExceededError' ? 'room' : 'kept';
+    }
+    // The page says so when the files could not be kept, rather than that nothing was shared.
+    return Response.redirect(failed ? `/#/share-in?failed=${failed}` : '/#/share-in', 303);
+}
 worker.addEventListener('fetch', (e) => {
     const { request } = e;
+    if (request.method === 'POST' && new URL(request.url).pathname === '/share-in' && new URL(request.url).origin === worker.location.origin) {
+        e.respondWith(shareIn(request));
+        return;
+    }
     if (request.method !== 'GET' || request.headers.has('range'))
         return;
     const url = new URL(request.url);
     if (url.origin !== worker.location.origin)
+        return;
+    // A visitor's share link is none of the app's business: nothing of it is kept here.
+    if (url.pathname.startsWith('/s/'))
         return;
     if (url.pathname.startsWith('/api/')) {
         const kind = classify(url);

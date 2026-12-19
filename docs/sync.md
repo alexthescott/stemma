@@ -147,6 +147,14 @@ never sent. Neither are play counts: each node counts its own listeners, per fil
 name kept (`file_listens`). If the peer can't send labels and notes (an older node, or an error), the history
 is still pulled and the report says so.
 
+Comments on a track are notes with a place: `at_ms` (a moment, in milliseconds) for a top-level
+comment, and `parent` (the comment's id) for a reply, one level only. They merge by the same rules,
+and a comment's replies are deleted with it. A comment belongs to the file content it was written
+on, so the current version shows only its own and an older one in history shows its own. A puller
+asks for them with `?comments=1` on the filemeta request; a node that does not ask (an older one)
+gets only ordinary notes, so it never shows a reply without its comment. A reply whose comment has
+not arrived is skipped and comes with a later pull.
+
 ### Project pictures
 
 A project's picture (its plate roll and its cover, `docs/spec.md` 4.2 "Project pictures") is one

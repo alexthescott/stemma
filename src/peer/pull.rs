@@ -949,7 +949,7 @@ impl Source for HttpSource<'_> {
     fn file_meta(&self, uid: &str) -> Result<Option<MetaSet>, String> {
         let r = self.http.signed(
             "GET",
-            &format!("/api/peer/projects/{uid}/filemeta"),
+            &format!("/api/peer/projects/{uid}/filemeta?comments=1"),
             None,
             &self.signer,
             now(),
@@ -1884,6 +1884,33 @@ mod tests {
                 .as_deref(),
             Some("red")
         );
+    }
+
+    #[test]
+    fn comments_and_their_replies_survive_a_pull() {
+        let (_a, src, head) = alice();
+        {
+            let mut r = src.repo.lock().unwrap();
+            let pid = src.pid(&r);
+            let song = r.manifest_of(&head).unwrap().entries()[1].file_hash;
+            let alice = r
+                .create_user_with_role("alice", "$argon2id$x", crate::repo::Role::Member)
+                .unwrap();
+            let c = r
+                .add_comment(pid, &song, alice, "alice", "here", Some(30_000), None)
+                .unwrap();
+            r.add_comment(pid, &song, alice, "alice", "a reply", None, Some(&c.id))
+                .unwrap();
+        }
+        let (_b, mut bob) = node("bob");
+        let first = pull(&mut bob, &src).unwrap();
+        assert_eq!(first.meta.notes_added, 2);
+        let (pid, _) = bob.project_by_uid(&src.uid).unwrap().unwrap();
+        let notes = bob.file_meta_view(pid, 0).unwrap().notes;
+        let top = notes.iter().find(|(n, _)| n.at_ms == Some(30_000)).unwrap();
+        assert!(notes
+            .iter()
+            .any(|(n, _)| n.parent.as_deref() == Some(top.0.id.as_str())));
     }
 
     #[test]

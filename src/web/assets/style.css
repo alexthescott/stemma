@@ -1227,3 +1227,20 @@ html.offline-open, html.offline-open body { overflow: hidden; }
 .offline-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .offline-actions .button { min-height: 44px; }
 .offline-credit { margin: .75rem 0 0 !important; font-size: 12px; color: var(--mute); }
+.keep-box { display: inline-flex; flex-wrap: wrap; gap: .4rem .6rem; align-items: center; }
+.keep-note { font-size: .8rem; }
+.kept-projects { list-style: none; padding: 0; margin: .4rem 0 1rem; display: grid; gap: .4rem; }
+.share-page main { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
+.share-list { list-style: none; padding: 0; display: grid; gap: 1rem; }
+.share-item { display: grid; gap: .4rem; }
+.share-item audio, .share-image { width: 100%; max-width: 100%; }
+.link-url { width: 100%; }
+.wave-marks { position: relative; height: 18px; margin-top: -10px; }
+.wave-mark { position: absolute; top: 0; transform: translateX(-50%); min-width: 14px; height: 14px; padding: 0 3px; border: 1px solid var(--ink); background: var(--paper); color: var(--ink); font-size: .65rem; line-height: 1; cursor: pointer; }
+.wave-mark:empty::before { content: '▾'; }
+.comments { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--ink); }
+.comments h3 { font-size: .85rem; margin: 0 0 .4rem; }
+.comment-list, .replies { list-style: none; padding: 0; margin: .5rem 0; display: grid; gap: .75rem; }
+.replies { margin: .4rem 0 0 1rem; gap: .4rem; }
+.comment.flash { outline: 1px dashed var(--ink); }
+.comment-time { font-variant-numeric: tabular-nums; }

@@ -44,6 +44,9 @@ pub(super) struct Inner {
     pub(super) blobs: Arc<dyn BlobStore>,
     pub(super) previews: PreviewService,
     pub(super) limiter: Mutex<RateLimiter>,
+    /// Who has entered a share link's password: unlock token hash to (link id, expiry). Memory
+    /// only, so a restart asks again.
+    pub(super) share_unlocks: Mutex<std::collections::HashMap<String, (i64, std::time::Instant)>>,
     /// Verified against for unknown users so login timing doesn't reveal them.
     pub(super) dummy_hash: String,
     pub(super) opts: ServeOptions,
@@ -231,6 +234,7 @@ impl AppState {
             blobs,
             previews,
             limiter: Mutex::new(RateLimiter::default()),
+            share_unlocks: Mutex::new(std::collections::HashMap::new()),
             dummy_hash: auth::hash_password("not a real password").expect("argon2 works"),
             opts,
             manifests: Mutex::new(BoundedCache::new(MANIFESTS_CACHED)),
@@ -375,6 +379,37 @@ impl AppState {
             Err(cached) => return Ok((snap, cached)),
             Ok(id) => id,
         };
+        Self::read_manifest(inner, snap, manifest_id)
+            .await
+            .map(|m| (snap, m))
+    }
+
+    /// The manifest of a snapshot that a share link names, with no one signed in: the link's own
+    /// checks have already been made.
+    pub async fn snapshot_manifest(&self, snap: Hash) -> ApiResult<Arc<Manifest>> {
+        let inner = self.0.clone();
+        let found = self
+            .with_read({
+                let inner = inner.clone();
+                move |r| {
+                    if let Some(m) = inner.manifests.lock_or_recover().get(&snap) {
+                        return Ok(Err(m));
+                    }
+                    Ok(Ok(r.snapshot(&snap)?.snapshot.manifest_id))
+                }
+            })
+            .await?;
+        match found {
+            Err(cached) => Ok(cached),
+            Ok(id) => Self::read_manifest(inner, snap, id).await,
+        }
+    }
+
+    async fn read_manifest(
+        inner: Arc<Inner>,
+        snap: Hash,
+        manifest_id: Hash,
+    ) -> ApiResult<Arc<Manifest>> {
         blocking(move || {
             let bytes = inner
                 .blobs
@@ -388,7 +423,7 @@ impl AppState {
                 .manifests
                 .lock_or_recover()
                 .insert(snap, manifest.clone());
-            Ok((snap, manifest))
+            Ok(manifest)
         })
         .await?
     }

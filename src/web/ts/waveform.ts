@@ -8,6 +8,10 @@ import { attachWaveInput } from './waveinput.js';
 import type { WaveView } from './waveinput.js';
 
 export type WaveformView = HTMLDivElement & {
+  /** Marks for comments: one per place, a count where they crowd; `onPick` gets the first's id. */
+  setMarks(marks: { id: string; atMs: number; label: string }[], onPick: (id: string) => void): void;
+  /** Set by the comments panel: a long press on the waveform asks for a comment at that second. */
+  onCommentAt?: (seconds: number) => void;
   setStatus(text: string): void;
   setLoading(on: boolean): void;
   setData(data: { peaks: number[]; duration: number }): void;
@@ -78,7 +82,8 @@ export function waveformPlayer({ key, peaks = null!, duration = 0, status = '', 
     zoomBox,
     autoNextButton(ac.signal),
     time);
-  const wrap = h('div', { class: 'player', 'data-key': key }, canvas, controls) as WaveformView;
+  const markRow = h('div', { class: 'wave-marks', role: 'group', 'aria-label': 'Comments on the waveform' });
+  const wrap = h('div', { class: 'player', 'data-key': key }, canvas, markRow, controls) as WaveformView;
   attachWaveInput(canvas, view, {
     signal: ac.signal, ready: () => ready, maxZoom, clamp: clampView, draw, zoomAt, zoomCentered, fit, skip, togglePlay,
     // Arrow keys skip 5 s, but never more than a tenth of a short clip.
@@ -99,7 +104,7 @@ export function waveformPlayer({ key, peaks = null!, duration = 0, status = '', 
   function draw() {
     if (attached && !wrap.isConnected) { ac.abort(); return; }
     const surface = painter.begin();
-    if (!ready) { painter.placeholder(surface, { loading: loading_, status: currentStatus }); time.textContent = '\u2013'; return; }
+    if (!ready) { painter.placeholder(surface, { loading: loading_, status: currentStatus }); time.textContent = '\u2013'; drawMarks(); return; }
     const dur = totalDur();
     const progress = playheadFrac();
     for (const b of [zoomIn, zoomOut, zoomFit]) b.disabled = maxZoom() < 2;
@@ -111,7 +116,56 @@ export function waveformPlayer({ key, peaks = null!, duration = 0, status = '', 
     }
     painter.wave(surface, { peaks, viewStart: view.start, viewLen: view.len, progress, hasDuration: !!dur, status: currentStatus });
     time.textContent = `${fmtTime(audio.currentTime, dur)} / ${fmtTime(dur, dur)}`;
+    drawMarks();
   }
+
+  // Comment marks sit in a row under the canvas, at the comment's place in the visible window. Marks
+  // within a few pixels of each other become one, with a count.
+  let marks: { id: string; atMs: number; label: string }[] = [];
+  let pick: (id: string) => void = () => {};
+  let marksSig = '';
+  function drawMarks() {
+    const dur = totalDur();
+    const width = canvas.clientWidth;
+    // draw() runs every frame while playing: rebuilding the buttons would drop a tap or the focus.
+    const sig = JSON.stringify([marks, view.start, view.len, width, dur]);
+    if (sig === marksSig) return;
+    marksSig = sig;
+    if (!dur || !width || !marks.length) { markRow.replaceChildren(); return; }
+    const groups: { x: number; items: typeof marks }[] = [];
+    for (const m of [...marks].sort((a, b) => a.atMs - b.atMs)) {
+      const frac = (m.atMs / 1000 / dur - view.start) / view.len;
+      if (frac < 0 || frac > 1) continue;
+      const x = frac * width;
+      const last = groups[groups.length - 1];
+      if (last && x - last.x < 14) last.items.push(m); else groups.push({ x, items: [m] });
+    }
+    markRow.replaceChildren(...groups.map((g) => {
+      const first = g.items[0];
+      const b = h('button', { type: 'button', class: 'wave-mark', style: { left: `${(g.x / width) * 100}%` },
+        title: g.items.map((m) => m.label).join('\n'), 'aria-label': g.items.length > 1 ? `${g.items.length} comments near here` : first.label },
+        g.items.length > 1 ? String(g.items.length) : '');
+      b.addEventListener('click', () => pick(first.id));
+      return b;
+    }));
+  }
+  wrap.setMarks = (m, onPick) => { marks = m; pick = onPick; drawMarks(); };
+  // A long press (no movement) asks for a comment at that point.
+  let press = 0;
+  let pressAt = { x: 0, y: 0 };
+  on(canvas, 'pointerdown', (e: PointerEvent) => {
+    pressAt = { x: e.clientX, y: e.clientY };
+    window.clearTimeout(press);
+    press = window.setTimeout(() => {
+      const dur = totalDur();
+      if (!ready || !dur || !wrap.onCommentAt) return;
+      const box = canvas.getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (pressAt.x - box.left) / box.width));
+      wrap.onCommentAt((view.start + ratio * view.len) * dur);
+    }, 600);
+  });
+  on(canvas, 'pointermove', (e: PointerEvent) => { if (Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > 6) window.clearTimeout(press); });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) on(canvas, ev, () => window.clearTimeout(press));
 
   const loadTick = () => {
     loadRaf = 0;
@@ -131,6 +185,7 @@ export function waveformPlayer({ key, peaks = null!, duration = 0, status = '', 
     view.start = 0; view.len = 1;
     controls.removeAttribute('inert');
     draw();
+    wrap.dispatchEvent(new Event('stemma-wave-ready', { bubbles: true }));
   };
 
   on(audio, 'timeupdate', draw);

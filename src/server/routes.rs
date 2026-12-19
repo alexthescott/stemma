@@ -2,8 +2,8 @@ use super::signin::{login, logout, me, status};
 use super::state::AppState;
 use super::{
     account_move, accounts, api, assets, avatar, convert, edit, events, filemeta, local, locality,
-    node_info, node_proxy, nodes, peer, prefs, reach, session, storage, tokens, upload, vouch,
-    webauthn,
+    node_info, node_proxy, nodes, peer, prefs, reach, session, sharelinks, storage, tokens, upload,
+    vouch, webauthn,
 };
 use axum::extract::DefaultBodyLimit;
 use axum::extract::State;
@@ -135,6 +135,10 @@ fn public_routes() -> Router<AppState> {
         .route("/api/signin/homes", get(vouch::homes))
         .route("/api/signin/elsewhere", post(vouch::start))
         .route("/api/signin/from", post(vouch::finish))
+        .route("/s/{token}", get(sharelinks::page))
+        .route("/s/{token}/unlock", post(sharelinks::unlock))
+        .route("/s/{token}/info", get(sharelinks::info))
+        .route("/s/{token}/file", get(sharelinks::file))
         .route(
             "/api/invites/{token}",
             get(accounts::invite_info).post(accounts::accept_invite),
@@ -224,6 +228,22 @@ fn me_routes() -> Router<AppState> {
         .route("/api/me/name", post(accounts::change_name))
 }
 
+fn share_routes() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/api/projects/{project}/shares",
+            get(sharelinks::list).post(sharelinks::create),
+        )
+        .route(
+            "/api/projects/{project}/shares/enable",
+            post(sharelinks::enable),
+        )
+        .route(
+            "/api/projects/{project}/shares/{id}",
+            axum::routing::delete(sharelinks::revoke),
+        )
+}
+
 fn filemeta_routes() -> Router<AppState> {
     Router::new()
         .route("/api/projects/{project}/filemeta", get(filemeta::get))
@@ -252,6 +272,7 @@ fn filemeta_routes() -> Router<AppState> {
 fn project_routes() -> Router<AppState> {
     Router::new()
         .merge(filemeta_routes())
+        .merge(share_routes())
         .route("/api/status", get(status))
         .route("/api/events", get(events::stream))
         .route("/api/update-check", post(node_info::update_check))

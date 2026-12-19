@@ -10,13 +10,13 @@ The full design is in **`docs/spec.md`**. Read the relevant section before chang
 
 ## Current scope
 
-Built: the single-node store and web UI, multiple accounts with per-project access, passkeys and API tokens, signing in on one node with an account of another (the home node vouches), signed snapshots, explicit node-to-node pull and push, files-only folder sync with reconciliation, the status tray, and the web UI in a window of its own (`docs/architecture.md`, "The window").
+Built: the single-node store and web UI, multiple accounts with per-project access, passkeys and API tokens, signing in on one node with an account of another (the home node vouches), signed snapshots, explicit node-to-node pull and push, public share links (password and expiry, `docs/decisions/2026-12-19-share-links.md`), timestamped comments on audio and per-file play counts (`docs/sync.md`, "Labels and notes"), offline listening and share-sheet upload on remote devices (`docs/architecture.md`), files-only folder sync with reconciliation, the status tray, and the web UI in a window of its own (`docs/architecture.md`, "The window").
 
 Still out of scope:
 
 - Real-time co-editing, and any automatic merge. Diverged histories are two heads; the person decides.
 - DAW plugins, project parsing or path rewriting.
-- Comments and public share links.
+- Comments on anything but audio, and public share links that lack a password or an expiry.
 - Video transcoding. (Taking the sound out of a video as wav or mp3 is in scope: `docs/spec.md` §6a.)
 - Cloud-specific code. Blob storage stays behind the `BlobStore` trait.
 - Telemetry, analytics or network calls home. Ever. The only exception is "check for updates" (tray menu, settings ▸ about): a person presses it, it asks github.com's release list once, sends nothing about them and downloads nothing (`src/net/update.rs`). Nothing checks by itself.

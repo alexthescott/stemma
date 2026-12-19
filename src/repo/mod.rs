@@ -24,6 +24,7 @@ mod nodes_tests;
 mod remote;
 mod removals;
 mod share;
+pub mod sharelinks;
 mod sigs;
 pub(crate) mod storage;
 mod tokens;
@@ -45,7 +46,7 @@ pub use edit::{
     apply as apply_edits, describe as describe_edits, Op as EditOp, StoredFile,
     MAX_OPS as MAX_EDIT_OPS,
 };
-pub use filemeta::{MetaMerge, MetaSet, Note, LABEL_COLORS, MAX_NOTE_CHARS};
+pub use filemeta::{MetaMerge, MetaSet, Note, LABEL_COLORS, MAX_COMMENT_AT_MS, MAX_NOTE_CHARS};
 pub use gc::{gc_execute, gc_plan};
 pub use share::share_space;
 
