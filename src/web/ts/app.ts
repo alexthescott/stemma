@@ -21,6 +21,7 @@ import type { LocalNode, Role, ServerStatus, SignedIn } from './model.js';
 import { avatar } from './avatar.js';
 import { onConn, retryNow, startConn, startEvents, stopEvents } from './conn.js';
 import type { ConnState } from './conn.js';
+import { startOfflineScreen } from './offlinescreen.js';
 
 type Route = ReturnType<typeof parseHash>;
 type Topbar = HTMLElement & { setCurrent(view: string, route?: Route): void };
@@ -91,6 +92,7 @@ function nodeBannerElement() {
     };
     startConn();
     onConn(draw);
+    startOfflineScreen(() => !clientMode);
     window.addEventListener('stemma:reconnected', () => { void render(); });
   }
   return nodeBannerEl;

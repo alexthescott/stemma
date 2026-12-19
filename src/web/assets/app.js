@@ -18,6 +18,7 @@ import { loadPrefs, toggleTheme, isDark, resetPrefs, refreshPrefsOnReturn } from
 import { loadInstance, localFolders, machineAdmin } from './instance.js';
 import { avatar } from './avatar.js';
 import { onConn, retryNow, startConn, startEvents, stopEvents } from './conn.js';
+import { startOfflineScreen } from './offlinescreen.js';
 const app = document.getElementById('app');
 let user = null;
 let role = 'member';
@@ -103,6 +104,7 @@ function nodeBannerElement() {
         };
         startConn();
         onConn(draw);
+        startOfflineScreen(() => !clientMode);
         window.addEventListener('stemma:reconnected', () => { void render(); });
     }
     return nodeBannerEl;
