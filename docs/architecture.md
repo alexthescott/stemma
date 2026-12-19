@@ -189,6 +189,10 @@ Only where the page is served by a node on another device (`instance().kind === 
 - The device-cache screen lists them as "tracks kept offline", with sizes and per-project removal. The service worker's `activate` keeps `stemma-audio-v1` when it clears old caches.
 - No size cap of its own: a refusal from the browser's storage quota stops the download with a message.
 
+## Share into Stemma
+
+The web app manifest declares a `share_target`: a POST of multipart files to `/share-in`. The service worker answers it (the server has no such route): the files go into IndexedDB (`stemma-share-in`) as blobs the browser keeps on disk, and the worker redirects to `#/share-in`. That page asks which project (or a new one) and hands the files to the ordinary upload dialog, so chunking, resuming and naming stay in `upload.ts`. Signed out, the address is remembered and the sign-in returns to it; the files wait in the browser meanwhile. Android Chrome supports the share target; whether iOS Safari lists a home-screen app in its share sheet is untested here (`docs/ideas.md`).
+
 ## The window
 
 The tray's **Open Stemma** opens the web UI in a window of its own: `stemma window --stdin`, a

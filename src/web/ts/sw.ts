@@ -123,8 +123,38 @@ worker.addEventListener('message', (e) => {
   })());
 });
 
+// The share sheet (manifest `share_target`) POSTs files to /share-in. They go into IndexedDB, as
+// blobs the browser keeps on disk, and the person lands on a page that asks which project.
+const SHARE_DB = 'stemma-share-in';
+function saveShared(files: File[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open(SHARE_DB, 1);
+    open.onupgradeneeded = () => { open.result.createObjectStore('files', { autoIncrement: true }); };
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('files', 'readwrite');
+      for (const f of files) tx.objectStore('files').add({ name: f.name, type: f.type, blob: f });
+      tx.oncomplete = () => { open.result.close(); resolve(); };
+      tx.onerror = () => reject(tx.error);
+    };
+  });
+}
+
+async function shareIn(request: Request): Promise<Response> {
+  try {
+    const form = await request.formData();
+    const files = form.getAll('files').filter((v): v is File => typeof v !== 'string' && v.size > 0);
+    if (files.length) await saveShared(files);
+  } catch { /* nothing usable arrived: the page says there is nothing waiting */ }
+  return Response.redirect('/#/share-in', 303);
+}
+
 worker.addEventListener('fetch', (e) => {
   const { request } = e;
+  if (request.method === 'POST' && new URL(request.url).pathname === '/share-in' && new URL(request.url).origin === worker.location.origin) {
+    e.respondWith(shareIn(request));
+    return;
+  }
   if (request.method !== 'GET' || request.headers.has('range')) return;
   const url = new URL(request.url);
   if (url.origin !== worker.location.origin) return;
