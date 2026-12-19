@@ -3,11 +3,14 @@ import { uiPref, saveUiPref } from './prefs.js';
 import { orderQueue, neighbour } from './queue.js';
 import type { AudioTags } from './model.js';
 import { waveformPlateUrl } from './trackart.js';
+import { countListen } from './filemeta.js';
 
 export interface TrackInfo { tagTitle?: string; artist?: string; album?: string; artwork?: MediaImage[] }
-export interface Track extends TrackInfo { key: string; title: string; src: string; href?: string; peaks?: number[]; duration?: number }
+/** Where a play is counted: the project and the file's content hash. */
+export interface ListenRef { project: string; hash: string }
+export interface Track extends TrackInfo { listen?: ListenRef; key: string; title: string; src: string; href?: string; peaks?: number[]; duration?: number }
 export type LoadedTrack = { src: string; peaks?: number[]; duration?: number };
-export interface QueueItem { key: string; path: string; title: string; href?: string; load: () => Promise<LoadedTrack | null> }
+export interface QueueItem { listen?: ListenRef; key: string; path: string; title: string; href?: string; load: () => Promise<LoadedTrack | null> }
 
 export const audio = h('audio', { preload: 'metadata' });
 let track: Track | null = null;
@@ -29,7 +32,7 @@ export function loadTrack(t: Track, { play = false }: { play?: boolean } = {}) {
     // Same content from another place (the synced copy came or went): carry on where it was rather
     // than keep asking an address that may now refuse.
     const moved = t.src !== track.src;
-    track = { ...track, src: t.src, href: t.href, title: t.title, peaks: t.peaks || track.peaks, duration: t.duration || track.duration };
+    track = { ...track, listen: t.listen || track.listen, src: t.src, href: t.href, title: t.title, peaks: t.peaks || track.peaks, duration: t.duration || track.duration };
     if (moved) {
       const at = audio.currentTime;
       const playing = !audio.paused && !audio.ended;
@@ -71,7 +74,7 @@ function pageShows(key: string | undefined) {
 /** Starts `to`. If the page showed the track it replaces, the page moves along too (without a
   *  history entry per song). */
 function play(to: QueueItem, loaded: LoadedTrack, pageFollows: boolean) {
-  loadTrack({ key: to.key, title: to.title, src: loaded.src, href: to.href, peaks: loaded.peaks, duration: loaded.duration }, { play: true });
+  loadTrack({ listen: to.listen, key: to.key, title: to.title, src: loaded.src, href: to.href, peaks: loaded.peaks, duration: loaded.duration }, { play: true });
   if (pageFollows && to.href && location.hash !== to.href) {
     history.replaceState(null, '', to.href);
     window.dispatchEvent(new HashChangeEvent('hashchange'));
@@ -149,6 +152,27 @@ audio.addEventListener('timeupdate', () => {
   if (audio.error || audio.currentTime <= 0) return;
   if (audio.currentTime > lastGood + 1) reloads = 0;
   lastGood = audio.currentTime;
+});
+
+// A play counts after 30 seconds actually heard (half of a shorter track), once per page session
+// per file. Seeking adds nothing: only small steps of the clock while playing are summed.
+const LISTEN_SECONDS = 30;
+const counted = new Set<string>();
+let heard = 0;
+let heardAt = 0;
+let heardKey = '';
+audio.addEventListener('emptied', () => { heard = 0; heardAt = 0; });
+audio.addEventListener('timeupdate', () => {
+  if (!track?.listen || audio.paused || audio.seeking) { heardAt = audio.currentTime; return; }
+  if (heardKey !== track.key) { heardKey = track.key; heard = 0; }
+  const step = audio.currentTime - heardAt;
+  heardAt = audio.currentTime;
+  if (step > 0 && step < 1.5) heard += step;
+  const need = audio.duration > 0 && audio.duration < LISTEN_SECONDS * 2 ? audio.duration / 2 : LISTEN_SECONDS;
+  const key = `${track.listen.project}\u0000${track.listen.hash}`;
+  if (heard < need || counted.has(key)) return;
+  counted.add(key);
+  countListen(track.listen.project, track.listen.hash).catch(() => counted.delete(key));
 });
 
 /** Seeks to `at` once this source's metadata is in. Another track set before then is left alone:

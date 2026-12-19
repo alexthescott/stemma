@@ -8,6 +8,15 @@ import { errorText } from './util.js';
 
 export type FileMeta = NonNullable<Awaited<ReturnType<typeof loadFileMeta>>>;
 
+/** The newest loaded meta per project, so a play counted by the player shows up beside the file. */
+const live = new Map<string, { bump: (hash: string) => void }>();
+
+/** Counts one play of this file's content on the node. Nothing says who played it. */
+export async function countListen(project: string, hash: string) {
+  await post(`${base(project)}/listen`, { hash });
+  live.get(project)?.bump(hash);
+}
+
 const base = (project: string) => `/api/projects/${encodeURIComponent(project)}/filemeta`;
 
 /** `null` if it can't be read: the page works without it. */
@@ -18,8 +27,10 @@ export async function loadFileMeta(project: string) {
   const changed = (hash: string) => {
     for (const fn of listeners) fn(hash);
   };
+  live.set(project, { bump: (hash) => { data.listens[hash] = (data.listens[hash] || 0) + 1; changed(hash); } });
   return {
     data,
+    listens: (hash: string) => data.listens?.[hash] || 0,
     label: (hash: string) => data.labels[hash]?.color || null,
     notes: (hash: string) => data.notes[hash] || [],
     isFavorite: (hash: string) => data.favorites.includes(hash),
@@ -64,7 +75,9 @@ export function fileMarks(meta: FileMeta | null, hash: string) {
   const draw = () => {
     const label = meta.label(hash);
     const notes = meta.notes(hash).length;
+    const plays = meta.listens(hash);
     const bits = [];
+    if (plays) bits.push(h('span', { class: 'listen-mark', title: `played ${plays} time${plays === 1 ? '' : 's'}` }, `▶${plays}`));
     if (label) bits.push(h('span', { title: `label: ${label}` }, swatch(label), h('span', { class: 'sr-only' }, `label ${label}`)));
     if (meta.isFavorite(hash)) bits.push(h('span', { class: 'fav-mark', title: 'favorite' }, '★', h('span', { class: 'sr-only' }, 'favorite')));
     if (notes) bits.push(h('span', { class: 'note-mark', title: `${notes} note${notes === 1 ? '' : 's'}` }, `✎${notes}`));
@@ -95,6 +108,7 @@ export function fileMetaPanel(meta: FileMeta | null, hash: string) {
 
   const labels = h('div', { class: 'swatches', role: 'group', 'aria-label': 'Label' });
   const labelText = h('span', { class: 'muted' });
+  const playsText = h('p', { class: 'muted listen-count' });
   if (canLabel) {
     const pick = (color: string | null, content: Node | string, name: string) => {
       const b = h('button', { type: 'button', class: 'button small swatch-btn', title: name, 'aria-label': `Label: ${name}`, 'data-color': color || '' }, content);
@@ -133,6 +147,9 @@ export function fileMetaPanel(meta: FileMeta | null, hash: string) {
       b.setAttribute('aria-pressed', String((b.dataset.color || null) === current));
     }
     labelText.replaceChildren(...(current ? [swatch(current), ` ${current}`] : []));
+    const plays = meta.listens(hash);
+    playsText.textContent = plays ? `played ${plays} time${plays === 1 ? '' : 's'} on this node` : '';
+    playsText.hidden = !plays;
     const notes = meta.notes(hash);
     list.replaceChildren(...notes.map((n) => {
       const actions = (n.mine || isOwner) ? h('button', { type: 'button', class: 'linklike', 'aria-label': `Delete note by ${n.author}` }, 'delete') : null;
@@ -148,10 +165,11 @@ export function fileMetaPanel(meta: FileMeta | null, hash: string) {
 
   panel.append(
     h('div', { class: 'meta-row' }, favBtn, canLabel ? labels : labelText),
+    playsText,
     h('h3', null, 'notes'),
     list,
     form,
     error,
-    h('p', { class: 'muted hint' }, 'labels and notes stay with this exact file content in this project, in every version that has it. favorites are yours alone.'));
+    h('p', { class: 'muted hint' }, 'labels and notes stay with this exact file content in this project, in every version that has it. favorites are yours alone. play counts are kept on this node only, with no names.'));
   return panel;
 }

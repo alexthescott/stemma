@@ -167,6 +167,35 @@ async fn favorites_are_private_to_each_person() {
 }
 
 #[tokio::test]
+async fn a_listen_counts_for_anyone_who_can_see_the_project_and_names_nobody() {
+    let w = world().await;
+    let app = &w.e.app;
+    let listen = |who: &(String, String)| {
+        let (c, t) = who.clone();
+        async move {
+            post(
+                app,
+                "/api/projects/shared/filemeta/listen",
+                &c,
+                &t,
+                json!({"hash": KICK}),
+            )
+            .await
+        }
+    };
+    assert_eq!(listen(&w.sam).await.status, StatusCode::NOT_FOUND);
+    assert_eq!(listen(&w.vera).await.status, StatusCode::OK);
+    assert_eq!(listen(&w.eddie).await.status, StatusCode::OK);
+    let seen = meta(app, "shared", &w.vera).await.json();
+    assert_eq!(seen["listens"], json!({ KICK: 2 }));
+    assert_eq!(
+        meta(app, "shared", &w.eddie).await.json()["listens"],
+        seen["listens"]
+    );
+    assert!(!seen.to_string().contains("vera"));
+}
+
+#[tokio::test]
 async fn changes_need_the_csrf_token_and_a_valid_hash() {
     let w = world().await;
     let app = &w.e.app;

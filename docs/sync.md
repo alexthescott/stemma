@@ -143,7 +143,8 @@ change wins (ordered by time, with the node key breaking ties), and notes are on
 deleted, never edited. A deleted note and a cleared label are kept as markers, so a deletion
 travels and an older copy can't bring it back. A local change is always stamped later than
 anything this node has already seen for that file. Favorites belong to this node's users and are
-never sent. If the peer can't send labels and notes (an older node, or an error), the history
+never sent. Neither are play counts: each node counts its own listeners, per file content, with no
+name kept (`file_listens`). If the peer can't send labels and notes (an older node, or an error), the history
 is still pulled and the report says so.
 
 ### Project pictures

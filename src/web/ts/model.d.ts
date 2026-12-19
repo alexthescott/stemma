@@ -125,6 +125,7 @@ export interface FileMetaData {
   labels: Record<string, { color: string }>;
   notes: Record<string, FileNote[]>;
   favorites: string[];
+  listens: Record<string, number>;
   colors: string[];
   can_label: boolean;
   is_owner: boolean;

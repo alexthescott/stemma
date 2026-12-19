@@ -53,6 +53,8 @@ pub struct MetaView {
     /// Live notes, oldest first, with whether this user wrote them here.
     pub notes: Vec<(Note, bool)>,
     pub favorites: Vec<Hash>,
+    /// Plays on this node, per file content. Nobody's name is attached.
+    pub listens: Vec<(Hash, u64)>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -289,6 +291,19 @@ impl Repo {
         Ok(())
     }
 
+    /// One more play of this file's content. Not tied to a user.
+    pub fn add_listen(&mut self, project: ProjectId, hash: &Hash) -> Result<()> {
+        let now = to_sql_int(self.now());
+        self.conn.execute(
+            "INSERT INTO file_listens (project_id, content_hash, count, updated_at)
+             VALUES (?1, ?2, 1, ?3)
+             ON CONFLICT (project_id, content_hash)
+             DO UPDATE SET count = count + 1, updated_at = excluded.updated_at",
+            params![project, hash.to_hex(), now],
+        )?;
+        Ok(())
+    }
+
     pub fn file_meta_view(&self, project: ProjectId, user_id: i64) -> Result<MetaView> {
         let labels = self.conn.query_all(
             "SELECT content_hash, color, updated_at, updated_node, updated_by FROM file_labels
@@ -310,10 +325,22 @@ impl Repo {
             params![project, user_id],
             |r| hash_col(r.get(0)?),
         )?;
+        let listens = self.conn.query_all(
+            "SELECT content_hash, count FROM file_listens WHERE project_id = ?1
+             ORDER BY content_hash",
+            [project],
+            |r| {
+                Ok((
+                    hash_col(r.get(0)?)?,
+                    u64::try_from(r.get::<_, i64>(1)?).unwrap_or(0),
+                ))
+            },
+        )?;
         Ok(MetaView {
             labels,
             notes,
             favorites,
+            listens,
         })
     }
 
@@ -418,6 +445,10 @@ impl Repo {
             )?;
             tx.execute(
                 "DELETE FROM file_favorites WHERE project_id = ?1 AND content_hash = ?2",
+                params![project, h.to_hex()],
+            )?;
+            tx.execute(
+                "DELETE FROM file_listens WHERE project_id = ?1 AND content_hash = ?2",
                 params![project, h.to_hex()],
             )?;
         }

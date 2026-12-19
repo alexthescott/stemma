@@ -679,7 +679,7 @@ body.sheet-open { overflow: hidden; }
 .where:empty { display: none; }
 .where.is-node { opacity: .6; }
 .fav-mark { font-size: .95rem; }
-.note-mark { font-size: .8rem; }
+.note-mark, .listen-mark { font-size: .8rem; }
 .file-meta { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--ink); }
 .file-meta h3 { font-size: .85rem; margin: 1rem 0 .4rem; }
 .meta-row { display: flex; flex-wrap: wrap; gap: .5rem .75rem; align-items: center; }

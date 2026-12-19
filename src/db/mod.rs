@@ -516,6 +516,17 @@ UPDATE projects SET
   picture_version = 1 + plate_roll + (EXISTS (SELECT 1 FROM project_covers c WHERE c.project_id = projects.id)),
   picture_changed_at = COALESCE((SELECT updated_at FROM project_covers c WHERE c.project_id = projects.id), 0);
 ",
+    // How many times each file was played on this node, per file content. Deliberately no user
+    // column: it can't become a record of who listened. This node only; never synced.
+    r"
+CREATE TABLE file_listens (
+    project_id   INTEGER NOT NULL REFERENCES projects(id),
+    content_hash TEXT NOT NULL,
+    count        INTEGER NOT NULL,
+    updated_at   INTEGER NOT NULL,
+    PRIMARY KEY (project_id, content_hash)
+);
+",
 ];
 
 #[derive(Debug)]
@@ -860,7 +871,10 @@ mod tests {
     fn a_customised_picture_starts_ahead_of_a_default_one() {
         let dir = tempfile::tempdir().unwrap();
         let mut conn = Connection::open(dir.path().join("meta.db")).unwrap();
-        let before = MIGRATIONS.len() - 1;
+        let before = MIGRATIONS
+            .iter()
+            .position(|m| m.contains("ADD COLUMN picture_version"))
+            .unwrap();
         for sql in &MIGRATIONS[..before] {
             conn.execute_batch(sql).unwrap();
         }

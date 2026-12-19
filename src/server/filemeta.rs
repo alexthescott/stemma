@@ -56,9 +56,15 @@ pub async fn get(
             a.push(note_json(n, *mine));
         }
     }
+    let listens: Map<String, Value> = view
+        .listens
+        .iter()
+        .map(|(h, n)| (h.to_hex(), json!(n)))
+        .collect();
     Ok(Json(json!({
         "labels": labels,
         "notes": notes,
+        "listens": listens,
         "favorites": view.favorites.iter().map(|h| h.to_hex()).collect::<Vec<_>>(),
         "colors": LABEL_COLORS,
         "max_note_chars": MAX_NOTE_CHARS,
@@ -112,6 +118,28 @@ pub async fn set_favorite(
         })
         .await?;
     Ok(Json(json!({ "ok": true, "on": on })))
+}
+
+#[derive(Deserialize)]
+pub struct ListenBody {
+    hash: String,
+}
+
+/// Counts one play for the file's content. Anyone who can see the project may; no name is kept.
+pub async fn add_listen(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+    Json(body): Json<ListenBody>,
+) -> ApiResult<Json<Value>> {
+    let hash = parse_hash(&body.hash)?;
+    state
+        .with_repo(move |r| {
+            let pid = r.require(&project, sess.who(), Access::Viewer)?;
+            r.add_listen(pid, &hash)
+        })
+        .await?;
+    Ok(Json(json!({ "ok": true })))
 }
 
 #[derive(Deserialize)]
