@@ -1,7 +1,7 @@
 import { plural } from './dom.js';
 // Nothing here runs by itself: every node transfer starts from a button.
 import { get, post, del, ApiError } from './api.js';
-import type { CheckResult, NodeJob, NodesOverview } from './model.js';
+import type { CheckResult, FetchedProject, NodeJob, NodesOverview } from './model.js';
 import { enc, poll } from './util.js';
 
 
@@ -69,21 +69,40 @@ export function approx(bytes: number, fmt: (bytes: number) => string) {
   return bytes === 0 ? '0 B' : `about ${fmt(bytes)}`;
 }
 
-export interface CheckLine { project: string; text: string; snapshots: number; bytes: number; lines: string[]; nothing: boolean }
+/** `picture`: a fetch would bring a newer picture for the project (docs/sync.md, "Project pictures"). */
+export interface CheckLine { project: string; text: string; snapshots: number; bytes: number; lines: string[]; picture: boolean; nothing: boolean }
 
 export function describeCheck(result: CheckResult, fmt: (bytes: number) => string) {
   const out: CheckLine[] = [];
   for (const p of result.projects || []) {
     const news = p.lines.filter((l) => l.change !== 'same');
+    const picture = !p.new_project && !!p.picture_differs;
+    const history = p.snapshots > 0 || news.length > 0;
     let text;
     if (p.new_project) text = `new to you · ${plural(p.snapshots, 'version')}, ${approx(p.est_bytes, fmt)}`;
-    else if (p.snapshots === 0 && news.length === 0) text = 'nothing new';
-    else text = `${plural(p.snapshots, 'new version')}, ${approx(p.est_bytes, fmt)}`;
+    else if (!history) text = picture ? 'newer picture' : 'nothing new';
+    else text = `${plural(p.snapshots, 'new version')}, ${approx(p.est_bytes, fmt)}${picture ? ' · newer picture' : ''}`;
     out.push({
       project: p.project, text, snapshots: p.snapshots, bytes: p.est_bytes,
       lines: news.map((l) => `${l.line} (${l.change})`),
-      nothing: p.snapshots === 0 && !p.new_project && news.length === 0,
+      picture,
+      nothing: !p.new_project && !history && !picture,
     });
   }
   return out;
+}
+
+export function downloadLabel(rows: CheckLine[], fmt: (bytes: number) => string) {
+  const versions = rows.reduce((n, r) => n + r.snapshots, 0);
+  if (versions === 0) return `download ${plural(rows.filter((r) => r.picture).length, 'newer picture')}`;
+  return `download ${plural(versions, 'version')} (about ${fmt(rows.reduce((n, r) => n + r.bytes, 0))})`;
+}
+
+export function describeFetched(done: FetchedProject[], peer: string, fmt: (bytes: number) => string) {
+  const versions = done.reduce((n, p) => n + p.snapshots, 0);
+  const bytes = done.reduce((n, p) => n + p.bytes, 0);
+  let text = `done: ${plural(versions, 'version')}, ${fmt(bytes)} from ${peer}. their lines are here as copies named line@${peer}; yours did not move.`;
+  const replaced = done.filter((p) => p.picture === 'replaced').map((p) => p.project);
+  if (replaced.length > 0) text += ` the picture of ${replaced.join(', ')} was replaced by ${peer}’s.`;
+  return text;
 }

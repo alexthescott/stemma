@@ -63,6 +63,20 @@ export async function nodes(ctx) {
   const lines = cli(A, ['peer', 'status', 'laptop']);
   check(await page.eval("fetch('/api/arriving').then((r) => r.json()).then((j) => Array.isArray(j.arriving) && j.arriving.length === 0)"), 'nothing shows as arriving once the fetch has finished');
   check(/Sketches/.test(lines), 'the copy is in the library (peer status)');
+  // A project whose only difference is its picture, drawn from a canned check and fetch result.
+  const pic = await page.eval(`(async () => {
+    const { describeCheck, downloadLabel, describeFetched } = await import('/jobs.js');
+    const fmt = (n) => n + ' B';
+    const rows = describeCheck({ projects: [
+      { project: 'Night Drive', snapshots: 0, est_bytes: 0, lines: [{ line: 'main', change: 'same' }], picture_differs: true },
+      { project: 'Sketches', snapshots: 0, est_bytes: 0, lines: [], picture_differs: false },
+    ] }, fmt);
+    return { rows, label: downloadLabel(rows.filter((r) => !r.nothing), fmt),
+      done: describeFetched([{ project: 'Night Drive', snapshots: 0, bytes: 0, picture: 'replaced' }], 'laptop', fmt) };
+  })()`);
+  check(pic.rows[0].text === 'newer picture' && !pic.rows[0].nothing && pic.rows[1].text === 'nothing new' && pic.rows[1].nothing, 'a check whose only difference is a picture says "newer picture" and counts it as something to download');
+  check(pic.label === 'download 1 newer picture', 'with no versions to fetch, the download button offers the newer picture');
+  check(/the picture of Night Drive was replaced by laptop/.test(pic.done), 'after a download, a replaced picture is mentioned');
 
   // ---------- push ----------
   console.log('Push');

@@ -51,6 +51,7 @@ lines (`/comment-audit` does this); name it `YYYY-MM-DD-<area>-<topic>.md`.
 | [ingest-snapshot-stat-cache](decisions/2026-12-01-ingest-snapshot-stat-cache.md) | `snapshot` skips files with unchanged size and modified time |
 | [store-clone-file-objects](decisions/2026-12-13-store-clone-file-objects.md) | big files stored as copy-on-write clones that share disk space with their folder; the handoff from a sync client on the same computer; NTFS |
 | [peer-project-scoped-references](decisions/2026-11-30-peer-project-scoped-references.md) | a pull or push refers only to what the project holds |
+| [peer-picture-record](decisions/2026-12-19-peer-picture-record.md) | a project's picture syncs as one versioned record; the node that is ahead wins |
 | [model-stored-manifest-decode](decisions/2026-12-01-model-stored-manifest-decode.md) | stored manifests skip the re-encode when their hash matches |
 | [preview-prebuild](decisions/2026-11-30-preview-prebuild.md) | pre-building previews in the background |
 | [preview-waveform-peaks](decisions/2026-11-30-preview-waveform-peaks.md) | how many peaks a waveform keeps |

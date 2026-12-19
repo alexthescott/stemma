@@ -6,7 +6,7 @@ use crate::net::http::Http;
 use crate::peer::pull::{preview_pull, HttpSource, ProjectPull, RemoteProject, Source};
 use crate::peer::push::{plan_push, push_with_plan, HttpSink, PushPlan};
 use crate::peer::PeerRef;
-use crate::repo::{DataDir, LineSync, ProjectId, Repo, INVITE_TTL_SECS};
+use crate::repo::{DataDir, LineSync, PictureMerge, ProjectId, Repo, INVITE_TTL_SECS};
 use clap::{Args, Subcommand};
 use serde_json::json;
 
@@ -585,6 +585,12 @@ fn pull_report_json(r: &ProjectPull) -> serde_json::Value {
         "chunks": r.chunks, "bytes": r.bytes,
         "unsigned": r.unsigned, "unknown_signer": r.unknown_signer,
         "access": {"set": r.access.set, "removed": r.access.removed, "waiting": r.access.waiting},
+        "picture": match r.picture {
+            PictureMerge::Same => "same",
+            PictureMerge::Kept => "kept",
+            PictureMerge::Replaced => "replaced",
+        },
+        "picture_skipped": r.picture_skipped,
         "lines": r.lines.iter().map(|(l, h)| json!({"line": l, "head": h.to_hex()})).collect::<Vec<_>>(),
         "removals": r.removals.iter().map(|x| json!({
             "kind": x.kind.as_str(), "line": x.line, "lost": x.lost,
@@ -617,6 +623,12 @@ fn print_pull_report(r: &ProjectPull, peer: &str) {
     }
     if let Some(why) = &r.meta_skipped {
         println!("  labels and notes were not synced this time: {why}");
+    }
+    if r.picture == PictureMerge::Replaced {
+        println!("  the project's picture was replaced by {peer}'s");
+    }
+    if let Some(why) = &r.picture_skipped {
+        println!("  the project's picture was not synced this time: {why}");
     }
     let a = &r.access;
     if a.set + a.removed + a.waiting > 0 {
@@ -676,6 +688,9 @@ fn check_peer(
         );
         for l in &pv.lines {
             println!("  {}: {}", l.line, l.change);
+        }
+        if pv.picture_differs {
+            println!("  newer picture");
         }
     }
     Ok(())

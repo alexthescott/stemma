@@ -314,8 +314,8 @@ CREATE TABLE device_codes (
 );
 ",
     // v17: an optional cover picture per project. Only the dithered 1-bit PNG plate is kept (a few
-    // tens of KB), never the original photo. Presentation only: not part of any snapshot, not
-    // synced, and not a GC root because it references no objects.
+    // tens of KB), never the original photo. Presentation only: not part of any snapshot and not a
+    // GC root because it references no objects. Synced by pull: docs/sync.md, "Project pictures".
     r"
 CREATE TABLE project_covers (
     project_id INTEGER PRIMARY KEY REFERENCES projects(id),
@@ -503,9 +503,18 @@ CREATE TABLE project_folder_items (
 CREATE INDEX project_folder_items_folder ON project_folder_items(folder_id);
 ",
     // How many times a project's generated picture was asked to change (docs/spec.md, "Project
-    // pictures"). This node only, like `project_covers`.
+    // pictures"). Synced with the cover as one record: docs/sync.md, "Project pictures".
     r"
 ALTER TABLE projects ADD COLUMN plate_roll INTEGER NOT NULL DEFAULT 0;
+",
+    // The picture record's version and last change (docs/sync.md, "Project pictures"). A picture
+    // customised here starts ahead of one that never was.
+    r"
+ALTER TABLE projects ADD COLUMN picture_version INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE projects ADD COLUMN picture_changed_at INTEGER NOT NULL DEFAULT 0;
+UPDATE projects SET
+  picture_version = 1 + plate_roll + (EXISTS (SELECT 1 FROM project_covers c WHERE c.project_id = projects.id)),
+  picture_changed_at = COALESCE((SELECT updated_at FROM project_covers c WHERE c.project_id = projects.id), 0);
 ",
 ];
 
@@ -780,7 +789,8 @@ mod tests {
     fn a_store_from_before_file_objects_gains_store_features_and_keeps_a_copy() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("meta.db");
-        let before = MIGRATIONS.len() - 1;
+        // The migration that adds `store_features`.
+        let before = 25;
         {
             let conn = rusqlite::Connection::open(&path).unwrap();
             for sql in &MIGRATIONS[..before] {
@@ -844,6 +854,34 @@ mod tests {
             .collect::<Result<_, _>>()
             .unwrap();
         assert_eq!(kinds, ["meta", "thumb256"]);
+    }
+
+    #[test]
+    fn a_customised_picture_starts_ahead_of_a_default_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = Connection::open(dir.path().join("meta.db")).unwrap();
+        let before = MIGRATIONS.len() - 1;
+        for sql in &MIGRATIONS[..before] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", count_to_sql(before))
+            .unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects (id, name, created_at, plate_roll) VALUES (1, 'custom', 1, 2);
+             INSERT INTO projects (id, name, created_at) VALUES (2, 'plain', 1);
+             INSERT INTO projects (id, name, created_at, plate_roll) VALUES (3, 'rolled', 1, 1);
+             INSERT INTO project_covers (project_id, plate, updated_at) VALUES (1, x'89', 1700);",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let rows: Vec<(i64, i64, i64)> = conn
+            .prepare("SELECT id, picture_version, picture_changed_at FROM projects ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(rows, [(1, 4, 1700), (2, 1, 0), (3, 2, 0)]);
     }
 
     #[test]

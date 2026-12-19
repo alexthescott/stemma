@@ -5,7 +5,7 @@ use crate::failure::Failure;
 use image::{DynamicImage, ImageDecoder, ImageReader};
 use std::io::Cursor;
 
-pub const MAX_BYTES: usize = 25 * 1024 * 1024;
+pub const MAX_BYTES: usize = crate::repo::MAX_COVER_BYTES;
 
 /// Largest edge, and most pixels, we will decode (a guard against decompression bombs).
 const MAX_DIMENSION: u32 = 16_000;

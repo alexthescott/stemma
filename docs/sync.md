@@ -68,6 +68,7 @@ be accepted). Failures are rate-limited per address and the replies reveal no mo
 | `POST /api/peer/projects/{uid}/signatures` | signatures for some snapshots |
 | `GET /api/peer/projects/{uid}/objects/{hash}?in={snapshot}` | one object (Range supported) |
 | `GET /api/peer/projects/{uid}/filemeta` | the project's file labels and notes, deletions included (never favorites) |
+| `GET /api/peer/projects/{uid}/picture` | the project's picture: version, plate roll and cover, read at once (see "Project pictures") |
 | `POST /api/peer/projects/{uid}/push/have` | push: which of these versions and chunks the receiver lacks, and how many bytes it can still take |
 | `PUT /api/peer/projects/{uid}/push/objects/{hash}?kind=` | push: store one version, file list or chunk (hash-checked) |
 | `POST /api/peer/projects/{uid}/push/finish` | push: record the versions and mirror lines, after everything is stored |
@@ -135,14 +136,48 @@ because of the limit.
 
 ### Labels and notes
 
-The last step of a pull merges the peer's file labels and notes into the local project. This is
-the one place a pull changes local state, because nothing can be lost: for a label the later
+The last step of a pull merges the peer's file labels and notes into the local project. This and
+the project's picture (below) are the only places a pull changes local state, because nothing can
+be lost: for a label the later
 change wins (ordered by time, with the node key breaking ties), and notes are only ever added or
 deleted, never edited. A deleted note and a cleared label are kept as markers, so a deletion
 travels and an older copy can't bring it back. A local change is always stamped later than
 anything this node has already seen for that file. Favorites belong to this node's users and are
 never sent. If the peer can't send labels and notes (an older node, or an error), the history
 is still pulled and the report says so.
+
+### Project pictures
+
+A project's picture (its plate roll and its cover, `docs/spec.md` 4.2 "Project pictures") is one
+record with a version and the time of its last change. A pull asks the peer for the record after
+the labels and notes and keeps whichever record is ahead:
+
+- Every re-roll, cover upload, and removal of a cover adds 1 to the version and stamps the time,
+  in the same transaction as the change. A removed cover is a record with no cover and a higher
+  version, so an older copy can't bring it back.
+- A higher version from the peer replaces roll and cover together; a lower one changes nothing.
+- An equal version with different content (both nodes changed it since they last met) goes to the
+  later change time; if the times are equal too, to the larger `(plate_roll, cover bytes)`, where
+  no cover sorts lowest. Both nodes pick the same winner, so they converge.
+- The record is read in one transaction on the peer and written in one on this node. Before
+  anything is written the record is checked, so a cut-off or bad transfer leaves the old picture as
+  it was: the cover must match its hash, be at most 1 MiB (a stored cover is a dithered 1-bit plate
+  of a few tens of KB; the 25 MB limit is for photos uploaded here, before dithering), start with
+  the PNG signature followed by an `IHDR` header whose width and height are each 1 to 4096; the
+  version must be 1 to 2^40; and the change time must be no more than one day ahead of this
+  node's clock, so a peer with a clock far in the future can't win every later tie.
+- The version stops at 2^40. A node already there still re-rolls, sets and removes covers; the
+  version stays at the ceiling and the change time decides between equal versions.
+
+Pictures travel by pull only, like labels and notes; a push carries history alone. To move a
+picture the other way, pull from the other node. A peer too old to send a picture is skipped
+without a word, and one that fails to send it doesn't stop the history pull; the report says so.
+
+Checking a node before downloading (`stemma peer check`, the fetch panel in the web UI) reads the
+peer's picture too, without changing anything, and says when a pull would replace this node's
+picture with a different one, so a project whose only difference is its picture still shows as
+something to download ("newer picture"). A peer that can't send its picture is checked as if the
+pictures matched. After the download, the result says which pictures were replaced.
 
 ## After a pull
 

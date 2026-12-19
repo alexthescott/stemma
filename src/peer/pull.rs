@@ -8,7 +8,10 @@ use crate::ingest::{normalize_relative, validate_paths};
 use crate::model::{Hash, Manifest, Snapshot};
 use crate::parallel::{retry, Attempt};
 use crate::repo::Who;
-use crate::repo::{Access, MetaMerge, MetaSet, PeerKind, RemovalEvent, RemovalKind, Repo};
+use crate::repo::{
+    Access, MetaMerge, MetaSet, PeerKind, Picture, PictureMerge, RemovalEvent, RemovalKind, Repo,
+    MAX_PICTURE_COVER_BYTES,
+};
 use crate::store::{BlobStore, MAX_CHUNK};
 use std::collections::{HashMap, HashSet};
 
@@ -18,6 +21,8 @@ const RETRY_STEP: std::time::Duration = std::time::Duration::from_millis(200);
 pub(crate) const MAX_SNAPSHOT_BYTES: u64 = 1024 * 1024;
 pub(crate) const MAX_MANIFEST_BYTES: u64 = 256 * 1024 * 1024;
 pub(crate) const MAX_CHUNK_BYTES: u64 = 2 * MAX_CHUNK as u64;
+/// A picture reply: the largest cover in base64, plus room for the rest of the record.
+const MAX_PICTURE_BYTES: u64 = (MAX_PICTURE_COVER_BYTES as u64).div_ceil(3) * 4 + 64 * 1024;
 
 pub trait Source: Sync {
     /// `(name, uid)` of the projects we may read.
@@ -36,6 +41,11 @@ pub trait Source: Sync {
     }
     /// Who may use the project over there, by cross-node identity; `None` from a node too old to say.
     fn members(&self, _uid: &str) -> Result<Option<Vec<RemoteMember>>, String> {
+        Ok(None)
+    }
+    /// The project's picture, its cover already checked against its hash; `None` from a node too
+    /// old to send one.
+    fn picture(&self, _uid: &str) -> Result<Option<Picture>, String> {
         Ok(None)
     }
 }
@@ -70,6 +80,9 @@ pub struct ProjectPull {
     pub meta: MetaMerge,
     /// Why labels and notes were not synced this time (history still was).
     pub meta_skipped: Option<String>,
+    pub picture: PictureMerge,
+    /// Why the picture was not brought in step this time (history still was).
+    pub picture_skipped: Option<String>,
     /// What the other node removed since the last pull. Everything stays here; this only says so.
     pub removals: Vec<Removed>,
     pub access: AccessChange,
@@ -334,6 +347,8 @@ pub fn pull_project_reporting(
     let wanted = src.since(uid, &have)?;
     // Labels and notes are a convenience: failing to read them never stops a pull of history.
     let meta = src.file_meta(uid);
+    // So is the picture (docs/sync.md, "Project pictures").
+    let picture = src.picture(uid);
     // On a first clone the member list decides who owns the copy, so failing to read it stops
     // the pull; later it only skips bringing access in step.
     let members = src.members(uid);
@@ -399,6 +414,16 @@ pub fn pull_project_reporting(
         Ok(Some(set)) => report.meta = repo.file_meta_merge(pid, &set)?,
         Ok(None) => {}
         Err(why) => report.meta_skipped = Some(why),
+    }
+    match picture.and_then(|p| match p {
+        Some(p) => repo.picture_adopt(pid, &p).map_err(|e| e.to_string()),
+        None => Ok(PictureMerge::Same),
+    }) {
+        Ok(merge) => report.picture = merge,
+        Err(why) => {
+            log_warn!("peer", "picture of {} not synced: {why}", report.name);
+            report.picture_skipped = Some(why);
+        }
     }
     Ok(report)
 }
@@ -697,6 +722,9 @@ pub struct PullPreview {
     /// About how many bytes would be downloaded (see [`Remote::missing_chunks`]).
     pub est_bytes: u64,
     pub lines: Vec<PreviewLine>,
+    /// A pull would replace this node's picture with a different one (docs/sync.md, "Project
+    /// pictures"). False when the peer can't say.
+    pub picture_differs: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
@@ -752,6 +780,13 @@ pub fn preview_pull(
             })
         })
         .collect();
+    let picture_differs = match &existing {
+        Some((pid, _)) => match src.picture(uid) {
+            Ok(Some(theirs)) => repo.picture_would_change(*pid, &theirs).unwrap_or(false),
+            Ok(None) | Err(_) => false,
+        },
+        None => false,
+    };
     Ok(PullPreview {
         project: remote_name.to_owned(),
         new_project: existing.is_none(),
@@ -762,6 +797,7 @@ pub fn preview_pull(
             .map(|c| estimate.get(c).copied().unwrap_or(0))
             .sum(),
         lines,
+        picture_differs,
     })
 }
 
@@ -945,6 +981,23 @@ impl Source for HttpSource<'_> {
         Ok(Some(parse_members(list)?))
     }
 
+    fn picture(&self, uid: &str) -> Result<Option<Picture>, String> {
+        let got = self.http.signed_get_bytes(
+            &format!("/api/peer/projects/{uid}/picture"),
+            &self.signer,
+            now(),
+            MAX_PICTURE_BYTES,
+        );
+        match got {
+            Ok(body) => serde_json::from_slice(&body)
+                .map(Some)
+                .map_err(|_| "the peer's picture was not understood".to_owned()),
+            // An older node without the route (an unshared project fails on `refs` instead).
+            Err(crate::net::error::ClientError::Server { status: 404, .. }) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     fn object(&self, uid: &str, id: &Hash, snapshot: &Hash, max: u64) -> Result<Vec<u8>, String> {
         self.http
             .signed_get_bytes(
@@ -1087,9 +1140,18 @@ mod tests {
         /// Adds a signature in an algorithm no build knows yet, beside each real one.
         future_signatures: AtomicBool,
         fail_meta: AtomicBool,
+        picture: Mutex<FakePicture>,
         /// Members as told to a pairing of this kind; `None` is a node without the route.
         members_kind: Mutex<Option<PeerKind>>,
         extra_ref: Mutex<Option<(String, Hash)>>,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum FakePicture {
+        Served,
+        Missing,
+        Unreadable,
+        NotPng,
     }
 
     impl Fake {
@@ -1106,6 +1168,7 @@ mod tests {
                 drop_signatures: AtomicBool::new(false),
                 future_signatures: AtomicBool::new(false),
                 fail_meta: AtomicBool::new(false),
+                picture: Mutex::new(FakePicture::Served),
                 members_kind: Mutex::new(None),
                 extra_ref: Mutex::new(None),
             }
@@ -1175,6 +1238,20 @@ mod tests {
                     })
                     .collect(),
             ))
+        }
+        fn picture(&self, _: &str) -> Result<Option<Picture>, String> {
+            let r = self.repo.lock().unwrap();
+            let mut p = r.picture_export(self.pid(&r)).map_err(|e| e.to_string())?;
+            match *self.picture.lock().unwrap() {
+                FakePicture::Served => Ok(Some(p)),
+                FakePicture::Missing => Ok(None),
+                FakePicture::Unreadable => Err("connection reset".into()),
+                FakePicture::NotPng => {
+                    p.version += 10;
+                    p.cover = Some(b"GIF89a".to_vec());
+                    Ok(Some(p))
+                }
+            }
         }
         fn file_meta(&self, _: &str) -> Result<Option<MetaSet>, String> {
             if self.fail_meta.load(Ordering::SeqCst) {
@@ -1338,6 +1415,60 @@ mod tests {
             .map(|l| (l.line.as_str(), l.change))
             .collect();
         assert_eq!(changed, [("main", "updated")]);
+    }
+
+    #[test]
+    fn a_preview_says_when_only_the_picture_would_change() {
+        let (_a, src, _head) = alice();
+        let (_b, mut bob) = node("bob");
+        assert!(
+            !preview_pull(&bob, &src, KEY, album(&src))
+                .unwrap()
+                .picture_differs
+        );
+        pull(&mut bob, &src).unwrap();
+        assert!(
+            !preview_pull(&bob, &src, KEY, album(&src))
+                .unwrap()
+                .picture_differs
+        );
+        {
+            let mut a = src.repo.lock().unwrap();
+            let pid = src.pid(&a);
+            a.reroll_plate(pid).unwrap();
+        }
+        let before = picture_of(&bob, &src.uid);
+        let p = preview_pull(&bob, &src, KEY, album(&src)).unwrap();
+        assert!(p.picture_differs);
+        assert_eq!(p.snapshots, 0);
+        assert_eq!(
+            picture_of(&bob, &src.uid),
+            before,
+            "a preview changes nothing"
+        );
+
+        for quiet in [
+            FakePicture::Missing,
+            FakePicture::Unreadable,
+            FakePicture::NotPng,
+        ] {
+            *src.picture.lock().unwrap() = quiet;
+            assert!(
+                !preview_pull(&bob, &src, KEY, album(&src))
+                    .unwrap()
+                    .picture_differs
+            );
+        }
+        *src.picture.lock().unwrap() = FakePicture::Served;
+        assert_eq!(
+            pull(&mut bob, &src).unwrap().picture,
+            PictureMerge::Replaced
+        );
+        assert!(
+            !preview_pull(&bob, &src, KEY, album(&src))
+                .unwrap()
+                .picture_differs
+        );
     }
 
     #[test]
@@ -1765,6 +1896,137 @@ mod tests {
         assert!(r.meta_skipped.is_some());
         let (pid, _) = bob.project_by_uid(&src.uid).unwrap().unwrap();
         assert_eq!(bob.line_head(pid, "main@alice").unwrap(), Some(head));
+    }
+
+    fn picture_of(r: &Repo, uid: &str) -> (Picture, u32) {
+        let pid = r.project_by_uid(uid).unwrap().unwrap().0;
+        (r.picture_export(pid).unwrap(), r.plate(pid).unwrap())
+    }
+
+    #[test]
+    fn a_pull_brings_the_cover_and_roll_so_both_nodes_show_the_same_picture() {
+        let (_a, src, _) = alice();
+        let png = crate::repo::test_png(b"alice's cover");
+        {
+            let mut a = src.repo.lock().unwrap();
+            let pid = src.pid(&a);
+            a.reroll_plate(pid).unwrap();
+            a.reroll_plate(pid).unwrap();
+            a.set_cover(pid, &png).unwrap();
+        }
+        let (_b, mut bob) = node("bob");
+        let r = pull(&mut bob, &src).unwrap();
+        assert_eq!(r.picture, PictureMerge::Replaced);
+        assert_eq!(r.picture_skipped, None);
+        let theirs = picture_of(&src.repo.lock().unwrap(), &src.uid);
+        let ours = picture_of(&bob, &src.uid);
+        assert_eq!(ours, theirs);
+        assert_eq!(ours.0.plate_roll, 2);
+        assert_eq!(ours.0.cover, Some(png));
+
+        let again = pull(&mut bob, &src).unwrap();
+        assert_eq!(again.picture, PictureMerge::Same);
+    }
+
+    #[test]
+    fn a_node_without_pictures_is_pulled_from_without_a_word() {
+        let (_a, src, _) = alice();
+        {
+            let mut a = src.repo.lock().unwrap();
+            let pid = src.pid(&a);
+            a.reroll_plate(pid).unwrap();
+        }
+        *src.picture.lock().unwrap() = FakePicture::Missing;
+        let (_b, mut bob) = node("bob");
+        let r = pull(&mut bob, &src).unwrap();
+        assert_eq!(r.snapshots, 2);
+        assert_eq!(r.picture, PictureMerge::Same);
+        assert_eq!(r.picture_skipped, None);
+        assert_eq!(picture_of(&bob, &src.uid).0.plate_roll, 0);
+    }
+
+    #[test]
+    fn a_picture_that_cannot_be_read_or_used_never_stops_a_pull_of_history() {
+        for bad in [FakePicture::Unreadable, FakePicture::NotPng] {
+            let (_a, src, head) = alice();
+            *src.picture.lock().unwrap() = bad;
+            let (_b, mut bob) = node("bob");
+            let r = pull(&mut bob, &src).unwrap();
+            assert_eq!(r.snapshots, 2);
+            assert!(r.picture_skipped.is_some());
+            assert_eq!(r.picture, PictureMerge::Same);
+            let (pid, _) = bob.project_by_uid(&src.uid).unwrap().unwrap();
+            assert_eq!(bob.line_head(pid, "main@alice").unwrap(), Some(head));
+            let (p, _) = picture_of(&bob, &src.uid);
+            assert_eq!((p.version, p.cover), (1, None));
+        }
+    }
+
+    fn picture_over_http(reply: Vec<u8>) -> Result<Option<Picture>, String> {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut sock, _)) = listener.accept() {
+                // The signed headers are large: read them all, or closing resets the reply.
+                let mut got = Vec::new();
+                let mut buf = [0u8; 4096];
+                while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match sock.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => got.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let _ = sock.write_all(&reply);
+            }
+        });
+        let server =
+            crate::net::host::parse_server_url(&format!("http://127.0.0.1:{port}")).unwrap();
+        let http = crate::net::http::Http::new(&server, None);
+        let key = crate::identity::NodeKey::generate();
+        let src = HttpSource {
+            http: &http,
+            signer: crate::identity::SignFor {
+                key: &key,
+                to: "them",
+            },
+        };
+        src.picture(&"ab".repeat(16))
+    }
+
+    fn reply(status: &str, body: &[u8]) -> Vec<u8> {
+        let mut r = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        r.extend_from_slice(body);
+        r
+    }
+
+    #[test]
+    fn a_picture_over_http_is_checked_and_a_node_without_the_route_is_none() {
+        assert_eq!(picture_over_http(reply("404 Not Found", b"")), Ok(None));
+
+        let good = Picture {
+            version: 3,
+            changed_at: 5,
+            plate_roll: 2,
+            cover: Some(b"\x89PNG\r\n\x1a\ncover".to_vec()),
+        };
+        let body = serde_json::to_vec(&good).unwrap();
+        assert_eq!(picture_over_http(reply("200 OK", &body)), Ok(Some(good)));
+
+        let mut v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        v["cover"]["hash"] = serde_json::json!("00".repeat(32));
+        let err = picture_over_http(reply("200 OK", &serde_json::to_vec(&v).unwrap()));
+        assert!(err.is_err(), "{err:?}");
+
+        let huge = vec![b' '; usize::try_from(MAX_PICTURE_BYTES).unwrap() + 1];
+        let err = picture_over_http(reply("200 OK", &huge)).unwrap_err();
+        assert!(err.contains("larger than allowed"), "{err}");
+
+        assert!(picture_over_http(reply("500 Internal Server Error", b"{}")).is_err());
     }
 
     #[test]

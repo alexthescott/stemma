@@ -173,9 +173,10 @@ export interface NodesOverview { node: ThisNode; peers: Peer[]; projects: string
 export interface PeerRemote { reachable: boolean; error?: string; may_fetch?: ProjectRef[]; may_push?: ProjectRef[] }
 
 export interface CheckedLine { line: string; change: string }
-export interface CheckedProject { project: string; new_project?: boolean; snapshots: number; est_bytes: number; lines: CheckedLine[] }
+/** `picture_differs`: a fetch would replace this node's picture of the project with a different one. */
+export interface CheckedProject { project: string; new_project?: boolean; snapshots: number; est_bytes: number; lines: CheckedLine[]; picture_differs?: boolean }
 export interface CheckResult { projects?: CheckedProject[]; room?: number | null }
-export interface FetchedProject { snapshots: number; bytes: number }
+export interface FetchedProject { project: string; snapshots: number; bytes: number; picture?: 'same' | 'kept' | 'replaced' }
 export interface PushPreview { snapshots: unknown[]; chunks: number; est_bytes: number; room?: number | null }
 export interface NodeJob {
   state: string;
