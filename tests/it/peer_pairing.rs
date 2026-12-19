@@ -8,7 +8,7 @@ struct Nodes {
     client_dir: PathBuf,
     a: PathBuf,
     url: String,
-    _server: Server,
+    server: Server,
 }
 
 fn init_store(client_dir: &Path, store: &Path) {
@@ -35,7 +35,7 @@ fn nodes() -> Nodes {
         client_dir,
         a,
         url,
-        _server: server,
+        server,
     }
 }
 
@@ -75,7 +75,12 @@ impl Nodes {
     }
 
     fn invite(&self) -> String {
-        let out = self.ok(&self.a, &["peer", "invite"]);
+        self.invite_on(&self.a)
+    }
+
+    /// A one-time pairing code from the node with the store `host`.
+    fn invite_on(&self, host: &Path) -> String {
+        let out = self.ok(host, &["peer", "invite"]);
         out.lines()
             .find_map(|l| l.strip_prefix("Pairing code: "))
             .expect("a code is printed")
@@ -1071,4 +1076,239 @@ fn a_pull_tells_the_server_which_new_projects_are_arriving_and_how_far() {
     );
     assert!(total > 2_000_000 && done > 2_000_000, "{left}");
     assert_eq!(left["waiting"], serde_json::json!([]));
+}
+
+// ---- two nodes with a synced folder each, and a chain of three ----
+
+/// A laptop (its own client dir) signed in to the node on `port` as that node's admin.
+fn laptop(n: &Nodes, name: &str, port: u16) -> PathBuf {
+    let dir = n.tmp.path().join(name);
+    let out = run(
+        &[
+            "login",
+            &format!("http://127.0.0.1:{port}"),
+            "--user",
+            "admin",
+            "--password-stdin",
+            "--device",
+            name,
+        ],
+        &dir,
+        Some(&format!("{PASSWORD}\n")),
+    );
+    assert!(out.status.success(), "{}", text(&out));
+    dir
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one round trip over two nodes and two laptops"
+)]
+fn a_folder_synced_to_one_node_reaches_a_folder_synced_to_another_and_back() {
+    let n = nodes();
+    let alice = laptop(&n, "alice-laptop", n.server.port);
+    let f = n.tmp.path().join("alice-music");
+    let fs_ = f.to_str().unwrap();
+    write(&f, "song.als", b"v1");
+    write(&f, "Samples/kick.wav", &noise(2_000_000, 3));
+    write(&f, "old.txt", b"will go");
+    client_ok(
+        &alice,
+        &[
+            "link", "album", "--dir", fs_, "--create", "--line", "shared",
+        ],
+    );
+    client_ok(&alice, &["sync", fs_]);
+
+    // Bob's node pairs with Alice's, pulls, and starts its own `shared` from hers.
+    let b = n.node("b");
+    let code = n.invite();
+    n.ok(
+        &b,
+        &[
+            "peer", "add", &n.url, "--code", &code, "--as", "bob", "--name", "alice",
+        ],
+    );
+    n.allow("bob", "album");
+    n.ok(&b, &["peer", "pull", "alice"]);
+    n.ok(
+        &b,
+        &[
+            "fork",
+            "album",
+            "--from",
+            "shared@alice",
+            "--line",
+            "shared",
+        ],
+    );
+    // A pulled copy belongs to Alice's people; Bob's admin starts as a viewer and needs editor
+    // access to sync a folder up.
+    n.ok(
+        &b,
+        &["project", "share", "album", "admin", "--access", "editor"],
+    );
+
+    // Bob's laptop, signed in to his own node, downloads exactly Alice's folder.
+    let b_server = serve(&b);
+    let bob = laptop(&n, "bob-laptop", b_server.port);
+    let g = n.tmp.path().join("bob-music");
+    fs::create_dir_all(&g).unwrap();
+    let gs = g.to_str().unwrap();
+    client_ok(&bob, &["link", "album", "--dir", gs, "--line", "shared"]);
+    let out = client_ok(&bob, &["sync", "--down", gs]);
+    assert!(out.contains("3 files written"), "{out}");
+    assert_eq!(tree(&g), tree(&f));
+    assert!(
+        client_ok(&bob, &["sync", gs]).contains("Up to date"),
+        "no phantom changes after the trip"
+    );
+
+    // Bob edits, adds and deletes; his node takes it as a new version of his `shared`.
+    let mut kick = noise(2_000_000, 3);
+    kick[700_000] ^= 1;
+    write(&g, "Samples/kick.wav", &kick);
+    write(&g, "Bounces/mix.wav", &noise(300_000, 4));
+    fs::remove_file(g.join("old.txt")).unwrap();
+    client_ok(&bob, &["sync", gs]);
+    // Alice's node knows nothing of it yet, so her folder has nothing to fetch.
+    assert!(client_ok(&alice, &["sync", "--down", fs_]).contains("Up to date"));
+
+    // Alice's node pairs the other way round and moves her line forward to his (hers is an
+    // ancestor, so nothing is lost); her folder follows.
+    let code = n.invite_on(&b);
+    let b_url = format!("http://127.0.0.1:{}", b_server.port);
+    n.ok(
+        &n.a,
+        &[
+            "peer",
+            "add",
+            &b_url,
+            "--code",
+            &code,
+            "--as",
+            "alicenode",
+            "--name",
+            "bobnode",
+        ],
+    );
+    // Bob's node identifies Alice's by her first pairing, so the grant goes on "alice": one given
+    // to "alicenode" never takes effect (docs/known-bugs.md, "Pairing both ways").
+    n.ok(&b, &["peer", "cloning", "alice", "on"]);
+    n.ok(&b, &["peer", "allow", "alice", "album"]);
+    let out = n.ok(&n.a, &["peer", "sync", "bobnode", "--ff"]);
+    // Bob's later pulls keep the access he gave himself.
+    n.ok(&b, &["peer", "pull", "alice"]);
+    assert!(client_ok(&bob, &["sync", gs]).contains("Up to date"));
+    assert!(out.contains("moved forward"), "{out}");
+    let out = client_ok(&alice, &["sync", "--down", fs_]);
+    assert!(
+        out.contains("2 files written") && out.contains("1 removed"),
+        "{out}"
+    );
+    assert_eq!(tree(&f), tree(&g));
+    assert!(client_ok(&alice, &["sync", fs_]).contains("Up to date"));
+
+    // Both change the same file and sync to their own node: diverged. Neither node moves the
+    // other's work onto its line, and neither folder is touched.
+    write(&f, "song.als", b"alice's take");
+    client_ok(&alice, &["sync", fs_]);
+    write(&g, "song.als", b"bob's take");
+    client_ok(&bob, &["sync", gs]);
+    let out = n.ok(&b, &["peer", "sync", "alice", "--ff"]);
+    assert!(out.contains("diverged from shared@alice"), "{out}");
+    let out = n.ok(&n.a, &["peer", "sync", "bobnode", "--ff"]);
+    assert!(out.contains("diverged from shared@bobnode"), "{out}");
+    assert!(client_ok(&bob, &["sync", "--down", gs]).contains("Up to date"));
+    assert!(client_ok(&alice, &["sync", "--down", fs_]).contains("Up to date"));
+    assert_eq!(fs::read(g.join("song.als")).unwrap(), b"bob's take");
+    assert_eq!(fs::read(f.join("song.als")).unwrap(), b"alice's take");
+    n.ok(&n.a, &["verify"]);
+    n.ok(&b, &["verify"]);
+}
+
+#[test]
+fn in_a_chain_of_three_only_the_middle_nodes_own_lines_travel_on() {
+    let (n, b, src) = paired_with_album();
+    n.ok(&b, &["peer", "sync", "alice", "--ff"]);
+    let b_server = serve(&b);
+    let b_url = format!("http://127.0.0.1:{}", b_server.port);
+
+    // Carol pairs with Bob only, never with Alice.
+    let c = n.node("c");
+    let code = n.invite_on(&b);
+    n.ok(
+        &c,
+        &[
+            "peer", "add", &b_url, "--code", &code, "--as", "carol", "--name", "bob",
+        ],
+    );
+    n.ok(&b, &["peer", "cloning", "carol", "on"]);
+    n.ok(&b, &["peer", "allow", "carol", "album"]);
+    let out = n.ok(&c, &["peer", "pull", "bob"]);
+    assert!(out.contains("main@bob"), "{out}");
+
+    // Bob's own main arrives with Alice's files byte for byte; his mirror of Alice does not.
+    let co = n.tmp.path().join("carol-co1");
+    n.ok(
+        &c,
+        &[
+            "checkout",
+            "album",
+            "main@bob",
+            "--to",
+            co.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(tree(&co), tree(&src));
+    let status = n.ok(&c, &["peer", "status"]);
+    assert!(
+        !status.contains("@alice"),
+        "a mirror was passed on:\n{status}"
+    );
+    n.fails(&c, &["log", "album", "--line", "main@alice"]);
+    n.fails(&c, &["log", "album", "--line", "main@alice@bob"]);
+    // Alice signed the version and Carol has never paired with her: flagged, not refused.
+    let log = n.ok(&c, &["log", "album", "--line", "main@bob"]);
+    assert!(log.contains("by a key you have not paired with"), "{log}");
+    n.ok(&c, &["verify"]);
+
+    // Alice adds a version. It reaches Carol only once Bob has taken it onto his own line.
+    write(&src, "notes.txt", b"v2 from alice");
+    n.ok(
+        &n.a,
+        &[
+            "snapshot",
+            "album",
+            "--dir",
+            src.to_str().unwrap(),
+            "-m",
+            "second",
+        ],
+    );
+    let out = n.ok(&c, &["peer", "pull", "bob"]);
+    assert!(out.contains("0 new version(s)"), "{out}");
+    n.ok(&b, &["peer", "pull", "alice"]);
+    let out = n.ok(&c, &["peer", "pull", "bob"]);
+    assert!(
+        out.contains("0 new version(s)"),
+        "a pulled mirror is not passed on: {out}"
+    );
+    n.ok(&b, &["peer", "sync", "alice", "--ff"]);
+    let out = n.ok(&c, &["peer", "pull", "bob"]);
+    assert!(out.contains("1 new version(s), 1 chunk(s)"), "{out}");
+    let co2 = n.tmp.path().join("carol-co2");
+    n.ok(
+        &c,
+        &[
+            "checkout",
+            "album",
+            "main@bob",
+            "--to",
+            co2.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(tree(&co2), tree(&src));
+    n.ok(&c, &["verify"]);
 }
