@@ -36,6 +36,7 @@ async fn editors_set_a_cover_and_everyone_with_access_sees_a_dithered_plate() {
     let r = get(&w.e.app, COVER, tok).await;
     assert_eq!(r.status, StatusCode::OK);
     assert_eq!(r.header("content-type"), "image/png");
+    assert_eq!(r.header("x-content-type-options"), "nosniff");
     let plate = image::load_from_memory(&r.body).unwrap().to_luma_alpha8();
     assert_eq!((plate.width(), plate.height()), (640, 480));
     assert!(plate.pixels().all(|p| p.0 == [0, 255] || p.0 == [0, 0]));

@@ -3,13 +3,41 @@
 
 use super::{ProjectId, Repo, RepoError, Result};
 use crate::db::{from_sql_int, to_sql_int};
-use rusqlite::{params, OptionalExtension, Transaction};
+use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
-/// The most a cover may be, uploaded or pulled from a peer.
+/// The most an uploaded photo may be, before it is dithered into a cover.
 pub const MAX_COVER_BYTES: usize = 25 * 1024 * 1024;
 
+/// The most a cover pulled from a peer may be: docs/sync.md, "Project pictures".
+pub const MAX_PICTURE_COVER_BYTES: usize = 1024 * 1024;
+
+/// The highest picture version; local changes stop counting here (docs/sync.md, "Project
+/// pictures").
+pub const MAX_PICTURE_VERSION: u64 = 1 << 40;
+
+/// How far ahead of this node's clock a received change time may be.
+const MAX_PICTURE_FUTURE_SECS: u64 = 86_400;
+
+/// The largest width or height a pulled cover's PNG header may give.
+const MAX_PICTURE_SIDE: u32 = 4096;
+
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+/// Whether `png` starts with the PNG signature and an `IHDR` chunk of a sane size.
+fn png_header_ok(png: &[u8]) -> bool {
+    let Some(rest) = png.strip_prefix(PNG_SIGNATURE) else {
+        return false;
+    };
+    let Some(ihdr) = rest.get(..16) else {
+        return false;
+    };
+    let side = |b: &[u8]| u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
+    ihdr[..4] == 13u32.to_be_bytes()
+        && &ihdr[4..8] == b"IHDR"
+        && (1..=MAX_PICTURE_SIDE).contains(&side(&ihdr[8..12]))
+        && (1..=MAX_PICTURE_SIDE).contains(&side(&ihdr[12..16]))
+}
 
 /// A project's whole picture as one node holds it. On the wire the cover is
 /// `{ "hash": <blake3 hex>, "png": <base64> }`, and a cover whose bytes don't match its hash is
@@ -53,17 +81,20 @@ impl Picture {
 
     fn validate(&self) -> Result<()> {
         let max = u64::try_from(i64::MAX).unwrap_or(u64::MAX);
-        if self.version == 0 || self.version > max || self.changed_at > max || self.plate_roll > max
+        if self.version == 0
+            || self.version > MAX_PICTURE_VERSION
+            || self.changed_at > max
+            || self.plate_roll > max
         {
             return Err(RepoError::Invalid(
                 "a picture record is out of range".into(),
             ));
         }
         if let Some(png) = &self.cover {
-            if png.len() > MAX_COVER_BYTES {
+            if png.len() > MAX_PICTURE_COVER_BYTES {
                 return Err(RepoError::Invalid("a cover is too large".into()));
             }
-            if !png.starts_with(PNG_SIGNATURE) {
+            if !png_header_ok(png) {
                 return Err(RepoError::Invalid("a cover is not a PNG".into()));
             }
         }
@@ -117,9 +148,9 @@ mod cover_wire {
 /// Inside the transaction of the change it records.
 fn bump_picture(tx: &Transaction, project: ProjectId, now: u64) -> Result<()> {
     tx.execute(
-        "UPDATE projects SET picture_version = picture_version + 1, picture_changed_at = ?2
-         WHERE id = ?1",
-        params![project, to_sql_int(now)],
+        "UPDATE projects SET picture_version = MIN(picture_version + 1, ?3),
+         picture_changed_at = ?2 WHERE id = ?1",
+        params![project, to_sql_int(now), to_sql_int(MAX_PICTURE_VERSION)],
     )?;
     Ok(())
 }
@@ -211,7 +242,15 @@ impl Repo {
     pub fn picture_adopt(&mut self, project: ProjectId, theirs: &Picture) -> Result<PictureMerge> {
         theirs.validate()?;
         let now = self.now();
-        let tx = self.conn.transaction()?;
+        if theirs.changed_at > now.saturating_add(MAX_PICTURE_FUTURE_SECS) {
+            return Err(RepoError::Invalid(
+                "a picture was changed in the future".into(),
+            ));
+        }
+        // Immediate: a writer between our read and write would otherwise fail it with BUSY.
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let ours = read_picture(&tx, project)?;
         if theirs.rank() <= ours.rank() {
             return Ok(if theirs.same_content(&ours) {
@@ -289,17 +328,34 @@ impl Repo {
     }
 }
 
+/// PNG signature and a `width` x `height` header, then `tag`: enough for a picture's checks.
+#[cfg(test)]
+pub(crate) fn test_png_sized(width: u32, height: u32, tag: &[u8]) -> Vec<u8> {
+    let mut out = PNG_SIGNATURE.to_vec();
+    out.extend_from_slice(&13u32.to_be_bytes());
+    out.extend_from_slice(b"IHDR");
+    out.extend_from_slice(&width.to_be_bytes());
+    out.extend_from_slice(&height.to_be_bytes());
+    out.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0, 0]);
+    out.extend_from_slice(tag);
+    out
+}
+
+#[cfg(test)]
+pub(crate) fn test_png(tag: &[u8]) -> Vec<u8> {
+    test_png_sized(640, 480, tag)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{DataDir, ProjectId, Repo};
-    use super::{Picture, PictureMerge, MAX_COVER_BYTES};
+    use super::{
+        test_png as png, test_png_sized, Picture, PictureMerge, MAX_PICTURE_COVER_BYTES,
+        MAX_PICTURE_VERSION,
+    };
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;
     use tempfile::TempDir;
-
-    fn png(tag: &[u8]) -> Vec<u8> {
-        [b"\x89PNG\r\n\x1a\n".as_slice(), tag].concat()
-    }
 
     /// A node whose clock the test sets.
     fn timed_node() -> (TempDir, Repo, Arc<AtomicU64>, ProjectId) {
@@ -439,11 +495,22 @@ mod tests {
             cover: Some(cover),
         };
         let mut oversize = png(b"");
-        oversize.resize(MAX_COVER_BYTES + 1, 0);
+        oversize.resize(MAX_PICTURE_COVER_BYTES + 1, 0);
+        let mut largest = png(b"");
+        largest.resize(MAX_PICTURE_COVER_BYTES, 0);
+        assert!(ahead(largest).validate().is_ok());
         for bad in [
             ahead(b"GIF89a".to_vec()),
             ahead(Vec::new()),
             ahead(oversize),
+            ahead(b"\x89PNG\r\n\x1a\n".to_vec()),
+            ahead(b"\x89PNG\r\n\x1a\nnot a header at all, just bytes".to_vec()),
+            ahead(test_png_sized(5000, 480, b"")),
+            ahead(test_png_sized(640, 0, b"")),
+            Picture {
+                version: MAX_PICTURE_VERSION + 1,
+                ..ahead(png(b"x"))
+            },
             Picture {
                 version: u64::MAX,
                 ..ahead(png(b"x"))
@@ -467,6 +534,72 @@ mod tests {
         );
         assert!(serde_json::from_value::<Picture>(wire).is_err());
         assert_eq!(b.picture_export(pb).unwrap(), before);
+    }
+
+    #[test]
+    fn a_picture_changed_more_than_a_day_ahead_of_our_clock_is_refused() {
+        let (_b, mut b, clock, pb) = timed_node();
+        clock.store(1_000_000, Ordering::SeqCst);
+        let before = b.picture_export(pb).unwrap();
+        let at = |changed_at| Picture {
+            version: 5,
+            changed_at,
+            plate_roll: 3,
+            cover: None,
+        };
+        assert!(b.picture_adopt(pb, &at(1_000_000 + 86_401)).is_err());
+        assert_eq!(b.picture_export(pb).unwrap(), before);
+        assert_eq!(
+            b.picture_adopt(pb, &at(1_000_000 + 86_400)).unwrap(),
+            PictureMerge::Replaced
+        );
+    }
+
+    #[test]
+    fn a_node_at_the_version_ceiling_still_changes_its_picture() {
+        let (_b, mut b, clock, pb) = timed_node();
+        let top = Picture {
+            version: MAX_PICTURE_VERSION,
+            changed_at: 900,
+            plate_roll: 1,
+            cover: None,
+        };
+        b.picture_adopt(pb, &top).unwrap();
+        clock.store(2000, Ordering::SeqCst);
+        b.reroll_plate(pb).unwrap();
+        b.set_cover(pb, &png(b"a")).unwrap();
+        assert!(b.clear_cover(pb).unwrap());
+        let got = b.picture_export(pb).unwrap();
+        assert_eq!(
+            (got.version, got.changed_at, got.plate_roll),
+            (MAX_PICTURE_VERSION, 2000, 2)
+        );
+    }
+
+    #[test]
+    fn a_dithered_cover_as_set_cover_stores_it_passes_the_checks() {
+        // Noise is the worst case for size.
+        let mut seed = 7u32;
+        let photo = image::RgbImage::from_fn(1200, 900, |_, _| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            let [a, b, c, _] = seed.to_le_bytes();
+            image::Rgb([a, b, c])
+        });
+        let mut bytes = Vec::new();
+        photo
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let plate = crate::preview::dither::plate_png(&bytes).unwrap();
+        let p = Picture {
+            version: 2,
+            changed_at: 1,
+            plate_roll: 0,
+            cover: Some(plate),
+        };
+        assert!(p.validate().is_ok(), "{} bytes", p.cover.unwrap().len());
     }
 
     #[test]

@@ -10,7 +10,7 @@ use crate::parallel::{retry, Attempt};
 use crate::repo::Who;
 use crate::repo::{
     Access, MetaMerge, MetaSet, PeerKind, Picture, PictureMerge, RemovalEvent, RemovalKind, Repo,
-    MAX_COVER_BYTES,
+    MAX_PICTURE_COVER_BYTES,
 };
 use crate::store::{BlobStore, MAX_CHUNK};
 use std::collections::{HashMap, HashSet};
@@ -22,7 +22,7 @@ pub(crate) const MAX_SNAPSHOT_BYTES: u64 = 1024 * 1024;
 pub(crate) const MAX_MANIFEST_BYTES: u64 = 256 * 1024 * 1024;
 pub(crate) const MAX_CHUNK_BYTES: u64 = 2 * MAX_CHUNK as u64;
 /// A picture reply: the largest cover in base64, plus room for the rest of the record.
-const MAX_PICTURE_BYTES: u64 = (MAX_COVER_BYTES as u64).div_ceil(3) * 4 + 64 * 1024;
+const MAX_PICTURE_BYTES: u64 = (MAX_PICTURE_COVER_BYTES as u64).div_ceil(3) * 4 + 64 * 1024;
 
 pub trait Source: Sync {
     /// `(name, uid)` of the projects we may read.
@@ -1843,7 +1843,7 @@ mod tests {
     #[test]
     fn a_pull_brings_the_cover_and_roll_so_both_nodes_show_the_same_picture() {
         let (_a, src, _) = alice();
-        let png = b"\x89PNG\r\n\x1a\nalice's cover".to_vec();
+        let png = crate::repo::test_png(b"alice's cover");
         {
             let mut a = src.repo.lock().unwrap();
             let pid = src.pid(&a);
