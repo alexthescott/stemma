@@ -67,18 +67,38 @@ export function describeCheck(result, fmt) {
     const out = [];
     for (const p of result.projects || []) {
         const news = p.lines.filter((l) => l.change !== 'same');
+        const picture = !p.new_project && !!p.picture_differs;
+        const history = p.snapshots > 0 || news.length > 0;
         let text;
         if (p.new_project)
             text = `new to you · ${plural(p.snapshots, 'version')}, ${approx(p.est_bytes, fmt)}`;
-        else if (p.snapshots === 0 && news.length === 0)
-            text = 'nothing new';
+        else if (!history)
+            text = picture ? 'new picture' : 'nothing new';
         else
-            text = `${plural(p.snapshots, 'new version')}, ${approx(p.est_bytes, fmt)}`;
+            text = `${plural(p.snapshots, 'new version')}, ${approx(p.est_bytes, fmt)}${picture ? ' · new picture' : ''}`;
         out.push({
             project: p.project, text, snapshots: p.snapshots, bytes: p.est_bytes,
             lines: news.map((l) => `${l.line} (${l.change})`),
-            nothing: p.snapshots === 0 && !p.new_project && news.length === 0,
+            picture,
+            nothing: !p.new_project && !history && !picture,
         });
     }
     return out;
+}
+/** The download button's words for what a check offered. */
+export function downloadLabel(rows, fmt) {
+    const versions = rows.reduce((n, r) => n + r.snapshots, 0);
+    if (versions === 0)
+        return `download ${plural(rows.filter((r) => r.picture).length, 'new picture')}`;
+    return `download ${plural(versions, 'version')} (about ${fmt(rows.reduce((n, r) => n + r.bytes, 0))})`;
+}
+/** What a finished fetch brought, in words. */
+export function describeFetched(done, peer, fmt) {
+    const versions = done.reduce((n, p) => n + p.snapshots, 0);
+    const bytes = done.reduce((n, p) => n + p.bytes, 0);
+    let text = `done: ${plural(versions, 'version')}, ${fmt(bytes)} from ${peer}. their lines are here as copies named line@${peer}; yours did not move.`;
+    const replaced = done.filter((p) => p.picture === 'replaced').map((p) => p.project);
+    if (replaced.length > 0)
+        text += ` the picture of ${replaced.join(', ')} was replaced by ${peer}’s.`;
+    return text;
 }

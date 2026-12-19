@@ -1,6 +1,6 @@
 // Looking changes nothing; the download is a second, separate press.
-import { h, fmtBytes, plural } from './dom.js';
-import { runJob, describeCheck } from './jobs.js';
+import { h, fmtBytes } from './dom.js';
+import { runJob, describeCheck, describeFetched, downloadLabel } from './jobs.js';
 import { errorText } from './util.js';
 /** `peer`: the node's name here. `project`: the node's name for one project, or null for
   *  everything it shares. */
@@ -54,8 +54,7 @@ export function fetchPanel(peer, project, onDone) {
         if (!anything)
             return;
         const bytes = rows.reduce((n, r) => n + r.bytes, 0);
-        const versions = rows.reduce((n, r) => n + r.snapshots, 0);
-        const btn = h('button', { class: 'button primary download', type: 'button', onclick: () => download(btn) }, `download ${plural(versions, 'version')} (about ${fmtBytes(bytes)})`);
+        const btn = h('button', { class: 'button primary download', type: 'button', onclick: () => download(btn) }, downloadLabel(rows, fmtBytes));
         actions.append(btn);
         if (result.room != null && bytes > result.room) {
             btn.disabled = true;
@@ -76,10 +75,8 @@ export function fetchPanel(peer, project, onDone) {
                 return;
             }
             const done = job.result.projects || [];
-            const versions = done.reduce((n, p) => n + p.snapshots, 0);
-            const bytes = done.reduce((n, p) => n + p.bytes, 0);
             status.className = 'muted';
-            status.textContent = `done: ${plural(versions, 'version')}, ${fmtBytes(bytes)} from ${peer}. their lines are here as copies named line@${peer}; yours did not move.`;
+            status.textContent = describeFetched(done, peer, fmtBytes);
             btn.remove();
             lookBtn.disabled = false;
             onDone?.();

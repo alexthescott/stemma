@@ -237,16 +237,31 @@ impl Repo {
         read_picture(&self.conn, project)
     }
 
-    /// Keeps whichever record is ahead, ours or `theirs` (docs/sync.md, "Project pictures"). A
-    /// record that fails its checks changes nothing.
-    pub fn picture_adopt(&mut self, project: ProjectId, theirs: &Picture) -> Result<PictureMerge> {
+    /// Every check a received record must pass before it is compared with ours.
+    fn picture_acceptable(&self, theirs: &Picture) -> Result<()> {
         theirs.validate()?;
-        let now = self.now();
-        if theirs.changed_at > now.saturating_add(MAX_PICTURE_FUTURE_SECS) {
+        if theirs.changed_at > self.now().saturating_add(MAX_PICTURE_FUTURE_SECS) {
             return Err(RepoError::Invalid(
                 "a picture was changed in the future".into(),
             ));
         }
+        Ok(())
+    }
+
+    /// Whether [`Repo::picture_adopt`] would show a different picture. Reads only.
+    pub fn picture_would_change(&self, project: ProjectId, theirs: &Picture) -> Result<bool> {
+        if self.picture_acceptable(theirs).is_err() {
+            return Ok(false);
+        }
+        let ours = read_picture(&self.conn, project)?;
+        Ok(theirs.rank() > ours.rank() && !theirs.same_content(&ours))
+    }
+
+    /// Keeps whichever record is ahead, ours or `theirs` (docs/sync.md, "Project pictures"). A
+    /// record that fails its checks changes nothing.
+    pub fn picture_adopt(&mut self, project: ProjectId, theirs: &Picture) -> Result<PictureMerge> {
+        self.picture_acceptable(theirs)?;
+        let now = self.now();
         // Immediate: a writer between our read and write would otherwise fail it with BUSY.
         let tx = self
             .conn

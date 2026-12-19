@@ -635,6 +635,7 @@ fn a_pull_carries_the_projects_picture_between_two_real_nodes() {
     let (n, b, _) = paired_with_album();
     let a_port: u16 = n.url.rsplit(':').next().unwrap().parse().unwrap();
     let a_token = sign_in(&n, a_port, "aclient");
+    n.ok(&b, &["peer", "pull", "alice"]);
     for _ in 0..2 {
         let (code, body) = raw(a_port, "POST", "/api/projects/album/plate", Some(&a_token));
         assert_eq!(code, 200, "{body}");
@@ -648,8 +649,18 @@ fn a_pull_carries_the_projects_picture_between_two_real_nodes() {
         200
     );
 
+    let out = n.ok(&b, &["peer", "check", "alice"]);
+    assert!(
+        out.contains("0 new version(s)") && out.contains("new picture"),
+        "{out}"
+    );
+    let out = n.ok(&b, &["peer", "check", "alice", "--json"]);
+    assert!(out.contains("\"picture_differs\":true"), "{out}");
+
     let out = n.ok(&b, &["peer", "pull", "alice"]);
     assert!(out.contains("picture was replaced by alice's"), "{out}");
+    let out = n.ok(&b, &["peer", "check", "alice"]);
+    assert!(!out.contains("new picture"), "{out}");
 
     let b_server = serve(&b);
     let b_token = sign_in(&n, b_server.port, "bclient");

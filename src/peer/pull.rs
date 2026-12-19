@@ -722,6 +722,9 @@ pub struct PullPreview {
     /// About how many bytes would be downloaded (see [`Remote::missing_chunks`]).
     pub est_bytes: u64,
     pub lines: Vec<PreviewLine>,
+    /// A pull would replace this node's picture with a different one (docs/sync.md, "Project
+    /// pictures"). False when the peer can't say.
+    pub picture_differs: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
@@ -777,6 +780,13 @@ pub fn preview_pull(
             })
         })
         .collect();
+    let picture_differs = match &existing {
+        Some((pid, _)) => match src.picture(uid) {
+            Ok(Some(theirs)) => repo.picture_would_change(*pid, &theirs).unwrap_or(false),
+            Ok(None) | Err(_) => false,
+        },
+        None => false,
+    };
     Ok(PullPreview {
         project: remote_name.to_owned(),
         new_project: existing.is_none(),
@@ -787,6 +797,7 @@ pub fn preview_pull(
             .map(|c| estimate.get(c).copied().unwrap_or(0))
             .sum(),
         lines,
+        picture_differs,
     })
 }
 
@@ -1406,6 +1417,60 @@ mod tests {
             .map(|l| (l.line.as_str(), l.change))
             .collect();
         assert_eq!(changed, [("main", "updated")]);
+    }
+
+    #[test]
+    fn a_preview_says_when_only_the_picture_would_change() {
+        let (_a, src, _head) = alice();
+        let (_b, mut bob) = node("bob");
+        assert!(
+            !preview_pull(&bob, &src, KEY, album(&src))
+                .unwrap()
+                .picture_differs
+        );
+        pull(&mut bob, &src).unwrap();
+        assert!(
+            !preview_pull(&bob, &src, KEY, album(&src))
+                .unwrap()
+                .picture_differs
+        );
+        {
+            let mut a = src.repo.lock().unwrap();
+            let pid = src.pid(&a);
+            a.reroll_plate(pid).unwrap();
+        }
+        let before = picture_of(&bob, &src.uid);
+        let p = preview_pull(&bob, &src, KEY, album(&src)).unwrap();
+        assert!(p.picture_differs);
+        assert_eq!(p.snapshots, 0);
+        assert_eq!(
+            picture_of(&bob, &src.uid),
+            before,
+            "a preview changes nothing"
+        );
+
+        for quiet in [
+            FakePicture::Missing,
+            FakePicture::Unreadable,
+            FakePicture::NotPng,
+        ] {
+            *src.picture.lock().unwrap() = quiet;
+            assert!(
+                !preview_pull(&bob, &src, KEY, album(&src))
+                    .unwrap()
+                    .picture_differs
+            );
+        }
+        *src.picture.lock().unwrap() = FakePicture::Served;
+        assert_eq!(
+            pull(&mut bob, &src).unwrap().picture,
+            PictureMerge::Replaced
+        );
+        assert!(
+            !preview_pull(&bob, &src, KEY, album(&src))
+                .unwrap()
+                .picture_differs
+        );
     }
 
     #[test]
