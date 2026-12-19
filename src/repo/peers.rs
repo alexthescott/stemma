@@ -111,7 +111,7 @@ fn insert_peer(
     pubkey: &str,
     url: Option<&str>,
     now: i64,
-) -> Result<Peer> {
+) -> Result<(Peer, Paired)> {
     super::validate_name("peer", name)?;
     // The name comes from the other node and is handed to `stemma peer ...` as an argument.
     if name.starts_with('-') {
@@ -124,10 +124,32 @@ fn insert_peer(
             "peer name is longer than {MAX_PEER_NAME} bytes"
         )));
     }
+    // why: docs/sync.md, "Pairing the other way round". A bound peer is stored under its id, so
+    // its Ed25519 key is found through the keys pinned for it.
+    let known: Option<i64> = tx
+        .query_row(
+            "SELECT id FROM peers WHERE pubkey = ?1
+                OR pubkey IN (SELECT node FROM node_keys WHERE pubkey = ?1)",
+            params![pubkey],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = known {
+        tx.execute(
+            "UPDATE peers SET url = COALESCE(?1, url) WHERE id = ?2",
+            params![url, id],
+        )?;
+        let peer = tx.query_row(
+            &format!("SELECT {PEER_COLS} FROM peers WHERE id = ?1"),
+            params![id],
+            peer_row,
+        )?;
+        return Ok((peer, Paired::Already));
+    }
     let taken: Option<String> = tx
         .query_row(
-            "SELECT name FROM peers WHERE name = ?1 OR pubkey = ?2",
-            params![name, pubkey],
+            "SELECT name FROM peers WHERE name = ?1",
+            params![name],
             |r| r.get(0),
         )
         .optional()?;
@@ -139,17 +161,28 @@ fn insert_peer(
         params![name, pubkey, url, now],
     )?;
     super::node_keys::pin_paired_key(tx, pubkey, now)?;
-    Ok(Peer {
-        id: tx.last_insert_rowid(),
-        name: name.to_owned(),
-        pubkey: pubkey.to_owned(),
-        url: url.map(str::to_owned),
-        created_at: from_sql_int(now),
-        last_seen: None,
-        signin_allowed: false,
-        kind: PeerKind::Other,
-        cloning: None,
-    })
+    Ok((
+        Peer {
+            id: tx.last_insert_rowid(),
+            name: name.to_owned(),
+            pubkey: pubkey.to_owned(),
+            url: url.map(str::to_owned),
+            created_at: from_sql_int(now),
+            last_seen: None,
+            signin_allowed: false,
+            kind: PeerKind::Other,
+            cloning: None,
+        },
+        Paired::New,
+    ))
+}
+
+/// Whether a pairing made a new peer record or found the node already paired here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Paired {
+    New,
+    /// Kept with its name and grants; only its address may have changed.
+    Already,
 }
 
 const PEER_COLS: &str =
@@ -191,11 +224,21 @@ impl Repo {
     }
 
     pub fn add_peer(&mut self, name: &str, pubkey: &str, url: Option<&str>) -> Result<Peer> {
+        Ok(self.pair_peer(name, pubkey, url)?.0)
+    }
+
+    /// [`Repo::add_peer`], saying whether the node was already paired (then `name` is ignored).
+    pub fn pair_peer(
+        &mut self,
+        name: &str,
+        pubkey: &str,
+        url: Option<&str>,
+    ) -> Result<(Peer, Paired)> {
         let now = to_sql_int(self.now());
         let tx = self.conn.transaction()?;
-        let peer = insert_peer(&tx, name, pubkey, url, now)?;
+        let paired = insert_peer(&tx, name, pubkey, url, now)?;
         tx.commit()?;
-        Ok(peer)
+        Ok(paired)
     }
 
     /// Finds the open invite matching `proof`, spends it and records the peer in one transaction; a
@@ -235,7 +278,7 @@ impl Repo {
             "DELETE FROM peer_invites WHERE code_hash = ?1",
             params![secret],
         )?;
-        let peer = insert_peer(&tx, name, joiner_pubkey, url, now)?;
+        let (peer, _) = insert_peer(&tx, name, joiner_pubkey, url, now)?;
         tx.commit()?;
         Ok(Some((peer, secret)))
     }
@@ -608,7 +651,9 @@ mod tests {
             .add_peer("bob", &"aa".repeat(32), Some("http://b:1"))
             .unwrap();
         assert!(r.add_peer("bob", &"bb".repeat(32), None).is_err());
-        assert!(r.add_peer("carol", &"aa".repeat(32), None).is_err());
+        // The same key under another name is the same node: its record is kept, not doubled.
+        let again = r.pair_peer("carol", &"aa".repeat(32), None).unwrap();
+        assert_eq!(again, (p.clone(), Paired::Already));
         assert!(r.add_peer("--data-dir=/x", &"dd".repeat(32), None).is_err());
         assert_eq!(r.peer_by_key(&"aa".repeat(32)).unwrap(), Some(p));
         assert_eq!(r.peer_by_key(&"cc".repeat(32)).unwrap(), None);

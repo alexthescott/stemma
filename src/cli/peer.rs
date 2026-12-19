@@ -358,8 +358,14 @@ fn add(dd: &DataDir, repo: &mut Repo, args: AddArgs) -> CliResult {
     // The other node can only start a transfer if it knows where we are.
     let my_url = my_url.or_else(|| dd.config.public_urls.first().cloned());
     let joined = crate::peer::pairing::join(&key, &url, &code, &me, my_url.as_deref())?;
-    let local = name.unwrap_or_else(|| crate::repo::fit_peer_name(&joined.name));
-    repo.add_peer(&local, &joined.pubkey, Some(&joined.url))?;
+    let wanted = name.unwrap_or_else(|| crate::repo::fit_peer_name(&joined.name));
+    let (peer, paired) = repo.pair_peer(&wanted, &joined.pubkey, Some(&joined.url))?;
+    let local = peer.name;
+    if paired == crate::repo::Paired::Already {
+        println!(
+            "Already paired with this node as {local:?}; kept that name and saved its address."
+        );
+    }
     match crate::peer::bind::exchange(&key, &joined.url, &joined.pubkey) {
         Ok(Some(b)) => {
             repo.accept_binding(&b)?;

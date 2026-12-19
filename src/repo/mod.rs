@@ -50,7 +50,9 @@ pub use share::share_space;
 pub const FILE_OBJECTS: &str = "file_objects";
 pub use lines::LineRemoval;
 pub use merge::{fit_dirs, AutoKind, MergePreview, MergeState, Resolution};
-pub use peers::{fit_peer_name, pairing_proof, pairing_secret, Peer, PeerKind, INVITE_TTL_SECS};
+pub use peers::{
+    fit_peer_name, pairing_proof, pairing_secret, Paired, Peer, PeerKind, INVITE_TTL_SECS,
+};
 pub use remote::{LineSync, MirrorStatus};
 pub use removals::{Removal, RemovalEvent, RemovalKind};
 pub use sigs::SigStatus;

@@ -1175,11 +1175,12 @@ fn a_folder_synced_to_one_node_reaches_a_folder_synced_to_another_and_back() {
     // Alice's node knows nothing of it yet, so her folder has nothing to fetch.
     assert!(client_ok(&alice, &["sync", "--down", fs_]).contains("Up to date"));
 
-    // Alice's node pairs the other way round and moves her line forward to his (hers is an
-    // ancestor, so nothing is lost); her folder follows.
+    // Alice's node pairs the other way round, as `docs/sync.md` says, to pull from Bob's. Each
+    // node keeps its one record of the other, whatever names this pairing asks for, so Bob's
+    // grant goes to "alice" and Alice pulls from "bob".
     let code = n.invite_on(&b);
     let b_url = format!("http://127.0.0.1:{}", b_server.port);
-    n.ok(
+    let out = n.ok(
         &n.a,
         &[
             "peer",
@@ -1193,11 +1194,20 @@ fn a_folder_synced_to_one_node_reaches_a_folder_synced_to_another_and_back() {
             "bobnode",
         ],
     );
-    // Bob's node identifies Alice's by her first pairing, so the grant goes on "alice": one given
-    // to "alicenode" never takes effect (docs/known-bugs.md, "Pairing both ways").
+    assert!(
+        out.contains("Already paired with this node as \"bob\""),
+        "{out}"
+    );
+    let list = n.ok(&b, &["peer", "list"]);
+    assert!(
+        list.contains("alice ") && !list.contains("alicenode"),
+        "one record per node:\n{list}"
+    );
     n.ok(&b, &["peer", "cloning", "alice", "on"]);
     n.ok(&b, &["peer", "allow", "alice", "album"]);
-    let out = n.ok(&n.a, &["peer", "sync", "bobnode", "--ff"]);
+    // A's pairing brought Bob's address, so A can now reach him.
+    assert!(n.ok(&n.a, &["peer", "list"]).contains(&b_url));
+    let out = n.ok(&n.a, &["peer", "sync", "bob", "--ff"]);
     // Bob's later pulls keep the access he gave himself.
     n.ok(&b, &["peer", "pull", "alice"]);
     assert!(client_ok(&bob, &["sync", gs]).contains("Up to date"));
@@ -1218,8 +1228,8 @@ fn a_folder_synced_to_one_node_reaches_a_folder_synced_to_another_and_back() {
     client_ok(&bob, &["sync", gs]);
     let out = n.ok(&b, &["peer", "sync", "alice", "--ff"]);
     assert!(out.contains("diverged from shared@alice"), "{out}");
-    let out = n.ok(&n.a, &["peer", "sync", "bobnode", "--ff"]);
-    assert!(out.contains("diverged from shared@bobnode"), "{out}");
+    let out = n.ok(&n.a, &["peer", "sync", "bob", "--ff"]);
+    assert!(out.contains("diverged from shared@bob"), "{out}");
     assert!(client_ok(&bob, &["sync", "--down", gs]).contains("Up to date"));
     assert!(client_ok(&alice, &["sync", "--down", fs_]).contains("Up to date"));
     assert_eq!(fs::read(g.join("song.als")).unwrap(), b"bob's take");

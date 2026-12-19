@@ -283,6 +283,52 @@ mod tests {
     }
 
     #[test]
+    fn pairing_again_with_a_bound_peer_keeps_its_record_name_and_grants() {
+        let (_d, mut r) = repo();
+        let friend = NodeKey::generate();
+        r.add_bound_peer("friend", &friend, None).unwrap();
+        r.create_project("album").unwrap();
+        r.allow_peer("friend", "album").unwrap();
+        let first = r.peer_by_name("friend").unwrap();
+
+        // The other node pairs the other way round, naming itself differently: same record.
+        let invite = r.create_peer_invite().unwrap();
+        let secret = crate::repo::pairing_secret(&invite);
+        let proof = crate::repo::pairing_proof(&secret, &friend.public_hex());
+        let (peer, _) = r
+            .pair_with_proof(
+                &proof,
+                &friend.public_hex(),
+                "friendnode",
+                Some("http://10.0.0.2:9000"),
+            )
+            .unwrap()
+            .expect("the code matches");
+        assert_eq!(peer.id, first.id);
+        assert_eq!(peer.name, "friend");
+        assert_eq!(peer.url.as_deref(), Some("http://10.0.0.2:9000"));
+        assert_eq!(r.list_peers().unwrap().len(), 1);
+        assert!(r.peer_by_name("friendnode").is_err());
+        assert_eq!(r.peer_projects(first.id).unwrap().len(), 1);
+        // The code was spent all the same.
+        assert!(r
+            .pair_with_proof(&proof, &friend.public_hex(), "friendnode", None)
+            .unwrap()
+            .is_none());
+
+        // Joining it from this side finds it too, and an address it did not bring is kept.
+        let (peer, paired) = r.pair_peer("other", &friend.public_hex(), None).unwrap();
+        assert_eq!((peer.id, paired), (first.id, crate::repo::Paired::Already));
+        assert_eq!(peer.url.as_deref(), Some("http://10.0.0.2:9000"));
+        // A different node asking for a taken name is still refused.
+        let stranger = NodeKey::generate();
+        assert!(matches!(
+            r.pair_peer("friend", &stranger.public_hex(), None),
+            Err(RepoError::AlreadyExists(_))
+        ));
+    }
+
+    #[test]
     fn unpairing_forgets_the_pinned_keys() {
         let (_d, mut r) = repo();
         let friend = NodeKey::generate();
