@@ -125,14 +125,36 @@ because of the limit.
 
 ### Labels and notes
 
-The last step of a pull merges the peer's file labels and notes into the local project. This is
-the one place a pull changes local state, because nothing can be lost: for a label the later
+The last step of a pull merges the peer's file labels and notes into the local project. This and
+the project's picture (below) are the only places a pull changes local state, because nothing can
+be lost: for a label the later
 change wins (ordered by time, with the node key breaking ties), and notes are only ever added or
 deleted, never edited. A deleted note and a cleared label are kept as markers, so a deletion
 travels and an older copy can't bring it back. A local change is always stamped later than
 anything this node has already seen for that file. Favorites belong to this node's users and are
 never sent. If the peer can't send labels and notes (an older node, or an error), the history
 is still pulled and the report says so.
+
+### Project pictures
+
+A project's picture (its plate roll and its cover, `docs/spec.md` 4.2 "Project pictures") is one
+record with a version and the time of its last change. A pull asks the peer for the record after
+the labels and notes and keeps whichever record is ahead:
+
+- Every re-roll, cover upload, and removal of a cover adds 1 to the version and stamps the time,
+  in the same transaction as the change. A removed cover is a record with no cover and a higher
+  version, so an older copy can't bring it back.
+- A higher version from the peer replaces roll and cover together; a lower one changes nothing.
+- An equal version with different content (both nodes changed it since they last met) goes to the
+  later change time; if the times are equal too, to the larger `(plate_roll, cover bytes)`, where
+  no cover sorts lowest. Both nodes pick the same winner, so they converge.
+- The record is read in one transaction on the peer and written in one on this node. The cover is
+  checked against its hash, the PNG signature and the size cap before anything is written, so a
+  cut-off or bad transfer leaves the old picture as it was.
+
+Pictures travel by pull only, like labels and notes; a push carries history alone. To move a
+picture the other way, pull from the other node. A peer too old to send a picture is skipped
+without a word, and one that fails to send it doesn't stop the history pull; the report says so.
 
 ## After a pull
 
