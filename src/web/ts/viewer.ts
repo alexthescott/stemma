@@ -139,7 +139,7 @@ function offerQueue(project: string, ref: string, siblings: AudioSibling[] | nul
   if (!siblings || siblings.length < 2) return;
   const id = [project, ref, ...siblings.map((s) => s.file_hash)].join('\u0000');
   const items = siblings.map((s) => ({
-    key: trackKey(s.file_hash, s.origin), path: s.path, title: s.path.split('/').pop()!, href: s.href, origin: s.origin,
+    listen: { project, hash: s.file_hash }, key: trackKey(s.file_hash, s.origin), path: s.path, title: s.path.split('/').pop()!, href: s.href, origin: s.origin,
     load: async () => {
       // Auto-next can move on while this page shows another file, so the track brings its own artwork.
       // It never holds up playback.
@@ -194,7 +194,7 @@ async function showAudio(body: HTMLElement, project: string, ref: string, entry:
     if (!current()) return;
     if (built) src = proxy;
   }
-  loadTrack({ key, title, src, href: location.hash, peaks: warm?.peaks, duration: warm?.duration });
+  loadTrack({ listen: { project, hash: entry.file_hash }, key, title, src, href: location.hash, peaks: warm?.peaks, duration: warm?.duration });
   if (warm) {
     player.setData({ peaks: warm.peaks, duration: warm.duration });
     refreshDock();
@@ -220,7 +220,7 @@ async function showAudio(body: HTMLElement, project: string, ref: string, entry:
   if (!current()) return;
   rememberWave(entry.file_hash, { peaks: data.peaks, duration: data.duration });
   // Content-addressed: the same audio in another version or fork is the same track.
-  loadTrack({ key, title, src, href: location.hash, peaks: data.peaks, duration: data.duration });
+  loadTrack({ listen: { project, hash: entry.file_hash }, key, title, src, href: location.hash, peaks: data.peaks, duration: data.duration });
   player.setData({ peaks: data.peaks, duration: data.duration });
   refreshDock();
 }

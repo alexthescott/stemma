@@ -43,6 +43,34 @@ export async function playback(ctx) {
   })`);
   check(resumed.stayed, 'an error while paused mid-track keeps the track (no skip, no reload yet)');
   check(resumed.reloaded && Math.abs(resumed.at - 1.5) < 0.2, `play after the element went bad reloads the track at the same place (at ${resumed.at})`);
+  // A play counts once after half of a short track is actually heard; seeking about adds nothing.
+  const HASH = 'ab'.repeat(32);
+  const listens = await page.eval(`${mod('player.js')}.then(async (p) => {
+    const a = p.audio;
+    const n = 24000, b = new DataView(new ArrayBuffer(44 + n)); let o = 0;
+    const s4 = (t) => { for (const c of t) b.setUint8(o++, c.charCodeAt(0)); };
+    const u32 = (v) => { b.setUint32(o, v, true); o += 4; }; const u16 = (v) => { b.setUint16(o, v, true); o += 2; };
+    s4('RIFF'); u32(36 + n); s4('WAVE'); s4('fmt '); u32(16); u16(1); u16(1); u32(8000); u32(8000); u16(1); u16(8); s4('data'); u32(n);
+    for (let i = 0; i < n; i++) b.setUint8(44 + i, 128);
+    const src = URL.createObjectURL(new Blob([b.buffer], { type: 'audio/wav' }));
+    const count = async () => (await (await fetch('/api/projects/Night%20Drive/filemeta')).json()).listens['${HASH}'] || 0;
+    p.loadTrack({ key: 'ui-listen', title: 'listen.wav', src, listen: { project: 'Night Drive', hash: '${HASH}' } });
+    await new Promise((r) => { if (a.readyState >= 1) r(); else a.addEventListener('loadedmetadata', r, { once: true }); });
+    a.currentTime = 2.5; await new Promise((r) => setTimeout(r, 300)); // a seek is not listening
+    const afterSeek = await count();
+    a.currentTime = 0;
+    await a.play();
+    await new Promise((r) => setTimeout(r, 2500));
+    a.pause();
+    const first = await count();
+    a.currentTime = 0; await a.play(); await new Promise((r) => setTimeout(r, 2000)); a.pause();
+    const again = await count();
+    p.clearTrack();
+    return { afterSeek, first, again };
+  })`, { gesture: true });
+  check(listens.afterSeek === 0, 'seeking a track does not count as a play');
+  check(listens.first === 1, `playing past half of a short track counts one play (got ${listens.first})`);
+  check(listens.again === 1, `playing it again in the same page session counts nothing more (got ${listens.again})`);
   // The waveform view itself: it paints, a click seeks, the keys skip and zoom, a wheel zooms and a
   // drag pans a zoomed view without seeking.
   const wave = await page.eval(`Promise.all([${mod('waveform.js')}, ${mod('player.js')}]).then(async ([w, p]) => {

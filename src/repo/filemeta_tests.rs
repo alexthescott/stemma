@@ -169,6 +169,18 @@ fn favorites_are_per_user() {
 }
 
 #[test]
+fn listens_count_per_file_without_a_name_and_never_travel() {
+    let (_d, mut r, _) = node(100);
+    let p = r.create_project("a").unwrap();
+    let alex = user(&mut r, "alex");
+    let f = h("loop");
+    r.add_listen(p, &f).unwrap();
+    r.add_listen(p, &f).unwrap();
+    assert_eq!(r.file_meta_view(p, alex).unwrap().listens, [(f, 2)]);
+    assert_eq!(r.file_meta_export(p).unwrap(), MetaSet::default());
+}
+
+#[test]
 fn two_nodes_converge_whatever_order_they_sync_in() {
     let (_da, mut a, ca) = node(100);
     let (_db, mut b, cb) = node(100);
@@ -301,6 +313,7 @@ fn purging_a_file_erases_its_metadata_as_tombstones() {
         r.set_label(p, f, Some("red"), "alex").unwrap();
         r.add_note(p, f, alex, "alex", "note").unwrap();
         r.set_favorite(p, alex, f, true).unwrap();
+        r.add_listen(p, f).unwrap();
     }
     r.purge(p, &["secret.wav".into()], &HashSet::new(), Duration::ZERO)
         .unwrap();
@@ -311,6 +324,7 @@ fn purging_a_file_erases_its_metadata_as_tombstones() {
         [keep]
     );
     assert_eq!(v.favorites, [keep]);
+    assert_eq!(v.listens, [(keep, 1)]);
     let exported = r.file_meta_export(p).unwrap();
     let secret_note = exported.notes.iter().find(|n| n.hash == secret).unwrap();
     assert!(secret_note.deleted && secret_note.text.is_empty());

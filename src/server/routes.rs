@@ -224,8 +224,34 @@ fn me_routes() -> Router<AppState> {
         .route("/api/me/name", post(accounts::change_name))
 }
 
+fn filemeta_routes() -> Router<AppState> {
+    Router::new()
+        .route("/api/projects/{project}/filemeta", get(filemeta::get))
+        .route(
+            "/api/projects/{project}/filemeta/label",
+            post(filemeta::set_label),
+        )
+        .route(
+            "/api/projects/{project}/filemeta/favorite",
+            post(filemeta::set_favorite),
+        )
+        .route(
+            "/api/projects/{project}/filemeta/listen",
+            post(filemeta::add_listen),
+        )
+        .route(
+            "/api/projects/{project}/filemeta/notes",
+            post(filemeta::add_note),
+        )
+        .route(
+            "/api/projects/{project}/filemeta/notes/{id}",
+            axum::routing::delete(filemeta::delete_note),
+        )
+}
+
 fn project_routes() -> Router<AppState> {
     Router::new()
+        .merge(filemeta_routes())
         .route("/api/status", get(status))
         .route("/api/events", get(events::stream))
         .route("/api/update-check", post(node_info::update_check))
@@ -291,23 +317,6 @@ fn project_routes() -> Router<AppState> {
         .route("/api/projects/{project}/convert", post(convert::start))
         .route("/api/conversions/{id}", get(convert::status))
         .route("/api/conversions/{id}/file", get(convert::download))
-        .route("/api/projects/{project}/filemeta", get(filemeta::get))
-        .route(
-            "/api/projects/{project}/filemeta/label",
-            post(filemeta::set_label),
-        )
-        .route(
-            "/api/projects/{project}/filemeta/favorite",
-            post(filemeta::set_favorite),
-        )
-        .route(
-            "/api/projects/{project}/filemeta/notes",
-            post(filemeta::add_note),
-        )
-        .route(
-            "/api/projects/{project}/filemeta/notes/{id}",
-            axum::routing::delete(filemeta::delete_note),
-        )
         .route("/api/projects/{project}/nodes", get(api::nodes))
         .route("/api/projects/{project}/nodes/{peer}", post(api::set_node))
         .route(
