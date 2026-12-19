@@ -1227,3 +1227,6 @@ html.offline-open, html.offline-open body { overflow: hidden; }
 .offline-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .offline-actions .button { min-height: 44px; }
 .offline-credit { margin: .75rem 0 0 !important; font-size: 12px; color: var(--mute); }
+.keep-box { display: inline-flex; flex-wrap: wrap; gap: .4rem .6rem; align-items: center; }
+.keep-note { font-size: .8rem; }
+.kept-projects { list-style: none; padding: 0; margin: .4rem 0 1rem; display: grid; gap: .4rem; }

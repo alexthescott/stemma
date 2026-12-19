@@ -27,6 +27,7 @@ import type { Project, ProjectLine, ProjectLog, Snapshot, SnapshotSignature, Ver
 import type { AudioSibling, ViewedEntry } from './viewer.js';
 import { byline } from './avatar.js';
 import { errorText } from './util.js';
+import { keepProjectButton } from './offline.js';
 
 export interface PageTarget { line?: string; snap?: string; path?: string }
 type Go = (next: PageTarget) => void;
@@ -386,6 +387,7 @@ function header(o: HeaderOptions) {
     h('div', { class: 'ph-chips', role: 'group', 'aria-label': 'Project at a glance' }, chips),
     h('div', { class: 'ph-actions' },
       canEdit && h('button', { class: 'button primary', type: 'button', onclick: () => openUploadDialog({ project: name, ...upload, onDone }) }, icon('upload'), 'upload'),
+      o.tree && keepProjectButton(name, o.tree),
       projectMenu(o, here)));
   return h('div', { class: 'proj-head' }, bar, drawers);
 }

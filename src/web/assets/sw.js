@@ -4,6 +4,8 @@
 const worker = self;
 const SHELL = 'stemma-shell-v1';
 const DATA = 'stemma-data-v1';
+// Written by the page (offline.ts), never here: only kept so a new worker doesn't clear it.
+const AUDIO = 'stemma-audio-v1';
 const PREVIEW_KINDS = ['thumb256', 'thumb1024', 'waveform'];
 const MAX_PREVIEWS = 1500;
 const MAX_LISTINGS = 200;
@@ -85,7 +87,7 @@ async function shellGet(request) {
 worker.addEventListener('install', (e) => { e.waitUntil(worker.skipWaiting()); });
 worker.addEventListener('activate', (e) => {
     e.waitUntil((async () => {
-        const current = [SHELL, DATA];
+        const current = [SHELL, DATA, AUDIO];
         await Promise.all((await caches.keys())
             .filter((n) => n.startsWith('stemma-') && !current.includes(n))
             .map((n) => caches.delete(n)));

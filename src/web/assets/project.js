@@ -21,6 +21,7 @@ import { renderMarkdown } from './markdown.js';
 import { uiPref, saveUiPref } from './prefs.js';
 import { byline } from './avatar.js';
 import { errorText } from './util.js';
+import { keepProjectButton } from './offline.js';
 const COVER_NAMES = new Set(['cover', 'folder', 'front', 'album', 'albumart', 'artwork']);
 const COVER_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp']);
 /** A cover-art image next to `f`: the stored path (origin) to ask the server for, or null. */
@@ -319,7 +320,7 @@ function header(o) {
     lineGlance(glance, o, here);
     accessGlance(glance, o);
     sizeGlance(glance, o.tree);
-    const bar = h('div', { class: 'ph-bar' }, h('div', { class: 'ph-title' }, h('a', { href: '#/', class: 'crumb' }, 'projects'), ' / ', h('h1', { class: 'inline' }, name)), h('div', { class: 'ph-chips', role: 'group', 'aria-label': 'Project at a glance' }, chips), h('div', { class: 'ph-actions' }, canEdit && h('button', { class: 'button primary', type: 'button', onclick: () => openUploadDialog({ project: name, ...upload, onDone }) }, icon('upload'), 'upload'), projectMenu(o, here)));
+    const bar = h('div', { class: 'ph-bar' }, h('div', { class: 'ph-title' }, h('a', { href: '#/', class: 'crumb' }, 'projects'), ' / ', h('h1', { class: 'inline' }, name)), h('div', { class: 'ph-chips', role: 'group', 'aria-label': 'Project at a glance' }, chips), h('div', { class: 'ph-actions' }, canEdit && h('button', { class: 'button primary', type: 'button', onclick: () => openUploadDialog({ project: name, ...upload, onDone }) }, icon('upload'), 'upload'), o.tree && keepProjectButton(name, o.tree), projectMenu(o, here)));
     return h('div', { class: 'proj-head' }, bar, drawers);
 }
 /** The top-level folders and files of a version by size, largest first; the rest summed as "other". */

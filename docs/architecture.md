@@ -177,6 +177,18 @@ Keyed by `(file content hash, kind)`: `thumb256`, `thumb1024`, `waveform`, `audi
 recorded, never retried automatically; `?retry=1` forces it) or 404 (unsupported here). Two worker threads, queue depth 256, output published atomically.
 Waveform peaks are normalized so the loudest is 1.0. Browser-friendly audio (mp3/m4a/aac/ogg/opus) gets a waveform but no proxy.
 
+## Offline listening
+
+Only where the page is served by a node on another device (`instance().kind === 'remote'`): a node's own computer already holds the files, and a files-only client's synced folders may. There the person can press "keep offline" on a track, or on a project (every audio file of its current version, one at a time, with progress). Nothing is kept by itself, so `webcache.rs` keeps its "only what is named" rule.
+
+- A third cache, `stemma-audio-v1`, written by the page (never by the service worker, which still never answers a Range request: that breaks iOS scrubbing). The page downloads with a plain GET and streams the body into the cache; a kept entry is named by project and content hash and carries the path, size and version as headers.
+- What is kept is what would play: the original for formats browsers play (mp3, m4a, aac, ogg, opus), else the node's compressed `audio` preview. So a wav is never kept at full size.
+- Playback: when the node can't be reached, the player sets `audio.src` to a blob URL made from the kept copy (blob URLs scrub on iOS Safari). While the node answers, it is asked as before.
+- A kept copy is tied to its content hash. A newer version of the file is not fetched on its own: the old copy is shown as "older version kept".
+- A 401, 403 or 404 for a kept file deletes the copy, the same rule the data cache follows.
+- The device-cache screen lists them as "tracks kept offline", with sizes and per-project removal. The service worker's `activate` keeps `stemma-audio-v1` when it clears old caches.
+- No size cap of its own: a refusal from the browser's storage quota stops the download with a message.
+
 ## The window
 
 The tray's **Open Stemma** opens the web UI in a window of its own: `stemma window --stdin`, a
