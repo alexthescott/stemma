@@ -1149,10 +1149,8 @@ mod tests {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum FakePicture {
         Served,
-        /// A node without the route.
         Missing,
         Unreadable,
-        /// Reads, but its cover is not a PNG.
         NotPng,
     }
 
@@ -1964,7 +1962,6 @@ mod tests {
         }
     }
 
-    /// What `HttpSource::picture` makes of one canned reply from a node.
     fn picture_over_http(reply: Vec<u8>) -> Result<Option<Picture>, String> {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

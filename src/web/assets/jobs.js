@@ -85,14 +85,12 @@ export function describeCheck(result, fmt) {
     }
     return out;
 }
-/** The download button's words for what a check offered. */
 export function downloadLabel(rows, fmt) {
     const versions = rows.reduce((n, r) => n + r.snapshots, 0);
     if (versions === 0)
         return `download ${plural(rows.filter((r) => r.picture).length, 'newer picture')}`;
     return `download ${plural(versions, 'version')} (about ${fmt(rows.reduce((n, r) => n + r.bytes, 0))})`;
 }
-/** What a finished fetch brought, in words. */
 export function describeFetched(done, peer, fmt) {
     const versions = done.reduce((n, p) => n + p.snapshots, 0);
     const bytes = done.reduce((n, p) => n + p.bytes, 0);

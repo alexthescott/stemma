@@ -51,7 +51,6 @@ pub struct Picture {
     pub cover: Option<Vec<u8>>,
 }
 
-/// What [`Repo::picture_adopt`] did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PictureMerge {
     /// Both already show the same picture.
