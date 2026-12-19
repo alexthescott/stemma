@@ -68,6 +68,7 @@ pub fn routes(state: AppState) -> Router<AppState> {
         .route("/api/peer/projects/{uid}/signatures", post(signatures))
         .route("/api/peer/projects/{uid}/filemeta", get(file_meta))
         .route("/api/peer/projects/{uid}/members", get(members))
+        .route("/api/peer/projects/{uid}/picture", get(picture))
         .route("/api/peer/projects/{uid}/objects/{hash}", get(object))
         .route(
             "/api/peer/projects/{uid}/push/have",
@@ -591,6 +592,17 @@ async fn file_meta(
     Ok(Json(
         state.with_read(move |r| r.file_meta_export(pid)).await?,
     ))
+}
+
+/// The project's picture, roll and cover, as one record read at once: docs/sync.md, "Project
+/// pictures".
+async fn picture(
+    State(state): State<AppState>,
+    Extension(PeerIdentity(peer)): Extension<PeerIdentity>,
+    Path(uid): Path<String>,
+) -> ApiResult<Json<crate::repo::Picture>> {
+    let pid = granted(&state, &peer, uid).await?;
+    Ok(Json(state.with_read(move |r| r.picture_export(pid)).await?))
 }
 
 /// Who may use the project, by cross-node identity, so a clone can carry its project admins (and,

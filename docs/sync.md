@@ -58,6 +58,7 @@ be accepted). Failures are rate-limited per address and the replies reveal no mo
 | `POST /api/peer/projects/{uid}/signatures` | signatures for some snapshots |
 | `GET /api/peer/projects/{uid}/objects/{hash}?in={snapshot}` | one object (Range supported) |
 | `GET /api/peer/projects/{uid}/filemeta` | the project's file labels and notes, deletions included (never favorites) |
+| `GET /api/peer/projects/{uid}/picture` | the project's picture: version, plate roll and cover, read at once (see "Project pictures") |
 | `POST /api/peer/projects/{uid}/push/have` | push: which of these versions and chunks the receiver lacks, and how many bytes it can still take |
 | `PUT /api/peer/projects/{uid}/push/objects/{hash}?kind=` | push: store one version, file list or chunk (hash-checked) |
 | `POST /api/peer/projects/{uid}/push/finish` | push: record the versions and mirror lines, after everything is stored |

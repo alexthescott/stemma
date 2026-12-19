@@ -34,7 +34,7 @@ mod webauthn;
 pub use access::{Access, Claim, Who};
 pub use backup::{backup, promote as promote_copy, BackupOptions, MARKER as BACKUP_MARKER};
 pub use checkout::checkout;
-pub use covers::MAX_COVER_BYTES;
+pub use covers::{Picture, MAX_COVER_BYTES};
 pub use datadir::{
     find_moved_store, remember_data_dir, remember_node_id, remembered_store, repoint_data_dir,
     resolve_data_dir, set_data_dir, DataDir, DataDirError, StoreConfig, DATA_DIR_ENV,

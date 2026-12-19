@@ -1012,6 +1012,49 @@ async fn labels_and_notes_are_served_only_for_shared_projects_and_never_favorite
     assert_eq!(r.status, StatusCode::NOT_FOUND);
 }
 
+#[tokio::test]
+async fn a_picture_is_served_whole_only_for_shared_projects() {
+    let s = shared().await;
+    let png = b"\x89PNG\r\n\x1a\nalbum cover".to_vec();
+    let secret_uid = {
+        let mut repo = Repo::open(&s.env.dd).unwrap();
+        let album = repo.project_id("album").unwrap();
+        repo.reroll_plate(album).unwrap();
+        repo.set_cover(album, &png).unwrap();
+        let secret = repo.project_id("secret").unwrap();
+        repo.set_cover(secret, b"\x89PNG\r\n\x1a\nsecret").unwrap();
+        repo.project_uid("secret").unwrap()
+    };
+    let r = call(
+        &s.env,
+        &s.bob,
+        "GET",
+        &format!("/api/peer/projects/{}/picture", s.album_uid),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK);
+    let got: crate::repo::Picture = serde_json::from_slice(&r.body).unwrap();
+    assert_eq!(got.plate_roll, 1);
+    assert_eq!(got.version, 3);
+    assert_eq!(got.cover.as_deref(), Some(png.as_slice()));
+    assert_eq!(
+        r.json()["cover"]["hash"],
+        crate::model::Hash::of(&png).to_hex()
+    );
+
+    let r = call(
+        &s.env,
+        &s.bob,
+        "GET",
+        &format!("/api/peer/projects/{secret_uid}/picture"),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    assert!(!String::from_utf8_lossy(&r.body).contains("cover"));
+}
+
 async fn pushing_world() -> (World, NodeKey, String) {
     let w = world();
     let bob = paired(&w).await;
