@@ -46,4 +46,4 @@ older copy from coming back.
 - `src/db/mod.rs`: the `picture_version` / `picture_changed_at` migration
 - `src/repo/covers.rs`: `Picture`, `PictureMerge`, `picture_export`, `picture_adopt`, the version bumps
 - `src/peer/pull.rs`: `picture_differs` in the pull preview
-- `src/web/ts/jobs.ts`, `src/web/ts/fetchpanel.ts`: "new picture" in the fetch panel
+- `src/web/ts/jobs.ts`, `src/web/ts/fetchpanel.ts`: "newer picture" in the fetch panel

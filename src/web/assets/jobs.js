@@ -73,9 +73,9 @@ export function describeCheck(result, fmt) {
         if (p.new_project)
             text = `new to you · ${plural(p.snapshots, 'version')}, ${approx(p.est_bytes, fmt)}`;
         else if (!history)
-            text = picture ? 'new picture' : 'nothing new';
+            text = picture ? 'newer picture' : 'nothing new';
         else
-            text = `${plural(p.snapshots, 'new version')}, ${approx(p.est_bytes, fmt)}${picture ? ' · new picture' : ''}`;
+            text = `${plural(p.snapshots, 'new version')}, ${approx(p.est_bytes, fmt)}${picture ? ' · newer picture' : ''}`;
         out.push({
             project: p.project, text, snapshots: p.snapshots, bytes: p.est_bytes,
             lines: news.map((l) => `${l.line} (${l.change})`),
@@ -89,7 +89,7 @@ export function describeCheck(result, fmt) {
 export function downloadLabel(rows, fmt) {
     const versions = rows.reduce((n, r) => n + r.snapshots, 0);
     if (versions === 0)
-        return `download ${plural(rows.filter((r) => r.picture).length, 'new picture')}`;
+        return `download ${plural(rows.filter((r) => r.picture).length, 'newer picture')}`;
     return `download ${plural(versions, 'version')} (about ${fmt(rows.reduce((n, r) => n + r.bytes, 0))})`;
 }
 /** What a finished fetch brought, in words. */

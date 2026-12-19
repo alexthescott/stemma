@@ -74,8 +74,8 @@ export async function nodes(ctx) {
     return { rows, label: downloadLabel(rows.filter((r) => !r.nothing), fmt),
       done: describeFetched([{ project: 'Night Drive', snapshots: 0, bytes: 0, picture: 'replaced' }], 'laptop', fmt) };
   })()`);
-  check(pic.rows[0].text === 'new picture' && !pic.rows[0].nothing && pic.rows[1].text === 'nothing new' && pic.rows[1].nothing, 'a check whose only difference is a picture says "new picture" and counts it as something to download');
-  check(pic.label === 'download 1 new picture', 'with no versions to fetch, the download button offers the new picture');
+  check(pic.rows[0].text === 'newer picture' && !pic.rows[0].nothing && pic.rows[1].text === 'nothing new' && pic.rows[1].nothing, 'a check whose only difference is a picture says "newer picture" and counts it as something to download');
+  check(pic.label === 'download 1 newer picture', 'with no versions to fetch, the download button offers the newer picture');
   check(/the picture of Night Drive was replaced by laptop/.test(pic.done), 'after a download, a replaced picture is mentioned');
 
   // ---------- push ----------

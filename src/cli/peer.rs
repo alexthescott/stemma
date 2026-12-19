@@ -684,7 +684,7 @@ fn check_peer(
             println!("  {}: {}", l.line, l.change);
         }
         if pv.picture_differs {
-            println!("  new picture");
+            println!("  newer picture");
         }
     }
     Ok(())

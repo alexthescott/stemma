@@ -69,7 +69,7 @@ export function approx(bytes: number, fmt: (bytes: number) => string) {
   return bytes === 0 ? '0 B' : `about ${fmt(bytes)}`;
 }
 
-/** `picture`: a fetch would bring a new picture for the project (docs/sync.md, "Project pictures"). */
+/** `picture`: a fetch would bring a newer picture for the project (docs/sync.md, "Project pictures"). */
 export interface CheckLine { project: string; text: string; snapshots: number; bytes: number; lines: string[]; picture: boolean; nothing: boolean }
 
 export function describeCheck(result: CheckResult, fmt: (bytes: number) => string) {
@@ -80,8 +80,8 @@ export function describeCheck(result: CheckResult, fmt: (bytes: number) => strin
     const history = p.snapshots > 0 || news.length > 0;
     let text;
     if (p.new_project) text = `new to you · ${plural(p.snapshots, 'version')}, ${approx(p.est_bytes, fmt)}`;
-    else if (!history) text = picture ? 'new picture' : 'nothing new';
-    else text = `${plural(p.snapshots, 'new version')}, ${approx(p.est_bytes, fmt)}${picture ? ' · new picture' : ''}`;
+    else if (!history) text = picture ? 'newer picture' : 'nothing new';
+    else text = `${plural(p.snapshots, 'new version')}, ${approx(p.est_bytes, fmt)}${picture ? ' · newer picture' : ''}`;
     out.push({
       project: p.project, text, snapshots: p.snapshots, bytes: p.est_bytes,
       lines: news.map((l) => `${l.line} (${l.change})`),
@@ -95,7 +95,7 @@ export function describeCheck(result: CheckResult, fmt: (bytes: number) => strin
 /** The download button's words for what a check offered. */
 export function downloadLabel(rows: CheckLine[], fmt: (bytes: number) => string) {
   const versions = rows.reduce((n, r) => n + r.snapshots, 0);
-  if (versions === 0) return `download ${plural(rows.filter((r) => r.picture).length, 'new picture')}`;
+  if (versions === 0) return `download ${plural(rows.filter((r) => r.picture).length, 'newer picture')}`;
   return `download ${plural(versions, 'version')} (about ${fmt(rows.reduce((n, r) => n + r.bytes, 0))})`;
 }
 

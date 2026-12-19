@@ -651,7 +651,7 @@ fn a_pull_carries_the_projects_picture_between_two_real_nodes() {
 
     let out = n.ok(&b, &["peer", "check", "alice"]);
     assert!(
-        out.contains("0 new version(s)") && out.contains("new picture"),
+        out.contains("0 new version(s)") && out.contains("newer picture"),
         "{out}"
     );
     let out = n.ok(&b, &["peer", "check", "alice", "--json"]);
@@ -660,7 +660,7 @@ fn a_pull_carries_the_projects_picture_between_two_real_nodes() {
     let out = n.ok(&b, &["peer", "pull", "alice"]);
     assert!(out.contains("picture was replaced by alice's"), "{out}");
     let out = n.ok(&b, &["peer", "check", "alice"]);
-    assert!(!out.contains("new picture"), "{out}");
+    assert!(!out.contains("newer picture"), "{out}");
 
     let b_server = serve(&b);
     let b_token = sign_in(&n, b_server.port, "bclient");

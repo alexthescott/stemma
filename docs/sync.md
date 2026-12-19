@@ -166,7 +166,7 @@ without a word, and one that fails to send it doesn't stop the history pull; the
 Checking a node before downloading (`stemma peer check`, the fetch panel in the web UI) reads the
 peer's picture too, without changing anything, and says when a pull would replace this node's
 picture with a different one, so a project whose only difference is its picture still shows as
-something to download ("new picture"). A peer that can't send its picture is checked as if the
+something to download ("newer picture"). A peer that can't send its picture is checked as if the
 pictures matched. After the download, the result says which pictures were replaced.
 
 ## After a pull
