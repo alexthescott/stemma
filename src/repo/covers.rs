@@ -1,6 +1,150 @@
-use super::{ProjectId, Repo, Result};
+//! A project's picture: its plate roll and its cover, one versioned record. How it moves between
+//! nodes: docs/sync.md, "Project pictures".
+#![cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the peer pull that reads and adopts pictures comes next"
+    )
+)]
+
+use super::{ProjectId, Repo, RepoError, Result};
 use crate::db::{from_sql_int, to_sql_int};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, OptionalExtension, Transaction};
+use serde::{Deserialize, Serialize};
+
+/// The most a cover may be, uploaded or pulled from a peer.
+pub const MAX_COVER_BYTES: usize = 25 * 1024 * 1024;
+
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+/// A project's whole picture as one node holds it. On the wire the cover is
+/// `{ "hash": <blake3 hex>, "png": <base64> }`, and a cover whose bytes don't match its hash is
+/// refused while reading.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Picture {
+    pub version: u64,
+    pub changed_at: u64,
+    pub plate_roll: u64,
+    #[serde(with = "cover_wire")]
+    pub cover: Option<Vec<u8>>,
+}
+
+/// What [`Repo::picture_adopt`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PictureMerge {
+    /// Both already show the same picture.
+    Same,
+    /// Ours is ahead; nothing changed.
+    Kept,
+    /// The peer's picture replaced ours.
+    Replaced,
+}
+
+impl Picture {
+    /// The order that decides which record wins: docs/sync.md, "Project pictures". `None` sorts
+    /// below any cover.
+    fn rank(&self) -> (u64, u64, u64, Option<&[u8]>) {
+        (
+            self.version,
+            self.changed_at,
+            self.plate_roll,
+            self.cover.as_deref(),
+        )
+    }
+
+    fn same_content(&self, other: &Self) -> bool {
+        self.plate_roll == other.plate_roll && self.cover == other.cover
+    }
+
+    fn validate(&self) -> Result<()> {
+        let max = u64::try_from(i64::MAX).unwrap_or(u64::MAX);
+        if self.version == 0 || self.version > max || self.changed_at > max || self.plate_roll > max
+        {
+            return Err(RepoError::Invalid(
+                "a picture record is out of range".into(),
+            ));
+        }
+        if let Some(png) = &self.cover {
+            if png.len() > MAX_COVER_BYTES {
+                return Err(RepoError::Invalid("a cover is too large".into()));
+            }
+            if !png.starts_with(PNG_SIGNATURE) {
+                return Err(RepoError::Invalid("a cover is not a PNG".into()));
+            }
+        }
+        Ok(())
+    }
+}
+
+mod cover_wire {
+    use crate::model::Hash;
+    use base64::Engine;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    struct Wire {
+        hash: String,
+        png: String,
+    }
+
+    fn engine() -> base64::engine::GeneralPurpose {
+        base64::engine::general_purpose::STANDARD
+    }
+
+    #[expect(
+        clippy::ref_option,
+        reason = "serde's `with` passes the field by reference"
+    )]
+    pub fn serialize<S: Serializer>(cover: &Option<Vec<u8>>, s: S) -> Result<S::Ok, S::Error> {
+        cover
+            .as_ref()
+            .map(|png| Wire {
+                hash: Hash::of(png).to_hex(),
+                png: engine().encode(png),
+            })
+            .serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<u8>>, D::Error> {
+        let Some(wire) = Option::<Wire>::deserialize(d)? else {
+            return Ok(None);
+        };
+        let png = engine()
+            .decode(wire.png)
+            .map_err(|_| serde::de::Error::custom("a cover is not valid base64"))?;
+        if Hash::of(&png).to_hex() != wire.hash {
+            return Err(serde::de::Error::custom("a cover does not match its hash"));
+        }
+        Ok(Some(png))
+    }
+}
+
+/// Inside the transaction of the change it records.
+fn bump_picture(tx: &Transaction, project: ProjectId, now: u64) -> Result<()> {
+    tx.execute(
+        "UPDATE projects SET picture_version = picture_version + 1, picture_changed_at = ?2
+         WHERE id = ?1",
+        params![project, to_sql_int(now)],
+    )?;
+    Ok(())
+}
+
+fn read_picture(conn: &rusqlite::Connection, project: ProjectId) -> Result<Picture> {
+    Ok(conn.query_row(
+        "SELECT p.picture_version, p.picture_changed_at, p.plate_roll, c.plate
+         FROM projects p LEFT JOIN project_covers c ON c.project_id = p.id WHERE p.id = ?1",
+        [project],
+        |r| {
+            Ok(Picture {
+                version: from_sql_int(r.get(0)?),
+                changed_at: from_sql_int(r.get(1)?),
+                plate_roll: from_sql_int(r.get(2)?),
+                cover: r.get(3)?,
+            })
+        },
+    )?)
+}
 
 /// The seed of a project's generated picture: from its `uid`, which every node shares and a rename
 /// doesn't change, mixed with how many times it was re-rolled here.
@@ -23,31 +167,107 @@ impl Repo {
 
     /// A different generated picture; the new seed.
     pub fn reroll_plate(&mut self, project: ProjectId) -> Result<u32> {
-        self.conn.execute(
+        let now = self.now();
+        let tx = self.conn.transaction()?;
+        tx.execute(
             "UPDATE projects SET plate_roll = plate_roll + 1 WHERE id = ?1",
             [project],
         )?;
+        bump_picture(&tx, project, now)?;
+        tx.commit()?;
         self.plate(project)
     }
 
     /// `plate` is already-dithered PNG bytes.
     pub fn set_cover(&mut self, project: ProjectId, plate: &[u8]) -> Result<u64> {
         let now = self.now();
-        self.conn.execute(
+        let tx = self.conn.transaction()?;
+        tx.execute(
             "INSERT INTO project_covers (project_id, plate, updated_at) VALUES (?1, ?2, ?3)
              ON CONFLICT(project_id) DO UPDATE SET plate = ?2, updated_at = ?3",
             params![project, plate, to_sql_int(now)],
         )?;
+        bump_picture(&tx, project, now)?;
+        tx.commit()?;
         Ok(now)
     }
 
     /// Returns whether there was one.
     pub fn clear_cover(&mut self, project: ProjectId) -> Result<bool> {
-        let n = self.conn.execute(
+        let now = self.now();
+        let tx = self.conn.transaction()?;
+        let n = tx.execute(
             "DELETE FROM project_covers WHERE project_id = ?1",
             [project],
         )?;
+        if n > 0 {
+            bump_picture(&tx, project, now)?;
+        }
+        tx.commit()?;
         Ok(n > 0)
+    }
+
+    /// The whole record, read at one moment.
+    pub fn picture_export(&self, project: ProjectId) -> Result<Picture> {
+        read_picture(&self.conn, project)
+    }
+
+    /// Keeps whichever record is ahead, ours or `theirs` (docs/sync.md, "Project pictures"). A
+    /// record that fails its checks changes nothing.
+    pub fn picture_adopt(&mut self, project: ProjectId, theirs: &Picture) -> Result<PictureMerge> {
+        theirs.validate()?;
+        let now = self.now();
+        let tx = self.conn.transaction()?;
+        let ours = read_picture(&tx, project)?;
+        if theirs.rank() <= ours.rank() {
+            return Ok(if theirs.same_content(&ours) {
+                PictureMerge::Same
+            } else {
+                PictureMerge::Kept
+            });
+        }
+        tx.execute(
+            "UPDATE projects SET plate_roll = ?2, picture_version = ?3, picture_changed_at = ?4
+             WHERE id = ?1",
+            params![
+                project,
+                to_sql_int(theirs.plate_roll),
+                to_sql_int(theirs.version),
+                to_sql_int(theirs.changed_at)
+            ],
+        )?;
+        let merge = if theirs.same_content(&ours) {
+            PictureMerge::Same
+        } else {
+            match &theirs.cover {
+                None => {
+                    tx.execute(
+                        "DELETE FROM project_covers WHERE project_id = ?1",
+                        [project],
+                    )?;
+                }
+                Some(png) if ours.cover.as_ref() != Some(png) => {
+                    // A new `updated_at` so the cover's cached copy is not reused.
+                    let old: Option<i64> = tx
+                        .query_row(
+                            "SELECT updated_at FROM project_covers WHERE project_id = ?1",
+                            [project],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    let at = old.map_or(now, |o| now.max(from_sql_int(o) + 1));
+                    tx.execute(
+                        "INSERT INTO project_covers (project_id, plate, updated_at) VALUES (?1, ?2, ?3)
+                         ON CONFLICT(project_id) DO UPDATE SET plate = ?2, updated_at = ?3",
+                        params![project, png, to_sql_int(at)],
+                    )?;
+                }
+                Some(_) => {}
+            }
+            PictureMerge::Replaced
+        };
+        tx.commit()?;
+        Ok(merge)
     }
 
     /// `(plate bytes, updated_at)`.
@@ -77,8 +297,203 @@ impl Repo {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{DataDir, Repo};
+    use super::super::{DataDir, ProjectId, Repo};
+    use super::{Picture, PictureMerge, MAX_COVER_BYTES};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
     use tempfile::TempDir;
+
+    fn png(tag: &[u8]) -> Vec<u8> {
+        [b"\x89PNG\r\n\x1a\n".as_slice(), tag].concat()
+    }
+
+    /// A node whose clock the test sets.
+    fn timed_node() -> (TempDir, Repo, Arc<AtomicU64>, ProjectId) {
+        let clock = Arc::new(AtomicU64::new(1000));
+        let dir = TempDir::new().unwrap();
+        let dd = DataDir::init(&dir.path().join("store")).unwrap();
+        let c = clock.clone();
+        let mut repo = Repo::open(&dd)
+            .unwrap()
+            .with_clock(move || c.load(Ordering::SeqCst));
+        let p = repo.create_project("song").unwrap();
+        (dir, repo, clock, p)
+    }
+
+    #[test]
+    fn every_change_to_a_picture_moves_its_version() {
+        let (_d, mut r, clock, p) = timed_node();
+        let v = |r: &Repo| r.picture_export(p).unwrap();
+        assert_eq!((v(&r).version, v(&r).changed_at), (1, 0));
+        clock.store(2000, Ordering::SeqCst);
+        r.reroll_plate(p).unwrap();
+        assert_eq!((v(&r).version, v(&r).changed_at), (2, 2000));
+        clock.store(3000, Ordering::SeqCst);
+        r.set_cover(p, &png(b"a")).unwrap();
+        assert_eq!((v(&r).version, v(&r).changed_at), (3, 3000));
+        clock.store(4000, Ordering::SeqCst);
+        assert!(r.clear_cover(p).unwrap());
+        assert_eq!((v(&r).version, v(&r).changed_at), (4, 4000));
+        clock.store(5000, Ordering::SeqCst);
+        assert!(!r.clear_cover(p).unwrap());
+        assert_eq!(
+            (v(&r).version, v(&r).changed_at),
+            (4, 4000),
+            "clearing a cover that isn't there is no change"
+        );
+    }
+
+    #[test]
+    fn a_picture_that_is_ahead_replaces_roll_and_cover_together() {
+        let (_a, mut a, _ca, pa) = timed_node();
+        let (_b, mut b, _cb, pb) = timed_node();
+        a.reroll_plate(pa).unwrap();
+        a.reroll_plate(pa).unwrap();
+        a.set_cover(pa, &png(b"mac")).unwrap();
+        let theirs = a.picture_export(pa).unwrap();
+        assert_eq!(
+            b.picture_adopt(pb, &theirs).unwrap(),
+            PictureMerge::Replaced
+        );
+        let got = b.picture_export(pb).unwrap();
+        assert_eq!(got, theirs);
+        assert_eq!(got.plate_roll, 2);
+        assert_eq!(b.cover(pb).unwrap().unwrap().0, png(b"mac"));
+
+        assert_eq!(b.picture_adopt(pb, &theirs).unwrap(), PictureMerge::Same);
+        let older = Picture {
+            version: 1,
+            changed_at: 0,
+            plate_roll: 0,
+            cover: None,
+        };
+        assert_eq!(b.picture_adopt(pb, &older).unwrap(), PictureMerge::Kept);
+        assert_eq!(b.picture_export(pb).unwrap(), theirs);
+    }
+
+    #[test]
+    fn equal_versions_go_to_the_later_change_then_to_content_on_both_sides() {
+        let (_a, mut a, ca, pa) = timed_node();
+        let (_b, mut b, cb, pb) = timed_node();
+        ca.store(2000, Ordering::SeqCst);
+        a.set_cover(pa, &png(b"a")).unwrap();
+        cb.store(3000, Ordering::SeqCst);
+        b.reroll_plate(pb).unwrap();
+        let (ra, rb) = (a.picture_export(pa).unwrap(), b.picture_export(pb).unwrap());
+        assert_eq!(ra.version, rb.version);
+        assert_eq!(a.picture_adopt(pa, &rb).unwrap(), PictureMerge::Replaced);
+        assert_eq!(b.picture_adopt(pb, &ra).unwrap(), PictureMerge::Kept);
+        assert_eq!(a.picture_export(pa).unwrap(), rb, "the later change wins");
+        assert_eq!(b.picture_export(pb).unwrap(), rb);
+
+        // Same version and time: the larger (roll, cover) wins, a cover beating none.
+        let base = |plate_roll, cover| Picture {
+            version: 9,
+            changed_at: 5000,
+            plate_roll,
+            cover,
+        };
+        for (x, y, winner) in [
+            (base(1, None), base(1, Some(png(b"c"))), 1),
+            (base(2, None), base(1, Some(png(b"c"))), 0),
+            (base(1, Some(png(b"a"))), base(1, Some(png(b"b"))), 1),
+        ] {
+            let (_a, mut a, _, pa) = timed_node();
+            let (_b, mut b, _, pb) = timed_node();
+            a.picture_adopt(pa, &x).unwrap();
+            b.picture_adopt(pb, &y).unwrap();
+            a.picture_adopt(pa, &y).unwrap();
+            b.picture_adopt(pb, &x).unwrap();
+            let want = if winner == 0 { &x } else { &y };
+            assert_eq!(&a.picture_export(pa).unwrap(), want);
+            assert_eq!(&b.picture_export(pb).unwrap(), want);
+        }
+    }
+
+    #[test]
+    fn a_removed_cover_travels_and_an_older_copy_does_not_bring_it_back() {
+        let (_a, mut a, _ca, pa) = timed_node();
+        let (_b, mut b, _cb, pb) = timed_node();
+        a.set_cover(pa, &png(b"old")).unwrap();
+        let with_cover = a.picture_export(pa).unwrap();
+        b.picture_adopt(pb, &with_cover).unwrap();
+        assert!(b.cover(pb).unwrap().is_some());
+
+        a.clear_cover(pa).unwrap();
+        let cleared = a.picture_export(pa).unwrap();
+        assert_eq!(
+            b.picture_adopt(pb, &cleared).unwrap(),
+            PictureMerge::Replaced
+        );
+        assert!(b.cover(pb).unwrap().is_none());
+        assert_eq!(
+            b.picture_adopt(pb, &with_cover).unwrap(),
+            PictureMerge::Kept
+        );
+        assert!(b.cover(pb).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_bad_picture_changes_nothing() {
+        let (_b, mut b, _cb, pb) = timed_node();
+        b.set_cover(pb, &png(b"mine")).unwrap();
+        let before = b.picture_export(pb).unwrap();
+        let ahead = |cover| Picture {
+            version: 50,
+            changed_at: 9999,
+            plate_roll: 7,
+            cover: Some(cover),
+        };
+        let mut oversize = png(b"");
+        oversize.resize(MAX_COVER_BYTES + 1, 0);
+        for bad in [
+            ahead(b"GIF89a".to_vec()),
+            ahead(Vec::new()),
+            ahead(oversize),
+            Picture {
+                version: u64::MAX,
+                ..ahead(png(b"x"))
+            },
+            Picture {
+                plate_roll: u64::MAX,
+                ..ahead(png(b"x"))
+            },
+        ] {
+            assert!(b.picture_adopt(pb, &bad).is_err());
+            assert_eq!(b.picture_export(pb).unwrap(), before);
+        }
+
+        // A cover whose bytes don't match its hash is refused before it reaches the store.
+        let mut wire = serde_json::to_value(ahead(png(b"x"))).unwrap();
+        wire["cover"]["png"] = serde_json::Value::String(
+            serde_json::to_value(ahead(png(b"y"))).unwrap()["cover"]["png"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        );
+        assert!(serde_json::from_value::<Picture>(wire).is_err());
+        assert_eq!(b.picture_export(pb).unwrap(), before);
+    }
+
+    #[test]
+    fn a_picture_survives_the_wire() {
+        let p = Picture {
+            version: 3,
+            changed_at: 1_766_000_000,
+            plate_roll: 2,
+            cover: Some(png(b"z")),
+        };
+        let json = serde_json::to_value(&p).unwrap();
+        assert_eq!(
+            json["cover"]["hash"],
+            crate::model::Hash::of(&png(b"z")).to_hex()
+        );
+        assert_eq!(serde_json::from_value::<Picture>(json).unwrap(), p);
+        let none = Picture { cover: None, ..p };
+        let json = serde_json::to_value(&none).unwrap();
+        assert!(json["cover"].is_null());
+        assert_eq!(serde_json::from_value::<Picture>(json).unwrap(), none);
+    }
 
     fn node() -> (TempDir, Repo) {
         let dir = TempDir::new().unwrap();

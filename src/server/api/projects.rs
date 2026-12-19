@@ -287,7 +287,7 @@ pub async fn put_cover(
             move |r| r.require(&project, who, Access::Editor)
         })
         .await?;
-    let bytes = axum::body::to_bytes(body, crate::preview::photo::MAX_BYTES)
+    let bytes = axum::body::to_bytes(body, crate::repo::MAX_COVER_BYTES)
         .await
         .map_err(|_| {
             ApiError::new(
