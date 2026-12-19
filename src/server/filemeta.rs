@@ -175,13 +175,27 @@ async fn track_length_ms(state: &AppState, hash: Hash) -> Option<i64> {
     let full = state.0.previews.resolve(&path)?;
     let json: Value = super::error::blocking(move || {
         std::fs::read(&full)
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
+            .map_err(|e| e.to_string())
+            .and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()))
     })
     .await
-    .ok()??;
+    .ok()?
+    .map_err(|e| {
+        log_warn!(
+            "comments",
+            "a waveform could not be read, so a comment's moment isn't checked: {e}"
+        )
+    })
+    .ok()?;
     // Rounded up: a comment on the very last moment is still on the track.
-    json["duration"].as_f64().and_then(ceil_ms)
+    let ms = json["duration"].as_f64().and_then(ceil_ms);
+    if ms.is_none() {
+        log_warn!(
+            "comments",
+            "a waveform has no usable duration, so a comment's moment isn't checked"
+        );
+    }
+    ms
 }
 
 pub async fn add_note(
@@ -191,8 +205,13 @@ pub async fn add_note(
     Json(body): Json<NoteBody>,
 ) -> ApiResult<Json<Value>> {
     let hash = parse_hash(&body.hash)?;
-    if let (Some(at), Some(length)) = (body.at_ms, track_length_ms(&state, hash).await) {
-        if at > length {
+    if let Some(at) = body.at_ms {
+        // Only someone who can see the project learns how long a track is.
+        let (p, who) = (project.clone(), sess.who());
+        state
+            .with_repo(move |r| r.require(&p, who, Access::Viewer).map(|_| ()))
+            .await?;
+        if track_length_ms(&state, hash).await.is_some_and(|l| at > l) {
             return Err(ApiError::bad_request(
                 "that moment is past the end of the track",
             ));

@@ -231,7 +231,7 @@ tests/               # integration + property tests
 ## 14. Roadmap (context only, do not build now)
  
 - Phase 2, two-node sync: exchange snapshot graphs, fetch missing chunks by hash (resumable, verified), divergent heads surface as forks. Per-user ed25519 identity with signed snapshots. Connectivity via Tailscale first, later `iroh` for NAT traversal.
-- Phase 3, collaboration: multiple users and permissions, per-file timestamped comments, public share links, partial clone / lazy fetch, packfiles, optional S3-compatible chunk backend for a cloud node, video proxies.
+- Phase 3, collaboration: multiple users and permissions, partial clone / lazy fetch, packfiles, optional S3-compatible chunk backend for a cloud node, video proxies.
 
 ## 15. Decisions from the open questions
 

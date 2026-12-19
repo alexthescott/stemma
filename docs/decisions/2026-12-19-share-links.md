@@ -22,7 +22,7 @@ CLAUDE.md and the spec listed public share links as out of scope; the owner lift
 - Wrong passwords count against the visitor's address and against the link, before the slow
   password check, with the same limiter as sign-in. An unknown, expired or revoked link, and a
   wrong password, all answer the same 401.
-- The page is `/s/{token}` plus `/share.js`, not the app shell, under the app's own CSP
+- The page is `/s/{token}` plus `/linkpage.js`, not the app shell, under the app's own CSP
   (`script-src 'self'`). Files are sent with `Cache-Control: private, no-store`.
 - "Allow download" decides whether the page offers a download and whether `download=1` is
   honoured. It does not stop a determined visitor from saving what the player streams; the

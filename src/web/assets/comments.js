@@ -62,7 +62,7 @@ export function commentsPanel(meta, hash) {
             e.preventDefault();
             const value = box.value.trim();
             if (value)
-                attempt(send, async () => { replyTo = null; await meta.addComment(hash, value, null, parent.id); });
+                attempt(send, async () => { await meta.addComment(hash, value, null, parent.id); replyTo = null; });
         });
         queueMicrotask(() => box.focus());
         return f;

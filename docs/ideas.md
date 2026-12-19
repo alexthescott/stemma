@@ -270,7 +270,6 @@ The principle behind the decisions: Stemma is where music is played and versione
 
 Wanted:
 * Share sheet upload (`docs/architecture.md`, "Share into Stemma") is built and tested with a POST to the service worker. Still to try on a real iPhone: install to the home screen and look for Stemma in the share sheet. If iOS never lists it, remove `share_target` from `site.webmanifest` or keep it for Android.
-* Listen counts per track, kept on the node only (no insights page, no record of who listened). Needs a schema decision.
 
 Decided against:
 * Speed, pitch and loop controls, EQ, tuner, trim, and recording in the browser.

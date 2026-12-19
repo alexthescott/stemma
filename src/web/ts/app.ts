@@ -125,7 +125,9 @@ function signOut() {
   resetPrefs();
   clearTrack();
   // The next person on this device starts clean. (Named in sw.ts as well.)
-  if (typeof caches !== 'undefined') caches.delete('stemma-data-v1').catch(() => {});
+  if (typeof caches !== 'undefined') for (const c of ['stemma-data-v1', 'stemma-audio-v1']) caches.delete(c).catch(() => {});
+  // Kept tracks and files waiting from the share sheet belong to whoever was signed in.
+  if (typeof indexedDB !== 'undefined') indexedDB.deleteDatabase('stemma-share-in');
 }
 
 function buildClientTopbar() {

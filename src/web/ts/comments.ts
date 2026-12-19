@@ -57,7 +57,7 @@ export function commentsPanel(meta: FileMeta | null, hash: string) {
     f.addEventListener('submit', (e) => {
       e.preventDefault();
       const value = box.value.trim();
-      if (value) attempt(send, async () => { replyTo = null; await meta.addComment(hash, value, null, parent.id); });
+      if (value) attempt(send, async () => { await meta.addComment(hash, value, null, parent.id); replyTo = null; });
     });
     queueMicrotask(() => box.focus());
     return f;

@@ -94,7 +94,8 @@ export async function deviceCacheWindow(refresh) {
     });
     const all = h('button', { class: 'button danger', type: 'button', disabled: files === 0,
         onclick: () => clearing(all, null, `Clear everything Stemma keeps on this device (${plural(files, 'item')}, ${fmtBytes(bytes)})? Nothing on the node is touched. While the node can’t be reached, this device then shows nothing until it can.`) }, 'clear all…');
-    const kept = await keptTracks().catch(() => []);
+    let keptNote = '';
+    const kept = await keptTracks().catch(() => { keptNote = 'the tracks kept offline could not be read.'; return []; });
     const byProject = new Map();
     for (const t of kept) {
         const p = byProject.get(t.project) ?? { files: 0, bytes: 0 };
@@ -125,6 +126,7 @@ export async function deviceCacheWindow(refresh) {
         h('p', null, files ? `${plural(files, 'saved item')}, ${fmtBytes(bytes)}.` : 'nothing saved on this device.'),
         h('div', { class: 'table-wrap' }, h('table', { class: 'grid' }, h('thead', null, h('tr', null, ['kept for offline (biggest first)', 'items', 'size', ''].map((c) => h('th', { scope: 'col' }, c)))), h('tbody', null, rows))),
         h('p', { class: 'muted' }, 'what this browser or home-screen app keeps so it still shows what it has seen when the node can’t be reached. it is separate from the node’s preview cache above and from the switches there. tracks are kept only when you press “keep offline” on a track or a project. ', total),
+        keptNote ? h('p', { class: 'error', role: 'alert' }, keptNote) : null,
         projectRows.length ? h('div', null, h('h3', null, 'tracks kept offline'), h('ul', { class: 'kept-projects' }, projectRows)) : null,
         h('div', { class: 'row' }, all), err,
     ], 'device-win');

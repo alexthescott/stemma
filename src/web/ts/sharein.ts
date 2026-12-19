@@ -17,6 +17,7 @@ function db(): Promise<IDBDatabase> {
     open.onupgradeneeded = () => { open.result.createObjectStore('files', { autoIncrement: true }); };
     open.onsuccess = () => resolve(open.result);
     open.onerror = () => reject(open.error);
+    open.onblocked = () => reject(new Error('the browser is holding the share store open'));
   });
 }
 
@@ -29,7 +30,7 @@ async function waiting(): Promise<Waiting[]> {
       const c = req.result;
       if (c) { out.push({ key: c.key, ...(c.value as Omit<Waiting, 'key'>) }); c.continue(); } else { d.close(); resolve(out); }
     };
-    req.onerror = () => reject(req.error);
+    req.onerror = () => { d.close(); reject(req.error); };
   });
 }
 
@@ -39,7 +40,7 @@ async function forget(keys: IDBValidKey[]) {
     const tx = d.transaction('files', 'readwrite');
     for (const k of keys) tx.objectStore('files').delete(k);
     tx.oncomplete = () => { d.close(); resolve(); };
-    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => { d.close(); reject(tx.error ?? new Error('could not remove the waiting files')); };
   });
 }
 
@@ -52,7 +53,11 @@ export async function shareInView(root: HTMLElement) {
     projects = files.length ? (await get<{ projects: Project[] }>('/api/projects')).projects.filter((p) => p.access !== 'viewer') : [];
   } catch (e) { root.replaceChildren(h('p', { class: 'error', role: 'alert' }, errorText(e))); return; }
   if (!files.length) {
-    root.replaceChildren(h('h2', null, 'share into stemma'), h('p', { class: 'muted share-empty' }, 'nothing is waiting. share a file to Stemma from another app and it appears here.'),
+    const failed = /[?&]failed=(\w+)/.exec(location.hash)?.[1];
+    const why = failed === 'room' ? 'the shared files could not be kept: this device has no room.' : failed ? 'the shared files could not be kept by the browser. try sharing again.' : '';
+    root.replaceChildren(h('h2', null, 'share into stemma'),
+      ...(why ? [h('p', { class: 'error', role: 'alert' }, why)] : []),
+      h('p', { class: 'muted share-empty' }, 'nothing is waiting. share a file to Stemma from another app and it appears here.'),
       h('a', { class: 'button', href: '#/' }, 'projects'));
     return;
   }
@@ -61,12 +66,16 @@ export async function shareInView(root: HTMLElement) {
     h('option', { value: '' }, 'a new project…'),
     projects.map((p) => h('option', { value: p.name }, p.name)));
   const go = h('button', { type: 'button', class: 'button primary', onclick: () => {
+    // `onDone` runs only after the version is saved, so the waiting copies can go then.
     openUploadDialog({ project: pick.value || null, items, newProject: !pick.value, onDone: (_line, project) => {
-      void forget(files.map((f) => f.key)).then(() => { location.hash = `#/p/${encodeURIComponent(project)}`; });
+      forget(files.map((f) => f.key)).catch(() => {}).finally(() => { location.hash = `#/p/${encodeURIComponent(project)}`; });
     } });
   } }, 'upload');
-  const drop = h('button', { type: 'button', class: 'button', onclick: () => { void forget(files.map((f) => f.key)).then(() => { location.hash = '#/'; }); } }, 'discard');
+  const problem = h('p', { class: 'error', role: 'alert' });
+  const drop = h('button', { type: 'button', class: 'button', onclick: () => {
+    forget(files.map((f) => f.key)).then(() => { location.hash = '#/'; }, (e) => { problem.textContent = errorText(e); });
+  } }, 'discard');
   root.replaceChildren(h('h2', null, 'share into stemma'),
     h('ul', { class: 'share-waiting' }, files.map((f) => h('li', null, `${f.name} · ${fmtBytes(f.blob.size)}`))),
-    h('label', null, 'into', pick), h('div', { class: 'row' }, go, drop));
+    h('label', null, 'into', pick), h('div', { class: 'row' }, go, drop), problem);
 }

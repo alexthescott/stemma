@@ -96,6 +96,11 @@ pub async fn create(
             "a link must last between 1 and {MAX_DAYS} days"
         )));
     }
+    // Hashing is slow: only an editor of the project gets to ask for it.
+    let (p, who) = (project.clone(), sess.who());
+    state
+        .with_repo(move |r| r.require(&p, who, Access::Editor).map(|_| ()))
+        .await?;
     let password = body.password;
     let phc = blocking(move || auth::hash_password(&password))
         .await?
@@ -208,9 +213,11 @@ pub async fn unlock(
     let Some(link) = link.filter(|_| ok) else {
         return Err(refused());
     };
-    // The address is forgiven (one good try); the link's own count stays, so guessing its
-    // password over many addresses still runs into the limit.
-    state.limiter().forgive_latest(&keys[0]);
+    // A right password is not a guess: both counts forgive it, so only failures add up
+    // (many addresses guessing one link's password still run into the limit).
+    for k in &keys {
+        state.limiter().forgive_latest(k);
+    }
     let unlock = session::generate_token();
     let mut map = state
         .0

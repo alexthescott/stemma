@@ -117,24 +117,37 @@ function saveShared(files) {
         const open = indexedDB.open(SHARE_DB, 1);
         open.onupgradeneeded = () => { open.result.createObjectStore('files', { autoIncrement: true }); };
         open.onerror = () => reject(open.error);
+        open.onblocked = () => reject(new Error('the browser is holding the share store open'));
         open.onsuccess = () => {
-            const tx = open.result.transaction('files', 'readwrite');
-            for (const f of files)
-                tx.objectStore('files').add({ name: f.name, type: f.type, blob: f });
-            tx.oncomplete = () => { open.result.close(); resolve(); };
-            tx.onerror = () => reject(tx.error);
+            const db = open.result;
+            try {
+                const tx = db.transaction('files', 'readwrite');
+                for (const f of files)
+                    tx.objectStore('files').add({ name: f.name, type: f.type, blob: f });
+                tx.oncomplete = () => { db.close(); resolve(); };
+                // A full disk aborts the transaction instead of erroring it.
+                tx.onabort = () => { db.close(); reject(tx.error ?? new Error('the files could not be kept (no room?)')); };
+            }
+            catch (e) {
+                db.close();
+                reject(e);
+            }
         };
     });
 }
 async function shareIn(request) {
+    let failed = '';
     try {
         const form = await request.formData();
         const files = form.getAll('files').filter((v) => typeof v !== 'string' && v.size > 0);
         if (files.length)
             await saveShared(files);
     }
-    catch { /* nothing usable arrived: the page says there is nothing waiting */ }
-    return Response.redirect('/#/share-in', 303);
+    catch (e) {
+        failed = e?.name === 'QuotaExceededError' ? 'room' : 'kept';
+    }
+    // The page says so when the files could not be kept, rather than that nothing was shared.
+    return Response.redirect(failed ? `/#/share-in?failed=${failed}` : '/#/share-in', 303);
 }
 worker.addEventListener('fetch', (e) => {
     const { request } = e;

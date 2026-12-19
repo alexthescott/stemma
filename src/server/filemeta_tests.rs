@@ -322,9 +322,14 @@ async fn comments_sit_inside_the_track_and_replies_go_one_level_deep() {
             .is_client_error(),
         "a reply with a time of its own"
     );
-    // Someone who can't see the project can't comment on it.
+    // Someone who can't see the project can't comment on it, and can't learn the track's length
+    // by asking for a moment past its end.
     assert_eq!(
         comment(app, &w.sam, "hi", Some(1), None).await.status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        comment(app, &w.sam, "hi", Some(99_000), None).await.status,
         StatusCode::NOT_FOUND
     );
     // The list carries the moment and the parent; deleting the comment takes the reply with it.

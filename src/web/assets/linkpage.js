@@ -30,29 +30,54 @@ function gate(note = '') {
             msg.textContent = 'too many tries. wait a little and try again.';
             return;
         }
+        if (res.status >= 500) {
+            msg.textContent = 'the node had a problem. try again in a moment.';
+            return;
+        }
         if (!res.ok) {
             msg.textContent = 'that link or password is not valid.';
             return;
         }
-        const { unlock } = await res.json();
-        await show(unlock);
+        const body = await res.json().catch(() => null);
+        if (!body?.unlock) {
+            msg.textContent = 'the node’s answer was not understood.';
+            return;
+        }
+        await show(body.unlock);
     });
     root.replaceChildren(form);
     pw.focus();
 }
 async function show(u) {
     const res = await fetch(`${api('info')}?u=${encodeURIComponent(u)}`).catch(() => null);
-    if (!res?.ok) {
+    if (!res) {
+        gate('the node can’t be reached.');
+        return;
+    }
+    if (res.status >= 500) {
+        gate('the node had a problem. try again in a moment.');
+        return;
+    }
+    if (!res.ok) {
         gate('that link has ended or the password was refused.');
         return;
     }
-    const info = await res.json();
+    const info = await res.json().catch(() => null);
+    if (!info) {
+        gate('the node’s answer was not understood.');
+        return;
+    }
     const url = (path, extra = '') => `${api('file')}?u=${encodeURIComponent(u)}&path=${encodeURIComponent(path)}${extra}`;
     const items = info.files.map((f) => {
         const name = f.path.split('/').pop();
         const media = f.kind === 'audio' ? el('audio', { controls: true, preload: 'metadata', src: url(f.path) })
             : f.kind === 'image' ? el('img', { src: url(f.path), alt: name, class: 'share-image' }) : null;
         const dl = info.allow_download ? el('a', { class: 'button small', href: url(f.path, '&download=1') }, 'download') : null;
+        // The unlock lasts an hour: a player that stops working sends the visitor back to the password.
+        media?.addEventListener('error', () => {
+            void fetch(`${api('info')}?u=${encodeURIComponent(u)}`).then((r) => { if (r.status === 401)
+                gate('this page timed out or the link has ended. enter the password again.'); }, () => { });
+        }, { once: true });
         return el('li', { class: 'share-item' }, el('strong', {}, name), media ?? el('span', { class: 'muted' }, ' (no preview)'), dl ?? '');
     });
     root.replaceChildren(el('h1', {}, 'shared with you'), el('ul', { class: 'share-list' }, ...items), el('p', { class: 'muted' }, `this link works until ${new Date(info.expires_at * 1000).toLocaleDateString()}.`));

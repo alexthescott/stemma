@@ -37,7 +37,7 @@ export async function openPublicLinks(project, path) {
         if (fresh) {
             const full = new URL(fresh, location.origin).toString();
             const field = h('input', { type: 'text', readonly: true, value: full, 'aria-label': 'Link address', class: 'link-url' });
-            body.append(h('div', { class: 'stack fresh-link' }, h('p', null, 'the link is ready. copy it now: it can’t be shown again.'), field, h('button', { type: 'button', class: 'button small', onclick: () => { field.select(); navigator.clipboard?.writeText(full).catch(() => { }); } }, 'copy'), h('p', { class: 'muted' }, 'send the password separately.')));
+            body.append(h('div', { class: 'stack fresh-link' }, h('p', null, 'the link is ready. copy it now: it can’t be shown again.'), field, h('button', { type: 'button', class: 'button small', onclick: () => { field.select(); (navigator.clipboard?.writeText(full) ?? Promise.reject(new Error('no clipboard'))).catch(() => { error.textContent = 'could not copy: select the address and copy it by hand.'; }); } }, 'copy'), h('p', { class: 'muted' }, 'send the password separately.')));
         }
         const password = h('input', { type: 'password', autocomplete: 'new-password', 'aria-label': 'Password for the link', placeholder: 'password (8 or more characters)' });
         const days = h('input', { type: 'number', min: 1, max: data.max_days, value: 7, 'aria-label': 'Days until it expires' });
@@ -45,8 +45,10 @@ export async function openPublicLinks(project, path) {
         const form = h('form', { class: 'stack' }, h('label', null, 'password', password), h('label', null, 'expires in (days)', days), h('label', { class: 'check' }, download, ' offer a download button'), h('div', { class: 'row end' }, h('button', { type: 'submit', class: 'button primary' }, 'make link')));
         form.addEventListener('submit', (e) => {
             e.preventDefault();
+            const make = form.querySelector('button[type=submit]');
+            make.disabled = true; // a second press would make a second link and lose the first address
             post(base(project), { password: password.value, days: Number(days.value), allow_download: download.checked, ...(path ? { path } : {}) })
-                .then((r) => render(r.url), fail);
+                .then((r) => { void render(r.url); }, (err) => { make.disabled = false; fail(err); });
         });
         body.append(h('p', { class: 'muted' }, `it opens the newest version${path ? ' of this file' : ''} as it is now; later uploads aren’t included.`), form);
         if (data.links.length) {

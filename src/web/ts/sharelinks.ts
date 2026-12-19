@@ -42,7 +42,7 @@ export async function openPublicLinks(project: string, path?: string) {
       body.append(h('div', { class: 'stack fresh-link' },
         h('p', null, 'the link is ready. copy it now: it can’t be shown again.'),
         field,
-        h('button', { type: 'button', class: 'button small', onclick: () => { field.select(); navigator.clipboard?.writeText(full).catch(() => {}); } }, 'copy'),
+        h('button', { type: 'button', class: 'button small', onclick: () => { field.select(); (navigator.clipboard?.writeText(full) ?? Promise.reject(new Error('no clipboard'))).catch(() => { error.textContent = 'could not copy: select the address and copy it by hand.'; }); } }, 'copy'),
         h('p', { class: 'muted' }, 'send the password separately.')));
     }
     const password: HTMLInputElement = h('input', { type: 'password', autocomplete: 'new-password', 'aria-label': 'Password for the link', placeholder: 'password (8 or more characters)' });
@@ -55,8 +55,10 @@ export async function openPublicLinks(project: string, path?: string) {
       h('div', { class: 'row end' }, h('button', { type: 'submit', class: 'button primary' }, 'make link')));
     form.addEventListener('submit', (e) => {
       e.preventDefault();
+      const make = form.querySelector<HTMLButtonElement>('button[type=submit]')!;
+      make.disabled = true; // a second press would make a second link and lose the first address
       post<{ url: string }>(base(project), { password: password.value, days: Number(days.value), allow_download: download.checked, ...(path ? { path } : {}) })
-        .then((r) => render(r.url), fail);
+        .then((r) => { void render(r.url); }, (err) => { make.disabled = false; fail(err); });
     });
     body.append(h('p', { class: 'muted' }, `it opens the newest version${path ? ' of this file' : ''} as it is now; later uploads aren’t included.`), form);
     if (data.links.length) {

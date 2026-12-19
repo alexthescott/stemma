@@ -1,4 +1,4 @@
-//! Per-file labels, notes and favorites, keyed by `(project, content hash)` and not versioned: no
+//! Per-file labels, notes, favorites and play counts, keyed by `(project, content hash)` and not versioned: no
 //! object id ever changes because of it. How it merges between nodes: docs/sync.md, "Labels and
 //! notes".
 
@@ -474,16 +474,16 @@ impl Repo {
         for n in notes {
             let mut deleted_by_parent = false;
             if let Some(p) = &n.parent {
-                let top: Option<(String, Option<String>, bool)> = tx
+                let top: Option<(String, Option<String>, bool, bool)> = tx
                     .query_row(
-                        "SELECT content_hash, parent_id, deleted_at IS NOT NULL FROM file_notes
+                        "SELECT content_hash, parent_id, deleted_at IS NOT NULL, at_ms IS NOT NULL FROM file_notes
                          WHERE project_id = ?1 AND id = ?2",
                         params![project, p],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                     )
                     .optional()?;
                 match top {
-                    Some((h, None, gone)) if h == n.hash.to_hex() => deleted_by_parent = gone,
+                    Some((h, None, gone, true)) if h == n.hash.to_hex() => deleted_by_parent = gone,
                     // Its comment never arrived (or was never one): the reply waits for a later pull.
                     _ => continue,
                 }

@@ -115,9 +115,15 @@ export function waveformPlayer({ key, peaks = null, duration = 0, status = '', l
     // within a few pixels of each other become one, with a count.
     let marks = [];
     let pick = () => { };
+    let marksSig = '';
     function drawMarks() {
         const dur = totalDur();
         const width = canvas.clientWidth;
+        // draw() runs every frame while playing: rebuilding the buttons would drop a tap or the focus.
+        const sig = JSON.stringify([marks, view.start, view.len, width, dur]);
+        if (sig === marksSig)
+            return;
+        marksSig = sig;
         if (!dur || !width || !marks.length) {
             markRow.replaceChildren();
             return;

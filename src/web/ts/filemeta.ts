@@ -1,4 +1,4 @@
-// Labels, notes and favorites belong to the file's content within the project, so they follow it
+// Labels, notes, favorites and play counts belong to the file's content within the project, so they follow it
 // across versions and lines. Everything user-written goes in as text.
 import { h, fmtDate } from './dom.js';
 import { get, post, del } from './api.js';

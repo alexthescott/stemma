@@ -62,9 +62,11 @@ async function download(project, ref, path) {
         throw new Error('the node could not make a playable copy of this file');
     return made.res;
 }
-/** Streams the file into the cache; `progress` gets the bytes so far. An entry only appears once it is whole. */
+/** Streams the file into the cache; `progress` gets the bytes so far. A short copy is removed again, so an entry is always whole. */
 export async function keepTrack(project, ref, path, hash, size, progress) {
     const res = await download(project, ref, path);
+    if (!res.body)
+        throw new Error('the node sent nothing to keep');
     let seen = 0;
     const counted = res.body.pipeThrough(new TransformStream({
         transform(chunk, ctl) { seen += chunk.byteLength; progress?.(seen); ctl.enqueue(chunk); },
@@ -77,9 +79,17 @@ export async function keepTrack(project, ref, path, hash, size, progress) {
     if (length)
         headers.set('content-length', length);
     try {
-        await (await caches.open(AUDIO_CACHE)).put(keyUrl(project, hash), new Response(counted, { headers }));
+        const cache = await caches.open(AUDIO_CACHE);
+        await cache.put(keyUrl(project, hash), new Response(counted, { headers }));
+        // A dropped connection must not leave half a track that looks kept.
+        if (length && seen !== Number(length)) {
+            await cache.delete(keyUrl(project, hash));
+            throw new Error('the download stopped early; nothing was kept.');
+        }
     }
     catch (e) {
+        if (e?.message?.startsWith('the download stopped'))
+            throw e;
         const name = e?.name;
         throw new Error(name === 'QuotaExceededError' ? 'this device has no room for more.' : errorText(e));
     }
@@ -149,10 +159,11 @@ export function keepTrackButton(project, ref, path, hash, size) {
             if (here)
                 await removeKept(project, hash);
             else {
-                for (const t of await keptTracks(project))
-                    if (t.path === path)
-                        await removeKept(project, t.hash);
+                const older = (await keptTracks(project)).filter((t) => t.path === path);
                 await keepTrack(project, ref, path, hash, size, (n) => { note.textContent = `${fmtBytes(n)} of ${fmtBytes(size)}`; });
+                // The older copy goes only once the new one is in.
+                for (const t of older)
+                    await removeKept(project, t.hash);
             }
             note.textContent = '';
         }
@@ -188,8 +199,14 @@ export function keepProjectButton(project, tree) {
             let done = 0;
             for (const e of audio) {
                 note.textContent = `${done + 1} of ${audio.length}: ${e.path.split('/').pop()}`;
-                if (!have.has(e.file_hash))
-                    await keepTrack(project, tree.snapshot, e.path, e.file_hash, e.size);
+                if (!have.has(e.file_hash)) {
+                    try {
+                        await keepTrack(project, tree.snapshot, e.path, e.file_hash, e.size);
+                    }
+                    catch (err) {
+                        throw new Error(`${e.path.split('/').pop()}: ${errorText(err)} (${done} of ${audio.length} kept)`);
+                    }
+                }
                 done++;
             }
             note.textContent = `${audio.length} kept`;
