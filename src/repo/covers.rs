@@ -1,12 +1,5 @@
 //! A project's picture: its plate roll and its cover, one versioned record. How it moves between
 //! nodes: docs/sync.md, "Project pictures".
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the peer pull that reads and adopts pictures comes next"
-    )
-)]
 
 use super::{ProjectId, Repo, RepoError, Result};
 use crate::db::{from_sql_int, to_sql_int};
@@ -31,9 +24,10 @@ pub struct Picture {
 }
 
 /// What [`Repo::picture_adopt`] did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PictureMerge {
     /// Both already show the same picture.
+    #[default]
     Same,
     /// Ours is ahead; nothing changed.
     Kept,

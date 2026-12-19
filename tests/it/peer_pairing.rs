@@ -577,6 +577,94 @@ fn the_web_ui_data_and_sync_now_work_between_two_serving_nodes() {
     assert_eq!(tree(&co), tree(&src));
 }
 
+/// Signs in to the node serving on `port` with a client directory of its own: its token.
+fn sign_in(n: &Nodes, port: u16, name: &str) -> String {
+    let client = n.tmp.path().join(name);
+    let out = run(
+        &[
+            "login",
+            &format!("http://127.0.0.1:{port}"),
+            "--user",
+            "admin",
+            "--password-stdin",
+            "--device",
+            "ci",
+        ],
+        &client,
+        Some(&format!("{PASSWORD}\n")),
+    );
+    assert!(out.status.success(), "{}", text(&out));
+    stored_token(&client)
+}
+
+/// Raw bytes, which [`http`] (JSON only) can't send.
+fn put_bytes(port: u16, path: &str, token: &str, body: &[u8]) -> u16 {
+    use std::io::{Read, Write};
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let head = format!(
+        "PUT {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\nAuthorization: Bearer {token}\r\nContent-Type: image/png\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    s.write_all(head.as_bytes()).unwrap();
+    s.write_all(body).unwrap();
+    let mut reply = String::new();
+    s.read_to_string(&mut reply).unwrap();
+    reply.split_whitespace().nth(1).unwrap().parse().unwrap()
+}
+
+/// The album's generated-plate seed and its cover as the node serving on `port` shows them.
+fn album_picture(port: u16, token: &str) -> (serde_json::Value, String) {
+    let (code, body) = raw(port, "GET", "/api/projects", Some(token));
+    assert_eq!(code, 200, "{body}");
+    let list: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let album = list
+        .as_array()
+        .or_else(|| list["projects"].as_array())
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "album")
+        .unwrap_or_else(|| panic!("no album in {body}"))
+        .clone();
+    let (code, cover) = raw(port, "GET", "/api/projects/album/cover", Some(token));
+    assert_eq!(code, 200, "{cover}");
+    (album["plate"].clone(), cover)
+}
+
+#[test]
+fn a_pull_carries_the_projects_picture_between_two_real_nodes() {
+    let (n, b, _) = paired_with_album();
+    let a_port: u16 = n.url.rsplit(':').next().unwrap().parse().unwrap();
+    let a_token = sign_in(&n, a_port, "aclient");
+    for _ in 0..2 {
+        let (code, body) = raw(a_port, "POST", "/api/projects/album/plate", Some(&a_token));
+        assert_eq!(code, 200, "{body}");
+    }
+    let png: Vec<u8> = (0..TINY_PNG.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&TINY_PNG[i..i + 2], 16).unwrap())
+        .collect();
+    assert_eq!(
+        put_bytes(a_port, "/api/projects/album/cover", &a_token, &png),
+        200
+    );
+
+    let out = n.ok(&b, &["peer", "pull", "alice"]);
+    assert!(out.contains("picture was replaced by alice's"), "{out}");
+
+    let b_server = serve(&b);
+    let b_token = sign_in(&n, b_server.port, "bclient");
+    let on_a = album_picture(a_port, &a_token);
+    let on_b = album_picture(b_server.port, &b_token);
+    assert!(on_a.0.is_u64() && !on_a.1.is_empty());
+    assert_eq!(on_b, on_a);
+
+    let out = n.ok(&b, &["peer", "pull", "alice", "--json"]);
+    assert!(out.contains("\"picture\":\"same\""), "{out}");
+}
+
+/// A 4x4 grey PNG.
+const TINY_PNG: &str = "89504e470d0a1a0a0000000d49484452000000040000000408000000008c9ac1a20000001a49444154789c6360b0a9d8c22012d07382412365c11d10ef03003e940781875af1080000000049454e44ae426082";
+
 // ---- signed snapshots ----
 
 #[test]
