@@ -547,6 +547,13 @@ CREATE TABLE share_links (
 CREATE INDEX share_links_project ON share_links(project_id);
 ALTER TABLE projects ADD COLUMN share_links INTEGER NOT NULL DEFAULT 0;
 ",
+    // Timestamped comments on a track are notes with a place: `at_ms` (NULL for an ordinary note)
+    // and, for a reply, `parent_id` (the top-level comment; one level only, kept by `repo::filemeta`).
+    // Same tombstones and the same pull as notes: docs/sync.md, "Labels and notes".
+    r"
+ALTER TABLE file_notes ADD COLUMN at_ms INTEGER;
+ALTER TABLE file_notes ADD COLUMN parent_id TEXT;
+",
 ];
 
 #[derive(Debug)]

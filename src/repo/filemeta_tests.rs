@@ -257,6 +257,8 @@ fn malformed_records_from_a_peer_are_skipped() {
                 at: 1,
                 text: "hi".into(),
                 deleted: false,
+                at_ms: None,
+                parent: None,
             },
             Note {
                 id: "0".repeat(32),
@@ -266,6 +268,8 @@ fn malformed_records_from_a_peer_are_skipped() {
                 at: 1,
                 text: "y".repeat(MAX_NOTE_CHARS + 1),
                 deleted: false,
+                at_ms: None,
+                parent: None,
             },
         ],
     };
@@ -342,4 +346,107 @@ fn notes_keep_emoji_and_count_them_as_one_character_each() {
     // MAX_NOTE_CHARS emoji is fine: the limit counts characters, not bytes.
     let full = "🎵".repeat(MAX_NOTE_CHARS);
     r.add_note(p, &f, alex, "alex", &full).unwrap();
+}
+
+#[test]
+fn a_comment_has_a_moment_and_a_reply_sits_one_level_under_it() {
+    let (_d, mut r, _) = node(100);
+    let p = r.create_project("a").unwrap();
+    let alex = user(&mut r, "alex");
+    let f = h("take");
+    let c = r
+        .add_comment(p, &f, alex, "alex", "too loud here", Some(30_000), None)
+        .unwrap();
+    assert_eq!((c.at_ms, c.parent.clone()), (Some(30_000), None));
+    let reply = r
+        .add_comment(p, &f, alex, "alex", "agreed", None, Some(&c.id))
+        .unwrap();
+    assert_eq!(reply.parent.as_deref(), Some(c.id.as_str()));
+    // A reply to a reply, a reply with a time, a reply on another file's comment: all refused.
+    assert!(r
+        .add_comment(p, &f, alex, "alex", "x", None, Some(&reply.id))
+        .is_err());
+    assert!(r
+        .add_comment(p, &f, alex, "alex", "x", Some(5), Some(&c.id))
+        .is_err());
+    assert!(r
+        .add_comment(p, &h("other"), alex, "alex", "x", None, Some(&c.id))
+        .is_err());
+    assert!(r
+        .add_comment(p, &f, alex, "alex", "x", None, Some(&"0".repeat(32)))
+        .is_err());
+    // A moment before the start or past any track.
+    assert!(r
+        .add_comment(p, &f, alex, "alex", "x", Some(-1), None)
+        .is_err());
+    assert!(r
+        .add_comment(p, &f, alex, "alex", "x", Some(MAX_COMMENT_AT_MS + 1), None)
+        .is_err());
+}
+
+#[test]
+fn deleting_a_comment_takes_its_replies_and_the_tombstones_win_everywhere() {
+    let (_da, mut a, _) = node(100);
+    let (_db, mut b, _) = node(100);
+    let pa = a.create_project("song").unwrap();
+    let pb = b.create_project("song").unwrap();
+    let ua = user(&mut a, "alex");
+    let f = h("take");
+    let c = a
+        .add_comment(pa, &f, ua, "alex", "here", Some(1000), None)
+        .unwrap();
+    a.add_comment(pa, &f, ua, "alex", "a reply", None, Some(&c.id))
+        .unwrap();
+
+    // Replies are merged even if they arrive before their comment in the list.
+    let mut set = a.file_meta_export(pa).unwrap();
+    set.notes.reverse();
+    let m = b.file_meta_merge(pb, &set).unwrap();
+    assert_eq!(m.notes_added, 2);
+    assert_eq!(b.file_meta_export(pb).unwrap().notes.len(), 2);
+
+    a.delete_note(pa, &c.id).unwrap();
+    assert_empty!(a.file_meta_view(pa, ua).unwrap().notes);
+    let gone = a.file_meta_export(pa).unwrap();
+    assert!(gone.notes.iter().all(|n| n.deleted));
+    b.file_meta_merge(pb, &gone).unwrap();
+    assert_empty!(b.file_meta_view(pb, 0).unwrap().notes);
+    // The old export, with both alive, can't bring them back.
+    b.file_meta_merge(pb, &set).unwrap();
+    assert_empty!(b.file_meta_view(pb, 0).unwrap().notes);
+}
+
+#[test]
+fn a_reply_whose_comment_never_arrived_waits_and_a_peer_that_did_not_ask_gets_no_comments() {
+    let (_da, mut a, _) = node(100);
+    let (_db, mut b, _) = node(100);
+    let pa = a.create_project("song").unwrap();
+    let pb = b.create_project("song").unwrap();
+    let ua = user(&mut a, "alex");
+    let f = h("take");
+    let c = a
+        .add_comment(pa, &f, ua, "alex", "here", Some(1000), None)
+        .unwrap();
+    let r = a
+        .add_comment(pa, &f, ua, "alex", "a reply", None, Some(&c.id))
+        .unwrap();
+    a.add_note(pa, &f, ua, "alex", "an ordinary note").unwrap();
+
+    let only_reply = MetaSet {
+        labels: vec![],
+        notes: vec![r],
+    };
+    assert_eq!(
+        b.file_meta_merge(pb, &only_reply).unwrap(),
+        MetaMerge::default()
+    );
+    assert_empty!(b.file_meta_export(pb).unwrap().notes);
+
+    let plain = a.file_meta_export_for(pa, false).unwrap();
+    assert_eq!(plain.notes.len(), 1);
+    assert!(!plain.notes[0].is_comment());
+    assert_eq!(a.file_meta_export_for(pa, true).unwrap().notes.len(), 3);
+    // On the wire an ordinary note carries neither field, so an older node reads it unchanged.
+    let json = serde_json::to_string(&plain).unwrap();
+    assert!(!json.contains("at_ms") && !json.contains("parent"));
 }

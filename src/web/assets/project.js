@@ -23,6 +23,7 @@ import { byline } from './avatar.js';
 import { errorText } from './util.js';
 import { keepProjectButton } from './offline.js';
 import { openPublicLinks } from './sharelinks.js';
+import { commentsPanel } from './comments.js';
 const COVER_NAMES = new Set(['cover', 'folder', 'front', 'album', 'albumart', 'artwork']);
 const COVER_EXTS = new Set(['jpg', 'jpeg', 'png', 'webp']);
 /** A cover-art image next to `f`: the stored path (origin) to ask the server for, or null. */
@@ -455,6 +456,8 @@ function browserWindows(c) {
             pendingConvertedView(viewer, f);
         else {
             renderViewer(viewer, { project: name, ref: tree.snapshot, entry: { ...f, path: f.origin, displayName: f.path }, folderCover: f.kind === 'audio' ? findFolderCover(tr, f) : null, siblings: f.kind === 'audio' ? audioSiblings(tr, f, hrefFor) : null, pinned: !!snapParam, canShare: canEdit });
+            if (f.kind === 'audio' && f.file_hash)
+                viewer.append(commentsPanel(meta, f.file_hash));
             viewer.append(fileMetaPanel(meta, f.file_hash));
         }
         if (desk.canEditText(f)) {

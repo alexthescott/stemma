@@ -10,7 +10,7 @@ The full design is in **`docs/spec.md`**. Read the relevant section before chang
 
 ## Current scope
 
-Built: the single-node store and web UI, multiple accounts with per-project access, passkeys and API tokens, signing in on one node with an account of another (the home node vouches), signed snapshots, explicit node-to-node pull and push, public share links (password and expiry, `docs/decisions/2026-12-19-share-links.md`), files-only folder sync with reconciliation, the status tray, and the web UI in a window of its own (`docs/architecture.md`, "The window").
+Built: the single-node store and web UI, multiple accounts with per-project access, passkeys and API tokens, signing in on one node with an account of another (the home node vouches), signed snapshots, explicit node-to-node pull and push, public share links (password and expiry, `docs/decisions/2026-12-19-share-links.md`), timestamped comments on audio (`docs/sync.md`, "Labels and notes"), offline listening and share-sheet upload on remote devices (`docs/architecture.md`), files-only folder sync with reconciliation, the status tray, and the web UI in a window of its own (`docs/architecture.md`, "The window").
 
 Still out of scope:
 

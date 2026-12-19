@@ -1013,6 +1013,35 @@ async fn labels_and_notes_are_served_only_for_shared_projects_and_never_favorite
 }
 
 #[tokio::test]
+async fn waveform_comments_go_only_to_a_peer_that_asks_for_them() {
+    let s = shared().await;
+    {
+        let mut repo = Repo::open(&s.env.dd).unwrap();
+        let pid = repo.project_id("album").unwrap();
+        let head = repo.line_head(pid, "main").unwrap().unwrap();
+        let f = repo.manifest_of(&head).unwrap().entries()[0].file_hash;
+        repo.add_note(pid, &f, 1, "alex", "an ordinary note")
+            .unwrap();
+        let c = repo
+            .add_comment(pid, &f, 1, "alex", "at half a minute", Some(30_000), None)
+            .unwrap();
+        repo.add_comment(pid, &f, 1, "alex", "a reply", None, Some(&c.id))
+            .unwrap();
+    }
+    let path = format!("/api/peer/projects/{}/filemeta", s.album_uid);
+    let plain = call(&s.env, &s.bob, "GET", &path, None).await.json();
+    assert_eq!(plain["notes"].as_array().unwrap().len(), 1);
+    assert_eq!(plain["notes"][0]["text"], "an ordinary note");
+    let asked = call(&s.env, &s.bob, "GET", &format!("{path}?comments=1"), None)
+        .await
+        .json();
+    let notes = asked["notes"].as_array().unwrap();
+    assert_eq!(notes.len(), 3);
+    assert!(notes.iter().any(|n| n["at_ms"] == 30_000));
+    assert!(notes.iter().any(|n| n["parent"].is_string()));
+}
+
+#[tokio::test]
 async fn a_picture_is_served_whole_only_for_shared_projects() {
     let s = shared().await;
     let png = b"\x89PNG\r\n\x1a\nalbum cover".to_vec();

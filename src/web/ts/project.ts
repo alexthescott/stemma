@@ -29,6 +29,7 @@ import { byline } from './avatar.js';
 import { errorText } from './util.js';
 import { keepProjectButton } from './offline.js';
 import { openPublicLinks } from './sharelinks.js';
+import { commentsPanel } from './comments.js';
 
 export interface PageTarget { line?: string; snap?: string; path?: string }
 type Go = (next: PageTarget) => void;
@@ -510,6 +511,7 @@ function browserWindows(c: BrowserOptions) {
     else if (f.converted) pendingConvertedView(viewer, f);
     else {
       renderViewer(viewer, { project: name, ref: tree.snapshot, entry: { ...f, path: f.origin, displayName: f.path } as ViewedEntry, folderCover: f.kind === 'audio' ? findFolderCover(tr, f) : null, siblings: f.kind === 'audio' ? audioSiblings(tr, f, hrefFor) : null, pinned: !!snapParam, canShare: canEdit });
+      if (f.kind === 'audio' && f.file_hash) viewer.append(commentsPanel(meta, f.file_hash));
       viewer.append(fileMetaPanel(meta, f.file_hash!));
     }
     if (desk.canEditText(f)) {

@@ -13,6 +13,8 @@ type Result<T> = std::result::Result<T, RepoError>;
 /// The label palette. Fixed so every node and the UI agree on what a color means.
 pub const LABEL_COLORS: &[&str] = &["red", "orange", "yellow", "green", "blue", "purple", "grey"];
 pub const MAX_NOTE_CHARS: usize = 2000;
+/// No track is longer than a day.
+pub const MAX_COMMENT_AT_MS: i64 = 86_400_000;
 const MAX_NAME_CHARS: usize = 64;
 const MAX_NODE_CHARS: usize = 128;
 
@@ -38,6 +40,19 @@ pub struct Note {
     pub at: i64,
     pub text: String,
     pub deleted: bool,
+    /// A comment on the waveform: where in the track, in milliseconds. `None` for an ordinary
+    /// note. Only sent to a peer that asked for comments (docs/sync.md, "Labels and notes").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<i64>,
+    /// A reply names the top-level comment it answers; one level only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+}
+
+impl Note {
+    pub fn is_comment(&self) -> bool {
+        self.at_ms.is_some() || self.parent.is_some()
+    }
 }
 
 /// Travels between nodes, tombstones included.
@@ -120,6 +135,9 @@ fn plausible_note(n: &Note) -> bool {
         && !n.node.is_empty()
         && n.node.len() <= MAX_NODE_CHARS
         && (n.deleted || validate_note_text(&n.text).is_ok())
+        && n.at_ms.is_none_or(|t| (0..=MAX_COMMENT_AT_MS).contains(&t))
+        && n.parent.as_deref().is_none_or(is_note_id)
+        && !(n.at_ms.is_some() && n.parent.is_some())
 }
 
 fn get_label(tx: &Transaction, project: ProjectId, hash: &Hash) -> Result<Option<Label>> {
@@ -161,7 +179,8 @@ fn label_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Label> {
     })
 }
 
-const NOTE_COLS: &str = "id, content_hash, author, node, created_at, text, deleted_at, user_id";
+const NOTE_COLS: &str =
+    "id, content_hash, author, node, created_at, text, deleted_at, user_id, at_ms, parent_id";
 
 fn note_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(Note, Option<i64>)> {
     Ok((
@@ -173,6 +192,8 @@ fn note_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(Note, Option<i64>)> {
             at: r.get(4)?,
             text: r.get(5)?,
             deleted: r.get::<_, Option<i64>>(6)?.is_some(),
+            at_ms: r.get(8)?,
+            parent: r.get(9)?,
         },
         r.get(7)?,
     ))
@@ -212,6 +233,7 @@ impl Repo {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn add_note(
         &mut self,
         project: ProjectId,
@@ -220,8 +242,51 @@ impl Repo {
         author: &str,
         text: &str,
     ) -> Result<Note> {
+        self.add_comment(project, hash, user_id, author, text, None, None)
+    }
+
+    /// A note, or a comment on the track: `at_ms` places a top-level comment, `parent` makes a
+    /// reply to a live top-level comment on the same file (never to a reply). The caller checks
+    /// `at_ms` against the track's length.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_comment(
+        &mut self,
+        project: ProjectId,
+        hash: &Hash,
+        user_id: i64,
+        author: &str,
+        text: &str,
+        at_ms: Option<i64>,
+        parent: Option<&str>,
+    ) -> Result<Note> {
         let text = text.trim();
         validate_note_text(text)?;
+        if at_ms.is_some() && parent.is_some() {
+            return Err(RepoError::Invalid(
+                "a reply sits under its comment, with no time of its own".into(),
+            ));
+        }
+        if at_ms.is_some_and(|t| !(0..=MAX_COMMENT_AT_MS).contains(&t)) {
+            return Err(RepoError::Invalid("that moment is not in the track".into()));
+        }
+        if let Some(p) = parent {
+            let top: Option<(String, Option<String>, Option<i64>)> = self
+                .conn
+                .query_row(
+                    "SELECT content_hash, parent_id, at_ms FROM file_notes
+                     WHERE project_id = ?1 AND id = ?2 AND deleted_at IS NULL",
+                    params![project, p],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            match top {
+                Some((h, None, Some(_))) if h == hash.to_hex() => {}
+                Some((_, Some(_), _)) => {
+                    return Err(RepoError::Invalid("a reply can't be replied to".into()))
+                }
+                _ => return Err(RepoError::NotFound("the comment to reply to".into())),
+            }
+        }
         let note = Note {
             id: crate::identity::random_hex(16),
             hash: *hash,
@@ -230,11 +295,13 @@ impl Repo {
             at: to_sql_int(self.now()),
             text: text.to_owned(),
             deleted: false,
+            at_ms,
+            parent: parent.map(str::to_owned),
         };
         self.conn.execute(
-            "INSERT INTO file_notes (project_id, id, content_hash, author, user_id, node, created_at, text)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![project, note.id, hash.to_hex(), author, user_id, note.node, note.at, text],
+            "INSERT INTO file_notes (project_id, id, content_hash, author, user_id, node, created_at, text, at_ms, parent_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            params![project, note.id, hash.to_hex(), author, user_id, note.node, note.at, text, at_ms, parent],
         )?;
         Ok(note)
     }
@@ -257,7 +324,8 @@ impl Repo {
     /// reaches other nodes and the note can't come back from one of them.
     pub fn delete_note(&mut self, project: ProjectId, id: &str) -> Result<()> {
         let now = to_sql_int(self.now());
-        let n = self.conn.execute(
+        let tx = self.conn.transaction()?;
+        let n = tx.execute(
             "UPDATE file_notes SET text = '', deleted_at = ?1
              WHERE project_id = ?2 AND id = ?3 AND deleted_at IS NULL",
             params![now, project, id],
@@ -265,6 +333,13 @@ impl Repo {
         if n == 0 {
             return Err(RepoError::NotFound("note".into()));
         }
+        // Replies go with their comment, so none is left answering nothing.
+        tx.execute(
+            "UPDATE file_notes SET text = '', deleted_at = ?1
+             WHERE project_id = ?2 AND parent_id = ?3 AND deleted_at IS NULL",
+            params![now, project, id],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -345,20 +420,31 @@ impl Repo {
     }
 
     /// Tombstones included, favorites not.
+    #[cfg(test)]
     pub fn file_meta_export(&self, project: ProjectId) -> Result<MetaSet> {
+        self.file_meta_export_for(project, true)
+    }
+
+    /// `comments: false` leaves out waveform comments and their replies, for a peer that has not
+    /// said it understands them: it would show them as ordinary notes, replies without parents.
+    pub fn file_meta_export_for(&self, project: ProjectId, comments: bool) -> Result<MetaSet> {
         let labels = self.conn.query_all(
             "SELECT content_hash, color, updated_at, updated_node, updated_by FROM file_labels
              WHERE project_id = ?1 ORDER BY content_hash",
             [project],
             label_row,
         )?;
-        let notes = self.conn.query_all(
+        let notes: Vec<Note> = self.conn.query_all(
             &format!(
                 "SELECT {NOTE_COLS} FROM file_notes WHERE project_id = ?1 ORDER BY created_at, id"
             ),
             [project],
             |r| note_row(r).map(|(n, _)| n),
         )?;
+        let notes = notes
+            .into_iter()
+            .filter(|n| comments || !n.is_comment())
+            .collect();
         Ok(MetaSet { labels, notes })
     }
 
@@ -378,7 +464,30 @@ impl Repo {
                 out.labels += 1;
             }
         }
-        for n in incoming.notes.iter().filter(|n| plausible_note(n)) {
+        // Comments before the replies that need them, whatever order they came in.
+        let mut notes: Vec<&Note> = incoming
+            .notes
+            .iter()
+            .filter(|n| plausible_note(n))
+            .collect();
+        notes.sort_by_key(|n| n.parent.is_some());
+        for n in notes {
+            let mut deleted_by_parent = false;
+            if let Some(p) = &n.parent {
+                let top: Option<(String, Option<String>, bool)> = tx
+                    .query_row(
+                        "SELECT content_hash, parent_id, deleted_at IS NOT NULL FROM file_notes
+                         WHERE project_id = ?1 AND id = ?2",
+                        params![project, p],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()?;
+                match top {
+                    Some((h, None, gone)) if h == n.hash.to_hex() => deleted_by_parent = gone,
+                    // Its comment never arrived (or was never one): the reply waits for a later pull.
+                    _ => continue,
+                }
+            }
             let known: Option<bool> = tx
                 .query_row(
                     "SELECT deleted_at IS NOT NULL FROM file_notes WHERE project_id = ?1 AND id = ?2",
@@ -388,23 +497,25 @@ impl Repo {
                 .optional()?;
             match known {
                 None => {
-                    let (text, deleted_at) = if n.deleted {
+                    let gone = n.deleted || deleted_by_parent;
+                    let (text, deleted_at) = if gone {
                         ("", Some(now))
                     } else {
                         (n.text.as_str(), None)
                     };
                     tx.execute(
-                        "INSERT INTO file_notes (project_id, id, content_hash, author, user_id, node, created_at, text, deleted_at)
-                         VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, ?7, ?8)",
-                        params![project, n.id, n.hash.to_hex(), n.author, n.node, n.at, text, deleted_at],
+                        "INSERT INTO file_notes (project_id, id, content_hash, author, user_id, node, created_at, text, deleted_at, at_ms, parent_id)
+                         VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, ?7, ?8, ?9, ?10)",
+                        params![project, n.id, n.hash.to_hex(), n.author, n.node, n.at, text, deleted_at, n.at_ms, n.parent],
                     )?;
-                    if !n.deleted {
+                    if !gone {
                         out.notes_added += 1;
                     }
                 }
                 Some(false) if n.deleted => {
                     tx.execute(
-                        "UPDATE file_notes SET text = '', deleted_at = ?1 WHERE project_id = ?2 AND id = ?3",
+                        "UPDATE file_notes SET text = '', deleted_at = ?1
+                         WHERE project_id = ?2 AND (id = ?3 OR parent_id = ?3) AND deleted_at IS NULL",
                         params![now, project, n.id],
                     )?;
                     out.notes_deleted += 1;

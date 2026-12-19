@@ -34,7 +34,7 @@ Windows toasts take the identity `app.stemma` once the installer's Start menu en
 * Serve and fetch very large manifests as streams instead of reading them whole.
 * Optional auto-purge of archived projects after N days (archiving currently keeps them until someone deletes them permanently).
 * File metadata (labels, notes, favorites; design notes in `src/repo/filemeta.rs`): filter the file list by label or favorites; editing a note (today: delete and re-add); per-file
-  timestamped comments on audio (Phase 3) can grow out of notes.
+  timestamped comments on audio are built on top of notes (`docs/sync.md`, "Labels and notes").
 * Previews: prioritize waveform + metadata ahead of the slower audio proxy.
 * Backups: a scheduled `stemma backup` (launchd `StartCalendarInterval`) and a backup of the `previews/` cache is deliberately not included.
 * Graph view: collapse long straight runs, and show where a line was forked from.
@@ -269,7 +269,6 @@ A hosted app for sharing unfinished music. These are the features it has and Ste
 The principle behind the decisions: Stemma is where music is played and versioned. Files are changed outside it, in the DAW or editor.
 
 Wanted:
-* Timestamped comments on audio, shown on the waveform as SoundCloud does. They grow out of file notes (above). Owner decisions: a comment belongs to the file version it was written on (its content hash), and is kept in history but not shown on the current version once the file changes; one level of replies; comments move between nodes only with an explicit pull or push, never in the background. The table layout still needs owner sign-off. Spec §8 Phase 3.
 * Share sheet upload (`docs/architecture.md`, "Share into Stemma") is built and tested with a POST to the service worker. Still to try on a real iPhone: install to the home screen and look for Stemma in the share sheet. If iOS never lists it, remove `share_target` from `site.webmanifest` or keep it for Android.
 * Listen counts per track, kept on the node only (no insights page, no record of who listened). Needs a schema decision.
 
