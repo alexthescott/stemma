@@ -38,7 +38,7 @@ src/platform.rs    OS paths, the clock, folder sync
 src/store/         BlobStore, LooseFileStore, chunking
 src/db/            SQLite schema and append-only migrations
 src/ingest/        folder walking, normalization, ignore rules
-src/identity/      node and user keys, request signing
+src/identity/      node keys, request signing
 src/net/           HTTP client, server addresses, client errors
 src/repo/          operations over the store and database
 src/peer/          node-to-node pairing, pull, push

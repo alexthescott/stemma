@@ -40,7 +40,8 @@ public-key cryptography falls. The inventory is `docs/crypto.md`.
    Nothing from a peer is accepted on Ed25519 alone: a peer without a pinned ML-DSA key may only
    send its binding. (First built with a `require_pq` setting, off by default; removed the same
    day, 2026-12-04, once both of the owner's nodes had bound, since every node is the owner's.) Existing snapshots are signed again
-   with ML-DSA (`stemma sign --backfill`, additive only).
+   with ML-DSA in the background each time the server starts, only where their Ed25519 signature still verifies
+   (`Repo::sign_older_snapshots_with_pq`, additive only).
 
 7. **A new, algorithm-free node id** (`docs/crypto.md`, "Node identity and binding"), 64 hex
    digits like today's keys, so a later key change never renames a node. Each peer learns it from
@@ -78,7 +79,7 @@ new versions in one push it is too large (`docs/known-bugs.md`).
 ## Affected files
 
 - `src/identity/pq.rs`, `src/identity/mod.rs` (`Alg`, node id, `Binding`, hybrid requests),
-  `src/identity/signin.rs`, `src/identity/userkey.rs`
+  `src/identity/signin.rs`, `src/identity/userkey.rs` (removed 2026-12-05, unwired)
 - `src/repo/node_keys.rs` (pinning, binding, renaming), `src/repo/sigs.rs` (hybrid snapshot
   signatures, backfill), `src/db/mod.rs` (v27)
 - `src/server/peer/mod.rs` (`require_peer`, `/api/peer/bind`), `src/server/mod.rs` (start-up
