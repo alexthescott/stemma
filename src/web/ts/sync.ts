@@ -23,7 +23,7 @@ export const STATES: Record<string, StateInfo> = {
   unknown:      { label: 'not checked',       help: 'this copy has no local line to compare with yet.', action: null },
 };
 
-const short = (id: string | null | undefined) => (id ? id.slice(0, 12) : '—');
+const short = (id: string | null | undefined) => (id ? id.slice(0, 12) : '–');
 
 const OVERVIEW = '/api/sync/overview';
 type Overview = { projects: (Project & { detail: Project; heads: Record<string, Snapshot | null> })[] };
@@ -73,8 +73,8 @@ export function projectWindow(p: ProjectDetails, heads: Heads, refresh: Refresh)
       return [
         h('code', null, l.name),
         h('code', { title: s?.id || '' }, short(s?.id || l.head)),
-        s?.author || '—',
-        s ? fmtDate(s.timestamp) : '—',
+        s?.author || '–',
+        s ? fmtDate(s.timestamp) : '–',
         s?.message || '',
       ];
     })),
@@ -118,7 +118,7 @@ function actions(project: string, copy: string, r: LineCopy, st: StateInfo, line
         openMergeDialog({ project, into, lines: lineNames, from: copy, onDone: refresh }) }, 'compare & merge…'));
     }
   }
-  return out.length ? h('span', { class: 'sync-actions' }, ...out) : h('span', { class: 'muted' }, '—');
+  return out.length ? h('span', { class: 'sync-actions' }, ...out) : h('span', { class: 'muted' }, '–');
 }
 
 export function legendPane() {

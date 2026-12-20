@@ -14,7 +14,7 @@ export const STATES = {
     diverged: { label: 'diverged', help: 'both sides have versions the other lacks. merging is your decision: pick files, or keep both as lines.', action: 'merge' },
     unknown: { label: 'not checked', help: 'this copy has no local line to compare with yet.', action: null },
 };
-const short = (id) => (id ? id.slice(0, 12) : '—');
+const short = (id) => (id ? id.slice(0, 12) : '–');
 const OVERVIEW = '/api/sync/overview';
 export async function loadSyncData(me) {
     const [ov, nodes] = await Promise.all([
@@ -59,8 +59,8 @@ export function projectWindow(p, heads, refresh) {
             return [
                 h('code', null, l.name),
                 h('code', { title: s?.id || '' }, short(s?.id || l.head)),
-                s?.author || '—',
-                s ? fmtDate(s.timestamp) : '—',
+                s?.author || '–',
+                s ? fmtDate(s.timestamp) : '–',
                 s?.message || '',
             ];
         })),
@@ -102,7 +102,7 @@ function actions(project, copy, r, st, lineNames, refresh, slot) {
             out.push(h('button', { class: 'button small', type: 'button', onclick: () => openMergeDialog({ project, into, lines: lineNames, from: copy, onDone: refresh }) }, 'compare & merge…'));
         }
     }
-    return out.length ? h('span', { class: 'sync-actions' }, ...out) : h('span', { class: 'muted' }, '—');
+    return out.length ? h('span', { class: 'sync-actions' }, ...out) : h('span', { class: 'muted' }, '–');
 }
 export function legendPane() {
     return h('details', { class: 'info-pane' }, h('summary', null, 'ⓘ what the states mean'), h('dl', { class: 'sync-legend' }, ...Object.entries(STATES).flatMap(([k, s]) => [

@@ -42,7 +42,7 @@ export function openPushDialog({ project, peer = null, lines = null, onDone }: P
     if (!open.length) {
       body.replaceChildren(
         h('p', null, 'no linked node accepts pushes to this project yet.'),
-        h('p', { class: 'muted' }, 'on the other node, open sync ▸ nodes, find this node, and allow pushes for “' + project + '”. (Pushing never changes their lines; what you send arrives as copies they can merge.)'),
+        h('p', { class: 'muted' }, 'on the other node, open sync ▸ nodes, find this node, and allow pushes for “' + project + '”. (pushing never changes their lines; what you send arrives as copies they can merge.)'),
         ...targets.filter((t) => t.why).map((t) => h('p', { class: 'muted' }, `${t.name}: ${t.why}`)),
         close);
       return;
@@ -74,7 +74,7 @@ export function openPushDialog({ project, peer = null, lines = null, onDone }: P
         const n = p.snapshots.length;
         out.replaceChildren(h('p', null,
           n === 0 ? `${who.value} already has everything on ${plural(chosen.length, 'line')}. Nothing to send.`
-            : `${plural(n, 'version')} (${plural(p.chunks, 'piece')}, about ${fmtBytes(p.est_bytes)}) would be sent. On ${who.value} ${chosen.length === 1 ? 'it arrives' : 'they arrive'} as copies named line@(your name there); their own lines don’t move.`));
+            : `${plural(n, 'version')} (${plural(p.chunks, 'piece')}, about ${fmtBytes(p.est_bytes)}) would be sent. on ${who.value} ${chosen.length === 1 ? 'it arrives' : 'they arrive'} as copies named line@(your name there); their own lines don’t move.`));
         if (p.room != null && p.est_bytes > p.room) {
           error.textContent = `${who.value} can only take ${fmtBytes(p.room)} more under its storage limit.`;
         } else if (n > 0 || chosen.length) {
