@@ -307,6 +307,7 @@ fn project_routes() -> Router<AppState> {
         )
         .route("/api/projects/{project}/log", get(api::log))
         .route("/api/projects/{project}/tree", get(api::tree))
+        .route("/api/projects/{project}/dates", get(api::dates))
         .route("/api/projects/{project}/file", get(api::file))
         .route("/api/projects/{project}/zip", get(api::zip))
         .route("/api/projects/{project}/preview", get(api::preview))

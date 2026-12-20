@@ -3,7 +3,9 @@ use super::super::files::{self, FileMeta};
 use super::super::session::Session;
 use super::super::AppState;
 use super::DEFAULT_REF;
+use crate::locks::LockOrRecover;
 use crate::model::Manifest;
+use crate::repo::Access;
 use crate::server::error::blocking;
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
@@ -94,6 +96,55 @@ pub async fn tree(
         HeaderValue::from_static("private, no-cache"),
     );
     Ok(res)
+}
+
+/// When each file of a version was added and last changed, and by whom: `{path: [added,
+/// changed, changed_by]}`, times in Unix seconds. Separate from `tree` because it walks the
+/// history behind the version, which the file list should not wait for.
+pub async fn dates(
+    State(state): State<AppState>,
+    Extension(sess): Extension<Session>,
+    Path(project): Path<String>,
+    Query(q): Query<RefQuery>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let reference = q.reference();
+    let who = sess.who();
+    let snap = state
+        .with_read(move |r| {
+            let pid = r.require(&project, who, Access::Viewer)?;
+            r.resolve_in(pid, &reference)
+        })
+        .await?;
+    let etag = format!("\"dates-{}\"", snap.to_hex());
+    let cache = |mut res: Response| {
+        res.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-cache"),
+        );
+        if let Ok(v) = HeaderValue::from_str(&etag) {
+            res.headers_mut().insert(header::ETAG, v);
+        }
+        res
+    };
+    if files::client_has(&headers, &etag) {
+        return Ok(cache(files::not_modified(&etag)));
+    }
+    let cached = state.0.path_dates.lock_or_recover().get(&snap);
+    let body = match cached {
+        Some(b) => b,
+        None => {
+            let dates = state.with_read(move |r| r.path_dates(&snap)).await?;
+            let map: serde_json::Map<String, serde_json::Value> = dates
+                .into_iter()
+                .map(|(p, d)| (p, json!([d.added, d.changed, d.changed_by])))
+                .collect();
+            let b = Arc::new(json!({ "snapshot": snap.to_hex(), "dates": map }));
+            state.0.path_dates.lock_or_recover().insert(snap, b.clone());
+            b
+        }
+    };
+    Ok(cache(Json(&*body).into_response()))
 }
 
 #[derive(Deserialize)]

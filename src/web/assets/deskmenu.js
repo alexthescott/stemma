@@ -48,7 +48,7 @@ function emptySpaceMenu(s, act) {
     if (s.canEdit) {
         out.push(menuItem('new folder', () => act.newFolder()), menuItem('new text file', () => act.newTextFile()), s.ctx.upload && menuItem('upload here…', () => s.ctx.upload(s.ctx.dir)), { sep: true }, menuItem('paste', () => act.pasteInto(), { hint: KEYS.paste, disabled: !s.hasClip }), { sep: true });
     }
-    out.push(menuItem('select all', act.selectAll, { hint: KEYS.all, disabled: !s.items.length }), { sep: true }, { heading: 'view' }, menuItem('as icons', () => act.setView('icons'), { checked: s.view === 'icons' }), menuItem('as list', () => act.setView('list'), { checked: s.view === 'list' }), { heading: 'sort by' }, ...['name', 'size', 'kind'].map((k) => menuItem(k, () => act.setSort(k), { checked: s.sort === k })), { sep: true }, menuItem('get info', () => act.openInfo([s.ctx.dir]), { hint: KEYS.info }));
+    out.push(menuItem('select all', act.selectAll, { hint: KEYS.all, disabled: !s.items.length }), { sep: true }, { heading: 'view' }, menuItem('as icons', () => act.setView('icons'), { checked: s.view === 'icons' }), menuItem('as list', () => act.setView('list'), { checked: s.view === 'list' }), { heading: 'sort by' }, ...s.sortKeys.map((k) => menuItem(k, () => act.setSort(k), { checked: s.sort === k })), { sep: true }, menuItem('get info', () => act.openInfo([s.ctx.dir]), { hint: KEYS.info }));
     return out;
 }
 function labelItems(meta, hash, fail) {

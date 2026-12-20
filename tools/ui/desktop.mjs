@@ -55,6 +55,23 @@ export async function desktop(ctx) {
     }
     await page.size(1280, 800);
 
+    // Icons and the list's columns (docs/decisions/2026-12-20-file-dates.md).
+    check(await page.eval("!!document.querySelector('.desktop .item[data-path=\"song.wav\"] svg.file-icon.fi-audio .fi-mark')"), 'a file shows its 1-bit icon, its glyph a shape of its own');
+    await page.click('.desktop .view-toggle button', 'list'); await sleep(200);
+    const heads = () => page.eval("[...document.querySelectorAll('.desktop .item-head .colhead')].map((b) => b.textContent.replace(' ▾', ''))");
+    check(JSON.stringify(await heads()) === JSON.stringify(['name', 'kind', 'items', 'size', 'changed']), `the list shows the default columns (${await heads()})`);
+    await page.waitFor("[...document.querySelectorAll('.desktop .item .col-changed')].some((c) => c.textContent !== '–')", 'the changed column to fill from history');
+    check(await page.eval("document.querySelector('.desktop .item[data-path=\"stems\"] .col-items').textContent === '1' && /B$/.test(document.querySelector('.desktop .item[data-path=\"stems\"] .col-size').textContent)"), 'a folder\'s item count and size are columns of their own');
+    const tick = (label) => page.eval(`[...document.querySelectorAll('.columns-menu label')].find((l) => l.textContent.trim() === ${JSON.stringify(label)}).querySelector('input').click()`);
+    await page.eval("document.querySelector('.columns-menu').open = true");
+    await tick('changed by'); await sleep(400);
+    check((await heads()).includes('changed by'), 'ticking a column adds it to the list');
+    await page.shot('files-list.png', { full: false });
+    check(await page.eval("document.querySelector('.columns-menu')?.open === true"), 'the column picker stays open to tick another');
+    check(await page.eval("fetch('/api/me/prefs').then((r) => r.json()).then((p) => p.ui.fileColumns)") === 'kind,items,size,changed,by', 'the columns are saved for the account');
+    await tick('changed by'); await sleep(200);
+    await page.click('.desktop .view-toggle button', 'icons'); await sleep(200);
+
     // Rename in place (F2): a clash is refused, a free name is staged and shows as moved.
     await key('F2'); await sleep(100);
     check(await page.eval("!!document.querySelector('.desktop .rename-input')"), 'F2 opens an in-place rename box');

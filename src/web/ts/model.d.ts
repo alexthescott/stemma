@@ -98,6 +98,8 @@ export interface Snapshot {
 export interface ProjectLog { snapshots: Snapshot[] }
 
 export interface TreeEntry { path: string; size: number; file_hash: string; kind: string; executable?: boolean }
+/** `/api/projects/{p}/dates`: per path [added, changed, changed by], Unix seconds. */
+export interface PathDatesReply { snapshot: string; dates: Record<string, [number, number, string]> }
 export interface VersionTree { snapshot: string; entries: TreeEntry[]; dirs?: string[] }
 
 export interface AudioTags { title?: string; artist?: string; album?: string; track?: unknown; disc?: unknown }

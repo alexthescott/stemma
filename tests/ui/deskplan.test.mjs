@@ -105,3 +105,40 @@ test('typed letters pile up until a pause', () => {
   assert.equal(typedSoFar('k', 1000, 'i', 1300), 'ki');
   assert.equal(typedSoFar('ki', 1300, 'c', 2100), 'c', 'more than 700 ms later starts over');
 });
+
+test('a folder shows when its first file arrived and its latest change, and sorts by them', async () => {
+  const { buildListing: list } = await import('../../src/web/assets/deskplan.js');
+  const t = tree();
+  const dates = new Map([
+    ['a.wav', { added: 100, changed: 500, by: 'ana' }],
+    ['b.txt', { added: 100, changed: 100, by: 'ana' }],
+    ['beats/kick.wav', { added: 200, changed: 300, by: 'ben' }],
+    ['beats/snare.wav', { added: 150, changed: 900, by: 'cy' }],
+  ]);
+  const items = list(t, '', null, 'changed', { dates, plays: (h) => (h === 'h-beats/kick.wav' ? 3 : 0) });
+  const beats = items.find((i) => i.name === 'beats');
+  assert.deepEqual([beats.added, beats.changed, beats.by, beats.plays], [150, 900, 'cy', 3]);
+  // Folders first, newest change first; a folder with no dates yet goes last among folders.
+  assert.deepEqual(names(items), ['beats', 'notes', 'a.wav', 'b.txt']);
+  // An edited file has no saved dates.
+  const edited = applyAll(t, [{ op: 'write', path: 'a.wav', content: 'x' }]);
+  assert.equal(list(edited, '', null, 'name', { dates }).find((i) => i.name === 'a.wav').changed, undefined);
+});
+
+test('the shown columns come from the setting, in drawing order, or the default', async () => {
+  const { parseColumns, DEFAULT_COLUMNS } = await import('../../src/web/assets/deskplan.js');
+  assert.deepEqual(parseColumns(undefined), DEFAULT_COLUMNS);
+  assert.deepEqual(parseColumns(''), []);
+  assert.deepEqual(parseColumns('changed,kind'), ['kind', 'changed']);
+  assert.deepEqual(parseColumns('kind,bogus'), DEFAULT_COLUMNS);
+});
+
+test('dates read as time ago within the week, then as a day', async () => {
+  const { shortWhen } = await import('../../src/web/assets/deskplan.js');
+  const now = Date.UTC(2026, 11, 20, 12) / 1000;
+  assert.equal(shortWhen(undefined, now), '–');
+  assert.equal(shortWhen(now - 4 * 3600, now), '4 h ago');
+  assert.equal(shortWhen(now - 2 * 86400, now), '2 d ago');
+  assert.match(shortWhen(Date.UTC(2026, 10, 12, 12) / 1000, now), /^1[12] nov$/);
+  assert.match(shortWhen(Date.UTC(2025, 10, 12, 12) / 1000, now), /nov 2025$/);
+});

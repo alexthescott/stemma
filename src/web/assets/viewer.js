@@ -10,21 +10,11 @@ import { refreshDock } from './dock.js';
 import { localSource } from './localplay.js';
 import { keepTrackButton, keptSource } from './offline.js';
 import { openPublicLinks } from './sharelinks.js';
+import { fileIcon } from './fileicons.js';
 let viewSeq = 0; // a newer viewer makes slower, older ones give up
 const TEXT_PREVIEW_LIMIT = 1024 * 1024;
 const BROWSER_IMAGES = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif']);
 const ext = (path) => (path.includes('.') ? path.split('.').pop().toLowerCase() : '');
-export function icon(entryOrKind) {
-    switch (entryOrKind) {
-        case 'dir': return '\u{1F4C1}';
-        case 'image': return '\u{1F5BC}️';
-        case 'audio': return '\u{1F3B5}';
-        case 'video': return '\u{1F3AC}';
-        case 'text': return '\u{1F4C4}';
-        case 'pdf': return '\u{1F4D1}';
-        default: return '\u{1F4E6}';
-    }
-}
 export function renderViewer(container, { project, ref, entry, folderCover, siblings, pinned = false, canShare = false }) {
     const seq = ++viewSeq;
     clear(container);
@@ -44,7 +34,7 @@ export function renderViewer(container, { project, ref, entry, folderCover, sibl
     else if (entry.kind === 'pdf')
         showPdf(body, name, fileUrl);
     else
-        body.append(h('div', { class: 'placeholder big' }, icon('other'), h('p', null, 'no preview for this file type.')));
+        body.append(h('div', { class: 'placeholder big' }, fileIcon(entry.kind, name), h('p', null, 'no preview for this file type.')));
 }
 // The browser's own PDF viewer, framed. Phones often show only the first page in a frame,
 // so there is always a plain link to open it full size.

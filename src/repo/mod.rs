@@ -5,6 +5,7 @@ mod backup;
 mod checkout;
 mod covers;
 mod datadir;
+mod dates;
 mod delete;
 pub(crate) mod edit;
 mod filemeta;

@@ -1,8 +1,8 @@
 // Edits collect as pending changes and become one new version on "save version" (editmodel.ts,
 // src/repo/edit.rs); nothing touches the store before that.
 import { h, clear, fmtBytes, plural } from './dom.js';
-import { urls } from './api.js';
-import { icon } from './viewer.js';
+import { get, urls } from './api.js';
+import { fileIcon } from './fileicons.js';
 import { getTrack, onChange as onTrackChange } from './player.js';
 import { trackKey } from './queue.js';
 import { watchAudioRows } from './waveprefetch.js';
@@ -13,8 +13,8 @@ import { applyAll, parentOf, join, within } from './editmodel.js';
 import { kindLabel, lazyThumbnail, flashMessage } from './deskutil.js';
 import { whereAll, whereMark } from './deskwhere.js';
 import { errorText } from './util.js';
-import { uiPref, saveUiPref } from './prefs.js';
-import { buildListing } from './deskplan.js';
+import { uiPref, saveUiPref, currentPrefs } from './prefs.js';
+import { buildListing, parseColumns, shortWhen, COLUMN_KEYS, DATED, SORT_KEYS } from './deskplan.js';
 import { drawPendingBar } from './pendingbar.js';
 import { fileMenuItems } from './deskmenu.js';
 import { clipboard } from './deskstate.js';
@@ -28,7 +28,7 @@ export function fileDesktop(ctx) {
     const desk = {
         staged: base,
         view: uiPref('fileView', 'icons', ['icons', 'list']),
-        sort: uiPref('fileSort', 'name', ['name', 'size', 'kind']),
+        sort: uiPref('fileSort', 'name', SORT_KEYS),
         selected: new Set(),
         anchor: null,
         current: null,
@@ -63,7 +63,22 @@ export function fileDesktop(ctx) {
     };
     const stage = (...ops) => canEdit && ops.length > 0 && commit(pending.withAdded(...ops));
     const refuse = () => { flash(ctx.readOnlyWhy || 'you can’t change this version.', true); };
-    const listing = () => buildListing(desk.staged, ctx.dir, baseDirs, desk.sort);
+    let columns = parseColumns(currentPrefs()?.ui?.fileColumns);
+    // The history behind the version, read once and only when a column or the sort needs it.
+    let dates = null;
+    let datesAsked = false;
+    function wantDates() {
+        if (datesAsked || !(DATED.has(desk.sort) || (desk.view === 'list' && columns.some((c) => DATED.has(c)))))
+            return;
+        datesAsked = true;
+        get(`/api/projects/${encodeURIComponent(project)}/dates?ref=${encodeURIComponent(ctx.ref)}`).then((r) => {
+            dates = new Map(Object.entries(r.dates).map(([p, [added, changed, by]]) => [p, { added, changed, by }]));
+            if (surface.isConnected)
+                render();
+        }, () => { });
+    }
+    const plays = ctx.meta ? (hash) => ctx.meta.listens(hash) : undefined;
+    const listing = () => buildListing(desk.staged, ctx.dir, baseDirs, desk.sort, { dates, plays });
     let kept = null;
     const whereHere = () => whereAll(desk.staged.files.values(), ctx.dir, kept);
     let whereNow = new Map();
@@ -80,7 +95,7 @@ export function fileDesktop(ctx) {
     let painted = false;
     function itemEl(it) {
         const { node, text, more } = itemNode(it, {
-            project, ref: ctx.ref, view: desk.view, meta: ctx.meta, where: whereNow.get(it.path),
+            project, ref: ctx.ref, view: desk.view, columns, meta: ctx.meta, where: whereNow.get(it.path),
             viewing: ctx.viewed === it.path,
             changed: painted && !!it.state && lastState.get(it.path) !== it.state,
             draggable: canEdit,
@@ -125,7 +140,8 @@ export function fileDesktop(ctx) {
         surface.className = `surface as-${desk.view}`;
         clear(surface);
         if (desk.view === 'list') {
-            surface.append(h('div', { class: 'item-head', 'aria-hidden': 'true' }, h('span'), colHead('name', 'name'), colHead('kind', 'kind'), colHead('size', 'size'), h('span')));
+            surface.style.setProperty('--desk-cols', ['44px', 'minmax(0, 1fr)', ...columns.map((c) => COLUMN_WIDTH[c]), '36px'].join(' '));
+            surface.append(h('div', { class: 'item-head', 'aria-hidden': 'true' }, h('span'), colHead('name', 'name'), ...columns.map((c) => colHead(c, COLUMN_LABEL[c])), h('span')));
         }
         const audio = [];
         for (const it of desk.items) {
@@ -145,6 +161,7 @@ export function fileDesktop(ctx) {
         }
     }
     function render() {
+        wantDates();
         restage();
         stayInAFolder();
         desk.items = listing();
@@ -166,7 +183,7 @@ export function fileDesktop(ctx) {
         }
     }
     function colHead(key, label) {
-        const b = h('button', { type: 'button', class: 'colhead', 'aria-pressed': String(desk.sort === key), tabindex: '-1', onclick: () => setSort(key) }, label, desk.sort === key ? ' ▾' : '');
+        const b = h('button', { type: 'button', class: `colhead col-${key}`, 'aria-pressed': String(desk.sort === key), tabindex: '-1', onclick: () => setSort(key) }, label, desk.sort === key ? ' ▾' : '');
         return b;
     }
     // "Current" files: the one open in the viewer and the one loaded in the player. Not selection.
@@ -241,9 +258,21 @@ export function fileDesktop(ctx) {
     const drawBar = () => drawPendingBar(barBox, { pending, project, edit: ctx.edit });
     function setView(v) { desk.view = v; saveUiPref('fileView', v); render(); toolbar(); }
     function setSort(s) { desk.sort = s; saveUiPref('fileSort', s); render(); toolbar(); }
+    function setColumns(next) {
+        columns = COLUMN_KEYS.filter((c) => next.includes(c));
+        saveUiPref('fileColumns', columns.join(','));
+        // A hidden column is no longer offered as a sort.
+        if (desk.sort !== 'name' && !sortKeys().includes(desk.sort))
+            setSort('name');
+        else {
+            render();
+            toolbar();
+        }
+    }
+    const sortKeys = () => (desk.view === 'list' ? ['name', ...columns] : ['name', 'kind', 'size', 'changed']);
     const toolbarEl = h('div', { class: 'desk-toolbar' });
     const toolbar = () => drawToolbar(toolbarEl, {
-        view: desk.view, sort: desk.sort, setView, setSort,
+        view: desk.view, sort: desk.sort, sortKeys: sortKeys(), columns, setView, setSort, setColumns,
         edit: canEdit ? { newFolder, newTextFile, upload: ctx.upload && (() => ctx.upload(ctx.dir)) } : null,
     });
     Object.assign(desk, {
@@ -259,7 +288,7 @@ export function fileDesktop(ctx) {
     };
     function showMenu(x, y, restore) {
         const state = {
-            sel: selectedItems(), items: desk.items, canEdit, hasClip: !!clipboard.value, view: desk.view, sort: desk.sort, staged: desk.staged, canEditText, ctx,
+            sel: selectedItems(), items: desk.items, canEdit, hasClip: !!clipboard.value, view: desk.view, sort: desk.sort, sortKeys: sortKeys(), staged: desk.staged, canEditText, ctx,
         };
         openMenu({ x, y, items: fileMenuItems(state, menuActions), label: 'file actions', restore: restore || surface });
     }
@@ -283,7 +312,7 @@ export function fileDesktop(ctx) {
 const STATE_MARK = { new: ['+', 'new, not saved yet'], edited: ['~', 'edited, not saved yet'], moved: ['→', 'moved or renamed, not saved yet'] };
 /** One file or folder as drawn, before any handler is attached. */
 function itemNode(it, look) {
-    const thumb = h('span', { class: 'thumb', 'aria-hidden': 'true' }, icon(it.isDir ? 'dir' : it.kind));
+    const thumb = h('span', { class: 'thumb', 'aria-hidden': 'true' }, fileIcon(it.isDir ? 'dir' : it.kind, it.name));
     if (!it.isDir && it.kind === 'image' && it.origin && !it.content)
         lazyThumbnail(thumb, urls.preview(look.project, look.ref, it.origin, 'thumb256'));
     if (!it.isDir && it.kind === 'audio' && it.origin && !it.content)
@@ -292,14 +321,26 @@ function itemNode(it, look) {
     const text = h('span', { class: 'fname-text' }, it.name);
     const name = h('span', { class: 'fname' }, text, whereMark(look.where), mark && h('span', { class: `pmark ${it.state}`, title: mark[1] }, mark[0], h('span', { class: 'sr-only' }, ` (${mark[1].toLowerCase()})`)), !it.isDir && it.hash ? fileMarks(look.meta, it.hash) : null);
     const more = h('button', { type: 'button', class: 'more', tabindex: '-1', 'aria-label': `Actions for ${it.name}`, title: 'actions' }, '⋯');
-    const sizeText = it.isDir ? (look.view === 'list' ? `${plural(it.count, 'file')} · ${fmtBytes(it.size)}` : plural(it.count, 'file')) : fmtBytes(it.size);
     const node = h('div', {
         class: `item ${it.isDir ? 'dir' : 'file'}${it.state ? ` is-${it.state}` : ''}${look.viewing ? ' viewing' : ''}${look.changed ? ' changed' : ''}`,
         role: 'option', 'aria-selected': 'false', tabindex: '-1', 'data-path': it.path,
         draggable: look.draggable ? 'true' : 'false',
-    }, thumb, name, h('span', { class: 'kind muted' }, kindLabel(it)), h('span', { class: 'size muted' }, sizeText), more);
+    }, thumb, name, ...(look.view === 'list'
+        ? look.columns.map((c) => h('span', { class: `col col-${c} muted` }, COLUMN_CELL[c](it)))
+        : [h('span', { class: 'size muted' }, it.isDir ? plural(it.count, 'file') : fmtBytes(it.size))]), more);
     return { node, text, more };
 }
+const COLUMN_LABEL = { kind: 'kind', items: 'items', size: 'size', added: 'added', changed: 'changed', by: 'changed by', plays: 'plays' };
+const COLUMN_WIDTH = { kind: '110px', items: '56px', size: '88px', added: '100px', changed: '100px', by: '110px', plays: '56px' };
+const COLUMN_CELL = {
+    kind: (it) => kindLabel(it),
+    items: (it) => (it.isDir ? String(it.count) : '–'),
+    size: (it) => fmtBytes(it.size),
+    added: (it) => shortWhen(it.added),
+    changed: (it) => shortWhen(it.changed),
+    by: (it) => it.by || '–',
+    plays: (it) => (it.plays ? String(it.plays) : '–'),
+};
 /** The paths cut to the clipboard from this project and line. */
 function cutPaths(project, line) {
     const c = clipboard.value;
@@ -329,15 +370,33 @@ window.addEventListener('beforeunload', (e) => {
 function warnBeforeLeaving(el, pending) {
     leaving = { el, pending };
 }
-function drawToolbar(box, { view, sort, setView, setSort, edit }) {
+/** Which columns the list shows; a change is saved for the account straight away. */
+function columnPicker(columns, setColumns) {
+    const boxes = COLUMN_KEYS.map((c) => h('label', { class: 'menu-item check' }, h('input', {
+        type: 'checkbox', checked: columns.includes(c),
+        onchange: (e) => setColumns(e.target.checked ? [...columns, c] : columns.filter((x) => x !== c)),
+    }), ` ${COLUMN_LABEL[c]}`));
+    return h('details', { class: 'menu columns-menu' }, h('summary', { class: 'button small' }, 'columns'), h('div', { class: 'menu-list', role: 'group', 'aria-label': 'Columns' }, ...boxes));
+}
+function drawToolbar(box, { view, sort, sortKeys, columns, setView, setSort, setColumns, edit }) {
     const layout = (key) => h('button', {
         type: 'button', class: 'button small', 'aria-pressed': String(view === key), onclick: () => setView(key),
     }, key);
+    // Redrawn after each column is ticked: keep the picker open and the focus where it was.
+    const wasOpen = box.querySelector('.columns-menu')?.hasAttribute('open');
+    const focused = box.querySelector('.columns-menu input:focus');
+    const focusAt = focused ? [...box.querySelectorAll('.columns-menu input')].indexOf(focused) : -1;
     clear(box);
-    box.append(h('div', { class: 'view-toggle', role: 'group', 'aria-label': 'Layout' }, layout('icons'), layout('list')), h('label', { class: 'picker' }, 'sort ', h('select', { 'aria-label': 'Sort by', onchange: (e) => setSort(e.target.value) }, ['name', 'size', 'kind'].map((k) => h('option', { value: k, selected: k === sort }, k)))), h('span', { class: 'spacer' }));
+    box.append(h('div', { class: 'view-toggle', role: 'group', 'aria-label': 'Layout' }, layout('icons'), layout('list')), h('label', { class: 'picker' }, 'sort ', h('select', { 'aria-label': 'Sort by', onchange: (e) => setSort(e.target.value) }, sortKeys.map((k) => h('option', { value: k, selected: k === sort }, k === 'name' ? 'name' : COLUMN_LABEL[k])))), ...(view === 'list' ? [columnPicker(columns, setColumns)] : []), h('span', { class: 'spacer' }));
     if (edit) {
         box.append(h('button', { type: 'button', class: 'button small', onclick: () => edit.newFolder() }, 'new folder'), h('button', { type: 'button', class: 'button small', onclick: () => edit.newTextFile() }, 'new text file'));
         if (edit.upload)
             box.append(h('button', { type: 'button', class: 'button small', onclick: edit.upload }, 'upload here'));
+    }
+    const picker = box.querySelector('.columns-menu');
+    if (picker && wasOpen) {
+        picker.setAttribute('open', '');
+        if (focusAt >= 0)
+            picker.querySelectorAll('input')[focusAt]?.focus();
     }
 }

@@ -9,13 +9,30 @@ use std::collections::BTreeMap;
 /// refused.
 pub const UI_KEYS: &[(&str, &[&str])] = &[
     ("fileView", &["icons", "list"]),
-    ("fileSort", &["name", "size", "kind"]),
+    (
+        "fileSort",
+        &[
+            "name", "size", "kind", "items", "added", "changed", "by", "plays",
+        ],
+    ),
     ("historyView", &["list", "graph"]),
     ("historyRail", &["narrow", "wide"]),
     ("autoNext", &["on", "off"]),
 ];
 
+/// The file list's optional columns. `ui.fileColumns` holds the shown ones, comma-separated, each
+/// once ("" for none).
+pub const FILE_COLUMNS: &[&str] = &["kind", "items", "size", "added", "changed", "by", "plays"];
+
 fn ui_value_ok(name: &str, value: &str) -> bool {
+    if name == "fileColumns" {
+        let shown: Vec<&str> = value.split(',').filter(|c| !c.is_empty()).collect();
+        return shown.join(",") == value
+            && shown
+                .iter()
+                .enumerate()
+                .all(|(i, c)| FILE_COLUMNS.contains(c) && !shown[..i].contains(c));
+    }
     UI_KEYS
         .iter()
         .any(|(k, values)| *k == name && values.contains(&value))
@@ -394,6 +411,22 @@ impl Repo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_columns_take_known_names_once_each() {
+        for ok in [
+            "",
+            "kind",
+            "changed,kind,size",
+            "kind,items,size,added,changed,by,plays",
+        ] {
+            assert!(ui_value_ok("fileColumns", ok), "{ok:?}");
+        }
+        for bad in ["kind,kind", "nope", "kind,", ",kind", "kind,,size", "name"] {
+            assert!(!ui_value_ok("fileColumns", bad), "{bad:?}");
+        }
+        assert!(ui_value_ok("fileSort", "changed"));
+    }
 
     fn check_palette(name: &str, p: &Palette) {
         for (shades, paper, theme) in [

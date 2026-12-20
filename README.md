@@ -144,9 +144,13 @@ creates a fresh store on the boot volume. Only `stemma init` creates one.
 
 ## Working with files in the browser (like a desktop)
 
-The files of a version are laid out like a desktop: **icons** or a **list**, sorted by name, size or kind.
+The files of a version are laid out like a desktop: **icons** or a **list**. The list's **columns** button picks
+what it shows (kind, items, size, added, changed, changed by, plays); click a column's title to sort by it. Added and
+changed come from the version history: the store keeps no file times of its own.
 
 ![The files of a version as icons](docs/screenshots/files-desktop.png)
+
+![The files as a list, with the column picker open](docs/screenshots/files-list.png)
 
 * Click to select, double-click (or press Enter) to open. Shift-, Ctrl- or ⌘-click, or drag a box, to select several;
   use the arrow keys and type-ahead to move. On a phone, tap to open, and long-press (or tap the ⋯ button) for the menu.

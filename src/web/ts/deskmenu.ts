@@ -14,6 +14,8 @@ export interface MenuState {
   hasClip: boolean;
   view: DeskView;
   sort: SortKey;
+  /** The sorts offered: name, plus whatever the view shows. */
+  sortKeys: SortKey[];
   staged: Tree;
   canEditText(entry: StagedFile | undefined): boolean | undefined;
   ctx: FileDesktopContext;
@@ -107,7 +109,7 @@ function emptySpaceMenu(s: MenuState, act: DeskCommands) {
     menuItem('as icons', () => act.setView('icons'), { checked: s.view === 'icons' }),
     menuItem('as list', () => act.setView('list'), { checked: s.view === 'list' }),
     { heading: 'sort by' },
-    ...(['name', 'size', 'kind'] as SortKey[]).map((k) => menuItem(k, () => act.setSort(k), { checked: s.sort === k })),
+    ...s.sortKeys.map((k) => menuItem(k, () => act.setSort(k), { checked: s.sort === k })),
     { sep: true },
     menuItem('get info', () => act.openInfo([s.ctx.dir]), { hint: KEYS.info }));
   return out;

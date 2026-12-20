@@ -1,5 +1,6 @@
 import { h, clear } from './dom.js';
 import { loadThumbnail } from './previews.js';
+import { fileIconName } from './fileicons.js';
 
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform || '');
 const MOD = MAC ? '⌘' : 'ctrl+';
@@ -8,7 +9,15 @@ export const KEYS = { open: '↵', rename: 'F2', del: MAC ? '⌫' : 'Del', copy:
 /** Natural, case-insensitive name order ("track 2" before "track 10"). */
 const extOf = (name: string) => (name.includes('.') ? name.split('.').pop()!.toLowerCase() : '');
 const KIND_NAMES: Record<string, string> = { image: 'image', audio: 'audio', video: 'video', text: 'text', pdf: 'pdf' };
-export const kindLabel = (it: { name: string; isDir?: boolean; kind?: string }) => (it.isDir ? 'folder' : (KIND_NAMES[it.kind!] || (extOf(it.name) ? `${extOf(it.name)} file` : 'file')));
+export function kindLabel(it: { name: string; isDir?: boolean; kind?: string }) {
+  if (it.isDir) return 'folder';
+  if (KIND_NAMES[it.kind!]) return KIND_NAMES[it.kind!];
+  const ext = extOf(it.name);
+  const glyph = fileIconName(it.kind, it.name);
+  if (glyph === 'midi') return 'midi';
+  if (glyph === 'session' || glyph === 'archive') return `${ext} ${glyph}`;
+  return ext ? `${ext} file` : 'file';
+}
 
 /** A one-line status message that hides itself: after 3.5 s, or 7 s when it reports a problem. */
 export function flashMessage() {
