@@ -20,6 +20,7 @@ import { loadPrefs, toggleTheme, isDark, resetPrefs, refreshPrefsOnReturn } from
 import { loadInstance, localFolders, machineAdmin } from './instance.js';
 import type { LocalNode, Role, ServerStatus, SignedIn } from './model.js';
 import { avatar } from './avatar.js';
+import { dec } from './util.js';
 import { onConn, retryNow, startConn, startEvents, stopEvents } from './conn.js';
 import type { ConnState } from './conn.js';
 import { startOfflineScreen } from './offlinescreen.js';
@@ -38,9 +39,9 @@ function parseHash(): { view: string; name?: string; token?: string; sub?: strin
   const [path, qs] = raw.split('?');
   const params = Object.fromEntries(new URLSearchParams(qs || ''));
   const m = /^\/p\/([^/]+)$/.exec(path);
-  if (m) return { view: 'project', name: decodeURIComponent(m[1]), params };
+  if (m) return { view: 'project', name: dec(m[1]), params };
   const inv = /^\/invite\/([^/]+)$/.exec(path);
-  if (inv) return { view: 'invite', token: decodeURIComponent(inv[1]) };
+  if (inv) return { view: 'invite', token: dec(inv[1]) };
   if (path === '/users') return { view: 'users' };
   // Storage lives in settings, and nodes and folders on the sync page; the old addresses still land there.
   if (path === '/storage') return { view: 'settings', sub: 'storage' };

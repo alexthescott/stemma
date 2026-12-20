@@ -2,6 +2,13 @@ import { ApiError } from './api.js';
 /** What to tell the person when a request failed: the server's own words, else `fallback`. */
 export const errorText = (err, fallback = 'something went wrong') => (err instanceof ApiError ? err.message : fallback);
 export const enc = encodeURIComponent;
+/** A hash typed or pasted by hand can hold a lone `%`; that is a name with a `%` in it, not an error. */
+export const dec = (s) => { try {
+    return decodeURIComponent(s);
+}
+catch {
+    return s;
+} };
 /** With a `signal`, rejects with an AbortError the moment it aborts. */
 export const sleep = (ms, signal) => new Promise((resolve, reject) => {
     if (signal?.aborted) {

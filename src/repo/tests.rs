@@ -159,6 +159,28 @@ fn rejects_ambiguous_or_bad_names() {
     ));
 }
 
+/// A browser drops `.` and `..` from a URL path, so a project or node with one of those names could
+/// be listed but never opened (and its page took the sync overview down with it). Lines are sent in
+/// a query string and keep any name.
+#[test]
+fn names_that_are_a_url_dot_segment_are_refused_where_they_would_sit_in_a_path() {
+    let (_d, mut r) = repo();
+    for bad in [".", ".."] {
+        assert!(
+            matches!(r.create_project(bad), Err(RepoError::Invalid(_))),
+            "project {bad:?}"
+        );
+        assert!(super::validate_user_name(bad).is_err(), "user {bad:?}");
+        assert!(super::validate_name("peer", bad).is_err(), "peer {bad:?}");
+    }
+    // Names that merely contain dots are ordinary.
+    for ok in ["...", ".hidden", "v1.2", "a..b"] {
+        assert!(r.create_project(ok).is_ok(), "project {ok:?}");
+        assert!(super::validate_user_name(ok).is_ok(), "user {ok:?}");
+    }
+    assert!(super::validate_name("line", "..").is_ok());
+}
+
 #[test]
 fn empty_line_cannot_be_forked() {
     let (_d, mut r) = repo();

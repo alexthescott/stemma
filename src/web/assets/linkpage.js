@@ -1,7 +1,13 @@
 "use strict";
 // The page a share link opens (`/s/<token>`): a password, then the shared files to play. It is not
 // the app: it asks the node for nothing but this link, and keeps no sign-in.
-const token = decodeURIComponent(location.pathname.split('/')[2] || '');
+// A chat app can cut or mangle a link; a stray `%` makes decodeURIComponent throw and left a blank page.
+const token = (() => { const raw = location.pathname.split('/')[2] || ''; try {
+    return decodeURIComponent(raw);
+}
+catch {
+    return raw;
+} })();
 const root = document.getElementById('share');
 const api = (rest) => `/s/${encodeURIComponent(token)}/${rest}`;
 function el(tag, attrs = {}, ...kids) {

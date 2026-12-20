@@ -277,3 +277,5 @@ Decided against:
 * A notification when someone plays a track. Notifications for edits already exist.
 * Paid projects, referral credits, and importing from Google Drive or Dropbox.
 * Native iOS, Android and Mac apps. The home-screen web app and the native window cover these.
+
+* Names that differ only by case: `Admin` can be created next to `admin`, and `Night Drive` next to `night drive`. Collaborators can mistake one for the other; decide whether names compare case-insensitively (found by a messy-user walk, 2026-12-19).

@@ -4,6 +4,8 @@ import { ApiError } from './api.js';
 export const errorText = (err: unknown, fallback = 'something went wrong') => (err instanceof ApiError ? err.message : fallback);
 
 export const enc = encodeURIComponent;
+/** A hash typed or pasted by hand can hold a lone `%`; that is a name with a `%` in it, not an error. */
+export const dec = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
 
 /** With a `signal`, rejects with an AbortError the moment it aborts. */
 export const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {

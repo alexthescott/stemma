@@ -148,7 +148,16 @@ pub struct ProjectInfo {
     pub name: String,
 }
 
+/// `.` and `..` are dropped from a URL path before the request is sent, so a name that is one can
+/// be shown but never opened. Names that sit in a path segment may not be one.
+fn is_dot_segment(name: &str) -> bool {
+    matches!(name, "." | "..")
+}
+
 pub(crate) fn validate_user_name(name: &str) -> Result<()> {
+    if is_dot_segment(name) {
+        return Err(RepoError::Invalid("user name cannot be '.' or '..'".into()));
+    }
     if name.is_empty()
         || name.chars().count() > 64
         || name.chars().any(|c| c.is_control() || c.is_whitespace())
@@ -226,6 +235,12 @@ fn validate_name(kind: &str, name: &str) -> Result<()> {
     if name.chars().any(char::is_control) {
         return Err(RepoError::Invalid(format!(
             "{kind} name contains control characters"
+        )));
+    }
+    // Line names travel in a query string; project and node names are URL path segments.
+    if kind != "line" && is_dot_segment(name) {
+        return Err(RepoError::Invalid(format!(
+            "{kind} name cannot be '.' or '..'"
         )));
     }
     // A project name is one URL/zip/folder path segment; line names may use '/' (e.g.

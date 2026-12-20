@@ -255,7 +255,7 @@ function lineGlance(glance, o, here) {
     }, rest.map(option), tidy.length ? h('optgroup', { label: 'merged, safe to delete' }, tidy.map(option)) : null);
     const others = detail.lines.length - 1;
     const lineChip = glance('line', 'lines', [
-        icon('line'), h('span', null, line),
+        icon('line'), h('span', { class: 'chip-name' }, line),
         others > 0 && h('span', { class: 'muted' }, `+${others}`),
         standing?.merged_into && h('span', { class: 'muted' }, '\u00b7 merged'),
     ], [
