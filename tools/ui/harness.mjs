@@ -30,7 +30,7 @@ export const VIEWPORTS = {
   wide: { w: 1920, h: 1080, touch: false, edge: true },
 };
 export const PASSWORD = 'correct horse battery';
-export const A_PORT = 18480, B_PORT = 18481, LOCAL_PORT = 18482, SETUP_PORT = 18483, CDP_PORT = 19333;
+export const A_PORT = 18480, B_PORT = 18481, LOCAL_PORT = 18482, SETUP_PORT = 18483, C_PORT = 18484, CDP_PORT = 19333;
 
 const BROWSERS = [
   process.env.BROWSER,

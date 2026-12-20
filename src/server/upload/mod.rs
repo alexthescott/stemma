@@ -209,7 +209,9 @@ enum Verdict {
 /// Same rules as folder ingest. Ignore rules see the raw name first, so Finder's `Icon\r` is
 /// skipped rather than flagged.
 fn classify(rules: &IgnoreRules, raw: &str) -> Verdict {
-    let junk = |c: &str| c == "__MACOSX" || c == ".stemma";
+    // The folders a snapshot and a folder sync never read (`ALWAYS_EXCLUDED_DIRS` there), so a synced
+    // folder dropped here doesn't bring the copies its syncs set aside.
+    let junk = |c: &str| matches!(c, "__MACOSX" | ".stemma" | ".stemma-trash");
     if raw.split('/').any(junk) || rules.is_path_ignored(raw) {
         return Verdict::Ignored;
     }

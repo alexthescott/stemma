@@ -348,6 +348,9 @@ async fn ignored_files_are_skipped_not_stored() {
         "scratch.tmp",
         "Icon\r",
         "__MACOSX/x",
+        // A synced folder dropped into the browser brings the copies its syncs set aside.
+        ".stemma-trash/20261201-101500/song.wav",
+        "Set/.stemma-trash/t1/live.als",
     ] {
         let r = c.put(&id, junk, b"junk".to_vec()).await;
         assert_eq!(r.status, StatusCode::OK, "{junk:?}");
@@ -357,7 +360,7 @@ async fn ignored_files_are_skipped_not_stored() {
     let s = c.summary(&id, "replace").await;
     assert_eq!(
         (s["files"].as_u64(), s["skipped"].as_u64()),
-        (Some(1), Some(6))
+        (Some(1), Some(8))
     );
     c.commit(&id, "x", "replace").await;
     assert_eq!(c.tree_paths("p").await, ["Set/live.als"]);

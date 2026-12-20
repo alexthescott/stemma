@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { rmSync } from 'node:fs';
-import { A_PORT, B_PORT, CDP_PORT, LOCAL_PORT, PASSWORD, SETUP_PORT, Page, browserPath, check, cli, failures, folder, keep, noise, only, passed, portFree, procs, serve, sleep, tmp, waitHttp } from './ui/harness.mjs';
+import { A_PORT, B_PORT, C_PORT, CDP_PORT, LOCAL_PORT, PASSWORD, SETUP_PORT, Page, browserPath, check, cli, failures, folder, keep, noise, only, passed, portFree, procs, serve, sleep, tmp, waitHttp } from './ui/harness.mjs';
 import { account } from './ui/account.mjs';
 import { player } from './ui/player.mjs';
 import { settings } from './ui/settings.mjs';
@@ -41,13 +41,15 @@ import { nodegone } from './ui/nodegone.mjs';
 import { layout } from './ui/layout.mjs';
 import { reviewfixes } from './ui/reviewfixes.mjs';
 import { messyuser } from './ui/messyuser.mjs';
+import { messypeers } from './ui/messypeers.mjs';
+import { messydrop } from './ui/messydrop.mjs';
 
 async function main() {
-  for (const port of [A_PORT, B_PORT, LOCAL_PORT, SETUP_PORT, CDP_PORT]) await portFree(port);
-  console.log('Setting up two throwaway nodes\u2026');
-  const A = join(tmp, 'mini'), B = join(tmp, 'laptop');
+  for (const port of [A_PORT, B_PORT, C_PORT, LOCAL_PORT, SETUP_PORT, CDP_PORT]) await portFree(port);
+  console.log('Setting up three throwaway nodes\u2026');
+  const A = join(tmp, 'mini'), B = join(tmp, 'laptop'), C = join(tmp, 'studio');
   mkdirSync(join(tmp, 'client'), { recursive: true });
-  for (const s of [A, B]) cli(s, ['init', '--password-stdin'], `${PASSWORD}\n`);
+  for (const s of [A, B, C]) cli(s, ['init', '--password-stdin'], `${PASSWORD}\n`);
 
   // Mock library on the Mac Mini ("A"): an album and a field-recording set.
   const album = folder('album', { 'song.wav': noise(4_200_000, 1), 'stems/drums.wav': noise(2_600_000, 2), 'notes.txt': 'first mix\n', 'cover/art.png': noise(90_000, 3) });
@@ -70,11 +72,13 @@ async function main() {
   cli(B, ['project', 'create', 'Sketches']);
   cli(B, ['snapshot', 'Sketches', '--dir', sketch, '-m', 'first idea']);
 
-  const nodeA = serve(A, A_PORT); serve(B, B_PORT);
-  await Promise.all([waitHttp(`http://127.0.0.1:${A_PORT}/healthz`), waitHttp(`http://127.0.0.1:${B_PORT}/healthz`)]);
+  // A third node ("studio"), paired only by the scenarios that need three (messypeers), so the
+  // others see the same two-node world as before.
+  const nodeA = serve(A, A_PORT); serve(B, B_PORT); serve(C, C_PORT);
+  await Promise.all([A_PORT, B_PORT, C_PORT].map((p) => waitHttp(`http://127.0.0.1:${p}/healthz`)));
   // The mini is opened at `localhost`, the one address a passkey for this computer works at (changes
   // to its settings need one); the laptop by IP, like a node somewhere else.
-  const aUrl = `http://localhost:${A_PORT}`, bUrl = `http://127.0.0.1:${B_PORT}`;
+  const aUrl = `http://localhost:${A_PORT}`, bUrl = `http://127.0.0.1:${B_PORT}`, cUrl = `http://127.0.0.1:${C_PORT}`;
 
   // The laptop links to the mini the usual way (invite code made in the browser below), and the mini
   // links to the laptop from the browser so its Nodes page has something to show.
@@ -113,11 +117,11 @@ async function main() {
     && await page.waitFor('new Promise((r) => setTimeout(() => r(true), 50))', 'a promise of true', 2000), 'waiting on a promise waits for its answer');
 
 
-  const ctx = { page, A, B, aUrl, bUrl, bCode, nodeA, errors };
+  const ctx = { page, A, B, C, aUrl, bUrl, cUrl, bCode, nodeA, errors };
   // In order: signin is late because it takes the tab to the laptop and back, and the passkey kept
   // for localhost does not survive that. Everything after it starts from a fresh page and changes no
-  // settings. layout, reviewfixes and messyuser come before nodegone, which stops the mini.
-  const scenarios = { account, player, settings, lines, nodes, folders, projectfolders, plates, desktop, convert, localsync, firstrun, themes, signin, move, worker, playback, offline, sharelinks, sharein, comments, live, layout, reviewfixes, messyuser, nodegone };
+  // settings. layout, reviewfixes and the messy walks come before nodegone, which stops the mini.
+  const scenarios = { account, player, settings, lines, nodes, folders, projectfolders, plates, desktop, convert, localsync, firstrun, themes, signin, move, worker, playback, offline, sharelinks, sharein, comments, live, layout, reviewfixes, messyuser, messypeers, messydrop, nodegone };
   if (only && !scenarios[only]) throw new Error(`no scenario called ${only} (there are: ${Object.keys(scenarios).join(', ')})`);
   for (const [name, run] of Object.entries(scenarios)) if (!only || only === name) await run(ctx);
 }

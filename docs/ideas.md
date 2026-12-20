@@ -279,3 +279,6 @@ Decided against:
 * Native iOS, Android and Mac apps. The home-screen web app and the native window cover these.
 
 * Names that differ only by case: `Admin` can be created next to `admin`, and `Night Drive` next to `night drive`. Collaborators can mistake one for the other; decide whether names compare case-insensitively (found by a messy-user walk, 2026-12-19).
+* One file this computer cannot read (no permission, or a DAW holding it locked on Windows) stops the whole folder sync, by design: leaving it out would record it as deleted. A file that is new since the last synced version could be skipped with a warning instead, so the rest still gets backed up (found by a messy-user walk, 2026-12-20).
+* `stemma status` (without `--remote`) still says "synced just now" after the last sync failed (node unreachable, a file unreadable). It could keep the last failure beside the last success (found by a messy-user walk, 2026-12-20).
+* `stemma log <project>` on a node that holds the project only as copies (`main@mini`) says "(no versions yet)", because its own `main` is empty. It could name the copied lines that do have versions (found by a messy-user walk, 2026-12-20).

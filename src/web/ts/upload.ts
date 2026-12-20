@@ -114,18 +114,27 @@ function showOverlay(on: boolean) {
   overlay.classList.toggle('visible', on);
 }
 const hasFiles = (e: DragEvent) => [...(e.dataTransfer?.types || [])].includes('Files');
+/** The open upload dialog's way to take more files; a drop beside it goes there, not to a second one. */
+let openDialogAdd: ((items: UploadItem[]) => void) | null = null;
 
 export function installGlobalDrop() {
-  window.addEventListener('dragenter', (e) => { if (context && hasFiles(e)) { depth++; showOverlay(true); } });
+  window.addEventListener('dragenter', (e) => { if (context && !openDialogAdd && hasFiles(e)) { depth++; showOverlay(true); } });
   window.addEventListener('dragleave', (e) => { if (context && hasFiles(e) && --depth <= 0) { depth = 0; showOverlay(false); } });
-  window.addEventListener('dragover', (e) => { if (context && hasFiles(e)) e.preventDefault(); });
+  // Taken on every page, even ones that take no uploads: a file the page leaves alone is opened by
+  // the browser in place of the app. A drop zone inside the page has already taken it.
+  window.addEventListener('dragover', (e) => {
+    if (!hasFiles(e) || e.defaultPrevented) return;
+    e.preventDefault();
+    if (!context && !openDialogAdd) e.dataTransfer!.dropEffect = 'none';
+  });
   window.addEventListener('drop', async (e) => {
     depth = 0;
     showOverlay(false);
-    if (!context || !hasFiles(e) || e.defaultPrevented) return;
+    if (!hasFiles(e) || e.defaultPrevented) return;
     e.preventDefault();
-    const items = await collectDropped(e.dataTransfer!);
-    openUploadDialog({ ...context, items });
+    const target = openDialogAdd || (context ? (items: UploadItem[]) => openUploadDialog({ ...context!, items }) : null);
+    if (!target) return;
+    target(await collectDropped(e.dataTransfer!));
   });
 }
 
@@ -280,11 +289,14 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
       h('div', { class: 'row end' }, cancelBtn, saveBtn)));
 
   whenClosed(dialog, async () => {
+    if (openDialogAdd === addMore) openDialogAdd = null;
     aborted = true;
     await session.abandon();
   });
   document.body.append(dialog);
   dialog.showModal();
+  const addMore = (more: UploadItem[]) => { void add(more); };
+  openDialogAdd = addMore;
   if (items.length) add(items);
 
   /** Creates the project first when this dialog starts one. */
@@ -298,7 +310,8 @@ export function openUploadDialog({ project = null, line = 'main', createFrom = n
   }
 
   async function add(newItems: UploadItem[]) {
-    if (busy || !newItems.length) return;
+    if (busy && newItems.length) { error.textContent = 'this upload is still going: drop the rest once it is saved'; return; }
+    if (!newItems.length) return;
     error.textContent = '';
     if (creating && !nameTouched) nameInput.value = suggestProjectName(newItems);
     if (isLoneZip(newItems)) {
