@@ -65,3 +65,26 @@ test('zooming keeps the point under the pointer where it was', () => {
   const edge = zoomWindow(win, 4, 1, 0.5, 32);
   assert.equal(edge.start + edge.len, 1);
 });
+
+test('a bar keeps its dither and its spacing as the view scrolls past it', async () => {
+  const { barSlots, firstBarOf } = await import('../../src/web/assets/wavemath.js');
+  const pitch = 600 / 299; // not a whole number of pixels, as on most canvases
+  const before = barSlots(299, pitch, 40);
+  const after = barSlots(299, pitch, 41); // one bar further on
+  for (let i = 1; i < 299; i++) {
+    // The same bar of the file, one slot to the left: same phase, same gap to its neighbor.
+    assert.equal(after[i - 1].phase, before[i].phase);
+    if (i < 298) assert.equal(after[i].x - after[i - 1].x, before[i + 1].x - before[i].x);
+  }
+  // Bars sit on whole pixels, so a 1px dither lands on them the same way every time.
+  for (const s of before) assert.ok(Number.isInteger(s.x));
+  assert.equal(firstBarOf(0.25, 0.5, 100), 50);
+});
+
+test('neighboring bars alternate their dither, so it reads as a pattern on the bars, not stripes', async () => {
+  const { barSlots } = await import('../../src/web/assets/wavemath.js');
+  const s = barSlots(4, 2, 7);
+  assert.deepEqual(s.map((b) => b.phase), [1, 0, 1, 0]);
+  assert.deepEqual(s.map((b) => b.x), [0, 2, 4, 6]);
+  assert.ok(s.every((b) => b.w === 1));
+});

@@ -35,3 +35,18 @@ export function visibleBars(peaks, start, len, maxBars) {
     }
     return out;
 }
+/** Where each of `bars` bars sits across the view, in whole CSS pixels, when the view starts at bar
+ *  `firstBar` of the file. Positions and the dither phase come from the bar's place in the file, not
+ *  on screen, so a bar keeps its shape and its dither as the view scrolls past it. */
+export function barSlots(bars, pitch, firstBar) {
+    const origin = Math.round(firstBar * pitch);
+    const w = Math.max(1, Math.floor(pitch) - 1);
+    const out = new Array(bars);
+    for (let i = 0; i < bars; i++) {
+        const at = firstBar + i;
+        out[i] = { x: Math.round(at * pitch) - origin, w, phase: (((at % 2) + 2) % 2) };
+    }
+    return out;
+}
+/** The file's bar index at the left edge of a view of `bars` bars. */
+export const firstBarOf = (viewStart, viewLen, bars) => Math.round(viewStart / (viewLen / Math.max(1, bars)));

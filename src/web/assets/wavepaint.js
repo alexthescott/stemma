@@ -1,18 +1,16 @@
-import { visibleBars } from './wavemath.js';
+import { barSlots, firstBarOf, visibleBars } from './wavemath.js';
 export const BAR_PX = 2; // CSS pixels per bar
 const FOLLOW_AT = 0.35; // where the playhead sits while zoomed-in playback scrolls the waveform
-// A 50% Bayer (ordered) dither tile in `color`, one CSS pixel per cell, so 1px bars read as a
-// lighter tone of the ink rather than a different color.
-const BAYER4 = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+// A 50% checker in `color`, one CSS pixel per cell, so thin bars read as a lighter tone of the ink.
+// Each bar moves the tile to its own place in the file (barSlots), so the dots travel with the
+// waveform instead of sitting still on the canvas while it scrolls under them.
 function ditherPattern(ctx, color) {
     const tile = document.createElement('canvas');
-    tile.width = tile.height = 4;
+    tile.width = tile.height = 2;
     const g = tile.getContext('2d');
     g.fillStyle = color;
-    for (let y = 0; y < 4; y++)
-        for (let x = 0; x < 4; x++)
-            if (BAYER4[y][x] < 8)
-                g.fillRect(x, y, 1, 1);
+    g.fillRect(0, 0, 1, 1);
+    g.fillRect(1, 1, 1, 1);
     return ctx.createPattern(tile, 'repeat');
 }
 /** `width` in CSS pixels. */
@@ -67,12 +65,21 @@ export function createPainter(canvas) {
         const unplayed = ditherFill(ctx, color('--wave', '#0d0d0d'));
         const trackH = f.viewLen < 1 ? 5 : 0; // room for the position strip when zoomed
         const usable = hgt - trackH;
+        const slots = barSlots(bars, pitch, firstBarOf(f.viewStart, f.viewLen, bars));
+        const mid = Math.round(usable / 2);
         const drawBars = (fill) => {
             ctx.fillStyle = fill;
+            const pattern = typeof fill === 'string' ? null : fill;
             for (let i = 0; i < bars; i++) {
-                const barH = Math.max(2, levels[i] * usable);
-                ctx.fillRect(i * pitch, (usable - barH) / 2, Math.max(1, pitch - 1), barH);
+                const half = Math.max(1, Math.round((levels[i] * usable) / 2));
+                const { x, w: bw, phase } = slots[i];
+                if (pattern) {
+                    pattern.setTransform(new DOMMatrix([1, 0, 0, 1, x + phase, mid]));
+                    ctx.fillStyle = pattern;
+                }
+                ctx.fillRect(x, mid - half, bw, half * 2);
             }
+            pattern?.setTransform(new DOMMatrix());
         };
         drawBars(unplayed);
         // The played part is cut exactly at the playhead, not at the nearest bar.
