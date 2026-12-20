@@ -171,6 +171,14 @@ fn names_that_are_a_url_dot_segment_are_refused_where_they_would_sit_in_a_path()
             "project {bad:?}"
         );
         assert!(super::validate_user_name(bad).is_err(), "user {bad:?}");
+        assert!(
+            r.add_pending_user(bad, Role::Member).is_err(),
+            "invited user {bad:?}"
+        );
+        assert!(
+            r.create_user_with_role(bad, "hash", Role::Member).is_err(),
+            "created user {bad:?}"
+        );
         assert!(super::validate_name("peer", bad).is_err(), "peer {bad:?}");
     }
     // Names that merely contain dots are ordinary.

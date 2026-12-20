@@ -17,6 +17,11 @@ export async function messyuser(ctx) {
     const [status] = await post('/api/projects', { name: bad });
     check(status === 400, `a project cannot be called ${JSON.stringify(bad)}`);
   }
+  // The same for an account: renaming yourself to `..` is refused before the password is even checked.
+  for (const bad of ['.', '..']) {
+    const [status] = await post('/api/me/name', { name: bad, current: 'not checked' });
+    check(status === 400, `an account cannot be renamed ${JSON.stringify(bad)}`);
+  }
   const [okStatus] = await post('/api/projects', { name: '..again' });
   check(okStatus === 200, 'a name that only starts with dots is fine');
   await post(`/api/projects/${encodeURIComponent('..again')}/archive`, {});
