@@ -56,7 +56,7 @@ export async function openPublicLinks(project, path) {
         }
         if (data.is_owner) {
             body.append(h('button', { type: 'button', class: 'linklike', onclick: () => {
-                    if (confirm('Turn off public links? Every link of this project stops working at once.'))
+                    if (confirm('turn off public links? every link of this project stops working at once.'))
                         post(`${base(project)}/enable`, { on: false }).then(() => render(), fail);
                 } }, 'turn off public links'));
         }

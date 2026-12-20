@@ -1,4 +1,5 @@
 import { h, clear, windowBox, fmtDate, basename, plural } from './dom.js';
+import { miniPlayer } from './miniplayer.js';
 import { get, post } from './api.js';
 import { enc } from './util.js';
 import { ago } from './ago.js';
@@ -34,7 +35,7 @@ function existsOn(row) {
 function media(dir, path, side) {
     const src = `/api/local/file?dir=${enc(dir)}&path=${enc(path)}&side=${side}`;
     if (AUDIO.test(path))
-        return h('audio', { controls: true, preload: 'none', src, 'aria-label': `${side === 'mine' ? 'this folder' : 'the node'}: ${path}` });
+        return miniPlayer(src, `${side === 'mine' ? 'this folder' : 'the node'}: ${path}`);
     if (IMAGE.test(path))
         return h('img', { class: 'ls-img', src, alt: `${side === 'mine' ? 'this folder' : 'the node'}: ${path}`, loading: 'lazy' });
     return h('a', { class: 'button small', href: src, download: basename(path) }, 'download');

@@ -1,4 +1,4 @@
-import { h, clear, windowBox, fmtBytes, fmtDuration, plural } from './dom.js';
+import { h, clear, windowBox, fmtBytes, fmtDuration, plural, fmtTime } from './dom.js';
 import { get, post } from './api.js';
 import { poll } from './util.js';
 import type { ActivityBusy, Interrupted, LocalActivity, LocalJob, TransferProgress } from './model.js';
@@ -89,7 +89,7 @@ function whereFrom(process: string | undefined) {
 export function elsewhereText(b: ActivityBusy) {
   const t = b.transfer;
   const what = !t ? 'syncing' : t.direction === 'up' ? (b.first ? 'first upload' : 'uploading') : (b.first ? 'first bring-in' : 'bringing in');
-  const since = b.by ? `, since ${new Date(b.by.started * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '';
+  const since = b.by ? `, since ${fmtTime(b.by.started)}` : '';
   return `${what} ${whereFrom(b.by?.process)}${since}`;
 }
 

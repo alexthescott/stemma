@@ -94,7 +94,7 @@ export async function heldRow(project, onDone) {
             title: n.cloning_allowed ? '' : 'cloning is off for this node: its admin has to turn it on first',
             onchange: (e) => grant(n, { read: e.target.checked }) }), 'may read'), h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: n.may_push,
             onchange: (e) => grant(n, { push: e.target.checked }) }), 'may push')) : null;
-        const removals = n.removals.map((r) => h('li', { class: 'held-removal' }, h('span', { class: 'badge', 'data-removal': r.kind }, 'removed'), ` ${n.name} ${removalText(r)}. Nothing was deleted here.`, owner ? h('span', { class: 'row wrap' }, r.old_head && r.line && r.kind !== 'unshared' ? keepAsLine(n, r) : null, h('button', { type: 'button', class: 'button small', onclick: async () => {
+        const removals = n.removals.map((r) => h('li', { class: 'held-removal' }, h('span', { class: 'badge', 'data-removal': r.kind }, 'removed'), ` ${n.name} ${removalText(r)}. nothing was deleted here.`, owner ? h('span', { class: 'row wrap' }, r.old_head && r.line && r.kind !== 'unshared' ? keepAsLine(n, r) : null, h('button', { type: 'button', class: 'button small', onclick: async () => {
                 error.textContent = '';
                 try {
                     await post(urls.dismissRemoval(project, r.id), {});

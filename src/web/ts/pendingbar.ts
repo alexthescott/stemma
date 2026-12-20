@@ -39,7 +39,7 @@ export function drawPendingBar(box: HTMLElement, { pending, project, edit }: { p
       edit!.saved(r.line);
     } catch (e) {
       err.textContent = e instanceof ApiError && e.status === 409
-        ? `${e.message}. Discard your changes to see the newest version, or copy what you need first.`
+        ? `${e.message}. discard your changes to see the newest version, or copy what you need first.`
         : errorText(e, 'could not save.');
       saveBtn.disabled = false;
     }

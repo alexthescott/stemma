@@ -45,7 +45,7 @@ export function makeCommands(d) {
         const ok = stage(...paths.map((path) => ({ op: 'delete', path })));
         if (ok) {
             d.selected.clear();
-            flash(`${plural(paths.length, 'item')} deleted. It’s only removed from the next version; older versions keep it.`);
+            flash(`${plural(paths.length, 'item')} deleted. it’s only removed from the next version; older versions keep it.`);
         }
     }
     function copyToClip(mode) {
@@ -56,7 +56,7 @@ export function makeCommands(d) {
             return refuse();
         clipboard.value = { project, line, mode, paths };
         paintSelection();
-        flash(`${plural(paths.length, 'item')} ${mode === 'cut' ? 'cut' : 'copied'}. Open a folder and paste.`);
+        flash(`${plural(paths.length, 'item')} ${mode === 'cut' ? 'cut' : 'copied'}. open a folder and paste.`);
     }
     /** Selects what `plan` made; says why when it can't. */
     function stagePlan(plan, { emptyText, after }) {

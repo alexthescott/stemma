@@ -1,4 +1,5 @@
 import { h, fmtBytes, shortId, plural } from './dom.js';
+import { miniPlayer } from './miniplayer.js';
 import { getText, post, lineUrls, urls } from './api.js';
 import { errorText } from './util.js';
 const KIND = { added: 'new', modified: 'changed', deleted: 'deleted' };
@@ -11,7 +12,7 @@ export const btn = (label, onclick, cls = 'button', disabled = false) => h('butt
 export function previewView({ pv, src, into, from, note, onClose, onMerge, onReview }) {
     const head = h('div', { class: 'stack' }, h('h2', null, `merge ${src} into ${into}`), h('p', { class: 'muted' }, `you are bringing ${src}’s work into ${into}. nothing changes until you merge, and the result is one new version on ${into}. ${src} stays exactly as it is.`), h('div', { class: 'row wrap' }, h('label', { class: 'picker' }, 'bring in work from ', from), h('span', null, 'into'), h('strong', { class: 'badge' }, into)));
     if (pv.state === 'up_to_date') {
-        return [head, h('p', null, `“${into}” already has everything from “${src}”. Nothing to merge.`),
+        return [head, h('p', null, `“${into}” already has everything from “${src}”. nothing to merge.`),
             h('div', { class: 'row end' }, btn('close', onClose))];
     }
     if (pv.state === 'fast_forward') {
@@ -47,7 +48,7 @@ function sidePreview(project, ref, path, s) {
     if (IMAGE.has(e))
         return h('div', null, h('img', { class: 'merge-img', src: url, alt: `${path} on ${ref}` }), meta);
     if (AUDIO.has(e))
-        return h('div', null, h('audio', { controls: true, preload: 'none', src: url }), meta);
+        return h('div', null, miniPlayer(url, `${path} on ${ref}`), meta);
     if (TEXT.has(e) && s.size <= TEXT_LIMIT) {
         const pre = h('pre', { class: 'merge-text' }, 'loading…');
         getText(url).then((t) => { pre.textContent = t; }).catch(() => { pre.textContent = '(cannot show this file)'; });
@@ -68,7 +69,7 @@ export function decideView({ project, pv, src, into, current, choices, note, onP
     const ready = decided === pv.conflicts.length;
     return [
         h('div', { class: 'row between wrap' }, h('h2', null, `merge ${src} into ${into} · decide`), h('span', { class: 'badge' }, `${decided} of ${pv.conflicts.length} decided`)),
-        h('div', { class: 'merge-decide' }, nav, h('div', { class: 'stack' }, h('strong', null, c.path), h('p', { class: 'muted' }, `both sides changed this file after they split. pick what the merged version should hold.`), h('div', { class: 'merge-pair' }, card('ours', `keep ${into}’s`, into, c.ours), card('theirs', `take ${src}’s`, src, c.theirs)), c.ours && c.theirs ? h('div', { class: `merge-card both${choices.get(c.path) === 'both' ? ' picked' : ''}` }, radio('both', 'keep both'), h('p', { class: 'muted' }, `${into}’s stays where it is and ${src}’s is added beside it under another name. Nothing is lost.`)) : null)),
+        h('div', { class: 'merge-decide' }, nav, h('div', { class: 'stack' }, h('strong', null, c.path), h('p', { class: 'muted' }, `both sides changed this file after they split. pick what the merged version should hold.`), h('div', { class: 'merge-pair' }, card('ours', `keep ${into}’s`, into, c.ours), card('theirs', `take ${src}’s`, src, c.theirs)), c.ours && c.theirs ? h('div', { class: `merge-card both${choices.get(c.path) === 'both' ? ' picked' : ''}` }, radio('both', 'keep both'), h('p', { class: 'muted' }, `${into}’s stays where it is and ${src}’s is added beside it under another name. nothing is lost.`)) : null)),
         h('div', { class: 'merge-foot' }, h('label', null, 'message', note), h('div', { class: 'row end' }, btn('back', onBack), current < pv.conflicts.length - 1 && !ready ? btn('next file →', () => onGoto(current + 1)) : null, btn('merge →', onMerge, 'button primary', !ready))),
     ];
 }

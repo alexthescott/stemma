@@ -35,7 +35,7 @@ export function openRemoveDialog({ project, line, path, isDir, canErase, onDone 
             const otherLines = plan.live_in_lines.filter((l) => l !== line);
             preview.append(...[
                 h('p', null, `found ${plural(plan.files_matched, 'file')} (${fmtBytes(plan.bytes_matched)}) in ${plural(plan.versions_containing, 'version')}. `, `${plural(plan.versions_rewritten, 'version')} will get new ids, and about ${fmtBytes(plan.bytes_freed)} is freed on the server.`),
-                otherLines.length > 0 && h('p', { class: 'badge warn' }, `Also in the latest version of: ${otherLines.join(', ')}. Those lines lose it too.`),
+                otherLines.length > 0 && h('p', { class: 'badge warn' }, `also in the latest version of: ${otherLines.join(', ')}. those lines lose it too.`),
                 plan.held_by_other_projects > 0 && h('p', { class: 'muted' }, 'other projects still hold copies; they are not touched and the files stay on disk for them.'),
                 plan.held_by_mirror_lines.length > 0 && h('p', { class: 'muted' }, `lines copied from other nodes keep it: ${plan.held_by_mirror_lines.join(', ')}.`),
                 h('p', { class: 'muted' }, 'computers or nodes that already copied these files keep their copies. this can\u2019t be undone.')

@@ -923,7 +923,7 @@ dialog.editor-dialog { width: min(920px, 96vw); }
 .ls-letter { font-weight: 700; }
 .ls-name { overflow-wrap: anywhere; }
 .ls-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 1rem; }
-.ls-side audio { width: 100%; margin-top: .4rem; }
+.ls-side .mini-player { margin-top: .4rem; }
 .ls-img { display: block; max-width: 100%; max-height: 260px; margin-top: .4rem; object-fit: contain; border: 1px solid var(--ink); }
 .ls-explain { margin: .8rem 0 0; padding-left: 1.2rem; line-height: 1.6; }
 #bring-dir { flex: 1; min-width: 0; }
@@ -1264,3 +1264,18 @@ html.offline-open, html.offline-open body { overflow: hidden; }
 .replies { margin: .4rem 0 0 1rem; gap: .4rem; }
 .comment.flash { outline: 1px dashed var(--ink); }
 .comment-time { font-variant-numeric: tabular-nums; }
+
+/* ---- small player (miniplayer.ts): compare two versions without the browser's controls ---- */
+.mini-player { display: flex; align-items: center; gap: .75rem; min-height: 44px; padding: 0 .75rem 0 0; border: 1px solid var(--ink); background: var(--paper); }
+.mini-player audio { display: none; }
+.mini-player .mini-play { min-width: 44px; border-width: 0 1px 0 0; padding: 0; font-size: .9rem; }
+.mini-player.on .mini-play { background: var(--ink); color: var(--paper); }
+.mini-time { font-size: .85rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* the track is an outlined bar that fills with the highlight as it plays, like the dock's */
+.mini-seek { flex: 1; min-width: 60px; height: 14px; margin: 0; -webkit-appearance: none; appearance: none; border: 1px solid var(--ink); border-radius: 0;
+  background: linear-gradient(var(--sig), var(--sig)) 0 0 / var(--at, 0%) 100% no-repeat, var(--paper); cursor: pointer; }
+.mini-seek:disabled { cursor: default; border-color: var(--rule); }
+.mini-seek::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 6px; height: 14px; background: var(--ink); border: 0; border-radius: 0; }
+.mini-seek::-moz-range-thumb { width: 6px; height: 14px; background: var(--ink); border: 0; border-radius: 0; }
+.mini-seek::-moz-range-track { background: transparent; }
+.mini-seek:disabled::-webkit-slider-thumb { background: var(--rule); }

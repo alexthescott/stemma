@@ -73,7 +73,7 @@ export function openPushDialog({ project, peer = null, lines = null, onDone }: P
         const p: PushPreview = job.result;
         const n = p.snapshots.length;
         out.replaceChildren(h('p', null,
-          n === 0 ? `${who.value} already has everything on ${plural(chosen.length, 'line')}. Nothing to send.`
+          n === 0 ? `${who.value} already has everything on ${plural(chosen.length, 'line')}. nothing to send.`
             : `${plural(n, 'version')} (${plural(p.chunks, 'piece')}, about ${fmtBytes(p.est_bytes)}) would be sent. on ${who.value} ${chosen.length === 1 ? 'it arrives' : 'they arrive'} as copies named line@(your name there); their own lines don’t move.`));
         if (p.room != null && p.est_bytes > p.room) {
           error.textContent = `${who.value} can only take ${fmtBytes(p.room)} more under its storage limit.`;

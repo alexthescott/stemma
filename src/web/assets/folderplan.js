@@ -1,4 +1,4 @@
-import { h, clear, windowBox, fmtBytes, basename, plural } from './dom.js';
+import { h, clear, windowBox, fmtBytes, basename, plural, fmtTime } from './dom.js';
 import { ApiError, get, post } from './api.js';
 import { enc } from './util.js';
 import { act, sameDir, stateLabel, wasCutOff } from './folderkit.js';
@@ -64,7 +64,7 @@ function appliedWindow(done, dir) {
     ]);
 }
 const busyOf = (e) => e instanceof ApiError && e.status === 409 && e.body?.busy === true ? e.body : null;
-const clock = (secs) => new Date(secs * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const clock = (secs) => fmtTime(secs, { seconds: true });
 /** "a sync of this folder is already running (applying a plan, started 16:25:35)". */
 export function busyText(b) {
     const since = b.started ? `, started ${clock(b.started)}` : '';

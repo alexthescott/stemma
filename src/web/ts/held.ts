@@ -84,7 +84,7 @@ export async function heldRow(project: string, onDone: (line?: string) => void):
           onchange: (e: Event) => grant(n, { push: (e.target as HTMLInputElement).checked }) }), 'may push')) : null;
     const removals = n.removals.map((r) => h('li', { class: 'held-removal' },
       h('span', { class: 'badge', 'data-removal': r.kind }, 'removed'),
-      ` ${n.name} ${removalText(r)}. Nothing was deleted here.`,
+      ` ${n.name} ${removalText(r)}. nothing was deleted here.`,
       owner ? h('span', { class: 'row wrap' },
         r.old_head && r.line && r.kind !== 'unshared' ? keepAsLine(n, r) : null,
         h('button', { type: 'button', class: 'button small', onclick: async () => {

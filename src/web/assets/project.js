@@ -1,4 +1,5 @@
 import { formDialog } from './formdialog.js';
+import { miniPlayer } from './miniplayer.js';
 import { h, clear, fmtBytes, fmtDate, shortId, windowBox } from './dom.js';
 import { get, post, del, sendFile, urls, deleteProjectUrl, ApiError } from './api.js';
 import { renderViewer } from './viewer.js';
@@ -402,7 +403,7 @@ function pendingTextView(container, f) {
 function pendingConvertedView(container, f) {
     const name = f.path.split('/').pop();
     const src = `/api/conversions/${encodeURIComponent(f.converted)}/file`;
-    container.append(h('div', { class: 'viewer-head' }, h('h2', null, name), h('div', { class: 'muted' }, `${fmtBytes(f.size)} · converted, not saved yet`)), h('div', { class: 'viewer-body' }, h('audio', { controls: true, preload: 'none', src })));
+    container.append(h('div', { class: 'viewer-head' }, h('h2', null, name), h('div', { class: 'muted' }, `${fmtBytes(f.size)} · converted, not saved yet`)), h('div', { class: 'viewer-body' }, miniPlayer(src, name)));
 }
 function browserWindows(c) {
     const { name, tree, line, snapParam, go, canEdit, edit, readOnlyWhy, upload, removal, meta, onDone, path } = c;
@@ -606,7 +607,7 @@ function archiveDialog(name) {
 export function deleteDialog(name, detail, onDone = () => { location.hash = '#/'; }) {
     const input = h('input', { type: 'text', autocomplete: 'off', 'aria-label': 'Project name', placeholder: name });
     const d = formDialog({
-        title: `Delete \u201C${name}\u201D permanently?`, ok: 'delete permanently', okClass: 'button danger solid', focus: input,
+        title: `delete \u201C${name}\u201D permanently?`, ok: 'delete permanently', okClass: 'button danger solid', focus: input,
         canSubmit: () => input.value === name,
         body: [
             h('p', null, 'this removes the project and its whole version history from this node, for everyone, and frees the files only it used. it can\u2019t be undone.'),

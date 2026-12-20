@@ -1,5 +1,5 @@
 // Layout is in graphlayout.ts. All text goes through textContent.
-import { h, fmtDate } from './dom.js';
+import { h, fmtDate, fmtDay } from './dom.js';
 import { get, urls } from './api.js';
 import { layoutGraph, edgePath, simplifyHistory } from './graphlayout.js';
 import type { ProjectLog, Snapshot } from './model.js';
@@ -87,7 +87,7 @@ export function drawGraph(snapshots: Snapshot[], { headsAt, currentSnap, snapPar
         h('span', { class: 'muted graph-meta' },
           lines.map((l) => h('span', { class: 'badge line' }, l)),
           s.parents.length > 1 && h('span', { class: 'badge' }, 'merge'),
-          `${s.author} \u00b7 ${new Date(s.timestamp * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' })}`)));
+          `${s.author} \u00b7 ${fmtDay(s.timestamp)}`)));
   });
 
   const list = h('ol', { class: 'graph-list', style: { paddingLeft: `${width + 6}px` } }, rows);

@@ -6,9 +6,9 @@ export function nameChoiceView(plan, choice, onChange) {
     const renames = plan.renames.slice(0, 12).map((r) => h('li', null, `${r.from}`, h('br'), h('span', { class: 'muted' }, `\u2192 ${r.to}`), r.files > 1 && h('span', { class: 'muted' }, ` (${r.files} files)`)));
     return [
         h('legend', null, `${plural(plan.renames.length, 'name')} can\u2019t exist on Windows`),
-        h('p', { class: 'muted' }, `${plural(n, 'file')} affected. Projects must stay usable on every platform, so these need to change or be left out.`),
+        h('p', { class: 'muted' }, `${plural(n, 'file')} affected. projects must stay usable on every platform, so these need to change or be left out.`),
         radio('names', 'rename', 'rename them', 'keeps every file. bad characters become \u201C_\u201D and trailing dots or spaces are dropped (listed below).', choice === 'rename', onChange),
-        radio('names', 'skip', `Leave out these ${plural(n, 'file')}`, 'they are not uploaded. everything else is.', choice === 'skip', onChange),
+        radio('names', 'skip', `leave out these ${plural(n, 'file')}`, 'they are not uploaded. everything else is.', choice === 'skip', onChange),
         h('details', null, h('summary', null, 'show the names'), h('ul', { class: 'mini-list' }, renames, plan.renames.length > 12 && h('li', { class: 'muted' }, `\u2026and ${plan.renames.length - 12} more`))),
     ];
 }

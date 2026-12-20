@@ -47,8 +47,23 @@ export function fmtBytes(n) {
         return `${n} B`;
     return `${v >= 100 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`;
 }
-export function fmtDate(ts) {
-    return new Date(ts * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+// One way of writing dates everywhere, lowercase like the rest of the copy: "20 dec", "20 dec 2025",
+// "20 dec, 11:31 am". Pure apart from the clock, so the file list's tests run them under Node.
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+/** The day, with the year only when it isn't this one. */
+export function fmtDay(ts, now = Date.now() / 1000) {
+    const d = new Date(ts * 1000);
+    const year = d.getFullYear() === new Date(now * 1000).getFullYear() ? '' : ` ${d.getFullYear()}`;
+    return `${d.getDate()} ${MONTHS[d.getMonth()]}${year}`;
+}
+/** The time of day in the reader's 12 or 24 hour habit: "11:31 am" or "11:31". */
+export function fmtTime(ts, { seconds = false } = {}) {
+    return new Date(ts * 1000)
+        .toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', ...(seconds ? { second: '2-digit' } : {}) })
+        .replace(/\s+/g, ' ').toLowerCase();
+}
+export function fmtDate(ts, now = Date.now() / 1000) {
+    return `${fmtDay(ts, now)}, ${fmtTime(ts)}`;
 }
 export function fmtDuration(sec) {
     const s = Math.max(0, Math.round(sec));

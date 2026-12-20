@@ -122,7 +122,7 @@ async function previewCacheWindow(refresh: Refresh) {
   const rows = cache.kinds.map((k) => {
     const name = KIND_NAMES[k.kind] || k.kind;
     const btn: HTMLButtonElement = h('button', { class: 'button small', type: 'button', 'aria-label': `Clear ${name}`, disabled: k.files === 0,
-      onclick: () => clearing(btn, k.kind, `Clear ${plural(k.files, 'file')} of ${name}? They are made again when needed. No project data is touched.`) }, 'clear…');
+      onclick: () => clearing(btn, k.kind, `clear ${plural(k.files, 'file')} of ${name}? they are made again when needed. no project data is touched.`) }, 'clear…');
     const on: HTMLInputElement = h('input', { type: 'checkbox', checked: k.enabled, 'aria-label': `Make ${name}`,
       onchange: () => saving(on, { kinds: { [k.kind]: on.checked } }) });
     return h('tr', { class: cache.enabled && k.enabled ? '' : 'muted', 'data-kind': k.kind },
@@ -133,7 +133,7 @@ async function previewCacheWindow(refresh: Refresh) {
       h('td', { class: 'actions' }, btn));
   });
   const all: HTMLButtonElement = h('button', { class: 'button danger', type: 'button', disabled: cache.files === 0,
-    onclick: () => clearing(all, null, `Clear the whole preview cache (${plural(cache.files, 'file')}, ${fmtBytes(cache.bytes)})? Thumbnails, waveforms and playback copies are made again when needed. No project data is touched.`) }, 'clear all…');
+    onclick: () => clearing(all, null, `clear the whole preview cache (${plural(cache.files, 'file')}, ${fmtBytes(cache.bytes)})? thumbnails, waveforms and playback copies are made again when needed. no project data is touched.`) }, 'clear all…');
   return windowBox('preview cache', [
     h('p', null, cache.files ? `${plural(cache.files, 'file')}, ${fmtBytes(cache.bytes)}.` : 'nothing cached.',
       cache.building ? ` ${cache.building} being made now.` : ''),

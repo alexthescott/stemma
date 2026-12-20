@@ -1,6 +1,6 @@
-"use strict";
 // The page a share link opens (`/s/<token>`): a password, then the shared files to play. It is not
 // the app: it asks the node for nothing but this link, and keeps no sign-in.
+import { fmtDay } from './dom.js';
 // A chat app can cut or mangle a link; a stray `%` makes decodeURIComponent throw and left a blank page.
 const token = (() => { const raw = location.pathname.split('/')[2] || ''; try {
     return decodeURIComponent(raw);
@@ -86,6 +86,6 @@ async function show(u) {
         }, { once: true });
         return el('li', { class: 'share-item' }, el('strong', {}, name), media ?? el('span', { class: 'muted' }, ' (no preview)'), dl ?? '');
     });
-    root.replaceChildren(el('h1', {}, 'shared with you'), el('ul', { class: 'share-list' }, ...items), el('p', { class: 'muted' }, `this link works until ${new Date(info.expires_at * 1000).toLocaleDateString()}.`));
+    root.replaceChildren(el('h1', {}, 'shared with you'), el('ul', { class: 'share-list' }, ...items), el('p', { class: 'muted' }, `this link works until ${fmtDay(info.expires_at)}.`));
 }
 gate();

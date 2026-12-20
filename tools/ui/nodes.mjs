@@ -54,7 +54,7 @@ export async function nodes(ctx) {
   await page.click('.fetch-win .big');
   await page.waitFor("document.querySelector('.fetch-all .download')", 'a download offer', 30000);
   t = await page.text('.fetch-all');
-  check(/Sketches/.test(t) && /new to you/.test(t) && /Nothing has been downloaded/.test(t), 'FETCH only looks: it offers the laptop\u2019s Sketches and says nothing was downloaded');
+  check(/Sketches/.test(t) && /new to you/.test(t) && /nothing has been downloaded/i.test(t), 'FETCH only looks: it offers the laptop\u2019s Sketches and says nothing was downloaded');
   check(!/Sketches/.test(cli(A, ['peer', 'status', 'laptop'])), 'nothing was recorded yet: the copy does not exist until download is pressed');
   await page.shot('nodes-fetch.png');
   await page.click('.fetch-all .download');
@@ -110,7 +110,7 @@ export async function nodes(ctx) {
     };
     try { return { editor: await row('editor'), owner: await row('owner') }; } finally { window.fetch = real; }
   })()`);
-  check(drawn.editor.badge && /removed the line .old./.test(drawn.editor.text) && /Nothing was deleted here/.test(drawn.editor.text), 'a removal the other node made shows as a badge that says nothing was deleted here');
+  check(drawn.editor.badge && /removed the line .old./.test(drawn.editor.text) && /nothing was deleted here/i.test(drawn.editor.text), 'a removal the other node made shows as a badge that says nothing was deleted here');
   check(drawn.editor.switches === 0 && !drawn.editor.keep, 'an editor sees no read/push switches and no way to dismiss or keep a removal');
   check(drawn.owner.switches === 2 && drawn.owner.keep, 'an owner sees the switches and can keep the removed line');
   await page.click('button', 'push');

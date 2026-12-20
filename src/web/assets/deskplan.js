@@ -1,4 +1,4 @@
-import { byName } from './dom.js';
+import { byName, fmtDay } from './dom.js';
 // Pure functions over editmodel.ts, tested with Node (tests/ui/deskplan.test.mjs); desktop.ts owns
 // the elements and the state and calls these.
 import { applyAll, listDir, uniqueName, parentOf, baseName, join, within, } from './editmodel.js';
@@ -155,8 +155,7 @@ export function typedSoFar(previous, previousAt, key, now, gapMs = 700) {
     const letter = key.toLowerCase();
     return now - previousAt > gapMs ? letter : previous + letter;
 }
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-/** "4 h ago" within the week, "12 nov" this year, "12 nov 2025" before. Local time. */
+/** "4 h ago" within the week, then the day as everywhere else (`fmtDay`). Local time. */
 export function shortWhen(ts, now = Date.now() / 1000) {
     if (ts == null)
         return '–';
@@ -169,7 +168,5 @@ export function shortWhen(ts, now = Date.now() / 1000) {
         return `${Math.floor(s / 3600)} h ago`;
     if (s < 7 * 86400)
         return `${Math.floor(s / 86400)} d ago`;
-    const d = new Date(ts * 1000);
-    const year = d.getFullYear() === new Date(now * 1000).getFullYear() ? '' : ` ${d.getFullYear()}`;
-    return `${d.getDate()} ${MONTHS[d.getMonth()]}${year}`;
+    return fmtDay(ts, now);
 }

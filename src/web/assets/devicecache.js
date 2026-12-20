@@ -89,11 +89,11 @@ export async function deviceCacheWindow(refresh) {
     const bytes = GROUPS.reduce((n, [g]) => n + totals[g].bytes, 0);
     const rows = [...GROUPS].sort((a, b) => totals[b[0]].bytes - totals[a[0]].bytes).map(([g, name]) => {
         const btn = h('button', { class: 'button small', type: 'button', 'aria-label': `Clear ${name} on this device`, disabled: totals[g].files === 0,
-            onclick: () => clearing(btn, g, `Clear ${plural(totals[g].files, 'saved item')} (${name}) on this device? They are fetched again when you next look, and nothing on the node is touched.`) }, 'clear…');
+            onclick: () => clearing(btn, g, `clear ${plural(totals[g].files, 'saved item')} (${name}) on this device? they are fetched again when you next look, and nothing on the node is touched.`) }, 'clear…');
         return h('tr', { 'data-group': g }, h('th', { scope: 'row' }, name), h('td', { class: 'num', 'data-label': 'items' }, String(totals[g].files)), h('td', { class: 'num', 'data-label': 'size' }, fmtBytes(totals[g].bytes)), h('td', { class: 'actions' }, btn));
     });
     const all = h('button', { class: 'button danger', type: 'button', disabled: files === 0,
-        onclick: () => clearing(all, null, `Clear everything Stemma keeps on this device (${plural(files, 'item')}, ${fmtBytes(bytes)})? Nothing on the node is touched. While the node can’t be reached, this device then shows nothing until it can.`) }, 'clear all…');
+        onclick: () => clearing(all, null, `clear everything stemma keeps on this device (${plural(files, 'item')}, ${fmtBytes(bytes)})? nothing on the node is touched. while the node can’t be reached, this device then shows nothing until it can.`) }, 'clear all…');
     let keptNote = '';
     const kept = await keptTracks().catch(() => { keptNote = 'the tracks kept offline could not be read.'; return []; });
     const byProject = new Map();
@@ -106,7 +106,7 @@ export async function deviceCacheWindow(refresh) {
     const projectRows = [...byProject].map(([project, p]) => {
         const btn = h('button', { class: 'button small', type: 'button', 'aria-label': `Remove the tracks kept offline for ${project}`,
             onclick: async () => {
-                if (!confirm(`Remove ${plural(p.files, 'track')} kept offline for ${project} (${fmtBytes(p.bytes)})? They stream from the node again.`))
+                if (!confirm(`remove ${plural(p.files, 'track')} kept offline for ${project} (${fmtBytes(p.bytes)})? they stream from the node again.`))
                     return;
                 btn.disabled = true;
                 try {

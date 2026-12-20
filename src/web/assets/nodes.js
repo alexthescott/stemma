@@ -112,8 +112,8 @@ function bigFetch(data) {
             for (const panel of mine)
                 await panel.check();
             btn.disabled = false;
-            btn.textContent = 'FETCH again';
-        } }, 'FETCH');
+            btn.textContent = 'fetch again';
+        } }, 'fetch');
     return windowBox('what’s new', [
         h('p', null, linked.length
             ? 'fetch asks every linked node what it has that you don’t. it only looks: nothing is downloaded until you press download under a node.'
@@ -277,7 +277,7 @@ function grantTable(p, projects, refresh) {
         const push = has(p.may_push, name);
         const cell = (on, field, label) => h('button', {
             class: 'button small', type: 'button', 'aria-pressed': String(on),
-            title: on ? `${p.name} ${label}. Press to stop.` : `let ${p.name} ${label}.`,
+            title: on ? `${p.name} ${label}. press to stop.` : `let ${p.name} ${label}.`,
             onclick: toggle(name, field, !on),
         }, on ? 'allowed' : 'no');
         return h('tr', null, h('th', { scope: 'row' }, h('a', { href: hashFor(name) }, name)), h('td', { 'data-label': 'fetch from me' }, cell(read, 'read', 'fetch this from you')), h('td', { 'data-label': 'push into mine' }, cell(push, 'push', 'push into this (it arrives as a copy; your lines never move)')));
@@ -298,7 +298,7 @@ function fillRemote(el, state, p, r, refresh) {
     const parts = [];
     parts.push(h('h3', null, '↓ you may fetch'));
     if (!fetchable.length)
-        parts.push(h('p', { class: 'muted' }, `${p.name} has not shared anything with you yet. Ask its admin to allow it under sync ▸ nodes.`));
+        parts.push(h('p', { class: 'muted' }, `${p.name} has not shared anything with you yet. ask its admin to allow it under sync ▸ nodes.`));
     else {
         const all = fetchPanel(p.name, null, refresh);
         parts.push(h('p', null, fetchable.map((x) => x.name).join(', ')), all);

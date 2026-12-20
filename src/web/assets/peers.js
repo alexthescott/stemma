@@ -9,9 +9,9 @@ function describe(remote, line) {
     const mine = remote.local;
     switch (remote.state) {
         case 'in_sync': return `this is ${who}\u2019s \u201c${remote.line}\u201d, and your \u201c${mine}\u201d is exactly the same.`;
-        case 'fast_forward': return `${who} has newer versions of \u201c${remote.line}\u201d. Your \u201c${mine}\u201d has nothing they lack, so it can move forward.`;
+        case 'fast_forward': return `${who} has newer versions of \u201c${remote.line}\u201d. your \u201c${mine}\u201d has nothing they lack, so it can move forward.`;
         case 'ahead': return `your \u201c${mine}\u201d is ahead of this copy of ${who}\u2019s \u201c${remote.line}\u201d. they get your work when they pull from you.`;
-        case 'diverged': return `${who} and you both added versions to \u201c${remote.line}\u201d. Nothing has been changed; merge them, or keep both as separate lines.`;
+        case 'diverged': return `${who} and you both added versions to \u201c${remote.line}\u201d. nothing has been changed; merge them, or keep both as separate lines.`;
         case 'new': return `${who} has a line \u201c${remote.line}\u201d that you don\u2019t have yet.`;
         default: return `this is a copy of a line from ${who}. it can\u2019t be edited here; fork it to work on it.`;
     }

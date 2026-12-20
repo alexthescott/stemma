@@ -115,8 +115,8 @@ function bigFetch(data: NodesOverview) {
     });
     for (const panel of mine) await panel.check();
     btn.disabled = false;
-    btn.textContent = 'FETCH again';
-  } }, 'FETCH');
+    btn.textContent = 'fetch again';
+  } }, 'fetch');
   return windowBox('what’s new', [
     h('p', null, linked.length
       ? 'fetch asks every linked node what it has that you don’t. it only looks: nothing is downloaded until you press download under a node.'
@@ -260,7 +260,7 @@ function grantTable(p: Peer, projects: string[], refresh: Refresh) {
     const push = has(p.may_push, name);
     const cell = (on: boolean, field: string, label: string) => h('button', {
       class: 'button small', type: 'button', 'aria-pressed': String(on),
-      title: on ? `${p.name} ${label}. Press to stop.` : `let ${p.name} ${label}.`,
+      title: on ? `${p.name} ${label}. press to stop.` : `let ${p.name} ${label}.`,
       onclick: toggle(name, field, !on),
     }, on ? 'allowed' : 'no');
     return h('tr', null,
@@ -291,7 +291,7 @@ function fillRemote(el: HTMLElement, state: HTMLElement, p: Peer, r: PeerRemote,
   const pushable = r.may_push || [];
   const parts: Node[] = [];
   parts.push(h('h3', null, '↓ you may fetch'));
-  if (!fetchable.length) parts.push(h('p', { class: 'muted' }, `${p.name} has not shared anything with you yet. Ask its admin to allow it under sync ▸ nodes.`));
+  if (!fetchable.length) parts.push(h('p', { class: 'muted' }, `${p.name} has not shared anything with you yet. ask its admin to allow it under sync ▸ nodes.`));
   else {
     const all = fetchPanel(p.name, null, refresh);
     parts.push(h('p', null, fetchable.map((x) => x.name).join(', ')), all);

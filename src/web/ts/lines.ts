@@ -85,7 +85,7 @@ export function openDeleteLineDialog({ project, line, onDone }: DeleteLineOption
   const holds = line.only_here || 0;
   const typed = h('input', { type: 'text', autocomplete: 'off', 'aria-label': 'Line name', placeholder: line.name });
   const d = formDialog({
-    title: `Delete line \u201C${line.name}\u201D?`, ok: 'delete line', className: 'line-dialog',
+    title: `delete line \u201C${line.name}\u201D?`, ok: 'delete line', className: 'line-dialog',
     canSubmit: () => !holds || typed.value === line.name,
     body: [
       holds
@@ -115,7 +115,7 @@ export function openDeletedLinesDialog({ project, onDone }: { project: string; o
   const list = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'loading…'));
   const error = h('p', { class: 'error', role: 'alert' });
   const dialog: HTMLDialogElement = h('dialog', { class: 'wide line-dialog' }, h('div', { class: 'stack' },
-    h('h2', null, 'Deleted lines'),
+    h('h2', null, 'deleted lines'),
     h('p', { class: 'muted' }, 'kept for 14 days, then removed. deleting a line never deletes versions or files.'),
     list, error,
     h('div', { class: 'row end' }, h('button', { type: 'button', class: 'button', onclick: () => dialog.close() }, 'close'))));
@@ -131,7 +131,7 @@ export function openDeletedLinesDialog({ project, onDone }: { project: string; o
       onDone();
     } catch (err) {
       if (url === lineUrls.restore(project) && err instanceof ApiError && err.status === 409) {
-        const other = prompt(`A line called “${line}” exists again. Restore it as:`, `${line}-restored`);
+        const other = prompt(`a line called “${line}” exists again. restore it as:`, `${line}-restored`);
         if (other) await act(url, line, other);
       } else error.textContent = errorText(err);
     }

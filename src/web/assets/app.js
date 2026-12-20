@@ -117,7 +117,7 @@ async function banner() {
     try {
         const s = await get('/api/status');
         if (s.ffmpeg === false) {
-            return h('div', { class: 'banner', role: 'status' }, 'ffmpeg was not found on this server, so audio waveforms and some image previews are unavailable. Install it (for example, brew install ffmpeg) and restart.');
+            return h('div', { class: 'banner', role: 'status' }, 'ffmpeg was not found on this server, so audio waveforms and some image previews are unavailable. install it (for example, brew install ffmpeg) and restart.');
         }
     }
     catch { /* status is optional */ }

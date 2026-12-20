@@ -1,5 +1,5 @@
 // Layout is in graphlayout.ts. All text goes through textContent.
-import { h, fmtDate } from './dom.js';
+import { h, fmtDate, fmtDay } from './dom.js';
 import { get, urls } from './api.js';
 import { layoutGraph, edgePath, simplifyHistory } from './graphlayout.js';
 const COL_W = 16;
@@ -70,7 +70,7 @@ export function drawGraph(snapshots, { headsAt, currentSnap, snapParam, go, pick
             title: `${s.message || '(no message)'}\n${s.author} \u00b7 ${fmtDate(s.timestamp)} \u00b7 ${s.id.slice(0, 12)}`,
             'aria-current': isCurrent && snapParam ? 'true' : null,
             onclick: () => go({ snap: s.id }),
-        }, h('span', { class: 'graph-msg' }, s.message || '(no message)'), h('span', { class: 'muted graph-meta' }, lines.map((l) => h('span', { class: 'badge line' }, l)), s.parents.length > 1 && h('span', { class: 'badge' }, 'merge'), `${s.author} \u00b7 ${new Date(s.timestamp * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' })}`)));
+        }, h('span', { class: 'graph-msg' }, s.message || '(no message)'), h('span', { class: 'muted graph-meta' }, lines.map((l) => h('span', { class: 'badge line' }, l)), s.parents.length > 1 && h('span', { class: 'badge' }, 'merge'), `${s.author} \u00b7 ${fmtDay(s.timestamp)}`)));
     });
     const list = h('ol', { class: 'graph-list', style: { paddingLeft: `${width + 6}px` } }, rows);
     return [h('div', { class: 'graph-wrap' }, canvas, list)];

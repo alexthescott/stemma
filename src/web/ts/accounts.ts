@@ -21,7 +21,7 @@ export async function inviteView(root: HTMLElement, token: string, onDone: (sess
   try {
     who = (await get<{ user: string }>(accountUrls.invitePublic(token))).user;
   } catch {
-    root.append(h('main', { class: 'login' }, h('h1', null, 'Stemma'),
+    root.append(h('main', { class: 'login' }, h('h1', null, 'stemma'),
       h('p', null, 'this invite link is invalid or has expired.'),
       h('p', { class: 'muted' }, 'ask the person who invited you for a new one.')));
     return;
@@ -30,7 +30,7 @@ export async function inviteView(root: HTMLElement, token: string, onDone: (sess
   const pw = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
   const again = h('input', { type: 'password', autocomplete: 'new-password', required: true, minlength: 8 });
   root.append(h('main', { class: 'login' },
-    h('h1', null, 'Stemma'),
+    h('h1', null, 'stemma'),
     h('p', null, `welcome, ${who}. choose a password to finish setting up your account.`),
     h('form', { class: 'stack', onsubmit: async (e) => {
       e.preventDefault();
@@ -293,7 +293,7 @@ export async function devicesDialog() {
   const dialog: HTMLDialogElement = h('dialog', { class: 'wide' }, h('div', { class: 'stack' },
     h('h2', null, 'signed-in devices'),
     h('p', { class: 'muted' }, 'computers that sync with this server. to add one, run ',
-      h('code', null, `stemma login ${location.origin}`), ' on it. Revoking signs that device out immediately.'),
+      h('code', null, `stemma login ${location.origin}`), ' on it. revoking signs that device out immediately.'),
     body,
     h('div', { class: 'row end' }, h('button', { class: 'button primary', onclick: () => dialog.close() }, 'done'))));
   whenClosed(dialog);

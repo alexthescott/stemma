@@ -142,3 +142,12 @@ test('dates read as time ago within the week, then as a day', async () => {
   assert.match(shortWhen(Date.UTC(2026, 10, 12, 12) / 1000, now), /^1[12] nov$/);
   assert.match(shortWhen(Date.UTC(2025, 10, 12, 12) / 1000, now), /nov 2025$/);
 });
+
+test('every date is written the same lowercase way', async () => {
+  const { fmtDate, fmtDay } = await import('../../src/web/assets/dom.js');
+  const now = new Date(2026, 11, 20, 12).getTime() / 1000;
+  const at = new Date(2026, 11, 20, 11, 31).getTime() / 1000;
+  assert.equal(fmtDay(at, now), '20 dec');
+  assert.equal(fmtDay(new Date(2025, 10, 12).getTime() / 1000, now), '12 nov 2025');
+  assert.match(fmtDate(at, now), /^20 dec, 11:31( am)?$/);
+});

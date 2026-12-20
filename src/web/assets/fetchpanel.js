@@ -45,7 +45,7 @@ export function fetchPanel(peer, project, onDone) {
         const anything = rows.some((r) => !r.nothing);
         status.className = 'muted';
         status.textContent = anything
-            ? `${peer} has changes you don’t have yet. Nothing has been downloaded.`
+            ? `${peer} has changes you don’t have yet. nothing has been downloaded.`
             : `you’re up to date with ${peer}.`;
         results.replaceChildren(h('ul', { class: 'plain fetch-list' }, rows.map((r) => h('li', null, h('strong', null, r.project), ': ', r.text, r.lines.length > 0 && h('div', { class: 'muted' }, `lines: ${r.lines.join(', ')}`)))));
         const old = actions.querySelector('.download');
@@ -59,7 +59,7 @@ export function fetchPanel(peer, project, onDone) {
         if (result.room != null && bytes > result.room) {
             btn.disabled = true;
             status.className = 'error';
-            status.textContent = `${peer}’s changes need about ${fmtBytes(bytes)} but only ${fmtBytes(result.room)} fits under this node’s storage limit. Raise the limit or free space under settings ▸ storage.`;
+            status.textContent = `${peer}’s changes need about ${fmtBytes(bytes)} but only ${fmtBytes(result.room)} fits under this node’s storage limit. raise the limit or free space under settings ▸ storage.`;
         }
     }
     async function download(btn) {

@@ -179,6 +179,7 @@ export async function localsync(ctx) {
     await page.click('.ls-file', 'rain.flac');
     await page.waitFor("document.querySelectorAll('.ls-sides audio').length === 2", 'both versions as players');
     check(true, 'selecting a conflicting audio file shows this folder\'s and the node\'s versions side by side');
+    check(await page.eval("document.querySelectorAll('.ls-sides .mini-player').length === 2 && !document.querySelector('.ls-sides audio[controls]')"), 'they play in the app\'s own small player, not the browser\'s controls');
     await page.shot('local-reconcile.png');
     check(readFileSync(join(frReal, 'idea.txt'), 'utf8') === 'only here\n' && !existsSync(join(frReal, 'wind.wav')), 'looking changed nothing in the folder');
 
