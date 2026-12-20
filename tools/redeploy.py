@@ -86,6 +86,31 @@ def build(rep):
     return rc == 0
 
 
+def refused_for_signature(printed):
+    """True when `launchctl print` says launchd would not start the program for its code signature:
+    it pinned the binary it first loaded, and `kickstart` keeps that pin while every rebuild changes it."""
+    return "OS_REASON_CODESIGNING" in printed or ("needs LWCR update" in printed and "spawn failed" in printed)
+
+
+def without_pid(uid):
+    rc, out = run(["launchctl", "list"])
+    rows = [ln for ln in out.splitlines() if "app.stemma" in ln]
+    return rows, [ln for ln in rows if ln.split()[0] == "-"]
+
+
+def reload_agent(uid, label, plist):
+    """bootout, then bootstrap once the old job is gone: what `stemma service install` does
+    (src/service/launchd.rs), so launchd reads the new binary's signature. The plist is unchanged."""
+    target = f"gui/{uid}/{label}"
+    run(["launchctl", "bootout", target])
+    for _ in range(25):  # bootout returns before the job is gone; bootstrap would fail
+        if run(["launchctl", "print", target])[0] != 0:
+            break
+        time.sleep(0.2)
+    rc, out = run(["launchctl", "bootstrap", f"gui/{uid}", plist])
+    return "ok" if rc == 0 else f"FAILED: {out.strip()[:120]}"
+
+
 def mac(rep, args):
     rep["mode"] = "store" if os.path.isdir(STORE_MAC) else "client"
     agents = os.path.expanduser("~/Library/LaunchAgents")
@@ -120,12 +145,21 @@ def mac(rep, args):
         restarted[s] = "ok" if rc == 0 else f"FAILED: {out.strip()[:120]}"
     rep["restarted"] = restarted
     time.sleep(4)
+    rows, down = without_pid(uid)
+    reloaded = {}
+    for ln in down:
+        label = ln.split()[-1]
+        s = label.rsplit(".", 1)[-1]
+        if s in present and refused_for_signature(run(["launchctl", "print", f"gui/{uid}/{label}"])[1]):
+            reloaded[s] = reload_agent(uid, label, plists[s])
+    if reloaded:
+        rep["reloaded_for_code_signature"] = reloaded
+        time.sleep(4)
+        rows, down = without_pid(uid)
     verify(rep, port, sizes)
-    rc, out = run(["launchctl", "list"])
-    rows = [ln for ln in out.splitlines() if "app.stemma" in ln]
     rep["launchctl"] = rows
-    rep["not_running"] = [ln for ln in rows if ln.split()[0] == "-"]
-    return all(v == "ok" for v in restarted.values())
+    rep["not_running"] = down
+    return all(v == "ok" for v in restarted.values()) and all(v == "ok" for v in reloaded.values())
 
 
 def win(rep, args):
