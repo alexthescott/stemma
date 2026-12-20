@@ -30,12 +30,19 @@ export function followLine(folders: FolderSummary[]) {
     folders.map((f, i) => h('span', null, i ? ' · ' : '', h('span', { class: 'muted' }, `on this computer: ${basename(f.dir)} `), tag(f.state))));
 }
 
+/** What changed on this computer: files, and empty folders that came or went. */
+export function changedHere(f: FolderDetail) {
+  const nf = (f.folders?.added.length ?? 0) + (f.folders?.removed.length ?? 0);
+  const parts = [f.mine.length ? plural(f.mine.length, 'file') : '', nf ? plural(nf, 'empty folder') : ''].filter(Boolean);
+  return parts.length ? parts.join(' and ') : plural(0, 'file');
+}
+
 function stateText(f: FolderDetail) {
   switch (f.state) {
     case 'synced': return 'same as the node; nothing changed here';
-    case 'pending': return `${plural(f.mine.length, 'file')} changed here, not pushed`;
+    case 'pending': return `${changedHere(f)} changed here, not pushed`;
     case 'behind': return `the node is ahead by ${plural(f.theirs.length, 'version')}`;
-    case 'diverged': return `${plural(f.mine.length, 'file')} changed here and the node is ahead by ${plural(f.theirs.length, 'version')}`;
+    case 'diverged': return `${changedHere(f)} changed here and the node is ahead by ${plural(f.theirs.length, 'version')}`;
     case 'line_gone': return `its line was deleted on the node; files here are untouched`;
     default: return f.detail || '';
   }
@@ -45,7 +52,7 @@ function actions(f: FolderDetail) {
   const open = `#/folders/folder?dir=${enc(f.dir)}`;
   const link = (href: string, text: string, cls = 'button small') => h('a', { class: cls, href }, text);
   switch (f.state) {
-    case 'pending': return [link(open, `push ${plural(f.mine.length, 'file')}…`, 'button small primary')];
+    case 'pending': return [link(open, `push ${changedHere(f)}…`, 'button small primary')];
     case 'behind': return [link(`#/folders/plan?dir=${enc(f.dir)}`, `bring in ${f.theirs.length}`, 'button small primary')];
     case 'diverged': return [link(open, 'reconcile', 'button small primary')];
     case 'folder_missing': return [link(open, 'locate or remove', 'button small primary')];
@@ -55,9 +62,11 @@ function actions(f: FolderDetail) {
 }
 
 function changedFiles(f: FolderDetail) {
-  if (!f.mine.length) return null;
-  const rows = f.mine.slice(0, SHOWN).map((m) => h('li', null, h('span', { class: 'ls-letter' }, LETTER[m.kind]), ' ', m.path));
-  const more = f.mine.length - SHOWN;
+  const dirs = [...(f.folders?.added ?? []).map((p) => ({ letter: 'A', path: `${p}/` })), ...(f.folders?.removed ?? []).map((p) => ({ letter: 'D', path: `${p}/` }))];
+  const all = [...f.mine.map((m) => ({ letter: LETTER[m.kind], path: m.path })), ...dirs];
+  if (!all.length) return null;
+  const rows = all.slice(0, SHOWN).map((m) => h('li', null, h('span', { class: 'ls-letter' }, m.letter), ' ', m.path));
+  const more = all.length - SHOWN;
   return h('ul', { class: 'plain ls-changed' }, rows, more > 0 ? h('li', { class: 'muted' }, `and ${more} more`) : null);
 }
 
@@ -80,7 +89,7 @@ function copiesRow(f: FolderDetail, head: Snapshot | null | undefined) {
   const local = h('div', { class: 'copy local-copy' }, h('div', { class: 'muted' }, 'on this computer'),
     h('div', null, h('strong', null, basename(f.dir))),
     h('div', { class: 'muted ls-path' }, f.base ? `${f.dir} \u00b7 matched ${shortId(f.base)}` : f.dir),
-    f.mine.length ? h('details', null, h('summary', null, plural(f.mine.length, 'file') + ' changed'), changedFiles(f)) : null);
+    f.mine.length || f.folders?.added.length || f.folders?.removed.length ? h('details', null, h('summary', null, changedHere(f) + ' changed'), changedFiles(f)) : null);
   return h('div', { class: 'copies local-folder-win' }, node, middle, local);
 }
 

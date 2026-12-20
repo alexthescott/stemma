@@ -4,6 +4,7 @@ import { enc } from './util.js';
 import { ago } from './ago.js';
 import { AUDIO, IMAGE, act, confirmButton, pickFolder, pushDir, render, sameDir, tag, wasCutOff } from './folderkit.js';
 import { markLiveRows } from './folderoverview.js';
+import { changedHere } from './localfolders.js';
 import { activityBand, elsewhereText, interruptedWindow, watchJob } from './foldertransfer.js';
 import { comparePanel } from './foldercompare.js';
 const KIND_LETTER = { added: 'A', modified: 'M', deleted: 'D', add: 'A', replace: 'M', delete: 'D' };
@@ -76,17 +77,18 @@ function nothingToCompare(f) {
 }
 function changesWindows(f) {
     const kinds = ['added', 'modified', 'deleted'];
-    const mine = f.mine.length
+    const nf = (f.folders?.added.length ?? 0) + (f.folders?.removed.length ?? 0);
+    const mine = f.mine.length || nf
         ? h('p', null, kinds.map((k) => {
             const n = f.mine.filter((m) => m.kind === k).length;
             return n ? h('span', null, `${n} ${k}`, h('br')) : null;
-        }))
+        }), f.folders?.added.length ? h('span', null, `${plural(f.folders.added.length, 'empty folder')} added`, h('br')) : null, f.folders?.removed.length ? h('span', null, `${plural(f.folders.removed.length, 'empty folder')} removed`, h('br')) : null)
         : h('p', { class: 'muted' }, 'nothing changed here');
     const theirs = f.theirs.length
         ? h('ul', { class: 'plain ls-versions' }, f.theirs.map((v) => h('li', null, h('strong', null, v.message || '(no message)'), h('br'), h('span', { class: 'muted' }, `${v.author} · ${fmtDate(v.timestamp)}`))))
         : h('p', { class: 'muted' }, 'nothing newer on the node');
     return [
-        windowBox(`this folder · ${plural(f.mine.length, 'file')} changed`, mine),
+        windowBox(`this folder · ${changedHere(f)} changed`, mine),
         windowBox(`on the node · +${f.theirs.length}`, theirs),
     ];
 }
@@ -235,7 +237,7 @@ function actionsWindow(dir, f, err, redo) {
     const card = (title, text, ...controls) => h('div', { class: 'ls-opt' }, h('h3', null, title), h('p', null, text), h('div', { class: 'ls-row' }, controls));
     if (f.state === 'pending') {
         const b = h('button', { class: 'button primary', type: 'button', onclick: () => act(b, err, async () => { if (await pushDir(dir, err, redo))
-                redo(); }) }, `push ${plural(f.mine.length, 'file')}`);
+                redo(); }) }, `push ${changedHere(f)}`);
         cards.push(card('push', 'send what changed here to the node as the next version of this line.', b));
     }
     if (f.state === 'behind') {

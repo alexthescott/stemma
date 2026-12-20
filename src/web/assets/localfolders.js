@@ -30,12 +30,18 @@ export function followsFrom(ov) {
 export function followLine(folders) {
     return h('span', { class: 'ls-follow' }, folders.map((f, i) => h('span', null, i ? ' · ' : '', h('span', { class: 'muted' }, `on this computer: ${basename(f.dir)} `), tag(f.state))));
 }
+/** What changed on this computer: files, and empty folders that came or went. */
+export function changedHere(f) {
+    const nf = (f.folders?.added.length ?? 0) + (f.folders?.removed.length ?? 0);
+    const parts = [f.mine.length ? plural(f.mine.length, 'file') : '', nf ? plural(nf, 'empty folder') : ''].filter(Boolean);
+    return parts.length ? parts.join(' and ') : plural(0, 'file');
+}
 function stateText(f) {
     switch (f.state) {
         case 'synced': return 'same as the node; nothing changed here';
-        case 'pending': return `${plural(f.mine.length, 'file')} changed here, not pushed`;
+        case 'pending': return `${changedHere(f)} changed here, not pushed`;
         case 'behind': return `the node is ahead by ${plural(f.theirs.length, 'version')}`;
-        case 'diverged': return `${plural(f.mine.length, 'file')} changed here and the node is ahead by ${plural(f.theirs.length, 'version')}`;
+        case 'diverged': return `${changedHere(f)} changed here and the node is ahead by ${plural(f.theirs.length, 'version')}`;
         case 'line_gone': return `its line was deleted on the node; files here are untouched`;
         default: return f.detail || '';
     }
@@ -44,7 +50,7 @@ function actions(f) {
     const open = `#/folders/folder?dir=${enc(f.dir)}`;
     const link = (href, text, cls = 'button small') => h('a', { class: cls, href }, text);
     switch (f.state) {
-        case 'pending': return [link(open, `push ${plural(f.mine.length, 'file')}…`, 'button small primary')];
+        case 'pending': return [link(open, `push ${changedHere(f)}…`, 'button small primary')];
         case 'behind': return [link(`#/folders/plan?dir=${enc(f.dir)}`, `bring in ${f.theirs.length}`, 'button small primary')];
         case 'diverged': return [link(open, 'reconcile', 'button small primary')];
         case 'folder_missing': return [link(open, 'locate or remove', 'button small primary')];
@@ -53,10 +59,12 @@ function actions(f) {
     }
 }
 function changedFiles(f) {
-    if (!f.mine.length)
+    const dirs = [...(f.folders?.added ?? []).map((p) => ({ letter: 'A', path: `${p}/` })), ...(f.folders?.removed ?? []).map((p) => ({ letter: 'D', path: `${p}/` }))];
+    const all = [...f.mine.map((m) => ({ letter: LETTER[m.kind], path: m.path })), ...dirs];
+    if (!all.length)
         return null;
-    const rows = f.mine.slice(0, SHOWN).map((m) => h('li', null, h('span', { class: 'ls-letter' }, LETTER[m.kind]), ' ', m.path));
-    const more = f.mine.length - SHOWN;
+    const rows = all.slice(0, SHOWN).map((m) => h('li', null, h('span', { class: 'ls-letter' }, m.letter), ' ', m.path));
+    const more = all.length - SHOWN;
     return h('ul', { class: 'plain ls-changed' }, rows, more > 0 ? h('li', { class: 'muted' }, `and ${more} more`) : null);
 }
 // The node's side is the newest version on the line the folder follows (`head`, from the log the
@@ -69,7 +77,7 @@ function copiesRow(f, head) {
             ? h('div', null, h('strong', null, f.line), ' \u00b7 ', head.message || '(no message)', ' ', merged)
             : h('div', { class: 'muted' }, 'no versions yet'), head && f.state !== 'line_gone' ? h('div', { class: 'muted' }, `${head.author} \u00b7 ${shortId(head.id)}`) : null, f.theirs?.length ? h('div', { class: 'muted' }, `${plural(f.theirs.length, 'version')} since this computer's copy`) : null);
     const middle = h('div', { class: `copy-mid state-${f.state}` }, tag(f.state), ...actions(f), h('span', { class: 'muted copy-note' }, stateText(f)));
-    const local = h('div', { class: 'copy local-copy' }, h('div', { class: 'muted' }, 'on this computer'), h('div', null, h('strong', null, basename(f.dir))), h('div', { class: 'muted ls-path' }, f.base ? `${f.dir} \u00b7 matched ${shortId(f.base)}` : f.dir), f.mine.length ? h('details', null, h('summary', null, plural(f.mine.length, 'file') + ' changed'), changedFiles(f)) : null);
+    const local = h('div', { class: 'copy local-copy' }, h('div', { class: 'muted' }, 'on this computer'), h('div', null, h('strong', null, basename(f.dir))), h('div', { class: 'muted ls-path' }, f.base ? `${f.dir} \u00b7 matched ${shortId(f.base)}` : f.dir), f.mine.length || f.folders?.added.length || f.folders?.removed.length ? h('details', null, h('summary', null, changedHere(f) + ' changed'), changedFiles(f)) : null);
     return h('div', { class: 'copies local-folder-win' }, node, middle, local);
 }
 function notKeptRow(name, head, line) {

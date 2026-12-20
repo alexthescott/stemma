@@ -255,6 +255,8 @@ export interface FolderDetail {
   detail?: string;
   base?: string | null;
   mine: ChangedFile[];
+  /** Empty folders gained and lost here since the last match. */
+  folders?: { added: string[]; removed: string[] };
   theirs: NodeVersion[];
   plan?: FolderPlan | null;
   stash?: FolderStash | null;

@@ -23,13 +23,14 @@ export async function folders(ctx) {
     run(['sync', here, '--down']);
     writeFileSync(join(here, 'notes.txt'), 'edited on this computer\n');
     writeFileSync(join(here, 'idea.txt'), 'only here\n');
+    mkdirSync(join(here, 'takes')); // an empty folder counts as a change here too
 
     // The project page shows the node's version next to the local one.
     await page.go('#/p/Night%20Drive');
     await page.waitFor("document.querySelector('.local-folder-win')", 'the local folder on the project page', 30000);
     check(/changed here/.test(await page.text('.chip-sync')) && await page.eval("document.querySelector('.chip-sync').classList.contains('attention') && !document.querySelector('.chip-sync').hidden"), 'the sync chip says the folder here has changes, without opening it');
     await page.click('.chip-sync');
-    check(/2 files changed/.test(await page.text('.local-folder-win')), 'the folder row says how many files changed, and opens to list them');
+    check(/2 files and 1 empty folder changed/.test(await page.text('.local-folder-win')) && /push 2 files and 1 empty folder/.test(await page.text('.local-folder-win')), 'the folder row counts changed files and empty folders, and opens to list them');
     await page.eval("document.querySelectorAll('.local-folder-win details').forEach((d) => { d.open = true; })");
     t = await page.text('.local-folder-win');
     check(/on the node/.test(t) && /on this computer/.test(t), 'a project followed by a folder here shows the node\'s version and the local one together');
