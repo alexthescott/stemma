@@ -4197,7 +4197,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "stemma"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "argon2 0.6.0",
  "aws-lc-rs",

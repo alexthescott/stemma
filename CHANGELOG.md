@@ -5,6 +5,68 @@ release may change how things work, but never what is already stored: a store ma
 is always opened (and upgraded) by a newer one, and a newer store is refused by an older release rather
 than damaged.
 
+## 0.0.3 (2026-12-20)
+
+A store opened by 0.0.3 is upgraded in place (a copy of the database is kept first). After that,
+0.0.2 refuses to open it rather than misread it, so upgrade every computer that opens the same store.
+Paired nodes should all run 0.0.3: an older node can still pull and push, but it doesn't send or
+receive project pictures or comments.
+
+**Listening**
+
+- Comments on a moment in a track: long-press the waveform to start one, tap a mark (or the list under
+  the player) to jump there, and reply one level deep. Comments travel with notes on a pull.
+- Play counts: a file counts a play after 30 seconds heard (half of a track under a minute), once per
+  visit. Counts stay on each node, never say who listened, and show in the file list and the info panel.
+- Offline listening: on a phone or laptop that opens a node from elsewhere, keep a track or a whole
+  project's audio on the device and play it when the node can't be reached. While it can't be reached,
+  the page shows a moving drawing until you choose to browse what's kept.
+
+**Sharing**
+
+- Public share links: a link to one fixed version of a project or file, with a password and an expiry
+  that are both required. The owner turns links on for each project (off by default); editors make and
+  revoke them. The person opening a link gets no account, cookie or session.
+- Share into Stemma: on a phone, share files from another app to Stemma and pick the project they go
+  into. Not yet tried on a real iPhone.
+
+**Projects and files**
+
+- Project pictures (a cover or the generated plate) now come along on a pull, as one record: the picture
+  changed more times wins, and on a tie the one changed last.
+- The file list has columns you pick: kind, items, size, added, changed, changed by and plays. Every
+  column sorts, and the choice is kept for your account. Added and changed come from the line's history.
+- File icons are 1-bit glyphs instead of emoji.
+- Dates read the same everywhere ("20 dec, 11:31 am", with the year only when it isn't this one).
+- Comparing versions or reviewing a conversion plays the sound in a small player drawn like the dock;
+  starting one pauses the others.
+
+**Fixes**
+
+- Two syncs of one folder at the same time could make the second think the node was ahead and offer a
+  branch. A sync that waited for another now starts from what that one recorded.
+- A node given its own address could pair with itself. It is now refused before the code is spent.
+- A peer that was reset answered every call with "peer signature not accepted", and pairing again left a
+  half-pairing. Peer commands and pairing now say the key changed and show both fingerprints.
+- A node that holds a project only as mirrors passed it on as an empty project. Check and pull now say
+  it has no version of its own.
+- A project, node or account named "." or ".." couldn't be opened and broke the sync page. Those names
+  are refused.
+- A stray % in the address or a share link left a blank page.
+- A long branch name with no spaces pushed the project header off the screen.
+- A file dropped on a page that takes no uploads opened in the browser in place of the app. A drop next
+  to an open upload dialog opened a second one. A synced folder dropped into the browser uploaded its
+  `.stemma-trash`.
+- The changed-here text and the push button now count empty folders added or removed.
+- The waveform's dither moves with the bars instead of sitting still behind them.
+
+**Known issues**
+
+- Share into Stemma has only been tried with a test request, not on a real iPhone.
+- Windows: block cloning on ReFS and Dev Drive has not run on a real volume yet; on any failure Stemma
+  stores the file as before (`docs/known-bugs.md`).
+- The window has been tested on macOS only.
+
 ## 0.0.2 (2026-12-18)
 
 A store opened by 0.0.2 is upgraded in place (a copy of the database is kept first, as
