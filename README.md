@@ -8,17 +8,17 @@ Versions are snapshots in a DAG, like git but for big binaries and people who do
 line pointing at an existing snapshot, so it doesn't copy any data. Files are split into content-defined chunks, and an
 unchanged chunk is stored once across versions, forks and projects.
 
-Status: Phase 1 (single node) plus accounts, sharing, merging, folder sync from your computers to a
-server (M0–M21), node-to-node fetch and push (M22–M26), a Storage and Nodes UI with a storage limit (Part J), and files-only computers
-with a local web UI that keeps working when the node can't be reached (Part L). See `docs/archive/BUILD_PLAN.md` for the
-checklist, `docs/architecture.md` for how it fits together, `docs/hosting.md` for exposing a server and
-`docs/spec.md` for the full design.
+What works today: one node with accounts and per-project sharing, passkeys, merging, folder sync from your computers
+(including files-only computers that keep no store), node-to-node fetch and push, signing in on one node with an account
+from another, public share links with a password and an expiry, timestamped comments on tracks, offline listening on a
+phone, a status icon and a window of its own. `docs/architecture.md` explains how it fits together, `docs/hosting.md`
+how to expose a server, `docs/spec.md` has the full design and `docs/README.md` indexes the rest.
 
 ## A look around
 
-The web UI in the light and dark themes (screenshots are taken against a throwaway store with mock data).
+The web UI (screenshots are taken in the dark theme, against a throwaway store with mock data).
 
-Audio keeps playing while you browse. The bar at the bottom has previous and next, and **auto-next** (on by default, remembered in the browser) plays the folder's tracks in album order, by disc and track tag, else by name, and skips any track that can't play.
+Audio keeps playing while you browse. The bar at the bottom has previous and next, and **auto-next** (on by default, remembered for your account) plays the folder's tracks in album order, by disc and track tag, else by name, and skips any track that can't play.
 
 A project can have a cover. Stemma turns any photo into a 1-bit dithered plate for the project list and doesn't keep the original.
 
@@ -53,7 +53,8 @@ Download the package for your computer from the [latest release](https://github.
 | other Linux | `stemma-<version>-linux-<x86_64 or aarch64>.AppImage`: make it executable and open it |
 
 Then open **Stemma**. It sets itself up to start when you sign in (a small icon appears in the menu bar or
-notification area on macOS and Windows) and opens its page in your browser, which walks you through
+notification area on macOS and Windows; **Open Stemma** in its menu shows the web UI in a window of its own, and
+**Open in browser** is there too) and opens its page in your browser, which walks you through
 the rest: keeping a store on this computer's drive, or syncing folders with another node. Each package
 includes ffmpeg, so waveforms and previews work straight away. To update, install the new package
 and open Stemma again. `docs/install.md` has the details.
@@ -180,22 +181,35 @@ a line from another node and view-only access are read-only, and the page says w
 ## Uploading from the browser
 
 On a project page, click **upload** or drag a folder, files or a `.zip` onto the page.
-Nothing changes until you press **Save version**:
+Nothing changes until you press **save version**:
 
 1. Files stream to the server one at a time (multi-GB files are fine; the server's memory stays flat).
 2. A summary shows what is new, changed, unchanged or removed compared with the current version.
-3. Choose how it applies: **Add or overwrite only these files** (default, keeps everything else) or
-   **Replace the whole version** (the new version is exactly what you uploaded; older versions keep the rest).
+3. Choose how it applies: **add or overwrite only these files** (default, keeps everything else) or
+   **replace the whole version** (the new version is exactly what you uploaded; older versions keep the rest).
 4. Add an optional message and save. The new snapshot goes on the line you are viewing.
 
 Files of 32 MB or more upload in 8 MB pieces and resume after a dropped connection (the dialog shows
-"Connection problem, retrying"; the server tells the client where to continue). A `.zip` is sent in one request, so very large
+"connection problem, retrying"; the server tells the client where to continue). A `.zip` is sent in one request, so very large
 zips are better unpacked first. Closing the page abandons an upload in progress; unfinished uploads expire after 12 hours.
 
 The same rules as `stemma snapshot` apply: junk files are skipped, the folder you dropped (or the one a zip was made
 from) is not part of the paths, and names that can't exist on every platform or that collide by case are listed and
 block saving until you rename them. Zips may be deflate-compressed; entries that try to escape the project
 (`../x`) are rejected. A version identical to the current one is refused rather than saved empty.
+
+## Comments, plays and public links
+
+* On a track's page, **comment here** leaves a comment at the moment that is playing; it shows as a mark on the waveform,
+  and anyone who can see the project can reply (one level). A comment belongs to the file's content: a new version of the
+  track starts with none, and an older version in the history keeps its own. Comments travel with a pull between nodes.
+* Each file counts how many times it was played on this node, with no names kept. The file list can show it as the
+  **plays** column.
+* To send a track to someone with no account, choose **public link…** in the project's menu (the whole version) or on a
+  file's page (that file). An owner first turns on public links for the project (they are off by default); after that,
+  anyone who can edit makes and revokes links. A link always has a password (8 characters
+  or more) and an expiry (1 to 365 days), shows one fixed version, and can be revoked. The visitor gets a page that plays the
+  files and nothing else. The reasons are in `docs/decisions/2026-12-19-share-links.md`.
 
 ## Inviting a friend (accounts and sharing)
 
@@ -205,11 +219,11 @@ stemma project share album sam --access editor           # viewer | editor | own
 stemma project members album
 ```
 
-Or do both in the browser: **People** (admins) to invite, **Share** on a project (owners) to grant access.
+Or do both in the browser: **people** (admins) to invite, **share** on a project (owners) to grant access.
 The link uses the address that reaches the most people: a public address from `public_urls`, then
 your tailnet, then the wifi (only if `serve` listens beyond this computer). The browser dialog offers
 the others too; `--base-url` picks one by hand. The invite link lets them choose their own password; the same mechanism resets a forgotten one
-(`stemma user invite sam`, or **Reset password link**).
+(`stemma user invite sam`, or **reset password link**).
 
 * Projects are private to their members. Everyone, admins included, sees only the projects they own or that were shared
   with them; admins also manage people. A project has one or more **owners** (never zero), and clicking the
@@ -223,7 +237,7 @@ the others too; `--base-url` picks one by hand. The invite link lets them choose
 * Members can create their own projects (they own them). Forking makes you the owner of the fork.
 * Every version records who made it, so the history shows `alex` and `sam` side by side.
 * Editors work on a line of their own. An editor's first upload creates a line named after them (started from the line they were
-  viewing); you review it and **Merge…** it into `main`. Editors can merge `main` into *their own* line to catch up, but not into `main`.
+  viewing); you review it and **merge…** it into `main`. Editors can merge `main` into *their own* line to catch up, but not into `main`.
 * A merge compares the two lines against their last common version, file by file. It takes changes only one side made;
   a file both sides changed differently is a conflict you decide on (keep yours, take theirs, or keep both:
   theirs is added as `name (from sam).ext`). A line that hasn't changed since the other branched moves forward. The
@@ -235,8 +249,8 @@ the others too; `--base-url` picks one by hand. The invite link lets them choose
 ### Passkeys (Touch ID, Face ID, Android, Windows Hello)
 
 Sign in with a passkey instead of a password. On the computer running the server, passkeys work
-at `http://localhost:8080` with no setup. Open the account menu next to your name, choose **Passkeys**,
-then **Add a passkey**. Sign out and use **Sign in with a passkey**.
+at `http://localhost:8080` with no setup. Open the account menu next to your name, choose **passkeys**,
+then **add a passkey**. Sign out and use **sign in with a passkey**.
 
 To use passkeys from your phone or another device, the browser needs HTTPS on one stable hostname,
 which a passkey is then tied to. Choosing how the node is reached (`stemma install --reach tailnet`,
@@ -272,7 +286,7 @@ stemma logout                                         # forget the token and rev
 ```
 
 * The token is stored in `~/.config/stemma/credentials.toml` (mode 0600), shown nowhere, and listed (name, last used, expiry,
-  never the secret) under **Devices** in the web UI, where each one can be revoked on its own.
+  never the secret) under **devices** in the web UI, where each one can be revoked on its own.
 * It acts as you: same role, same project access. It lasts a year by default (`--expires-days`), and changing your password
   or being removed signs every device out.
 * The client refuses plain `http://` to a host on the public internet (so your password and token never cross it in
@@ -548,7 +562,7 @@ stemma peer status                      # where each copied line stands (works o
 
 A pull only adds. Your own lines are never moved or overwritten: their `main` shows up as `main@alice` next to yours,
 and when both of you have added versions they are two heads. The project page shows an `@alice` banner on a
-copied line with the safe next step (move forward, merge, or make a line from it) and a "Sync now" button. Pairing
+copied line with the safe next step (move forward, merge, or make a line from it) and a **sync now** button. Pairing
 is one-directional in what it enables: the node that ran `peer add` knows the other's address. Add `--my-url <your address>`
 when linking if the other side should be able to reach you as well (the nodes section of the sync page has a field for it).
 
@@ -581,15 +595,15 @@ before writing anything (it reads the folder twice to count only what is new).
 ## Nodes: fetch and push
 
 The **nodes** section of the sync page (admins) links to other Stemma nodes and runs the exchanges. **Nothing syncs by itself:** every
-transfer is a button press that moves whole versions (snapshots), so you always know what moved and when. (The folder
-`watch` agent, which only saves versions of a folder on its own device line, is unchanged.)
+transfer is a button press that moves whole versions (snapshots), so you always know what moved and when. (`stemma watch`
+only looks at your folders; it never sends anything either.)
 
 * To link a node, *create an invite code* on one node and enter its address and the code on the other. Give your own
   address when linking if the other node should be able to reach you too; leave it out for a laptop behind a router
   (it can still push to you). Compare the fingerprints both sides show.
 * Directions are per project and per node. For each of your projects: may this node **fetch** it from you (↓), may it
   **push** into it (↑). The other half, what *you* may do on *them*, is read live from the node.
-* Press **FETCH** to ask every linked node what it has that you don't: new versions, new lines, about how many bytes. The check only
+* Press **fetch** to ask every linked node what it has that you don't: new versions, new lines, about how many bytes. The check only
   looks. Nothing downloads until you press *download*, and the download refuses up front if it won't fit under your limit.
   Fetched lines arrive as copies named `line@node`; yours never move.
 * To push, on a project's page or under the node, pick a node that accepts pushes and the lines to send, preview
@@ -653,6 +667,6 @@ caffeinate -s stemma serve          # keep a Mac Mini awake while serving
 * On Windows the executable bit doesn't exist: a file keeps the bit it had in the previous version while its
   content is unchanged, and new files are saved as not executable.
 * `stemma sync --down` follows the folder's own line only.
-* No comments or public share links yet.
+* Comments are for audio files only, and a public share link always has a password and an expiry.
 * Nodes exchange work only when someone presses fetch or push; nothing syncs between them automatically. The `stemma sync` above is
   a computer talking to one server, not node-to-node.
