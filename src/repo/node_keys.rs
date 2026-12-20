@@ -90,6 +90,17 @@ impl Repo {
             .unwrap_or_else(|| p.pubkey.clone()))
     }
 
+    /// Every paired node with the Ed25519 key it signs with.
+    pub fn peers_with_wire_keys(&self) -> Result<Vec<(super::Peer, String)>> {
+        self.list_peers()?
+            .into_iter()
+            .map(|p| {
+                let k = self.wire_key(&p)?;
+                Ok((p, k))
+            })
+            .collect()
+    }
+
     /// The peer's pinned key in `alg`, if any.
     pub fn peer_key(&self, node: &str, alg: Alg) -> Result<Option<String>> {
         let mut st = self

@@ -70,7 +70,10 @@ export function describeCheck(result, fmt) {
         const picture = !p.new_project && !!p.picture_differs;
         const history = p.snapshots > 0 || news.length > 0;
         let text;
-        if (p.new_project)
+        // A node passes on only its own lines, never its copies of another node's (docs/sync-model.md).
+        if (p.nothing_of_its_own)
+            text = 'nothing of their own yet: a node passes on only its own lines, not its copies of another node’s';
+        else if (p.new_project)
             text = `new to you · ${plural(p.snapshots, 'version')}, ${approx(p.est_bytes, fmt)}`;
         else if (!history)
             text = picture ? 'newer picture' : 'nothing new';
@@ -80,7 +83,7 @@ export function describeCheck(result, fmt) {
             project: p.project, text, snapshots: p.snapshots, bytes: p.est_bytes,
             lines: news.map((l) => `${l.line} (${l.change})`),
             picture,
-            nothing: !p.new_project && !history && !picture,
+            nothing: !!p.nothing_of_its_own || (!p.new_project && !history && !picture),
         });
     }
     return out;

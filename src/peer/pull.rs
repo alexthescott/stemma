@@ -88,6 +88,9 @@ pub struct ProjectPull {
     pub access: AccessChange,
     /// Why access was not brought along (history still was).
     pub access_skipped: Option<String>,
+    /// The peer has no version of its own in a project new here, so nothing was made or copied:
+    /// a node passes on only its own lines, never its copies of another node's.
+    pub nothing_of_its_own: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -340,6 +343,13 @@ pub fn pull_project_reporting(
     // Reads first: nothing is created until we know the peer answers.
     let refs = src.refs(uid)?;
     let existing = repo.project_by_uid(uid)?.map(|(pid, _)| pid);
+    if existing.is_none() && refs.iter().all(|(_, head)| head.is_none()) {
+        return Ok(ProjectPull {
+            name: project.name.to_owned(),
+            nothing_of_its_own: true,
+            ..Default::default()
+        });
+    }
     let have = match existing {
         Some(pid) => repo.mirror_heads(pid, peer.pubkey)?,
         None => Vec::new(),
@@ -725,6 +735,8 @@ pub struct PullPreview {
     /// A pull would replace this node's picture with a different one (docs/sync.md, "Project
     /// pictures"). False when the peer can't say.
     pub picture_differs: bool,
+    /// As [`ProjectPull::nothing_of_its_own`]: a pull would make and copy nothing.
+    pub nothing_of_its_own: bool,
 }
 
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
@@ -779,7 +791,8 @@ pub fn preview_pull(
                 change,
             })
         })
-        .collect();
+        .collect::<Vec<_>>();
+    let nothing_of_its_own = existing.is_none() && lines.is_empty();
     let picture_differs = match &existing {
         Some((pid, _)) => match src.picture(uid) {
             Ok(Some(theirs)) => repo.picture_would_change(*pid, &theirs).unwrap_or(false),
@@ -798,6 +811,7 @@ pub fn preview_pull(
             .sum(),
         lines,
         picture_differs,
+        nothing_of_its_own,
     })
 }
 
@@ -1349,6 +1363,31 @@ mod tests {
             }
         }
         assert_eq!(bob.log(pid, "main@alice").unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_node_holding_only_copies_passes_on_nothing_and_no_empty_project_is_made() {
+        // mini -> laptop -> studio: the laptop holds `main@alice` and an empty `main` of its own.
+        // Its copies are never passed on, so the studio once got an empty project.
+        let (_a, src, _) = alice();
+        let (_b, mut laptop) = node("bob");
+        pull(&mut laptop, &src).unwrap();
+        let relay = Fake::new(laptop, "album");
+        let (_c, mut studio) = node("carol");
+        let preview = preview_pull(&studio, &relay, "laptop-key", album(&relay)).unwrap();
+        assert!(preview.nothing_of_its_own && preview.new_project);
+        let r = pull(&mut studio, &relay).unwrap();
+        assert!(r.nothing_of_its_own && !r.created && r.snapshots == 0);
+        assert!(bob_has_nothing_of(&studio, &relay.uid));
+        // Once the laptop has a version of its own, it travels.
+        {
+            let mut l = relay.repo.lock().unwrap();
+            let pid = relay.pid(&l);
+            let m = manifest(&l, &[("notes.txt", b"laptop".to_vec())]);
+            l.commit(pid, "main", &m, by("bob", "mine")).unwrap();
+        }
+        let r = pull(&mut studio, &relay).unwrap();
+        assert!(!r.nothing_of_its_own && r.created && r.snapshots >= 1);
     }
 
     fn object_count(r: &Repo) -> usize {

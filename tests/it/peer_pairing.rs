@@ -184,6 +184,51 @@ fn unreachable_nodes_and_clashing_names_are_clear_errors() {
 }
 
 #[test]
+fn a_node_reset_at_the_same_address_is_named_as_a_new_key_and_its_code_is_not_spent() {
+    // A re-initialised peer once answered every call with "peer signature not accepted", and
+    // pairing again with "already exists: peer", leaving the new node paired on one side only.
+    let mut n = nodes();
+    let b = n.node("b");
+    let code = n.invite();
+    n.ok(
+        &b,
+        &[
+            "peer", "add", &n.url, "--code", &code, "--as", "bob", "--name", "mini",
+        ],
+    );
+    let port = n.server.port;
+    let fresh = n.tmp.path().join("fresh");
+    init_store(&n.client_dir, &fresh);
+    n.server.stop();
+    n.server = serve_at(&fresh, port);
+    n.a = fresh;
+
+    for args in [&["peer", "pull", "mini"][..], &["peer", "check", "mini"]] {
+        let out = n.fails(&b, args);
+        assert!(
+            out.contains("different key") && out.contains("peer remove mini"),
+            "{args:?}: {out}"
+        );
+    }
+    let code = n.invite();
+    let out = n.fails(&b, &["peer", "add", &n.url, "--code", &code, "--as", "bob"]);
+    assert!(
+        out.contains("different key") && out.contains("peer remove mini"),
+        "{out}"
+    );
+    // Refused before the code was spent: the new node holds no half of a pairing.
+    assert!(n.ok(&n.a, &["peer", "list"]).contains("No peers"));
+    n.ok(&b, &["peer", "remove", "mini"]);
+    let out = n.ok(
+        &b,
+        &[
+            "peer", "add", &n.url, "--code", &code, "--as", "bob", "--name", "mini",
+        ],
+    );
+    assert!(out.contains("Paired with"), "{out}");
+}
+
+#[test]
 fn removing_a_peer_unpairs_it() {
     let n = nodes();
     let b = n.node("b");

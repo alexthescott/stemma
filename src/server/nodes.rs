@@ -153,8 +153,10 @@ pub async fn join(
         .my_url
         .filter(|u| !u.trim().is_empty())
         .or_else(|| super::node_info::advertised(&state).into_iter().next());
+    let peers = state.with_read(|r| r.peers_with_wire_keys()).await?;
     // The call to the other node is slow and must not hold the database.
     let joined = blocking(move || {
+        crate::peer::pairing::check_not_replaced(&peers, &url)?;
         crate::peer::pairing::join(st.node(), &url, &code, &me, my_url.as_deref())
     })
     .await?

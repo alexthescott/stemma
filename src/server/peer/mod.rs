@@ -305,6 +305,12 @@ async fn pair(
             return Err(ApiError::bad_request("that node address is not valid"));
         }
     }
+    // Checked before the code is spent, so it still works on the node it was meant for.
+    if h.node == state.node().public_hex() {
+        return Err(ApiError::bad_request(
+            "that is this node's own pairing code; run `stemma peer add` on the other node",
+        ));
+    }
     let (joiner, name, url, proof) = (h.node.clone(), body.name, body.url, body.proof);
     let paired = state
         .with_repo(move |r| r.pair_with_proof(&proof, &joiner, &name, url.as_deref()))

@@ -175,7 +175,7 @@ export interface PeerRemote { reachable: boolean; error?: string; may_fetch?: Pr
 
 export interface CheckedLine { line: string; change: string }
 /** `picture_differs`: a fetch would replace this node's picture of the project with a different one. */
-export interface CheckedProject { project: string; new_project?: boolean; snapshots: number; est_bytes: number; lines: CheckedLine[]; picture_differs?: boolean }
+export interface CheckedProject { project: string; new_project?: boolean; snapshots: number; est_bytes: number; lines: CheckedLine[]; picture_differs?: boolean; nothing_of_its_own?: boolean }
 export interface CheckResult { projects?: CheckedProject[]; room?: number | null }
 export interface FetchedProject { project: string; snapshots: number; bytes: number; picture?: 'same' | 'kept' | 'replaced' }
 export interface PushPreview { snapshots: unknown[]; chunks: number; est_bytes: number; room?: number | null }

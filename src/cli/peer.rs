@@ -357,6 +357,7 @@ fn add(dd: &DataDir, repo: &mut Repo, args: AddArgs) -> CliResult {
         .unwrap_or_else(|| crate::repo::fit_peer_name(&crate::client::default_device_name()));
     // The other node can only start a transfer if it knows where we are.
     let my_url = my_url.or_else(|| dd.config.public_urls.first().cloned());
+    crate::peer::pairing::check_not_replaced(&repo.peers_with_wire_keys()?, &url)?;
     let joined = crate::peer::pairing::join(&key, &url, &code, &me, my_url.as_deref())?;
     let wanted = name.unwrap_or_else(|| crate::repo::fit_peer_name(&joined.name));
     let (peer, paired) = repo.pair_peer(&wanted, &joined.pubkey, Some(&joined.url))?;
@@ -464,6 +465,14 @@ fn connect(dd: &DataDir, repo: &Repo, peer: &str) -> Result<Reached, Box<dyn std
     )?;
     let server = parse_server_url(url)?;
     check_transport(&server)?;
+    if let Some(announced) = crate::peer::pairing::announced_key(url) {
+        let pinned = repo.wire_key(&p)?;
+        if announced != pinned {
+            return Err(
+                crate::peer::pairing::key_changed(&p.name, url, &pinned, &announced).into(),
+            );
+        }
+    }
     let key = node_key(dd)?;
     Ok(Reached {
         http: Http::new(&server, None),
@@ -582,6 +591,7 @@ fn pull_from(
 fn pull_report_json(r: &ProjectPull) -> serde_json::Value {
     json!({
         "project": r.name, "created": r.created, "snapshots": r.snapshots,
+        "nothing_of_its_own": r.nothing_of_its_own,
         "chunks": r.chunks, "bytes": r.bytes,
         "unsigned": r.unsigned, "unknown_signer": r.unknown_signer,
         "access": {"set": r.access.set, "removed": r.access.removed, "waiting": r.access.waiting},
@@ -600,6 +610,10 @@ fn pull_report_json(r: &ProjectPull) -> serde_json::Value {
 }
 
 fn print_pull_report(r: &ProjectPull, peer: &str) {
+    if r.nothing_of_its_own {
+        println!("{}: {}", r.name, nothing_of_its_own(peer));
+        return;
+    }
     println!(
         "{}{}: {} new version(s), {} chunk(s), {}",
         r.name,
@@ -648,6 +662,15 @@ fn print_pull_report(r: &ProjectPull, peer: &str) {
     }
 }
 
+fn nothing_of_its_own(peer: &str) -> String {
+    format!(
+        "{peer} has no version of its own in this project yet, so there is nothing to copy. A node \
+         passes on only its own lines, never its copies of another node's: ask {peer} to bring a \
+         line forward (stemma peer sync <node> --ff, or merge on its project page), or pair with \
+         the node the project came from."
+    )
+}
+
 /// Downloads and changes nothing.
 fn check_peer(
     dd: &DataDir,
@@ -679,6 +702,10 @@ fn check_peer(
         return Ok(());
     }
     for pv in &out {
+        if pv.nothing_of_its_own {
+            println!("{}: {}", pv.project, nothing_of_its_own(peer));
+            continue;
+        }
         println!(
             "{}{}: {} new version(s), about {} to download",
             pv.project,

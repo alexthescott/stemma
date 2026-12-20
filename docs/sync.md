@@ -235,6 +235,9 @@ conflict.
 | Push interrupted | the receiver recorded nothing; rerun skips what is stored |
 | Pushed line name equals a line of the receiver's own | cannot happen: it is filed as `line@sender`; a clash with another node's mirror stops the push |
 | Peer deletes a line | the mirror stays here (not yet pruned) |
+| A node pairs with its own address | refused before the code is spent |
+| A paired node's address answers with another key (it was reset, or restored without `node export-key`) | every peer command, and pairing again at that address, names the old and new fingerprints and asks for `peer remove` first; the code is not spent |
+| A node shares a project it holds only as mirrors (A → B → C) | C makes no project and copies nothing; `peer check` and `peer pull` say B has no version of its own yet. B fast-forwards or merges a line of its own first, or C pairs with A |
 | `stemma gc` | counts every snapshot, mirrors included, as reachable |
 | You `purge` paths from a project's history | its versions get new ids. Forks, mirrored lines and other nodes keep their old copies (and the files); nothing is pushed or pulled to erase them. How a peer's next pull treats the rewritten ids has not been tested |
 

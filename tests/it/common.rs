@@ -17,6 +17,14 @@ pub struct Server {
     pub port: u16,
 }
 
+impl Server {
+    /// Stops it now, freeing its port.
+    pub fn stop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.child.kill();
@@ -198,6 +206,11 @@ pub fn serve(store: &Path) -> Server {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         l.local_addr().unwrap().port()
     };
+    serve_at(store, port)
+}
+
+/// As `serve`, on a given port (to bring a node back at the address its peers know).
+pub fn serve_at(store: &Path, port: u16) -> Server {
     let child = Command::new(BIN)
         .args(["--data-dir", store.to_str().unwrap(), "serve", "--bind"])
         .arg(format!("127.0.0.1:{port}"))

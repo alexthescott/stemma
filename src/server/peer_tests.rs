@@ -339,6 +339,24 @@ async fn a_name_clash_does_not_burn_the_code() {
     );
 }
 
+#[tokio::test]
+async fn a_node_cannot_pair_with_itself_and_the_code_stays_usable() {
+    // `stemma peer add` pointed at this node's own address once listed the node as its own peer.
+    let w = world();
+    let me = NodeKey::load_or_create(w.env.dd.root(), &w.env.dd.tmp_dir()).unwrap();
+    let r = pair(&w, &me, "self", &w.code).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(
+        String::from_utf8_lossy(&r.body).contains("own"),
+        "{:?}",
+        String::from_utf8_lossy(&r.body)
+    );
+    let repo = Repo::open(&w.env.dd).unwrap();
+    assert_eq!(repo.list_peers().unwrap().len(), 0);
+    let bob = NodeKey::generate();
+    assert_eq!(pair(&w, &bob, "bob", &w.code).await.status, StatusCode::OK);
+}
+
 /// Paired and bound, as `stemma peer add` leaves two nodes.
 async fn paired(w: &World) -> NodeKey {
     let bob = NodeKey::generate();

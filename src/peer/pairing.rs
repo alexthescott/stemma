@@ -29,6 +29,50 @@ pub struct Joined {
 
 use crate::platform::now_secs as now;
 
+/// The key the node at `url` announces to anyone (`GET /api/instance`). `None` when it can't be
+/// read: an older node, or one that can't be reached, where the real request then says why.
+pub fn announced_key(url: &str) -> Option<String> {
+    let server = parse_server_url(url).ok()?;
+    let reply = Http::new(&server, None).get("/api/instance").ok()?;
+    reply.body["node"]
+        .as_str()
+        .filter(|k| !k.is_empty())
+        .map(str::to_owned)
+}
+
+/// A paired node whose address now answers with another key: it was reset, restored without its
+/// key, or the address belongs to another node now. `pinned` is the key kept at pairing.
+pub fn key_changed(name: &str, url: &str, pinned: &str, announced: &str) -> String {
+    format!(
+        "{name:?} at {url} now answers with a different key than when you paired \
+         (fingerprint was {}, now {}). It was reset or restored without its key, or that \
+         address belongs to another node now. If you expect this, remove the old pairing \
+         (stemma peer remove {name}) and pair again.",
+        crate::identity::fingerprint(pinned),
+        crate::identity::fingerprint(announced),
+    )
+}
+
+/// Before a code is spent: refuses when a node already paired at `url` now announces another
+/// key, so the person learns why instead of ending with a pairing on one side only.
+pub fn check_not_replaced(peers: &[(crate::repo::Peer, String)], url: &str) -> Result<(), String> {
+    let Ok(server) = parse_server_url(url) else {
+        return Ok(());
+    };
+    let Some(announced) = announced_key(url) else {
+        return Ok(());
+    };
+    for (p, pinned) in peers {
+        if p.url.as_deref() == Some(server.base.as_str()) && *pinned != announced {
+            if peers.iter().any(|(_, k)| *k == announced) {
+                return Ok(());
+            }
+            return Err(key_changed(&p.name, &server.base, pinned, &announced));
+        }
+    }
+    Ok(())
+}
+
 /// `me` is what the other node should call us. Stores nothing: the caller records the peer
 /// only if this returns `Ok`.
 pub fn join(
