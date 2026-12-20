@@ -488,12 +488,12 @@ fn set_header(h: &mut HeaderMap, name: &'static str, value: &'static str) {
 
 /// Headers for every response. File responses set their own stricter CSP first.
 pub async fn security_headers(State(state): State<AppState>, req: Request, next: Next) -> Response {
-    let is_api = req.uri().path().starts_with("/api/");
+    let path = req.uri().path();
+    let is_api = path.starts_with("/api/");
+    let no_store = is_api || path.starts_with("/s/");
     let https = is_https(req.headers(), state.0.opts.secure_cookies);
     let mut res = next.run(req).await;
-    if is_api {
-        res = generic_body_rejection(res);
-    }
+    res = generic_body_rejection(res);
     let h = res.headers_mut();
     if https {
         // Browsers ignore this over plain HTTP, so a forged forwarded-proto header gains nothing.
@@ -503,12 +503,13 @@ pub async fn security_headers(State(state): State<AppState>, req: Request, next:
             "max-age=31536000; includeSubDomains",
         );
     }
-    set_baseline_headers(h, is_api);
+    set_baseline_headers(h, no_store);
     res
 }
 
 /// axum's body extractors refuse with plain text naming serde fields ("missing field `password`").
-/// That fingerprints the stack and schema, so an API caller gets one generic JSON error instead.
+/// That fingerprints the stack and schema, so every route gets one generic JSON error instead
+/// (share links live outside `/api/` and take bodies too).
 fn generic_body_rejection(res: Response) -> Response {
     let plain = res
         .headers()

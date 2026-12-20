@@ -354,6 +354,30 @@ async fn malformed_api_bodies_get_a_generic_error_not_serde_text() {
 }
 
 #[tokio::test]
+async fn malformed_share_link_requests_get_a_generic_error_too() {
+    let e = env();
+    let check = |r: &Reply| {
+        assert!(r.status.is_client_error(), "{}", r.status);
+        assert_eq!(r.json()["error"], "invalid request body");
+        let text = String::from_utf8_lossy(&r.body).to_lowercase();
+        for w in ["field", "password", "serde", "deserialize"] {
+            assert!(!text.contains(w), "{text}");
+        }
+    };
+    for body in [json!({"wrong": 1}), json!({"password": 123})] {
+        check(&post_anon(&e.app, "/s/0000/unlock", body).await);
+    }
+    let raw = Req {
+        raw: Some(b"x".to_vec()),
+        ..Default::default()
+    };
+    check(&send(&e.app, Method::POST, "/s/0000/unlock", raw).await);
+    let r = send(&e.app, Method::GET, "/s/0000/info?u=a&u=b", Req::default()).await;
+    assert!(!String::from_utf8_lossy(&r.body).contains("field"));
+    assert_eq!(r.header("cache-control"), "no-store");
+}
+
+#[tokio::test]
 async fn pages_carry_a_permissions_policy() {
     let e = env();
     let r = send(&e.app, Method::GET, "/", Req::default()).await;
