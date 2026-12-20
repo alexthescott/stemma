@@ -28,6 +28,24 @@ pub(crate) fn lock_link(cfg: &Path, id: &str, what: &str) -> ClientResult<LinkLo
     lock_link_waiting(cfg, id, what, LOCK_WAIT)
 }
 
+/// Takes the folder's lock, then reads its link again: a sync this one waited for has moved it on,
+/// and the copy read before waiting would take its own new version for someone else's.
+pub(crate) fn lock_fresh(
+    cfg: &Path,
+    link: &mut super::links::Link,
+    what: &str,
+) -> ClientResult<LinkLock> {
+    let held = lock_link(cfg, &super::links::link_id(&link.dir), what)?;
+    if let Some(now) = super::links::load(cfg)?
+        .links
+        .into_iter()
+        .find(|l| l.dir == link.dir)
+    {
+        *link = now;
+    }
+    Ok(held)
+}
+
 /// For a plan preview, which follows the running sync instead of waiting.
 pub(crate) fn lock_link_now(cfg: &Path, id: &str, what: &str) -> ClientResult<LinkLock> {
     lock_link_waiting(cfg, id, what, std::time::Duration::ZERO)
@@ -237,6 +255,38 @@ mod tests {
         assert!(got.is_ok(), "waited instead of refusing");
         assert!(started.elapsed() >= Duration::from_millis(300));
         t.join().unwrap();
+    }
+
+    #[test]
+    fn a_sync_that_waited_starts_from_what_the_one_before_it_recorded() {
+        // Two syncs of one folder at once: the second once kept the link it read before waiting,
+        // took the first one's new version for someone else's, and said the node was ahead.
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().to_owned();
+        let link = super::super::links::Link {
+            dir: "/music".into(),
+            server: "http://node".into(),
+            project: "music".into(),
+            line: "me@here".into(),
+            last_synced: Some("old".into()),
+            last_synced_at: None,
+        };
+        super::super::links::update(&cfg, |all| all.add(link.clone())).unwrap();
+        let mut stale = link.clone();
+        let held = lock_link(&cfg, &super::super::links::link_id("/music"), "a sync").unwrap();
+        let first = {
+            let cfg = cfg.clone();
+            let mut done = link;
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                done.mark_synced("new".to_owned());
+                super::super::links::store_one(&cfg, &done).unwrap();
+                drop(held);
+            })
+        };
+        let _second = lock_fresh(&cfg, &mut stale, "a sync").unwrap();
+        first.join().unwrap();
+        assert_eq!(stale.last_synced.as_deref(), Some("new"));
     }
 
     #[test]
