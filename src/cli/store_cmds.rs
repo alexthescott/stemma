@@ -460,7 +460,7 @@ fn log_command(root: &Path, project: &str, line: &str) -> CliResult {
         println!("snapshot {}", info.id);
         println!("author   {}", s.author);
         println!("signed   {}", sig_text(&sigs[&info.id]));
-        println!("date     {}", s.timestamp);
+        println!("date     {}", crate::logging::timestamp(s.timestamp));
         if let Some(first) = s.parents.first() {
             println!("parent   {}", short(first));
         }

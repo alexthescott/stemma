@@ -84,6 +84,9 @@ fn full_workflow() {
     );
     let log = ok(&data, &["log", "album"]);
     assert!(log.contains("first") && log.contains("second"));
+    // A date a person can read (2026-12-20T16:46:35-08:00), not seconds since 1970.
+    let date = log.split("date").nth(1).unwrap_or_default().trim_start();
+    assert_eq!(date.as_bytes().get(10), Some(&b'T'), "{log}");
 
     // fork a line from v1 (there is no project fork)
     ok(
