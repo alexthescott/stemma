@@ -578,6 +578,7 @@ impl Repo {
         for r in &plan.rewrites {
             self.blobs.put(&r.snapshot.encode())?;
         }
+        let now = to_sql_int(self.now());
         let tx = self.conn.transaction()?;
         for r in &plan.rewrites {
             insert_snapshot(&tx, project, &r.id, &r.snapshot)?;
@@ -611,6 +612,20 @@ impl Repo {
             tx.execute("DELETE FROM snapshot_sigs WHERE snapshot_id = ?1", [&o])?;
             tx.execute("DELETE FROM snapshots WHERE id = ?1", [&o])?;
         }
+        // Links must not reach the old objects gc has yet to take.
+        // why: docs/decisions/2026-12-19-share-links.md, "Consequences"
+        for (old, new) in &plan.remap {
+            tx.execute(
+                "UPDATE share_links SET snapshot_id = ?1 WHERE project_id = ?2 AND snapshot_id = ?3",
+                params![new.to_hex(), project, old.to_hex()],
+            )?;
+        }
+        tx.execute(
+            "UPDATE share_links SET revoked_at = ?1
+             WHERE project_id = ?2 AND revoked_at IS NULL
+               AND snapshot_id NOT IN (SELECT id FROM snapshots WHERE project_id = ?2)",
+            params![now, project],
+        )?;
         tx.commit()?;
         Ok(())
     }

@@ -290,3 +290,58 @@ async fn an_unknown_token_looks_like_a_wrong_password() {
         .header("content-security-policy")
         .contains("script-src 'self'"));
 }
+
+#[tokio::test]
+async fn a_purge_ends_a_link_to_the_purged_file_and_takes_it_out_of_the_others() {
+    let w = world().await;
+    let app = &w.e.app;
+    enable(app, &w.olga, true).await;
+    let (to_notes, un) = opened(
+        app,
+        &w.olga,
+        json!({ "password": PW, "days": 7, "path": "notes.txt" }),
+    )
+    .await;
+    let (to_all, ua) = opened(app, &w.olga, json!({ "password": PW, "days": 7 })).await;
+    let (to_song, us) = opened(
+        app,
+        &w.olga,
+        json!({ "password": PW, "days": 7, "path": "song.wav" }),
+    )
+    .await;
+    let purged = post(
+        app,
+        "/api/projects/shared/purge",
+        &w.olga.0,
+        &w.olga.1,
+        json!({ "paths": ["notes.txt"], "confirm": "shared" }),
+    )
+    .await;
+    assert_eq!(purged.status, StatusCode::OK, "{:?}", purged.json());
+    // The old objects stay until gc, but no link reaches them.
+    let status = |uri: String| async move { visit(app, Method::GET, &uri, None).await.status };
+    assert_eq!(
+        status(format!("{to_notes}/info?u={un}")).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_ne!(
+        status(format!("{to_notes}/file?u={un}&path=notes.txt")).await,
+        StatusCode::OK
+    );
+    let all = visit(app, Method::GET, &format!("{to_all}/info?u={ua}"), None).await;
+    assert_eq!(all.status, StatusCode::OK);
+    assert!(
+        !all.json().to_string().contains("notes.txt"),
+        "{:?}",
+        all.json()
+    );
+    assert_ne!(
+        status(format!("{to_all}/file?u={ua}&path=notes.txt")).await,
+        StatusCode::OK
+    );
+    // A link to a file the purge left alone keeps working.
+    assert_eq!(
+        status(format!("{to_song}/file?u={us}&path=song.wav")).await,
+        StatusCode::OK
+    );
+}

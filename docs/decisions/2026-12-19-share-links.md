@@ -32,5 +32,7 @@ CLAUDE.md and the spec listed public share links as out of scope; the owner lift
 
 ## Consequences
 
-- A purge that removes a file from history leaves a link to it dead (the page says so).
+- A purge that removes a file from history leaves a link to it dead (the page says so). Every other
+  link on the project moves to the rewritten version, so none serves the purged file while its old
+  objects wait for gc.
 - Links are not synced between nodes.

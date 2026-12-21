@@ -286,9 +286,14 @@ pub async fn info(
 ) -> ApiResult<Json<Value>> {
     let link = opened(&state, &token, q.u.as_deref()).await?;
     let manifest = state.snapshot_manifest(link.snapshot).await?;
+    let files = shared_files(&link, &manifest);
+    // A link to one file that a purge took out has ended.
+    if link.path.is_some() && files.is_empty() {
+        return Err(refused());
+    }
     Ok(Json(json!({
         "allow_download": link.allow_download, "expires_at": link.expires_at,
-        "files": shared_files(&link, &manifest).iter()
+        "files": files.iter()
             .map(|(p, s, k)| json!({ "path": p, "size": s, "kind": k })).collect::<Vec<_>>(),
     })))
 }
