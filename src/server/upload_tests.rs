@@ -335,6 +335,30 @@ async fn uploads_collide_with_existing_files_case_insensitively_in_merge_mode() 
 }
 
 #[tokio::test]
+async fn a_name_that_is_both_a_file_and_a_folder_is_a_problem_not_an_internal_error() {
+    let c = ctx(album).await;
+    // In one upload: `stems` and `stems/x.txt`.
+    let id = c.create("album").await;
+    c.put(&id, "stems", b"1".to_vec()).await;
+    c.put(&id, "stems/x.txt", b"2".to_vec()).await;
+    let r = c.commit(&id, "x", "replace").await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.json());
+    assert!(r.json()["problems"]
+        .to_string()
+        .contains("stems is both a file and a folder"));
+    // A folder under a file the line already has, merged in.
+    let id = c.create("album").await;
+    c.put(&id, "notes.txt/child.txt", b"3".to_vec()).await;
+    let r = c.commit(&id, "x", "merge").await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", r.json());
+    assert!(r.json()["problems"]
+        .to_string()
+        .contains("notes.txt is both"));
+    // In replace mode the old notes.txt is gone, so there's no clash.
+    assert_eq!(c.commit(&id, "x", "replace").await.status, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn ignored_files_are_skipped_not_stored() {
     let c = ctx(|r| {
         r.create_project("p").unwrap();

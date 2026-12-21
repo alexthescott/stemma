@@ -7,7 +7,8 @@ mod statcache;
 
 pub use ignore::IgnoreRules;
 pub use path::{
-    component_to_nfc, nfc, normalize_relative, safe_join, validate_paths, windows_problem, Problem,
+    component_to_nfc, file_folder_clashes, nfc, normalize_relative, safe_join, validate_paths,
+    windows_problem, Problem,
 };
 pub use statcache::{Reuse, StatCache};
 

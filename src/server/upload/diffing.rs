@@ -2,7 +2,7 @@ use super::super::error::{ApiError, ApiResult};
 use super::super::session::Session;
 use super::super::AppState;
 use super::{snapshot_of, Upload, EXAMPLES};
-use crate::ingest::validate_paths;
+use crate::ingest::{file_folder_clashes, validate_paths};
 use crate::model::{Manifest, ManifestEntry};
 use crate::repo::Access;
 use axum::extract::{Path, Query, State};
@@ -106,6 +106,12 @@ pub(super) fn plan(base: Option<&Manifest>, up: &Upload, mode: Mode) -> Plan {
         .chain(dirs.iter().cloned())
         .collect();
     problems.extend(validate_paths(&all_paths).iter().map(ToString::to_string));
+    let files: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
+    problems.extend(
+        file_folder_clashes(&files, &dirs)
+            .iter()
+            .map(ToString::to_string),
+    );
     diff.dirs_added = dirs
         .iter()
         .filter(|d| !base_dirs.contains(d))

@@ -11,6 +11,7 @@ pub enum Problem {
     WindowsInvalid { path: String, reason: String },
     CaseCollision { paths: Vec<String> },
     NormalizationCollision { path: String },
+    FileAndFolder { path: String },
 }
 
 impl std::fmt::Display for Problem {
@@ -31,6 +32,10 @@ impl std::fmt::Display for Problem {
             Self::NormalizationCollision { path } => write!(
                 f,
                 "{path}: two files have names that are identical after Unicode normalization"
+            ),
+            Self::FileAndFolder { path } => write!(
+                f,
+                "{path} is both a file and a folder; rename one of them"
             ),
         }
     }
@@ -132,6 +137,26 @@ pub fn validate_paths(paths: &[String]) -> Vec<Problem> {
     problems
 }
 
+/// A file whose path is also a folder (`stems` beside `stems/kick.wav`): no version can hold both.
+pub fn file_folder_clashes(files: &[String], dirs: &[String]) -> Vec<Problem> {
+    let file_set: std::collections::HashSet<&str> = files.iter().map(String::as_str).collect();
+    let mut clashes = std::collections::BTreeSet::new();
+    for p in files.iter().chain(dirs) {
+        if dirs.contains(p) && file_set.contains(p.as_str()) {
+            clashes.insert(p.clone());
+        }
+        for (i, _) in p.match_indices('/') {
+            if file_set.contains(&p[..i]) {
+                clashes.insert(p[..i].to_owned());
+            }
+        }
+    }
+    clashes
+        .into_iter()
+        .map(|path| Problem::FileAndFolder { path })
+        .collect()
+}
+
 /// Refuses anything that could land outside `root` or mean something else on another OS (`..`,
 /// a leading `/`, `\\`, `:`, device names, a trailing dot or space Windows strips). Guards the
 /// read side (manifests from disk, a server or a peer), on every OS alike.
@@ -224,6 +249,24 @@ mod tests {
         ] {
             assert!(normalize_relative(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_path_that_is_both_a_file_and_a_folder_is_named_once() {
+        let s = |v: &[&str]| v.iter().map(|p| (*p).to_owned()).collect::<Vec<_>>();
+        let clash = |p: &str| Problem::FileAndFolder { path: p.into() };
+        assert_eq!(
+            file_folder_clashes(&s(&["stems", "stems/x.txt", "stems/y.txt"]), &[]),
+            vec![clash("stems")]
+        );
+        assert_eq!(
+            file_folder_clashes(&s(&["notes.txt"]), &s(&["notes.txt", "a/notes.txt/deep"])),
+            vec![clash("notes.txt")]
+        );
+        assert_empty!(file_folder_clashes(
+            &s(&["stems/x.txt", "stems2", "stems.wav"]),
+            &s(&["stems", "empty"])
+        ));
     }
 
     #[test]
