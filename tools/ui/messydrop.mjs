@@ -9,7 +9,7 @@ import { join } from 'node:path';
 const MEMBER = 'dropper', MEMBER_PW = 'a member of the mini';
 
 /** A page in a browser context of its own (its own cookies), signed in as the member. */
-async function memberPage(aUrl, invite) {
+export async function memberPage(aUrl, invite, password = MEMBER_PW) {
   const v = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`)).json();
   const bws = new WebSocket(v.webSocketDebuggerUrl);
   await new Promise((r, j) => { bws.onopen = r; bws.onerror = j; });
@@ -25,7 +25,7 @@ async function memberPage(aUrl, invite) {
   await page.send('Page.navigate', { url: `${aUrl}/` });
   await page.waitFor('document.readyState === "complete"', 'the mini to load');
   const token = invite.split('/#/invite/')[1];
-  const status = await page.eval(`fetch('/api/invites/${token}', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: ${JSON.stringify(MEMBER_PW)} }) }).then((r) => r.status)`);
+  const status = await page.eval(`fetch('/api/invites/${token}', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: ${JSON.stringify(password)} }) }).then((r) => r.status)`);
   check(status === 200, `the member takes the invite (${status})`);
   await page.send('Page.navigate', { url: `${aUrl}/#/` });
   await page.waitFor("document.querySelector('.topbar')", 'the member is signed in');
