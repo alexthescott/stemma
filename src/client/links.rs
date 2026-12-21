@@ -132,6 +132,11 @@ impl Links {
         Ok(())
     }
 
+    /// The same check `add` makes, for a caller that must know before it changes anything else.
+    pub fn ensure_free(&self, new: &Path) -> ClientResult<()> {
+        self.check_free(new, None)
+    }
+
     pub fn add(&mut self, link: Link) -> ClientResult<()> {
         self.check_free(Path::new(&link.dir), None)?;
         self.links.push(link);

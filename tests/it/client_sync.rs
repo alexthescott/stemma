@@ -547,6 +547,12 @@ fn linking_has_sensible_rules() {
     ]);
     assert!(nested.contains("overlaps"), "{nested}");
     assert!(w.ok(&["links"]).contains("music"));
+    // A refused link makes no project on the node, --create or not.
+    let projects = w.ok(&["projects"]);
+    assert!(
+        !projects.contains("other  [") && !projects.contains("inner  ["),
+        "{projects}"
+    );
 
     // Sync, then unlink: nothing is deleted anywhere.
     w.ok(&["sync"]);

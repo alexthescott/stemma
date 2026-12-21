@@ -370,6 +370,8 @@ pub fn link(req: LinkRequest, dir: &Path) -> CliResult {
         .to_str()
         .ok_or("the folder's path is not valid UTF-8")?
         .to_owned();
+    // Before anything on the server: a refused folder must not leave a new, empty project behind.
+    links::load(dir)?.ensure_free(&folder)?;
     let line = req
         .line
         .unwrap_or_else(|| format!("{}@{}", entry.user, entry.device));
