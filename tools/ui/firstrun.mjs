@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { readFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { check, sleep, folder, waitHttp, SETUP_PORT, BIN, tmp, procs } from './harness.mjs';
+import { phoneFits } from './audit.mjs';
 
 export async function firstrun(ctx) {
   const { page, aUrl } = ctx;
@@ -19,8 +20,10 @@ export async function firstrun(ctx) {
     const setupToken = readFileSync(join(clientDir, 'local-url'), 'utf8').trim().split('?t=')[1];
     await page.send('Page.navigate', { url: `http://127.0.0.1:${SETUP_PORT}/?t=${setupToken}` });
     await page.waitFor("location.hash === '#/welcome'", 'the welcome page of a new computer');
+    await phoneFits(page, 'welcome');
     await page.click('a', 'set up a node here');
     await page.waitFor("document.querySelector('#s-path') && document.querySelector('#s-pass')", 'the node setup form');
+    await phoneFits(page, 'set up a node');
     check(/where will the music live/.test(await page.text()) && /who are you/.test(await page.text()), 'setting up a node asks where the music lives and who the admin is');
     check(/anyone holding the drive can read/.test(await page.text('.setup-lock')), 'setting up a node says how to lock the drive with a password');
     check(await page.eval("!document.querySelector('.setup-previews')"), 'with ffmpeg found, setting up a node does not warn about previews');

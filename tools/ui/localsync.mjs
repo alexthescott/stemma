@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { writeFileSync, readFileSync, mkdirSync, existsSync, rmSync, realpathSync, readdirSync, renameSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { check, sleep, cli, noise, folder, waitHttp, mod, PASSWORD, LOCAL_PORT, BIN, tmp, keep, procs } from './harness.mjs';
+import { phoneFits } from './audit.mjs';
 import { planApplying, planBusy } from './planbusy.mjs';
 
 export async function localsync(ctx) {
@@ -38,6 +39,7 @@ export async function localsync(ctx) {
     check(/files only/.test(t) && /files and full history/.test(t) && /nodes this computer uses/.test(t), 'after connecting, set up shows what this computer keeps and which node it uses');
     check(!/the whole node/.test(t) && !/bring in selected/.test(t), 'set up no longer asks what to follow or lists projects to bring in');
     await page.shot('local-setup.png');
+    await phoneFits(page, 'local setup');
 
     // Uploads, covers and avatars go up as raw files (XHR); this computer's own server refuses a
     // change that is not marked as coming from its page. A file the node has no use for is answered
@@ -83,6 +85,7 @@ export async function localsync(ctx) {
     await page.eval(`(() => { const i = document.getElementById('bring-dir'); i.value = ${JSON.stringify(frDir)}; i.dispatchEvent(new Event('change')); })()`);
     await page.waitFor("/to come in/.test(document.querySelector('.ls-compare')?.textContent || '')", 'the comparison for the new folder');
     await page.shot('local-bring.png');
+    await phoneFits(page, 'local bring a project');
     await page.click('button', 'bring in Field Recordings');
     await page.waitFor("document.querySelector('.sync-table') && document.body.innerText.includes('in sync')", 'the followed folder in the overview', 30000);
     const frReal = realpathSync(frDir);
@@ -90,6 +93,7 @@ export async function localsync(ctx) {
     t = await page.text();
     check(/not following/.test(t) && /Night Drive/.test(t) && !/shared with you, not following[^]*Field Recordings/.test(t), 'projects not brought in stay listed as "not following"');
     await page.shot('local-overview.png');
+    await phoneFits(page, 'local overview');
 
     // A project nothing was saved to yet: no error, the page says what bringing it in means.
     cli(A, ['project', 'create', 'Empty Song']);
@@ -116,6 +120,7 @@ export async function localsync(ctx) {
     await page.waitFor("document.body.innerText.includes('transfer interrupted')", 'the interrupted window on the folder page');
     check(/timed out/.test(await page.text()), 'the folder page says why it stopped');
     await page.shot('local-interrupted.png');
+    await phoneFits(page, 'interrupted sync');
     await page.click('.win button, button', 'resume');
     await page.waitFor("!document.body.innerText.includes('transfer interrupted') && document.querySelector('.page-head')", 'the folder page after resuming', 30000);
     check(!existsSync(cutOff) && readFileSync(join(frReal, 'pier.txt'), 'utf8') === 'more from the pier\n', 'resuming brings the rest in and clears the note');
@@ -181,6 +186,7 @@ export async function localsync(ctx) {
     check(true, 'selecting a conflicting audio file shows this folder\'s and the node\'s versions side by side');
     check(await page.eval("document.querySelectorAll('.ls-sides .mini-player').length === 2 && !document.querySelector('.ls-sides audio[controls]')"), 'they play in the app\'s own small player, not the browser\'s controls');
     await page.shot('local-reconcile.png');
+    await phoneFits(page, 'local reconcile');
     check(readFileSync(join(frReal, 'idea.txt'), 'utf8') === 'only here\n' && !existsSync(join(frReal, 'wind.wav')), 'looking changed nothing in the folder');
 
     // Opened while another sync of the folder runs: calm, with its progress, then the fresh plan.
@@ -200,6 +206,7 @@ export async function localsync(ctx) {
     check(/will be moved within the folder/.test(t) && /pier\.txt → pier\/pier\.txt/.test(t) && !/will be deleted/.test(t), 'a file the node moved is shown as a move, not as a deletion');
     check(/\d.* to download\. 1 file the folder already has is copied from where it is/.test(t), `the plan says how much it downloads and what it copies instead (${t.match(/[^\n]*to download[^\n]*/)?.[0]})`);
     await page.shot('local-plan.png');
+    await phoneFits(page, 'local plan');
     await planApplying(ctx, frReal);
     await page.waitFor("document.body.innerText.includes('review and push')", 'the plan applied', 30000);
     check(statSync(join(frReal, 'Takes'), { throwIfNoEntry: false })?.isDirectory() === true, 'applying makes the empty folder the plan listed');
@@ -223,6 +230,7 @@ export async function localsync(ctx) {
     await page.waitFor("document.querySelector('.hub-plan-slot .win')", 'the plan');
     check(/push \d+ files? of Field Recordings/.test(await page.text('.hub-plan-slot')), 'the plan says what each move would do');
     await page.shot('sync-safe-moves.png', { full: false });
+    await phoneFits(page, 'safe moves plan');
     await page.click('.hub-plan-slot button', 'cancel, change nothing');
     check(await page.eval("document.querySelector('.hub-plan-slot').children.length === 0"), 'cancelling the plan closes it');
 
@@ -252,7 +260,7 @@ export async function localsync(ctx) {
     await page.size(390, 844, true);
     await page.go('#/folders');
     await page.waitFor("document.querySelector('.sync-table')", 'overview on a phone');
-    check(await page.eval("document.documentElement.scrollWidth <= innerWidth + 1"), 'the overview fits a phone without sideways scrolling');
+    check((await page.overflow())[0] <= 1, 'the overview fits a phone without sideways scrolling');
     await page.size(1280, 900);
 
     // A moved folder is found again through the picker; a deleted one can be removed.

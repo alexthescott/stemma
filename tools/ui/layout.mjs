@@ -1,8 +1,9 @@
 // Every main page at phone, tablet and desktop sizes (and, with --all-sizes, the smallest phone and
-// a wide desktop): nothing runs off the side, no control hides under another, and on touch sizes
+// a wide desktop): nothing runs off the side or out of its frame, no control hides under another, and on touch sizes
 // every control is a 44x44 target (Apple's guideline) and no text field is small enough that iOS
 // zooms the page when it gets focus. One check per page and size; a failure names the elements.
 import { VIEWPORTS, allSizes, check, fullHistory, sleep } from './harness.mjs';
+import { audit, said } from './audit.mjs';
 
 const P = (name, q = '') => `#/p/${encodeURIComponent(name)}${q}`;
 /** [address, what to wait for, label, what to do on the page first, phone screenshot]. */
@@ -20,99 +21,6 @@ const ROUTES = [
   ['#/settings/storage', 'table.grid', 'settings: storage'],
 ];
 
-/** Controls whose size is set by the text they sit in or by a gesture they belong to, not by a
- *  tap: Apple's guideline is about buttons, and WCAG 2.5.8 exempts links inside a sentence. Each
- *  entry says why. Keep this short; a new entry needs a reason. */
-const TARGET_EXEMPT = [
-];
-
-// Runs in the page. Returns a list of problems, each naming the element.
-const AUDIT = (touch, exempt, insets = null) => `(() => {
-  const touch = ${touch}, exempt = ${JSON.stringify(exempt)}, insets = ${JSON.stringify(insets)};
-  const W = innerWidth, H = innerHeight, out = [];
-  const name = (el) => {
-    let s = el.tagName.toLowerCase();
-    if (el.id) s += '#' + el.id;
-    else if (el.classList.length) s += '.' + [...el.classList].slice(0, 2).join('.');
-    const t = (el.getAttribute('aria-label') || el.textContent || el.value || '').trim().replace(/\\s+/g, ' ').slice(0, 24);
-    return t ? s + ' "' + t + '"' : s;
-  };
-  const shown = (el) => {
-    // checkVisibility also sees through a closed <details>, whose contents keep their boxes.
-    if (!el.checkVisibility({ contentVisibilityAuto: true, opacityProperty: true, visibilityProperty: true })) return false;
-    const r = el.getBoundingClientRect();
-    if (r.width < 2 || r.height < 2) return false; // visually hidden (sr-only, a file input behind its label)
-    for (let a = el; a; a = a.parentElement) { const c = getComputedStyle(a); if (+c.opacity === 0 || c.clipPath === 'inset(50%)' || c.clip === 'rect(0px, 0px, 0px, 0px)') return false; }
-    return true;
-  };
-  const fixedOf = (el) => { for (let a = el; a && a !== document.body; a = a.parentElement) { const p = getComputedStyle(a).position; if (p === 'fixed' || p === 'sticky') return a; } return null; };
-  /** Inside something that scrolls or clips sideways on purpose (a table wrapper, a strip). */
-  const clipped = (el) => { for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) { const ox = getComputedStyle(a).overflowX; if (ox !== 'visible') return a; } return null; };
-
-  // 1. Nothing runs off the right edge of the page.
-  if (document.documentElement.scrollWidth > W + 1) out.push('the page scrolls sideways (' + document.documentElement.scrollWidth + 'px wide)');
-  const wide = [];
-  for (const el of document.body.querySelectorAll('*')) {
-    if (!shown(el) || clipped(el)) continue;
-    const r = el.getBoundingClientRect();
-    if (r.right > W + 1 || r.left < -1) wide.push(el);
-  }
-  // Name the outermost ones: their children overflow because they do.
-  for (const el of wide.filter((e) => !wide.some((o) => o !== e && o.contains(e))).slice(0, 4)) out.push('past the edge: ' + name(el) + ' (' + Math.round(el.getBoundingClientRect().left) + '..' + Math.round(el.getBoundingClientRect().right) + 'px of ' + W + ')');
-
-  const controls = [...document.querySelectorAll('button, a[href], [role=button], [role=menuitem], [role=tab], input:not([type=hidden]), select, textarea, summary')]
-    .filter((el) => shown(el) && !el.closest('[inert], [aria-hidden=true]'));
-
-  // 2. Every control in view is on top where it is drawn: nothing fixed or overlapping covers it.
-  for (const el of controls) {
-    const r = el.getBoundingClientRect();
-    const x = r.left + r.width / 2, y = r.top + r.height / 2;
-    if (x < 0 || y < 0 || x >= W || y >= H) continue;
-    const hit = document.elementFromPoint(x, y);
-    if (!hit || el.contains(hit) || hit.contains(el) || (el.labels && [...el.labels].some((l) => l.contains(hit)))) continue;
-    const lbl = el.closest('label'); if (lbl && lbl.contains(hit)) continue;
-    // Under a fixed bar (top bar, now-playing dock) is fine while scrolling moves it out: count it
-    // only at the end of the page the bar can't be scrolled away from (the top for a top bar, the
-    // bottom for a bottom one).
-    const bar = fixedOf(hit);
-    if (bar && !fixedOf(el)) {
-      const atTop = scrollY <= 0, atEnd = scrollY + H >= document.documentElement.scrollHeight - 1;
-      if (!((y < H / 2 && atTop) || (y >= H / 2 && atEnd))) continue;
-    }
-    out.push('covered: ' + name(el) + ' is under ' + name(bar || hit));
-  }
-
-  // 2b. With a notch and home indicator (safe-area insets), no control sits under them: none at the
-  // sides, and none in a fixed bar at the top or bottom (the page itself scrolls out from there).
-  if (insets) {
-    for (const el of controls) {
-      const r = el.getBoundingClientRect();
-      if (r.left < insets.left - 0.5 || r.right > W - insets.right + 0.5) out.push('under the notch at the side: ' + name(el) + ' (' + Math.round(r.left) + '..' + Math.round(r.right) + 'px)');
-      else if (fixedOf(el) && (r.top < insets.top - 0.5 || r.bottom > H - insets.bottom + 0.5)) out.push('under the ' + (r.top < insets.top ? 'status bar' : 'home indicator') + ': ' + name(el));
-    }
-  }
-
-  if (touch) {
-    // 3. 44x44 targets. A checkbox or radio counts its label, the thing a finger actually taps.
-    const small = [];
-    for (const el of controls) {
-      if (exempt.some((s) => el.matches(s))) continue;
-      if (el.tagName === 'A' && getComputedStyle(el).display === 'inline' && el.parentElement && el.parentElement.textContent.trim().length > el.textContent.trim().length + 2) continue; // a link in a sentence
-      const box = (el.type === 'checkbox' || el.type === 'radio') && el.closest('label') ? el.closest('label') : el;
-      const r = box.getBoundingClientRect();
-      if (r.width < 43.5 || r.height < 43.5) small.push(name(el) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height));
-    }
-    if (small.length) out.push(small.length + ' small target(s): ' + small.slice(0, ${process.env.LAYOUT_ALL ? 999 : 6}).join(', ') + (small.length > ${process.env.LAYOUT_ALL ? 999 : 6} ? ', ...' : ''));
-    // 4. iOS zooms in on a text field with a font under 16px when it gets focus.
-    for (const el of controls) {
-      if (!/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName) || /^(checkbox|radio|range|button|submit|file|color)$/.test(el.type)) continue;
-      const fs = parseFloat(getComputedStyle(el).fontSize);
-      if (fs < 16) out.push('zooms on focus (font ' + fs + 'px): ' + name(el));
-    }
-  }
-  return out;
-})()`;
-
 /** Opens a route and waits for it; false (with a failed check) if it never came. */
 async function open(page, [route, ready, label, then], where) {
   await page.go(route);
@@ -121,16 +29,6 @@ async function open(page, [route, ready, label, then], where) {
   await sleep(250);
   return true;
 }
-
-/** Audits the page at the top, then scrolled to the end: fixed bars cover different things at each. */
-async function audit(page, touch, insets) {
-  const top = await page.eval(AUDIT(touch, TARGET_EXEMPT, insets));
-  await page.eval('window.scrollTo(0, document.documentElement.scrollHeight)'); await sleep(150);
-  const end = (await page.eval(AUDIT(touch, TARGET_EXEMPT, insets))).filter((p) => !top.includes(p));
-  await page.eval('window.scrollTo(0, 0)');
-  return [...top, ...end.map((p) => `(scrolled down) ${p}`)];
-}
-const said = (problems) => problems.length ? ':\n       ' + problems.join('\n       ') : '';
 
 /** Touch on the file desktop: a tap opens, a long press is the right-click. */
 async function gestures(page) {

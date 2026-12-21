@@ -19,7 +19,7 @@ export async function themes(ctx) {
     await page.go(route);
     await page.waitFor("document.querySelector('.win')", 'page');
     await sleep(500);
-    check(await page.eval('document.documentElement.scrollWidth <= innerWidth + 1'), `${route} fits a phone with no horizontal scroll`);
+    check((await page.overflow())[0] <= 1, `${route} fits a phone with no horizontal scroll`);
   }
   await page.shot('nodes-phone.png', { full: false });
   check(errors.length === 0, `no uncaught page errors${errors.length ? `: ${errors[0]}` : ''}`);

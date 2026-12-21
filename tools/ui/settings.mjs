@@ -1,5 +1,6 @@
 // Storage, and changing your own name.
 import { check, PASSWORD } from './harness.mjs';
+import { phoneFits } from './audit.mjs';
 
 export async function settings(ctx) {
   const { page, B } = ctx;
@@ -37,6 +38,7 @@ export async function settings(ctx) {
   await page.waitFor("document.body.innerText.includes('over its limit')", 'over-limit warning');
   check(true, 'a limit below what is stored shows the over-limit warning and says nothing was removed');
   await page.shot('storage-over-limit.png');
+  await phoneFits(page, 'storage over its limit');
   await page.eval(`(async () => { const i = document.querySelector('.limit-form input[type=text]'); i.value = '500'; document.querySelector('.limit-form').requestSubmit(); })()`);
   await page.waitFor("!document.body.innerText.includes('over its limit')", 'limit restored');
   await page.shot('storage.png');
@@ -57,6 +59,7 @@ export async function settings(ctx) {
   await page.waitFor("document.body.innerText.includes('never looks for updates by itself') && document.body.innerText.includes('signed in as admin.')", 'the about window');
   await page.eval("[...document.querySelectorAll('section.win')].find((w) => w.querySelector('.title')?.textContent.includes('about'))?.scrollIntoView({ block: 'center' })");
   await page.shot('settings-about.png', { full: false });
+  await phoneFits(page, 'settings about');
 
   // A newer release: its notes as plain text, and the package for this computer, both from
   // github.com only. The reply is stood in for here, so the check never asks GitHub.

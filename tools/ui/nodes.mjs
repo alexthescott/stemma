@@ -1,5 +1,6 @@
 // Nodes, fetch, push, and history scoped to a folder.
 import { check, cli, noise, folder, root, fullHistory } from './harness.mjs';
+import { phoneFits } from './audit.mjs';
 
 export async function nodes(ctx) {
   const { page, A, B, aUrl, bUrl, bCode } = ctx;
@@ -44,6 +45,7 @@ export async function nodes(ctx) {
   const pressed = await page.eval("[...document.querySelectorAll('.peer-win .grid tbody tr')].map((r) => r.querySelector('th').textContent + ':' + [...r.querySelectorAll('button')].map((b) => b.getAttribute('aria-pressed')).join('/'))");
   check(pressed.some((r) => /Night Drive:true\/false/.test(r)), 'allowing one direction leaves the other off');
   await page.shot('nodes.png');
+  await phoneFits(page, 'nodes');
 
   // What the mini may fetch from the laptop: the Sketches the laptop allowed.
   await page.waitFor("document.querySelector('.peer-win .remote .fetch-panel')", 'fetch panel for the laptop');
@@ -57,6 +59,7 @@ export async function nodes(ctx) {
   check(/Sketches/.test(t) && /new to you/.test(t) && /nothing has been downloaded/i.test(t), 'FETCH only looks: it offers the laptop\u2019s Sketches and says nothing was downloaded');
   check(!/Sketches/.test(cli(A, ['peer', 'status', 'laptop'])), 'nothing was recorded yet: the copy does not exist until download is pressed');
   await page.shot('nodes-fetch.png');
+  await phoneFits(page, 'fetch from a node');
   await page.click('.fetch-all .download');
   await page.waitFor("document.querySelector('.fetch-all')?.innerText.includes('done:')", 'fetch to finish', 60000);
   check(/line@laptop|@laptop/.test(await page.text('.fetch-all')), 'after download, the lines are copies named line@laptop and the node says its own did not move');
@@ -121,6 +124,7 @@ export async function nodes(ctx) {
   await page.waitFor("document.querySelector('.push-out')?.innerText.includes('would be sent')", 'push preview', 30000);
   check(!cli(B, ['peer', 'status', mini]).includes('brighter'), 'the preview sent nothing');
   await page.shot('push-dialog.png', { full: false });
+  await phoneFits(page, 'push dialog');
   await page.click('.push-dialog button', 'push');
   await page.waitFor("document.querySelector('.push-out')?.innerText.includes('pushed')", 'push to finish', 60000);
   const arrived = cli(B, ['peer', 'status', mini]);

@@ -1,5 +1,6 @@
 // Converting a sound file from the right-click menu: progress, download, add to the project, save.
 import { check, cli, folder, sleep } from './harness.mjs';
+import { phoneFits } from './audit.mjs';
 
 /** One second of a 16-bit 44.1 kHz mono sine as an AIFF (big-endian; the rate is an 80-bit float). */
 function toneAiff() {
@@ -42,6 +43,7 @@ export async function convert(ctx) {
   check(/same sample rate, bit depth and channels/.test(d), 'the dialog says what quality the file keeps');
   check(await page.eval("/\\/api\\/conversions\\/[0-9a-f]+\\/file$/.test(document.querySelector('dialog.convert-dialog a.button').href)"), 'the download link points at the converted file');
   await page.shot('convert.png', { full: false });
+  await phoneFits(page, 'convert dialog');
 
   await page.click('dialog.convert-dialog button', 'add to project');
   await page.waitFor("document.querySelector('.desktop .item[data-path=\"take.wav\"]')", 'the converted file on the desktop');

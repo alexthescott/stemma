@@ -2,6 +2,7 @@
 // and comes back to an account that now signs in through the laptop. It follows `signin`, which
 // leaves the laptop allowed to vouch for people here and the admin signed in with a passkey.
 import { check, PASSWORD, cli } from './harness.mjs';
+import { phoneFits } from './audit.mjs';
 import { INSIDE } from './signin.mjs';
 
 export async function move(ctx) {
@@ -27,11 +28,13 @@ export async function move(ctx) {
   check(/this node the place its account for you signs in/.test(await page.text('main')), 'the laptop says what moving the account means');
   check(await page.eval(INSIDE), 'the move buttons stay inside their panel');
   await page.shot('move-vouch.png');
+  await phoneFits(page, 'move account');
   await page.eval("[...document.querySelectorAll('main button')].find((b) => /move my account to this node/.test(b.textContent)).click()");
   await page.waitFor(`location.origin === ${JSON.stringify(aUrl)} && /now signs in through/.test(document.body.innerText)`, 'back on the mini, moved', 15000);
   check(/now signs in through laptop/.test(await page.text('main')), 'the mini says the account now signs in through the laptop');
   check(/sign in through laptop/.test(await page.text('main')), 'the page offers the sign-in through the laptop');
   await page.shot('move-done.png');
+  await phoneFits(page, 'moved account');
   const refused = await page.eval(`fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'henry', password: ${JSON.stringify(PASSWORD)} }) }).then((r) => r.status)`);
   check(refused === 401, `henry's own password no longer opens the account (${refused})`);
 

@@ -51,7 +51,7 @@ export async function lines(ctx) {
   check(await page.eval("document.querySelector('.history-rail').getBoundingClientRect().width >= 300"), 'on a phone the history rail takes the full width');
   const phoneMsgs = await page.eval("[...document.querySelectorAll('.history-rail .rail-line-msg')].filter((m) => m.getBoundingClientRect().width > 0).map((m) => m.textContent).sort().join('|')");
   check(phoneMsgs === 'base|main edit|take edit', `on a phone each rail row shows its message, with no hover needed (${phoneMsgs})`);
-  check(await page.eval("document.documentElement.scrollWidth <= innerWidth + 1"), 'the project page with its rail fits a phone with no horizontal scroll');
+  check((await page.overflow())[0] <= 1, 'the project page with its rail fits a phone with no horizontal scroll');
   await page.click('.history-rail .rail-open');
   await page.waitFor("document.querySelector('.win.history')", 'the full history on a phone');
   check(await page.eval("document.querySelector('.history-col').getBoundingClientRect().width >= 300"), 'on a phone the full history takes the full width (it was squeezed to 42vw)');

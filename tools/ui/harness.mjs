@@ -16,21 +16,26 @@ export const BIN = process.env.STEMMA_BIN || join(root, process.platform === 'wi
 export const args = process.argv.slice(2);
 export const shotsDir = args.includes('--shots') ? resolve(args[args.indexOf('--shots') + 1]) : null;
 export const keep = args.includes('--keep');
-/** `--all-sizes` adds the edge sizes (smallest phone, wide desktop) to the layout sweep. */
+/** `--all-sizes` adds the edge sizes (wide desktop) to the layout sweep. */
 export const allSizes = args.includes('--all-sizes');
-/** `--only <scenario>`: set up the nodes and sign in, then run just that scenario. */
+/** `--only <scenario>`: set up the nodes and sign in, then run just that scenario, or a comma-separated few
+ *  (settings, folders and move need the passkey that account makes). */
 export const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
 /** The sizes the layout sweep runs at. `edge` ones run only with --all-sizes. Touch sizes report
  *  `pointer: coarse` and `hover: none` like a phone or tablet does. */
 export const VIEWPORTS = {
   phone: { w: 390, h: 844, touch: true },
-  'small-phone': { w: 320, h: 568, touch: true, edge: true },
+  'small-phone': { w: 320, h: 568, touch: true },
+  'big-phone': { w: 402, h: 874, touch: true },
   tablet: { w: 820, h: 1180, touch: true },
   desktop: { w: 1280, h: 900, touch: false },
   wide: { w: 1920, h: 1080, touch: false, edge: true },
 };
+export const PHONES = ['small-phone', 'phone', 'big-phone'];
 export const PASSWORD = 'correct horse battery';
-export const A_PORT = 18480, B_PORT = 18481, LOCAL_PORT = 18482, SETUP_PORT = 18483, C_PORT = 18484, CDP_PORT = 19333;
+/** `STEMMA_UI_PORT=18500` moves every port, so two `--only` runs can go at the same time. */
+const BASE = Number(process.env.STEMMA_UI_PORT || 18480);
+export const A_PORT = BASE, B_PORT = BASE + 1, LOCAL_PORT = BASE + 2, SETUP_PORT = BASE + 3, C_PORT = BASE + 4, CDP_PORT = BASE + 853;
 
 const BROWSERS = [
   process.env.BROWSER,
@@ -116,12 +121,12 @@ export class Page {
   }
   text(selector = 'body') { return this.eval(`document.querySelector(${JSON.stringify(selector)})?.innerText ?? ''`); }
   /** `height` keeps only the top of the viewport (CSS pixels), for a shot about one strip of the page. */
-  async shot(name, { full = true, height } = {}) {
-    if (!shotsDir) return;
-    mkdirSync(shotsDir, { recursive: true });
+  async shot(name, { full = true, height, dir = shotsDir } = {}) {
+    if (!dir) return;
+    mkdirSync(dir, { recursive: true });
     const clip = height ? { x: 0, y: 0, width: await this.eval('innerWidth'), height, scale: 1 } : undefined;
     const r = await this.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: full && !height, ...(clip ? { clip } : {}) });
-    writeFileSync(join(shotsDir, name), Buffer.from(r.data, 'base64'));
+    writeFileSync(join(dir, name), Buffer.from(r.data, 'base64'));
   }
   async theme(t) {
     await this.eval(`(async () => { const csrf = (await fetch('/api/me').then((r) => r.json())).csrf; await fetch('/api/me/prefs', { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': csrf }, body: JSON.stringify({ theme: ${JSON.stringify(t)} }) }); })()`);
@@ -130,7 +135,13 @@ export class Page {
     await this.waitFor("document.querySelector('.topbar')", 'page after changing theme');
   }
   async size(w, h, mobile = false) {
+    this.width = w;
     await this.send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile });
+  }
+  /** How far the page runs past the width it was given, and what does. Not measured with innerWidth:
+   *  a phone browser zooms out to fit a page that is too wide, and innerWidth grows with it. */
+  overflow() {
+    return this.eval(`(() => { const W = ${this.width}, over = document.documentElement.scrollWidth - W; const who = over > 0 ? [...document.querySelectorAll('body *')].filter((e) => e.getBoundingClientRect().right > W + 1).slice(0, 3).map((e) => e.tagName.toLowerCase() + '.' + e.className).join(', ') : ''; return [over, who]; })()`);
   }
   /** One of VIEWPORTS: its size, and touch input (with coarse pointer, no hover) on the touch ones. */
   async device(name) {

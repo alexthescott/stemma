@@ -59,8 +59,7 @@ export async function messyuser(ctx) {
     await page.go(`#/p/${encodeURIComponent('Night Drive')}?line=${encodeURIComponent(long)}`); await page.settled();
     await fullHistory(page);
     await sleep(400);
-    const over = await page.eval('document.documentElement.scrollWidth - innerWidth');
-    const who = over > 0 ? await page.eval(`[...document.querySelectorAll('body *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1).slice(0, 3).map((e) => e.tagName.toLowerCase() + '.' + e.className).join(', ')`) : '';
+    const [over, who] = await page.overflow();
     check(over <= 0, `a long branch name wraps inside the history at ${dev} size (${over}px past the edge: ${who})`);
   }
   await page.restore();

@@ -1,6 +1,7 @@
 // Signing in on the mini with an account of the laptop: the mini's admin allows it, the person
 // signs in at the laptop, confirms, and lands back on the mini as an account of their own.
 import { check, PASSWORD } from './harness.mjs';
+import { phoneFits } from './audit.mjs';
 
 // True when every button in the page's panel ends inside that panel (a long label or a second
 // button must wrap at phone width, not stick out of the box).
@@ -37,6 +38,7 @@ export async function signin(ctx) {
   check(/wants to sign you in as admin/.test(await page.text('main')), 'the laptop says which node asks and as whom');
   check(await page.eval(INSIDE), 'the sign-in buttons stay inside their panel');
   await page.shot('signin-vouch.png');
+  await phoneFits(page, 'vouch for a sign-in');
   await page.eval("[...document.querySelectorAll('main button')].find((b) => /^sign in at /.test(b.textContent)).click()");
   await page.waitFor(`location.origin === ${JSON.stringify(aUrl)} && !!document.querySelector('.topbar')`, 'back on the mini, signed in', 15000);
   const who = await page.eval("document.querySelector('.user-name')?.textContent");

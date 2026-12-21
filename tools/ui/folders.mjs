@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { check, sleep, folder, serve, PASSWORD, BIN, tmp } from './harness.mjs';
+import { phoneFits } from './audit.mjs';
 
 export async function folders(ctx) {
   const { page, aUrl } = ctx;
@@ -41,6 +42,7 @@ export async function folders(ctx) {
     await page.click('.chip-sync');
     await sleep(500);
     await page.shot('project-local-folder.png');
+    await phoneFits(page, 'project with a local folder');
 
     // The project list says what follows what (from the last look, which the first visit starts).
     let seen = false;

@@ -12,8 +12,6 @@ function silence(seconds) {
   return b;
 }
 
-const overflow = (page) => page.eval(`(() => { const over = document.documentElement.scrollWidth - innerWidth; const who = over > 0 ? [...document.querySelectorAll('body *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1).slice(0, 3).map((e) => e.tagName.toLowerCase() + '.' + e.className).join(', ') : ''; return [over, who]; })()`);
-
 export async function messynotes(ctx) {
   const { page, A, aUrl } = ctx;
   console.log('Messy comments, names and links');
@@ -39,12 +37,12 @@ export async function messynotes(ctx) {
     for (const path of ['take.mp3', longName]) {
       await page.go(`#/p/${encodeURIComponent(project)}?path=${encodeURIComponent(path)}`); await page.settled();
       await sleep(600);
-      const [over, who] = await overflow(page);
+      const [over, who] = await page.overflow();
       check(over <= 0, `${path === longName ? 'a long file name' : 'long comments'} stay inside the screen at ${dev} size (${over}px past the edge: ${who})`);
     }
     await page.go(`#/p/${encodeURIComponent(project)}`); await page.settled();
     await sleep(400);
-    const [over, who] = await overflow(page);
+    const [over, who] = await page.overflow();
     check(over <= 0, `the file list with a long name stays inside the screen at ${dev} size (${over}px past the edge: ${who})`);
   }
   await page.restore();
@@ -60,7 +58,7 @@ export async function messynotes(ctx) {
   await page.eval("(() => { document.querySelector('input[type=password]').value = 'listen closely'; document.querySelector('form').requestSubmit(); })()");
   await page.waitFor("document.querySelector('.share-list')", 'the shared file');
   await sleep(500);
-  const [lo, lwho] = await overflow(page);
+  const [lo, lwho] = await page.overflow();
   check(lo <= 0, `the visitor's page keeps a long file name inside a phone screen (${lo}px past the edge: ${lwho})`);
   // The owner erases the file from history. Its link ends (the old bytes wait for gc, but no link
   // reaches them), and the visitor's page says so.

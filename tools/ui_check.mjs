@@ -3,7 +3,7 @@
 // --shots <dir>, writes the README screenshots. It never touches a real library: it makes its own
 // temporary data directories, serves on spare localhost ports, and shuts everything down.
 //
-//   cargo build && node tools/ui_check.mjs [--shots docs/screenshots] [--keep] [--all-sizes] [--only <scenario>]
+//   cargo build && node tools/ui_check.mjs [--shots docs/screenshots] [--keep] [--all-sizes] [--only <scenario>[,<scenario>]] [--look <dir>]
 //
 // The harness (tools/ui/harness.mjs) holds what is shared; each scenario is one file in tools/ui/
 // and runs in the order listed below, in the one browser page, on the same two nodes.
@@ -44,6 +44,7 @@ import { messyuser } from './ui/messyuser.mjs';
 import { messypeers } from './ui/messypeers.mjs';
 import { messydrop } from './ui/messydrop.mjs';
 import { messynotes } from './ui/messynotes.mjs';
+import { phone } from './ui/phone.mjs';
 
 async function main() {
   for (const port of [A_PORT, B_PORT, C_PORT, LOCAL_PORT, SETUP_PORT, CDP_PORT]) await portFree(port);
@@ -122,9 +123,11 @@ async function main() {
   // In order: signin is late because it takes the tab to the laptop and back, and the passkey kept
   // for localhost does not survive that. Everything after it starts from a fresh page and changes no
   // settings. layout, reviewfixes and the messy walks come before nodegone, which stops the mini.
-  const scenarios = { account, player, settings, lines, nodes, folders, projectfolders, plates, desktop, convert, localsync, firstrun, themes, signin, move, worker, playback, offline, sharelinks, sharein, comments, live, layout, reviewfixes, messyuser, messypeers, messydrop, messynotes, nodegone };
-  if (only && !scenarios[only]) throw new Error(`no scenario called ${only} (there are: ${Object.keys(scenarios).join(', ')})`);
-  for (const [name, run] of Object.entries(scenarios)) if (!only || only === name) await run(ctx);
+  const scenarios = { account, player, settings, lines, nodes, folders, projectfolders, plates, desktop, convert, localsync, firstrun, themes, signin, move, worker, playback, offline, sharelinks, sharein, comments, live, layout, reviewfixes, messyuser, messypeers, messydrop, messynotes, phone, nodegone };
+  const wanted = only?.split(',');
+  const missing = wanted?.find((n) => !scenarios[n]);
+  if (missing) throw new Error(`no scenario called ${missing} (there are: ${Object.keys(scenarios).join(', ')})`);
+  for (const [name, run] of Object.entries(scenarios)) if (!wanted || wanted.includes(name)) await run(ctx);
 }
 
 try { await main(); } catch (err) { failures.push(String(err.stack || err)); console.error(err); }
