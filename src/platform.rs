@@ -25,12 +25,25 @@ pub fn millis(d: std::time::Duration) -> u64 {
 
 /// Flushes a folder's entries to disk. Best effort: Windows can't open folders for this.
 pub fn sync_dir(dir: &Path) {
+    #[cfg(test)]
+    synced::note(dir);
     #[cfg(unix)]
     if let Ok(d) = std::fs::File::open(dir) {
         let _ = d.sync_all();
     }
     #[cfg(not(unix))]
     let _ = dir;
+}
+
+/// Flushes a finished file's bytes to disk.
+pub fn sync_file(file: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    synced::note(file);
+    // Writable: Windows refuses to flush a handle opened for reading.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(file)?
+        .sync_all()
 }
 
 /// How [`write_atomic`] treats the file.
@@ -617,6 +630,24 @@ pub async fn shutdown_signal() {
     #[cfg(not(windows))]
     {
         let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+/// What this thread flushed, for tests: nothing else shows that a flush was asked for.
+#[cfg(test)]
+pub mod synced {
+    use std::cell::RefCell;
+    use std::path::{Path, PathBuf};
+
+    thread_local!(static SEEN: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) });
+
+    pub(super) fn note(path: &Path) {
+        SEEN.with_borrow_mut(|s| s.push(path.to_owned()));
+    }
+
+    /// The paths flushed since the last call, in order.
+    pub fn take() -> Vec<PathBuf> {
+        SEEN.take()
     }
 }
 

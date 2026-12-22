@@ -334,8 +334,7 @@ fn stage_copy(
             let mode = if e.executable { 0o755 } else { 0o644 };
             fs::set_permissions(tmp, fs::Permissions::from_mode(mode))?;
         }
-        // Opened for writing: Windows refuses to flush a file opened only for reading.
-        fs::OpenOptions::new().write(true).open(tmp)?.sync_all()?;
+        crate::platform::sync_file(tmp)?;
     }
     Ok(fs::metadata(tmp)?.len() == e.size && hash_file(tmp)? == e.hash)
 }

@@ -365,10 +365,7 @@ fn publish(
     let (rel, full) = final_path(shared, content, kind, ext);
     fs::create_dir_all(full.parent().expect("shard dir"))?;
     // Data before rename: a crash must not leave a torn preview that is then served for good.
-    fs::OpenOptions::new()
-        .write(true)
-        .open(produced)?
-        .sync_all()?;
+    crate::platform::sync_file(produced)?;
     fs::rename(produced, &full)?;
     Ok(rel)
 }

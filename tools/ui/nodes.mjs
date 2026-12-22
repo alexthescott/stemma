@@ -156,8 +156,7 @@ export async function nodes(ctx) {
 
 }
 
-/** The sync page never says "in step" about what it could not read, and a page that was left behind
- *  while loading starts nothing. */
+/** The sync page never says "in step" about what it could not read. */
 export async function syncUnread(ctx) {
   const { page } = ctx;
   console.log('Sync page with failed reads');

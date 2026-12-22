@@ -670,10 +670,7 @@ fn keep_copy_before_migrating(conn: &Connection, version: usize) -> Result<(), D
         }
         conn.execute("VACUUM INTO ?1", [part.to_string_lossy()])?;
         owner_only(&part);
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(&part)
-            .and_then(|f| f.sync_all())
+        crate::platform::sync_file(&part)
             .and_then(|()| std::fs::rename(&part, &copy))
             .map_err(DbError::Copy)?;
     }

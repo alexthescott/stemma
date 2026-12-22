@@ -295,6 +295,20 @@ export async function localsync(ctx) {
     await page.waitFor("document.body.innerText.includes('no folders yet')", 'the sync removed', 30000);
     check(/Field Recordings/.test(await page.text()), 'after removing the sync the project is offered again as "not following"');
 
+    // Setup opened first, before any folder screen: a choice there is drawn at once.
+    const kept = "document.querySelector('.hub-this-computer .ls-card.sel input[name=mode]')?.value";
+    await page.go('#/sync/computer');
+    await page.waitFor(`${kept} === 'folder'`, 'the setup page');
+    await page.eval('window.__old = true');
+    await page.send('Page.reload');
+    await page.waitFor('!window.__old', 'the setup page opened first');
+    await page.waitFor(`${kept} === 'folder'`, 'what this computer keeps');
+    await page.click('.hub-this-computer input[name=mode][value=node]');
+    await page.waitFor(`${kept} === 'node'`, 'the setup page drawn again with the new choice', 8000);
+    check(true, 'choosing what this computer keeps redraws the setup page');
+    await page.click('.hub-this-computer input[name=mode][value=folder]');
+    await page.waitFor(`${kept} === 'folder'`, 'the first choice again', 8000);
+
     // The server answers nobody without the token.
     const noCookie = await fetch(`http://127.0.0.1:${LOCAL_PORT}/api/local/overview`);
     check(noCookie.status === 401, 'without the access token the local server refuses everything');

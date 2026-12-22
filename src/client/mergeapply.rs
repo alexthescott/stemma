@@ -31,15 +31,19 @@ pub struct PlanApplied {
 fn keep_in_trash(trash: &Path, rel: &str, from: &Path) -> Result<(), DownError> {
     let to = trash_slot(trash, rel)?;
     if fs::hard_link(from, &to).is_err() {
-        // On the disk before the original goes: this may be the only copy.
-        fs::copy(from, &to)
-            .and_then(|_| fs::OpenOptions::new().write(true).open(&to)?.sync_all())
+        copy_flushed(from, &to)
             .map_err(|x| failed("cannot keep a copy in the recovery folder", x))?;
     }
     if let Some(parent) = to.parent() {
         sync_dir(parent);
     }
     Ok(())
+}
+
+/// On the disk before the original goes: this may be the only copy.
+fn copy_flushed(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::copy(from, to)?;
+    crate::platform::sync_file(to)
 }
 
 #[derive(Clone, Copy)]
@@ -279,6 +283,25 @@ mod tests {
 
     use super::super::testkit::*;
     use super::*;
+
+    /// A power cut right after the original is replaced must not take the kept copy with it.
+    #[test]
+    fn a_copy_kept_in_the_trash_is_flushed_with_its_folder() {
+        use crate::platform::synced;
+        let d = tempfile::tempdir().unwrap();
+        let (from, trash) = (d.path().join("mix.wav"), d.path().join("trash"));
+        fs::write(&from, b"only copy").unwrap();
+        synced::take();
+        keep_in_trash(&trash, "takes/mix.wav", &from).unwrap();
+        assert_eq!(synced::take(), [trash.join("takes")]);
+        assert_eq!(fs::read(trash.join("takes/mix.wav")).unwrap(), b"only copy");
+
+        // Where the drive has no hard links.
+        let copy = trash.join("copy.wav");
+        copy_flushed(&from, &copy).unwrap();
+        assert_eq!(synced::take(), std::slice::from_ref(&copy));
+        assert_eq!(fs::read(copy).unwrap(), b"only copy");
+    }
 
     fn s(v: &[(&str, &[u8])]) -> BTreeMap<String, Vec<u8>> {
         v.iter().map(|(k, d)| ((*k).into(), d.to_vec())).collect()
