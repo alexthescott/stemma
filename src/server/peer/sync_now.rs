@@ -13,6 +13,8 @@ pub struct SyncRun {
     pub running: bool,
     pub finished_at: Option<u64>,
     pub error: Option<String>,
+    /// What succeeded only in part (access or labels that could not be read).
+    pub note: Option<String>,
 }
 
 /// Names of the peers worth pulling from for this project: paired, with an address, and the
@@ -55,11 +57,11 @@ pub async fn sync_status(
         "running": run.running,
         "finished_at": run.finished_at,
         "error": run.error,
+        "note": run.note,
     })))
 }
 
-/// Runs `stemma peer pull` as a separate process, so a slow download never stalls the server;
-/// returns at once.
+/// Starts a fetch from each node this project came from and returns at once.
 pub async fn sync_now(
     State(state): State<AppState>,
     Extension(sess): Extension<crate::server::session::Session>,
@@ -91,34 +93,16 @@ pub async fn sync_now(
         );
     }
     let st = state.clone();
-    let root = state.0.data_root.clone();
     tokio::task::spawn_blocking(move || {
-        let mut error = None;
+        let (mut error, mut note) = (None, None);
         for peer in &peers {
-            let out = std::env::current_exe().and_then(|exe| {
-                std::process::Command::new(exe)
-                    .arg("--data-dir")
-                    .arg(&root)
-                    .args(["peer", "pull", "--"])
-                    .arg(peer)
-                    .stdin(std::process::Stdio::null())
-                    .output()
-            });
-            match out {
-                Ok(o) if o.status.success() => {}
-                Ok(o) => {
-                    let full = String::from_utf8_lossy(&o.stderr).trim().to_owned();
-                    log_warn!("peer", "sync of {name} with {peer} failed: {full}");
-                    // Anyone who can view the project sees this, so only the first line,
-                    // without the rest of whatever the command printed.
-                    let msg: String = full
-                        .lines()
-                        .next()
-                        .unwrap_or("")
-                        .chars()
-                        .take(200)
-                        .collect();
-                    error = Some(format!("{peer}: {msg}"));
+            // Anyone who can view the project sees these: one line each, never the whole output.
+            match crate::server::nodes::fetch_from(&st, peer) {
+                Ok(result) => {
+                    let mine = format!("{name}: ");
+                    let skipped = crate::server::nodes::skipped_notes(&result);
+                    let about_this = skipped.iter().find_map(|n| n.strip_prefix(&mine));
+                    note = about_this.map(|n| format!("{peer}: {n}")).or(note);
                 }
                 Err(e) => error = Some(format!("{peer}: {e}")),
             }
@@ -129,6 +113,7 @@ pub async fn sync_now(
                 running: false,
                 finished_at: Some(now()),
                 error,
+                note,
             },
         );
     });

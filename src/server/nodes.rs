@@ -754,22 +754,62 @@ pub async fn start_job(
         .await?;
 
     let id = register_job(&state, &peer, &body.action)?;
-    let named = format!("node job {id} ({} with {peer})", body.action);
-    log_info!("nodes", "{named} started");
-    let (st, root, job_id) = (state.clone(), state.0.data_root.clone(), id.clone());
-    let progress = progress_path(&state, &id);
+    let (st, job_id) = (state.clone(), id.clone());
     tokio::task::spawn_blocking(move || {
-        let began = std::time::Instant::now();
-        let (result, error) = run_job_process(&root, &args, &progress);
-        let _ = std::fs::remove_file(&progress);
-        let took = began.elapsed().as_secs_f32();
-        match &error {
-            Some(e) => log_warn!("nodes", "{named} failed after {took:.1}s: {e}"),
-            None => log_info!("nodes", "{named} finished in {took:.1}s"),
-        }
-        finish_job(&st, &job_id, result, error);
+        let _ = run_job(&st, &job_id, &format!("{} with {peer}", body.action), &args);
     });
     Ok((StatusCode::ACCEPTED, Json(json!({ "id": id }))))
+}
+
+/// Runs a registered job to its end and records how it went. Blocks: call it off the async threads.
+fn run_job(state: &AppState, id: &str, what: &str, args: &[String]) -> Result<Value, String> {
+    log_info!("nodes", "node job {id} ({what}) started");
+    let progress = progress_path(state, id);
+    let began = std::time::Instant::now();
+    let (result, error) = run_job_process(&state.0.data_root, args, &progress);
+    let _ = std::fs::remove_file(&progress);
+    let took = began.elapsed().as_secs_f32();
+    match &error {
+        Some(e) => log_warn!(
+            "nodes",
+            "node job {id} ({what}) failed after {took:.1}s: {e}"
+        ),
+        None => log_info!("nodes", "node job {id} ({what}) finished in {took:.1}s"),
+    }
+    for note in result.iter().flat_map(skipped_notes) {
+        log_warn!("nodes", "node job {id} ({what}): {note}");
+    }
+    finish_job(state, id, result.clone(), error.clone());
+    match error {
+        Some(e) => Err(e),
+        None => Ok(result.unwrap_or(Value::Null)),
+    }
+}
+
+/// What a pull left out while still succeeding (`pull_report_json`), one sentence each.
+pub(super) fn skipped_notes(result: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    for p in result["projects"].as_array().into_iter().flatten() {
+        let project = p["project"].as_str().unwrap_or_default();
+        for (key, what) in [
+            ("access_skipped", "who may use it was not brought in step"),
+            ("meta_skipped", "labels and notes were not synced"),
+            ("picture_skipped", "its picture was not synced"),
+        ] {
+            if let Some(why) = p[key].as_str() {
+                out.push(format!("{project}: {what} this time: {why}"));
+            }
+        }
+    }
+    out
+}
+
+/// Fetches everything `peer` shares, as the node page's fetch does: listed with the other jobs, and
+/// refused while another transfer with that node runs. Blocks.
+pub(super) fn fetch_from(state: &AppState, peer: &str) -> Result<Value, String> {
+    let args = job_args("fetch", peer, None, &[]).map_err(|e| e.message)?;
+    let id = register_job(state, peer, "fetch").map_err(|e| e.message)?;
+    run_job(state, &id, &format!("fetch with {peer}"), &args)
 }
 
 /// The one line worth showing from a failed job's stderr: the first that is not a warning, since
@@ -824,7 +864,20 @@ mod job_failure_reason_tests {
 
 #[cfg(test)]
 mod job_args_tests {
-    use super::{job_args, last_json_line};
+    use super::{job_args, last_json_line, skipped_notes};
+
+    #[test]
+    fn a_pull_that_left_something_out_says_what() {
+        let r = serde_json::json!({ "projects": [
+            { "project": "ep", "access_skipped": null, "meta_skipped": "bad note" },
+            { "project": "lp", "picture_skipped": null },
+        ]});
+        assert_eq!(
+            skipped_notes(&r),
+            ["ep: labels and notes were not synced this time: bad note"]
+        );
+        assert_eq!(skipped_notes(&serde_json::Value::Null).len(), 0);
+    }
 
     fn args(action: &str, project: Option<&str>, lines: &[&str]) -> Result<Vec<String>, String> {
         let lines: Vec<String> = lines.iter().map(std::string::ToString::to_string).collect();

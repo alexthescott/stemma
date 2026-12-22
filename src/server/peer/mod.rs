@@ -278,6 +278,20 @@ pub async fn require_peer(
             "this request was already used",
         )));
     }
+    if limit > MAX_BODY {
+        // Only a node that may push gets to make this one hold a big body in memory.
+        let uid = parts
+            .uri
+            .path()
+            .split('/')
+            .nth(4)
+            .unwrap_or_default()
+            .to_owned();
+        let may = state.with_read(move |r| r.peer_push_project(id, &uid));
+        if may.await?.is_none() {
+            return Err(ApiError::not_found("no such project"));
+        }
+    }
     let body = read_signed_body(body, &h, &ip, &state, limit).await?;
     let mut req = Request::from_parts(parts, Body::from(body));
     req.extensions_mut().insert(PeerIdentity(peer));
