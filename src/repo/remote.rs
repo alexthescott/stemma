@@ -156,31 +156,22 @@ impl Repo {
     /// Snapshots reachable from this node's own line heads that are not already in the history
     /// of any snapshot in `have` (ids this node doesn't know are ignored).
     pub fn snapshots_since(&self, project: super::ProjectId, have: &[Hash]) -> Result<Vec<Hash>> {
-        let mut known: HashSet<Hash> = HashSet::new();
-        let mut stack: Vec<Hash> = have
+        let have: Vec<Hash> = have
             .iter()
             .filter(|h| self.has_snapshot(h).unwrap_or(false))
             .copied()
             .collect();
-        while let Some(id) = stack.pop() {
-            if known.insert(id) {
-                stack.extend(self.snapshot(&id)?.snapshot.parents);
-            }
-        }
-        let mut seen: HashSet<Hash> = HashSet::new();
-        let mut out = Vec::new();
-        let mut stack: Vec<Hash> = self
+        let known = self.edges_from(&have)?;
+        let heads: Vec<Hash> = self
             .local_refs(project)?
             .into_iter()
             .filter_map(|(_, h)| h)
             .collect();
-        while let Some(id) = stack.pop() {
-            if known.contains(&id) || !seen.insert(id) {
-                continue;
-            }
-            stack.extend(self.snapshot(&id)?.snapshot.parents);
-            out.push(id);
-        }
+        let mut out: Vec<Hash> = self
+            .edges_from(&heads)?
+            .into_keys()
+            .filter(|id| !known.contains_key(id))
+            .collect();
         out.sort();
         Ok(out)
     }

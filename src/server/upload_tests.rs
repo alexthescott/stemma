@@ -1707,6 +1707,7 @@ async fn an_upload_whose_content_left_the_store_is_refused_and_can_be_sent_again
         let r = put_upload_file(&e.app, &id, path, data, &tok, &csrf).await;
         assert_eq!(r.status, StatusCode::OK);
     }
+    e.state.blobs().sync_barrier().unwrap();
     let blobs = Repo::open(&e.dd).unwrap();
     assert!(blobs
         .blobs()

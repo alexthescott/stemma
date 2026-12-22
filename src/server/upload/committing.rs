@@ -6,6 +6,7 @@ use super::{not_found, Upload};
 use crate::model::{Hash, Manifest};
 use crate::repo::CommitInfo;
 use crate::repo::{Access, Repo, RepoError};
+use crate::server::error::blocking;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -89,6 +90,9 @@ pub async fn commit(
     Json(body): Json<CommitBody>,
 ) -> ApiResult<Response> {
     let req = CommitRequest::parse(body)?;
+    // One flush for every file received, before the database is held.
+    let st = state.clone();
+    blocking(move || st.blobs().sync_barrier()).await??;
     // Claim the session so a double-click can't commit twice; put it back unless it succeeded.
     let up = state
         .0
@@ -100,7 +104,11 @@ pub async fn commit(
     let st = state.clone();
     let outcome = state
         .with_repo(move |r| {
-            let out = save_upload(r, &up, req, &sess);
+            // What arrived since; usually nothing.
+            let out = match st.blobs().sync_barrier() {
+                Ok(()) => save_upload(r, &up, req, &sess),
+                Err(e) => Err(e.into()),
+            };
             let put_back = match &out {
                 Ok(Outcome::Done { .. }) => None,
                 Ok(Outcome::Gone(paths)) => {

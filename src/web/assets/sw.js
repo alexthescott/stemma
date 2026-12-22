@@ -9,6 +9,8 @@ const AUDIO = 'stemma-audio-v1';
 const PREVIEW_KINDS = ['thumb256', 'thumb1024', 'waveform'];
 const MAX_PREVIEWS = 1500;
 const MAX_LISTINGS = 200;
+const TRIM_EVERY = 25;
+let sinceTrim = 0;
 const OFFLINE_HEADER = 'x-stemma-offline';
 function classify(url) {
     const parts = url.pathname.replace(/^\//, '').split('/');
@@ -48,7 +50,9 @@ async function keep(request, response, kind) {
         if (etag && (await cache.match(request))?.headers.get('etag') === etag)
             return;
         await cache.put(request, response);
-        await trim(cache, kind, kind === 'validated' ? MAX_PREVIEWS : MAX_LISTINGS);
+        // Reading every key costs more than the few extra answers kept in between.
+        if (sinceTrim++ % TRIM_EVERY === 0)
+            await trim(cache, kind, kind === 'validated' ? MAX_PREVIEWS : MAX_LISTINGS);
     }
     catch { /* full, or storage is blocked: this answer just is not kept */ }
 }
@@ -72,6 +76,13 @@ async function apiGet(request, kind) {
 }
 async function shellGet(request) {
     const cache = await caches.open(SHELL);
+    // This build's files never change. Another build's address may answer with this build's file, not
+    // marked immutable, so only a marked copy is good without asking.
+    if (new URL(request.url).pathname.startsWith('/v/')) {
+        const kept = await cache.match(request);
+        if (kept?.headers.get('cache-control')?.includes('immutable'))
+            return kept;
+    }
     try {
         const response = await fetch(request);
         if (response.ok)

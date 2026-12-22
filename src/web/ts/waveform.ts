@@ -43,7 +43,7 @@ export function waveformPlayer({ key, peaks = null!, duration = 0, status = '', 
   let raf = 0;
   const tick = () => {
     raf = 0;
-    draw();
+    draw(false);
     if (!audio.paused && !audio.ended && wrap.isConnected) raf = requestAnimationFrame(tick);
   };
   const kick = () => { if (!raf) raf = requestAnimationFrame(tick); };
@@ -101,10 +101,11 @@ export function waveformPlayer({ key, peaks = null!, duration = 0, status = '', 
   let loading_ = loading;
   let loadRaf = 0;
 
-  function draw() {
+  let drawn = '';
+  /** `always` false: only when something would look different (a playing track asks every frame). */
+  function draw(always = true) {
     if (attached && !wrap.isConnected) { ac.abort(); return; }
-    const surface = painter.begin();
-    if (!ready) { painter.placeholder(surface, { loading: loading_, status: currentStatus }); time.textContent = '\u2013'; drawMarks(); return; }
+    if (!ready) { painter.placeholder(painter.begin(), { loading: loading_, status: currentStatus }); time.textContent = '\u2013'; drawMarks(); return; }
     const dur = totalDur();
     const progress = playheadFrac();
     for (const b of [zoomIn, zoomOut, zoomFit]) b.disabled = maxZoom() < 2;
@@ -114,7 +115,11 @@ export function waveformPlayer({ key, peaks = null!, duration = 0, status = '', 
       view.start = followPlayhead(view.start, view.len, progress, peaks.length, bars());
       clampView();
     }
-    painter.wave(surface, { peaks, viewStart: view.start, viewLen: view.len, progress, hasDuration: !!dur, status: currentStatus });
+    const px = canvas.clientWidth * (window.devicePixelRatio || 1);
+    const sig = [view.start, view.len, Math.round(((progress - view.start) / view.len) * px), px, canvas.clientHeight, dur, currentStatus].join();
+    if (!always && sig === drawn) return;
+    drawn = sig;
+    painter.wave(painter.begin(), { peaks, viewStart: view.start, viewLen: view.len, progress, hasDuration: !!dur, status: currentStatus });
     time.textContent = `${fmtTime(audio.currentTime, dur)} / ${fmtTime(dur, dur)}`;
     drawMarks();
   }
@@ -188,10 +193,10 @@ export function waveformPlayer({ key, peaks = null!, duration = 0, status = '', 
     wrap.dispatchEvent(new Event('stemma-wave-ready', { bubbles: true }));
   };
 
-  on(audio, 'timeupdate', draw);
-  on(audio, 'loadedmetadata', draw);
-  on(window, 'resize', draw);
-  on(window, 'stemma-theme', draw);
+  on(audio, 'timeupdate', () => draw());
+  on(audio, 'loadedmetadata', () => draw());
+  on(window, 'resize', () => draw());
+  on(window, 'stemma-theme', () => draw());
   requestAnimationFrame(() => { attached = true; sync(); draw(); if (!audio.paused) kick(); startLoading(); });
   return wrap;
 }

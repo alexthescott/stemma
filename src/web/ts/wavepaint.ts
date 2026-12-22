@@ -49,6 +49,14 @@ export function createPainter(canvas: HTMLCanvasElement) {
     if (!dither || dither.color !== ink || dither.ctx !== ctx) dither = { color: ink, ctx, pattern: ditherPattern(ctx, ink) };
     return dither.pattern;
   };
+  // The bars change with the window or the size, not with the playhead.
+  let shown: { peaks: number[]; start: number; len: number; across: number; levels: number[] } | null = null;
+  const levelsOf = (f: WaveFrame, across: number) => {
+    if (!shown || shown.peaks !== f.peaks || shown.start !== f.viewStart || shown.len !== f.viewLen || shown.across !== across) {
+      shown = { peaks: f.peaks, start: f.viewStart, len: f.viewLen, across, levels: visibleBars(f.peaks, f.viewStart, f.viewLen, across) };
+    }
+    return shown.levels;
+  };
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   function begin() {
@@ -75,7 +83,7 @@ export function createPainter(canvas: HTMLCanvasElement) {
   }
 
   function wave({ ctx, w, hgt }: { ctx: CanvasRenderingContext2D; w: number; hgt: number }, f: WaveFrame) {
-    const levels = visibleBars(f.peaks, f.viewStart, f.viewLen, barsAcross(canvas.clientWidth));
+    const levels = levelsOf(f, barsAcross(canvas.clientWidth));
     const bars = levels.length;
     const pitch = w / bars;
     const played = color('--accent', '#ff4a1c');
@@ -88,10 +96,12 @@ export function createPainter(canvas: HTMLCanvasElement) {
     const drawBars = (fill: string | CanvasPattern) => {
       ctx.fillStyle = fill;
       const pattern = typeof fill === 'string' ? null : fill;
+      const at = new DOMMatrix();
+      at.f = mid;
       for (let i = 0; i < bars; i++) {
         const half = Math.max(1, Math.round((levels[i] * usable) / 2));
         const { x, w: bw, phase } = slots[i];
-        if (pattern) { pattern.setTransform(new DOMMatrix([1, 0, 0, 1, x + phase, mid])); ctx.fillStyle = pattern; }
+        if (pattern) { at.e = x + phase; pattern.setTransform(at); ctx.fillStyle = pattern; }
         ctx.fillRect(x, mid - half, bw, half * 2);
       }
       pattern?.setTransform(new DOMMatrix());

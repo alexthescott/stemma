@@ -8,7 +8,7 @@ use super::{
 };
 use crate::ingest::IgnoreRules;
 use crate::server::error::blocking;
-use crate::store::{ingest_reader, StoreError};
+use crate::store::{ingest_reader_unsynced, StoreError};
 use axum::extract::{Path, Request, State};
 use axum::{Extension, Json};
 use serde_json::{json, Value};
@@ -88,7 +88,8 @@ fn unpack_zip(
                 let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
                 // Never read past what the entry declared, whatever its stream claims.
                 let limit = entry.size();
-                let rec = ingest_reader(blobs, &mut (&mut entry).take(limit)).map_err(store_err)?;
+                let rec = ingest_reader_unsynced(blobs, &mut (&mut entry).take(limit))
+                    .map_err(store_err)?;
                 // Read to the entry's end: nothing may be left, and reaching it makes the zip
                 // reader check the CRC.
                 let mut past = [0u8; 1];

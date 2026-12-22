@@ -188,7 +188,6 @@ async fn store_from_slot(
                 false,
             ),
         };
-        blobs.sync_barrier()?;
         Ok::<_, crate::store::StoreError>((rec, cloned))
     })
     .await?;

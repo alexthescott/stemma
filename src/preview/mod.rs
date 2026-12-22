@@ -364,6 +364,11 @@ fn publish(
 ) -> Result<String, Failure> {
     let (rel, full) = final_path(shared, content, kind, ext);
     fs::create_dir_all(full.parent().expect("shard dir"))?;
+    // Data before rename: a crash must not leave a torn preview that is then served for good.
+    fs::OpenOptions::new()
+        .write(true)
+        .open(produced)?
+        .sync_all()?;
     fs::rename(produced, &full)?;
     Ok(rel)
 }
@@ -427,6 +432,13 @@ fn process(shared: &Shared, job: &Job) {
     }
 
     let materialize = || -> Result<(), Failure> {
+        if shared
+            .blobs
+            .clone_out(&job.content, &input)
+            .unwrap_or(false)
+        {
+            return Ok(());
+        }
         let file = File::create(&input)?;
         write_file(&*shared.blobs, &job.chunks, BufWriter::new(file))?;
         Ok(())

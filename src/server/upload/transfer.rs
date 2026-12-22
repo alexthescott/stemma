@@ -3,7 +3,7 @@ use super::super::session::Session;
 use super::super::storage::Room;
 use super::super::AppState;
 use super::{classify, refuse_bad_name, skip_ignored, with_upload, Staged, Verdict};
-use crate::store::ingest_reader;
+use crate::store::ingest_reader_unsynced;
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, Request, State};
 use axum::{Extension, Json};
@@ -70,7 +70,8 @@ async fn ingest_stream(state: &AppState, body: Body, room: &mut Room) -> ApiResu
     let st = state.clone();
     let worker = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        ingest_reader(
+        // Durable at the save (`commit`): until then nothing names these chunks.
+        ingest_reader_unsynced(
             st.blobs(),
             ChannelReader {
                 rx,

@@ -99,17 +99,20 @@ export class Tree {
     const files: StagedFile[] = [];
     const dirs: string[] = [];
     const f = this.files.get(path);
-    if (f) { files.push(f); this.files.delete(path); }
-    for (const [k, v] of [...this.files]) if (within(k, path)) { files.push(v); this.files.delete(k); }
+    // A file has nothing under it.
+    if (f) { this.files.delete(path); return { files: [f], dirs }; }
+    for (const [k, v] of this.files) if (within(k, path)) { files.push(v); this.files.delete(k); }
     if (this.dirs.delete(path)) dirs.push(path);
-    for (const d of [...this.dirs]) if (within(d, path)) { dirs.push(d); this.dirs.delete(d); }
+    for (const d of this.dirs) if (within(d, path)) { dirs.push(d); this.dirs.delete(d); }
     return { files, dirs };
   }
 
   snapshotOf(path: string) {
+    const file = this.files.get(path);
+    if (file) return { files: [file], dirs: [] };
     const files: StagedFile[] = [];
     const dirs: string[] = [];
-    for (const [k, v] of this.files) if (k === path || within(k, path)) files.push(v);
+    for (const [k, v] of this.files) if (within(k, path)) files.push(v);
     for (const d of this.dirs) if (d === path || within(d, path)) dirs.push(d);
     return { files, dirs };
   }

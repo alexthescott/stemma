@@ -34,7 +34,7 @@ Still out of scope:
 ```
 src/main.rs        CLI entry
 src/model/         hashes, manifests, snapshots, canonical encoding
-src/platform.rs    OS paths, the clock, folder sync
+src/platform.rs    OS paths, the clock, fsync of folders, atomic writes
 src/store/         BlobStore, LooseFileStore, chunking
 src/db/            SQLite schema and append-only migrations
 src/ingest/        folder walking, normalization, ignore rules
@@ -86,7 +86,7 @@ A small menu-bar app (macOS and Windows; Linux deferred) that shows backup and s
 
 ## 13a2. Files-only sync and the local web UI (owner-approved)
 
-A computer that only syncs folders doesn't keep a store; the node is the source of truth. A diverged folder is reconciled in the web UI (the `#/folders` section of the main app, opened on the node's own computer, or served by `stemma serve` with no data directory configured; never from another device, see "Which page am I?" in `docs/sync-model.md`; a project's page shows its local folder beside the node's version), with `stemma reconcile` as the same thing on the command line. Pushing, bringing changes in, stashing and taking theirs are always explicit; the only background work is a read-only look (hourly by `stemma watch`, every 15 minutes by the tray). Anything that would replace a file the node has never seen keeps a copy in `.stemma-trash/` first. See `docs/sync-model.md` (Files-only mode) and `docs/archive/BUILD_PLAN.md` Part L.
+A computer that only syncs folders doesn't keep a store; the node is the source of truth. A diverged folder is reconciled in the web UI (the `#/folders` section of the main app, opened on the node's own computer, or served by `stemma serve` with no data directory configured; never from another device, see "Which page am I?" in `docs/sync-model.md`; a project's page shows its local folder beside the node's version), with `stemma reconcile` as the same thing on the command line. Pushing, bringing changes in, stashing and taking theirs are always explicit; the only background work is read-only: a look at each folder (hourly by `stemma watch`, every 15 minutes by the tray, every 5 minutes by the server on the folder's computer) and the tray's check of each line's head every 60 seconds. Anything that would replace a file the node has never seen keeps a copy in `.stemma-trash/` first. See `docs/sync-model.md` (Files-only mode) and `docs/archive/BUILD_PLAN.md` Part L.
 
 ## 13b. Working notes for Claude (learned from past sessions)
 

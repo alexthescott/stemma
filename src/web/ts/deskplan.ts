@@ -2,7 +2,7 @@ import { byName, fmtDay } from './dom.js';
 // Pure functions over editmodel.ts, tested with Node (tests/ui/deskplan.test.mjs); desktop.ts owns
 // the elements and the state and calls these.
 import {
-  applyAll, listDir, uniqueName, parentOf, baseName, join, within,
+  listDir, uniqueName, parentOf, baseName, join, within,
 } from './editmodel.js';
 import type { EditOp, StagedFile, Tree } from './editmodel.js';
 import { kindLabel } from './deskutil.js';
@@ -118,12 +118,12 @@ export function buildListing(staged: Tree, dir: string, baseDirs: Set<string>, s
   *  `opFor` returns null to skip a path or throws to refuse; the first refusal becomes `{ error }`. */
 export function planSequence(staged: Tree, paths: string[], opFor: (trial: Tree, path: string) => EditOp | null): ChangePlan {
   const ops: EditOp[] = [];
-  let trial = staged;
+  const trial = staged.clone();
   try {
     for (const path of paths) {
       const op = opFor(trial, path);
       if (!op) continue;
-      trial = applyAll(trial, [op]);
+      trial.apply(op);
       ops.push(op);
     }
   } catch (e) {

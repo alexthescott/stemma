@@ -2754,7 +2754,8 @@ fn a_files_history_holds_only_the_versions_that_changed_it() {
     let v5 = put(&mut r, p, "main", &[("notes.txt", b"3")], "song removed");
     let ids = |path: &str| -> Vec<Hash> {
         let log = r.log(p, "main").unwrap();
-        r.log_touching(log, path)
+        r.steps_of(log)
+            .and_then(|s| s.touching(&Default::default(), r.blobs(), path))
             .unwrap()
             .into_iter()
             .map(|i| i.id)
@@ -2796,7 +2797,8 @@ fn a_folders_history_counts_changes_anywhere_inside_it_and_merges_count_once() {
     );
     let ids: Vec<Hash> = {
         let log = r.log(p, "main").unwrap();
-        r.log_touching(log, "stems/")
+        r.steps_of(log)
+            .and_then(|s| s.touching(&Default::default(), r.blobs(), "stems/"))
             .unwrap()
             .into_iter()
             .map(|i| i.id)
@@ -2816,7 +2818,13 @@ fn a_folders_history_counts_changes_anywhere_inside_it_and_merges_count_once() {
         "other",
     );
     let log = r.log(p, "main").unwrap();
-    assert_eq!(r.log_touching(log, "stems").unwrap().len(), 2);
+    assert_eq!(
+        r.steps_of(log)
+            .and_then(|s| s.touching(&Default::default(), r.blobs(), "stems"))
+            .unwrap()
+            .len(),
+        2
+    );
 }
 
 // A damaged history never leads to deleting what it might still need.

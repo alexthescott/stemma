@@ -57,11 +57,10 @@ impl Repo {
         for (id, name) in rows {
             // Reachable from the project's lines, so a fork counts the history it started from
             // even though those versions are filed under the project it was forked from.
-            let snapshots = self.project_snapshot_ids(id)?;
-            let mut manifests = Vec::with_capacity(snapshots.len());
-            for s in &snapshots {
-                manifests.push(self.snapshot(s)?.snapshot.manifest_id);
-            }
+            let log = self.project_log(id)?;
+            let mut snapshots: Vec<Hash> = log.iter().map(|i| i.id).collect();
+            snapshots.sort();
+            let mut manifests: Vec<Hash> = log.iter().map(|i| i.snapshot.manifest_id).collect();
             manifests.sort();
             manifests.dedup();
             projects.push(ProjectInputs {

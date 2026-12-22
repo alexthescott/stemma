@@ -530,22 +530,28 @@ pub async fn log(
 ) -> ApiResult<Json<Value>> {
     let line = q.line.unwrap_or_else(|| DEFAULT_REF.to_owned());
     let all = q.all.is_some();
-    let snapshots = state
+    // Only ever compared with paths in file lists; never joined onto a filesystem path.
+    let path = q.path.filter(|p| !p.trim_matches('/').is_empty());
+    let steps = state
         .with_read(move |r| {
             let pid = r.require(&project, sess.who(), Access::Viewer)?;
-            let mut log = if all {
+            let log = if all {
                 r.project_log(pid)?
             } else {
                 r.log(pid, &line)?
             };
-            // Only ever compared with manifest paths; never joined onto a filesystem path.
-            if let Some(path) = q
-                .path
-                .as_deref()
-                .filter(|p| !p.trim_matches('/').is_empty())
-            {
-                log = r.log_touching(log, path)?;
-            }
+            r.steps_of(log)
+        })
+        .await?;
+    // File lists are read off the connection: a long history must not hold up other requests.
+    let st = state.clone();
+    let log = blocking(move || match path {
+        Some(p) => steps.touching(&st.0.diffs, st.blobs(), &p),
+        None => Ok(steps.into_log()),
+    })
+    .await??;
+    let snapshots = state
+        .with_read(move |r| {
             let sigs = r.signature_status(&log.iter().map(|i| i.id).collect::<Vec<_>>())?;
             Ok(log
                 .iter()

@@ -63,6 +63,51 @@ fn with_versioned_assets(html: &str, id: &str) -> String {
     out
 }
 
+/// Every module the page's entry reaches through static imports, nearest first. Preloading them
+/// all fetches them side by side; a missing one costs a round trip for each level below it.
+fn page_modules() -> &'static [String] {
+    static MODULES: OnceLock<Vec<String>> = OnceLock::new();
+    MODULES.get_or_init(|| {
+        let mut found = vec!["app.js".to_owned()];
+        let mut next = 0;
+        while let Some(name) = found.get(next) {
+            next += 1;
+            let Some(file) = Assets::get(name) else {
+                continue;
+            };
+            for import in static_imports(&String::from_utf8_lossy(&file.data)) {
+                if !found.contains(&import) {
+                    found.push(import);
+                }
+            }
+        }
+        found
+    })
+}
+
+/// The `./x.js` names in `import ... from './x.js'`, `import './x.js'` and `export ... from`.
+/// `import('./x.js')` is loaded when asked for, so it is left out.
+fn static_imports(js: &str) -> Vec<String> {
+    js.split("'./")
+        .zip(js.split("'./").skip(1))
+        .filter(|(before, _)| {
+            let before = before.trim_end();
+            before.ends_with("from") || before.ends_with("import")
+        })
+        .filter_map(|(_, after)| Some(after.split_once('\'')?.0.to_owned()))
+        .collect()
+}
+
+const PRELOADS: &str = "<!-- modulepreload: src/server/assets.rs -->";
+
+fn with_preloads(html: &str) -> String {
+    let links: Vec<String> = page_modules()
+        .iter()
+        .map(|m| format!("<link rel=\"modulepreload\" href=\"/{m}\">"))
+        .collect();
+    html.replacen(PRELOADS, &links.join("\n"), 1)
+}
+
 pub async fn serve_asset(method: axum::http::Method, uri: Uri, headers: HeaderMap) -> Response {
     // The app and its files are only ever read. TRACE, PUT and the rest get no page back.
     if method != axum::http::Method::GET && method != axum::http::Method::HEAD {
@@ -101,7 +146,11 @@ pub async fn serve_asset(method: axum::http::Method, uri: Uri, headers: HeaderMa
         return (StatusCode::NOT_MODIFIED, cache).into_response();
     }
     let body = if page {
-        with_versioned_assets(&String::from_utf8_lossy(&file.data), build_id()).into_bytes()
+        with_versioned_assets(
+            &with_preloads(&String::from_utf8_lossy(&file.data)),
+            build_id(),
+        )
+        .into_bytes()
     } else {
         file.data.into_owned()
     };
@@ -115,7 +164,27 @@ pub async fn serve_asset(method: axum::http::Method, uri: Uri, headers: HeaderMa
 
 #[cfg(test)]
 mod tests {
-    use super::with_versioned_assets;
+    use super::{
+        page_modules, static_imports, with_preloads, with_versioned_assets, Assets, PRELOADS,
+    };
+
+    #[test]
+    fn the_page_preloads_every_module_it_will_import() {
+        let page = Assets::get("index.html").unwrap();
+        let html = with_preloads(&String::from_utf8_lossy(&page.data));
+        assert!(!html.contains(PRELOADS));
+        assert!(page_modules().len() > 50, "{:?}", page_modules());
+        for m in page_modules() {
+            assert!(Assets::get(m).is_some(), "{m} is imported but missing");
+            assert_eq!(html.matches(&format!("href=\"/{m}\"")).count(), 1, "{m}");
+        }
+    }
+
+    #[test]
+    fn only_static_imports_are_preloaded() {
+        let js = "import { a } from './a.js';\nimport './b.js';\nexport * from './c.js';\nconst d = () => import('./d.js');";
+        assert_eq!(static_imports(js), ["a.js", "b.js", "c.js"]);
+    }
 
     #[test]
     fn only_scripts_and_styles_are_versioned_and_theme_js_is_left_alone() {

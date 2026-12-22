@@ -148,7 +148,7 @@ pub fn objects_of(blobs: &dyn BlobStore, manifests: &[Hash]) -> HashSet<Hash> {
     let mut out = HashSet::new();
     for id in manifests {
         let manifest = match blobs.get(id) {
-            Ok(bytes) => Manifest::decode(&bytes).map_err(|e| e.to_string()),
+            Ok(bytes) => Manifest::decode_stored(&bytes, id).map_err(|e| e.to_string()),
             Err(crate::store::StoreError::Missing(_)) => continue,
             Err(e) => Err(e.to_string()),
         };

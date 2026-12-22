@@ -85,7 +85,7 @@ A person with an account on node A signs in on node B without a second password.
 - A session lasts a day at most; then the person signs in through A again. Sooner when their password changes on A (from the page, a reset link or `stemma user passwd`) or their account is removed there: A tells each paired node (`POST /api/peer/signout`, signed), which ends that person's sessions at once. A node only ever signs out people it vouched for. A node that is off misses the notice; its session still ends within the day. A only vouches for its own accounts, never for someone another node signed in there.
 - An account another node vouches for is never an admin. It stays a member however it is asked (`Repo::set_role` refuses); admin on this node is a separate account made here. See `docs/threat-model.md`.
 - The message formats are in `src/identity/signin.rs`; the HTTP is `src/server/vouch.rs`.
-2. **Watch mode.** Resolved: `stemma watch` only looks (read-only; the server's own fetch runs every five minutes) and never sends or changes anything.
+2. **Watch mode.** Resolved: `stemma watch` only looks (read-only; the server's own look runs every five minutes) and never sends or changes anything.
 
 ## Moving an account's home (built)
 
@@ -201,7 +201,7 @@ refuses stays refused. With no node, what was kept is shown under the offline ba
 never kept, and the folder is safe to delete at any time. `client::webcache` holds the list of what may be kept.
 
 States, from the folder against the base and the base against the line's head: in sync, changed here, node is ahead,
-diverged, plus node not reachable and folder not found. A background fetch (every five minutes, read-only) refreshes them; it never
+diverged, plus node not reachable and folder not found. A background look (every five minutes, read-only) refreshes them; it never
 moves data. Everything that does is a button or a command:
 
 | Op | Effect |
@@ -358,7 +358,7 @@ the page's "syncing now" band and speed meters. It is read from the running serv
 every window on that server, and by the tray once the tray reads it.
 
 **The look** is never sent continuously. It runs on a visit (when the last look is over 60 s old), on the refresh button, on
-"Check now", and in the background (`stemma watch` hourly, the tray every 15 minutes plus a once-a-minute head check (step 6 below), and the server's own fetch every five minutes; hashes are cached by size and time, so a quiet folder costs one request). It is read-only: it never
+"Check now", and in the background (`stemma watch` hourly, the tray every 15 minutes plus a once-a-minute head check (step 6 below), and the server's own look every five minutes; hashes are cached by size and time, so a quiet folder costs one request). It is read-only: it never
 moves a file.
 
 Fetch sequence for the tray (implemented in `src/tray/shell.rs`; the Mac mini check is still open, see `docs/archive/BUILD_PLAN.md` Part L):

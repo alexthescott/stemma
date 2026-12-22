@@ -19,6 +19,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const USED_TTL: Duration = Duration::from_secs(60);
+/// A figure this old is not used at all: uploads are rare enough to wait for a new one.
+const USED_MAX: Duration = Duration::from_secs(600);
 const REPORT_TTL: Duration = Duration::from_secs(120);
 
 #[derive(Default)]
@@ -33,11 +35,15 @@ struct Cached {
 }
 
 #[derive(Default)]
-pub struct Meter(Mutex<Cached>);
+pub struct Meter {
+    cached: Mutex<Cached>,
+    /// Held while the drive is walked, so uploads arriving together start one walk.
+    measuring: tokio::sync::Mutex<()>,
+}
 
 impl Meter {
     fn lock(&self) -> std::sync::MutexGuard<'_, Cached> {
-        self.0.lock_or_recover()
+        self.cached.lock_or_recover()
     }
 
     #[cfg(all(test, unix))] // its one test is unix-only (it makes tmp/ read-only)
@@ -56,22 +62,27 @@ fn read_limit(root: &std::path::Path) -> Option<u64> {
 
 impl AppState {
     pub(super) async fn capacity(&self) -> ApiResult<Capacity> {
-        let (stale, limit_stale) = {
+        let (age, limit_stale) = {
             let m = self.0.storage.lock();
             (
-                m.used.is_none_or(|(at, _)| at.elapsed() > USED_TTL),
+                m.used.map(|(at, _)| at.elapsed()),
                 m.limit_read.is_none_or(|at| at.elapsed() > USED_TTL),
             )
         };
         let root = self.0.data_root.clone();
-        if stale {
-            let blobs = self.0.blobs.clone();
-            let used = blocking(move || storage::used_bytes(blobs.as_ref()))
-                .await?
-                .map_err(ApiError::from)?;
-            let mut m = self.0.storage.lock();
-            m.used = Some((Instant::now(), used));
-            m.added = 0;
+        match age {
+            Some(age) if age <= USED_TTL => {}
+            // Walking a big store takes seconds: the last figure plus what was accepted since
+            // does while the next one is measured.
+            Some(age) if age <= USED_MAX => {
+                let state = self.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = state.measure_used(USED_TTL).await {
+                        log_warn!("storage", "the store could not be measured: {}", e.message);
+                    }
+                });
+            }
+            _ => self.measure_used(USED_TTL).await?,
         }
         if limit_stale {
             let r = root.clone();
@@ -89,10 +100,37 @@ impl AppState {
         })
     }
 
+    /// Walks the store unless a figure younger than `fresh` is there by the time it is this
+    /// caller's turn.
+    async fn measure_used(&self, fresh: Duration) -> ApiResult<()> {
+        let _one = self.0.storage.measuring.lock().await;
+        let added = {
+            let m = self.0.storage.lock();
+            if m.used.is_some_and(|(at, _)| at.elapsed() <= fresh) {
+                return Ok(());
+            }
+            m.added
+        };
+        let blobs = self.0.blobs.clone();
+        let used = blocking(move || storage::used_bytes(blobs.as_ref()))
+            .await?
+            .map_err(ApiError::from)?;
+        let mut m = self.0.storage.lock();
+        m.used = Some((Instant::now(), used));
+        // What was accepted during the walk may have been missed by it.
+        m.added = m.added.saturating_sub(added);
+        Ok(())
+    }
+
     /// Refuses (507) before anything is written when `incoming` more bytes would pass the limit
     /// or the drive's free-space floor; otherwise counts them as taken.
     pub(super) async fn reserve_room(&self, incoming: u64) -> ApiResult<()> {
-        let cap = self.capacity().await?;
+        let mut cap = self.capacity().await?;
+        if cap.check(incoming).is_err() {
+            // An older figure may count what a purge has removed since: refuse only on a new one.
+            self.measure_used(USED_TTL).await?;
+            cap = self.capacity().await?;
+        }
         cap.check(incoming)
             .map_err(|msg| ApiError::new(StatusCode::INSUFFICIENT_STORAGE, msg))?;
         let mut m = self.0.storage.lock();

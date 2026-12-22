@@ -5,11 +5,12 @@ mod backup;
 mod checkout;
 mod covers;
 mod datadir;
-mod dates;
 mod delete;
 pub(crate) mod edit;
 mod filemeta;
 mod gc;
+mod history;
+pub use history::Diffs;
 pub mod hosting;
 mod lines;
 pub mod linked;
@@ -665,51 +666,6 @@ impl Repo {
         Ok(topological_newest_first(out))
     }
 
-    /// The versions in `log` that changed `path` (a file, or everything under a folder). A version
-    /// counts when the path differs from its first parent, so a merge counts only for what it
-    /// brought in.
-    pub fn log_touching(&self, log: Vec<SnapshotInfo>, path: &str) -> Result<Vec<SnapshotInfo>> {
-        type State = Vec<(String, Hash, bool)>;
-        let path = path.trim_matches('/');
-        let inside = format!("{path}/");
-        let mut states: std::collections::HashMap<Hash, State> = Default::default();
-        let mut state_of = |manifest_id: &Hash| -> Result<State> {
-            if let Some(s) = states.get(manifest_id) {
-                return Ok(s.clone());
-            }
-            let m = Manifest::decode_stored(&self.blobs.get(manifest_id)?, manifest_id)?;
-            let s: State = m
-                .entries()
-                .iter()
-                .filter(|e| e.path == path || e.path.starts_with(&inside))
-                .map(|e| (e.path.clone(), e.file_hash, e.executable))
-                .collect();
-            states.insert(*manifest_id, s.clone());
-            Ok(s)
-        };
-        let manifests: std::collections::HashMap<Hash, Hash> =
-            log.iter().map(|i| (i.id, i.snapshot.manifest_id)).collect();
-        let mut out = Vec::new();
-        for info in log {
-            let mine = state_of(&info.snapshot.manifest_id)?;
-            let before = match info.snapshot.parents.first() {
-                None => State::new(),
-                Some(parent) => {
-                    let mid = match manifests.get(parent) {
-                        Some(m) => *m,
-                        // Forked from a version outside this line's history.
-                        None => self.snapshot(parent)?.snapshot.manifest_id,
-                    };
-                    state_of(&mid)?
-                }
-            };
-            if mine != before {
-                out.push(info);
-            }
-        }
-        Ok(out)
-    }
-
     pub fn manifest_of(&self, snapshot: &Hash) -> Result<Manifest> {
         let info = self.snapshot(snapshot)?;
         let bytes = self.blobs.get(&info.snapshot.manifest_id)?;
@@ -747,19 +703,15 @@ impl Repo {
     }
 
     /// Includes ancestors that came from a fork.
+    /// Fails when a version in the history has no row: a purge or a check must not run on part of it.
     pub fn project_snapshot_ids(&self, project: ProjectId) -> Result<Vec<Hash>> {
-        let mut seen = std::collections::BTreeSet::new();
-        let mut stack: Vec<Hash> = self
-            .lines(project)?
+        let mut ids: Vec<Hash> = self
+            .project_log(project)?
             .into_iter()
-            .filter_map(|(_, h)| h)
+            .map(|i| i.id)
             .collect();
-        while let Some(id) = stack.pop() {
-            if seen.insert(id) {
-                stack.extend(self.snapshot(&id)?.snapshot.parents);
-            }
-        }
-        Ok(seen.into_iter().collect())
+        ids.sort();
+        Ok(ids)
     }
 
     /// Creates a fully set-up **admin** (what `init` and the test fixtures need).

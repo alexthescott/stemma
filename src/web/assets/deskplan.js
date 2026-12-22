@@ -1,7 +1,7 @@
 import { byName, fmtDay } from './dom.js';
 // Pure functions over editmodel.ts, tested with Node (tests/ui/deskplan.test.mjs); desktop.ts owns
 // the elements and the state and calls these.
-import { applyAll, listDir, uniqueName, parentOf, baseName, join, within, } from './editmodel.js';
+import { listDir, uniqueName, parentOf, baseName, join, within, } from './editmodel.js';
 import { kindLabel } from './deskutil.js';
 export const SORT_KEYS = ['name', 'kind', 'items', 'size', 'added', 'changed', 'by', 'plays'];
 export const COLUMN_KEYS = ['kind', 'items', 'size', 'added', 'changed', 'by', 'plays'];
@@ -84,13 +84,13 @@ export function buildListing(staged, dir, baseDirs, sort, info = {}) {
   *  `opFor` returns null to skip a path or throws to refuse; the first refusal becomes `{ error }`. */
 export function planSequence(staged, paths, opFor) {
     const ops = [];
-    let trial = staged;
+    const trial = staged.clone();
     try {
         for (const path of paths) {
             const op = opFor(trial, path);
             if (!op)
                 continue;
-            trial = applyAll(trial, [op]);
+            trial.apply(op);
             ops.push(op);
         }
     }

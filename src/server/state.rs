@@ -52,7 +52,8 @@ pub(super) struct Inner {
     pub(super) opts: ServeOptions,
     /// Decoded manifests by snapshot id (immutable, so never stale). Small LRU.
     pub(super) manifests: Mutex<BoundedCache<Hash, Arc<Manifest>>>,
-    /// `Repo::path_dates` by version: a version's history never changes.
+    pub(super) diffs: crate::repo::Diffs,
+    /// `Steps::dates` by version: a version's history never changes.
     pub(super) path_dates: Mutex<BoundedCache<Hash, Arc<serde_json::Value>>>,
     /// A stalled client parks a blocking-pool thread while connected, and that pool serves every
     /// database call: unlimited, slow clients starve logins.
@@ -240,6 +241,7 @@ impl AppState {
             dummy_hash: auth::hash_password("not a real password").expect("argon2 works"),
             opts,
             manifests: Mutex::new(BoundedCache::new(MANIFESTS_CACHED)),
+            diffs: crate::repo::Diffs::default(),
             path_dates: Mutex::new(BoundedCache::new(8)),
             chunk_sizes: Mutex::default(),
             stream_slots: Arc::new(tokio::sync::Semaphore::new(MAX_STREAMS)),
@@ -387,8 +389,7 @@ impl AppState {
             .map(|m| (snap, m))
     }
 
-    /// The manifest of a snapshot that a share link names, with no one signed in: the link's own
-    /// checks have already been made.
+    /// Checks no access: the caller has (an upload's base), or a share link's own checks were made.
     pub async fn snapshot_manifest(&self, snap: Hash) -> ApiResult<Arc<Manifest>> {
         let inner = self.0.clone();
         let found = self

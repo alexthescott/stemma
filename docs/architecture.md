@@ -174,7 +174,7 @@ says `DELETE /clone-out/{slot}`. See `decisions/2026-12-13-store-clone-file-obje
 ## Previews
 
 Keyed by `(file content hash, kind)`: `thumb256`, `thumb1024`, `waveform`, `audio`. A request returns 200 (data), 202 (queued, poll), 424 (failed,
-recorded, never retried automatically; `?retry=1` forces it) or 404 (unsupported here). Two worker threads, queue depth 256, output published atomically.
+recorded, never retried automatically; `?retry=1` forces it) or 404 (unsupported here). Four worker threads, queue depth 256, output published atomically.
 Waveform peaks are normalized so the loudest is 1.0. Browser-friendly audio (mp3/m4a/aac/ogg/opus) gets a waveform but no proxy.
 
 ## Offline listening

@@ -1538,6 +1538,33 @@ mod tests {
     }
 
     #[test]
+    fn a_pull_stops_asking_once_the_other_node_is_gone() {
+        let (_a, src, _) = alice();
+        {
+            let mut r = src.repo.lock().unwrap();
+            let p = src.pid(&r);
+            let names: Vec<String> = (0..60).map(|i| format!("{i:02}.txt")).collect();
+            let files: Vec<_> = names
+                .iter()
+                .map(|n| (n.as_str(), n.clone().into_bytes()))
+                .collect();
+            let m = manifest(&r, &files);
+            r.commit(p, "main", &m, by("alice", "many")).unwrap();
+        }
+        let (_b, mut bob) = node("bob");
+        src.fail_all_chunks.store(true, Ordering::SeqCst);
+        assert!(pull(&mut bob, &src).is_err());
+        let first = src.chunk_requests.load(Ordering::SeqCst);
+        src.fail_all_chunks.store(false, Ordering::SeqCst);
+        src.chunk_requests.store(0, Ordering::SeqCst);
+        pull(&mut bob, &src).unwrap();
+        let needed = src.chunk_requests.load(Ordering::SeqCst);
+        // Each worker may be retrying one piece when the first one gives up.
+        assert!(first <= FETCH_THREADS * ATTEMPTS as usize, "{first} asked");
+        assert!(needed >= 60, "{needed} needed");
+    }
+
+    #[test]
     fn a_pulled_line_cannot_point_at_another_projects_version() {
         let (_a, src, _) = alice();
         let (_b, mut bob) = node("bob");

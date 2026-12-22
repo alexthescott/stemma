@@ -134,7 +134,11 @@ pub async fn dates(
     let body = match cached {
         Some(b) => b,
         None => {
-            let dates = state.with_read(move |r| r.path_dates(&snap)).await?;
+            let steps = state
+                .with_read(move |r| r.first_parent_steps(&snap))
+                .await?;
+            let st = state.clone();
+            let dates = blocking(move || steps.dates(&st.0.diffs, st.blobs())).await??;
             let map: serde_json::Map<String, serde_json::Value> = dates
                 .into_iter()
                 .map(|(p, d)| (p, json!([d.added, d.changed, d.changed_by])))

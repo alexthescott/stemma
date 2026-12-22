@@ -7,7 +7,7 @@ use super::{
 };
 use crate::server::error::blocking;
 use crate::server::error::ok_reply;
-use crate::store::ingest_reader;
+use crate::store::ingest_reader_unsynced;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, Request, State};
 use axum::http::StatusCode;
@@ -301,7 +301,7 @@ async fn stage_part(state: &AppState, id: &str, user: i64, p: &Arc<PartFile>) ->
     let file = p.file.clone();
     let rec = blocking(move || {
         let f = File::open(&file).map_err(ApiError::internal)?;
-        ingest_reader(st.blobs(), BufReader::new(f)).map_err(ApiError::from)
+        ingest_reader_unsynced(st.blobs(), BufReader::new(f)).map_err(ApiError::from)
     })
     .await??;
     // The declared hash is what lets a cut-off attempt carry on with this part, so bytes that

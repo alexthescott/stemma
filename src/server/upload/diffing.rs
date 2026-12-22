@@ -10,6 +10,7 @@ use axum::{Extension, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -150,17 +151,18 @@ async fn base_manifest(
     state: &AppState,
     who: super::super::session::Who,
     up: &Upload,
-) -> ApiResult<Option<Manifest>> {
+) -> ApiResult<Option<Arc<Manifest>>> {
     let (project, line) = (up.project.clone(), up.line.clone());
-    state
-        .with_repo(move |r| {
+    let head = state
+        .with_read(move |r| {
             let pid = r.require(&project, who, Access::Editor)?;
-            match r.line_head(pid, &line)? {
-                Some(head) => Ok(Some(r.manifest_of(&head)?)),
-                None => Ok(None),
-            }
+            r.line_head(pid, &line)
         })
-        .await
+        .await?;
+    Ok(match head {
+        Some(head) => Some(state.snapshot_manifest(head).await?),
+        None => None,
+    })
 }
 
 #[derive(Deserialize)]
@@ -181,7 +183,7 @@ pub async fn summary(
     let mode = Mode::parse(q.mode.as_deref())?;
     let up = snapshot_of(&state, &id, sess.user_id)?;
     let base = base_manifest(&state, sess.who(), &up).await?;
-    let p = plan(base.as_ref(), &up, mode);
+    let p = plan(base.as_deref(), &up, mode);
     Ok(Json(json!({
         "files": up.files.len(),
         "bytes": up.files.values().map(|f| f.size).sum::<u64>(),

@@ -11,7 +11,7 @@ use crate::repo::{
     apply_edits, describe_edits, Access, EditOp, Repo, RepoError, Role, StoredFile, MAX_EDIT_OPS,
 };
 use crate::server::error::blocking;
-use crate::store::ingest_reader;
+use crate::store::ingest_reader_unsynced;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -116,7 +116,8 @@ async fn store_text(
             }
             OpBody::Write { path, content } => {
                 let st = state.clone();
-                let rec = blocking(move || ingest_reader(st.blobs(), content.as_bytes())).await??;
+                let rec = blocking(move || ingest_reader_unsynced(st.blobs(), content.as_bytes()))
+                    .await??;
                 EditOp::Write {
                     path,
                     file: StoredFile {
@@ -128,6 +129,8 @@ async fn store_text(
             }
         });
     }
+    let st = state.clone();
+    blocking(move || st.blobs().sync_barrier()).await??;
     Ok(out)
 }
 
