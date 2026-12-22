@@ -206,6 +206,7 @@ def status_looks(command, work, megabytes):
 
 def modules(web):
     """How the page's modules arrive: every import not preloaded costs a round trip per level."""
+    web = web.copy()  # the server has closed the idle connection by now
     _, html, _ = web.request("GET", "/")
     text = html.decode()
     preloaded = set(re.findall(r'rel="modulepreload" href="([^"]+)"', text))
