@@ -5,9 +5,7 @@ export async function sharelinks(ctx) {
   const { page, aUrl } = ctx;
   console.log('Share links');
   const PW = 'a listening password';
-  await page.send('Page.navigate', { url: `${aUrl}/#/` });
-  await page.send('Page.reload', { ignoreCache: false });
-  await page.waitFor("document.querySelector('.topbar')", 'the app');
+  await page.fresh(`${aUrl}/#/`, 'the app');
   await page.eval(`${mod('sharelinks.js')}.then((m) => { m.openPublicLinks('Night Drive'); })`);
   await page.waitFor("document.querySelector('.public-links')?.innerText.includes('turn on public links')", 'the dialog, links off');
   check(true, 'public links are off until an owner turns them on');

@@ -91,7 +91,5 @@ export async function offline(ctx) {
   check(gone.src === null && gone.left === 0, `a 403 for a kept file deletes the kept copy (${JSON.stringify(gone)})`);
 
   await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
-  await page.send('Page.navigate', { url: `${aUrl}/#/` });
-  await page.send('Page.reload', { ignoreCache: false });
-  await page.waitFor("document.querySelector('.topbar')", 'the app after the offline scenario');
+  await page.fresh(`${aUrl}/#/`, 'the app after the offline scenario');
 }

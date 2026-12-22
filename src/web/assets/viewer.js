@@ -26,7 +26,7 @@ export function renderViewer(container, { project, ref, entry, folderCover, sibl
     if (entry.kind === 'image')
         showImage(body, project, ref, entry, fileUrl, e);
     else if (entry.kind === 'audio')
-        showAudio(body, project, ref, entry, fileUrl, () => seq === viewSeq, folderCover, siblings, pinned);
+        showAudio(body, project, ref, entry, () => seq === viewSeq, folderCover, siblings, pinned);
     else if (entry.kind === 'video')
         body.append(h('video', { controls: true, preload: 'metadata', src: fileUrl, class: 'media' }));
     else if (entry.kind === 'text')
@@ -105,12 +105,9 @@ async function findArtwork(project, ref, path, folderCover) {
     return [{ src: abs(thumb), sizes: '1024x1024' }];
 }
 async function playbackSource(project, ref, path, hash, size, pinned) {
-    const kept = await keptSource(project, ref, path, hash);
-    if (kept)
-        return kept;
-    const local = await localSource({ project, path, hash, size, snapshot: ref, pinned });
-    if (local)
-        return local;
+    const here = await localSource({ project, path, hash, size, snapshot: ref, pinned }) ?? await keptSource(project, ref, path, hash);
+    if (here)
+        return here;
     const fileUrl = urls.file(project, ref, path);
     if (BROWSER_AUDIO.has(ext(path)))
         return fileUrl;
@@ -139,7 +136,7 @@ function offerQueue(project, ref, siblings, folderCover, pinned) {
     };
     setQueue(id, items, fetchTags);
 }
-async function showAudio(body, project, ref, entry, fileUrl, current, folderCover, siblings, pinned) {
+async function showAudio(body, project, ref, entry, current, folderCover, siblings, pinned) {
     offerQueue(project, ref, siblings, folderCover, pinned);
     const details = h('div', { class: 'audio-details' });
     const player = waveformPlayer({ key: trackKey(entry.file_hash, entry.path), status: 'generating waveform\u2026', loading: true });
@@ -163,21 +160,9 @@ async function showAudio(body, project, ref, entry, fileUrl, current, folderCove
     const key = trackKey(entry.file_hash, entry.path);
     const title = entry.path.split('/').pop();
     const wavePromise = warm ? null : fetchPreview(urls.preview(project, ref, entry.path, 'waveform'));
-    const local = await localSource({ project, path: entry.path, hash: entry.file_hash, size: entry.size, snapshot: ref, pinned });
+    const src = await playbackSource(project, ref, entry.path, entry.file_hash, entry.size, pinned);
     if (!current())
         return;
-    const kept = local ? null : await keptSource(project, ref, entry.path, entry.file_hash);
-    if (!current())
-        return;
-    let src = local ?? kept ?? fileUrl;
-    if (!local && !kept && !BROWSER_AUDIO.has(ext(entry.path))) {
-        const proxy = urls.preview(project, ref, entry.path, 'audio');
-        const built = await answers(proxy);
-        if (!current())
-            return;
-        if (built)
-            src = proxy;
-    }
     loadTrack({ listen: { project, hash: entry.file_hash }, key, title, src, href: location.hash, peaks: warm?.peaks, duration: warm?.duration });
     if (warm) {
         player.setData({ peaks: warm.peaks, duration: warm.duration });

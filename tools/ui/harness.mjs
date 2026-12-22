@@ -121,6 +121,14 @@ export class Page {
     const seen = await this.eval("document.body.innerText.slice(0, 400)").catch(() => '(page not readable)');
     throw new Error(`timed out waiting for: ${what}\nthe page said: ${seen}`);
   }
+  /** Loads `url` afresh and waits for the new document. The old one still answers while the load runs, and
+   *  navigating again at that moment can leave Chromium never answering. */
+  async fresh(url, what) {
+    await this.eval('window.__old = true');
+    await this.send('Page.navigate', { url });
+    await this.send('Page.reload', { ignoreCache: false });
+    await this.waitFor("!window.__old && document.readyState === 'complete' && document.querySelector('.topbar')", what);
+  }
   async go(hash) { await this.eval(`location.hash = ${JSON.stringify(hash)}`); await sleep(150); }
   /** Waits until the page being built is swapped in: until then the old one is still on screen. */
   async settled() { await this.waitFor("!document.body.hasAttribute('aria-busy')", 'the page to finish loading', 30000); }

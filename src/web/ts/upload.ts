@@ -155,7 +155,7 @@ function zipChoices(onChange: (value: string) => void) {
 function dialogParts() {
   return {
     note: h('p', { class: 'muted' }),
-    progress: h('progress', { max: 1, value: 0, hidden: true }),
+    progress: h('progress', { max: 1, value: 0, hidden: true, 'aria-label': 'Upload progress' }),
     progressText: h('p', { class: 'muted', hidden: true }),
     summary: h('div', { class: 'upload-summary', 'aria-live': 'polite' }),
     failBox: h('div', { class: 'upload-failed', 'aria-live': 'polite', hidden: true }),

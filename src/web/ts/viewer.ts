@@ -41,7 +41,7 @@ export function renderViewer(container: HTMLElement, { project, ref, entry, fold
   const fileUrl = urls.file(project, ref, entry.path);
   const e = ext(entry.path);
   if (entry.kind === 'image') showImage(body, project, ref, entry, fileUrl, e);
-  else if (entry.kind === 'audio') showAudio(body, project, ref, entry, fileUrl, () => seq === viewSeq, folderCover, siblings, pinned);
+  else if (entry.kind === 'audio') showAudio(body, project, ref, entry, () => seq === viewSeq, folderCover, siblings, pinned);
   else if (entry.kind === 'video') body.append(h('video', { controls: true, preload: 'metadata', src: fileUrl, class: 'media' }));
   else if (entry.kind === 'text') showText(body, entry, fileUrl, e);
   else if (entry.kind === 'pdf') showPdf(body, name, fileUrl);
@@ -117,13 +117,11 @@ async function findArtwork(project: string, ref: string, path: string, folderCov
   return [{ src: abs(thumb), sizes: '1024x1024' }];
 }
 
-// The synced folder's copy if here, else the original, or the compressed copy for formats browsers
-// can't play. Asking makes the server build that copy: call only for a file about to play.
+// The synced folder's copy if here, else one kept offline, else the original, or the compressed copy
+// for formats browsers can't play. Asking makes the server build that copy: call only for a file about to play.
 async function playbackSource(project: string, ref: string, path: string, hash: string, size: number, pinned: boolean) {
-  const kept = await keptSource(project, ref, path, hash);
-  if (kept) return kept;
-  const local = await localSource({ project, path, hash, size, snapshot: ref, pinned });
-  if (local) return local;
+  const here = await localSource({ project, path, hash, size, snapshot: ref, pinned }) ?? await keptSource(project, ref, path, hash);
+  if (here) return here;
   const fileUrl = urls.file(project, ref, path);
   if (BROWSER_AUDIO.has(ext(path))) return fileUrl;
   const proxy = urls.preview(project, ref, path, 'audio');
@@ -152,7 +150,7 @@ function offerQueue(project: string, ref: string, siblings: AudioSibling[] | nul
   setQueue(id, items, fetchTags);
 }
 
-async function showAudio(body: HTMLElement, project: string, ref: string, entry: ViewedEntry, fileUrl: string, current: () => boolean, folderCover: string | null, siblings: AudioSibling[] | null, pinned: boolean) {
+async function showAudio(body: HTMLElement, project: string, ref: string, entry: ViewedEntry, current: () => boolean, folderCover: string | null, siblings: AudioSibling[] | null, pinned: boolean) {
   offerQueue(project, ref, siblings, folderCover, pinned);
   // Everything gets its final size now, so nothing moves as data arrives or on to the next file.
   const details = h('div', { class: 'audio-details' });
@@ -180,17 +178,8 @@ async function showAudio(body: HTMLElement, project: string, ref: string, entry:
   // The waveform is slow to build (ffmpeg decodes the whole file), so the track starts without it
   // and the peaks are added when they arrive. Only a format browsers cannot play waits, for its proxy.
   const wavePromise = warm ? null : fetchPreview(urls.preview(project, ref, entry.path, 'waveform'));
-  const local = await localSource({ project, path: entry.path, hash: entry.file_hash, size: entry.size, snapshot: ref, pinned });
+  const src = await playbackSource(project, ref, entry.path, entry.file_hash, entry.size, pinned);
   if (!current()) return;
-  const kept = local ? null : await keptSource(project, ref, entry.path, entry.file_hash);
-  if (!current()) return;
-  let src = local ?? kept ?? fileUrl;
-  if (!local && !kept && !BROWSER_AUDIO.has(ext(entry.path))) {
-    const proxy = urls.preview(project, ref, entry.path, 'audio');
-    const built = await answers(proxy);
-    if (!current()) return;
-    if (built) src = proxy;
-  }
   loadTrack({ listen: { project, hash: entry.file_hash }, key, title, src, href: location.hash, peaks: warm?.peaks, duration: warm?.duration });
   if (warm) {
     player.setData({ peaks: warm.peaks, duration: warm.duration });
